@@ -127,6 +127,9 @@ struct UsageOutlineTests {
         let drill = UsageOutline.lines(model, sidebar: nil).map(\.description)
         #expect(drill.contains("button ‹ Usage"))
         #expect(drill.contains("heading Why does the parser reject 007?"))
+        // The requests are a list named as egui names it (`session::REQUESTS`).
+        #expect(drill.contains("list Requests"))
+        #expect(drill.contains("image Requests of this session"))
         #expect(drill.contains("  row Turn 4 · claude-opus-5-5"))
         #expect(drill.contains("  row Sub-agent · claude-opus-5-5"))
         #expect(drill.last == "  button Show earlier")

@@ -40,9 +40,10 @@ struct UsageFilters: View {
 }
 
 /// The table: the grouping, a sortable head and one row a group, 200 at a time. Numbers
-/// are exact, with their thousands marked; the cache-hit share is a column of its own.
-/// Columns go as the page narrows: Per request, Time, Hit, Cached, then Requests, then
-/// Input and Output become Tokens.
+/// are exact, with their thousands marked; Cached is the share of the input that was
+/// cached. The columns and every cell are `UsageWords.tableColumns` and `rowCells`
+/// (`low_view::usage`). Columns go as the page narrows: Time, then Requests, then Input and
+/// Output become Tokens.
 struct UsageTable: View {
     let model: UsageModel
     @State private var width: CGFloat = 880
@@ -52,25 +53,36 @@ struct UsageTable: View {
         var requests = true
         var time = true
         var merged = false
-        var cached = true
-        var hit = true
-        var perRequest = true
 
         init(width: CGFloat) {
-            perRequest = width >= 860
-            time = width >= 780
-            hit = width >= 640
-            cached = width >= 600
-            requests = width >= 540
-            merged = width < 460
+            time = width >= 700
+            requests = width >= 600
+            merged = width < 520
         }
 
         static let requestsW: CGFloat = 64
         static let tokensW: CGFloat = 88
-        static let hitW: CGFloat = 44
-        static let timeW: CGFloat = 72
-        static let perW: CGFloat = 72
+        static let mergedW: CGFloat = 150
+        static let cachedW: CGFloat = 56
+        static let timeW: CGFloat = 80
         static let costW: CGFloat = 112
+
+        /// The number columns shown, with their sort and width.
+        var shown: [(column: UsageModel.Column, title: String, width: CGFloat)] {
+            var out: [(UsageModel.Column, String, CGFloat)] = []
+            if requests { out.append((.requests, "Requests", Self.requestsW)) }
+            if merged {
+                out.append((.input, UsageWords.tokensColumn, Self.mergedW))
+                out.append((.cached, "Cached", Self.cachedW))
+            } else {
+                out.append((.input, "Input", Self.tokensW))
+                out.append((.cached, "Cached", Self.cachedW))
+                out.append((.output, "Output", Self.tokensW))
+            }
+            if time { out.append((.time, "Time", Self.timeW)) }
+            out.append((.cost, "Cost", Self.costW))
+            return out
+        }
     }
 
     var body: some View {
@@ -104,30 +116,11 @@ struct UsageTable: View {
 
     private func head(_ c: Columns) -> some View {
         HStack(spacing: Tokens.Space.sp8) {
-            sortButton("Name", .name).frame(maxWidth: .infinity, alignment: .leading)
-            if c.requests {
-                sortButton("Requests", .requests).frame(
-                    width: Columns.requestsW, alignment: .trailing)
+            sortButton(UsageModel.Column.name.label, .name)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(c.shown, id: \.title) { col in
+                sortButton(col.title, col.column).frame(width: col.width, alignment: .trailing)
             }
-            if c.merged {
-                sortButton("Tokens", .input).frame(width: Columns.tokensW, alignment: .trailing)
-            } else {
-                sortButton("Input", .input).frame(width: Columns.tokensW, alignment: .trailing)
-                if c.cached {
-                    sortButton("Cached", .cached).frame(
-                        width: Columns.tokensW, alignment: .trailing)
-                }
-                sortButton("Output", .output).frame(width: Columns.tokensW, alignment: .trailing)
-            }
-            if c.hit { sortButton("Hit", .hit).frame(width: Columns.hitW, alignment: .trailing) }
-            if c.time {
-                sortButton("Time", .time).frame(width: Columns.timeW, alignment: .trailing)
-            }
-            if c.perRequest {
-                sortButton("Per request", .perRequest).frame(
-                    width: Columns.perW, alignment: .trailing)
-            }
-            sortButton("Cost", .cost).frame(width: Columns.costW, alignment: .trailing)
         }
         .padding(.horizontal, Tokens.Space.sp12)
         .frame(height: look.size.row)
@@ -146,14 +139,14 @@ struct UsageTable: View {
             .foregroundStyle(look.color(on ? .text : .textMuted))
         }
         .buttonStyle(.plain)
-        .help(UsageWords.columnHelp(title))
+        .help(UsageWords.columnHelp(title) ?? "")
         .accessibilityHidden(true)
     }
 }
 
 /// One row: the class icon, the name with "Approximate" when it holds rebuilt records,
-/// then the numbers, exactly. Its tooltip has input and output with their parts. A click
-/// sets the filter, the range or opens the drill-down.
+/// then the numbers, exactly. Its tooltip lists every figure; assistive technology reads
+/// every figure too. A click sets the filter, the range or opens the drill-down.
 struct UsageRowView: View {
     let model: UsageModel
     let row: UsageRow
@@ -163,9 +156,9 @@ struct UsageRowView: View {
 
     var body: some View {
         let t = row.totals
-        let unreported = (t.partial ?? 0) > 0 && t.partial == t.requests
-        let cost = model.cost(row)
-        let input = UsageWords.read(t.usage)
+        let reprice = model.reprice
+        let cells = UsageWords.rowCells(
+            t, billing: row.billing, reprice: reprice, merged: columns.merged)
         Button {
             model.choose(row)
         } label: {
@@ -184,48 +177,24 @@ struct UsageRowView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if columns.requests {
-                    number(UsageWords.count(t.requests), UsageTable.Columns.requestsW)
-                }
-                if columns.merged {
-                    number(
-                        unreported
-                            ? UsageWords.notReported : UsageWords.count(input + t.usage.output),
-                        UsageTable.Columns.tokensW)
-                } else {
-                    number(
-                        unreported ? UsageWords.notReported : UsageWords.count(input),
-                        UsageTable.Columns.tokensW)
-                    if columns.cached {
-                        number(
-                            unreported ? "" : UsageWords.count(t.usage.cacheRead),
-                            UsageTable.Columns.tokensW)
-                    }
-                    number(
-                        unreported ? UsageWords.notReported : UsageWords.count(t.usage.output),
-                        UsageTable.Columns.tokensW)
-                }
-                if columns.hit {
-                    number(
-                        UsageWords.cachedPercent(t.usage).map { "\($0) %" } ?? "",
-                        UsageTable.Columns.hitW)
-                }
-                if columns.time {
-                    number(UsageWords.time(ms: t.wallMs), UsageTable.Columns.timeW)
-                }
-                if columns.perRequest {
-                    number(UsageWords.perRequest(t), UsageTable.Columns.perW)
-                }
-                HStack(spacing: Tokens.Space.sp4) {
-                    Spacer(minLength: 0)
-                    Text(cost.cell).foregroundStyle(look.color(.text))
-                    if let recorded = cost.recorded {
-                        Text(recorded).foregroundStyle(look.color(.textMuted))
+                ForEach(columns.shown, id: \.title) { col in
+                    if let cell = cells.first(where: { $0.column == col.title }) {
+                        if col.column == .cost {
+                            HStack(spacing: Tokens.Space.sp4) {
+                                Spacer(minLength: 0)
+                                Text(cell.text).foregroundStyle(look.color(.text))
+                                if let recorded = cell.recorded {
+                                    Text(recorded).foregroundStyle(look.color(.textMuted))
+                                }
+                            }
+                            .lowFont(.small, tabular: true)
+                            .lineLimit(1)
+                            .frame(width: col.width, alignment: .trailing)
+                        } else {
+                            number(cell.text, col.width)
+                        }
                     }
                 }
-                .lowFont(.small, tabular: true)
-                .lineLimit(1)
-                .frame(width: UsageTable.Columns.costW, alignment: .trailing)
             }
             .padding(.horizontal, Tokens.Space.sp12)
             .frame(height: look.size.row)
@@ -234,10 +203,10 @@ struct UsageRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(UsageWords.rowDetail(t, cost: cost.long))
+        .help(UsageWords.detailLines(t, billing: row.billing, now: reprice))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(row.label))
-        .accessibilityValue(Text(UsageWords.rowSpoken(t, cost: cost.long)))
+        .accessibilityValue(Text(UsageWords.rowSpoken(t, billing: row.billing, reprice: reprice)))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -252,8 +221,9 @@ struct UsageRowView: View {
 }
 
 /// A session's drill-down, in place: "‹ Usage", the session, its totals and buttons, the
-/// waterfall, then one row a request with its breakdown (input, cached, output,
-/// reasoning, time, time to first token, speed, cost), 100 a page with "Show earlier".
+/// waterfall, then one row a request in `UsageWords.requestColumns` (time, kind, model,
+/// input, cached, output, reasoning, took, first token, speed, retries, cost), 100 a page
+/// with "Show earlier".
 struct UsageDrillDown: View {
     let model: UsageModel
     @Environment(\.look) private var look
@@ -312,33 +282,31 @@ struct UsageDrillDown: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(UsageOutline.table)
+                .accessibilityLabel(UsageOutline.requests)
             }
         }
     }
 
     private func totals(_ t: UsageTotals, billing: Billing?) -> String {
-        [
-            UsageWords.requests(t.requests),
-            UsageWords.inputDetail(t.usage),
-            UsageWords.outputDetail(t.usage),
-            UsageWords.time(ms: t.wallMs),
-            UsageWords.costCell(t, billing: billing).long,
-        ].joined(separator: " · ")
+        UsageWords.sessionTotals(t, billing: billing)
     }
 
-    /// The breakdown's columns: their titles and widths.
-    static let columns: [(title: String, width: CGFloat)] = [
-        ("Input", 64), ("Cached", 64), ("Hit", 40), ("Output", 52), ("Reasoning", 64),
-        ("Time", 48), ("First token", 64), ("Speed", 64), ("Cost", 64),
-    ]
+    /// The widths of `UsageWords.requestColumns`, in order; 0: the model, which takes what
+    /// is left.
+    static let widths: [CGFloat] = [40, 76, 0, 60, 96, 52, 64, 48, 64, 64, 48, 64]
 
     private var requestHead: some View {
         HStack(spacing: Tokens.Space.sp8) {
-            Text("At").frame(width: 40, alignment: .leading)
-            Text("Request").frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(Self.columns, id: \.title) { c in
-                Text(c.title).lineLimit(1).frame(width: c.width, alignment: .trailing)
+            ForEach(Array(zip(UsageWords.requestColumns, Self.widths).enumerated()), id: \.offset) {
+                _, c in
+                if c.1 == 0 {
+                    Text(c.0).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(c.0).lineLimit(1)
+                        .frame(
+                            width: c.1,
+                            alignment: c.0 == "Time" || c.0 == "Kind" ? .leading : .trailing)
+                }
             }
         }
         .lowFont(.smallStrong)
@@ -349,44 +317,41 @@ struct UsageDrillDown: View {
     }
 
     private func request(_ r: UsageRecord) -> some View {
-        let cells = UsageRequestWords.breakdown(r)
+        let offset = TimeZone.current.secondsFromGMT(
+            for: Date(timeIntervalSince1970: Double(r.atMs) / 1000))
+        let cells = UsageRequestWords.cells(r, utcOffset: offset)
         return HStack(spacing: Tokens.Space.sp8) {
-            Text(UsageRequestWords.clock(r.atMs))
+            Text(cells[0])
                 .foregroundStyle(look.color(.textMuted))
-                .frame(width: 40, alignment: .leading)
+                .frame(width: Self.widths[0], alignment: .leading)
+            Chip(cells[1], variant: r.kind == .turn ? .neutral : .quiet)
+                .frame(width: Self.widths[1], alignment: .leading)
             HStack(spacing: Tokens.Space.sp6) {
-                Chip(
-                    UsageWords.kind(r.kind, turn: r.kind == .turn ? r.turn : nil),
-                    variant: r.kind == .turn ? .neutral : .quiet)
-                Text(r.served ?? r.model)
+                Text(cells[2])
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if r.approx {
                     Chip(UsageWords.approximate, variant: .quiet).help(UsageWords.approximateTip)
                 }
-                if let miss = r.cacheMiss {
+                if r.missedCache {
                     LowIcon(.alert, size: .small)
                         .foregroundStyle(look.color(.warning))
-                        .help("Missed the cache: \(UsageWords.missReason(miss))")
-                }
-                if r.retries > 0 {
-                    Text("\(r.retries) retried").foregroundStyle(look.color(.textMuted))
+                        .help("Missed the cache: \(UsageWords.missReason(r.cacheMiss ?? .unknown))")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(Array(zip(Self.columns, cells).enumerated()), id: \.offset) { _, pair in
-                Text(pair.1).lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(width: pair.0.width, alignment: .trailing)
+            ForEach(3..<cells.count, id: \.self) { i in
+                Text(cells[i]).lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(width: Self.widths[i], alignment: .trailing)
             }
         }
         .lowFont(.small, tabular: true)
         .foregroundStyle(look.color(.text))
         .padding(.horizontal, Tokens.Space.sp12)
         .frame(minHeight: look.size.row)
-        .help(UsageWaterfall.tip(r))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(UsageRequestWords.name(r)))
-        .accessibilityValue(Text(UsageRequestWords.spoken(r)))
+        .accessibilityValue(Text(UsageRequestWords.spoken(r, utcOffset: offset)))
     }
 }
 
@@ -448,15 +413,5 @@ struct UsagePricesSheet: View {
                 Text(source).lowFont(.micro).foregroundStyle(look.color(.textMuted)).lineLimit(1)
             }
         }
-    }
-}
-
-extension UsageRequestWords {
-    /// A request's local time: "14:30".
-    static func clock(_ atMs: Int) -> String {
-        let date = Date(timeIntervalSince1970: Double(atMs) / 1000)
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        let m = c.minute ?? 0
-        return "\(c.hour ?? 0):" + (m < 10 ? "0\(m)" : "\(m)")
     }
 }

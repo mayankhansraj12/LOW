@@ -3,8 +3,9 @@ import LowProtocol
 
 /// What the Usage chart plots (ui-spec 6.13, plan-frontier 5.3), before it has a size: one
 /// bucket a bar, and in each bar the segments from the bottom up. Not stacked, Cost and
-/// Requests are one segment, Tokens four (cached input, fresh input, written to cache,
-/// output) and Cache two (cached input, and what was expected from the cache but missed);
+/// Requests are one segment, Tokens four (cached tokens, uncached input tokens, cache
+/// writes, output tokens) and Cache two (cached tokens, and what was expected from the
+/// cache but missed);
 /// stacked, one segment a group of `UsageSummary.seriesGroups`, the top five and "Other".
 /// A segment's `slot` picks its colour: 0 to 4 the chart's series in
 /// order, 5 its `other`. Colour follows the group, never its rank among the shown ones, so
@@ -34,33 +35,23 @@ public struct UsageSeries: Equatable, Sendable {
     public var totals: [Double] = []
     /// What the full height stands for: the highest bucket.
     public var top: Double = 0
-    /// A row of the tooltip: the value first, then what it is, keyed by its colour.
-    public struct Tip: Equatable, Sendable {
-        public var value: String
-        public var label: String
-        public var slot: Int
-    }
-
-    /// The tooltip's rows of each bucket, one a drawn segment, top of the stack first.
-    public var tips: [[Tip]] = []
-    /// The tooltip's head value of each bucket.
-    public var heads: [String] = []
     /// Stacked by groups.
     public var stacked = false
 
     public init(metric: UsageModel.Metric) { self.metric = metric }
 
-    /// The parts of a token bar, bottom up: their keys and words. Cached and fresh input
-    /// and what was written to the cache make up the input.
+    /// The parts of a token bar, bottom up: their keys and words
+    /// (`low_view::usage::BarPart::label`). Cached, uncached input and cache writes make up
+    /// the input.
     public static let tokenParts: [(key: String, label: String)] = [
-        ("cached", "Cached input"), ("fresh", "Fresh input"), ("written", "Written to cache"),
-        ("output", "Output"),
+        ("cached", "Cached tokens"), ("fresh", "Uncached input tokens"),
+        ("written", "Cache writes"), ("output", "Output tokens"),
     ]
 
-    /// The parts of a Cache bar, bottom up: what was read from the cache, and what was
-    /// expected from it but read fresh.
+    /// The parts of a Cache bar, bottom up: what was cached, and what was expected from the
+    /// cache but missed.
     public static let cacheParts: [(key: String, label: String)] = [
-        ("cached", "Cached input"), ("missed", "Missed the cache"),
+        ("cached", "Cached tokens"), ("missed", "Missed the cache"),
     ]
 
     /// The series of `points` for `metric`; `groups` when stacked; `hidden` are the keys
@@ -101,8 +92,7 @@ public struct UsageSeries: Equatable, Sendable {
         for p in points {
             let t = p.totals
             var row: [Double] = []
-            var tip: [Tip] = []
-            for (index, seg) in shown {
+            for (index, _) in shown {
                 let v: Double
                 if stacked {
                     let g = index < p.groups.count ? p.groups[index] : UsageTotals()
@@ -111,23 +101,9 @@ public struct UsageSeries: Equatable, Sendable {
                     v = part(t, metric, index, now: now)
                 }
                 row.append(v)
-                tip.append(Tip(value: exact(v, metric), label: seg.label, slot: seg.slot))
             }
             s.values.append(row)
-            s.tips.append(tip.reversed())
             s.totals.append(row.reduce(0, +))
-            switch metric {
-            case .cache:
-                s.heads.append(
-                    UsageWords.cachedPercent(t.usage).map { "\($0) % of input cached" }
-                        ?? "No input")
-            case .tokens:
-                s.heads.append(
-                    "\(UsageWords.count(UsageWords.read(t.usage))) in · "
-                        + "\(UsageWords.count(t.usage.output)) out")
-            default:
-                s.heads.append(exact(value(t, metric, now: now), metric))
-            }
         }
         s.top = s.totals.max() ?? 0
         return s
@@ -145,15 +121,6 @@ public struct UsageSeries: Equatable, Sendable {
         }
     }
 
-    /// A value exactly, for a tooltip: "$0.534", "803,883", "90 requests".
-    public static func exact(_ v: Double, _ metric: UsageModel.Metric) -> String {
-        switch metric {
-        case .cost: UsageWords.money(v)
-        case .tokens, .cache: UsageWords.count(Int(v.rounded()))
-        case .requests: UsageWords.requests(Int(v.rounded()))
-        }
-    }
-
     /// A bucket's or a group's value for a metric: what was billed (at today's prices with
     /// `now`), its tokens read and written, its tokens read from the cache, its requests.
     public static func value(_ t: UsageTotals, _ metric: UsageModel.Metric, now: Bool = false)
@@ -164,16 +131,6 @@ public struct UsageSeries: Equatable, Sendable {
         case .tokens: Double(UsageWords.read(t.usage) + t.usage.output)
         case .cache: Double(t.usage.cacheRead)
         case .requests: Double(t.requests)
-        }
-    }
-
-    /// A value as the chart words it: "$0.534", "1.3M", "64 %", "90 requests".
-    public static func words(_ v: Double, _ metric: UsageModel.Metric) -> String {
-        switch metric {
-        case .cost: UsageWords.money(v)
-        case .tokens: UsageWords.compact(Int(v.rounded()))
-        case .cache: "\(UsageWords.compact(Int(v.rounded()))) cached"
-        case .requests: UsageWords.requests(Int(v.rounded()))
         }
     }
 
@@ -388,7 +345,8 @@ public enum UsageSpark {
 }
 
 /// A session's waterfall (6.13): one bar a request in the order they ran, split into cached
-/// input, fresh input, what was written to the cache and output; a little more room between turns.
+/// tokens, uncached input tokens, cache writes and output tokens; a little more room between
+/// turns.
 /// A healthy session shows the cached part growing and the fresh part small; a request that
 /// missed the cache carries a mark above its bar.
 public struct UsageWaterfall: Equatable, Sendable {
@@ -403,8 +361,9 @@ public struct UsageWaterfall: Equatable, Sendable {
         public var top: Bool
     }
 
-    /// Requests drawn: the latest, so that four parts and a mark stay in the budget.
-    public static let maxBars = UsageBars.budget / 5
+    /// Requests drawn: the latest, so that four parts and a mark stay in the budget with the
+    /// hover's two (`low_view::usage::WATERFALL_MAX`).
+    public static let maxBars = 78
     /// The miss mark's height and its gap above the bar.
     public static let mark = 3
 
@@ -426,7 +385,7 @@ public struct UsageWaterfall: Equatable, Sendable {
         -> UsageWaterfall
     {
         var out = UsageWaterfall()
-        out.records = Array(records.prefix(maxBars).reversed())
+        out.records = shown(records)
         let n = out.records.count
         guard n > 0, width > 0, height > Self.mark * 2 else { return out }
         let turnGap = 4
@@ -474,7 +433,7 @@ public struct UsageWaterfall: Equatable, Sendable {
                 }
                 bottom += UsageBars.gap
             }
-            if r.cacheMiss != nil {
+            if r.missedCache {
                 out.rects.append(
                     Rect(
                         bar: i, part: 4, x: x, y: max(0, bottom - mark * 2), width: barWidth,
@@ -491,35 +450,166 @@ public struct UsageWaterfall: Equatable, Sendable {
         }
     }
 
-    /// Its accessible value: "14 requests. Request 6 missed the cache: expired".
-    public static func spoken(_ records: [UsageRecord]) -> String {
-        let ordered = Array(records.reversed())
-        var text = UsageWords.requests(ordered.count) + "."
-        let misses = ordered.enumerated().filter { $0.element.cacheMiss != nil }
-        for (i, r) in misses.prefix(3) {
-            text += " Request \(i + 1) missed the cache: \(UsageWords.missReason(r.cacheMiss!))."
-        }
-        if misses.count > 3 { text += " \(misses.count - 3) more missed it." }
-        if misses.isEmpty, !ordered.isEmpty { text += " None missed the cache." }
-        return text
+    /// The requests drawn, oldest first, from a page of them newest first
+    /// (`low_view::usage::waterfall_records`).
+    public static func shown(_ records: [UsageRecord]) -> [UsageRecord] {
+        records.prefix(maxBars).sorted { ($0.atMs, $0.seq) < ($1.atMs, $1.seq) }
     }
 
-    /// A request's tooltip, exactly: "Turn 4 · claude-opus-5-5", then "Input 50,100 (48,000
-    /// cached · 900 written to cache)", "Output 412", then the miss.
-    public static func tip(_ r: UsageRecord) -> String {
-        let u = r.usage
-        let output =
-            r.partial && u.output == 0
-            ? "Output \(UsageWords.notReported)" : UsageWords.outputDetail(u)
-        var text = UsageRequestKind.name(r) + "\n" + UsageWords.inputDetail(u) + "\n" + output
-        if let miss = r.cacheMiss { text += "\nMissed the cache: \(UsageWords.missReason(miss))" }
-        return text
+    /// Its accessible value, of a page newest first (`low_view::usage::waterfall_spoken`):
+    /// "14 requests. Request 6 missed the cache: expired".
+    public static func spoken(_ records: [UsageRecord]) -> String {
+        let rs = shown(records)
+        let head = UsageWords.requests(rs.count)
+        let missed = rs.enumerated().filter { $0.element.missedCache }
+        func why(_ r: UsageRecord) -> String { UsageWords.missReason(r.cacheMiss ?? .unknown) }
+        switch missed.count {
+        case 0: return "\(head). None missed the cache"
+        case 1:
+            return
+                "\(head). Request \(missed[0].offset + 1) missed the cache: \(why(missed[0].element))"
+        default:
+            let named = missed.prefix(3).map { "request \($0.offset + 1) (\(why($0.element)))" }
+            return "\(head). \(missed.count) missed the cache: " + named.joined(separator: ", ")
+        }
     }
 }
 
-/// How a request is named in the waterfall's tooltip: "Turn 4 · claude-opus-5-5".
-public enum UsageRequestKind {
-    public static func name(_ r: UsageRecord) -> String {
-        "\(UsageWords.kind(r.kind, turn: r.kind == .turn ? r.turn : nil)) · \(r.served ?? r.model)"
+extension UsageRecord {
+    /// It got less than 80 % of what was expected from the cache: a miss
+    /// (`UsageRecord::missed_cache`).
+    public var missedCache: Bool {
+        cacheExpect > 0 && Double(usage.cacheRead) < 0.8 * Double(cacheExpect)
+    }
+}
+
+/// A tooltip (`low_view::usage::bucket_tip` and `request_tip`): its head, then a line a part
+/// with its colour, its value and its name.
+public struct UsageTip: Equatable, Sendable {
+    /// What colours a line's key: a slot of the chart's series, the rest, or the warning.
+    public enum Ink: Equatable, Sendable {
+        case series(Int)
+        case other
+        case warning
+
+        /// The chart's colour slot (`UsageSeries.Segment.slot`); `nil` for the warning.
+        public var slot: Int? {
+            switch self {
+            case .series(let n): n
+            case .other: UsageSeries.otherSlot
+            case .warning: nil
+            }
+        }
+    }
+
+    public struct Line: Equatable, Sendable {
+        public var ink: Ink?
+        public var value: String
+        public var name: String
+    }
+
+    public var head: String
+    public var lines: [Line]
+
+    /// Its spoken line, while a bar has focus: "Wed 25 Nov: $0.534".
+    public var spoken: String {
+        let body = lines.map { l in
+            l.value.isEmpty ? l.name : l.name.isEmpty ? l.value : "\(l.name) \(l.value)"
+        }
+        return "\(head): " + body.joined(separator: ", ")
+    }
+
+    /// As one block of text, a line each.
+    public var text: String {
+        ([head] + lines.map { [$0.value, $0.name].filter { !$0.isEmpty }.joined(separator: " ") })
+            .joined(separator: "\n")
+    }
+
+    /// A bucket as a tooltip heads it: "Wed 25 Nov", "09:00 on Sun 29 Nov", "Week of 23 Nov",
+    /// "Nov 2026".
+    public static func head(_ key: String, unit: SeriesUnit) -> String {
+        let first = UsageWords.bucket(key)?.from ?? key
+        switch unit {
+        case .hour:
+            let time = UsageWords.hour(key)?.time ?? key
+            return "\(time) on \(UsageWords.dayLabel(first) ?? first)"
+        case .week: return "Week of \(UsageWords.shortDate(first) ?? first)"
+        case .month:
+            guard let p = UsageWords.parts(first) else { return key }
+            return "\(UsageWords.months[p.month - 1]) \(p.year)"
+        default: return UsageWords.dayLabel(first) ?? first
+        }
+    }
+
+    /// A bucket's tooltip: its head, every series at it (stacked by `groups` less `hidden`,
+    /// or the metric's own parts when there are several), then the total in words.
+    public static func bucket(
+        _ p: UsagePoint, unit: SeriesUnit, metric: UsageModel.Metric, now: Bool,
+        groups: [SeriesGroup] = [], hidden: Set<String> = []
+    ) -> UsageTip {
+        var lines: [Line] = []
+        let t = p.totals
+        if !groups.isEmpty, !p.groups.isEmpty {
+            for (i, g) in p.groups.enumerated() where i < groups.count {
+                guard !hidden.contains(groups[i].key) else { continue }
+                let v = UsageSeries.value(g, metric, now: now)
+                lines.append(
+                    Line(
+                        ink: groups[i].key == OtherGroup.key ? .other : .series(min(i, 4)),
+                        value: UsageWords.exactValue(v, metric), name: groups[i].label))
+            }
+        } else {
+            let own: [(key: String, label: String)] =
+                switch metric {
+                case .tokens: UsageSeries.tokenParts
+                case .cache: UsageSeries.cacheParts
+                default: []
+                }
+            for (i, part) in own.enumerated() {
+                let v = UsageSeries.part(t, metric, i, now: now)
+                lines.append(
+                    Line(
+                        ink: .series(i), value: UsageWords.count(Int(max(0, v).rounded())),
+                        name: part.label))
+            }
+        }
+        let total: String
+        switch metric {
+        case .cost: total = UsageWords.costCell(t, billing: nil, now: now).long
+        case .tokens:
+            total =
+                "\(UsageWords.count(UsageWords.read(t.usage))) input, "
+                + "\(UsageWords.count(t.usage.output)) output"
+        case .cache:
+            total =
+                UsageWords.cachedPercent(t.usage).map { "\($0) % of input cached" } ?? "No input"
+        case .requests:
+            total =
+                UsageWords.requests(t.requests)
+                + (t.retries > 0 ? ", \(UsageWords.count(t.retries)) retried" : "")
+        }
+        // The total's words carry its figure.
+        lines.append(Line(ink: nil, value: "", name: total))
+        return UsageTip(head: head(p.key, unit: unit), lines: lines)
+    }
+
+    /// A request's tooltip: "Request 6 · Turn 3 · 09:31", then its parts and, when it
+    /// missed the cache, why.
+    public static func request(_ r: UsageRecord, number n: Int, utcOffset: Int) -> UsageTip {
+        let u = r.usage
+        let head =
+            "Request \(n) · \(UsageWords.kind(r.kind, turn: r.turn)) · "
+            + UsageWords.clock(atMs: r.atMs, utcOffset: utcOffset)
+        var lines = zip(UsageSeries.tokenParts, [u.cacheRead, u.input, u.cacheWrite, u.output])
+            .enumerated().map { i, pair in
+                Line(ink: .series(i), value: UsageWords.count(pair.1), name: pair.0.label)
+            }
+        if r.missedCache {
+            lines.append(
+                Line(
+                    ink: .warning, value: UsageWords.count(max(0, r.cacheExpect - u.cacheRead)),
+                    name: "missed the cache: \(UsageWords.missReason(r.cacheMiss ?? .unknown))"))
+        }
+        return UsageTip(head: head, lines: lines)
     }
 }

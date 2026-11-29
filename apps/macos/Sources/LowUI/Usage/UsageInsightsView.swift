@@ -201,17 +201,15 @@ struct UsageCalendarCard: View {
                 .overlay(alignment: .topLeading) {
                     if let i = shown, calendar.cells.indices.contains(i) {
                         let day = calendar.cells[i]
-                        TooltipView(
-                            "\(UsageWords.dayLabel(day.key) ?? day.key) · \(calendar.words(day.value))"
-                        )
-                        .fixedSize()
-                        .offset(
-                            x: min(
-                                Self.gutter + CGFloat(day.column) * (c + Self.gap),
-                                max(0, width - 180)),
-                            y: Self.monthRow + CGFloat(day.row + 1) * (c + Self.gap) + 4
-                        )
-                        .allowsHitTesting(false)
+                        TooltipView(calendar.day(day))
+                            .fixedSize()
+                            .offset(
+                                x: min(
+                                    Self.gutter + CGFloat(day.column) * (c + Self.gap),
+                                    max(0, width - 180)),
+                                y: Self.monthRow + CGFloat(day.row + 1) * (c + Self.gap) + 4
+                            )
+                            .allowsHitTesting(false)
                     }
                 }
                 .focusable(interactions: .activate)
@@ -268,10 +266,10 @@ struct UsageCalendarCard: View {
     }
 }
 
-/// Cache health (6.13, plan-frontier 3.4.5): the share of input read from the cache, the
-/// misses that could have been avoided and what they re-read; a bar of where the input
-/// came from (cached, fresh, written to the cache); how much of what the cache
-/// should have held was read back; and the misses by reason. "What is this?" explains.
+/// Cache health (6.13, plan-frontier 3.4.5): the share of input cached, the misses that
+/// could have been avoided and what they re-read; a bar of the input (cached, uncached,
+/// cache writes) with the exact figures; how much of what was expected from the cache was
+/// cached; what the cache saved; and the misses by reason. "What is this?" explains.
 struct UsageCacheCard: View {
     let health: UsageCacheHealth
     @State private var explaining = false
@@ -301,17 +299,17 @@ struct UsageCacheCard: View {
                         HStack(spacing: Tokens.Space.sp4) {
                             RoundedRectangle(cornerRadius: 2).fill(colors.color(part.slot))
                                 .frame(width: 10, height: 10)
-                            Text(part.label).foregroundStyle(look.color(.text))
-                            Text(UsageWords.compact(part.tokens))
-                                .foregroundStyle(look.color(.textMuted))
+                            Text(part.label).foregroundStyle(look.color(.textMuted))
+                            Text(UsageWords.count(part.tokens))
+                                .foregroundStyle(look.color(.text))
                         }
                     }
                     Spacer(minLength: 0)
                 }
                 .lowFont(.small, tabular: true)
                 .accessibilityHidden(true)
-                if let expected = health.expected {
-                    Text(expected)
+                ForEach([health.expected, health.saved].compactMap { $0 }, id: \.self) { line in
+                    Text(line)
                         .lowFont(.small, tabular: true)
                         .foregroundStyle(look.color(.textMuted))
                         .accessibilityHidden(true)
@@ -336,7 +334,7 @@ struct UsageCacheCard: View {
             } else {
                 LowIcon(.info, size: .small).foregroundStyle(look.color(.textMuted))
             }
-            Text(miss.words.prefix(1).uppercased() + miss.words.dropFirst())
+            Text(miss.name)
                 .lowFont(.small)
                 .foregroundStyle(look.color(.text))
             Text(miss.detail)
@@ -403,8 +401,8 @@ struct UsageCacheExplainer: View {
 }
 
 /// A session's waterfall (6.13): one bar a request in the order they ran, split into cached
-/// input, fresh input, what was written to the cache and output, with a little more room between
-/// turns. A request that missed the cache carries a mark in `text_strong` above it. One
+/// tokens, uncached input tokens, cache writes and output tokens, with a little more room
+/// between turns. A request that missed the cache carries a mark in `text_strong` above it. One
 /// `Canvas`; the geometry is kept until the requests or the width change.
 struct UsageWaterfallCard: View {
     let records: [UsageRecord]
@@ -423,7 +421,7 @@ struct UsageWaterfallCard: View {
         Card(padded: true) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 HStack {
-                    UsageCardTitle(UsageWords.waterfallTitle(fall.records.count, of: records.count))
+                    UsageCardTitle(UsageWords.waterfallTitle(records.count))
                     Spacer()
                 }
                 Canvas(opaque: false, rendersAsynchronously: false) { ctx, _ in
@@ -461,22 +459,29 @@ struct UsageWaterfallCard: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if let i = hovered, fall.records.indices.contains(i) {
-                        TooltipView(UsageWaterfall.tip(fall.records[i]))
-                            .fixedSize()
-                            .offset(x: min(Double(fall.slots[i].x), Double(max(0, width - 240))))
-                            .allowsHitTesting(false)
+                        TooltipView(
+                            UsageTip.request(
+                                fall.records[i], number: i + 1,
+                                utcOffset: TimeZone.current.secondsFromGMT(
+                                    for: Date(
+                                        timeIntervalSince1970: Double(fall.records[i].atMs) / 1000))
+                            ).text
+                        )
+                        .fixedSize()
+                        .offset(x: min(Double(fall.slots[i].x), Double(max(0, width - 240))))
+                        .allowsHitTesting(false)
                     }
                 }
                 .accessibility(
                     A11yDescriptor(
                         .image, A11y.requestsOfThisSession,
-                        value: UsageWaterfall.spoken(Array(fall.records.reversed()))),
+                        value: UsageWaterfall.spoken(records)),
                     grouping: .combine)
                 HStack(spacing: Tokens.Space.sp12) {
                     ForEach(Array(UsageSeries.tokenParts.enumerated()), id: \.offset) { i, part in
                         swatch(fills[i], part.label)
                     }
-                    swatch(fills[4], "Missed the cache")
+                    swatch(fills[4], UsageSeries.cacheParts[1].label)
                     Spacer(minLength: 0)
                 }
                 .accessibilityHidden(true)

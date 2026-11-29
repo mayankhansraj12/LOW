@@ -62,22 +62,31 @@ public enum UsageWords {
     public static let whatIsThis = "What is this?"
     /// Beside an `unknown` miss in Cache health.
     public static let unknownMiss = "nothing LOW did explains it"
-    /// "What is this?" in Cache health: docs/caching.md in short.
+    /// "What is this?" in Cache health: docs/caching.md in short
+    /// (`low_view::usage::CACHE_HELP`).
     public static let cacheExplainer = [
-        "Providers keep the start of a prompt they have just seen for a few minutes, and read "
-            + "it back at a fraction of the price. LOW keeps the start of every request the "
-            + "same, so each request can read the one before it from the cache.",
-        "A miss is a request that read back less than 80 % of what the cache should have "
-            + "held. Expired: more time passed between requests than the cache keeps them. "
-            + "Effort, model, tools or system prompt changed: the start of the prompt changed. "
-            + "Unknown: nothing LOW did explains it.",
-        "Local models keep their own cache and report no reads, so their input counts as "
-            + "fresh. More in docs/caching.md.",
+        "Providers keep the start of a conversation for a few minutes, and charge a fraction "
+            + "of the price to use it again. LOW keeps that start the same from one request to "
+            + "the next, so most of each request's input is cached.",
+        "A miss is a request that got less than 80 % of what the one before it sent from the "
+            + "cache. LOW names why: the cache expired, the effort, model, tools or system "
+            + "prompt changed, a new context began, or a rewind cut the conversation.",
+        "An unknown cause is the alarm: nothing LOW did explains it. low doctor lists the last "
+            + "ten. Local models keep their own cache and report none of it, so their input "
+            + "counts as uncached.",
     ]
+    /// The head of the Speed tile's popover.
+    public static let speedTitle = "Speed by who pays"
+    /// The popover without a measured speed.
+    public static let noSpeeds = "No speeds were measured in this range."
+    /// The Speed tile's value without a measured speed.
+    public static let notMeasured = "Not measured"
 
-    /// The waterfall's title: "Requests", or "The latest 80 of 140 requests".
-    public static func waterfallTitle(_ shown: Int, of all: Int) -> String {
-        shown < all ? "The latest \(shown) of \(all) requests" : "Requests"
+    /// The waterfall's title for a page of `n` requests: "Requests", or "The latest 78 of
+    /// 140 requests".
+    public static func waterfallTitle(_ n: Int) -> String {
+        n > UsageWaterfall.maxBars
+            ? "The latest \(UsageWaterfall.maxBars) of \(requests(n))" : "Requests"
     }
 
     // MARK: Money
@@ -133,7 +142,7 @@ public enum UsageWords {
     /// The Cost cell of a table row (`cell`) and its long form (`long`, a tooltip and the
     /// drill-down). `billing` is `nil` for a row that mixes classes (a day, a project).
     public static func costCell(
-        billing: Billing?, cost: Double?, unpriced: Int?, apiEquiv: Double?
+        billing: Billing?, cost: Double?, unpriced: Int?, apiEquiv: Double?, requests: Int = 1
     ) -> (cell: String, long: String) {
         let unpriced = unpriced ?? 0
         func metered() -> (cell: String, long: String)? {
@@ -152,7 +161,7 @@ public enum UsageWords {
             if apiEquiv != nil {
                 return (planCell(apiEquiv: apiEquiv), planLong(apiEquiv: apiEquiv))
             }
-            return (local, local)
+            return requests > 0 ? (local, local) : (money(0), money(0))
         }
     }
 
@@ -160,14 +169,16 @@ public enum UsageWords {
     public static func costCell(_ totals: UsageTotals, billing: Billing?, now: Bool = false)
         -> (cell: String, long: String)
     {
-        if now {
+        let t = totals
+        // At today's prices when the summary has them, else as recorded.
+        if now, t.costNowUsd != nil || t.unpricedNow != nil || t.apiEquivNowUsd != nil {
             return costCell(
-                billing: billing, cost: totals.costNowUsd, unpriced: totals.unpricedNow,
-                apiEquiv: totals.apiEquivNowUsd)
+                billing: billing, cost: t.costNowUsd, unpriced: t.unpricedNow,
+                apiEquiv: t.apiEquivNowUsd, requests: t.requests)
         }
         return costCell(
-            billing: billing, cost: totals.costUsd, unpriced: totals.unpriced,
-            apiEquiv: totals.apiEquivUsd)
+            billing: billing, cost: t.costUsd, unpriced: t.unpriced, apiEquiv: t.apiEquivUsd,
+            requests: t.requests)
     }
 
     /// A price per million tokens: `$4`, `$0.20`, `$0.125`.
@@ -222,7 +233,7 @@ public enum UsageWords {
     }
 
     /// Why a request missed the cache, in the Cache health card: "expired", "effort
-    /// changed".
+    /// changed" (`low_view::usage::miss_reason`).
     public static func missReason(_ m: CacheMiss) -> String {
         switch m {
         case .expired: "expired"
@@ -230,70 +241,15 @@ public enum UsageWords {
         case .model: "model changed"
         case .tools: "tools changed"
         case .system: "system prompt changed"
-        case .epoch: "new epoch"
+        case .epoch: "new context"
         case .rewind: "rewound"
-        case .unknown: "unknown"
+        case .unknown: "unknown cause"
         }
     }
 
-    /// Input exactly, with its parts: "Input 5,921,000 (3,680,000 cached · 61,000 written to
-    /// cache)".
-    public static func inputDetail(_ u: Usage) -> String {
-        var parts: [String] = []
-        if u.cacheRead > 0 { parts.append("\(count(u.cacheRead)) cached") }
-        if u.cacheWrite > 0 { parts.append("\(count(u.cacheWrite)) written to cache") }
-        let head = "Input \(count(read(u)))"
-        return parts.isEmpty ? head : head + " (" + parts.joined(separator: " · ") + ")"
-    }
-
-    /// Output exactly, with its reasoning: "Output 185,000 (21,000 reasoning)".
-    public static func outputDetail(_ u: Usage) -> String {
-        let head = "Output \(count(u.output))"
-        guard let r = u.reasoning, r > 0 else { return head }
-        return head + " (\(count(r)) reasoning)"
-    }
-
-    /// A row's tooltip, exactly: "Input 5,921,000 (3,680,000 cached · 61,000 written to
-    /// cache)", "Output 185,000 (21,000 reasoning)", "62 % of input cached", the cost.
-    public static func rowDetail(_ t: UsageTotals, cost: String) -> String {
-        var lines = [inputDetail(t.usage), outputDetail(t.usage)]
-        if let pct = cachedPercent(t.usage) { lines.append("\(pct) % of input cached") }
-        lines.append("\(requests(t.requests)) · \(time(ms: t.wallMs)) · \(cost)")
-        return lines.joined(separator: "\n")
-    }
-
-    /// A row as assistive technology reads it: "412 requests, 5,921,000 input tokens,
-    /// 3,680,000 cached, 62 percent cached, 185,000 output tokens, $2.45".
-    public static func rowSpoken(_ t: UsageTotals, cost: String) -> String {
-        var parts = [requests(t.requests), "\(count(read(t.usage))) input tokens"]
-        if t.usage.cacheRead > 0 { parts.append("\(count(t.usage.cacheRead)) cached") }
-        if let pct = cachedPercent(t.usage) { parts.append("\(pct) percent cached") }
-        parts.append("\(count(t.usage.output)) output tokens")
-        parts.append(cost)
-        return parts.joined(separator: ", ")
-    }
-
-    /// What a column of the table counts, for its header's tooltip.
-    public static func columnHelp(_ title: String) -> String {
-        switch title {
-        case "Input": "Input tokens: fresh, cached and written to the cache"
-        case "Cached": "Cached tokens: the part of the input read from the cache"
-        case "Output": "Output tokens, reasoning included"
-        case "Hit": "The share of the input read from the cache"
-        case "Tokens": "Input and output tokens"
-        case "Per request": "The cost of one request, on average"
-        default: title
-        }
-    }
-
-    /// The table's Per request cell: "$0.008", "~$0.009" for the plan at API prices, ""
-    /// with no money.
-    public static func perRequest(_ t: UsageTotals) -> String {
-        guard t.requests > 0 else { return "" }
-        let n = Double(t.requests)
-        if let cost = t.costUsd, cost > 0 { return money(cost / n) }
-        if let plan = t.apiEquivUsd, plan > 0 { return "~" + money(plan / n) }
-        return ""
+    /// The cache-hit share of a total's input: "95 %"; "–" without input.
+    public static func cachedShare(_ t: UsageTotals) -> String {
+        cachedPercent(t.usage).map { "\($0) %" } ?? "\u{2013}"
     }
 
     /// "1.4 s to first token".
@@ -301,13 +257,225 @@ public enum UsageWords {
         "\(InspectorWords.took(ms: ms)) to first token"
     }
 
-    /// The speed figures of some totals: "38.8 tok/s", "1.4 s to first token".
-    public static func speedParts(_ t: UsageTotals) -> [String] {
-        var out: [String] = []
-        if let tps = t.outTps, tps > 0 { out.append(StatusFormat.speed(tps)) }
-        if let ttft = t.ttftMs { out.append(firstToken(ms: ttft)) }
+    /// A speed: "27 tok/s", "18.4 tok/s".
+    public static func speed(_ tps: Double) -> String { StatusFormat.speed(tps) }
+
+    /// A value as the chart labels it: "$0.534", "1.3M", "90"; its max label adds " max".
+    public static func chartValue(_ v: Double, _ metric: UsageModel.Metric) -> String {
+        let n = Int(max(0, v).rounded())
+        switch metric {
+        case .cost: return money(v)
+        case .tokens, .cache: return compact(n)
+        case .requests: return count(n)
+        }
+    }
+
+    /// A value as a sentence or a row says it: "$0.534", "1.3M tokens", "803K cached", "90
+    /// requests" (`low_view::usage::value_words`).
+    public static func valueWords(_ v: Double, _ metric: UsageModel.Metric) -> String {
+        let n = Int(max(0, v).rounded())
+        switch metric {
+        case .cost: return money(v)
+        case .tokens: return "\(compact(n)) tokens"
+        case .cache: return "\(compact(n)) cached"
+        case .requests: return requests(n)
+        }
+    }
+
+    /// A value exactly, for a tooltip: "$0.534", "803,883", "90".
+    public static func exactValue(_ v: Double, _ metric: UsageModel.Metric) -> String {
+        metric == .cost ? money(v) : count(Int(max(0, v).rounded()))
+    }
+
+    // MARK: The tables (low_view::usage::TABLE_COLUMNS and REQUEST_COLUMNS)
+
+    /// The grouped table's columns, in order. Narrow, Time goes, then Requests, then Input
+    /// and Output become one column, `tokensColumn`.
+    public static let tableColumns = [
+        "Name", "Requests", "Input", "Cached", "Output", "Time", "Cost",
+    ]
+    /// Input and Output in one column, on a narrow page.
+    public static let tokensColumn = "Tokens"
+    /// The drill-down's request columns, in order. Narrow, Retries goes, then Reasoning,
+    /// Speed, First token and Took.
+    public static let requestColumns = [
+        "Time", "Kind", "Model", "Input", "Cached", "Output", "Reasoning", "Took",
+        "First token", "Speed", "Retries", "Cost",
+    ]
+
+    /// What a column of the grouped table counts, for its header's tooltip.
+    public static func columnHelp(_ label: String) -> String? {
+        switch label {
+        case "Input": "Input tokens: uncached, cached and cache writes"
+        case "Cached": "The share of the input that was cached"
+        case "Output": "Output tokens, reasoning included"
+        case "Tokens": "Input and output tokens"
+        case "Time": "Time spent on requests"
+        default: nil
+        }
+    }
+
+    /// A row's cell of the grouped table: its column, its words, and with "Current
+    /// prices" the recorded cost when it differs.
+    public struct RowCell: Equatable, Sendable {
+        public var column: String
+        public var text: String
+        public var recorded: String?
+    }
+
+    /// A row's number cells, in `tableColumns` order (`merged`: Input and Output as one
+    /// Tokens cell, "5,921,000 / 185,000"). "not reported" for tokens where every request
+    /// of the row is partial.
+    public static func rowCells(
+        _ t: UsageTotals, billing: Billing?, reprice: Bool, merged: Bool
+    ) -> [RowCell] {
+        let partial = t.requests > 0 && (t.partial ?? 0) >= t.requests
+        func tok(_ n: Int) -> String { partial ? notReported : count(n) }
+        let input = tok(read(t.usage))
+        let output = tok(t.usage.output)
+        var cost = costCell(t, billing: billing).cell
+        var recorded: String?
+        if reprice {
+            let now = costCell(t, billing: billing, now: true).cell
+            recorded = now == cost ? nil : cost
+            cost = now
+        }
+        var out = [RowCell(column: "Requests", text: count(t.requests))]
+        if merged {
+            let text = partial ? notReported : "\(input) / \(output)"
+            out.append(RowCell(column: tokensColumn, text: text))
+            out.append(RowCell(column: "Cached", text: cachedShare(t)))
+        } else {
+            out.append(RowCell(column: "Input", text: input))
+            out.append(RowCell(column: "Cached", text: cachedShare(t)))
+            out.append(RowCell(column: "Output", text: output))
+        }
+        out.append(RowCell(column: "Time", text: duration(ms: t.wallMs)))
+        out.append(RowCell(column: "Cost", text: cost, recorded: recorded))
         return out
     }
+
+    /// A row's accessible value: every figure, the columns a narrow window drops too,
+    /// "Requests 412, Input 5,921,000, Cached 62 %, Output 185,000, Time 1 h 27 min, Cost
+    /// $2.45".
+    public static func rowSpoken(_ t: UsageTotals, billing: Billing?, reprice: Bool) -> String {
+        rowCells(t, billing: billing, reprice: reprice, merged: false)
+            .map { "\($0.column) \($0.text)" }.joined(separator: ", ")
+    }
+
+    /// The drill-down's line under the session's title: "24 requests · 586K input · 62 %
+    /// cached · 9.1K output · 3 min · $0.743".
+    public static func sessionTotals(_ t: UsageTotals, billing: Billing?) -> String {
+        [
+            requests(t.requests), "\(compact(read(t.usage))) input",
+            "\(cachedShare(t)) cached", "\(compact(t.usage.output)) output",
+            duration(ms: t.wallMs), costCell(t, billing: billing).long,
+        ].joined(separator: " · ")
+    }
+
+    /// A total's figures in full, as its hover lists them (`low_view::usage::total_details`):
+    /// input (and the cached part of it), cache writes and reasoning where reported, output,
+    /// then the speeds and the cost.
+    public static func totalDetails(_ t: UsageTotals, billing: Billing?, now: Bool)
+        -> [(label: String, value: String)]
+    {
+        let u = t.usage
+        var out: [(label: String, value: String)] = [
+            ("Input tokens", count(read(u))),
+            (
+                "Cached tokens",
+                cachedPercent(u).map { "\(count(u.cacheRead)) · \($0) %" } ?? count(u.cacheRead)
+            ),
+        ]
+        if u.cacheWrite > 0 { out.append(("Cache writes", count(u.cacheWrite))) }
+        out.append(("Output tokens", count(u.output)))
+        if let r = u.reasoning, r > 0 { out.append(("Reasoning tokens", count(r))) }
+        out.append(("Requests", count(t.requests)))
+        if let ms = t.ttftMs { out.append(("First token", InspectorWords.took(ms: ms))) }
+        if let v = t.outTps, v > 0 { out.append(("Output speed", speed(v))) }
+        if let v = t.savedUsd, v > 0 { out.append(("Saved by the cache", money(v))) }
+        out.append(("Cost", costCell(t, billing: billing, now: now).long))
+        return out
+    }
+
+    /// The same as a tooltip's lines: "Input tokens 5,921,000".
+    public static func detailLines(_ t: UsageTotals, billing: Billing?, now: Bool) -> String {
+        totalDetails(t, billing: billing, now: now).map { "\($0.label) \($0.value)" }
+            .joined(separator: "\n")
+    }
+
+    // MARK: Who pays
+
+    /// Who pays, as the speeds name it: "Metered", "ChatGPT plan", "Local".
+    public static func billingName(_ b: Billing) -> String {
+        switch b {
+        case .metered: "Metered"
+        case .plan: planShort
+        case .local: local
+        case .unknown: "Other"
+        }
+    }
+
+    /// The Speed tile's popover: a line for each who-pays with a measured speed, "Metered
+    /// · 39 tok/s · 1.4 s to first token".
+    public static func speedLines(_ s: UsageSummary) -> [String] {
+        s.billing.filter { $0.totals.requests > 0 }.compactMap { b in
+            var parts = [billingName(b.billing)]
+            if let v = b.totals.outTps, v > 0 { parts.append(speed(v)) }
+            if let ms = b.totals.ttftMs { parts.append(firstToken(ms: ms)) }
+            return parts.count > 1 ? parts.joined(separator: " · ") : nil
+        }
+    }
+
+    /// Under Spend when a ChatGPT plan was used: "ChatGPT plan: about $0.548 at API
+    /// prices".
+    public static func planAPILine(_ s: UsageSummary, reprice: Bool) -> String? {
+        guard let t = s.billing.first(where: { $0.billing == .plan })?.totals else { return nil }
+        let api = reprice ? (t.apiEquivNowUsd ?? t.apiEquivUsd) : t.apiEquivUsd
+        return api.map { "\(planShort): about \(money($0)) at API prices" }
+    }
+
+    /// A line under the tiles for each class that has usage (`low_view::usage::class_lines`).
+    public struct ClassLine: Equatable, Sendable, Identifiable {
+        public enum Kind: Sendable { case local, plan, noPrice }
+        public var kind: Kind
+        /// "Local", "Included in your ChatGPT plan", "12 requests have no price".
+        public var label: String
+        /// "1.9M input, 88K output", "124K tokens"; may be empty.
+        public var detail: String
+        public var id: String { label }
+    }
+
+    /// Local, the plan, then the requests without a price.
+    public static func classLines(_ s: UsageSummary) -> [ClassLine] {
+        var out: [ClassLine] = []
+        for (billing, kind, name) in [
+            (Billing.local, ClassLine.Kind.local, local), (.plan, .plan, plan),
+        ] {
+            if let b = s.billing.first(where: { $0.billing == billing && $0.totals.requests > 0 }) {
+                let u = b.totals.usage
+                out.append(
+                    ClassLine(
+                        kind: kind, label: name,
+                        detail: "\(compact(read(u))) input, \(compact(u.output)) output"))
+            }
+        }
+        let unpriced = s.total.unpriced ?? 0
+        if unpriced > 0 {
+            // The tokens are known when the rows that hold only unpriced requests hold all.
+            let whole = s.rows.map(\.totals).filter {
+                ($0.unpriced ?? 0) == $0.requests && $0.requests > 0
+            }
+            var detail = ""
+            if whole.reduce(0, { $0 + $1.requests }) == unpriced {
+                let n = whole.reduce(0) { $0 + read($1.usage) + $1.usage.output }
+                detail = "\(compact(n)) tokens"
+            }
+            out.append(ClassLine(kind: .noPrice, label: haveNoPrice(unpriced), detail: detail))
+        }
+        return out
+    }
+
     public static func count(_ n: Int) -> String { StatusFormat.count(n) }
 
     /// The tokens a request read: fresh, from the cache and written to it.
@@ -315,9 +483,25 @@ public enum UsageWords {
         usage.input + usage.cacheRead + usage.cacheWrite
     }
 
-    /// Time spent: "58 min", "1 h 25 min", "31 s"; "0 s" for none.
-    public static func time(ms: Int) -> String {
-        ms <= 0 ? "0 s" : StatusFormat.estimate(Double(ms) / 1000)
+    /// Time spent on requests (`low_view::usage::duration`): "45 s", "58 min", "1 h 27
+    /// min", "2 h".
+    public static func duration(ms: Int) -> String {
+        let secs = (max(0, ms) + 500) / 1000
+        if secs < 60 { return "\(secs) s" }
+        let minutes = (secs + 30) / 60
+        switch (minutes / 60, minutes % 60) {
+        case (0, let m): return "\(m) min"
+        case (let h, 0): return "\(h) h"
+        case (let h, let m): return "\(h) h \(m) min"
+        }
+    }
+
+    /// A local time of day, "14:05", of a Unix time in milliseconds, `utcOffset` seconds
+    /// east of UTC (`low_view::usage::clock_time`).
+    public static func clock(atMs: Int, utcOffset: Int) -> String {
+        let secs = Int((Double(atMs) / 1000).rounded(.down)) + utcOffset
+        let ofDay = ((secs % 86_400) + 86_400) % 86_400
+        return pad(ofDay / 3600, 2) + ":" + pad(ofDay / 60 % 60, 2)
     }
 
     // MARK: Dates
@@ -545,30 +729,27 @@ public enum UsageWords {
         }
     }
 
-    /// A kind in the filter and in a request row: "Turn 6", "Sub-agent".
+    /// A request's kind chip: "Turn 6", "Sub-agent", "Benchmark"
+    /// (`low_view::usage::kind_chip`).
     public static func kind(_ k: UsageKind, turn: Int? = nil) -> String {
+        k == .turn ? turn.map { "Turn \($0)" } ?? "Turn" : kindName(k)
+    }
+
+    /// A kind as the kinds picker and a Kind row name it: "Turns", "Sub-agent"
+    /// (`low_view::usage::kind_name`).
+    public static func kindName(_ k: UsageKind) -> String {
         switch k {
-        case .turn: turn.map { "Turn \($0)" } ?? "Turn"
+        case .turn: "Turns"
         case .subAgent: "Sub-agent"
         case .compaction: "Compaction"
         case .prewarm: "Pre-warm"
-        case .bench: "Bench"
+        case .bench: "Benchmark"
         case .unknown: "Other"
         }
     }
 
-    /// The local class line: "Local · 1.9M input, 88K output".
-    public static func classDetail(_ t: UsageTotals) -> String {
-        "\(compact(read(t.usage))) input, \(compact(t.usage.output)) output"
-    }
-
-    /// The Cost cell's note under it in the totals card, when a plan was used.
-    public static func planAtAPI(_ usd: Double) -> String {
-        "ChatGPT plan: about \(money(usd)) at API prices"
-    }
-
-    /// The chart's accessible name: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25
-    /// Nov".
+    /// The chart's accessible name (`low_view::usage::chart_name`): "Cost per day, 23 to 29
+    /// Nov. Highest $0.534 on Wed 25 Nov"; ". No usage" when every bucket is empty.
     public static func chartName(
         metric: UsageModel.Metric, unit: SeriesUnit, from: String, to: String,
         highest: (key: String, value: Double)?
@@ -582,13 +763,7 @@ public enum UsageWords {
             }
         let head = "\(metric.label) per \(per), \(span(from, to))."
         guard let highest, highest.value > 0 else { return head + " No usage" }
-        let value: String =
-            switch metric {
-            case .cost: money(highest.value)
-            case .tokens: "\(tokens(Int(highest.value))) tokens"
-            case .cache: "\(tokens(Int(highest.value))) cached"
-            case .requests: requests(Int(highest.value))
-            }
+        let value = valueWords(highest.value, metric)
         let label = bucketLabel(highest.key)
         let at: String =
             if hour(highest.key) != nil {
@@ -606,5 +781,65 @@ public enum UsageWords {
     static func pad(_ n: Int, _ width: Int) -> String {
         let s = String(n)
         return String(repeating: "0", count: max(0, width - s.count)) + s
+    }
+}
+
+/// How one request of the drill-down reads (`low_view::usage::request_cells`).
+public enum UsageRequestWords {
+    /// "Turn 4 · claude-opus-5-5".
+    public static func name(_ r: UsageRecord) -> String {
+        "\(UsageWords.kind(r.kind, turn: r.turn)) · \(r.served ?? r.model)"
+    }
+
+    /// A request's cells, exactly, in `UsageWords.requestColumns` order; "not reported"
+    /// where its provider gave none.
+    public static func cells(_ r: UsageRecord, utcOffset: Int) -> [String] {
+        let u = r.usage
+        let none =
+            r.partial && u.input + u.cacheRead + u.cacheWrite + u.output == 0
+            && (u.reasoning ?? 0) == 0
+        func n(_ v: Int) -> String { none ? UsageWords.notReported : UsageWords.count(v) }
+        let cached =
+            none
+            ? UsageWords.notReported
+            : UsageWords.cachedPercent(u).map { "\(UsageWords.count(u.cacheRead)) · \($0) %" }
+                ?? UsageWords.count(u.cacheRead)
+        return [
+            UsageWords.clock(atMs: r.atMs, utcOffset: utcOffset),
+            UsageWords.kind(r.kind, turn: r.turn),
+            r.served ?? r.model,
+            n(UsageWords.read(u)),
+            cached,
+            n(u.output),
+            (u.reasoning ?? 0) > 0 ? UsageWords.count(u.reasoning ?? 0) : "",
+            InspectorWords.took(ms: r.wallMs),
+            r.ttftMs.map { InspectorWords.took(ms: $0) } ?? "",
+            speed(r).map(UsageWords.speed) ?? "",
+            r.retries > 0 ? "\(r.retries)" : "",
+            cost(r),
+        ]
+    }
+
+    /// The row's accessible value: every figure after the name's, "Time 09:31, Input 50,100,
+    /// Cached 48,000 · 95 %, Output 412, Took 8.4 s, …, Cost $0.027".
+    public static func spoken(_ r: UsageRecord, utcOffset: Int) -> String {
+        zip(UsageWords.requestColumns, cells(r, utcOffset: utcOffset))
+            .filter { !$0.1.isEmpty && $0.0 != "Kind" && $0.0 != "Model" }
+            .map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+    }
+
+    /// Output tokens a second after the first token, when it can be told.
+    public static func speed(_ r: UsageRecord) -> Double? {
+        guard let ttft = r.ttftMs else { return nil }
+        let writing = r.wallMs - ttft
+        guard r.usage.output > 0, writing > 0 else { return nil }
+        return Double(r.usage.output) * 1000 / Double(writing)
+    }
+
+    public static func cost(_ r: UsageRecord) -> String {
+        UsageWords.costCell(
+            billing: r.billing, cost: r.costUsd, unpriced: r.unpriced ? max(1, r.requests) : nil,
+            apiEquiv: r.apiEquivUsd, requests: r.requests
+        ).cell
     }
 }

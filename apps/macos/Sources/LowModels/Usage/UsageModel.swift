@@ -90,17 +90,21 @@ public final class UsageModel: AppPart {
         public var id: String { value }
     }
 
-    /// The table's columns, for sorting.
+    /// The table's columns, for sorting, in the order of `UsageWords.tableColumns`.
     public enum Column: String, Sendable, CaseIterable, Hashable {
         case name
         case requests
         case input
+        /// The share of the input that was cached.
         case cached
         case output
-        case hit
         case time
-        case perRequest
         case cost
+
+        /// Its header: `UsageWords.tableColumns`' word.
+        public var label: String {
+            UsageWords.tableColumns[Self.allCases.firstIndex(of: self) ?? 0]
+        }
     }
 
     /// Days narrowed to by a bar or a Day row, in place of the range.
@@ -109,16 +113,8 @@ public final class UsageModel: AppPart {
         public var to: String
     }
 
-    /// A line under the totals: one per class that has usage.
-    public struct ClassLine: Equatable, Sendable, Identifiable {
-        public enum Kind: Sendable { case local, plan, noPrice }
-        public var kind: Kind
-        /// "Local", "Included in your ChatGPT plan", "12 requests have no price".
-        public var label: String
-        /// "1900K read, 88K written".
-        public var detail: String?
-        public var id: String { label }
-    }
+    /// A line under the tiles: one per class that has usage.
+    public typealias ClassLine = UsageWords.ClassLine
 
     public typealias Tile = UsageTile
 
@@ -439,7 +435,7 @@ public final class UsageModel: AppPart {
     /// The choices of a picker, by label.
     public func choices(_ f: Filter) -> [Choice] {
         if f == .kind {
-            return Self.kinds.map { Choice(value: $0.rawValue, label: UsageWords.kind($0)) }
+            return Self.kinds.map { Choice(value: $0.rawValue, label: UsageWords.kindName($0)) }
         }
         var all = known[f] ?? [:]
         if let current = filters[f], all[current] == nil { all[current] = Self.label(f, current) }
@@ -450,7 +446,9 @@ public final class UsageModel: AppPart {
     /// A picker's label: "All models", or the one chosen.
     public func pickerLabel(_ f: Filter) -> String {
         guard let value = filters[f] else { return f.all }
-        if f == .kind { return UsageKind(rawValue: value).map { UsageWords.kind($0) } ?? value }
+        if f == .kind {
+            return UsageKind(rawValue: value).map { UsageWords.kindName($0) } ?? value
+        }
         return known[f]?[value] ?? Self.label(f, value)
     }
 
@@ -538,13 +536,11 @@ public final class UsageModel: AppPart {
             case .requests: Double(r.totals.requests)
             case .input: Double(UsageWords.read(r.totals.usage))
             case .output: Double(r.totals.usage.output)
-            case .hit: Double(UsageWords.cachedPercent(r.totals.usage) ?? -1)
             case .time: Double(r.totals.wallMs)
-            case .cached: Double(r.totals.usage.cacheRead)
-            case .perRequest:
-                r.totals.requests > 0
-                    ? ((r.totals.costUsd ?? r.totals.apiEquivUsd ?? 0) / Double(r.totals.requests))
-                    : 0
+            case .cached:
+                UsageWords.read(r.totals.usage) > 0
+                    ? Double(r.totals.usage.cacheRead) / Double(UsageWords.read(r.totals.usage))
+                    : -1
             case .cost:
                 (reprice ? r.totals.costNowUsd : r.totals.costUsd) ?? r.totals.apiEquivUsd ?? 0
             }
@@ -577,50 +573,10 @@ public final class UsageModel: AppPart {
     }
 
     /// The five tiles (6.13): Spend, Tokens, Cache, Speed and Work.
-    public var tiles: [Tile] {
-        UsageTile.tiles(summary, reprice: reprice, planNote: planAtAPI)
-    }
-
-    /// "ChatGPT plan: about $0.548 at API prices", under Cost.
-    public var planAtAPI: String? {
-        let t = summary?.total
-        let usd = reprice ? (t?.apiEquivNowUsd ?? t?.apiEquivUsd) : t?.apiEquivUsd
-        return usd.map(UsageWords.planAtAPI)
-    }
+    public var tiles: [Tile] { UsageTile.tiles(summary, reprice: reprice) }
 
     /// One line per class that has usage: Local, the plan, and no price.
-    public var classLines: [ClassLine] {
-        guard let summary else { return [] }
-        var out: [ClassLine] = []
-        func totals(_ b: Billing) -> UsageTotals? {
-            summary.billing.first { $0.billing == b && $0.totals.requests > 0 }?.totals
-        }
-        if let local = totals(.local) {
-            out.append(
-                ClassLine(
-                    kind: .local, label: UsageWords.local, detail: UsageWords.classDetail(local)))
-        }
-        if let plan = totals(.plan) {
-            out.append(
-                ClassLine(kind: .plan, label: UsageWords.plan, detail: UsageWords.classDetail(plan))
-            )
-        }
-        let unpriced = (reprice ? summary.total.unpricedNow : nil) ?? summary.total.unpriced ?? 0
-        if unpriced > 0 {
-            let none =
-                summary.group == .model
-                ? summary.rows.filter { $0.totals.costUsd == nil && ($0.totals.unpriced ?? 0) > 0 }
-                : []
-            let tokens = none.reduce(0) {
-                $0 + UsageWords.read($1.totals.usage) + $1.totals.usage.output
-            }
-            out.append(
-                ClassLine(
-                    kind: .noPrice, label: UsageWords.haveNoPrice(unpriced),
-                    detail: tokens > 0 ? "\(UsageWords.tokens(tokens)) tokens" : nil))
-        }
-        return out
-    }
+    public var classLines: [ClassLine] { summary.map(UsageWords.classLines) ?? [] }
 
     /// The model "Add a price…" names (6.13): its provider and id. The first none of whose
     /// requests has a price, else the first with an unpriced request.
@@ -658,6 +614,14 @@ public final class UsageModel: AppPart {
             series, groups: seriesGroups, metric: metric, hidden: hidden, now: reprice)
     }
 
+    /// The tooltip of the chart's bucket `i`, and its spoken line while it has focus.
+    public func tip(at i: Int) -> UsageTip? {
+        guard let summary, series.indices.contains(i) else { return nil }
+        return UsageTip.bucket(
+            series[i], unit: summary.seriesUnit, metric: metric, now: reprice,
+            groups: seriesGroups, hidden: hidden)
+    }
+
     /// The highest bucket of the chart by its metric (with Cache, its cached input), `nil`
     /// when every bucket is 0.
     public var highest: (key: String, value: Double)? {
@@ -678,8 +642,9 @@ public final class UsageModel: AppPart {
 
     /// "Where it went": the table's groups by the chart's metric, largest first.
     public var whereRows: [UsageWhereRow] {
-        UsageWhereRow.rows(
-            summary?.rows ?? [], metric: metric, reprice: reprice, legend: chartSeries.legend)
+        guard let summary else { return [] }
+        return UsageWhereRow.rows(
+            summary, metric: metric, reprice: reprice, legend: chartSeries.legend)
     }
 
     /// The Cache health card, when any input was read.
@@ -693,23 +658,9 @@ public final class UsageModel: AppPart {
         return UsageCalendar(days, metric: metric, today: today, now: reprice)
     }
 
-    /// The speeds by who pays, for the Speed tile's popover: "Metered · 38.8 tok/s · 1.4 s
-    /// to the first token".
-    public var speedLines: [String] {
-        guard let summary else { return [] }
-        return summary.billing.compactMap { b in
-            guard b.totals.requests > 0, b.totals.outTps != nil || b.totals.ttftMs != nil
-            else { return nil }
-            let who: String =
-                switch b.billing {
-                case .metered: "Metered"
-                case .plan: UsageWords.planShort
-                case .local: UsageWords.local
-                case .unknown: "Other"
-                }
-            return ([who] + UsageWords.speedParts(b.totals)).joined(separator: " · ")
-        }
-    }
+    /// The speeds by who pays, for the Speed tile's popover: "Metered · 39 tok/s · 1.4 s to
+    /// first token".
+    public var speedLines: [String] { summary.map(UsageWords.speedLines) ?? [] }
 
     /// Today, as the history keeps days.
     public var today: String {

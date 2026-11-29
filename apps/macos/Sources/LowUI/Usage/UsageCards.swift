@@ -66,14 +66,18 @@ struct UsageTileView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(tile.metric == nil ? tile.label : "Show \(tile.label.lowercased()) in the chart")
+        .help(
+            model.summary.map {
+                UsageWords.detailLines($0.total, billing: nil, now: model.reprice)
+            } ?? ""
+        )
         .accessibility(
             A11yDescriptor(.button, tile.label, value: tile.spoken, state: pressed ? .pressed : []),
             grouping: .combine
         )
         .lowPopover(isPresented: $speedsOpen) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
-                Text("Speed by who pays")
+                Text(UsageWords.speedTitle)
                     .lowFont(.smallStrong)
                     .foregroundStyle(look.color(.text))
                 ForEach(model.speedLines, id: \.self) { line in
@@ -82,7 +86,7 @@ struct UsageTileView: View {
                         .foregroundStyle(look.color(.textMuted))
                 }
                 if model.speedLines.isEmpty {
-                    Text("No speeds were measured in this range.")
+                    Text(UsageWords.noSpeeds)
                         .lowFont(.small)
                         .foregroundStyle(look.color(.textMuted))
                 }
@@ -157,8 +161,8 @@ struct UsageClassLines: View {
             Text(line.label)
                 .lowFont(.small)
                 .foregroundStyle(look.color(.text))
-            if let detail = line.detail {
-                Text("· " + detail)
+            if !line.detail.isEmpty {
+                Text("· " + line.detail)
                     .lowFont(.small, tabular: true)
                     .foregroundStyle(look.color(.textMuted))
                     .accessibilityHidden(true)

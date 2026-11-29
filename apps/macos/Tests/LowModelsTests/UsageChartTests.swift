@@ -57,13 +57,13 @@ struct UsageChartTests {
         #expect(UsageBars.layout(UsageSeries(metric: .cost), width: 880, height: 96).rects.isEmpty)
     }
 
-    @Test("a token bar is cached, fresh, written to cache and output, 2 pt apart, bottom up")
+    @Test("a token bar is cached, uncached, cache writes and output, 2 pt apart, bottom up")
     func tokenBars() throws {
         let s = try Self.summary()
         let series = UsageSeries.make(s.series, groups: [], metric: .tokens)
         #expect(
             series.legend.map(\.label) == [
-                "Cached input", "Fresh input", "Written to cache", "Output",
+                "Cached tokens", "Uncached input tokens", "Cache writes", "Output tokens",
             ])
         let bars = UsageBars.layout(series, width: 700, height: 160)
         for bar in 0..<7 {
@@ -74,19 +74,21 @@ struct UsageChartTests {
             }
             #expect(parts.filter(\.top).count == 1 && parts.last?.top == true)
         }
-        // Tooltips are exact, top of the stack first.
-        #expect(series.tips[2].map(\.value) == ["40,412", "13,325", "476,213", "803,883"])
-        #expect(series.heads[2] == "1,293,421 in · 40,412 out")
+        // Tooltips are exact, bottom of the stack first, then the total.
+        let tip = UsageTip.bucket(s.series[2], unit: .day, metric: .tokens, now: false)
+        #expect(tip.lines.map(\.value) == ["803,883", "476,213", "13,325", "40,412", ""])
+        #expect(tip.lines.last?.name == "1,293,421 input, 40,412 output")
     }
 
     @Test("the Cache metric draws cached input and what was expected but missed")
     func cacheBars() throws {
         let s = try Self.summary()
         let series = UsageSeries.make(s.series, groups: [], metric: .cache)
-        #expect(series.legend.map(\.label) == ["Cached input", "Missed the cache"])
+        #expect(series.legend.map(\.label) == ["Cached tokens", "Missed the cache"])
         // 25 Nov: 803,883 read of 847,572 expected.
         #expect(series.values[2] == [803_883, 43_689])
-        #expect(series.heads[2] == "62 % of input cached")
+        let tip = UsageTip.bucket(s.series[2], unit: .day, metric: .cache, now: false)
+        #expect(tip.lines.last?.name == "62 % of input cached")
         let name = UsageWords.chartName(
             metric: .cache, unit: .day, from: s.from, to: s.to,
             highest: (key: "2026-11-25", value: 803_883))
@@ -164,8 +166,7 @@ struct UsageChartTests {
     @Test("the tiles: Spend, Tokens, Cache, Speed and Work, with their notes")
     func tiles() throws {
         let s = try Self.summary()
-        let tiles = UsageTile.tiles(
-            s, reprice: false, planNote: "ChatGPT plan: about $0.548 at API prices")
+        let tiles = UsageTile.tiles(s, reprice: false)
         #expect(tiles.map(\.label) == ["Spend", "Tokens", "Cache", "Speed", "Work"])
         #expect(
             tiles.map(\.value) == [
@@ -194,30 +195,30 @@ struct UsageChartTests {
     @Test("Where it went ranks the groups by the metric, a share each")
     func whereRows() throws {
         let s = try Self.summary()
-        let rows = UsageWhereRow.rows(s.rows, metric: .cost, reprice: false, legend: [])
+        let rows = UsageWhereRow.rows(s, metric: .cost, reprice: false)
         #expect(rows.map(\.label) == ["claude-opus-5-5", "gpt-6.2-sol", "bonsai-2.5-27b", "gpt-x"])
-        #expect(rows.map(\.text) == ["$2.45", "Plan · ~$0.548", "Local", "no price"])
-        #expect(rows[0].spoken == "$2.45, 82 percent" && rows[0].fraction == 1)
-        let byCache = UsageWhereRow.rows(s.rows, metric: .cache, reprice: false, legend: [])
-        #expect(byCache.first?.text == "94 % cached")
+        #expect(rows.map(\.words) == ["$2.45", "Plan · ~$0.548", "Local", "no price"])
+        #expect(rows[0].spoken == "$2.45, 100 percent" && rows[0].fraction == 1)
+        #expect(rows[1].spoken == "Plan · ~$0.548" && rows[1].fraction == 0)
+        let byCache = UsageWhereRow.rows(s, metric: .cache, reprice: false)
+        #expect(byCache.first?.text == "3.1M cached · 84 %")
     }
 
     @Test("Cache health: the share cached, the avoidable misses, what they re-read, why")
     func health() throws {
         let h = try #require(UsageCacheHealth(Self.summary()))
-        #expect(h.line == "62 % of input read from cache · 6 avoidable misses · $1.08 re-read")
+        #expect(h.line == "62 % of input cached · 6 avoidable misses · $1.08 re-read")
+        #expect(h.spoken == "62 percent of input cached, 6 avoidable misses, $1.08 re-read")
+        #expect(h.misses.map(\.name) == ["Expired", "Effort changed", "Model changed"])
         #expect(
-            h.spoken == "62 percent of input read from cache, 6 avoidable misses, $1.08 re-read")
-        #expect(h.reasons == "expired 4 · effort changed 1 · model changed 1")
-        #expect(
-            h.expected == "3.7M of the 3.9M tokens expected from the cache were read back (95 %)")
+            h.expected == "3.7M of the 3.9M tokens expected from the cache were cached (95 %)")
         #expect(h.parts.map(\.tokens) == [3_680_000, 2_180_000, 61_000])
-        #expect(h.misses.first?.detail == "4 requests · 192K re-read · $0.864")
+        #expect(h.misses.first?.detail == "4 requests · 192K tok re-read · $0.864")
         #expect(!h.alarm)
         var none = try Self.summary()
         none.cacheMisses = []
         #expect(
-            UsageCacheHealth(none)?.line == "62 % of input read from cache · no avoidable misses")
+            UsageCacheHealth(none)?.line == "62 % of input cached · no avoidable misses")
         none.total.usage = Usage()
         #expect(UsageCacheHealth(none) == nil)
     }
@@ -246,18 +247,19 @@ struct UsageChartTests {
         let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: page))
         var records = try #require(all["records"]).decode(UsagePage.self).records
         records[0].cacheMiss = .expired
+        records[0].cacheExpect = 90_000
         let fall = UsageWaterfall.layout(records, width: 600, height: 96)
         #expect(fall.records.map(\.atMs) == records.map(\.atMs).reversed())
         #expect(fall.rects.filter { $0.part == 4 }.map(\.bar) == [records.count - 1])
         #expect(fall.rects.allSatisfy { $0.y >= 0 && $0.y + $0.height <= 96 })
         #expect(
             UsageWaterfall.spoken(records)
-                == "5 requests. Request 5 missed the cache: expired.")
+                == "5 requests. Request 5 missed the cache: expired")
         let many = Array(repeating: records[0], count: 300)
         #expect(UsageWaterfall.layout(many, width: 900, height: 96).rects.count <= UsageBars.budget)
     }
 
-    @Test("words: millions, requests, hours, the per-request cell, input and output exactly")
+    @Test("words: millions, requests, hours, the chart's name by the hour and the month")
     func words() {
         #expect(UsageWords.compact(999_999) == "1000K")
         #expect(
@@ -277,19 +279,6 @@ struct UsageChartTests {
                 metric: .cost, unit: .month, from: "2025-12-01", to: "2026-11-29",
                 highest: (key: "2026-03", value: 1))
                 == "Cost per month, 1 Dec 2025 to 29 Nov 2026. Highest $1.00 in Mar 2026")
-        let u = usage(input: 2_180_000, cacheRead: 3_680_000, cacheWrite: 61_000, output: 185_000)
-        #expect(
-            UsageWords.inputDetail(u)
-                == "Input 5,921,000 (3,680,000 cached · 61,000 written to cache)")
-        var withReasoning = u
-        withReasoning.reasoning = 21_000
-        #expect(UsageWords.outputDetail(withReasoning) == "Output 185,000 (21,000 reasoning)")
-        var t = UsageTotals()
-        t.requests = 4
-        t.costUsd = 0.1
-        #expect(UsageWords.perRequest(t) == "$0.025")
-        t.costUsd = nil
-        #expect(UsageWords.perRequest(t) == "")
         #expect(UsageWords.missReason(.system) == "system prompt changed")
     }
 }

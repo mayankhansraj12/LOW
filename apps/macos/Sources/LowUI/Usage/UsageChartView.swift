@@ -57,7 +57,7 @@ struct UsageChartCard: View {
     /// "$0.534 max".
     private func maxLabel(_ s: UsageSeries) -> String? {
         s.highest.map {
-            UsageSeries.words($0.value, s.metric == .cache ? .tokens : s.metric) + " max"
+            UsageWords.chartValue($0.value, s.metric) + " max"
         }
     }
 }
@@ -128,7 +128,12 @@ struct UsageChart: View {
         }
         .frame(height: CGFloat(height))
         .frame(maxWidth: .infinity)
-        .accessibility(A11yDescriptor(.image, model.chartName), grouping: .combine)
+        .accessibility(
+            A11yDescriptor(
+                .image, model.chartName,
+                value: (focused ? selected.flatMap { model.tip(at: $0)?.spoken } : nil) ?? ""),
+            grouping: .combine
+        )
         .onAppear { enter() }
         .onChange(of: model.version) { enter() }
         .onChange(of: rangeKey) {
@@ -183,7 +188,7 @@ struct UsageChart: View {
         )
         .overlay(alignment: .topLeading) {
             if let i = shown, series.keys.indices.contains(i) {
-                UsageChartTip(series: series, bucket: i)
+                model.tip(at: i).map { UsageChartTip(tip: $0) }
                     .fixedSize()
                     .offset(x: tipX(bars, i, width: width), y: 4)
                     .allowsHitTesting(false)
@@ -288,32 +293,32 @@ struct UsageBarsCanvas: View, @preconcurrency Animatable {
     }
 }
 
-/// The tooltip of a bucket: its value in `text_strong` first, then when, then a row for
-/// every series at that bucket, each keyed by a short stroke of its colour.
+/// The tooltip of a bucket (`low_view::usage::bucket_tip`): when, then a row for every
+/// series at that bucket, each keyed by a short stroke of its colour, then the total.
 struct UsageChartTip: View {
-    let series: UsageSeries
-    let bucket: Int
+    let tip: UsageTip
     @Environment(\.look) private var look
 
     var body: some View {
         let colors = UsageChartColors(look.palette)
         VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp6) {
-                Text(series.heads[bucket])
-                    .lowFont(.smallStrong, tabular: true)
-                    .foregroundStyle(look.color(.textStrong))
-                Text(UsageWords.bucketLabel(series.keys[bucket]))
-                    .lowFont(.small)
-                    .foregroundStyle(look.color(.textMuted))
-            }
-            ForEach(Array(series.tips[bucket].enumerated()), id: \.offset) { _, tip in
+            Text(tip.head)
+                .lowFont(.smallStrong)
+                .foregroundStyle(look.color(.textStrong))
+            ForEach(Array(tip.lines.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: Tokens.Space.sp6) {
-                    Capsule().fill(colors.color(tip.slot)).frame(width: 10, height: 2)
-                    Text(tip.value)
+                    if let slot = line.ink?.slot {
+                        Capsule().fill(colors.color(slot)).frame(width: 10, height: 2)
+                    } else {
+                        Color.clear.frame(width: 10, height: 2)
+                    }
+                    if !line.value.isEmpty {
+                        Text(line.value)
+                            .lowFont(.smallStrong, tabular: true)
+                            .foregroundStyle(look.color(.textStrong))
+                    }
+                    Text(line.name)
                         .lowFont(.small, tabular: true)
-                        .foregroundStyle(look.color(.text))
-                    Text(tip.label)
-                        .lowFont(.small)
                         .foregroundStyle(look.color(.textMuted))
                         .lineLimit(1)
                 }
@@ -321,7 +326,7 @@ struct UsageChartTip: View {
         }
         .padding(.vertical, Tokens.Space.sp6)
         .padding(.horizontal, Tokens.Space.sp8)
-        .frame(maxWidth: 220, alignment: .leading)
+        .frame(maxWidth: 260, alignment: .leading)
         .floatingSurface(.overlay, corner: Tokens.Radius.sm)
         .accessibilityHidden(true)
     }

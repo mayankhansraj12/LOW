@@ -65,12 +65,11 @@ struct UsageModelTests {
                 "Spend: $2.45 (ChatGPT plan: about $0.548 at API prices)",
                 "Tokens: 6.1M (5.9M input · 185K output)", "Cache: 62 % cached (saved $13.95)",
                 "Speed: 27 tok/s (1.4 s to first token)",
-                "Work: 412 requests (1 h 25 min · 3 retried)",
+                "Work: 412 requests (1 h 27 min · 3 retried)",
             ])
         #expect(model.classLines.first?.detail == "1.9M input, 88K output")
         #expect(model.canExport && model.cacheHealth != nil && model.calendar == nil)
         #expect(model.whereRows.count == 4)
-        #expect(model.planAtAPI == "ChatGPT plan: about $0.548 at API prices")
         #expect(
             model.classLines.map(\.label) == [
                 "Local", "Included in your ChatGPT plan", "12 requests have no price",
@@ -256,7 +255,8 @@ struct UsageModelTests {
         let first = model.cost(model.rows[0])
         #expect(first.cell == "$0.242 +" && first.recorded == "$0.237 +")
         #expect(model.tiles[0].value == "$2.49")
-        #expect(model.tiles[0].note == "estimate · $2.45 recorded")
+        // The plan's worth at API prices wins Spend's note, as low_view::usage::tiles says.
+        #expect(model.tiles[0].note == "ChatGPT plan: about $0.548 at API prices")
     }
 
     @Test("stacking asks with series_by; the legend hides a series but never the last")
