@@ -151,7 +151,7 @@ mod narration {
             "an empty block is no note"
         );
         // Echoed back unchanged, as the thinking block it is.
-        let second = &mock.requests.lock().unwrap()[1];
+        let second = mock.requests.lock().unwrap()[1].clone();
         assert!(matches!(
             &second.messages[1].content[0],
             ContentBlock::Thinking { text, .. } if text == "I'll run the parser tests first."

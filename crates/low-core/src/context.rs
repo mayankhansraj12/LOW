@@ -280,10 +280,7 @@ impl ContextEngine {
         self.epoch_items()
             .iter()
             .rev()
-            .find_map(|i| match i.message.control {
-                Some(Control::Effort { level }) => Some(level),
-                None => None,
-            })
+            .find_map(|i| i.message.control.map(|Control::Effort { level }| level))
     }
 
     /// Append a control message (an effort change from here on): an item of its own, so
