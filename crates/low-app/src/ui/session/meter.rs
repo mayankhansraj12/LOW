@@ -10,6 +10,7 @@
 use crate::OpSink;
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Fit, Look, Type, look};
 use crate::ui::widgets::{Button, Popover, focus_ring, painter, state, tooltip};
 use egui::{
@@ -17,6 +18,7 @@ use egui::{
 };
 use low_types::{Categories, Command, ContextMeter, Op};
 use low_view::format::{self, Meter, MeterState};
+use low_view::motion::{Curve, Settle, Spring};
 
 /// The meter button is 20 high (ui-spec.md 5.18; not a token).
 const HEIGHT: f32 = 20.0;
@@ -162,11 +164,24 @@ pub fn meter(
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
-    let m = props.view();
+    let mut m = props.view();
     let w = width(ui, props);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, HEIGHT), Sense::click());
     let st = state(ui, &resp, true, None);
     let warn = m.state != MeterState::Ok;
+    // The fill glides to a new value on `smooth`; crossing a mark upwards pulses the bar
+    // once (plan-frontier 1.7 #16).
+    let ctx = ui.ctx().clone();
+    let id = resp.id.with("low-meter");
+    m.fill = Motion::spring(
+        &ctx,
+        id.with("fill"),
+        m.fill,
+        Spring::smooth(),
+        Settle::UNIT,
+    )
+    .clamp(0.0, 1.0);
+    let pulse = pulse(&ctx, id, m.state, t.motion.slow_ms);
     if ui.is_rect_visible(rect) {
         let p = painter(ui);
         if st.hovered || Popover::is_open(ui.ctx(), resp.id) {
@@ -190,6 +205,18 @@ pub fn meter(
             vec2(t.size.fixed.meter_bar_w, t.size.fixed.meter_bar_h),
         );
         paint_bar(&p, &look, bar, &m);
+        if pulse > 0.0 {
+            let color = match m.state {
+                MeterState::Critical => c.meter_crit,
+                _ => c.meter_warn,
+            };
+            p.rect_stroke(
+                bar.expand(1.0 + 3.0 * (1.0 - pulse)),
+                theme::corner(BAR_RADIUS + 2.0),
+                Stroke::new(1.5, color.gamma_multiply(pulse)),
+                StrokeKind::Outside,
+            );
+        }
         if !props.bar_only {
             let ink = if warn { c.text } else { c.text_muted };
             let g = look.layout_numbers(ui.ctx(), &m.label, Type::Small, ink, Fit::Extend);
@@ -210,6 +237,36 @@ pub fn meter(
     }
     popover(ui, &resp, props, &m, sink, out);
     resp
+}
+
+/// How far the meter's one pulse has to go, 1 to 0 over `ms`: it starts when the state
+/// rises across a mark (ok to warning, warning to critical), never on the first frame or
+/// on the way down.
+fn pulse(ctx: &egui::Context, id: Id, now: MeterState, ms: u32) -> f32 {
+    let rank = |s: MeterState| match s {
+        MeterState::Ok => 0u8,
+        MeterState::Warning => 1,
+        MeterState::Critical => 2,
+    };
+    let key = id.with("state");
+    let (was, mut pulses) = ctx
+        .data(|d| d.get_temp::<(u8, u32)>(key))
+        .unwrap_or((rank(now), 0));
+    if rank(now) > was {
+        pulses += 1;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, (rank(now), pulses)));
+    if pulses == 0 {
+        return 0.0;
+    }
+    Motion::tween_from(
+        ctx,
+        id.with("pulse").with(pulses),
+        Some(1.0),
+        0.0,
+        ms,
+        Curve::exit(),
+    )
 }
 
 /// The bar: track, fill and the two marks (ui-spec.md 5.18).
@@ -449,6 +506,38 @@ mod tests {
             compact_at: 57_600,
             epoch: 2,
         }
+    }
+
+    /// Crossing a mark upwards pulses once, over 320 ms; the first frame, the same state
+    /// and the way down do not (plan-frontier 1.7 #16).
+    #[test]
+    fn crossing_a_mark_upwards_pulses_once() {
+        let ctx = egui::Context::default();
+        let id = Id::new("meter");
+        let frame = |state: MeterState| {
+            let mut v = 0.0;
+            let input = egui::RawInput {
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| v = pulse(ui.ctx(), id, state, 320));
+            out.textures_delta.clear();
+            v
+        };
+        assert_eq!(frame(MeterState::Ok), 0.0, "the first frame");
+        assert_eq!(frame(MeterState::Ok), 0.0);
+        assert!(frame(MeterState::Warning) > 0.9, "crossing warn_at");
+        let mut frames = 0;
+        while frame(MeterState::Warning) > 0.0 {
+            frames += 1;
+            assert!(frames < 30, "still pulsing");
+        }
+        assert!(frames >= 15, "{frames} frames");
+        assert_eq!(frame(MeterState::Ok), 0.0, "down: no pulse");
+        assert!(
+            frame(MeterState::Critical) > 0.9,
+            "up two at once: one pulse"
+        );
     }
 
     /// The popover of ui-spec.md 5.18, row for row.
