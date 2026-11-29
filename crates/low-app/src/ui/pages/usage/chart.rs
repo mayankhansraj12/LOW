@@ -106,10 +106,20 @@ pub(super) fn show(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>) {
             } else {
                 parts_key(ui, u.metric, &ink);
             }
-            let b = words::bars(&series, u.metric, now, st, 1.0, 1.0);
-            if b.max > 0.0 {
+            // The top of the scale, worked out once for the geometry's key.
+            let mem = ui.scope_id().with("usage-chart-max");
+            let k = key(u);
+            let max = match ui.ctx().data(|d| d.get_temp::<(u64, f64)>(mem)) {
+                Some((at, max)) if at == k => max,
+                _ => {
+                    let max = words::bars(&series, u.metric, now, st, 1.0, 1.0).max;
+                    ui.ctx().data_mut(|d| d.insert_temp(mem, (k, max)));
+                    max
+                }
+            };
+            if max > 0.0 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let max = format!("{} max", words::chart_value(b.max, u.metric));
+                    let max = format!("{} max", words::chart_value(max, u.metric));
                     numbers(ui, &max, Type::Small, c.text_muted);
                 });
             }
