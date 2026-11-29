@@ -123,10 +123,12 @@ pub trait ModelSource: Send + Sync {
 /// What [`ModelSource::ready`] learnt of a ready model, applied before a request is built.
 #[derive(Clone, Debug)]
 pub struct ModelFacts {
-    /// The context window the server provides (its `n_ctx`).
+    /// The context window the server provides (its `n_ctx`), or the one a cloud model's
+    /// provider names (a ChatGPT plan model that opened on a provisional window).
     pub window: u32,
     pub read_tps: Option<f32>,
-    pub server: ServerStatus,
+    /// A local model's server; `None` for a cloud model.
+    pub server: Option<ServerStatus>,
     pub thinking: Option<ThinkingProfile>,
 }
 
@@ -3050,9 +3052,11 @@ impl Engine {
     /// Apply what a ready model reported: its server, its real window and reading speed
     /// (the context budgets follow), and its thinking profile.
     fn apply_facts(&mut self, facts: ModelFacts) {
-        if self.cfg.server.as_ref() != Some(&facts.server) {
-            let ServerStatus { port, ctx, .. } = facts.server;
-            self.cfg.server = Some(facts.server);
+        if let Some(server) = facts.server
+            && self.cfg.server.as_ref() != Some(&server)
+        {
+            let ServerStatus { port, ctx, .. } = server;
+            self.cfg.server = Some(server);
             self.emit(Event::Server(ServerEvent::Ready { ctx, port }));
         }
         if let Some(thinking) = facts.thinking
@@ -7825,12 +7829,12 @@ mod tests {
         ModelFacts {
             window,
             read_tps: None,
-            server: ServerStatus {
+            server: Some(ServerStatus {
                 model: model.into(),
                 port,
                 ctx: window,
                 ready: true,
-            },
+            }),
             thinking: None,
         }
     }

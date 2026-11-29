@@ -32,6 +32,7 @@ use low_types::{
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 /// The models of one signed-in ChatGPT slot whose sign-in allows plan use.
 #[derive(Clone, Debug, PartialEq)]
@@ -495,7 +496,14 @@ pub struct HostModels {
     user: OnceLock<UserKey>,
     /// The hub's key of the session's local model, when it has one.
     local: Mutex<Option<String>>,
+    /// The ChatGPT plan model whose window this session's engine has settled
+    /// ([`HostModels::plan_window`]).
+    settled: Mutex<Option<ModelRef>>,
 }
+
+/// How long a session's first request waits for its ChatGPT plan model's window
+/// ([`wiring::chatgpt_window`]) before it goes on with the provisional one.
+const PLAN_WINDOW_WAIT: Duration = Duration::from_secs(5);
 
 impl HostModels {
     pub fn new(env: Arc<ModelsEnv>, local: Option<String>) -> Self {
@@ -503,7 +511,48 @@ impl HostModels {
             env,
             user: OnceLock::new(),
             local: Mutex::new(local),
+            settled: Mutex::new(None),
         }
+    }
+
+    /// A new engine starts on this source (opening, or waking from hibernation): its
+    /// ChatGPT plan model's window is settled again before its first request.
+    pub fn engine_started(&self) {
+        *self.settled.lock().unwrap() = None;
+    }
+
+    /// A ChatGPT plan model's window, once for each engine and model: the session opened
+    /// without asking the network ([`ModelRequest::window_later`]), so the window may be
+    /// provisional. `None` for other models, or when the plan does not say in time.
+    async fn plan_window(&self, model: &ModelRef) -> Option<ModelFacts> {
+        if self.env.targets.is_some() {
+            return None;
+        }
+        let cfg = (self.env.config)();
+        if crate::settings::provider_kind(&cfg, &model.provider) != ProviderType::Chatgpt {
+            return None;
+        }
+        {
+            let mut settled = self.settled.lock().unwrap();
+            if settled.as_ref() == Some(model) {
+                return None;
+            }
+            *settled = Some(model.clone());
+        }
+        let ask = wiring::chatgpt_window(
+            &cfg,
+            &self.env.keys,
+            &self.env.chatgpt,
+            &model.provider,
+            &model.model,
+        );
+        let window = tokio::time::timeout(PLAN_WINDOW_WAIT, ask).await.ok()??;
+        Some(ModelFacts {
+            window,
+            read_tps: None,
+            server: None,
+            thinking: None,
+        })
     }
 
     /// The session is `user`: it uses its local model from now on.
@@ -572,7 +621,7 @@ impl ModelSource for HostModels {
         cancel: &CancellationToken,
     ) -> Result<Option<ModelFacts>, String> {
         if !self.served(model) {
-            return Ok(None);
+            return Ok(self.plan_window(model).await);
         }
         let hub = &self.env.hub;
         let key = self.key_of(model);
@@ -621,12 +670,12 @@ impl ModelSource for HostModels {
         Ok(Some(ModelFacts {
             window,
             read_tps: target.read_tps,
-            server: ServerStatus {
+            server: Some(ServerStatus {
                 model: key.clone(),
                 port: target.record.port,
                 ctx: window,
                 ready: true,
-            },
+            }),
             thinking: target.thinking,
         }))
     }
@@ -635,6 +684,7 @@ impl ModelSource for HostModels {
         let cfg = (self.env.config)();
         let req = ModelRequest {
             model: Some(to.to_string()),
+            window_later: true,
             ..Default::default()
         };
         let (key, target) = match &self.env.targets {
@@ -674,6 +724,8 @@ impl ModelSource for HostModels {
             self.env.hub.retain(k, user.clone());
         }
         *self.local.lock().unwrap() = key;
+        // A ChatGPT plan model's window is settled before the next request.
+        *self.settled.lock().unwrap() = None;
         let model_ref = target.label.parse().unwrap_or_else(|_| to.clone());
         Ok(ModelSwap {
             provider: target.provider,

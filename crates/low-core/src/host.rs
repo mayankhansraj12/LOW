@@ -1767,8 +1767,11 @@ impl Host {
         models: Option<Arc<HostModels>>,
         resume_kind: ResumeKind,
     ) -> Result<(EngineHandle, String, Arc<HostModels>), HostError> {
+        // Never the network for a ChatGPT plan model's window: it is settled before the
+        // session's first request, so a slow network does not hold up showing the session.
         let req_model = ModelRequest {
             model,
+            window_later: true,
             ..Default::default()
         };
         let hub = &self.inner.hub;
@@ -1795,6 +1798,7 @@ impl Host {
         };
         let models = models
             .unwrap_or_else(|| Arc::new(HostModels::new(self.inner.models_env.clone(), local)));
+        models.engine_started();
         let label = target.label.clone();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
@@ -3886,6 +3890,92 @@ mod tests {
         wait_for(&mut rx, |e| *e == AppEvent::ModelsChanged).await;
         assert!(plan(&host.model_rows()) > 0);
         assert!(!host.inner.models.lock().unwrap().unread);
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Sign `host` in to the fake's ChatGPT plan, on the slot `chatgpt`.
+    async fn sign_in_to(host: &Host, paths: &Paths, fake: &crate::auth::fake::FakeOpenAi) {
+        use crate::auth::chatgpt::{LoginOptions, LoginProgress, login};
+        let keys = host.inner.jobs.env().keys.clone();
+        let (tx, mut urls) = mpsc::unbounded_channel();
+        let on = move |p: LoginProgress| {
+            if let LoginProgress::OpenUrl(u) = p {
+                let _ = tx.send(u);
+            }
+        };
+        let browser = async {
+            if let Some(url) = urls.recv().await {
+                fake.browse(&url).await.unwrap();
+            }
+        };
+        let opts = LoginOptions {
+            slot: "chatgpt".into(),
+            timeout: Duration::from_secs(10),
+            ..LoginOptions::default()
+        };
+        let ep = fake.endpoints();
+        let cancel = low_providers::CancellationToken::new();
+        let (r, ()) = tokio::join!(login(&keys, paths, &ep, opts, &on, cancel), browser);
+        assert!(r.unwrap().account.plan_usage);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chatgpt_session_opens_without_waiting_for_the_plans_model_list() {
+        use crate::auth::fake::FakeOpenAi;
+        let fake = FakeOpenAi::start().await;
+        let (home, paths) = home_with("plan-open", "");
+        std::fs::create_dir_all(home.join("proj")).unwrap();
+        let mut cfg = HostConfig::new(paths.clone());
+        cfg.endpoints = crate::setup::Endpoints::all_at(&fake.url);
+        cfg.key_store = Some(Arc::new(crate::secrets::MemoryKeyStore::new()));
+        let (host, _rx) = Host::start(cfg);
+        sign_in_to(&host, &paths, &fake).await;
+        let project = host.add_project(&home.join("proj")).unwrap();
+        // The plan's model list takes far longer to come than opening may.
+        let slow = Duration::from_secs(4);
+        fake.set_delay("/v1/models", slow);
+        let open = async |req: OpenSession| {
+            let t = std::time::Instant::now();
+            let s = tokio::time::timeout(slow, host.open(req))
+                .await
+                .expect("opening waited for the plan's model list")
+                .unwrap();
+            assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+            let (snap, _) = s.engine.attach().await.unwrap();
+            (s, snap)
+        };
+
+        // Never read before: a provisional window, and no request at all.
+        let (s, snap) = open(OpenSession::New {
+            project: project.id.clone(),
+            model: Some("chatgpt/gpt-6.1-sol".into()),
+        })
+        .await;
+        assert_eq!(snap.meter.window, 128_000);
+        assert!(fake.requests_to("/v1/models").is_empty());
+        // The first turn settles it from the plan's list before its request.
+        fake.set_delay("/v1/models", Duration::ZERO);
+        turn(&s, "Hi", low_types::Decision::AllowOnce).await;
+        let (snap, _) = s.engine.attach().await.unwrap();
+        assert_eq!(snap.meter.window, 200_000, "the plan's window");
+        assert_eq!(fake.requests_to("/v1/models").len(), 1);
+        host.close(&s.id);
+
+        // Resumed, with the list as it was read: its window at once, still no request.
+        fake.set_delay("/v1/models", slow);
+        let (s, snap) = open(OpenSession::Resume {
+            project: project.id.clone(),
+            id: s.id.clone(),
+        })
+        .await;
+        assert_eq!(snap.meter.window, 200_000);
+        turn(&s, "Again", low_types::Decision::AllowOnce).await;
+        assert_eq!(
+            fake.requests_to("/v1/models").len(),
+            1,
+            "nothing to ask again"
+        );
         host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
