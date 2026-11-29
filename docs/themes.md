@@ -5,8 +5,8 @@ one; the choice is remembered. `ui.theme` in `config.toml` sets the starting the
 
 | Built-in | |
 |---|---|
-| `low-dark` | the default |
-| `low-light` | for light terminals |
+| `low-dark` | the default: LOW's ink, lifted into four steps, with paper text |
+| `low-light` | paper, with LOW's ink as its text; for light terminals |
 | `high-contrast` | strong colours on black |
 | `mono` | no colour; used automatically when `NO_COLOR` is set |
 
@@ -41,8 +41,8 @@ Every colour is a `#rrggbb` hex value:
 |---|---|
 | `background`, `surface`, `border` | the screen, panels and dialogs, their borders |
 | `text`, `text_muted` | normal and secondary text |
-| `accent`, `selection` | highlights, the focused item, selected text |
-| `user`, `assistant`, `thinking`, `tool` | each kind of message |
+| `accent`, `selection` | the light: focus, links, what is running; selected text |
+| `user`, `assistant`, `thinking`, `tool` | each kind of message (`tool` is a tool's verb, best kept neutral) |
 | `success`, `warning`, `error` | results and notices |
 | `code` | inline code and code blocks |
 | `diff_add`, `diff_del` | added and removed lines in edit previews |
@@ -74,14 +74,24 @@ sidebar = "#14151c"
 | `text_disabled` | disabled labels, line numbers in diffs | `text_muted`, towards `background` |
 | `accent_hover`, `accent_pressed` | a primary button when hovered and pressed | `accent`, lighter and darker |
 | `on_accent`, `on_error` | text and icons on `accent` and `error` fills | a dark shade of the fill, or white when that reads better |
+| `quiet` | what the agent did, receding beside its answer: trace rows and reasoning | `text_muted`, a little towards `background`; still 4.5 : 1 on `background` |
+| `error_quiet`, `warning_quiet`, `success_quiet` | the marks of failures the agent handled, and other quiet marks | half way from `error`, `warning`, `success` to `text_muted` |
+| `diff_add_quiet`, `diff_del_quiet` | line counts at rest (`+18 −4`) | `diff_add`, `diff_del`, towards `text_muted` |
+| `primary`, `on_primary` | the primary button and its label: paper on ink, ink on paper | `text_strong`'s mix, and `background` |
+| `raised` | the composer, cards, an opened step | `surface`, a little towards `text` (light themes: towards white) |
 
 Light themes have their own mixes, again towards more contrast: there `text_strong` is
 darker than `text` and `accent_hover` darker than `accent`. The exact rules are the
 `[derive]` tables of `docs/design/tokens.toml`.
 
 Hover, pressed and selected rows, the soft fills of chips and banners, the fills of added
-and removed lines, the dimming behind dialogs and the shadow are translucent layers of
-your colours. They always follow the colours and cannot be set.
+and removed lines, the dimming behind dialogs, the shadow, the 1 pt `highlight` on the top
+edge of raised surfaces and the composer's focus `glow` (`accent`, faint) are translucent
+layers of your colours. They always follow the colours and cannot be set.
+
+A theme written before these roles existed keeps working: every one of them is mixed from
+its twenty colours.
 
 Keep text readable: `text`, `text_muted` and the status colours should reach 4.5 : 1 against
-`background`, `surface`, `sidebar` and `overlay`.
+`background`, `surface`, `sidebar` and `overlay`, and `quiet` against `background` and
+`surface`. The built-in themes' figures are in ui-spec.md 3.4.

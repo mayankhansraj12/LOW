@@ -6,7 +6,47 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Ink, paper and one light.** Both apps and the terminal take a new palette from LOW's
+  brand ink (`#15151f`): `low-dark` lifts the ink into its surfaces, `low-light` is paper
+  with the ink as its text, and `accent` is the ink's own hue, lit (`#8f9dff` dark,
+  `#3340c2` light): the colour of what is alive. Status colours are calmer, the tool verb
+  is a neutral instead of gold, and the soft fills of errors, warnings and diff lines are
+  lighter. Syntax colours follow: keywords in `accent`, types in `tool`, functions in
+  `user`. `high-contrast` and `mono` are unchanged. Every text colour still reaches
+  4.5 : 1, and the spec's contrast tables are recomputed from the tokens
+  (`cargo run -p low-view --example design_tokens -- contrast`).
+- **The mark.** The placeholder mark is replaced by LOW's own: two bars and a light,
+  traced from the brand image into `docs/design/brand/mark.toml`, the one source of its
+  geometry. The apps' logo icon, the window icon and the app icon all come from it.
+- **The app icon** is drawn from the mark by `cargo xtask icon` (no image is committed):
+  the mark in paper on an ink tile, with 16 and 24 px drawn at their size. The macOS bundle
+  now always has an icon. A 1024 px PNG (`--png`, `LOW_ICON_PNG`,
+  `apps/macos/Support/AppIcon.png`) still replaces it.
+- **Motion tokens.** `[motion]` gains the durations, curves and springs of the new motion
+  system (ui-spec.md 3.8); `fast_ms`, `base_ms` and `slow_ms` are now 140, 200 and 320 ms,
+  and `micro_ms` (90) takes hover and press.
+- **The UI specification** is rewritten for the frontier round: depth with restraint,
+  the motion system, steps and trace, Review with hunk actions, the launch (6.14) and
+  Allow everything (6.15).
+
 ### Added
+- **Derived colour roles** for custom themes, all mixed from the twenty base colours so
+  existing themes need no change: `quiet` (trace and reasoning text), `error_quiet`,
+  `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary` and
+  `on_primary` (the primary button), `raised` (the composer and cards), and the layers
+  `highlight` and `glow`. Each can be set in a theme's `[app]` table (`docs/themes.md`).
+- **Shared motion maths** in `low_view::motion`: springs, Bézier curves, the motion tier
+  (`full`, `balanced` while a local model is loaded, `reduced`), the frame scheduler's rule
+  (no frame once nothing is live, ambient frames within a share of one core), the working
+  indicator's phase and the launch animation's dots. `tests/fixtures/ui/motion-vectors.json`
+  and `intro-vectors.json` pin them for every port. Both apps' looks carry the tier.
+- **Brand files**: `low_view::brand` (the mark, the 1x and 2x dot maps),
+  `Brand.generated.swift` (the mark and wordmark as SwiftUI shapes) and
+  `tests/fixtures/ui/logo-dots.json`, written by
+  `cargo run -p low-view --example design_tokens -- brand`.
+- **Self-test**: the `settle` and `launch` cases, and the fields `stream_layouts_per_s`,
+  `launch_ms` and `launch_live` (`docs/app-perf.md`).
 - **Usage history** (seam). Every model request's tokens, and its cost when a price applies,
   are kept on this computer in `<state>/usage/` and in the session's log, for the coming
   Usage screen and `low usage`. Nothing is sent anywhere; `[usage] record = false` turns it
