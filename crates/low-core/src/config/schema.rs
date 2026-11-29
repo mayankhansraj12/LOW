@@ -139,6 +139,11 @@ pub struct AppConfig {
     /// When LOW asks its releases page for a newer version. Only `never`: LOW asks only
     /// when you click "Check for updates".
     pub check_updates: CheckUpdates,
+    /// The command that opens a file at a line from the Review tab, with `{path}` (absolute)
+    /// and `{line}` filled in: `code -g {path}:{line}`. Left out: the system's default
+    /// application for the file, at its top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

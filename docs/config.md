@@ -108,6 +108,8 @@ intro = "always"          # the launch animation: "always" (every cold launch), 
                           # per LOW minor version) or "never"
 low_memory = "auto"       # "auto": on with 8 GB of memory or less; "on"; "off"
 renderer = "auto"         # what the egui app draws with: "auto", "opengl" or "wgpu"
+# editor = "code -g {path}:{line}"   # how the Review tab opens a file at a line; left out:
+                          # the system's default application for the file
 
 [app.notify]
 finished = true           # a session finished its turn
@@ -127,6 +129,11 @@ and animations. The app never notifies you about the session you are looking at.
 `wgpu` (Metal) on macOS and OpenGL elsewhere, since OpenGL 2.0 runs on the oldest GPUs.
 The Linux build has no `wgpu`, so there "wgpu" means "auto". The `LOW_RENDERER`
 environment variable (`glow` or `wgpu`) wins over it. The macOS app ignores the key.
+
+`editor` is the command the Review tab runs to open a changed file at a line (its path, or
+O): `{path}` becomes the file's absolute path and `{line}` the line, each passed as one
+argument, without a shell (`"zed {path}:{line}"`, `"subl {path}:{line}"`, `"code -g
+{path}:{line}"`). Without it, the file opens in the system's default application.
 
 ## `[local]` and `[[local.models]]`
 
