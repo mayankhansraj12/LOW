@@ -7,6 +7,10 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **The inspector's Changes tab is now Review**, in both apps, the palette ("Open the
+  Review tab") and the View menu. A saved window that was on Changes opens on Review.
+  Charts get their own colours per built-in theme, checked for colour-blind readers, so
+  status colours mean only status.
 - **Every cached prompt misses once at this release.** The system prompt is now sent in
   two parts, `bash` gained its `description` parameter (which changes the tool list), the
   OpenAI Responses route sends cacheable items in their content-array form, and newer
@@ -61,6 +65,8 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **`[app] editor`**: the command the Review tab opens a changed file at a line with
+  (`"code -g {path}:{line}"`); without it, the system's default application.
 - **The agent says what it is doing.** On the Claude models that write progress notes
   (Fable 5.2, 5.1 and 5, Mythos 5.2 and 5.1, Opus 5.5, Sonnet 5.5), LOW asks for them
   (`thinking.display: "updates"`) and shows each note as the title of the step it starts;
