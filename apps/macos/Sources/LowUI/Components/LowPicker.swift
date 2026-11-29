@@ -115,6 +115,10 @@ public struct LowPicker: View {
     let opensAbove: Bool
     let entries: [MenuEntry]
     let openRequest: Int
+    /// A small mark on the icon's lower trailing corner (the mode picker's state dot), or
+    /// before the label when there is no icon. Not read by assistive technology: the
+    /// label says the same.
+    let mark: AnyView?
     @State private var isOpen = false
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
@@ -124,11 +128,14 @@ public struct LowPicker: View {
     ///   - name: the accessible name (`A11y.permissionMode`).
     ///   - opensAbove: pickers in the composer open their menu above.
     ///   - openRequest: the menu opens each time it changes (a menu bar item).
+    ///   - mark: the leading mark slot: drawn on the icon's lower trailing corner, or
+    ///     before the label without an icon.
     public init(
         _ label: String, name: String, icon: Icon? = nil, tone: LabelTone = .normal,
         kind: PickerKind = .inline, opensAbove: Bool = false, openRequest: Int = 0,
-        menu: [MenuEntry]
+        mark: AnyView? = nil, menu: [MenuEntry]
     ) {
+        self.mark = mark
         self.label = label
         self.name = name
         self.icon = icon
@@ -196,6 +203,10 @@ public struct LowPicker: View {
     /// The width of an inline picker at most, and of an outlined one (5.5).
     static let width: CGFloat = 220
 
+    /// How far the mark sits past the icon's lower trailing corner, as the egui app paints
+    /// the mode dot on the shield.
+    static let markOffset: CGFloat = 1
+
     private func content(_ state: ControlState) -> some View {
         let a = LowPicker.appearance(kind, tone: tone, state: state)
         let inline = kind == .inline
@@ -203,6 +214,15 @@ public struct LowPicker: View {
             if let icon {
                 LowIcon(icon, size: .small)
                     .foregroundStyle(look.color(state.isEnabled ? .textMuted : .textDisabled))
+                    .overlay(alignment: .bottomTrailing) {
+                        if let mark {
+                            mark
+                                .offset(x: LowPicker.markOffset, y: LowPicker.markOffset)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            } else if let mark {
+                mark.accessibilityHidden(true)
             }
             Text(label)
                 .lowFont(inline ? .small : .ui, weight: inline ? .medium : nil)

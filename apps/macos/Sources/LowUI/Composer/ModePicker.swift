@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// The mode picker (5.17): the `shield` icon and the permission mode as a neutral chip,
-/// with a state dot before it (`ComposerModes.dot`), never a coloured word. Each item
+/// with a state dot on the shield (`ComposerModes.dot`, in `LowPicker`'s mark slot), never
+/// a coloured word. Each item
 /// carries its description; the modes are the session's `Status.modes` (Auto only when
 /// allowed); Allow everything is listed last under a separator and goes through its
 /// confirmation (3.1.3); the last line says Shift+Tab cycles.
@@ -37,25 +38,22 @@ struct ModePicker: View {
 
     var body: some View {
         let mode = model.mode
-        HStack(spacing: Tokens.Space.sp4) {
-            if let dot = ComposerModes.dot(mode) {
-                ModeDotView(dot: dot)
+        LowPicker(
+            ComposerModes.label(mode), name: A11y.permissionMode, icon: .shield,
+            tone: ModePicker.tone(mode), kind: .inline, opensAbove: true,
+            mark: ComposerModes.dot(mode).map { AnyView(ModeDotView(dot: $0)) },
+            menu: ModePicker.menu(
+                current: mode, autoAllowed: model.autoAllowed,
+                offered: model.status?.modes ?? []
+            ) { [model] chosen in
+                if chosen == .allowAll {
+                    // Through the dialog the first time in a project (6.15).
+                    model.onIntent?(.allowEverything)
+                } else {
+                    model.setMode(chosen)
+                }
             }
-            LowPicker(
-                ComposerModes.label(mode), name: A11y.permissionMode, icon: .shield,
-                tone: ModePicker.tone(mode), kind: .inline, opensAbove: true,
-                menu: ModePicker.menu(
-                    current: mode, autoAllowed: model.autoAllowed,
-                    offered: model.status?.modes ?? []
-                ) { [model] chosen in
-                    if chosen == .allowAll {
-                        // Through the dialog the first time in a project (6.15).
-                        model.onIntent?(.allowEverything)
-                    } else {
-                        model.setMode(chosen)
-                    }
-                })
-        }
+        )
         .animation(look.animation(.fast), value: mode)
     }
 }
