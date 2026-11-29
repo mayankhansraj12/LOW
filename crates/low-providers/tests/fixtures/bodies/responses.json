@@ -1,0 +1,190 @@
+{
+  "include": [
+    "reasoning.encrypted_content"
+  ],
+  "input": [
+    {
+      "content": [
+        {
+          "prompt_cache_breakpoint": {
+            "mode": "explicit",
+            "ttl": "12h"
+          },
+          "text": "Read a.rs and fix the parser.",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "encrypted_content": "enc-1",
+      "summary": [],
+      "type": "reasoning"
+    },
+    {
+      "arguments": "{\"path\":\"a.rs\"}",
+      "call_id": "call_1",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_1",
+      "output": [
+        {
+          "text": "fn parse() {}",
+          "type": "input_text"
+        }
+      ],
+      "type": "function_call_output"
+    },
+    {
+      "encrypted_content": "enc-2",
+      "summary": [],
+      "type": "reasoning"
+    },
+    {
+      "arguments": "{\"path\":\"b.rs\"}",
+      "call_id": "call_2",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "arguments": "{\"path\":\"src\"}",
+      "call_id": "call_3",
+      "name": "grep",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_2",
+      "output": [
+        {
+          "text": "struct B;",
+          "type": "input_text"
+        }
+      ],
+      "type": "function_call_output"
+    },
+    {
+      "call_id": "call_3",
+      "output": [
+        {
+          "text": "src/a.rs:1",
+          "type": "input_text"
+        }
+      ],
+      "type": "function_call_output"
+    },
+    {
+      "content": "Fixed.",
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "prompt_cache_breakpoint": {
+            "mode": "explicit",
+            "ttl": "30m"
+          },
+          "text": "Now the tests.\n\n<system-reminder>\nThe permission mode is now `accept-edits`.\n</system-reminder>",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "reasoning": {
+        "effort": "low"
+      },
+      "type": "configuration_update"
+    },
+    {
+      "encrypted_content": "enc-3",
+      "summary": [],
+      "type": "reasoning"
+    },
+    {
+      "arguments": "{\"path\":\"cargo test\"}",
+      "call_id": "call_4",
+      "name": "bash",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_4",
+      "output": [
+        {
+          "prompt_cache_breakpoint": {
+            "mode": "explicit",
+            "ttl": "30m"
+          },
+          "text": "test result: ok",
+          "type": "input_text"
+        }
+      ],
+      "type": "function_call_output"
+    }
+  ],
+  "instructions": "You are LOW, a coding agent.\n\nEnvironment: working directory /work; date 2026-11-29.",
+  "model": "gpt-6.2-sol",
+  "prompt_cache_key": "low-7061255c654a48dc",
+  "prompt_cache_options": {
+    "mode": "explicit",
+    "ttl": "30m"
+  },
+  "reasoning": {
+    "effort": "high",
+    "summary": "auto"
+  },
+  "store": false,
+  "stream": true,
+  "tools": [
+    {
+      "description": "Tools LOW runs on this computer.",
+      "name": "low",
+      "tools": [
+        {
+          "description": "The bash tool.",
+          "name": "bash",
+          "parameters": {
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "strict": false,
+          "type": "function"
+        },
+        {
+          "description": "The grep tool.",
+          "name": "grep",
+          "parameters": {
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "strict": false,
+          "type": "function"
+        },
+        {
+          "description": "The read tool.",
+          "name": "read",
+          "parameters": {
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ],
+      "type": "namespace"
+    }
+  ]
+}
