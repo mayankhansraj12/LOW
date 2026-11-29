@@ -1851,6 +1851,22 @@ fn the_allow_everything_dialog_confirms_or_cancels() {
         h.query_by_label("Allow everything in this project?")
             .is_some()
     );
+    // A click on the scrim does not close it: the choice is made on purpose.
+    h.hover_at(egui::pos2(20.0, 20.0));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: egui::pos2(20.0, 20.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+    assert!(h.state().1.is_empty(), "the scrim closed it");
+    assert!(
+        h.query_by_label("Allow everything in this project?")
+            .is_some()
+    );
     assert!(
         h.query_by_label(
             "Still asked: erasing a disk or your home folder; your \"ask first\" rule."

@@ -5,7 +5,8 @@
 //! "Allow everything in api-server?", what the mode does, then three lines: the sandbox
 //! (or, when it is off, a warning strip with "Turn on the sandbox"), what is still asked,
 //! and what is still blocked; how long it lasts; Cancel (the default, also Esc) and "Allow
-//! everything". While the confirmation is written the main button waits.
+//! everything". A click on the scrim does not close it. While the confirmation is written
+//! the main button waits. The frame draws it with its other dialogs (`ui/frame.rs`).
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Icon};
@@ -84,6 +85,7 @@ pub fn show(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
     let outcome = Dialog::new(SALT, title(project))
         .text(TEXT)
         .cancel_default()
+        .scrim_keeps_open()
         .action(DialogAction::cancel("Cancel"))
         .action(main)
         .show(ctx, |ui| {

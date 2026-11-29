@@ -4,7 +4,8 @@
 //! action last. Focus stays inside; it starts on the first field, else on the default
 //! button. Enter runs the default button and Esc cancels. When the main action destroys
 //! something it is a solid danger button, Cancel is the default, and a click on the scrim
-//! does nothing.
+//! does nothing. A dialog that asks for a deliberate answer (Allow everything) keeps the
+//! scrim from closing it too ([`Dialog::scrim_keeps_open`]).
 
 use super::button::Button;
 use crate::ui::theme::{Elevation, Fit, Type, look_of};
@@ -83,6 +84,8 @@ pub struct Dialog<'a> {
     destructive: bool,
     /// Cancel is the default though the main action is not destructive.
     cancel_default: bool,
+    /// A click on the scrim does not close it, though the main action is not destructive.
+    scrim_keeps_open: bool,
     actions: Vec<DialogAction<'a>>,
 }
 
@@ -94,6 +97,7 @@ impl<'a> Dialog<'a> {
             text: None,
             destructive: false,
             cancel_default: false,
+            scrim_keeps_open: false,
             actions: Vec::new(),
         }
     }
@@ -115,6 +119,18 @@ impl<'a> Dialog<'a> {
     pub fn cancel_default(mut self) -> Self {
         self.cancel_default = true;
         self
+    }
+
+    /// A click on the scrim does nothing: only Cancel, Esc or an action close it. For a
+    /// choice that must be made on purpose (Allow everything, plan-frontier 3.1.3).
+    pub fn scrim_keeps_open(mut self) -> Self {
+        self.scrim_keeps_open = true;
+        self
+    }
+
+    /// Whether a click on the scrim cancels.
+    fn scrim_closes(&self) -> bool {
+        !self.destructive && !self.scrim_keeps_open
     }
 
     pub fn action(mut self, action: DialogAction<'a>) -> Self {
@@ -286,7 +302,7 @@ impl<'a> Dialog<'a> {
         if chosen.is_none() {
             let esc = shown.is_top_modal
                 && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-            let scrim = shown.backdrop_response.clicked() && !self.destructive;
+            let scrim = shown.backdrop_response.clicked() && self.scrim_closes();
             if esc || scrim {
                 chosen = Some(DialogOutcome::Cancelled);
             }
