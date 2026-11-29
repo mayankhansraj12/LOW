@@ -32,7 +32,7 @@ struct Reference {
 }
 
 impl Reference {
-    fn from_end(&self) -> f64 {
+    fn below_view(&self) -> f64 {
         self.content - self.offset - self.view
     }
 
@@ -45,7 +45,7 @@ impl Reference {
             self.pill = false;
             return;
         }
-        let d = self.from_end();
+        let d = self.below_view();
         let far = d > self.pill_distance.max(self.pill_view_frac * self.view);
         let a_view_arrived = !self.following && self.arrived > self.view;
         self.pill = (self.pill && d > self.threshold) || far || self.waiting || a_view_arrived;
@@ -70,7 +70,7 @@ impl Reference {
                         self.arrived = 0.0;
                     }
                     self.following = false;
-                } else if n > 0.0 && self.from_end() <= self.threshold {
+                } else if n > 0.0 && self.below_view() <= self.threshold {
                     self.following = true;
                     self.arrived = 0.0;
                 }
@@ -103,7 +103,7 @@ impl Reference {
         assert_eq!(want["pill"].as_bool(), Some(self.pill), "{at}: pill");
         assert_eq!(
             want["from_end"].as_f64(),
-            Some(self.from_end()),
+            Some(self.below_view()),
             "{at}: from_end"
         );
     }
