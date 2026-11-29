@@ -332,7 +332,10 @@ fn a_step_shows_its_chip_and_backspace_goes_back() {
             .is_some(),
         "the chip names the step"
     );
-    assert_eq!(options(&h), ["Plan", "Ask", "Accept edits"]);
+    assert_eq!(
+        options(&h),
+        ["Plan", "Ask", "Accept edits", "Allow everything"]
+    );
     h.key_press(Key::Backspace);
     h.run();
     assert_eq!(h.state().model.palette.step, None);
