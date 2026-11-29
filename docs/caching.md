@@ -33,6 +33,14 @@ tail_ttl = "5m"     # the conversation; "1h" if you pause long between messages
 On the OpenAI routes, `5m` and `1h` mean the route's short and long lifetimes (30 minutes
 and 12 hours, on models that take explicit breakpoints).
 
+On the Responses route (the ChatGPT plan), the system prompt is not sent as top-level
+`instructions`. It opens `input` as a developer message, the same bytes on every request
+of the epoch. OpenAI's prompt-caching guide says: "In the Responses API, models starting
+with GPT-6.2 append top-level instructions after input and bill those tokens at the
+uncached input rate, even on a cache hit. Put reusable instructions in the first developer
+message in input." The route takes developer messages and refuses only `system` items.
+The first user message's breakpoint comes right after it, so it is cached with the tools.
+
 ## What is frozen for an epoch
 
 Inside an epoch no byte already sent changes. Besides the tools and system prompt, these
