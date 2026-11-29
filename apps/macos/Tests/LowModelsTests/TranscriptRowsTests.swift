@@ -472,7 +472,8 @@ struct TranscriptRowsTests {
             Cell(index: 3, version: 1, kind: .user, text: "second"),
         ]
         model.reset(
-            SessionState(id: "s", cwd: "/p", totalCells: 4, cells: cells, status: Status(model: "m")))
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 4, cells: cells, status: Status(model: "m")))
         let t = model.transcript
         guard case .step(let step) = t.rows[1] else {
             Issue.record("a step")
