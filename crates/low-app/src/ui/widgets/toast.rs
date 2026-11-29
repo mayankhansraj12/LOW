@@ -4,16 +4,23 @@
 //! `text_muted`, at most one small ghost button and a small `close` button. They stack at
 //! the bottom right, 16 from the edges, 8 apart, newest lowest, and never take keyboard
 //! focus. How long one stays is the model's business (`AppModel.toasts`).
+//!
+//! Motion (plan-frontier 1.7 #15): a new toast slides in `toast_slide` from the right and
+//! fades in over `base_ms`; when the stack reflows (one above it went, or a new one pushed
+//! it up) it moves to its new place on the `smooth` spring. Both stop once there.
 
 use super::button::Button;
 use super::icon_button::IconButton;
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{Elevation, Fit, Type, look};
 use egui::{
     Align, Align2, Area, Context, Id, Layout, Margin, Order, Response, Role, Sense, Ui, UiBuilder,
-    Widget, WidgetInfo, pos2, vec2,
+    Widget, WidgetInfo, emath::TSTransform, layers::ShapeIdx, pos2, vec2,
 };
+use low_view::motion::{Curve, Settle, Spring};
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 /// What a toast tells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,73 +125,108 @@ impl Widget for Toast<'_> {
         let text_w = (inner_w - icon - gap - action_w - close_w - gap).max(0.0);
         let mut close_clicked = false;
         let mut action_clicked = false;
-        let resp = frame
-            .show(ui, |ui| {
-                ui.set_width(inner_w);
-                let title = look.layout(
-                    ui.ctx(),
-                    self.title.as_ref(),
-                    Type::UiStrong,
-                    c.text_strong,
-                    Fit::Truncate(text_w),
-                );
-                let body = self.text.as_deref().map(|s| {
-                    let mut job = egui::text::LayoutJob::single_section(
-                        s.to_string(),
-                        look.format(Type::Small, c.text_muted),
-                    );
-                    job.wrap = egui::text::TextWrapping {
-                        max_width: text_w,
-                        max_rows: t.limits.toast_lines,
-                        ..Default::default()
-                    };
-                    ui.ctx().fonts_mut(|f| f.layout_job(job))
-                });
-                let h = title.size().y + body.as_ref().map_or(0.0, |b| t.space.sp2 + b.size().y);
-                let h = h.max(close_w);
-                let (rect, _) = ui.allocate_exact_size(vec2(inner_w, h), Sense::hover());
-                let p = ui.painter();
-                let line = look.line(Type::UiStrong);
-                icons::paint(
-                    p,
-                    glyph,
-                    pos2(rect.left() + icon / 2.0, rect.top() + line / 2.0),
-                    icon,
-                    tint,
-                );
-                let tx = rect.left() + icon + gap;
-                p.galley(pos2(tx, rect.top()), title.clone(), c.text_strong);
-                if let Some(b) = body {
-                    p.galley(
-                        pos2(tx, rect.top() + title.size().y + t.space.sp2),
-                        b,
-                        c.text_muted,
-                    );
-                }
-                let close_r = egui::Rect::from_min_size(
-                    pos2(rect.right() - close_w, rect.top()),
-                    vec2(close_w, close_w),
-                );
-                let mut child = ui.new_child(UiBuilder::new().max_rect(close_r));
-                close_clicked = child
-                    .add(IconButton::new(Icon::Close, "Close").small().unfocusable())
-                    .clicked();
-                if let Some((label, _)) = &self.action {
-                    let ar = egui::Rect::from_min_max(
-                        pos2(close_r.left() - action_w, rect.top()),
-                        pos2(close_r.left() - gap, rect.top() + close_w),
-                    );
-                    let mut child = ui.new_child(
-                        UiBuilder::new()
-                            .max_rect(ar)
-                            .layout(Layout::right_to_left(Align::Min)),
-                    );
-                    action_clicked = child
-                        .add(Button::new(label.clone()).small().ghost().unfocusable())
-                        .clicked();
-                }
+        // The toast's motion is kept by what it says: the stack has no ids of its own.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.kind as u8, self.title.as_ref(), self.text.as_deref()).hash(&mut h);
+        let id = Id::unique(("low-toast", h.finish()));
+        let ctx = ui.ctx().clone();
+        let slide = t.motion.toast_slide;
+        let dx = Motion::tween_from(
+            &ctx,
+            id.with("in"),
+            Some(slide),
+            0.0,
+            t.motion.base_ms,
+            Curve::enter(),
+        );
+        let opacity = if slide > 0.0 { 1.0 - dx / slide } else { 1.0 };
+        let layer = ui.layer_id();
+        let next =
+            |ctx: &Context| ctx.graphics(|g| g.get(layer).map_or(ShapeIdx(0), |l| l.next_idx()));
+        let start = next(&ctx);
+        let resp = ui
+            .scope(|ui| {
+                ui.multiply_opacity(opacity);
+                frame
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w);
+                        let title = look.layout(
+                            ui.ctx(),
+                            self.title.as_ref(),
+                            Type::UiStrong,
+                            c.text_strong,
+                            Fit::Truncate(text_w),
+                        );
+                        let body = self.text.as_deref().map(|s| {
+                            let mut job = egui::text::LayoutJob::single_section(
+                                s.to_string(),
+                                look.format(Type::Small, c.text_muted),
+                            );
+                            job.wrap = egui::text::TextWrapping {
+                                max_width: text_w,
+                                max_rows: t.limits.toast_lines,
+                                ..Default::default()
+                            };
+                            ui.ctx().fonts_mut(|f| f.layout_job(job))
+                        });
+                        let h = title.size().y
+                            + body.as_ref().map_or(0.0, |b| t.space.sp2 + b.size().y);
+                        let h = h.max(close_w);
+                        let (rect, _) = ui.allocate_exact_size(vec2(inner_w, h), Sense::hover());
+                        let p = ui.painter();
+                        let line = look.line(Type::UiStrong);
+                        icons::paint(
+                            p,
+                            glyph,
+                            pos2(rect.left() + icon / 2.0, rect.top() + line / 2.0),
+                            icon,
+                            tint,
+                        );
+                        let tx = rect.left() + icon + gap;
+                        p.galley(pos2(tx, rect.top()), title.clone(), c.text_strong);
+                        if let Some(b) = body {
+                            p.galley(
+                                pos2(tx, rect.top() + title.size().y + t.space.sp2),
+                                b,
+                                c.text_muted,
+                            );
+                        }
+                        let close_r = egui::Rect::from_min_size(
+                            pos2(rect.right() - close_w, rect.top()),
+                            vec2(close_w, close_w),
+                        );
+                        let mut child = ui.new_child(UiBuilder::new().max_rect(close_r));
+                        close_clicked = child
+                            .add(IconButton::new(Icon::Close, "Close").small().unfocusable())
+                            .clicked();
+                        if let Some((label, _)) = &self.action {
+                            let ar = egui::Rect::from_min_max(
+                                pos2(close_r.left() - action_w, rect.top()),
+                                pos2(close_r.left() - gap, rect.top() + close_w),
+                            );
+                            let mut child = ui.new_child(
+                                UiBuilder::new()
+                                    .max_rect(ar)
+                                    .layout(Layout::right_to_left(Align::Min)),
+                            );
+                            action_clicked = child
+                                .add(Button::new(label.clone()).small().ghost().unfocusable())
+                                .clicked();
+                        }
+                    })
+                    .response
             })
-            .response;
+            .inner;
+        let end = next(&ctx);
+        let top = resp.rect.top();
+        let shown = Motion::spring(&ctx, id.with("y"), top, Spring::smooth(), Settle::POINTS);
+        let shift = vec2(dx, shown - top);
+        if shift != egui::Vec2::ZERO {
+            ctx.graphics_mut(|g| {
+                g.entry(layer)
+                    .transform_range(start, end, TSTransform::from_translation(shift))
+            });
+        }
         if close_clicked && let Some(c) = self.close {
             *c = true;
         }
