@@ -64,7 +64,10 @@ struct ChangesPanel: View {
                 .lowFont(.small, weight: .medium)
                 .foregroundStyle(look.color(.text))
             HStack(spacing: Tokens.Space.sp6) {
-                ForEach(FileRow.counts(added: totals.added, removed: totals.removed), id: \.0) {
+                ForEach(
+                    FileRow.counts(added: totals.added, removed: totals.removed, quiet: true),
+                    id: \.0
+                ) {
                     text, role in
                     Text(text).foregroundStyle(look.color(role))
                 }
@@ -234,23 +237,26 @@ struct ChangesPanel: View {
     }
 }
 
-/// The kind mark of a changed file (5.13): "M" in `warning` on `warning_soft`, "A" in
-/// `success` on `success_soft`; `micro`, mono, weight 600, 16 x 16 with radius `r.xs`.
+/// The kind mark of a changed file (1.2, 5.13): an outlined 14 pt mark in `text_muted`,
+/// "~" changed, "+" created; `micro`, mono, weight 600, in a 16 column.
 struct KindMark: View {
     let created: Bool
     var isEnabled = true
     @Environment(\.look) private var look
 
     var body: some View {
-        let mark = (created ? FileChange.created : FileChange.changed).mark
-        Text(mark.letter)
+        let side = look.scaled(14)
+        Text((created ? FileChange.created : FileChange.changed).mark)
             .font(.system(size: look.fontSize(.micro), weight: .semibold, design: .monospaced))
-            .foregroundStyle(look.color(isEnabled ? mark.color : .textDisabled))
-            .frame(width: look.scaled(16), height: look.scaled(16))
-            .background(
+            .foregroundStyle(look.color(isEnabled ? .textMuted : .textDisabled))
+            .frame(width: side, height: side)
+            .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
-                    .fill(isEnabled ? look.layer(mark.fill) : .clear)
+                    .strokeBorder(
+                        look.color(isEnabled ? .border : .borderSubtle),
+                        lineWidth: Tokens.Stroke.hairline)
             )
+            .frame(width: look.scaled(16))
             .accessibilityHidden(true)
     }
 }

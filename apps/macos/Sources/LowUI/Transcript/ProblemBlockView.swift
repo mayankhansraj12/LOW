@@ -1,10 +1,11 @@
 import LowModels
 import SwiftUI
 
-/// The error block of a session's problem at the end of the transcript (6.11): the error
-/// notice's block (5.19: fill `error_soft`, radius `r.md`, padding 10 x 12, the `error`
-/// icon, the text in `ui`), then the thin fit bar when memory is short, a row per remedy
-/// with its small button, the server log's last lines in a disclosure, and the buttons.
+/// The error block of a session's problem at the end of the transcript (6.11): the calm
+/// error block (5.19: fill `surface`, a 2 pt `error` rule, the `error` icon, the title in
+/// `ui_strong`, the text in `text_muted`; `ErrorBlock`), then the thin fit bar when memory
+/// is short, a row per remedy with its small button, the server log's last lines in a
+/// disclosure, and the buttons.
 struct ProblemBlockView: View {
     let block: ProblemBlock
     let perform: (ProblemAction) -> Void
@@ -12,16 +13,7 @@ struct ProblemBlockView: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        HStack(alignment: .top, spacing: Tokens.Space.sp8) {
-            LowIcon(.error)
-                .foregroundStyle(look.color(.error))
-                .lineBox(.ui)
-            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
-                Text(block.text)
-                    .lowFont(.ui)
-                    .foregroundStyle(look.color(.text))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+        ErrorBlock(text: block.text) {
                 if let memory = block.memory {
                     FitBar(
                         MemoryPlan(
@@ -63,15 +55,7 @@ struct ProblemBlockView: View {
                         }
                     }
                 }
-            }
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, NoticeView.errorPadding)
-        .padding(.horizontal, Tokens.Space.sp12)
-        .background(
-            RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-                .fill(look.layer(.errorSoft))
-        )
         .padding(.horizontal, Tokens.Layout.columnPad)
         .frame(maxWidth: Tokens.Layout.column)
         .frame(maxWidth: .infinity)

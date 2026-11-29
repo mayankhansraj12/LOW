@@ -78,9 +78,11 @@ struct ComponentsSurfacesTests {
         #expect(FileRow.counts(added: 0, removed: 3).map(\.0) == ["\u{2212}3"])
         #expect(FileRow.counts(added: 0, removed: 0).map(\.0) == ["+0"])
         #expect(FileRow.counts(added: 1, removed: 1).map(\.1) == [.diffAdd, .diffDel])
+        // At rest and in the trace the counts are quiet (1.2).
         #expect(
-            FileChange.changed.mark.letter == "M" && FileChange.changed.mark.fill == .warningSoft)
-        #expect(FileChange.created.mark.letter == "A" && FileChange.created.mark.color == .success)
+            FileRow.counts(added: 1, removed: 1, quiet: true).map(\.1)
+                == [.diffAddQuiet, .diffDelQuiet])
+        #expect(FileChange.changed.mark == "~" && FileChange.created.mark == "+")
     }
 
     @Test("settings rows are at least 48 high, list rows at least 40")

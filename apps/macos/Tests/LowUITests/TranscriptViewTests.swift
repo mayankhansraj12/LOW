@@ -180,6 +180,18 @@ struct TranscriptViewTests {
         #expect(!session.transcript.follow.following)
     }
 
+    @Test("the first two retries are silent; an error's first line is its title")
+    func calmNotices() {
+        #expect(NoticeView.isSilentRetry("overloaded; retrying in 2s (1/3)"))
+        #expect(NoticeView.isSilentRetry("overloaded; retrying in 4s (2/3)"))
+        #expect(!NoticeView.isSilentRetry("overloaded; retrying in 8s (3/3)"))
+        #expect(!NoticeView.isSilentRetry("careful"))
+        #expect(NoticeView.titleAndText("it failed") == ("it failed", ""))
+        #expect(
+            NoticeView.titleAndText("Model ran out of memory\nTry a smaller one.\n")
+                == ("Model ran out of memory", "Try a smaller one."))
+    }
+
     @Test("the follow machine's limits are the [limits] tokens")
     func followLimits() {
         #expect(FollowState.threshold == Double(Tokens.Limits.followThreshold))

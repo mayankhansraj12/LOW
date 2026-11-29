@@ -474,12 +474,12 @@ public enum FileChange: Hashable, Sendable {
     case changed
     case created
 
-    /// The kind mark's letter and colours: "M" in `warning` on `warning_soft`, "A" in
-    /// `success` on `success_soft`.
-    public var mark: (letter: String, color: ColorRole, fill: LayerRole) {
+    /// The kind mark (1.2, 5.13): an outlined 14 pt mark in `text_muted`, "~" changed, "+"
+    /// created. The word and the shape carry the meaning, not a colour.
+    public var mark: String {
         switch self {
-        case .changed: ("M", .warning, .warningSoft)
-        case .created: ("A", .success, .successSoft)
+        case .changed: "~"
+        case .created: "+"
         }
     }
 }
@@ -525,11 +525,16 @@ public struct FileRow: View {
     }
 
     /// The counts as the row shows them: "+18", "−4"; a zero count is left out, unless both
-    /// are zero.
-    public nonisolated static func counts(added: Int, removed: Int) -> [(String, ColorRole)] {
+    /// are zero. `quiet` (at rest, and in the trace): `diff_add_quiet` and `diff_del_quiet`;
+    /// else the full colours (hovered or selected).
+    public nonisolated static func counts(added: Int, removed: Int, quiet: Bool = false)
+        -> [(String, ColorRole)]
+    {
         var out: [(String, ColorRole)] = []
-        if added > 0 || removed == 0 { out.append(("+\(added)", .diffAdd)) }
-        if removed > 0 { out.append(("\u{2212}\(removed)", .diffDel)) }
+        if added > 0 || removed == 0 {
+            out.append(("+\(added)", quiet ? .diffAddQuiet : .diffAdd))
+        }
+        if removed > 0 { out.append(("\u{2212}\(removed)", quiet ? .diffDelQuiet : .diffDel)) }
         return out
     }
 
@@ -569,7 +574,9 @@ public struct FileRow: View {
                     .focused($focus, equals: .action)
             }
             HStack(spacing: Tokens.Space.sp6) {
-                ForEach(FileRow.counts(added: added, removed: removed), id: \.0) { text, role in
+                let quiet = !(hovering || isSelected)
+                ForEach(FileRow.counts(added: added, removed: removed, quiet: quiet), id: \.0) {
+                    text, role in
                     Text(text).foregroundStyle(look.color(self.role(role)))
                 }
             }
@@ -599,15 +606,16 @@ public struct FileRow: View {
     }
 
     private var kindMark: some View {
-        let mark = change.mark
-        // `micro`, mono, weight 600.
-        return Text(mark.letter)
+        // `micro`, mono, weight 600, in a 14 pt outline.
+        let side = look.scaled(14)
+        return Text(change.mark)
             .font(.system(size: look.fontSize(.micro), weight: .semibold, design: .monospaced))
-            .foregroundStyle(look.color(role(mark.color)))
-            .frame(width: look.scaled(16), height: look.scaled(16))
-            .background(
+            .foregroundStyle(look.color(role(.textMuted)))
+            .frame(width: side, height: side)
+            .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
-                    .fill(isEnabled ? look.layer(mark.fill) : .clear))
+                    .strokeBorder(look.color(role(.border)), lineWidth: Tokens.Stroke.hairline))
+            .frame(width: look.scaled(16))
     }
 
     private var pathText: some View {

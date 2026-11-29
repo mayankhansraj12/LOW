@@ -80,13 +80,13 @@ public enum ToolState: Hashable, Sendable, CaseIterable {
     }
 
     /// The colour of the glyph; nil while running, when the spinner takes the colour of
-    /// the text beside it.
+    /// the text beside it. Results are quiet marks (5.20): `success_quiet`, `error_quiet`.
     public var role: ColorRole? {
         switch self {
         case .running: nil
         case .waiting: .warning
-        case .done: .success
-        case .failed: .error
+        case .done: .successQuiet
+        case .failed: .errorQuiet
         case .denied, .stopped: .textMuted
         }
     }

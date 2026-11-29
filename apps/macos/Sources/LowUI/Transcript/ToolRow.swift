@@ -15,12 +15,12 @@ extension ToolCallState {
         }
     }
 
-    /// The colour of the details: `error` when it failed, `warning` while it waits.
+    /// The colour of the details: `warning` while it waits; `text_muted` otherwise, a
+    /// failure's detail ("exit 101") included: a failed call is a log line (5.20).
     var detailsRole: ColorRole {
         switch self {
-        case .failed: .error
         case .waiting: .warning
-        case .running, .done, .denied, .stopped: .textMuted
+        case .running, .done, .failed, .denied, .stopped: .textMuted
         }
     }
 }
@@ -56,9 +56,10 @@ struct ToolLine: View {
                 .lineLimit(1)
                 .fixedSize()
             if !argument.isEmpty {
+                // The trace recedes: the argument in `quiet` (5.20, level 3).
                 Text(argument)
                     .lowFont(.codeSmall)
-                    .foregroundStyle(look.color(.text))
+                    .foregroundStyle(look.color(.quiet))
                     .lineLimit(1)
                     .truncationMode(middle ? .middle : .tail)
                     .layoutPriority(-1)
@@ -86,7 +87,10 @@ struct ToolLine: View {
             }
         } else if let counts {
             HStack(spacing: Tokens.Space.sp4) {
-                ForEach(FileRow.counts(added: counts.added, removed: counts.removed), id: \.0) {
+                ForEach(
+                    FileRow.counts(added: counts.added, removed: counts.removed, quiet: true),
+                    id: \.0
+                ) {
                     text, role in
                     Text(text).foregroundStyle(look.color(role))
                 }
@@ -274,9 +278,9 @@ struct ToolCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The output in `text_muted`.
+    /// The output in `quiet` (5.20: the card's body).
     private func output(_ lines: [Substring]) -> Text {
-        Text(lines.joined(separator: "\n")).foregroundColor(look.color(.textMuted))
+        Text(lines.joined(separator: "\n")).foregroundColor(look.color(.quiet))
     }
 
     private func footRow(_ foot: Foot, lines: Int) -> some View {

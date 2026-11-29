@@ -48,11 +48,11 @@ struct TranscriptDisclosureRow<Label: View>: View {
     }
 }
 
-/// A reasoning row (5.19): the `thought` icon and a label in `ui`, both `thinking`, then a
-/// chevron. "Thinking · 96 words" while it streams; afterwards "Thought for 14 s" when
-/// the time is known, else "Thought · 96 words". Open, the text is below it in 13 / 20
-/// italic `thinking`, behind a 2 pt `border_subtle` line, 14 from it; while it streams,
-/// only its last 8 lines show.
+/// A reasoning row (5.19, level 4 of 5.20): the `thought` icon and a label in `small`, both
+/// `quiet`, then a chevron. "Thinking · 96 words" while it streams; afterwards "Thought
+/// 14 s" when the time is known, else "Thought · 96 words". Open, the text is below it in
+/// `small` 12 / 16, upright, `quiet`, behind a 2 pt `border_subtle` line, 14 from it; while
+/// it streams, only its last 8 lines show.
 struct ReasoningRow: View {
     let model: TranscriptModel
     let cell: CellModel
@@ -62,7 +62,7 @@ struct ReasoningRow: View {
     static func label(streaming: Bool, words: Int, elapsedMs: Int?) -> String {
         if streaming { return "Thinking · " + TranscriptFormat.words(words) }
         guard let ms = elapsedMs else { return "Thought · " + TranscriptFormat.words(words) }
-        return "Thought for " + seconds(ms)
+        return "Thought " + seconds(ms)
     }
 
     /// How long it thought: whole seconds below a minute (`14 s`), then `1:05`.
@@ -71,8 +71,8 @@ struct ReasoningRow: View {
         return secs < 60 ? "\(secs) s" : TranscriptFormat.elapsed(Double(secs))
     }
 
-    /// The text's line height (13 / 20).
-    static func lineHeight(_ look: Look) -> CGFloat { look.scaled(20) }
+    /// The text's line height (`small`, 12 / 16).
+    static func lineHeight(_ look: Look) -> CGFloat { look.lineHeight(.small) }
 
     var body: some View {
         let open = model.isOpen(cell)
@@ -88,11 +88,11 @@ struct ReasoningRow: View {
                             streaming: cell.streaming, words: cell.shownWords,
                             elapsedMs: cell.elapsedMs)
                     )
-                    .lowFont(.ui)
+                    .lowFont(.small)
                     .lineLimit(1)
                     DisclosureChevron(isOpen: open, inherit: true)
                 }
-                .foregroundStyle(look.color(.thinking))
+                .foregroundStyle(look.color(.quiet))
             }
             if open {
                 ReasoningText(cell: cell).transition(.reveal)
@@ -109,11 +109,11 @@ struct ReasoningText: View {
     var body: some View {
         let _ = cell.displayVersion
         let line = ReasoningRow.lineHeight(look)
-        let natural = Look.naturalLineHeight(.ui, size: look.fontSize(.ui), weight: nil)
+        let natural = Look.naturalLineHeight(.small, size: look.fontSize(.small), weight: nil)
         Text(cell.text)
-            .font(look.font(.ui).italic())
+            .font(look.font(.small))
             .lineSpacing(max(0, line - natural))
-            .foregroundStyle(look.color(.thinking))
+            .foregroundStyle(look.color(.quiet))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(

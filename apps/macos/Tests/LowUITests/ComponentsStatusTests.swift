@@ -47,8 +47,8 @@ struct ComponentsStatusTests {
 
     @Test("tool results and to-dos are marked as 5.9 and 5.24 say")
     func toolsAndTodos() {
-        #expect(ToolState.done.glyph == .check && ToolState.done.role == .success)
-        #expect(ToolState.failed.glyph == .cross && ToolState.failed.role == .error)
+        #expect(ToolState.done.glyph == .check && ToolState.done.role == .successQuiet)
+        #expect(ToolState.failed.glyph == .cross && ToolState.failed.role == .errorQuiet)
         #expect(ToolState.waiting.glyph == .diamondFilled && ToolState.waiting.role == .warning)
         #expect(ToolState.denied.glyph == .dash && ToolState.denied.role == .textMuted)
         #expect(ToolState.stopped.glyph == .dash && ToolState.stopped.role == .textMuted)

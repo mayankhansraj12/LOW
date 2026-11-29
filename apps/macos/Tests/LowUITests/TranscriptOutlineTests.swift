@@ -31,7 +31,7 @@ struct TranscriptOutlineTests {
                 "  item | LOW | Use digit1 and map the text to a number:\\nuse parsekit::{digit1, map};\\n\\nfn num…",
             ])
         #expect(
-            ReasoningRow.label(streaming: false, words: 16, elapsedMs: 880) == "Thought for 1 s")
+            ReasoningRow.label(streaming: false, words: 16, elapsedMs: 880) == "Thought 1 s")
         #expect(
             ReasoningRow.label(streaming: true, words: 16, elapsedMs: nil) == "Thinking · 16 words")
         #expect(

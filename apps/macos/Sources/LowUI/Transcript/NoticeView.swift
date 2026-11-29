@@ -3,15 +3,33 @@ import LowProtocol
 import SwiftUI
 
 /// A line from LOW itself (ui-spec 5.19), in `small`: information in `text_muted` with no
-/// icon; a warning in `text` after an `alert` icon 14 in `warning`. An error is a block:
-/// fill `error_soft`, radius `r.md`, padding 10 x 12, the `error` icon in `error`, the text
-/// in `ui` and `text`, and under it "Copy details".
+/// icon; a warning in `text` after an `alert` icon 14 in `warning`. The first two retries
+/// of a provider request are silent here (the status line says them). An error is the
+/// calm error block (`errorBlock()`): its first line the title, the rest the text, and
+/// under it "Copy details".
 struct NoticeView: View {
     let model: TranscriptModel
     let cell: CellModel
     @Environment(\.look) private var look
 
     var body: some View {
+        if NoticeView.isSilentRetry(cell.text) {
+            EmptyView()
+        } else {
+            content
+        }
+    }
+
+    /// A provider retry the transcript does not show: "…; retrying in 4s (2/3)" with an
+    /// attempt up to `limits.silent_retries` (2).
+    nonisolated static func isSilentRetry(_ text: String) -> Bool {
+        guard let match = text.firstMatch(of: /retrying in \d+s \((\d+)\/\d+\)$/),
+            let attempt = Int(match.1)
+        else { return false }
+        return attempt <= Tokens.Limits.silentRetries
+    }
+
+    @ViewBuilder private var content: some View {
         switch SignIn.usageNotice(cell.text) {
         case .limit?:
             UsageLimitCard { [model] in model.openUsage() }
@@ -31,27 +49,11 @@ struct NoticeView: View {
         Group {
             switch cell.level {
             case .error:
-                HStack(alignment: .top, spacing: Tokens.Space.sp8) {
-                    LowIcon(.error)
-                        .foregroundStyle(look.color(.error))
-                        .lineBox(.ui)
-                    VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
-                        Text(cell.text)
-                            .lowFont(.ui)
-                            .foregroundStyle(look.color(.text))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                        LowButton(TranscriptA11y.copyDetails, size: .small) {
-                            model.copy(cell.text)
-                        }
+                ErrorBlock(text: cell.text) {
+                    LowButton(TranscriptA11y.copyDetails, size: .small) {
+                        model.copy(cell.text)
                     }
-                    Spacer(minLength: 0)
                 }
-                .padding(.vertical, NoticeView.errorPadding)
-                .padding(.horizontal, Tokens.Space.sp12)
-                .background(
-                    RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-                        .fill(look.layer(.errorSoft)))
             case .warn:
                 HStack(alignment: .top, spacing: Tokens.Space.sp6) {
                     LowIcon(.alert, size: .small)
@@ -71,6 +73,16 @@ struct NoticeView: View {
 
     /// The error block's padding, 10 x 12 (5.19).
     static let errorPadding: CGFloat = 10
+
+    /// An error's title and text: its first line, and the rest.
+    nonisolated static func titleAndText(_ text: String) -> (title: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let newline = trimmed.firstIndex(of: "\n") else { return (trimmed, "") }
+        return (
+            String(trimmed[..<newline]),
+            trimmed[trimmed.index(after: newline)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
 
     private func noticeText(_ role: ColorRole) -> some View {
         Text(cell.text)
@@ -187,5 +199,60 @@ struct ReportCard: View {
                 }
             }
         }
+    }
+}
+
+/// The error block (5.19), the one loud thing, and only for an error the user must handle:
+/// fill `surface`, radius `r.md`, padding 10 x 12, a 2 pt `error` rule at its left edge,
+/// the `error` icon 14 in `error`, a title in `ui_strong` `text_strong`, the text in `ui`
+/// `text_muted`, then what goes under it (buttons, remedies). No red fill.
+struct ErrorBlock<Below: View>: View {
+    let text: String
+    let below: Below
+    @Environment(\.look) private var look
+
+    init(text: String, @ViewBuilder below: () -> Below) {
+        self.text = text
+        self.below = below()
+    }
+
+    var body: some View {
+        let parts = NoticeView.titleAndText(text)
+        HStack(alignment: .top, spacing: Tokens.Space.sp8) {
+            LowIcon(.error, size: .small)
+                .foregroundStyle(look.color(.error))
+                .lineBox(.ui)
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                    Text(parts.title)
+                        .lowFont(.uiStrong)
+                        .foregroundStyle(look.color(.textStrong))
+                    if !parts.text.isEmpty {
+                        Text(parts.text)
+                            .lowFont(.ui)
+                            .foregroundStyle(look.color(.textMuted))
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                below
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, NoticeView.errorPadding)
+        .padding(.horizontal, Tokens.Space.sp12)
+        .background(
+            RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                .fill(look.color(.surface))
+        )
+        .overlay(alignment: .leading) {
+            UnevenRoundedRectangle(
+                topLeadingRadius: Tokens.Radius.md, bottomLeadingRadius: Tokens.Radius.md,
+                style: .continuous
+            )
+            .fill(look.color(.error))
+            .frame(width: Tokens.Stroke.focus)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
     }
 }
