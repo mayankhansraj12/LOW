@@ -422,7 +422,7 @@ mod cache_prefix {
         let (provider, model, kind): (Arc<dyn low_providers::Provider>, &str, ProviderKind) =
             match route {
                 Route::Responses => (
-                    Arc::new(low_providers::responses::OpenAiResponses::new(
+                    Arc::new(low_providers::responses::OpenAiResponses::plan_route(
                         "chatgpt",
                         &format!("{base}/v1"),
                         Arc::new(StaticToken(Secret::new("tok"))),
@@ -508,9 +508,17 @@ mod cache_prefix {
         assert_eq!(seen.len(), PLANS.len(), "one request per plan");
         for (n, w) in seen.windows(2).enumerate() {
             let (old, new) = (&w[0].body, &w[1].body);
+            // The plan route sends no `configuration_update`: at the effort change only
+            // the top-level effort moves (the engine names it a miss, priced).
+            let (mut old_head, new_head) = (head_of(route, old), head_of(route, new));
+            if route == Route::Responses && n + 1 == EFFORT {
+                assert_eq!(old_head["reasoning"]["effort"], "medium");
+                assert_eq!(new_head["reasoning"]["effort"], "low");
+                old_head["reasoning"]["effort"] = "low".into();
+            }
             assert_eq!(
-                head_of(route, old).to_string(),
-                head_of(route, new).to_string(),
+                old_head.to_string(),
+                new_head.to_string(),
                 "{route:?}: request {} changed outside its {}",
                 n + 2,
                 route.list()
@@ -553,10 +561,15 @@ mod cache_prefix {
             &list_of(route, &seen[EFFORT].body)[list_of(route, &seen[EFFORT - 1].body).len()..];
         let at = match route {
             Route::Responses => {
-                assert_eq!(seen[EFFORT].body["reasoning"]["effort"], "medium");
-                tail.iter().position(|i| {
-                    i["type"] == "configuration_update" && i["reasoning"]["effort"] == "low"
-                })
+                // The plan route: no update item, the change is at the top.
+                assert!(
+                    !seen
+                        .iter()
+                        .any(|s| s.body.to_string().contains("configuration_update"))
+                );
+                tail.iter()
+                    .position(|i| i["role"] == "user")
+                    .map(|u| u.wrapping_sub(1))
             }
             Route::Anthropic => {
                 assert_eq!(seen[EFFORT].body["output_config"]["effort"], "high");
@@ -565,10 +578,13 @@ mod cache_prefix {
             }
         };
         let at = at.unwrap_or_else(|| panic!("no control item in {tail:?}"));
-        assert_eq!(tail[at + 1]["role"], "user", "{tail:?}");
+        assert_eq!(tail[at.wrapping_add(1)]["role"], "user", "{tail:?}");
         let new_input = |v: &Value| v.to_string().contains("quickly now");
-        assert!(new_input(&tail[at + 1]), "{tail:?}");
-        assert!(!tail[..at].iter().any(new_input), "{tail:?}");
+        assert!(new_input(&tail[at.wrapping_add(1)]), "{tail:?}");
+        assert!(
+            !tail[..at.wrapping_add(1)].iter().any(new_input),
+            "{tail:?}"
+        );
         // What the server wrote reaches the usage events, request by request.
         let told: Vec<Usage> = events
             .iter()
@@ -583,14 +599,24 @@ mod cache_prefix {
             assert_eq!(u.prompt_total(), s.total);
         }
         assert!(seen[1..].iter().any(|s| s.written > 0));
-        // An ideal cache reads more every request, and nothing is a miss.
-        for w in seen.windows(2) {
+        // An ideal cache reads more every request, and nothing is a miss, except the plan
+        // route's effort change, which re-reads once and is named.
+        for (n, w) in seen.windows(2).enumerate() {
+            if route == Route::Responses && n + 1 == EFFORT {
+                continue;
+            }
             assert!(w[1].cached >= w[0].cached, "{route:?}: cache reads shrank");
         }
-        assert!(
-            records.iter().all(|r| r.cache_miss.is_none()),
-            "{records:?}"
-        );
+        for (n, r) in records.iter().enumerate() {
+            if route == Route::Responses && n == EFFORT {
+                assert!(
+                    matches!(r.cache_miss, None | Some(CacheMiss::Effort)),
+                    "{r:?}"
+                );
+            } else {
+                assert!(r.cache_miss.is_none(), "{records:?}");
+            }
+        }
         assert!(
             !records
                 .iter()

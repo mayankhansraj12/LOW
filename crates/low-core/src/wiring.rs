@@ -145,7 +145,7 @@ async fn chatgpt_target(
             Err(e) => tracing::debug!("no window from the ChatGPT catalog: {e}"),
         }
     }
-    let provider = low_providers::responses::OpenAiResponses::new(id, &ep.api, auth);
+    let provider = low_providers::responses::OpenAiResponses::plan_route(id, &ep.api, auth);
     Ok(Target {
         provider: Arc::new(provider),
         label: format!("{id}/{model}"),

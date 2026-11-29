@@ -152,6 +152,31 @@ impl OpenAiResponses {
         }
     }
 
+    /// The ChatGPT plan route as LOW uses it: without `prompt_cache_options`, explicit
+    /// breakpoints or `configuration_update` items. Plan models refuse them (gpt-6-luna
+    /// answers `invalid_parameter` for the options and `subscription_sharing_unsupported_
+    /// capability` naming only `input` for an update), and each refusal costs a failed
+    /// request. The route caches on its own (implicit mode, `prompt_cache_key`); an effort
+    /// change replaces the top-level effort, which the engine warns re-reads the
+    /// conversation once.
+    pub fn plan_route(id: impl Into<String>, base_url: &str, auth: Arc<dyn TokenSource>) -> Self {
+        let p = Self::new(id, base_url, auth);
+        for field in [OPT_CACHE_OPTIONS, OPT_BREAKPOINT, OPT_CONFIG_UPDATE] {
+            p.drop_field(field);
+        }
+        p
+    }
+
+    /// Whether a body option is on: false once the route refused it, or for the plan
+    /// route's defaults ([`OpenAiResponses::plan_route`]).
+    pub fn sends(&self, field: &str) -> bool {
+        !self
+            .dropped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(field)
+    }
+
     fn options(&self) -> BodyOptions {
         let dropped = self.dropped.lock().unwrap_or_else(|e| e.into_inner());
         BodyOptions {
@@ -1158,6 +1183,17 @@ fn optional_field(param: &str, body: &Value) -> Option<&'static str> {
         Some(OPT_BREAKPOINT)
     } else if param.contains(OPT_CONFIG_UPDATE) {
         Some(OPT_CONFIG_UPDATE)
+    } else if param == "input" {
+        // The whole input named (the plan route's capability refusal): the optional item
+        // the sent body carries, the update first.
+        let input = body.get("input")?.to_string();
+        if input.contains(OPT_CONFIG_UPDATE) {
+            Some(OPT_CONFIG_UPDATE)
+        } else if input.contains(OPT_BREAKPOINT) {
+            Some(OPT_BREAKPOINT)
+        } else {
+            None
+        }
     } else if let Some(rest) = param.strip_prefix("input[") {
         let index: usize = rest.split(']').next()?.parse().ok()?;
         let item = body.get("input")?.get(index)?;

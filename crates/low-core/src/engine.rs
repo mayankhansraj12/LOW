@@ -580,7 +580,10 @@ fn tok(n: u64) -> String {
 pub fn takes_effort_control(kind: ProviderKind, model: &str) -> bool {
     match kind {
         ProviderKind::Anthropic => low_providers::anthropic::per_message_effort(model),
-        ProviderKind::OpenAiResponses => low_providers::responses::configuration_updates(model),
+        // The Responses kind is the ChatGPT plan route, which LOW runs without
+        // `configuration_update` items (`OpenAiResponses::plan_route`): a change replaces
+        // the top-level effort, and the user is told it re-reads the conversation.
+        ProviderKind::OpenAiResponses => false,
         _ => false,
     }
 }
@@ -4948,8 +4951,9 @@ mod tests {
         ] {
             assert!(!takes_effort_control(Anthropic, m), "{m}");
         }
-        assert!(takes_effort_control(OpenAiResponses, "gpt-6-luna"));
-        assert!(takes_effort_control(OpenAiResponses, "gpt-7"));
+        // The plan route never sends `configuration_update` (gpt-6-luna refused it).
+        assert!(!takes_effort_control(OpenAiResponses, "gpt-6-luna"));
+        assert!(!takes_effort_control(OpenAiResponses, "gpt-7"));
         assert!(!takes_effort_control(OpenAiResponses, "gpt-5.6"));
         assert!(!takes_effort_control(OpenAiCompat, "gpt-6"));
         assert!(!takes_effort_control(Mock, "claude-opus-5-5"));

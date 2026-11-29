@@ -705,6 +705,44 @@ async fn an_invalid_parameter_refusal_of_cache_options_is_dropped_once() {
 }
 
 #[tokio::test]
+async fn a_capability_refusal_naming_only_input_drops_the_update() {
+    // What the plan route answered for an effort change: the whole `input` named.
+    let (base, seen) = serve(vec![
+        json_reply(
+            "400 Bad Request",
+            r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"The ChatGPT plan route does not support `input`.","param":"input"}}"#,
+        ),
+        sse(OK_STREAM),
+    ])
+    .await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let notes = notes_of(&p, with_tool_and_effort()).await;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("`configuration_update`"), "{notes:?}");
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].body.contains("configuration_update"));
+    assert!(!seen[1].body.contains("configuration_update"));
+    assert_eq!(seen[1].json()["reasoning"]["effort"], "low");
+}
+
+#[tokio::test]
+async fn the_plan_route_never_sends_cache_options_breakpoints_or_updates() {
+    let (base, seen) = serve(vec![sse(OK_STREAM)]).await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()));
+    assert!(notes_of(&p, with_tool_and_effort()).await.is_empty());
+    let seen = seen.lock().unwrap();
+    let body = &seen[0].body;
+    assert!(!body.contains("prompt_cache_options"), "{body}");
+    assert!(!body.contains("prompt_cache_breakpoint"), "{body}");
+    assert!(!body.contains("configuration_update"), "{body}");
+    let b = seen[0].json();
+    assert_eq!(
+        b["reasoning"]["effort"], "low",
+        "the change replaces the top level"
+    );
+}
+
+#[tokio::test]
 async fn a_refusal_named_only_in_the_message_is_recognised() {
     let (base, seen) = serve(vec![
         json_reply(
