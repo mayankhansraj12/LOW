@@ -423,6 +423,41 @@ public struct SandboxProbe: Codable, Hashable, Sendable {
     }
 }
 
+/// What the "Allow everything in <project>?" dialog says (`permissions.allow_all_info`,
+/// ui-spec 6.15). Every field is always on the wire.
+public struct AllowAllInfo: Codable, Hashable, Sendable {
+    /// The user confirmed Allow everything in this project before: no dialog.
+    public var acked: Bool
+    /// Commands run inside the OS sandbox (on and verified): the shield line. `false`:
+    /// the warning strip, "Sandbox off: commands can change anything you can".
+    public var sandbox: Bool
+    /// The sandbox lets commands use the network.
+    public var network: Bool
+    /// The user's `ask` rules in force in the project, which still ask.
+    public var askRules: [String]
+    /// The user's `deny` rules in force in the project, which still block.
+    public var denyRules: [String]
+
+    public init(
+        acked: Bool = false, sandbox: Bool = false, network: Bool = false,
+        askRules: [String] = [], denyRules: [String] = []
+    ) {
+        self.acked = acked
+        self.sandbox = sandbox
+        self.network = network
+        self.askRules = askRules
+        self.denyRules = denyRules
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case acked
+        case sandbox
+        case network
+        case askRules = "ask_rules"
+        case denyRules = "deny_rules"
+    }
+}
+
 /// The OS sandbox's status (`Hello.sandbox`, `sandbox.status`, `app.event` `sandbox`).
 public struct SandboxStatus: Codable, Hashable, Sendable {
     public var kind: SandboxKind

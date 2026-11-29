@@ -367,6 +367,27 @@ public enum RPC {
         public static var timeout: Duration { .seconds(60) }
     }
 
+    /// What the "Allow everything in <project>?" dialog says; runs nothing.
+    public enum PermissionsAllowAllInfo: RPCMethod {
+        public typealias Params = ProjectParam
+        public typealias Result = AllowAllInfo
+        public static let name = "permissions.allow_all_info"
+    }
+
+    /// The dialog's "Allow everything": kept per project; it chooses nothing itself.
+    public enum PermissionsAckAllowAll: RPCMethod {
+        public typealias Params = ProjectParam
+        public typealias Result = Empty
+        public static let name = "permissions.ack_allow_all"
+    }
+
+    /// Settings › Permissions › "Forget confirmations".
+    public enum PermissionsForgetAcks: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Empty
+        public static let name = "permissions.forget_acks"
+    }
+
     /// One request to LOW's releases page, only when the user asks.
     public enum AppCheckUpdates: RPCMethod {
         public typealias Params = Empty
@@ -435,7 +456,9 @@ public enum RPC {
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,
         RulesCheck.self,
         McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
-        SandboxStatus.self, SandboxCheck.self, AppCheckUpdates.self, AppDiagnostics.self,
+        SandboxStatus.self, SandboxCheck.self, PermissionsAllowAllInfo.self,
+        PermissionsAckAllowAll.self, PermissionsForgetAcks.self, AppCheckUpdates.self,
+        AppDiagnostics.self,
         UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
         UsageUpdatePrices.self,
     ]

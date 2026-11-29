@@ -15,7 +15,7 @@
 //!
 //! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
 //! `chat_tools_approval.jsonl`, `composer.jsonl`, `paging.jsonl`, `term_basic.jsonl`,
-//! `settings.jsonl` and `jobs_pull.jsonl`.
+//! `settings.jsonl`, `jobs_pull.jsonl` and `permissions.jsonl`.
 //!
 //! Jobs run against a fake Hugging Face and fake providers (`fake_hub`). How many progress
 //! events a download sends depends on timing, so each job's first and last events are
@@ -1108,6 +1108,13 @@ async fn sandbox() {
     let (home, mut map) = world("golden-sandbox").await;
     let mut c = Client::start(&home, MockScript::default());
     check("sandbox", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
+async fn permissions() {
+    let (home, mut map) = world("golden-permissions").await;
+    let mut c = Client::start(&home, MockScript::default());
+    check("permissions", &mut c, &mut map, Scope::all()).await;
 }
 
 #[tokio::test]

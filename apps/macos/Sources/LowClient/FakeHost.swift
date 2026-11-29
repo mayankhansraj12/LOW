@@ -74,6 +74,26 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         reply(RPC.AppDiagnostics.self, with: Diagnostics(text: text))
     }
 
+    /// Answer the `permissions.*` methods as a host would: `allow_all_info` says `info`,
+    /// with `acked` set for a project by `ack_allow_all` and cleared everywhere by
+    /// `forget_acks`.
+    public func replyAllowAll(_ info: AllowAllInfo = AllowAllInfo()) {
+        let acked = AckedProjects()
+        on(RPC.PermissionsAllowAllInfo.self) { p in
+            var answer = info
+            answer.acked = info.acked || acked.contains(p.project)
+            return answer
+        }
+        on(RPC.PermissionsAckAllowAll.self) { p in
+            acked.insert(p.project)
+            return Empty()
+        }
+        on(RPC.PermissionsForgetAcks.self) { _ in
+            acked.removeAll()
+            return Empty()
+        }
+    }
+
     /// Always answer `method` with an error.
     public func fail(
         _ method: String, _ kind: ErrorKind, _ message: String, data: ErrorData? = nil
@@ -195,4 +215,14 @@ public final class FakeHost: LowClient, @unchecked Sendable {
             throw LowError.rpc(RPCError(.badParams, "\(method): \(error)"))
         }
     }
+}
+
+/// The projects `replyAllowAll` has seen confirmed.
+private final class AckedProjects: @unchecked Sendable {
+    private let lock = NSLock()
+    private var projects: Set<ProjectID> = []
+
+    func contains(_ id: ProjectID) -> Bool { lock.withLock { projects.contains(id) } }
+    func insert(_ id: ProjectID) { _ = lock.withLock { projects.insert(id) } }
+    func removeAll() { lock.withLock { projects.removeAll() } }
 }

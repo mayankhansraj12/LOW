@@ -36,6 +36,7 @@ mod mcp;
 mod md;
 pub mod mock;
 mod patch;
+mod permissions;
 mod sandbox;
 mod session_view;
 mod settings;

@@ -20,6 +20,7 @@
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
 //! | `mcp` | W5 MCP | `mcp.list`, `mcp.refresh`, `mcp.set_key`, `mcp.remove_key` |
 //! | `sandbox` | W5 SANDBOX | `sandbox.status`, `sandbox.check` |
+//! | `permissions` | frontier S1 | `permissions.allow_all_info`, `permissions.ack_allow_all`, `permissions.forget_acks` |
 //! | `update` | W5 HOOKS | `app.check_updates` |
 //! | `diagnostics` | W5.5 | `app.diagnostics` |
 //!
@@ -52,8 +53,8 @@ use crate::wire::{
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
 use crate::{
-    BridgeConfig, changes, diagnostics, jobs, local_ops, mcp, sandbox, settings, term, update,
-    usage,
+    BridgeConfig, changes, diagnostics, jobs, local_ops, mcp, permissions, sandbox, settings, term,
+    update, usage,
 };
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
@@ -954,6 +955,9 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
             routed(mcp::handle(ctx, &req).await, &req)
         }
         R::SandboxStatus(_) | R::SandboxCheck(_) => routed(sandbox::handle(ctx, &req).await, &req),
+        R::PermissionsAllowAllInfo(_)
+        | R::PermissionsAckAllowAll(_)
+        | R::PermissionsForgetAcks(_) => routed(permissions::handle(ctx, &req).await, &req),
         R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
         R::AppDiagnostics(_) => routed(diagnostics::handle(ctx, &req).await, &req),
         R::UsageSummary(_)

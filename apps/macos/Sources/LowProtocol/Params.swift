@@ -17,6 +17,12 @@ public struct ProjectRef: Codable, Hashable, Sendable {
     public init(id: ProjectID) { self.id = id }
 }
 
+/// `{project}`: the project a request is about (`permissions.*`).
+public struct ProjectParam: Codable, Hashable, Sendable {
+    public var project: ProjectID
+    public init(project: ProjectID) { self.project = project }
+}
+
 /// `projects.update`: fields left out stay as they are.
 public struct ProjectUpdate: Codable, Hashable, Sendable {
     public var id: ProjectID

@@ -15,13 +15,13 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter, ExternalRequest,
-    ItemId, Level, McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, PriceList,
-    PricesUpdated, Project, ProjectId, QueuedMessage, Rate, ReadProgressInfo, ReasoningControl,
-    ReasoningLevel, RequestId, SandboxStatus, ServerStatus, SessionId, SessionMeta, SessionProblem,
-    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats, UpdateInfo,
-    UsageExportParams, UsageExported, UsageImportResult, UsagePage, UsageQuery, UsageRecordsQuery,
-    UsageSummary,
+    AllowAllInfo, AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter,
+    ExternalRequest, ItemId, Level, McpServerInfo, Op, OpenSession, PermissionMode, Pin,
+    PreviewKind, PriceList, PricesUpdated, Project, ProjectId, QueuedMessage, Rate,
+    ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus, ServerStatus,
+    SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo, ToolKind,
+    ToolSummary, TurnStats, UpdateInfo, UsageExportParams, UsageExported, UsageImportResult,
+    UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -402,6 +402,16 @@ methods! {
     /// Run the sandbox's probes again (up to 60 s); `app.event` `sandbox` follows.
     "sandbox.check" => SandboxCheck(Empty) -> SandboxStatus;
 
+    /// What the "Allow everything in <project>?" dialog says: whether the project has its
+    /// confirmation already, the sandbox, and the `ask` and `deny` rules that still apply.
+    /// Runs nothing.
+    "permissions.allow_all_info" => PermissionsAllowAllInfo(ProjectParam) -> AllowAllInfo;
+    /// The user confirmed Allow everything in the project: kept in `<state>/acks.toml`, so
+    /// its sessions (open ones included) may choose the mode. It chooses nothing itself.
+    "permissions.ack_allow_all" => PermissionsAckAllowAll(ProjectParam) -> Empty;
+    /// "Forget confirmations" (Settings › Permissions): every project asks again.
+    "permissions.forget_acks" => PermissionsForgetAcks(Empty) -> Empty;
+
     /// Ask LOW's releases page for the latest version: one request, only when asked.
     /// `latest` and `url` are left out while LOW has no releases address.
     "app.check_updates" => AppCheckUpdates(Empty) -> UpdateInfo;
@@ -611,6 +621,12 @@ pub struct PathParams {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRef {
     pub id: ProjectId,
+}
+
+/// `{project}`: the project a request is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectParam {
+    pub project: ProjectId,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

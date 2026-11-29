@@ -308,6 +308,25 @@ extension LowClient {
         try await call(RPC.SandboxCheck.self)
     }
 
+    // MARK: Allow everything
+
+    /// What the "Allow everything in <project>?" dialog says: the confirmation, the
+    /// sandbox, the rules that still ask or block. Runs nothing.
+    public func allowAllInfo(project: ProjectID) async throws -> AllowAllInfo {
+        try await call(RPC.PermissionsAllowAllInfo.self, ProjectParam(project: project))
+    }
+
+    /// The dialog's "Allow everything": confirm the mode for `project`. Send
+    /// `Op.setMode(.allowAll)` next; this chooses nothing itself.
+    public func ackAllowAll(project: ProjectID) async throws {
+        _ = try await call(RPC.PermissionsAckAllowAll.self, ProjectParam(project: project))
+    }
+
+    /// "Forget confirmations": every project asks again.
+    public func forgetAcks() async throws {
+        _ = try await call(RPC.PermissionsForgetAcks.self)
+    }
+
     /// Ask LOW's releases page for the latest version (one request).
     public func checkUpdates() async throws -> UpdateInfo {
         try await call(RPC.AppCheckUpdates.self)

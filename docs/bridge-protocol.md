@@ -218,6 +218,9 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `mcp.remove_key` | `{name, project?}` | `{}` | W5 (seam; MCP) |
 | `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
+| `permissions.allow_all_info` | `{project}` | `AllowAllInfo` | frontier S1 |
+| `permissions.ack_allow_all` | `{project}` | `{}` | frontier S1 |
+| `permissions.forget_acks` | `{}` | `{}` | frontier S1 |
 | `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
 | `app.diagnostics` (90 s) | `{}` | `{text}` | W5.5 |
 | `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (STORE) |
@@ -629,7 +632,7 @@ config.toml, where an entry of that name would be a user server that hides the p
 `enabled` is not one of the commands trust approves, so the toggle asks for no new trust.
 Turning a server off stops it. `bad_params` for a name neither has.
 
-### 7.6 MCP servers, the sandbox, updates, diagnostics (W5)
+### 7.6 MCP servers, the sandbox, permissions, updates, diagnostics (W5, frontier S1)
 
 **`mcp.list`** `{"project"?: ProjectId}` → `{"servers":[McpServer]}`: the servers
 config.toml names and, with `project`, the project's (section 12). Cheap: no server starts.
@@ -647,6 +650,24 @@ never logged, echoed or written to config.toml. **`mcp.remove_key`** `{"name","p
 **`sandbox.status`** `{}` → `SandboxStatus` (section 12), from the last check; runs
 nothing. **`sandbox.check`** `{}` → `SandboxStatus`, after running the probes again (up
 to 60 s); `app.event` `sandbox` carries the new status to every window first.
+
+**`permissions.allow_all_info`** `{"project":ProjectId}` →
+`{"acked":false,"sandbox":true,"network":false,"ask_rules":["bash(git push*)"],"deny_rules":[]}`:
+what the "Allow everything in <project>?" dialog says (ui-spec 6.15), every field always
+written. `acked`: the user confirmed the mode in this project before (`<state>/acks.toml`),
+so choosing it needs no dialog. `sandbox`: commands run inside the OS sandbox (on and
+verified), the dialog's shield line; false gives the warning strip. `network`: the sandbox
+lets commands use the network. `ask_rules` and `deny_rules`: the user's rules in force in
+the project (config.toml's and, when it is trusted, its own), which still ask and still
+block. Runs nothing; `unknown_project` for a project that is not listed.
+
+**`permissions.ack_allow_all`** `{"project"}` → `{}`: the dialog's "Allow everything". The
+confirmation is kept for the folder, and every session of the project, open ones
+included, may now take `set_mode` `allow-all`; it chooses nothing itself, so the app sends
+that `set_mode` next. Without it the engine answers `set_mode` `allow-all` with a `warn`
+notice and no change. **`permissions.forget_acks`** `{}` → `{}`: Settings › Permissions ›
+"Forget confirmations"; every project asks again, and a session in the mode stays in it.
+`io` when `acks.toml` cannot be written (`permissions.jsonl`).
 
 **`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…"}`:
 one request to LOW's releases page, only when asked (About's "Check for updates"); nothing
@@ -1499,6 +1520,7 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
+| `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
 | `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |
 | `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
@@ -1609,6 +1631,7 @@ The JSON is the contract; the type names differ a little per language.
 | `hello`'s result | `Hello` | `Hello` |
 | an MCP server, its tools | `McpServerInfo`, `McpToolInfo`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` (from `low_types`) | `McpServer`, `McpTool`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` |
 | the sandbox's status | `SandboxStatus`, `SandboxKind`, `SandboxState`, `ProbeResult` (from `low_types`) | `SandboxStatus`, `SandboxKind`, `SandboxState`, `SandboxProbe` |
+| Allow everything | `PermissionMode::AllowAll`, `ApprovalScope`, `Decision::AllowTool`, `AllowAllInfo` (from `low_types`), `ProjectParam` | `PermissionMode.allowAll`, `ApprovalScope`, `Decision.allowTool`, `AllowAllInfo`, `ProjectParam` |
 | `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
 | `app.diagnostics`' result | `Diagnostics` | `Diagnostics` |
 | the usage history | `UsageRecord`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |

@@ -19,6 +19,19 @@ struct FakeHostTests {
             ])
     }
 
+    @Test("replyAllowAll keeps a confirmation per project until it is forgotten")
+    func allowAll() async throws {
+        let host = FakeHost()
+        host.replyAllowAll(AllowAllInfo(sandbox: true, askRules: ["bash(git push*)"]))
+        let before = try await host.allowAllInfo(project: "5c1e0a9f3b7d")
+        #expect(!before.acked && before.sandbox && before.askRules == ["bash(git push*)"])
+        try await host.ackAllowAll(project: "5c1e0a9f3b7d")
+        #expect(try await host.allowAllInfo(project: "5c1e0a9f3b7d").acked)
+        #expect(try await !host.allowAllInfo(project: "9a2f61c04e88").acked)
+        try await host.forgetAcks()
+        #expect(try await !host.allowAllInfo(project: "5c1e0a9f3b7d").acked)
+    }
+
     @Test("a missing handler answers unsupported; a thrown RPCError is the host's error")
     func errors() async throws {
         let host = FakeHost()
