@@ -63,6 +63,9 @@ public struct LaunchOverlay: View {
     @ObservationIgnored weak var view: LaunchLayerView?
     @ObservationIgnored private var began: CFTimeInterval?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Ends it even if its overlay never comes on screen (a hidden or minimised window),
+    /// so the brand row always shows again.
+    @ObservationIgnored private var fallback: DispatchWorkItem?
 
     public init() {}
 
@@ -72,7 +75,16 @@ public struct LaunchOverlay: View {
         lastMs = nil
         began = nil
         playing = true
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.skip() }
+        }
+        fallback = item
+        let limit = Double(Tokens.Motion.introMaxMs) / 1000 + LaunchStage.grace
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: item)
     }
+
+    /// How long past `intro_max_ms` the fallback waits.
+    static let grace = 1.0
 
     /// A key, a click, a resize, or low-memory mode: to the docked state at once.
     public func skip() {
@@ -102,6 +114,8 @@ public struct LaunchOverlay: View {
 
     func end() {
         guard playing else { return }
+        fallback?.cancel()
+        fallback = nil
         if let began { lastMs = (CACurrentMediaTime() - began) * 1000 }
         playing = false
         onPlayed?()
