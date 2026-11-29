@@ -329,9 +329,18 @@ impl Widget for Spinner {
     }
 }
 
+/// The light's centre along the lower bar at `phase`, on the mark's 16 grid: 0 is the left
+/// end, the hole mirrored (as far from the bar's left end as the hole is from its right
+/// end), 1 is the hole. The macOS app's `WorkingIndicator.lightX` maps it the same way.
+pub fn working_light_x(phase: f32) -> f32 {
+    let g = &low_view::brand::MARK.grid16;
+    let left = g.lower.x0 + (g.lower.x1 - g.hole.cx);
+    left + (g.hole.cx - left) * phase.clamp(0.0, 1.0)
+}
+
 /// The working indicator in `rect` (16 x 16): the mark on its 16 grid (`[grid16]` of
 /// `mark.toml`) in `text_muted`, with the dot in `accent` on a `glow` halo, `phase` of the
-/// way from the lower bar's left end (0) to the hole (1).
+/// way from the lower bar's left end, the hole mirrored (0), to the hole (1).
 pub fn paint_working(p: &Painter, look: &Look, rect: Rect, phase: f32) {
     let g = &low_view::brand::MARK.grid16;
     let c = look.colors();
@@ -341,9 +350,7 @@ pub fn paint_working(p: &Painter, look: &Look, rect: Rect, phase: f32) {
         let r = Rect::from_min_max(at(bar.x0, bar.y0), at(bar.x1, bar.y1));
         p.rect_filled(r, theme::corner(bar.radius * k), c.text_muted);
     }
-    let start = g.lower.x0 + (g.lower.y1 - g.lower.y0) / 2.0;
-    let x = start + (g.hole.cx - start) * phase.clamp(0.0, 1.0);
-    let centre = at(x, g.hole.cy);
+    let centre = at(working_light_x(phase), g.hole.cy);
     p.circle_filled(centre, g.hole.r * 2.0 * k, c.glow);
     p.circle_filled(centre, g.hole.r * k, c.accent);
 }
@@ -352,6 +359,16 @@ pub fn paint_working(p: &Painter, look: &Look, rect: Rect, phase: f32) {
 mod tests {
     use super::*;
     use low_view::theme;
+
+    #[test]
+    fn the_light_starts_at_the_hole_mirrored_and_ends_at_the_hole() {
+        let g = &low_view::brand::MARK.grid16;
+        assert_eq!(working_light_x(1.0), g.hole.cx);
+        // Phase 0 is as far from the bar's left end as the hole is from its right end.
+        let left = working_light_x(0.0);
+        assert!(((left - g.lower.x0) - (g.lower.x1 - g.hole.cx)).abs() < 1e-5);
+        assert!(left < working_light_x(0.5) && working_light_x(0.5) < g.hole.cx);
+    }
 
     #[test]
     fn states_take_their_glyph_and_colour_from_the_tokens() {
