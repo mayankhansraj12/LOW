@@ -50,6 +50,34 @@ pub struct Config {
     /// only; docs/usage.md).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prices: Vec<PriceEntry>,
+    /// `[secrets]`: where saved API keys and sign-ins live (config.toml only). Left out
+    /// when written while it is the default.
+    #[serde(skip_serializing_if = "SecretsConfig::is_default")]
+    pub secrets: SecretsConfig,
+}
+
+/// `[secrets]`: where LOW keeps the API keys and sign-ins it saves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretsConfig {
+    /// `"keychain"` (the default): the OS keychain, which may ask for your password.
+    /// `"file"`: `credentials.toml` in LOW's config folder, readable only by you; the
+    /// keychain is never touched, so it never asks.
+    pub store: SecretStore,
+}
+
+impl SecretsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SecretStore {
+    #[default]
+    Keychain,
+    File,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

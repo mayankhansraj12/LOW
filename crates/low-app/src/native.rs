@@ -447,9 +447,9 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     }
     // Onboarding when there is no config.toml or no default model in it.
     let has_model = paths.config_file().exists() && cfg.default_model.is_some();
-    // Keys live in the OS keychain (unless LOW_KEYCHAIN=off); it is not touched until a
-    // key is needed.
-    low_core::secrets::use_os_keychain();
+    // Keys live in the OS keychain (unless `[secrets] store = "file"` or LOW_KEYCHAIN=off);
+    // it is not touched until a key is needed.
+    low_core::secrets::use_os_keychain(&paths);
     let mut hc = HostConfig::new(paths.clone());
     hc.low_memory = low_memory(&cfg.app, crate::effects::total_ram_mib());
     let (host, events) = {

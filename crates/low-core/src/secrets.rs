@@ -237,10 +237,20 @@ fn keychain_wanted(setting: Option<&str>) -> bool {
     )
 }
 
-/// Use the OS keychain from now on, unless `LOW_KEYCHAIN=off`. Programs call this once at
-/// startup; it does not touch the keychain until a key is needed. Returns whether it is on.
-pub fn use_os_keychain() -> bool {
-    let on = keychain_wanted(std::env::var("LOW_KEYCHAIN").ok().as_deref());
+/// Whether keys go to the OS keychain: not when config.toml says `[secrets] store =
+/// "file"`, nor when `LOW_KEYCHAIN` (`env`) turns it off. A config.toml that does not load
+/// leaves the keychain on, as before.
+pub fn keychain_on(paths: &Paths, env: Option<&str>) -> bool {
+    let file = crate::config::load_user(paths)
+        .is_ok_and(|c| c.secrets.store == crate::config::SecretStore::File);
+    !file && keychain_wanted(env)
+}
+
+/// Use the OS keychain from now on, unless `LOW_KEYCHAIN=off` or config.toml says
+/// `[secrets] store = "file"`. Programs call this once at startup; it does not touch the
+/// keychain until a key is needed. Returns whether it is on.
+pub fn use_os_keychain(paths: &Paths) -> bool {
+    let on = keychain_on(paths, std::env::var("LOW_KEYCHAIN").ok().as_deref());
     set_default_store(on.then(|| Arc::new(OsKeychain) as Arc<dyn KeyStore>));
     on
 }
@@ -546,6 +556,27 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn secrets_store_file_keeps_the_keychain_off() {
+        let paths = paths("store");
+        // No config.toml: the keychain, unless LOW_KEYCHAIN turns it off.
+        assert!(keychain_on(&paths, None));
+        assert!(!keychain_on(&paths, Some("off")));
+        let file = paths.config_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[secrets]\nstore = \"file\"\n").unwrap();
+        assert!(
+            !keychain_on(&paths, None),
+            "store = file never asks the keychain"
+        );
+        std::fs::write(&file, "[secrets]\nstore = \"keychain\"\n").unwrap();
+        assert!(keychain_on(&paths, None));
+        // A config.toml that does not load leaves the keychain as it was.
+        std::fs::write(&file, "[secrets\n").unwrap();
+        assert!(keychain_on(&paths, None));
+        let _ = std::fs::remove_dir_all(paths.config_file().parent().unwrap());
     }
 
     #[test]
