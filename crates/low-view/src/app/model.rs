@@ -325,6 +325,8 @@ pub struct AppModel {
     pub trust: super::trust::TrustState,
     /// Settings › MCP servers.
     pub mcp: super::mcp::McpModel,
+    /// Allow everything's confirmation dialog and "Forget confirmations".
+    pub permissions: super::permissions::PermissionsModel,
     /// The Usage screen.
     pub usage: super::usage::UsageModel,
     next_toast: u64,
@@ -383,6 +385,7 @@ impl AppModel {
             plan_welcome: false,
             trust: Default::default(),
             mcp: Default::default(),
+            permissions: Default::default(),
             usage: Default::default(),
             next_toast: 1,
         }

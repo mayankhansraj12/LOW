@@ -18,6 +18,7 @@ mod models;
 mod notify;
 mod onboarding;
 mod overlays;
+pub mod permissions;
 mod reduce;
 mod rows;
 pub mod settings;

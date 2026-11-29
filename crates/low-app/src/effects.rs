@@ -341,6 +341,7 @@ impl Executor {
             Effect::Request(_) => {}
             Effect::Settings(e) => return self.settings(e, ctx),
             Effect::Mcp(e) => self.spawn(move |host| crate::fx_mcp::run(host, e)),
+            Effect::Permissions(e) => self.spawn(move |host| crate::fx_permissions::run(host, e)),
             Effect::Usage(e) => self.spawn(move |host| crate::fx_usage::run(host, e)),
         }
         None

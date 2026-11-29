@@ -6,6 +6,7 @@ use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
+use super::permissions::{PermissionsAction, PermissionsEffect, PermissionsOutcome};
 use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use super::trust::TrustAction;
 use super::usage::{UsageAction, UsageEffect, UsageOutcome};
@@ -179,6 +180,8 @@ pub enum UiAction {
     Settings(SettingsAction),
     /// Settings › MCP servers.
     Mcp(McpAction),
+    /// Allow everything: its confirmation, and "Forget confirmations".
+    Permissions(PermissionsAction),
     /// The Usage screen.
     Usage(UsageAction),
     /// The trust dialog of a folder opened for the first time.
@@ -380,6 +383,7 @@ pub enum Outcome {
     },
     Settings(SettingsOutcome),
     Mcp(McpOutcome),
+    Permissions(PermissionsOutcome),
     Usage(UsageOutcome),
 }
 
@@ -537,6 +541,8 @@ pub enum Effect {
     Settings(SettingsEffect),
     /// Settings › MCP servers' work.
     Mcp(McpEffect),
+    /// Allow everything's host calls.
+    Permissions(PermissionsEffect),
     /// The Usage screen's work.
     Usage(UsageEffect),
 }

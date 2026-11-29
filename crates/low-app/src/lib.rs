@@ -13,6 +13,7 @@ pub mod bus;
 pub mod effects;
 pub mod fx_ipc;
 pub mod fx_mcp;
+pub mod fx_permissions;
 pub mod fx_sandbox;
 pub mod fx_usage;
 pub mod icon;
