@@ -29,12 +29,12 @@ struct ShellModelTests {
     func secondLines() {
         let model = "local/bonsai-2.5-27b"
         let table: [(RowState, String?, Int, String)] = [
-            (.idle, nil, 4, "bonsai-2.5-27b · 4 turns"),
-            (.idle, nil, 1, "bonsai-2.5-27b · 1 turn"),
-            (.idle, "ignored", 0, "bonsai-2.5-27b · 0 turns"),
-            (.starting, "Opening", 0, "Starting bonsai-2.5-27b"),
-            (.running, nil, 2, "Working · bonsai-2.5-27b"),
-            (.running, "Reading 4.1K of 8.1K", 2, "Reading 4.1K of 8.1K · bonsai-2.5-27b"),
+            (.idle, nil, 4, "4 turns"),
+            (.idle, nil, 1, "1 turn"),
+            (.idle, "ignored", 0, "0 turns"),
+            (.starting, "Opening", 0, "Starting"),
+            (.running, nil, 2, "Working"),
+            (.running, "Reading 4.1K of 8.1K", 2, "Reading 4.1K of 8.1K"),
             (.needsApproval, nil, 1, "Needs approval"),
             (.needsApproval, "edit tests/parser.rs", 1, "Needs approval · edit tests/parser.rs"),
             (.asked, "Which runner?", 1, "Asked a question"),
@@ -42,7 +42,7 @@ struct ShellModelTests {
             (.failed, "model ran out of memory", 1, "Failed · model ran out of memory"),
             (.finished, nil, 3, "Finished"),
             (.finished, "6 files changed", 3, "Finished · 6 files changed"),
-            (.queued, nil, 1, "Queued for bonsai-2.5-27b"),
+            (.queued, nil, 1, "Queued"),
             (.disconnected, "Writing", 1, "Disconnected"),
         ]
         for (state, detail, turns, line) in table {
@@ -50,8 +50,13 @@ struct ShellModelTests {
                 RowText.secondLine(state: state, detail: detail, model: model, turns: turns)
                     == line, "\(state) \(detail ?? "-")")
         }
-        // An empty detail is no detail; a model without a provider is named as it is.
+        // An empty detail is no detail; no line names the model (plan-frontier 4.3).
         #expect(RowText.secondLine(state: .failed, detail: "", model: model, turns: 1) == "Failed")
+        #expect(RowText.secondLine(state: .running, detail: " ", model: model, turns: 1) == "Working")
+        for state in RowState.allCases {
+            let line = RowText.secondLine(state: state, detail: nil, model: model, turns: 2)
+            #expect(!line.contains("bonsai"), "\(state)")
+        }
         #expect(RowText.modelName("granite") == "granite")
         #expect(RowText.modelName("anthropic/claude-sonnet-5") == "claude-sonnet-5")
     }

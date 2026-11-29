@@ -47,6 +47,7 @@ struct SessionRowView: View, Equatable {
             title: item.title, state: StatusKind(item.state), line2: item.line2, time: item.time,
             project: item.projectName, detail: item.detail, isSelected: isSelected,
             isUnread: item.isUnread, matched: item.matched,
+            model: RowText.modelName(item.model),
             menu: SessionRowView.menu(for: item, model: model)
         ) {
             Task { await model.select(id) }

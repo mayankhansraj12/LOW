@@ -158,6 +158,19 @@ struct ComponentsControlsTests {
         #expect(IconButton.tooltip("Copy message", shortcut: nil) == "Copy message")
     }
 
+    @Test("a session row's tooltip names the model the row no longer shows (4.3)")
+    func sessionRowTooltip() {
+        #expect(
+            SessionListRow.tooltip(title: "Fix it", line2: "2 turns", model: "granite", compact: false)
+                == "Fix it\ngranite")
+        #expect(
+            SessionListRow.tooltip(title: "", line2: "2 turns", model: "granite", compact: true)
+                == "New session\n2 turns\ngranite")
+        #expect(
+            SessionListRow.tooltip(title: "Fix it", line2: "2 turns", model: "", compact: false)
+                == "Fix it")
+    }
+
     @Test("pickers follow 5.5: inline at most 220 wide, outlined 220, field as wide as offered")
     func pickers() throws {
         #expect(

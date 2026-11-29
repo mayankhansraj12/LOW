@@ -40,6 +40,8 @@ public struct SessionItem: Hashable, Sendable {
     public var isArchived: Bool
     /// A turn runs (archiving or quitting asks first, 7.8).
     public var isWorking: Bool
+    /// The session's model ("local/bonsai-2.5-27b"), for the row's tooltip (4.3).
+    public var model: String = ""
     /// While searching: the title's letters the query matched, as positions of its
     /// Unicode scalars ("New session" for an empty title), drawn in `text_strong`.
     public var matched: [Int] = []
@@ -348,7 +350,8 @@ public enum SidebarContent: Hashable, Sendable {
                 ? row.detail.flatMap { $0.isEmpty ? nil : $0 } : nil,
             time: RowText.relative(now: now, then: row.updated, utcOffset: utcOffset),
             isUnread: row.status == .finished, isDisabled: missing.contains(project.id),
-            isPlaceholder: false, isArchived: archived, isWorking: row.status.isActive)
+            isPlaceholder: false, isArchived: archived, isWorking: row.status.isActive,
+            model: row.model)
     }
 
     /// The states whose second line carries the host's detail (5.13); with the engine
@@ -369,7 +372,7 @@ public enum SidebarContent: Hashable, Sendable {
             line2: RowText.secondLine(state: .starting, detail: nil, model: p.model, turns: 0),
             detail: nil, time: RowText.relative(now: now, then: p.since, utcOffset: utcOffset),
             isUnread: false, isDisabled: false, isPlaceholder: true, isArchived: false,
-            isWorking: true)
+            isWorking: true, model: p.model)
     }
 
     /// Whether a title matches a search, by the shared fuzzy scorer (6.1.1). The rows keep

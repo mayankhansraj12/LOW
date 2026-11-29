@@ -68,26 +68,23 @@ public enum RowText {
 
     /// The second line of a session row for its state (the table of 5.13). `detail` is the
     /// host's few words for the state (11.4, D1): the phase of a running turn, the title of
-    /// the request that waits, the error's first line, "6 files changed".
+    /// the request that waits, the error's first line, "6 files changed". The model is not
+    /// named (plan-frontier 4.3): it is in the row's tooltip, the header's picker and the
+    /// inspector; `model` is kept so callers need not change.
     public static func secondLine(
-        state: RowState, detail: String?, model: String, turns: Int
+        state: RowState, detail: String?, model _: String, turns: Int
     ) -> String {
-        let name = modelName(model)
-        let detail = detail.flatMap { $0.isEmpty ? nil : $0 }
+        let detail = detail.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         switch state {
         case .idle:
-            return name + dot + RowText.turns(turns)
-        case .starting:
-            return "Starting " + name
+            return RowText.turns(turns)
         case .running:
-            // The phase takes the word's place: "Writing · claude-opus-5-5".
-            return (detail ?? state.word) + dot + name
+            // The phase takes the word's place: "Reading 4.1K of 8.1K".
+            return detail ?? state.word
         case .needsApproval, .failed, .finished:
             return detail.map { state.word + dot + $0 } ?? state.word
-        case .asked, .disconnected:
+        case .starting, .asked, .queued, .disconnected:
             return state.word
-        case .queued:
-            return "Queued for " + name
         }
     }
 

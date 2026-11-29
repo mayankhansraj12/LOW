@@ -60,6 +60,7 @@ public struct SessionListRow: View {
     let isSelected: Bool
     let isUnread: Bool
     let matched: [Int]
+    let model: String
     let menu: [MenuEntry]
     let action: () -> Void
     @State private var isHovered = false
@@ -74,11 +75,14 @@ public struct SessionListRow: View {
     ///   - detail: the host's few words for the state (11.4, D1), for the spoken value.
     ///   - matched: while searching, the title's matched letters (positions of its
     ///     Unicode scalars), drawn in `text_strong` (6.1.1).
+    ///   - model: the session's model as rows name it ("bonsai-2.5-27b"), the tooltip's
+    ///     last line: rows do not name it on screen (plan-frontier 4.3).
     ///   - menu: the session's context menu, also behind its `more` button.
     public init(
         title: String, state: StatusKind, line2: String, time: String, project: String,
         detail: String? = nil, isSelected: Bool = false, isUnread: Bool = false,
-        matched: [Int] = [], menu: [MenuEntry] = [], action: @escaping () -> Void
+        matched: [Int] = [], model: String = "", menu: [MenuEntry] = [],
+        action: @escaping () -> Void
     ) {
         self.title = title
         self.state = state
@@ -89,6 +93,7 @@ public struct SessionListRow: View {
         self.isSelected = isSelected
         self.isUnread = isUnread
         self.matched = matched
+        self.model = model
         self.menu = menu
         self.action = action
     }
@@ -106,6 +111,17 @@ public struct SessionListRow: View {
     /// What a session without a title shows, as the header does (6.1.2: "New session"
     /// until the session has a title).
     public nonisolated static let untitled = "New session"
+
+    /// The tooltip: the title; in compact density the second line under it; the model
+    /// last.
+    public nonisolated static func tooltip(
+        title: String, line2: String, model: String, compact: Bool
+    ) -> String {
+        var lines = [shownTitle(title)]
+        if compact { lines.append(line2) }
+        if !model.isEmpty { lines.append(model) }
+        return lines.joined(separator: "\n")
+    }
 
     /// The title a row shows and is named by.
     public nonisolated static func shownTitle(_ title: String) -> String {
@@ -140,11 +156,7 @@ public struct SessionListRow: View {
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter(action)
-            .help(
-                compact
-                    ? "\(SessionListRow.shownTitle(title))\n\(line2)"
-                    : SessionListRow.shownTitle(title)
-            )
+            .help(SessionListRow.tooltip(title: title, line2: line2, model: model, compact: compact))
             .accessibility(
                 SessionListRow.descriptor(
                     title: title, state: state, detail: detail, project: project, time: time,

@@ -205,9 +205,9 @@ struct SidebarModelTests {
             lines(model.content(now: shellNow)) == [
                 "v api-server",
                 "  needs_approval Fix flaky parser test | Needs approval · edit tests/parser.rs | now",
-                "  running Add retry to the fetch client | Writing · claude-opus-5-5 | 2m",
+                "  running Add retry to the fetch client | Writing | 2m",
                 "  finished Upgrade dependencies | Finished · 6 files changed | 18m unread",
-                "  idle New session | granite-4.2-3b · 0 turns | 2d",
+                "  idle New session | 0 turns | 2d",
                 "v notes",
                 "  No sessions yet",
             ])
@@ -261,7 +261,7 @@ struct SidebarModelTests {
         model.search = "fpt"
         #expect(
             lines(model.content(now: shellNow)) == [
-                "v api-server", "  idle Fix flaky parser test | granite-4.2-3b · 1 turn | 2m",
+                "v api-server", "  idle Fix flaky parser test | 1 turn | 2m",
             ])
         // The matched letters, for the row to draw in `text_strong`: F, p and t.
         guard case .items(let items) = model.content(now: shellNow),
@@ -338,7 +338,7 @@ struct SidebarModelTests {
         let p = model.addPlaceholder(project: api, model: "local/granite-4.2-3b", now: shellNow)
         let first = try #require(model.content(now: shellNow).sessions.first)
         #expect(first.isPlaceholder && first.state == .starting)
-        #expect(first.line2 == "Starting granite-4.2-3b" && first.time == "now")
+        #expect(first.line2 == "Starting" && first.time == "now")
         #expect(model.project(of: p.id) == api && model.isPlaceholder(p.id))
         model.removePlaceholder(p.id)
         #expect(model.content(now: shellNow).sessions.map(\.id) == ["s1"])
