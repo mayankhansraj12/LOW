@@ -12,7 +12,7 @@ use crate::app_cmd::{self, Request};
 use crate::cli::{Cli, Cmd};
 use low_core::config::{self, Frontend, Paths};
 use low_core::engine::{self, EngineHandle};
-use low_tui::{PlanAccount, TuiExit, TuiOptions};
+use low_tui::{PlanAccount, RunExtras, TuiExit, TuiOptions};
 use low_types::Op;
 use low_view::UiPrefs;
 use std::io::IsTerminal;
@@ -86,6 +86,13 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     // so the first session already knows whether auto mode is offered.
     rt.block_on(low_core::sandbox::ensure(&cfg, &paths));
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
+    // `/mode allow-all`'s confirmation sets the engine's own flag (plan 3.1.3).
+    let allow_all = TerminalAllowAll {
+        cfg: cfg.clone(),
+        paths: paths.clone(),
+        cwd: cwd.clone(),
+        acked: ec.allow_all_acked.clone(),
+    };
     let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
     // `/model` moves the session to another model; those load through a hub of its own.
     let (handle, hub) = {
@@ -118,7 +125,12 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             auto_allowed: cli.dangerously_auto || cli.dangerously_allow_all,
             gui_available: !app.is_nothing(),
         };
-        match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {
+        let extras = RunExtras {
+            plans: plans.clone(),
+            mouse: None,
+            allow_all: Some(Box::new(allow_all.clone())),
+        };
+        match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),
             Ok(TuiExit::SwitchToGui | TuiExit::HandOffToApp) => {
                 if app.is_nothing() {
@@ -147,6 +159,41 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     rt.block_on(hub.shutdown());
     rt.block_on(shared.mcp.shutdown());
     outcome.map(|_| ExitCode::SUCCESS)
+}
+
+/// Allow everything for `low` in a terminal: the dialog's facts from the configuration
+/// and the sandbox's last check, and the confirmation kept in `acks.toml` and on the
+/// engine's shared flag, so the engine takes the mode at once.
+#[derive(Clone)]
+struct TerminalAllowAll {
+    cfg: config::Config,
+    paths: Paths,
+    cwd: PathBuf,
+    acked: low_core::acks::Acked,
+}
+
+impl low_tui::AllowAll for TerminalAllowAll {
+    fn info(&self) -> Result<low_types::AllowAllInfo, String> {
+        let sandbox = low_core::sandbox::status(&self.cfg, &self.paths);
+        let (layered, _) =
+            low_core::wiring::session_config(&self.cfg, &self.paths, &self.cwd, None)
+                .map_err(|e| format!("{e:#}"))?;
+        Ok(low_types::AllowAllInfo {
+            acked: self.acked.get(),
+            sandbox: sandbox.enabled && sandbox.state == low_types::SandboxState::Verified,
+            network: sandbox.network,
+            ask_rules: layered.permissions.ask,
+            deny_rules: layered.permissions.deny,
+        })
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        low_core::acks::Acks::load(&self.paths)
+            .ack(&self.cwd)
+            .map_err(|e| format!("cannot keep the confirmation: {e}"))?;
+        self.acked.set(true);
+        Ok(())
+    }
 }
 
 /// The default model a trusted folder's own settings name, when other than config.toml's.
