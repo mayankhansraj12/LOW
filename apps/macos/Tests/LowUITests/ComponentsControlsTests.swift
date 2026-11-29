@@ -36,9 +36,15 @@ struct ComponentsControlsTests {
                 A(fill: .surface, layers: [.pressed], outline: .borderStrong, foreground: .text)
             ),
             (.secondary, off, A(outline: .borderSubtle, foreground: .textDisabled)),
-            (.primary, .normal, A(fill: .accent, foreground: .onAccent, weight: .semibold)),
-            (.primary, hover, A(fill: .accentHover, foreground: .onAccent, weight: .semibold)),
-            (.primary, pressed, A(fill: .accentPressed, foreground: .onAccent, weight: .semibold)),
+            (.primary, .normal, A(fill: .primary, foreground: .onPrimary, weight: .semibold)),
+            (
+                .primary, hover,
+                A(fill: .primary, layers: [.hover], foreground: .onPrimary, weight: .semibold)
+            ),
+            (
+                .primary, pressed,
+                A(fill: .primary, layers: [.pressed], foreground: .onPrimary, weight: .semibold)
+            ),
             (
                 .primary, off,
                 A(
@@ -161,7 +167,8 @@ struct ComponentsControlsTests {
     @Test("a session row's tooltip names the model the row no longer shows (4.3)")
     func sessionRowTooltip() {
         #expect(
-            SessionListRow.tooltip(title: "Fix it", line2: "2 turns", model: "granite", compact: false)
+            SessionListRow.tooltip(
+                title: "Fix it", line2: "2 turns", model: "granite", compact: false)
                 == "Fix it\ngranite")
         #expect(
             SessionListRow.tooltip(title: "", line2: "2 turns", model: "granite", compact: true)

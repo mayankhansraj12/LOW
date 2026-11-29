@@ -143,9 +143,11 @@ public struct LowButton: View {
                 fill: .surface, layers: pressed ? [.pressed] : hover ? [.hover] : [],
                 outline: state.isHovered ? .borderStrong : .border, foreground: .text)
         case .primary:
+            // Paper on ink (dark), ink on paper (light): `accent` is the light, not a fill
+            // (5.2).
             return Appearance(
-                fill: pressed ? .accentPressed : hover ? .accentHover : .accent,
-                foreground: .onAccent, weight: strong)
+                fill: .primary, layers: pressed ? [.pressed] : hover ? [.hover] : [],
+                foreground: .onPrimary, weight: strong)
         case .ghost:
             return Appearance(
                 layers: pressed ? [.pressed] : hover ? [.hover] : [], foreground: .text)
