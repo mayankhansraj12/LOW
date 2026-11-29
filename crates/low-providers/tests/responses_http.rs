@@ -677,6 +677,34 @@ async fn refused_cache_options_breakpoints_and_updates_are_each_dropped_once() {
 }
 
 #[tokio::test]
+async fn an_invalid_parameter_refusal_of_cache_options_is_dropped_once() {
+    // What gpt-6-luna on the ChatGPT plan answered: `invalid_parameter`, with the field in
+    // `param` (and, in the second form, only in the message).
+    for refusal in [
+        r#"{"error":{"code":"invalid_parameter","type":"invalid_request_error","message":"prompt_cache_options is not supported on this model","param":"prompt_cache_options"}}"#,
+        r#"{"error":{"code":"invalid_parameter","type":"invalid_request_error","message":"prompt_cache_options is not supported on this model","param":null}}"#,
+    ] {
+        let (base, seen) = serve(vec![
+            json_reply("400 Bad Request", refusal),
+            sse(OK_STREAM),
+            sse(OK_STREAM),
+        ])
+        .await;
+        let p = provider(&base, Arc::new(Tokens::default()));
+        let notes = notes_of(&p, with_tool_and_effort()).await;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("`prompt_cache_options`"), "{notes:?}");
+        assert!(notes_of(&p, with_tool_and_effort()).await.is_empty());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        for r in &seen[1..] {
+            assert!(r.json().get("prompt_cache_options").is_none(), "{}", r.body);
+            assert!(!r.body.contains("prompt_cache_breakpoint"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_named_only_in_the_message_is_recognised() {
     let (base, seen) = serve(vec![
         json_reply(

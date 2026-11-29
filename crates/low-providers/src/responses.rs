@@ -1122,25 +1122,23 @@ fn unsupported_param(body: &str) -> Option<String> {
     let v: Value = serde_json::from_str(body).ok()?;
     let err = v.get("error")?;
     let param = str_of(err, "param");
-    match str_of(err, "code") {
-        "subscription_sharing_unsupported_capability" => Some(param.to_string()),
-        "unknown_parameter" | "unsupported_parameter" if !param.is_empty() => {
-            Some(param.to_string())
-        }
-        _ if param.is_empty() => {
-            let message = str_of(err, "message");
-            [
-                OPT_CACHE_KEY,
-                OPT_CACHE_OPTIONS,
-                OPT_BREAKPOINT,
-                OPT_CONFIG_UPDATE,
-            ]
-            .into_iter()
-            .find(|f| message.contains(f))
-            .map(str::to_string)
-        }
-        _ => None,
+    // Whatever the code (`unknown_parameter`, `unsupported_parameter`, `invalid_parameter`
+    // as gpt-6-luna gives for `prompt_cache_options`, or the route's own): a named
+    // parameter is returned, and the caller acts only when it is one of LOW's optional
+    // fields ([`optional_field`]). Without one, the field may be named in the message.
+    if !param.is_empty() {
+        return Some(param.to_string());
     }
+    let message = str_of(err, "message");
+    [
+        OPT_CACHE_OPTIONS,
+        OPT_BREAKPOINT,
+        OPT_CONFIG_UPDATE,
+        OPT_CACHE_KEY,
+    ]
+    .into_iter()
+    .find(|f| message.contains(f))
+    .map(str::to_string)
 }
 
 /// Which of LOW's optional fields `param` names, if any. A parameter inside `input`
