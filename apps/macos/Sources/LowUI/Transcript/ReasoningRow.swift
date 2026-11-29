@@ -57,6 +57,7 @@ struct ReasoningRow: View {
     let model: TranscriptModel
     let cell: CellModel
     @Environment(\.look) private var look
+    @Environment(\.tracePulled) private var pulled
 
     /// The row's label.
     static func label(streaming: Bool, words: Int, elapsedMs: Int?) -> String {
@@ -92,7 +93,8 @@ struct ReasoningRow: View {
                     .lineLimit(1)
                     DisclosureChevron(isOpen: open, inherit: true)
                 }
-                .foregroundStyle(look.color(.quiet))
+                // In a hovered step, the trace lifts (1.7 #20).
+                .foregroundStyle(look.color(pulled ? .textMuted : .quiet))
             }
             if open {
                 ReasoningText(cell: cell).transition(.reveal)

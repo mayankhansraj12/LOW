@@ -44,22 +44,36 @@ struct ToolLine: View {
     var middle = false
     /// Said before the time while it runs: a sub-agent's newest step.
     var runningPrefix: String?
+    /// What a command does (`bash`'s `description`): said in place of the verb, the
+    /// command after it (5.20).
+    var label: String?
     @Environment(\.look) private var look
+    /// The step this row is in is hovered: the argument lifts (1.7 #20).
+    @Environment(\.tracePulled) private var pulled
 
     var body: some View {
         HStack(spacing: Tokens.Space.sp8) {
             StatusGlyph(tool: state.glyphState)
                 .foregroundStyle(look.color(.textMuted))
-            Text(verb)
-                .lowFont(.codeSmall, weight: .semibold)
-                .foregroundStyle(look.color(.tool))
-                .lineLimit(1)
-                .fixedSize()
+            if let label, !label.isEmpty {
+                Text(label)
+                    .lowFont(.small, weight: .medium)
+                    .foregroundStyle(look.color(.tool))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            } else {
+                Text(verb)
+                    .lowFont(.codeSmall, weight: .semibold)
+                    .foregroundStyle(look.color(.tool))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
             if !argument.isEmpty {
-                // The trace recedes: the argument in `quiet` (5.20, level 3).
+                // The trace recedes: the argument in `quiet` (5.20, level 3); in a hovered
+                // step, `text_muted`.
                 Text(argument)
                     .lowFont(.codeSmall)
-                    .foregroundStyle(look.color(.quiet))
+                    .foregroundStyle(look.color(pulled ? .textMuted : .quiet))
                     .lineLimit(1)
                     .truncationMode(middle ? .middle : .tail)
                     .layoutPriority(-1)
@@ -166,7 +180,8 @@ extension ToolLine {
             counts: row.counts, hasOutput: row.hasOutput, isOpen: isOpen ?? row.isOpen,
             startedAt: cell.startedAt, now: model.now,
             middle: ToolStep.pathVerbs.contains(row.verb),
-            runningPrefix: row.verb == ToolStep.task ? ToolDetails.taskStep(cell.text) : nil)
+            runningPrefix: row.verb == ToolStep.task ? ToolDetails.taskStep(cell.text) : nil,
+            label: cell.label)
     }
 }
 
