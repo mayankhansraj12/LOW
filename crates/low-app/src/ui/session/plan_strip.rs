@@ -3,22 +3,44 @@
 //! top and sides, radius `r.md` on the top corners, `background`, side padding 10.
 //!
 //! Left: the glyph and text of the step in progress, else of the first pending step, else
-//! `check` and "All 5 steps done". Right: "Plan · 3 of 5" and `chevron_right`. The whole
-//! strip is a button that opens the inspector on Plan.
+//! `check` and "All 5 steps done". Right: five small progress segments, "Plan · 3 of 5" and
+//! `chevron_right` (plan-frontier 5.2). The whole strip is a button that opens the inspector
+//! on Plan. A new step slides in from below over `base_ms`; the segments fill on `smooth`.
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Fit, Look, Type, look};
 use crate::ui::widgets::{focus_ring, painter, state};
 use egui::epaint::{PathShape, PathStroke};
 use egui::{Color32, Pos2, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use low_types::{Todo, TodoStatus};
+use low_view::motion::{Curve, Settle, Spring};
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 /// The strip is 28 high (ui-spec.md 5.17; not a token).
 pub const HEIGHT: f32 = 28.0;
 /// Its side padding (5.17 gives 10, off the spacing grid).
 const PAD: f32 = 10.0;
+/// The progress segments: five, each 10 x 3, 2 apart.
+pub const SEGMENTS: usize = 5;
+const SEGMENT_W: f32 = 10.0;
+const SEGMENT_H: f32 = 3.0;
+const SEGMENT_GAP: f32 = 2.0;
+/// How far a new step rises as it comes in.
+const RISE: f32 = 8.0;
+
+/// How full each of the five segments is for `done` of `total` (0 to 1 each): the share
+/// done spread over five.
+pub fn segments(done: f32, total: usize) -> [f32; SEGMENTS] {
+    let share = if total == 0 {
+        0.0
+    } else {
+        (done / total as f32).clamp(0.0, 1.0)
+    };
+    std::array::from_fn(|i| (share * SEGMENTS as f32 - i as f32).clamp(0.0, 1.0))
+}
 
 /// What the strip says about a list of to-dos.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,23 +162,80 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
         let count =
             look.layout_numbers(ui.ctx(), s.count(), Type::Small, c.text_muted, Fit::Extend);
         let right = rect.right() - PAD;
+        let ink = motion::mix(c.text_muted, c.text, if st.hovered { 1.0 } else { 0.0 });
         icons::paint(
             &p,
             Icon::ChevronRight,
             pos2(right - chevron / 2.0, y),
             chevron,
-            c.text_muted,
+            ink,
         );
         let count_x = right - chevron - t.space.sp6 - count.size().x;
         p.galley(pos2(count_x, y - count.size().y / 2.0), count, c.text_muted);
-        let room = (count_x - t.space.sp8 - x).max(0.0);
+        // The segments: the share done, with the step in progress as half a step.
+        let half = if s.status == TodoStatus::InProgress {
+            0.5
+        } else {
+            0.0
+        };
+        let shown = Motion::spring(
+            ui.ctx(),
+            resp.id.with("low-plan-share"),
+            s.done as f32 + half,
+            Spring::smooth(),
+            Settle::UNIT,
+        );
+        let seg_w = SEGMENTS as f32 * SEGMENT_W + (SEGMENTS - 1) as f32 * SEGMENT_GAP;
+        let seg_x = count_x - t.space.sp8 - seg_w;
+        let room_for_segments = seg_x - x > 80.0;
+        if room_for_segments {
+            for (i, fill) in segments(shown, s.total).iter().enumerate() {
+                let r = Rect::from_min_size(
+                    pos2(
+                        seg_x + i as f32 * (SEGMENT_W + SEGMENT_GAP),
+                        y - SEGMENT_H / 2.0,
+                    ),
+                    vec2(SEGMENT_W, SEGMENT_H),
+                );
+                let radius = theme::corner(SEGMENT_H / 2.0);
+                p.rect_filled(r, radius, c.border);
+                if *fill > 0.0 {
+                    let f = Rect::from_min_size(r.min, vec2(SEGMENT_W * fill, SEGMENT_H));
+                    let tone = if s.status == TodoStatus::Done {
+                        c.success
+                    } else {
+                        c.accent
+                    };
+                    p.rect_filled(f, radius, tone);
+                }
+            }
+        }
+        let end = if room_for_segments { seg_x } else { count_x };
+        let room = (end - t.space.sp8 - x).max(0.0);
         let mut f = look.format(Type::Small, c.text);
         if look.weights {
             f.coords.clear();
             f.coords.push(b"wght", 500.0);
         }
+        // A new step rises in from below as it fades in (base_ms, enter).
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.text.hash(&mut h);
+        let arrive = Motion::tween_from(
+            ui.ctx(),
+            resp.id.with(("low-plan-step", h.finish())),
+            Some(0.0),
+            1.0,
+            t.motion.base_ms,
+            Curve::enter(),
+        );
         let g = theme::layout_format(ui.ctx(), s.text.to_string(), f, Fit::Truncate(room));
-        p.galley(pos2(x, y - g.size().y / 2.0), g, c.text);
+        let dy = (1.0 - arrive) * RISE;
+        let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
+        clip.galley(
+            pos2(x, y - g.size().y / 2.0 + dy),
+            g,
+            c.text.gamma_multiply(arrive),
+        );
         if st.ring {
             focus_ring(&p, rect, r, &look);
         }
@@ -239,5 +318,15 @@ mod tests {
             (Glyph::Check, "All 2 steps done", "2 of 2 done.".to_string())
         );
         assert!(summary(&[]).is_none());
+    }
+
+    #[test]
+    fn the_segments_fill_with_the_share_done() {
+        assert_eq!(segments(0.0, 5), [0.0; 5]);
+        assert_eq!(segments(3.0, 5), [1.0, 1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(segments(3.5, 5), [1.0, 1.0, 1.0, 0.5, 0.0]);
+        assert_eq!(segments(1.0, 2), [1.0, 1.0, 0.5, 0.0, 0.0]);
+        assert_eq!(segments(10.0, 10), [1.0; 5]);
+        assert_eq!(segments(1.0, 0), [0.0; 5]);
     }
 }
