@@ -92,12 +92,6 @@ pub fn usage_page(ui: &mut Ui, model: &AppModel, _cache: &mut UiCache, out: &mut
     if u.summary.is_none() && !u.loading && u.error.is_none() {
         out.push(UiAction::Usage(UsageAction::Refresh));
     }
-    // Esc after a narrowing (a bar, a drag, a day) undoes it rather than leaving the page:
-    // the shell took the key as "leave" just before the page drew.
-    if u.undo.is_some() && u.session.is_none() && out.last() == Some(&UiAction::LeaveRoute) {
-        out.pop();
-        out.push(UiAction::Usage(UsageAction::Undo));
-    }
     let look = look(ui);
     let c = look.colors();
     egui::Panel::top("usage-head")

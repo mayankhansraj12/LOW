@@ -228,6 +228,13 @@ fn escape(ctx: &Context, model: &AppModel, search_had_focus: bool, out: &mut Vec
         UiAction::DismissToast(t.id)
     } else if model.layout.drawer.is_some() {
         UiAction::CloseDrawer
+    } else if model.route == Route::Usage
+        && model.usage.undo.is_some()
+        && model.usage.session.is_none()
+    {
+        // Esc after a narrowing of the Usage page (a bar, a drag, a day) undoes it rather
+        // than leaving the page.
+        UiAction::Usage(low_view::app::usage::UsageAction::Undo)
     } else if matches!(
         model.route,
         Route::Models(_) | Route::Settings(_) | Route::Usage
