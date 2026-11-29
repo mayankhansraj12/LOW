@@ -14,7 +14,7 @@ use crate::palette::{
     self, Choice, Extra, ProjectInfo, Section, SessionInfo, Sources, Step, Target,
 };
 use crate::slash::COMMANDS;
-use low_types::{ProjectId, SessionId};
+use low_types::{PermissionMode, ProjectId, SessionId};
 
 /// How many sessions the order of use remembers.
 pub const RECENT_KEPT: usize = 50;
@@ -317,6 +317,14 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
             m,
             format!("/effort {}", level.map_or("default", |l| l.as_str())),
         ),
+        // Allow everything asks first (its dialog, once per project).
+        Target::Choice(Choice::Mode(PermissionMode::AllowAll)) => match session {
+            Some(session) => reduce::ui(
+                m,
+                UiAction::Permissions(super::permissions::PermissionsAction::Choose { session }),
+            ),
+            None => Vec::new(),
+        },
         Target::Choice(Choice::Mode(mode)) => slash(m, format!("/mode {}", mode.as_str())),
         Target::Choice(Choice::Theme(name)) => request(Request::Theme(name)),
         Target::Choice(Choice::TextSize(percent)) => request(Request::TextSize(percent)),
@@ -609,7 +617,7 @@ mod tests {
     use super::*;
     use crate::app::{AppAction, Effect, SavedState, reduce};
     use crate::palette::Group;
-    use low_types::{OpenSession, PermissionMode, SessionStatus};
+    use low_types::{OpenSession, SessionStatus};
 
     fn pal(m: &mut AppModel, a: PaletteAction) -> Vec<Effect> {
         ui(m, UiAction::Palette(a))
@@ -679,6 +687,32 @@ mod tests {
             })]
         );
         assert!(!m.palette.open);
+        // Allow everything is listed, and asks first: the host is asked what its dialog
+        // says, and nothing is sent to the session yet.
+        pal(&mut m, PaletteAction::Open(None));
+        pal(&mut m, PaletteAction::Run(Target::Step(Step::Mode)));
+        let r = m.palette_results();
+        assert!(
+            r.rows()
+                .any(|row| row.target == Target::Choice(Choice::Mode(PermissionMode::AllowAll)))
+        );
+        let fx = pal(
+            &mut m,
+            PaletteAction::Run(Target::Choice(Choice::Mode(PermissionMode::AllowAll))),
+        );
+        assert!(
+            matches!(
+                fx.as_slice(),
+                [Effect::Permissions(
+                    super::super::permissions::PermissionsEffect::Info { .. }
+                )]
+            ),
+            "{fx:?}"
+        );
+        assert_eq!(
+            m.permissions.asking.as_ref().map(|a| a.session.clone()),
+            Some(sid("a1"))
+        );
     }
 
     #[test]

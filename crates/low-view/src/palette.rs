@@ -952,8 +952,6 @@ fn choices(src: &Sources<'_>, step: Step) -> Vec<Row> {
         Step::Mode => MODES
             .iter()
             .filter(|(mode, _, _)| *mode != PermissionMode::Auto || src.auto_allowed)
-            // Allow everything joins the palette with its dialog (lane EGUI, plan 7.2).
-            .filter(|(mode, _, _)| *mode != PermissionMode::AllowAll)
             .map(|&(mode, title, about)| Row {
                 subtitle: Some(about.to_string()),
                 ..choice(Choice::Mode(mode), title)
@@ -1403,8 +1401,8 @@ mod tests {
         let modes = results(&src, "", Some(Step::Mode));
         assert_eq!(
             modes.outline()[0].1,
-            ["Plan", "Ask", "Accept edits"],
-            "auto only when allowed"
+            ["Plan", "Ask", "Accept edits", "Allow everything"],
+            "auto only when allowed; Allow everything last, behind its dialog"
         );
         let sizes = results(&src, "", Some(Step::TextSize));
         assert_eq!(
