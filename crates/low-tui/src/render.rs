@@ -1188,23 +1188,27 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             mstyle,
         ),
     ];
-    // The last turn's share of its prompt read from the cache ("97 % cached"); before a
-    // turn has said, what the server holds.
-    match app.state.last_turn.as_ref().and_then(|t| t.cached_pct) {
-        Some(pct) => spans.push(s(format!(" · {}", cached_words(pct)), pal.muted())),
+    // The last turn's tokens in the apps' words ("input 8.1K · output 412 · 97 % cached");
+    // before a turn, what the server holds.
+    match app.state.last_turn.as_ref() {
+        Some(t) => spans.push(s(
+            format!(" · {}", low_view::format::turn_tokens(t)),
+            pal.muted(),
+        )),
         None if m.cached_prefix > 0 => spans.push(s(
             format!(" · cached {}", fmt_k(m.cached_prefix)),
             pal.muted(),
         )),
         None => {}
     }
-    if let Some(t) = &app.state.last_timings {
-        if let Some(r) = t.read_tps() {
-            spans.push(s(format!(" · read {r:.0} t/s"), pal.muted()));
-        }
-        if let Some(g) = t.gen_tps() {
-            spans.push(s(format!(" · gen {g:.1} t/s"), pal.muted()));
-        }
+    // A local model's speeds in the apps' words: "input 118 tok/s · output 12.4 tok/s".
+    if let Some(line) = app
+        .state
+        .last_timings
+        .as_ref()
+        .and_then(|t| low_view::format::speeds(t.read_tps(), t.gen_tps()))
+    {
+        spans.push(s(format!(" · {line}"), pal.muted()));
     }
     // Who pays, in the words the apps use (ui-spec.md 5.18); a plan the line names below
     // is not said twice.
@@ -1232,11 +1236,6 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         }
     }
     f.render_widget(Paragraph::new(Line::from(spans)).style(pal.surface()), area);
-}
-
-/// A turn's cached share as the status line says it: "97 % cached".
-pub fn cached_words(pct: u8) -> String {
-    format!("{pct} % cached")
 }
 
 /// The title of the engine's `/usage` report (`Event::Report`).

@@ -955,7 +955,8 @@ mod tests {
         assert!(s.contains("● Found 3 files:"), "{s}");
         assert!(s.contains("• main.rs"), "{s}");
         assert!(s.contains("18.2K/65.5K"), "{s}");
-        assert!(s.contains("cached 17.9K"), "{s}");
+        // After a turn the line says its tokens; before one, what the server holds.
+        assert!(s.contains("18.2K/65.5K 28% · input "), "{s}");
     }
 
     /// The header's mark: the bars from the brand, the light by state, ASCII on request;
@@ -1499,7 +1500,10 @@ mod tests {
         });
         term.draw(|f| tui.draw(f)).unwrap();
         let status = status_line(&term);
-        assert!(status.contains("18.2K/65.5K 28% · 97 % cached"), "{status}");
+        assert!(
+            status.contains("18.2K/65.5K 28% · input 0 · output 0 · 97 % cached"),
+            "{status}"
+        );
         assert!(!status.contains("cached 17.9K"), "{status}");
     }
 
