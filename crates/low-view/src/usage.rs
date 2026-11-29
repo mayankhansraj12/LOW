@@ -1646,6 +1646,14 @@ pub struct WhereRow {
 }
 
 impl WhereRow {
+    /// What its row shows at the right: "$2.45 · 82 %", "Local".
+    pub fn text(&self) -> String {
+        match self.share {
+            Some(p) => format!("{} · {p} %", self.words),
+            None => self.words.clone(),
+        }
+    }
+
     /// Its accessible value: "$2.45, 82 percent".
     pub fn spoken(&self) -> String {
         match self.share {
@@ -2514,7 +2522,7 @@ mod tests {
                 let rows: Vec<Value> = where_rows(&s, case_metric(c), reprice, WHERE_LIMIT)
                     .iter()
                     .map(|r| {
-                        json!({"key": r.key, "label": r.label, "words": r.words, "share": r.share, "spoken": r.spoken()})
+                        json!({"key": r.key, "label": r.label, "words": r.words, "share": r.share, "text": r.text(), "spoken": r.spoken()})
                     })
                     .collect();
                 json!({ "rows": rows })

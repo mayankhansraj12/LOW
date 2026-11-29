@@ -136,10 +136,7 @@ pub(super) fn where_it_went(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiActio
                             color,
                         );
                     }
-                    let words_ = match row.share {
-                        Some(pct) => format!("{} · {pct} %", row.words),
-                        None => row.words.clone(),
-                    };
+                    let words_ = row.text();
                     let g = look.layout_numbers(
                         ui.ctx(),
                         words_,

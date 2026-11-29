@@ -747,6 +747,7 @@
           "label": "claude-opus-5-5",
           "share": 100,
           "spoken": "$2.45, 100 percent",
+          "text": "$2.45 · 100 %",
           "words": "$2.45"
         },
         {
@@ -754,6 +755,7 @@
           "label": "gpt-6.2-sol",
           "share": null,
           "spoken": "Plan · ~$0.548",
+          "text": "Plan · ~$0.548",
           "words": "Plan · ~$0.548"
         },
         {
@@ -761,6 +763,7 @@
           "label": "bonsai-2.5-27b",
           "share": null,
           "spoken": "Local",
+          "text": "Local",
           "words": "Local"
         },
         {
@@ -768,6 +771,7 @@
           "label": "gpt-x",
           "share": null,
           "spoken": "no price",
+          "text": "no price",
           "words": "no price"
         }
       ]
@@ -783,6 +787,7 @@
           "label": "claude-opus-5-5",
           "share": 55,
           "spoken": "3.3M tokens, 55 percent",
+          "text": "3.3M tokens · 55 %",
           "words": "3.3M tokens"
         },
         {
@@ -790,6 +795,7 @@
           "label": "bonsai-2.5-27b",
           "share": 33,
           "spoken": "2M tokens, 33 percent",
+          "text": "2M tokens · 33 %",
           "words": "2M tokens"
         },
         {
@@ -797,6 +803,7 @@
           "label": "gpt-6.2-sol",
           "share": 11,
           "spoken": "661K tokens, 11 percent",
+          "text": "661K tokens · 11 %",
           "words": "661K tokens"
         },
         {
@@ -804,6 +811,7 @@
           "label": "gpt-x",
           "share": 2,
           "spoken": "124K tokens, 2 percent",
+          "text": "124K tokens · 2 %",
           "words": "124K tokens"
         }
       ]
@@ -819,6 +827,7 @@
           "label": "claude-opus-5-5",
           "share": 84,
           "spoken": "3.1M cached, 84 percent",
+          "text": "3.1M cached · 84 %",
           "words": "3.1M cached"
         },
         {
@@ -826,6 +835,7 @@
           "label": "gpt-6.2-sol",
           "share": 16,
           "spoken": "580K cached, 16 percent",
+          "text": "580K cached · 16 %",
           "words": "580K cached"
         },
         {
@@ -833,6 +843,7 @@
           "label": "bonsai-2.5-27b",
           "share": null,
           "spoken": "0 cached",
+          "text": "0 cached",
           "words": "0 cached"
         },
         {
@@ -840,6 +851,7 @@
           "label": "gpt-x",
           "share": null,
           "spoken": "0 cached",
+          "text": "0 cached",
           "words": "0 cached"
         }
       ]
@@ -855,6 +867,7 @@
           "label": "claude-opus-5-5",
           "share": 70,
           "spoken": "289 requests, 70 percent",
+          "text": "289 requests · 70 %",
           "words": "289 requests"
         },
         {
@@ -862,6 +875,7 @@
           "label": "gpt-6.2-sol",
           "share": 16,
           "spoken": "64 requests, 16 percent",
+          "text": "64 requests · 16 %",
           "words": "64 requests"
         },
         {
@@ -869,6 +883,7 @@
           "label": "bonsai-2.5-27b",
           "share": 11,
           "spoken": "47 requests, 11 percent",
+          "text": "47 requests · 11 %",
           "words": "47 requests"
         },
         {
@@ -876,6 +891,7 @@
           "label": "gpt-x",
           "share": 3,
           "spoken": "12 requests, 3 percent",
+          "text": "12 requests · 3 %",
           "words": "12 requests"
         }
       ]
@@ -891,6 +907,7 @@
           "label": "Wed 25 Nov",
           "share": 22,
           "spoken": "$0.545 +, 22 percent",
+          "text": "$0.545 + · 22 %",
           "words": "$0.545 +"
         },
         {
@@ -898,6 +915,7 @@
           "label": "Sat 28 Nov",
           "share": 21,
           "spoken": "$0.515 +, 21 percent",
+          "text": "$0.515 + · 21 %",
           "words": "$0.515 +"
         },
         {
@@ -905,6 +923,7 @@
           "label": "Tue 24 Nov",
           "share": 15,
           "spoken": "$0.375 +, 15 percent",
+          "text": "$0.375 + · 15 %",
           "words": "$0.375 +"
         },
         {
@@ -912,6 +931,7 @@
           "label": "Sun 29 Nov",
           "share": 15,
           "spoken": "$0.363 +, 15 percent",
+          "text": "$0.363 + · 15 %",
           "words": "$0.363 +"
         },
         {
@@ -919,6 +939,7 @@
           "label": "Thu 26 Nov",
           "share": 13,
           "spoken": "$0.333 +, 13 percent",
+          "text": "$0.333 + · 13 %",
           "words": "$0.333 +"
         },
         {
@@ -926,6 +947,7 @@
           "label": "Mon 23 Nov",
           "share": 10,
           "spoken": "$0.242 +, 10 percent",
+          "text": "$0.242 + · 10 %",
           "words": "$0.242 +"
         },
         {
@@ -933,6 +955,7 @@
           "label": "Fri 27 Nov",
           "share": 5,
           "spoken": "$0.121, 5 percent",
+          "text": "$0.121 · 5 %",
           "words": "$0.121"
         }
       ]
