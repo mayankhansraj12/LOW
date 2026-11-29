@@ -66,7 +66,16 @@ follow_system = false     # follow the system's light or dark appearance with th
 theme_light = "low-light" # the theme in light mode, when follow_system is on
 theme_dark = "low-dark"   # the theme in dark mode
 mouse = true              # the terminal's wheel scrolls the chat; false leaves the mouse to the terminal
+reasoning = "notes"       # what the model's reasoning shows: "notes" (short progress notes it
+                          # writes between steps), "summaries", or "off"
+intro = "once"            # the terminal's launch animation: "once" per LOW minor version,
+                          # "always" or "never"; LOW_INTRO=0 turns it off
 ```
+
+`reasoning` goes with every request and is fixed for a context epoch: a change applies from
+a session's next one, because the provider may read the whole conversation again for it.
+With `"notes"`, Claude models that write progress updates send them as notes, which title
+the steps of the transcript; others show their reasoning as before.
 
 With `mouse = true` the terminal interface reads the wheel and clicks: the wheel scrolls
 the chat, and Shift (Option in Terminal and iTerm2) still selects text. `/mouse on|off`
@@ -88,10 +97,15 @@ send_key = "enter"        # "enter" sends and Shift+Enter adds a line, or "mod_e
 density = "comfortable"   # or "compact": shorter rows and less padding
 text_scale = 100          # text size in percent: 85, 92, 100, 110, 125 or 150
 wide_transcript = false   # a transcript column 960 points wide instead of 760
-tool_steps = "grouped"    # "grouped": runs of read-only steps fold into one row;
-                          # "each": a row per step; "open": a row per step, output shown
+tool_steps = "grouped"    # "grouped": tool calls fold into titled steps ("Steps");
+                          # "each": a row per call; "open": a row per call, output shown
 wrap_code = false         # wrap long lines in code blocks instead of scrolling sideways
 reduce_motion = false     # no animations (on macOS the system's setting decides)
+motion = "auto"           # how much moves: "auto" (full; "balanced" while this computer runs
+                          # a local model; "reduced" with the system's Reduce motion or in
+                          # low-memory mode), "full", "balanced" or "reduced"
+intro = "always"          # the launch animation: "always" (every cold launch), "once" (once
+                          # per LOW minor version) or "never"
 low_memory = "auto"       # "auto": on with 8 GB of memory or less; "on"; "off"
 renderer = "auto"         # what the egui app draws with: "auto", "opengl" or "wgpu"
 
@@ -315,6 +329,29 @@ auto_compact = true              # compact automatically instead of only suggest
 
 The local cap is clamped to 600–4,000 tokens. Output beyond a cap is saved to a file the
 model can page through.
+
+## `[cache]`
+
+```toml
+[cache]
+stable_ttl = "1h"   # how long the provider keeps the tools and system prompt: "5m" or "1h"
+tail_ttl = "5m"     # how long it keeps the conversation: "5m" or "1h"
+```
+
+Providers with explicit cache breakpoints (Anthropic; OpenRouter's Claude models) keep the
+stable prefix, which is the same across sessions and days, for an hour by default: writing it
+costs more once an hour and saves reading it again after every pause longer than five
+minutes. `"1h"` on the tail suits people who think long between messages. OpenAI's
+explicit breakpoints use 30 minutes and 12 hours for the same two values. A change applies
+from a session's next context epoch.
+
+## `[agent]`
+
+```toml
+[agent]
+narrate = "on"      # after five tool steps in a row with nothing said, remind the model to
+                    # say what it is doing (at most twice a turn, never headless); or "off"
+```
 
 ## `[permissions]`
 

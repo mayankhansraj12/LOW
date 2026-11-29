@@ -58,8 +58,11 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("app.text_scale", .choose("125 %"), 125),
         .set("app.wide_transcript", .toggle(true), true),
         RowCase("show_thinking", .toggle(true), "prefs.set", ["show_thinking": true]),
+        .set("ui.reasoning", .choose("Summaries"), "summaries"),
         .set("app.tool_steps", .choose("Each on its own row"), "each"),
         .set("app.wrap_code", .toggle(true), true),
+        .set("app.motion", .choose("Reduced"), "reduced"),
+        .set("app.intro", .choose("Never"), "never"),
         .set("app.low_memory", .choose("On"), "on"),
         // Providers
         RowCase(
@@ -125,6 +128,9 @@ struct RowCase: Sendable, CustomTestStringConvertible {
             }, ["LOW.md", "AGENTS.md", "CLAUDE.md"]),
         .set("memory.budget_local", .value(4000), 4000),
         .set("memory.budget_cloud", .value(16_000), 16_000),
+        .set("cache.stable_ttl", .choose("5 minutes"), "5m"),
+        .set("cache.tail_ttl", .choose("1 hour"), "1h"),
+        .set("agent.narrate", .toggle(false), "off"),
         // Projects
         RowCase(
             "project.trusted",

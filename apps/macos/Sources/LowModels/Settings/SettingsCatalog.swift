@@ -302,9 +302,16 @@ public enum SettingsCatalog {
             "show_thinking", .appearance, label: "Show reasoning", control: .bool,
             store: .prefsShowThinking),
         SettingRow(
+            "ui.reasoning", .appearance, label: "What reasoning shows", detail: reasoningHelp,
+            control: .picker([
+                SettingChoice("notes", "Progress notes"), SettingChoice("summaries", "Summaries"),
+                SettingChoice("off", "Nothing"),
+            ]),
+            store: .config("ui.reasoning")),
+        SettingRow(
             "app.tool_steps", .appearance, label: "Tool steps",
             control: .picker([
-                SettingChoice("grouped", "Grouped"), SettingChoice("each", "Each on its own row"),
+                SettingChoice("grouped", "Steps"), SettingChoice("each", "Each on its own row"),
                 SettingChoice("open", "Open"),
             ]),
             store: .config("app.tool_steps")),
@@ -316,6 +323,20 @@ public enum SettingsCatalog {
         SettingRow(
             "app.reduce_motion", .appearance, label: "Reduce motion", control: .fact,
             store: .none),
+        SettingRow(
+            "app.motion", .appearance, label: "Motion",
+            control: .picker([
+                SettingChoice("auto", "Automatic"), SettingChoice("full", "Full"),
+                SettingChoice("balanced", "Balanced"), SettingChoice("reduced", "Reduced"),
+            ]),
+            store: .config("app.motion")),
+        SettingRow(
+            "app.intro", .appearance, label: "Launch animation",
+            control: .picker([
+                SettingChoice("always", "Every launch"), SettingChoice("once", "Once"),
+                SettingChoice("never", "Never"),
+            ]),
+            store: .config("app.intro")),
         SettingRow(
             "app.low_memory", .appearance, label: "Low-memory mode", detail: lowMemoryEffect,
             control: .picker([
@@ -480,7 +501,36 @@ public enum SettingsCatalog {
         SettingRow(
             "memory.budget_cloud", .context, label: "Memory budget, cloud",
             control: .number(unit: "tokens", range: u32), store: .config("memory.budget_cloud")),
+        SettingRow(
+            "cache.stable_ttl", .context, group: "Prompt cache",
+            label: "Keep the instructions cached for", detail: cacheHelp,
+            control: .segmented(ttlChoices), store: .config("cache.stable_ttl")),
+        SettingRow(
+            "cache.tail_ttl", .context, group: "Prompt cache",
+            label: "Keep the conversation cached for", control: .segmented(ttlChoices),
+            store: .config("cache.tail_ttl")),
+        SettingRow(
+            "agent.narrate", .context, label: "Remind the model to say what it is doing",
+            detail: narrateHelp, control: .toggle(on: "on", off: "off"),
+            store: .config("agent.narrate")),
     ]
+
+    /// `[cache]`'s lifetimes.
+    static let ttlChoices = [SettingChoice("5m", "5 minutes"), SettingChoice("1h", "1 hour")]
+
+    static let reasoningHelp =
+        "Progress notes are the short updates the model writes between steps. A change "
+        + "applies from a session's next context: the provider reads the conversation again "
+        + "for it."
+
+    static let cacheHelp =
+        "How long the provider keeps the instructions and the conversation ready to read "
+        + "again cheaply. An hour costs more to write and saves the whole re-read after a "
+        + "pause. A change applies from a session's next context."
+
+    static let narrateHelp =
+        "After five steps in a row with nothing said, LOW asks the model to say in a few "
+        + "words what it is doing."
 
     // MARK: - Advanced
 

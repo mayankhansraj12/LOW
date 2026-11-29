@@ -75,6 +75,7 @@ impl CacheTtl {
 /// messages (BP3, Anthropic's top-level automatic `cache_control`). The default is
 /// decision D9: one hour on the stable prefix, five minutes on the tail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CachePlan {
     pub stable_ttl: CacheTtl,
     pub tail_ttl: CacheTtl,

@@ -272,6 +272,17 @@ pub const LOW_MEMORY_EFFECT: &str = "Low-memory mode leaves room for a local mod
      turns off code colours, shadows and animations.";
 
 /// The line under "Check for updates" (General; decision O11: there is no schedule).
+pub const REASONING_HELP: &str = "Progress notes are the short updates the model writes \
+     between steps. A change applies from a session's next context: the provider reads the \
+     conversation again for it.";
+
+pub const CACHE_HELP: &str = "How long the provider keeps the instructions and the \
+     conversation ready to read again cheaply. An hour costs more to write and saves the \
+     whole re-read after a pause. A change applies from a session's next context.";
+
+pub const NARRATE_HELP: &str = "After five steps in a row with nothing said, LOW asks the \
+     model to say in a few words what it is doing.";
+
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
 
 /// Why "Check now" and "Check for updates" are disabled while LOW has no releases address
@@ -318,6 +329,9 @@ pub const PRIVACY: &str = "No telemetry. Requests go only to the providers you s
      Hugging Face when you download a model.";
 
 /// The effort levels of 5.17, and "Default": left out of config.toml.
+/// `[cache]`'s lifetimes (`CacheTtl`).
+pub const TTLS: &[Choice] = &[c(V::Str("5m"), "5 minutes"), c(V::Str("1h"), "1 hour")];
+
 pub const EFFORTS: &[Choice] = &[
     c(V::Null, "Default"),
     c(V::Str("off"), "Off"),
@@ -523,12 +537,26 @@ pub static ROWS: &[Row] = &[
         BOOL,
         Store::PrefsShowThinking,
     ),
+    with_detail(
+        row(
+            "ui.reasoning",
+            S::Appearance,
+            "What reasoning shows",
+            Control::Picker(&[
+                c(V::Str("notes"), "Progress notes"),
+                c(V::Str("summaries"), "Summaries"),
+                c(V::Str("off"), "Nothing"),
+            ]),
+            Store::Config("ui.reasoning"),
+        ),
+        REASONING_HELP,
+    ),
     row(
         "app.tool_steps",
         S::Appearance,
         "Tool steps",
         Control::Picker(&[
-            c(V::Str("grouped"), "Grouped"),
+            c(V::Str("grouped"), "Steps"),
             c(V::Str("each"), "Each on its own row"),
             c(V::Str("open"), "Open"),
         ]),
@@ -547,6 +575,29 @@ pub static ROWS: &[Row] = &[
         "Reduce motion",
         BOOL,
         Store::Config("app.reduce_motion"),
+    ),
+    row(
+        "app.motion",
+        S::Appearance,
+        "Motion",
+        Control::Picker(&[
+            c(V::Str("auto"), "Automatic"),
+            c(V::Str("full"), "Full"),
+            c(V::Str("balanced"), "Balanced"),
+            c(V::Str("reduced"), "Reduced"),
+        ]),
+        Store::Config("app.motion"),
+    ),
+    row(
+        "app.intro",
+        S::Appearance,
+        "Launch animation",
+        Control::Picker(&[
+            c(V::Str("always"), "Every launch"),
+            c(V::Str("once"), "Once"),
+            c(V::Str("never"), "Never"),
+        ]),
+        Store::Config("app.intro"),
     ),
     with_detail(
         row(
@@ -822,6 +873,42 @@ pub static ROWS: &[Row] = &[
         "Memory budget, cloud",
         TOKENS,
         Store::Config("memory.budget_cloud"),
+    ),
+    in_group(
+        with_detail(
+            row(
+                "cache.stable_ttl",
+                S::Context,
+                "Keep the instructions cached for",
+                Control::Segmented(TTLS),
+                Store::Config("cache.stable_ttl"),
+            ),
+            CACHE_HELP,
+        ),
+        "Prompt cache",
+    ),
+    in_group(
+        row(
+            "cache.tail_ttl",
+            S::Context,
+            "Keep the conversation cached for",
+            Control::Segmented(TTLS),
+            Store::Config("cache.tail_ttl"),
+        ),
+        "Prompt cache",
+    ),
+    with_detail(
+        row(
+            "agent.narrate",
+            S::Context,
+            "Remind the model to say what it is doing",
+            Control::Toggle {
+                on: V::Str("on"),
+                off: V::Str("off"),
+            },
+            Store::Config("agent.narrate"),
+        ),
+        NARRATE_HELP,
     ),
     // Advanced
     with_detail(

@@ -322,7 +322,33 @@
       "control": {
         "choices": [
           {
-            "label": "Grouped",
+            "label": "Progress notes",
+            "value": "notes"
+          },
+          {
+            "label": "Summaries",
+            "value": "summaries"
+          },
+          {
+            "label": "Nothing",
+            "value": "off"
+          }
+        ],
+        "kind": "picker"
+      },
+      "detail": "Progress notes are the short updates the model writes between steps. A change applies from a session's next context: the provider reads the conversation again for it.",
+      "id": "ui.reasoning",
+      "label": "What reasoning shows",
+      "section": "appearance",
+      "store": {
+        "config": "ui.reasoning"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Steps",
             "value": "grouped"
           },
           {
@@ -367,6 +393,60 @@
       "section": "appearance",
       "store": {
         "config": "app.reduce_motion"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "Full",
+            "value": "full"
+          },
+          {
+            "label": "Balanced",
+            "value": "balanced"
+          },
+          {
+            "label": "Reduced",
+            "value": "reduced"
+          }
+        ],
+        "kind": "picker"
+      },
+      "id": "app.motion",
+      "label": "Motion",
+      "section": "appearance",
+      "store": {
+        "config": "app.motion"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Every launch",
+            "value": "always"
+          },
+          {
+            "label": "Once",
+            "value": "once"
+          },
+          {
+            "label": "Never",
+            "value": "never"
+          }
+        ],
+        "kind": "picker"
+      },
+      "id": "app.intro",
+      "label": "Launch animation",
+      "section": "appearance",
+      "store": {
+        "config": "app.intro"
       }
     },
     {
@@ -791,6 +871,65 @@
       "section": "context",
       "store": {
         "config": "memory.budget_cloud"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "5 minutes",
+            "value": "5m"
+          },
+          {
+            "label": "1 hour",
+            "value": "1h"
+          }
+        ],
+        "kind": "segmented"
+      },
+      "detail": "How long the provider keeps the instructions and the conversation ready to read again cheaply. An hour costs more to write and saves the whole re-read after a pause. A change applies from a session's next context.",
+      "group": "Prompt cache",
+      "id": "cache.stable_ttl",
+      "label": "Keep the instructions cached for",
+      "section": "context",
+      "store": {
+        "config": "cache.stable_ttl"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "5 minutes",
+            "value": "5m"
+          },
+          {
+            "label": "1 hour",
+            "value": "1h"
+          }
+        ],
+        "kind": "segmented"
+      },
+      "group": "Prompt cache",
+      "id": "cache.tail_ttl",
+      "label": "Keep the conversation cached for",
+      "section": "context",
+      "store": {
+        "config": "cache.tail_ttl"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": "off",
+        "on": "on"
+      },
+      "detail": "After five steps in a row with nothing said, LOW asks the model to say in a few words what it is doing.",
+      "id": "agent.narrate",
+      "label": "Remind the model to say what it is doing",
+      "section": "context",
+      "store": {
+        "config": "agent.narrate"
       }
     },
     {

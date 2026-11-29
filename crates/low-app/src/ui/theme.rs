@@ -37,6 +37,8 @@ pub struct Look {
     pub motion: Tier,
     /// This host has a local model loaded: the `auto` tier is balanced.
     pub local_model: bool,
+    /// `[app] motion`, what the user chose; `motion` is the tier it gives.
+    pub motion_setting: MotionSetting,
     /// The interface font has a weight axis. Without one, weight is not drawn and text
     /// specified at weight 600 rests on its `text_strong` colour (ui-spec.md 3.5).
     pub weights: bool,
@@ -59,6 +61,7 @@ impl Look {
             low_memory: false,
             motion: Tier::Full,
             local_model: false,
+            motion_setting: MotionSetting::Auto,
             weights: fonts::has_weights(),
         }
     }
@@ -78,6 +81,7 @@ impl Look {
         Look::new(theme)
             .with_density(density)
             .with_text_scale(app.text_scale.factor())
+            .with_motion_setting(app.motion)
             .with_reduce_motion(app.reduce_motion)
             .with_low_memory(low_memory)
     }
@@ -103,16 +107,23 @@ impl Look {
         self.retier()
     }
 
+    /// `[app] motion`: auto, full, balanced or reduced (the system and low-memory mode
+    /// still reduce).
+    pub fn with_motion_setting(mut self, setting: MotionSetting) -> Look {
+        self.motion_setting = setting;
+        self.retier()
+    }
+
     /// Whether this host has a local model loaded, which makes the `auto` tier balanced.
     pub fn with_local_model(mut self, on: bool) -> Look {
         self.local_model = on;
         self.retier()
     }
 
-    /// The tier of `[app] motion = "auto"` (decision D4) for the switches above.
+    /// The tier of `[app] motion` (decision D4: `auto`) for the switches above.
     fn retier(mut self) -> Look {
         self.motion = Tier::choose(
-            MotionSetting::Auto,
+            self.motion_setting,
             self.reduce_motion,
             self.low_memory,
             self.local_model,

@@ -1,6 +1,9 @@
 //! `config.toml` schema. Every section has defaults so an empty file is valid.
 
-use low_types::{PermissionMode, ReasoningLevel, Sampling};
+use low_types::{
+    CachePlan, IntroSetting, MotionSetting, PermissionMode, ReasoningLevel, Sampling,
+    ThinkingDisplay,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,6 +37,11 @@ pub struct Config {
     pub sandbox: SandboxConfig,
     /// `[agents]`: the `task` tool's sub-agents (config.toml only).
     pub agents: AgentsConfig,
+    /// `[agent]`: how the agent talks to you while it works.
+    pub agent: AgentConfig,
+    /// `[cache]`: how long providers keep the prompt cached (plan-frontier 3.4.1). Applies
+    /// from a session's next context epoch.
+    pub cache: CachePlan,
     /// `[usage]`: the usage history (config.toml only). Left out when written while it is
     /// the default, as `prices` when empty, so `settings.get` is unchanged without them.
     #[serde(skip_serializing_if = "UsageConfig::is_default")]
@@ -69,6 +77,14 @@ pub struct UiConfig {
     /// scrolls the chat; off, the terminal selects text and PgUp/PgDn scroll. `/mouse`
     /// switches it for a run; `LOW_TUI_MOUSE=0` turns it off.
     pub mouse: bool,
+    /// What the model's reasoning shows (`notes`, the default: progress notes between tool
+    /// calls; `summaries`; `off`). It is sent with each request and fixed for a context
+    /// epoch: a change applies from the next one, because the provider may read the whole
+    /// conversation again for it.
+    pub reasoning: ThinkingDisplay,
+    /// The terminal's launch animation (ui-spec.md 6.14): `once` (the default: once per
+    /// LOW minor version), `always`, `never`. `LOW_INTRO=0` turns it off.
+    pub intro: IntroSetting,
 }
 
 impl Default for UiConfig {
@@ -81,6 +97,8 @@ impl Default for UiConfig {
             theme_light: "low-light".into(),
             theme_dark: "low-dark".into(),
             mouse: true,
+            reasoning: ThinkingDisplay::Notes,
+            intro: IntroSetting::Once,
         }
     }
 }
@@ -106,6 +124,13 @@ pub struct AppConfig {
     pub wrap_code: bool,
     /// No animations. On macOS the system's setting decides instead.
     pub reduce_motion: bool,
+    /// How much moves (ui-spec.md 3.8): `auto` (the default: full; balanced while this
+    /// computer runs a local model; reduced with the system's "Reduce motion" or in
+    /// low-memory mode), `full`, `balanced`, `reduced`.
+    pub motion: MotionSetting,
+    /// The launch animation (ui-spec.md 6.14): `always` (the default: every cold launch,
+    /// never on reopening a window), `once` (once per LOW minor version), `never`.
+    pub intro: IntroSetting,
     /// Low-memory mode: fewer cells kept, no code highlighting, no animations.
     pub low_memory: LowMemory,
     /// What the egui app draws with; applies when it starts. `LOW_RENDERER` wins over it.
@@ -725,6 +750,24 @@ impl Default for AgentsConfig {
     }
 }
 
+/// `[agent]`: how the agent talks to you while it works (plan-frontier 3.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentConfig {
+    /// After five tool steps in a row with nothing said, the engine reminds the model to
+    /// say in a few words what it is doing (at most twice a turn; never headless). `off`
+    /// leaves it silent.
+    pub narrate: Narrate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Narrate {
+    #[default]
+    On,
+    Off,
+}
+
 /// `[usage]` (config.toml only).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -927,6 +970,45 @@ top_k = 20
         assert_eq!(c.ui.theme_dark, "low-dark");
         assert!(c.ui.mouse);
         assert_eq!(c.default_effort, None);
+        // The frontier round's keys (plan-frontier 6, rows S2).
+        assert_eq!(c.ui.reasoning, ThinkingDisplay::Notes);
+        assert_eq!(c.ui.intro, IntroSetting::Once);
+        assert_eq!(a.intro, IntroSetting::Always);
+        assert_eq!(a.motion, MotionSetting::Auto);
+        assert_eq!(c.cache, CachePlan::default());
+        assert_eq!(c.agent.narrate, Narrate::On);
+    }
+
+    #[test]
+    fn the_reasoning_launch_motion_cache_and_narration_keys_parse() {
+        let c: Config = toml::from_str(
+            r#"
+[ui]
+reasoning = "summaries"
+intro = "never"
+
+[app]
+intro = "once"
+motion = "reduced"
+
+[cache]
+tail_ttl = "1h"
+
+[agent]
+narrate = "off"
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.ui.reasoning, ThinkingDisplay::Summaries);
+        assert_eq!(c.ui.intro, IntroSetting::Never);
+        assert_eq!(c.app.intro, IntroSetting::Once);
+        assert_eq!(c.app.motion, MotionSetting::Reduced);
+        assert_eq!(
+            (c.cache.stable_ttl, c.cache.tail_ttl),
+            (low_types::CacheTtl::Long, low_types::CacheTtl::Long)
+        );
+        assert_eq!(c.agent.narrate, Narrate::Off);
+        assert!(toml::from_str::<Config>("[cache]\nstable_ttl = \"2h\"").is_err());
     }
 
     #[test]

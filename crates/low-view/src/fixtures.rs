@@ -353,11 +353,11 @@ pub fn config() -> Value {
         "default_model": DEFAULT_MODEL, "default_effort": null,
         "ui": {"frontend": "app", "theme": "low-dark", "show_thinking": false,
                "follow_system": false, "theme_light": "low-light", "theme_dark": "low-dark",
-               "mouse": true},
+               "mouse": true, "reasoning": "notes", "intro": "once"},
         "app": {"default_view": "rich", "on_start": "reopen", "send_key": "enter",
                 "density": "comfortable", "text_scale": 100, "wide_transcript": false,
                 "tool_steps": "grouped", "wrap_code": false, "reduce_motion": false,
-                "low_memory": "auto",
+                "motion": "auto", "intro": "always", "low_memory": "auto",
                 "notify": {"finished": true, "needs_user": true, "failed": true,
                            "downloads": true, "background_only": true, "sound": false}},
         "providers": {"openrouter": {"type": "openrouter",
@@ -374,7 +374,9 @@ pub fn config() -> Value {
         "memory": {"files": ["LOW.md", "AGENTS.md"], "budget_local": 2000,
                    "budget_cloud": 8000},
         "anthropic": {"fallbacks": "default"},
-        "keys": {}
+        "keys": {},
+        "agent": {"narrate": "on"},
+        "cache": {"stable_ttl": "1h", "tail_ttl": "5m"}
     })
 }
 
