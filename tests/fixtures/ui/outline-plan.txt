@@ -1,0 +1,23 @@
+# The workspace screen (outline-workspace.txt) with the inspector on Plan (frontier S3,
+# ui-spec.md 6.1.5): the tab panel alone, as assistive technology reads it in both apps.
+# State: low_view::fixtures::screen(Screen::Workspace), then the Plan tab; the session is
+# not in plan mode, so the plan card's approve buttons are not there.
+# Format: low_view::outline (see outline-workspace.txt). Each to-do is a button that scrolls
+# the transcript to its first step, followed by its hover menu (Edit, Skip, Move up, Move
+# down, Remove), which is in the tree though drawn on hover and focus.
+tab-panel Plan
+  heading Plan
+  progress Plan
+  list Plan
+    button Reproduce the failure
+    menu-button Step actions
+    button Find the cause
+    menu-button Step actions
+    button Make peek() scan without advancing
+    menu-button Step actions
+    button Update the parser test's expectation
+    menu-button Step actions
+    button Run the whole suite
+    menu-button Step actions
+  button Add a step
+  button Ask LOW to revise the plan

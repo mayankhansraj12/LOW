@@ -1,7 +1,11 @@
-# The Usage screen (ui-spec.md 6.13) on 7 days by model, drawn from the `by_model` data of
-# usage-summary.json, with the sidebar of the model manager's mockup. 1440 x 960.
-# Format: low_view::outline (see outline-models.txt). A seam: the VIEW and MAC lanes draw
-# the page to this outline; neither app is checked against it until they land.
+# The Usage screen (ui-spec.md 6.13, plan-frontier 5.3) on 7 days by model, not stacked,
+# drawn from the `by_model` data of usage-summary.json, with the sidebar of the model
+# manager's mockup. 1440 x 960.
+# Format: low_view::outline (see outline-models.txt). Re-blessed in frontier S3 for the
+# tiles, the chart's metric and stacking, Where it went and Cache health; the EGUI-U and
+# MAC-U lanes draw the page to it, and neither app is checked against it until they land.
+# Not stacked, so the chart has no legend; 7 days, so there is no calendar ("When you work"
+# is for Year and All).
 
 # Sidebar
 status LOW
@@ -33,25 +37,43 @@ radio-group Range
   radio 30 days
   radio Year
   radio All
+button Export…
 
-# Totals
-group Totals
-  text Cost
-  text Tokens read
-  text Tokens written
-  text Requests
-  text Time
-  text Local
-  text Included in your ChatGPT plan
-  text 12 requests have no price
-  button Add a price…
-  button See your limits
+# Tiles: a click sets the chart's metric. Under them, one line per class that has usage.
+button Spend
+button Tokens
+button Cache
+button Speed
+button Work
+text Local
+text Included in your ChatGPT plan
+button See your limits
+text 12 requests have no price
+button Add a price…
 
 # Chart
 radio-group Chart
   radio Cost
   radio Tokens
+  radio Cache
+  radio Requests
+radio-group Stack by
+  radio None
+  radio Model
+  radio Project
+  radio Kind
 image Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25 Nov
+
+# Where it went: the grouping's bars, largest first; a click filters
+list Where it went
+  button claude-opus-5-5
+  button gpt-6.2-sol
+  button bonsai-2.5-27b
+  button gpt-x
+
+# Cache health
+group Cache health
+  button What is this?
 
 # Filters
 menu-button All projects
@@ -60,7 +82,6 @@ menu-button All providers
 menu-button All kinds
 toggle Current prices
 button Refresh
-button Export…
 
 # Table
 radio-group Group by

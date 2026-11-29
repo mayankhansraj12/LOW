@@ -39,27 +39,36 @@ heading Fix flaky parser test
 radio-group View
   radio Rich
   radio Terminal
-button Changes
+button Review
 toggle Inspector
 menu-button More actions
 
 # Chat area: the terminal grid in place of the transcript and the dock (8.4)
 text-area Terminal view
 
-# Inspector
+# Inspector: the Review tab, as in outline-workspace.txt (frontier S3).
 tab-list Inspector
-  tab Changes
+  tab Review
   tab Plan
   tab Context
   tab Model
-tab-panel Changes
+toggle Review mode
+tab-panel Review
+  button Next hunk to review
+  button Keep all
   button Revert all
-  list Changes
-    row src/lexer.rs
-    row tests/lexer_peek.rs
-  button Comment to the agent
-  button Copy path
-  button Open the file
-  button Revert this file
-  text-area Diff of src/lexer.rs
-  checkbox Mark as reviewed
+  group src/lexer.rs
+    button Open src/lexer.rs
+    toggle Added lines
+    toggle Removed lines
+    button Keep file
+    button Revert this file
+    group Hunk at line 40
+      button Keep hunk
+      button Revert hunk
+      text-area Diff of src/lexer.rs
+  group tests/lexer_peek.rs
+    button Open tests/lexer_peek.rs
+    toggle Added lines
+    button Keep file
+    button Delete this file

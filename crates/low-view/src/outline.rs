@@ -22,6 +22,11 @@ pub const SCREENS: [&str; 6] = [
     "palette",
 ];
 
+/// Outlines of a page or a panel rather than a mockup screen: the Usage page
+/// (`outline-usage.txt`) and the workspace's Plan tab (`outline-plan.txt`, the tab panel
+/// alone).
+pub const PAGES: [&str; 2] = ["usage", "plan"];
+
 /// The canonical roles, with the words of 8.3's role column they stand for.
 pub const ROLES: [(&str, &str); 23] = [
     ("button", "button"),
@@ -144,7 +149,7 @@ mod tests {
 
     #[test]
     fn every_screen_has_an_outline_that_reads() {
-        for s in SCREENS {
+        for s in SCREENS.iter().chain(&PAGES) {
             if let Err(e) = parse(&fixture(s)) {
                 panic!("outline-{s}.txt: {e}");
             }

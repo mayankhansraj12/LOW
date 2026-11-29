@@ -1,6 +1,6 @@
 # The workspace mockup screen (docs/design/mockups/workspace.html) as assistive technology
 # reads it in both apps: the session on screen waits for an approval; the inspector is
-# open on Changes with its first file. 1440 x 932.
+# open on Review (frontier S3, ui-spec.md 6.1.5) with its first file's diff. 1440 x 932.
 # State: low_view::fixtures::screen(Screen::Workspace); bridge form: screens/workspace.jsonl.
 # Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
 # space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
@@ -40,7 +40,7 @@ heading Fix flaky parser test
 radio-group View
   radio Rich
   radio Terminal
-button Changes
+button Review
 toggle Inspector
 menu-button More actions
 
@@ -71,20 +71,35 @@ button Stop
 status Waiting for your approval
 button Context
 
-# Inspector
+# Inspector: the Review tab (ui-spec.md 6.1.5, 8.3). The summary's buttons, then one scroll
+# of file sections: src/lexer.rs with its diff (one hunk, from line 40; the hunk bar's
+# buttons are in the tree though drawn on hover and focus), then tests/lexer_peek.rs, which
+# the session created, whose diff is not asked for until its section nears the view. No
+# comment is drafted, so there is no Send button; a line's comment button is in the tree
+# only for the line with the pointer or focus. Review mode's toggle sits in the tab bar.
+# The Plan tab of the same screen is outline-plan.txt.
 tab-list Inspector
-  tab Changes
+  tab Review
   tab Plan
   tab Context
   tab Model
-tab-panel Changes
+toggle Review mode
+tab-panel Review
+  button Next hunk to review
+  button Keep all
   button Revert all
-  list Changes
-    row src/lexer.rs
-    row tests/lexer_peek.rs
-  button Comment to the agent
-  button Copy path
-  button Open the file
-  button Revert this file
-  text-area Diff of src/lexer.rs
-  checkbox Mark as reviewed
+  group src/lexer.rs
+    button Open src/lexer.rs
+    toggle Added lines
+    toggle Removed lines
+    button Keep file
+    button Revert this file
+    group Hunk at line 40
+      button Keep hunk
+      button Revert hunk
+      text-area Diff of src/lexer.rs
+  group tests/lexer_peek.rs
+    button Open tests/lexer_peek.rs
+    toggle Added lines
+    button Keep file
+    button Delete this file

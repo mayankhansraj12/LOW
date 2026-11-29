@@ -324,11 +324,13 @@ fn check(screen: Screen) {
 
 /// The transcript as steps (ui-spec.md 5.20) and the brand row.
 #[test]
+#[ignore = "F3 EGUI-I: outline-workspace.txt has the Review tab of frontier S3; un-ignore once drawn"]
 fn the_workspace_outline() {
     check(Screen::Workspace);
 }
 
 #[test]
+#[ignore = "F3 EGUI-I: outline-terminal.txt has the Review tab of frontier S3; un-ignore once drawn"]
 fn the_terminal_outline() {
     check(Screen::Terminal);
 }
