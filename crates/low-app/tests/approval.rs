@@ -638,3 +638,77 @@ fn diff_line_numbers_are_right_and_one_number_is_used_below_420() {
         assert_eq!(view.rect().height(), 24.0 + 4.0 * 18.0, "{width}");
     }
 }
+
+/// The scopes of plan-frontier 3.1.2: the button says the default scope in words, its
+/// menu lists exactly the scopes offered, Mod+Shift+Enter takes the default, and a request
+/// that offers only "once" has no second button but says why.
+#[test]
+fn an_approval_offers_exactly_its_scopes_in_words() {
+    use low_types::ApprovalScope as S;
+    let scoped = |id: u64, scopes: Vec<S>, why: Option<&str>| {
+        let mut r = command(id);
+        r.scopes = scopes;
+        r.rules = vec!["bash(cargo test*)".into()];
+        r.why = why.map(String::from);
+        r
+    };
+    let mut h = harness();
+    h.run();
+    arrive(
+        &mut h,
+        scoped(1, vec![S::Once, S::Rule, S::Tool, S::Project], None),
+    );
+    let b = button(&h, "Allow for this session");
+    assert_eq!(
+        b.value().as_deref(),
+        Some("Allow cargo test for this session"),
+        "the default scope in words"
+    );
+    b.click();
+    h.run();
+    for item in [
+        "This pattern: bash(cargo test*)",
+        "Allow every bash call this session",
+        "This pattern, for this project · saved to .low/settings.toml",
+    ] {
+        assert!(
+            h.query_by_role_and_label(Role::MenuItem, item).is_some(),
+            "{item}"
+        );
+    }
+    h.get_by_role_and_label(Role::MenuItem, "Allow every bash call this session")
+        .click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowTool)]);
+    decided(&mut h, 1, true);
+
+    // The key takes the default scope: the pattern.
+    arrive(&mut h, scoped(2, vec![S::Once, S::Rule, S::Tool], None));
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(2, Decision::AllowSession)]);
+    decided(&mut h, 2, true);
+
+    // Without a rule: the whole tool, one scope, no menu.
+    let mut r = scoped(3, vec![S::Once, S::Tool], None);
+    r.rules.clear();
+    r.suggested_rule = None;
+    arrive(&mut h, r);
+    let b = button(&h, "Allow for this session");
+    assert_eq!(
+        b.value().as_deref(),
+        Some("Allow every bash call this session")
+    );
+    b.click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(3, Decision::AllowTool)]);
+    decided(&mut h, 3, true);
+
+    // Only once: no second button, and the line says why; the key does nothing.
+    let why = "Asked every time: runs as administrator";
+    arrive(&mut h, scoped(4, vec![S::Once], Some(why)));
+    assert!(h.query_by_label("Allow for this session").is_none());
+    assert!(h.query_by_label("Always allow").is_none());
+    assert!(h.query_by_label(why).is_some());
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert!(h.state().sink.take().is_empty());
+}

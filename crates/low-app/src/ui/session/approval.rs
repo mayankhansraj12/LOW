@@ -6,7 +6,10 @@
 //! in the mono font, the line counts of an edit and "2 more waiting"); one `warning_soft`
 //! strip per risk; the preview (a diff of at most 18 lines, a command with its folder, or
 //! text of at most 12 lines); and the actions, 48 high: Allow once (`AllowOnce`), Always
-//! allow with the suggested rule and its menu (`AllowSession`, `AllowProject`), Deny… (a
+//! allow with the suggested rule and its menu (`AllowSession`, `AllowProject`) or, when the
+//! request names its scopes, the default scope in words ("Allow `cargo test` for this
+//! session") with a menu of exactly the scopes offered (`AllowSession`, `AllowTool`,
+//! `AllowProject`; plan-frontier 3.1.2), Deny… (a
 //! form with an optional note: `Deny { feedback }`) and Stop turn (`Op::Interrupt`). After a
 //! click the buttons are disabled and the clicked one shows the spinner glyph until the
 //! engine answers. Narrower than 520, Stop turn moves to a second row.
@@ -38,7 +41,8 @@ use egui::{
     Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use low_types::{
-    ApprovalRequest, AskRequest, Decision, Op, Pending, PreviewKind, RequestId, ToolKind,
+    ApprovalRequest, ApprovalScope, AskRequest, Decision, Op, Pending, PreviewKind, RequestId,
+    ToolKind,
 };
 use low_view::AppState;
 use low_view::format::{self, DiffKind};
@@ -176,6 +180,7 @@ enum Choice {
     AllowOnce,
     AllowSession,
     AllowProject,
+    AllowTool,
     Deny,
     Stop,
     Option(usize),
@@ -374,6 +379,7 @@ fn decide(r: &ApprovalRequest, choice: Choice, note: &str, sink: &dyn OpSink) {
         Choice::AllowOnce => Decision::AllowOnce,
         Choice::AllowSession => Decision::AllowSession,
         Choice::AllowProject => Decision::AllowProject,
+        Choice::AllowTool => Decision::AllowTool,
         Choice::Deny => Decision::Deny {
             feedback: (!note.trim().is_empty()).then(|| note.trim().to_string()),
         },
@@ -665,26 +671,77 @@ fn paint_secondary(
 /// "Always allow `rule`" with its menu: the label, then the rule in the mono font, then
 /// `chevron_down`.
 fn always_button(ui: &mut Ui, look: &Look, rule: &str, enabled: bool, loading: bool) -> Response {
+    let words = Words {
+        before: "Always allow",
+        mono: rule,
+        after: "",
+        name: names::ALWAYS_ALLOW,
+        value: rule,
+        menu: true,
+    };
+    words_button(ui, look, &words, enabled, loading)
+}
+
+/// What a scope button says: words, a part in the mono font, more words; its accessible
+/// name and value; and whether it opens a menu (`chevron_down`).
+struct Words<'a> {
+    before: &'a str,
+    mono: &'a str,
+    after: &'a str,
+    name: &'a str,
+    value: &'a str,
+    menu: bool,
+}
+
+fn words_button(
+    ui: &mut Ui,
+    look: &Look,
+    words: &Words<'_>,
+    enabled: bool,
+    loading: bool,
+) -> Response {
     let t = look.tokens();
     let c = look.colors();
     let ctx = ui.ctx().clone();
     let pad = t.space.sp12;
     let gap = t.space.sp6;
-    let chevron = 12.0;
+    let chevron = if words.menu { 12.0 } else { 0.0 };
     let label = look.layout(
         &ctx,
-        "Always allow",
+        words.before,
         Type::UiMedium,
         Color32::PLACEHOLDER,
         Fit::Extend,
     );
-    let mono = look.layout(&ctx, rule, Type::Code, Color32::PLACEHOLDER, Fit::Extend);
+    let mono = look.layout(
+        &ctx,
+        words.mono,
+        Type::Code,
+        Color32::PLACEHOLDER,
+        Fit::Extend,
+    );
+    let tail = look.layout(
+        &ctx,
+        words.after,
+        Type::UiMedium,
+        Color32::PLACEHOLDER,
+        Fit::Extend,
+    );
+    let gap_of = |g: &std::sync::Arc<egui::Galley>| if g.size().x > 0.0 { gap } else { 0.0 };
     let lead = if loading {
         t.size.fixed.icon + gap
     } else {
         0.0
     };
-    let w = pad + lead + label.size().x + gap + mono.size().x + gap + chevron + pad;
+    let w = pad
+        + lead
+        + label.size().x
+        + gap_of(&mono)
+        + mono.size().x
+        + gap_of(&tail)
+        + tail.size().x
+        + if words.menu { gap + chevron } else { 0.0 }
+        + pad;
     let h = look.size.control;
     let active = enabled && !loading;
     let (rect, resp) = allocate(ui, vec2(w, h), sense(active), None);
@@ -706,30 +763,37 @@ fn always_button(ui: &mut Ui, look: &Look, rule: &str, enabled: bool, loading: b
         }
         let lw = label.size().x;
         p.galley(pos2(x, y - label.size().y / 2.0), label, ink);
-        x += lw + gap;
+        x += lw + gap_of(&mono);
         let mw = mono.size().x;
-        p.galley(pos2(x, y - mono.size().y / 2.0), mono, ink);
-        x += mw + gap;
-        icons::paint(
-            &p,
-            Icon::ChevronDown,
-            pos2(x + chevron / 2.0, y),
-            chevron,
-            ink,
-        );
+        p.galley(pos2(x, y - mono.size().y / 2.0), mono.clone(), ink);
+        x += mw + gap_of(&tail);
+        let tw = tail.size().x;
+        p.galley(pos2(x, y - tail.size().y / 2.0), tail, ink);
+        x += tw + gap;
+        if words.menu {
+            icons::paint(
+                &p,
+                Icon::ChevronDown,
+                pos2(x + chevron / 2.0, y),
+                chevron,
+                ink,
+            );
+        }
         if st.ring {
             focus_ring(&p, rect, t.radius.sm, look);
         }
     }
-    let rule = rule.to_string();
+    let (name, value, menu) = (words.name.to_string(), words.value.to_string(), words.menu);
     resp.widget_info(|| WidgetInfo {
-        label: Some(names::ALWAYS_ALLOW.to_string()),
-        current_text_value: Some(rule.clone()),
+        label: Some(name.clone()),
+        current_text_value: Some(value.clone()),
         enabled: active,
         ..WidgetInfo::new(Role::Button)
     });
     ui.ctx().accesskit_node_builder(resp.id, |n| {
-        n.set_has_popup(egui::accesskit::HasPopup::Menu);
+        if menu {
+            n.set_has_popup(egui::accesskit::HasPopup::Menu);
+        }
         n.set_keyboard_shortcut(Keys::from(CardKey::AllowAlways).text());
         if loading {
             n.set_busy();
@@ -748,6 +812,7 @@ fn actions(
     buttons: &Actions<'_>,
     rule: Option<&str>,
     project: bool,
+    scoped: Option<&Scoped>,
 ) -> Option<Choice> {
     let t = look.tokens();
     let w = ui.available_width();
@@ -825,6 +890,42 @@ fn actions(
         chosen = Some(buttons.primary_choice);
     }
     match (buttons.always, rule) {
+        (true, _) if let Some(sc) = scoped => {
+            if let Some(default) = sc.default() {
+                let offered = sc.offered();
+                let loading_any = offered.iter().any(|s| loading(sc.choice(*s)));
+                let (before, mono, after) = sc.words(default);
+                let value = [before.as_str(), mono.as_str(), after.as_str()]
+                    .into_iter()
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let words = Words {
+                    before: &before,
+                    mono: &mono,
+                    after: &after,
+                    name: names::ALLOW_FOR_SESSION,
+                    value: &value,
+                    menu: offered.len() > 1,
+                };
+                let r = words_button(&mut first, look, &words, enabled, loading_any);
+                if offered.len() > 1 {
+                    let entries: Vec<MenuEntry> = offered
+                        .iter()
+                        .map(|s| MenuEntry::item(sc.entry(*s)))
+                        .collect();
+                    if let Some(k) = Menu::new(&entries)
+                        .name(names::ALLOW_FOR_SESSION)
+                        .above()
+                        .show(&mut first, &r)
+                    {
+                        chosen = offered.get(k).map(|s| sc.choice(*s));
+                    }
+                } else if r.clicked() {
+                    chosen = Some(sc.choice(default));
+                }
+            }
+        }
         (true, Some(rule)) => {
             let loading_always = loading(Choice::AllowSession) || loading(Choice::AllowProject);
             let r = always_button(&mut first, look, rule, enabled, loading_always);
@@ -896,6 +997,112 @@ fn actions(
     chosen
 }
 
+/// The scopes an approval offers (plan-frontier 3.1.2), with what they grant in words.
+struct Scoped {
+    scopes: Vec<ApprovalScope>,
+    /// The first rule the request carries: `bash(cargo test*)`.
+    rule: Option<String>,
+    /// What the tool scope grants, by kind: `bash`, `edit`, `mcp(github)`.
+    tool: String,
+}
+
+impl Scoped {
+    fn of(r: &ApprovalRequest) -> Option<Scoped> {
+        if r.scopes.is_empty() {
+            return None;
+        }
+        let tool = match r.kind {
+            ToolKind::Edit => "edit".to_string(),
+            ToolKind::Mcp => format::mcp_server(&r.title)
+                .map_or_else(|| r.call.name.clone(), |s| format!("mcp({s})")),
+            _ => r.call.name.clone(),
+        };
+        Some(Scoped {
+            scopes: r.scopes.clone(),
+            rule: r
+                .rules
+                .first()
+                .cloned()
+                .or_else(|| r.suggested_rule.clone()),
+            tool,
+        })
+    }
+
+    /// The scopes beyond "once", in the menu's order; a rule's scopes need a rule.
+    fn offered(&self) -> Vec<ApprovalScope> {
+        [
+            ApprovalScope::Rule,
+            ApprovalScope::Tool,
+            ApprovalScope::Project,
+        ]
+        .into_iter()
+        .filter(|s| self.scopes.contains(s))
+        .filter(|s| *s == ApprovalScope::Tool || self.rule.is_some())
+        .collect()
+    }
+
+    /// What the button grants: the pattern for this session, else the whole tool.
+    fn default(&self) -> Option<ApprovalScope> {
+        self.offered()
+            .into_iter()
+            .find(|s| *s != ApprovalScope::Project)
+    }
+
+    fn choice(&self, s: ApprovalScope) -> Choice {
+        match s {
+            ApprovalScope::Once => Choice::AllowOnce,
+            ApprovalScope::Rule => Choice::AllowSession,
+            ApprovalScope::Tool => Choice::AllowTool,
+            ApprovalScope::Project => Choice::AllowProject,
+        }
+    }
+
+    /// The pattern of the rule as words: `bash(cargo test*)` is `cargo test`.
+    fn pattern(&self) -> String {
+        let rule = self.rule.as_deref().unwrap_or("");
+        let inner = rule
+            .split_once('(')
+            .and_then(|(_, r)| r.strip_suffix(')'))
+            .unwrap_or(rule);
+        inner.trim_end_matches('*').trim_end().to_string()
+    }
+
+    /// The button's words for a scope: before, the mono part, after.
+    fn words(&self, s: ApprovalScope) -> (String, String, String) {
+        match s {
+            ApprovalScope::Tool => (
+                names::fill(names::ALLOW_TOOL, &[("tool", &self.tool)]),
+                String::new(),
+                String::new(),
+            ),
+            _ => (
+                "Allow".to_string(),
+                self.pattern(),
+                "for this session".to_string(),
+            ),
+        }
+    }
+
+    /// A scope's line in the menu.
+    fn entry(&self, s: ApprovalScope) -> String {
+        let rule = self.rule.as_deref().unwrap_or("");
+        match s {
+            ApprovalScope::Rule => format!("This pattern: {rule}"),
+            ApprovalScope::Tool => names::fill(names::ALLOW_TOOL, &[("tool", &self.tool)]),
+            ApprovalScope::Project => {
+                "This pattern, for this project · saved to .low/settings.toml".to_string()
+            }
+            ApprovalScope::Once => names::ALLOW_ONCE.to_string(),
+        }
+    }
+}
+
+/// Why an approval can only be allowed once ("Asked every time: runs as administrator"),
+/// in `small` `text_muted` under the header.
+fn why_line(ui: &mut Ui, look: &Look, text: &str) {
+    from_line(ui, look, text);
+}
+
 /// The words of an approval or plan card's actions.
 struct Actions<'a> {
     primary: &'a str,
@@ -949,7 +1156,13 @@ fn approval_card(
     let look = look(ui);
     let c = look.colors();
     let on_card = card_focused(&ctx, card, st.rect);
+    let scoped = Scoped::of(r);
     let mut chosen = approval_keys(&ctx, props, on_card, st);
+    // With scopes, "always" is the default scope, and there is none when only "once" is
+    // offered.
+    if let (Some(Choice::AllowSession), Some(sc)) = (chosen, &scoped) {
+        chosen = sc.default().map(|d| sc.choice(d));
+    }
     if chosen.is_none() && st.chosen.is_none() && esc_stops(&ctx, props, on_card) {
         chosen = Some(Choice::Stop);
     }
@@ -978,6 +1191,9 @@ fn approval_card(
             lines,
             more,
         );
+        if let Some(why) = r.why.as_deref().filter(|w| !w.is_empty()) {
+            why_line(ui, &look, why);
+        }
         rule(ui, &look);
         risks(ui, &look, &r.risk);
         preview(ui, &look, props, r);
@@ -991,6 +1207,7 @@ fn approval_card(
             &APPROVAL_ACTIONS,
             rule_text,
             props.project_rules,
+            scoped.as_ref(),
         )
     });
     if let Some(choice) = resp.inner.or(chosen)
@@ -1072,7 +1289,7 @@ fn plan_card(
         });
         ui.add_space(t.space.sp8);
         rule(ui, &look);
-        actions(ui, &look, props, st, &PLAN_ACTIONS, None, false)
+        actions(ui, &look, props, st, &PLAN_ACTIONS, None, false, None)
     });
     if let Some(choice) = resp.inner.or(chosen)
         && st.chosen.is_none()
