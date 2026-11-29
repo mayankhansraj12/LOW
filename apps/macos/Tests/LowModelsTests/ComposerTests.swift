@@ -226,6 +226,17 @@ struct ComposerTests {
         #expect(ComposerModes.next(after: .plan, autoAllowed: true) == .auto)
         #expect(ComposerModes.next(after: .auto, autoAllowed: true) == .ask)
         #expect(ComposerModes.choices(autoAllowed: false) == [.plan, .ask, .acceptEdits])
+        // The session's own modes win, in ladder order, Allow everything last (3.1.3).
+        #expect(
+            ComposerModes.choices(autoAllowed: false, offered: [.allowAll, .ask, .plan])
+                == [.plan, .ask, .allowAll])
+        // Never in the Shift+Tab cycle.
+        #expect(ComposerModes.next(after: .allowAll, autoAllowed: true) == .ask)
+        #expect(ComposerModes.next(after: .auto, autoAllowed: true) != .allowAll)
+        // Neutral chips with a state dot (5.17).
+        #expect(ComposerModes.dot(.plan) == .accent && ComposerModes.dot(.ask) == nil)
+        #expect(ComposerModes.dot(.acceptEdits) == .hollowWarning)
+        #expect(ComposerModes.dot(.auto) == .warning && ComposerModes.dot(.allowAll) == .warning)
     }
 
     @Test("Esc closes the popup, else stops a turn from an empty box, and never clears text")

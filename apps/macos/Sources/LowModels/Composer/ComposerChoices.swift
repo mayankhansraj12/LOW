@@ -8,10 +8,29 @@ import LowProtocol
 
 /// The permission modes as the mode picker offers them.
 public enum ComposerModes {
-    /// The modes the picker lists, in its order: Plan, Ask, Accept edits, and Auto only
-    /// when `Hello.auto_allowed`.
-    public static func choices(autoAllowed: Bool) -> [PermissionMode] {
-        autoAllowed ? [.plan, .ask, .acceptEdits, .auto] : [.plan, .ask, .acceptEdits]
+    /// The modes the picker lists, in ladder order: the session's `Status.modes` when the
+    /// host sends them (Allow everything last, 3.1.3); else Plan, Ask, Accept edits, and
+    /// Auto only when `Hello.auto_allowed`.
+    public static func choices(autoAllowed: Bool, offered: [PermissionMode] = [])
+        -> [PermissionMode]
+    {
+        let known = offered.filter { $0 != .unknown }
+        if !known.isEmpty {
+            return PermissionMode.ladder.filter { known.contains($0) }
+        }
+        return autoAllowed ? [.plan, .ask, .acceptEdits, .auto] : [.plan, .ask, .acceptEdits]
+    }
+
+    /// The state dot of a mode's chip (5.17): Plan an `accent` dot, Ask none, Accept edits a
+    /// hollow `warning` dot, Auto and Allow everything a filled `warning` dot. No coloured
+    /// words.
+    public static func dot(_ mode: PermissionMode) -> ModeDot? {
+        switch mode {
+        case .plan: .accent
+        case .ask, .unknown: nil
+        case .acceptEdits: .hollowWarning
+        case .auto, .allowAll: .warning
+        }
     }
 
     /// Shift+Tab: Ask, Accept edits, Plan, (Auto), Ask.
@@ -51,6 +70,13 @@ public enum ComposerModes {
 }
 
 // MARK: - Reasoning effort
+
+/// The dot before a mode's label.
+public enum ModeDot: Hashable, Sendable {
+    case accent
+    case hollowWarning
+    case warning
+}
 
 /// The reasoning levels as the effort picker offers them.
 public enum ComposerEfforts {
@@ -303,6 +329,9 @@ public enum ComposerIntent: Hashable, Sendable {
     case manageModels
     /// The plan strip: open the inspector on Plan.
     case openPlan
+    /// The mode picker's last item: Allow everything for this session, at once in a
+    /// confirmed project, else after its dialog (3.1.3).
+    case allowEverything
 }
 
 /// The composer's pickers that the menus open.

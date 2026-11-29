@@ -430,6 +430,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     guard let ref = ModelRef(chosen) else { return }
                     Task { await self?.setModel(ref, for: id) }
                 case .manageModels: self?.openModels()
+                case .allowEverything: Task { await self?.chooseAllowAll() }
                 case .toggleThinking: break
                 case .help, .pickTheme, .note, .quit, .switchView, .openUsage:
                     self?.composerIntent(intent, for: id)

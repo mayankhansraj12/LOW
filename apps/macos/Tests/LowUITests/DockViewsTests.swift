@@ -358,7 +358,7 @@ struct DockViewsTests {
         #expect(Tokens.Layout.completionRows == 8)
     }
 
-    @Test("descriptors of the plan strip, the meter and the always-allow menu")
+    @Test("descriptors of the plan strip, the meter and the session scopes menu")
     func descriptors() {
         let strip = ComposerPlanStrip(status: .inProgress, text: "Fix it", done: 3, total: 5)
         #expect(
@@ -373,14 +373,37 @@ struct DockViewsTests {
             ContextMeterView.descriptor(reading).value == "28 percent used, 18.2K of 64K tokens")
         #expect(ContextMeterView.fill(.warning) == .meterWarn)
         #expect(ContextMeterView.alert(.critical) == .error && ContextMeterView.alert(.ok) == nil)
-        let titles = AlwaysAllowButton.menu(projectRules: true) { _ in }.compactMap { entry in
+        let scopes = ApprovalScopes(
+            PendingView.Approval(
+                id: 1, title: "bash cargo test", kind: .execute, previewKind: .command,
+                suggestedRule: "bash(cargo test*)", scopes: [.once, .rule, .tool, .project],
+                rules: ["bash(cargo test*)"]))
+        let titles = SessionScopeButton.menu(scopes, projectRules: true) { _ in }.compactMap {
+            entry in
             if case .item(let item) = entry { return item.title }
             return nil
         }
-        #expect(titles == ["For this session", "For this project · saved to .low/settings.toml"])
-        #expect(AlwaysAllowButton.menu(projectRules: false) { _ in }.count == 1)
-        #expect(ModePicker.tone(.plan) == .accent && ModePicker.tone(.auto) == .error)
-        #expect(ModePicker.tone(.acceptEdits) == .warning && ModePicker.tone(.ask) == .normal)
+        #expect(
+            titles == [
+                "This pattern: bash(cargo test*)", "Every bash command, this session",
+                "This pattern, for this project · saved to .low/settings.toml",
+            ])
+        #expect(SessionScopeButton.menu(scopes, projectRules: false) { _ in }.count == 2)
+        // Allow everything is last, under a separator (3.1.3).
+        let modes = ModePicker.menu(
+            current: .ask, autoAllowed: true, offered: PermissionMode.ladder
+        ) { _ in }
+        let titles2 = modes.map { entry -> String in
+            switch entry {
+            case .item(let item): item.title
+            case .separator: "---"
+            default: ""
+            }
+        }
+        #expect(
+            titles2 == ["Plan", "Ask", "Accept edits", "Auto", "---", "Allow everything", ""])
+        // Neutral chips; the dot says the state (5.17).
+        #expect(PermissionMode.ladder.allSatisfy { ModePicker.tone($0) == .normal })
         #expect(
             ActionsLayout.wraps(width: 495, below: 496)
                 && !ActionsLayout.wraps(width: 496, below: 496))

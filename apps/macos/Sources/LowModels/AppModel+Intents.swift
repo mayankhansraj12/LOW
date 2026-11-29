@@ -22,7 +22,7 @@ extension AppModel {
             setView(model.viewMode == .rich ? .terminal : .rich, for: id)
         case .openUsage(let arg):
             openUsage(arg)
-        case .toggleThinking, .rewind, .chooseModel, .manageModels, .openPlan:
+        case .toggleThinking, .rewind, .chooseModel, .manageModels, .openPlan, .allowEverything:
             break
         }
     }
