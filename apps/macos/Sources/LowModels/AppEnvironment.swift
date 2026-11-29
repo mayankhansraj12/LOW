@@ -79,17 +79,27 @@ public protocol Ticker: Sendable {
     /// The theme in effect; `/theme` and Settings change it.
     public var theme: Theme
     public var showThinking: Bool
+    /// The OS sandbox as last checked: `hello`'s, then each `sandbox` event's.
+    public var sandbox: SandboxStatus?
 
     public init(hello: Hello? = nil) {
         self.hello = hello
         theme = hello?.theme ?? .lowDark
         showThinking = hello?.showThinking ?? false
+        sandbox = hello?.sandbox
     }
 
     public func update(_ hello: Hello) {
         self.hello = hello
         theme = hello.theme
         showThinking = hello.showThinking
+        sandbox = hello.sandbox
+    }
+
+    /// Commands run inside the OS sandbox: it is on and its check passed. `nil` from a host
+    /// that has not said.
+    public var sandboxOn: Bool? {
+        sandbox.map { $0.enabled && $0.state == .verified }
     }
 
     public var commands: [CommandInfo] { hello?.commands ?? [] }

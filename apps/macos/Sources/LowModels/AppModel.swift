@@ -1455,8 +1455,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         case .configProblem(let problem):
             configEvents += 1
             configProblem = problem
+        case .sandbox(let status):
+            env.info.sandbox = status
         case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue,
-            .mcpChanged, .sandbox, .unknown:
+            .mcpChanged, .unknown:
             break
         }
     }

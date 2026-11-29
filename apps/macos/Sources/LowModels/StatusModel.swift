@@ -114,6 +114,19 @@ public struct ChatStatusLine: Hashable, Sendable {
     /// The line as one string, as it reads.
     public var spoken: String { text + detail }
 
+    /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
+    /// everything · sandbox on" (or off; left out while the host has not said), then what
+    /// the line said. As the egui app's status line.
+    public func allowingEverything(sandbox: Bool?) -> ChatStatusLine {
+        let words = sandbox.map { $0 ? " · sandbox on" : " · sandbox off" } ?? ""
+        let rest = text + detail
+        let tail =
+            rest.trimmingCharacters(in: .whitespaces).isEmpty
+            ? "" : rest.hasPrefix(" · ") ? rest : " · " + rest
+        return ChatStatusLine(
+            glyph: nil, text: "Allow everything", detail: words + tail, stops: false)
+    }
+
     /// The status element's value (8.3, 12.5): the detail after the words, the clock and
     /// speeds, without its " · ". The words are its name.
     public var spokenDetail: String {
@@ -401,6 +414,14 @@ public struct ContextSummary: Hashable, Sendable {
         var line = ChatStatusLine.of(activity, elapsed: now.timeIntervalSince(phaseSince))
         // Esc stops a turn only while one runs.
         line.stops = line.stops && busy
+        switch activity {
+        case .fresh, .done:
+            if status?.mode == .allowAll {
+                return line.allowingEverything(sandbox: env.info.sandboxOn)
+            }
+        default:
+            break
+        }
         return line
     }
 
