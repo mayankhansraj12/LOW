@@ -6,7 +6,7 @@ use crate::style::Palette;
 use crate::{OpSender, TuiExit, UiPrefs};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use low_core::commands::{self, UserCommand};
-use low_types::{Decision, Level, Op, Pending, Snapshot};
+use low_types::{Decision, Level, Op, Pending, PermissionMode, Snapshot};
 use low_view::AppState;
 use low_view::keymap::{Action, Chord, Key, Keymap, Mods, Platform};
 use low_view::slash::{self, UiCommand};
@@ -65,9 +65,12 @@ pub fn chord_of(key: &KeyEvent) -> Option<Chord> {
     Some(Chord::new(mods, k))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Modal {
     Help,
+    /// The confirmation before Allow everything (plan 3.1.3), with what the embedder said
+    /// still stops or asks (`None`: it was not asked).
+    AllowAll(Option<low_types::AllowAllInfo>),
 }
 
 /// The transcript's window: at the end and moving with it, or held at a line of a cell,
@@ -123,6 +126,8 @@ pub struct App {
     pub ascii: bool,
     /// The last turn failed: the header's light is red until the next one starts.
     pub failed: bool,
+    /// Keeps the confirmation of Allow everything and lets the engine take the mode.
+    pub allow_all: Option<Box<dyn crate::AllowAll>>,
 }
 
 impl App {
@@ -175,6 +180,7 @@ impl App {
             welcome_note: None,
             ascii: crate::mark::ascii_from_env(|k| std::env::var(k).ok()),
             failed: false,
+            allow_all: None,
         }
     }
 
@@ -238,6 +244,47 @@ impl App {
     /// A page: the window less two lines of overlap.
     fn page(&self) -> i64 {
         (self.transcript_height as i64 - 2).max(1)
+    }
+
+    /// `/mode allow-all`: confirmed in this project before, the mode at once; otherwise
+    /// the confirmation first.
+    fn choose_allow_all(&mut self, h: &dyn OpSender) {
+        if self.state.mode == PermissionMode::AllowAll {
+            return;
+        }
+        let info = match &self.allow_all {
+            Some(hook) => match hook.info() {
+                Ok(info) => Some(info),
+                Err(e) => {
+                    self.state
+                        .note(Level::Warn, format!("Allow everything: {e}"));
+                    return;
+                }
+            },
+            None => None,
+        };
+        if info.as_ref().is_some_and(|i| i.acked) {
+            h.send(Op::SetMode {
+                mode: PermissionMode::AllowAll,
+            });
+        } else {
+            self.modal = Some(Modal::AllowAll(info));
+        }
+    }
+
+    /// `y` in the confirmation: keep it for this project, then the mode. Without a hook
+    /// the engine decides (and says so when the project is not confirmed).
+    fn confirm_allow_all(&mut self, h: &dyn OpSender) {
+        if let Some(hook) = &self.allow_all
+            && let Err(e) = hook.confirm()
+        {
+            self.state
+                .note(Level::Warn, format!("Allow everything: {e}"));
+            return;
+        }
+        h.send(Op::SetMode {
+            mode: PermissionMode::AllowAll,
+        });
     }
 
     /// Run an action of the keymap the interface knows. `false` when it does nothing now,
@@ -309,6 +356,16 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
+        if let Some(Modal::AllowAll(_)) = &self.modal {
+            // `y` confirms; anything else, Enter too, cancels (Cancel is the default).
+            self.modal = None;
+            if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) && !ctrl {
+                self.confirm_allow_all(h);
+            } else {
+                self.state.note(Level::Info, "Allow everything: not chosen");
+            }
+            return;
+        }
         if self.modal.is_some() {
             self.modal = None;
             return;
@@ -506,6 +563,9 @@ impl App {
             return;
         }
         match slash::parse(&text) {
+            Some(UiCommand::Op(Op::SetMode {
+                mode: PermissionMode::AllowAll,
+            })) => self.choose_allow_all(h),
             Some(UiCommand::Op(op)) => h.send(op),
             // The terminal shows `/usage` as a text report from the engine.
             Some(UiCommand::Usage(range)) => h.send(Op::Command {

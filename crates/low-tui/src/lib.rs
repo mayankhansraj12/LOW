@@ -86,6 +86,20 @@ pub struct TranscriptView {
     pub anchor: Option<(usize, usize)>,
 }
 
+/// Allow everything as the embedder keeps it (plan 3.1.3): what the confirmation says
+/// still stops or asks, and the confirmation itself. `low` in a terminal writes
+/// `acks.toml` and sets the engine's shared flag; the apps call `Host::ack_allow_all`.
+/// Without one, `/mode allow-all` shows the confirmation in general words and the engine
+/// decides.
+pub trait AllowAll: Send {
+    /// The sandbox, the user's rules, and whether this project is confirmed already (then
+    /// there is no confirmation).
+    fn info(&self) -> Result<low_types::AllowAllInfo, String>;
+    /// The user pressed `y`: keep the confirmation for the project and let its sessions
+    /// take the mode. The interface asks the engine for the mode next.
+    fn confirm(&self) -> Result<(), String>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuiExit {
     Quit,
@@ -263,6 +277,11 @@ impl TuiSession {
         self.set_commands(low_core::commands::for_folder(paths, cwd));
     }
 
+    /// What keeps Allow everything's confirmation for this session's project.
+    pub fn set_allow_all(&mut self, hook: Box<dyn AllowAll>) {
+        self.app.allow_all = Some(hook);
+    }
+
     /// Whether the wheel and clicks should be LOW's: mouse reporting on (`/mouse` switches
     /// it). [`run`] turns the terminal's reporting on and off to match; an embedder that
     /// has its own pointer ignores it.
@@ -313,6 +332,8 @@ pub struct RunExtras {
     /// Mouse reporting at the start (`[ui] mouse`); `None`: on. `LOW_TUI_MOUSE=0` turns
     /// it off either way, and `/mouse` switches it.
     pub mouse: Option<bool>,
+    /// Keeps Allow everything's confirmation ([`TuiSession::set_allow_all`]).
+    pub allow_all: Option<Box<dyn AllowAll>>,
 }
 
 /// Mouse reporting is on in the terminal now: the panic hook turns it off.
@@ -374,6 +395,9 @@ pub async fn run_with(
     session.set_plan_accounts(extras.plans);
     session.configure(&low_core::config::Paths::resolve(), &cwd);
     session.set_mouse(extras.mouse.unwrap_or(true) && mouse_allowed());
+    if let Some(hook) = extras.allow_all {
+        session.set_allow_all(hook);
+    }
     if session.mouse() && !note_seen.exists() {
         if session.state().cells.is_empty() {
             session.app.welcome_note = Some(MOUSE_NOTE);
@@ -958,6 +982,131 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    /// Keeps confirmations in memory.
+    #[derive(Clone, Default)]
+    struct Confirmations {
+        acked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        sandbox: bool,
+        fail: bool,
+    }
+
+    impl AllowAll for Confirmations {
+        fn info(&self) -> Result<low_types::AllowAllInfo, String> {
+            if self.fail {
+                return Err("unknown project".into());
+            }
+            Ok(low_types::AllowAllInfo {
+                acked: self.acked.load(std::sync::atomic::Ordering::SeqCst),
+                sandbox: self.sandbox,
+                network: false,
+                ask_rules: vec!["bash(git push*)".into(), "fetch".into()],
+                deny_rules: vec!["read(~/.aws/**)".into()],
+            })
+        }
+        fn confirm(&self) -> Result<(), String> {
+            self.acked.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn allow_all_mode() -> Op {
+        Op::SetMode {
+            mode: PermissionMode::AllowAll,
+        }
+    }
+
+    /// `/mode allow-all`: the confirmation first, once per project; `y` keeps it and asks
+    /// the engine for the mode; anything else, Enter too, cancels.
+    #[test]
+    fn allow_everything_is_confirmed_once_with_its_three_lines() {
+        let hook = Confirmations {
+            sandbox: true,
+            ..Default::default()
+        };
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_allow_all(Box::new(hook.clone()));
+        let sent = Sent::default();
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert!(sent.0.borrow().is_empty(), "not before the confirmation");
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        for words in [
+            "Allow everything in app?",
+            "LOW will edit files and run commands in this session without asking.",
+            "Sandbox on: commands can write only inside this project and cannot use the network.",
+            "Still asked: erasing a disk or your home folder; your 2 \"ask first\" rules.",
+            "Still blocked: keys and credentials; your deny rules.",
+            "It lasts until you change the mode or this session closes. It is never a default.",
+            "[y] allow everything",
+        ] {
+            assert!(s.contains(words), "{words}\n{s}");
+        }
+        // Enter is Cancel.
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert!(sent.0.borrow().is_empty());
+        assert!(!hook.acked.load(std::sync::atomic::Ordering::SeqCst));
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        tui.on_key(key(KeyCode::Char('y')), &sent);
+        assert!(hook.acked.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(*sent.0.borrow(), [allow_all_mode()]);
+        // Confirmed in this project: no confirmation the next time.
+        tui.apply(&Event::ModeChanged {
+            mode: PermissionMode::Ask,
+        });
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert_eq!(*sent.0.borrow(), [allow_all_mode(), allow_all_mode()]);
+        // Shift+Tab leaves it for Ask.
+        tui.apply(&Event::ModeChanged {
+            mode: PermissionMode::AllowAll,
+        });
+        tui.on_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), &sent);
+        assert_eq!(
+            sent.0.borrow().last(),
+            Some(&Op::SetMode {
+                mode: PermissionMode::Ask
+            })
+        );
+    }
+
+    #[test]
+    fn allow_everything_without_the_sandbox_or_a_hook() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_allow_all(Box::new(Confirmations::default()));
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &Sent::default());
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains("Sandbox off: commands can change anything you can."),
+            "{}",
+            screen(&term)
+        );
+        // A hook that cannot tell: said, and nothing changes.
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_allow_all(Box::new(Confirmations {
+            fail: true,
+            ..Default::default()
+        }));
+        let sent = Sent::default();
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("Allow everything: unknown project"));
+        assert!(sent.0.borrow().is_empty());
+        // No hook: the confirmation in general words, then the engine decides.
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_draft("/mode allow-all");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("Allow everything in app?"));
+        tui.on_key(key(KeyCode::Char('y')), &sent);
+        assert_eq!(*sent.0.borrow(), [allow_all_mode()]);
     }
 
     #[test]

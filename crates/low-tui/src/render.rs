@@ -559,10 +559,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_activity(f, app, activity);
     draw_composer(f, app, composer);
     draw_status(f, app, status);
-    if let Some(p) = app.state.pending.front().cloned() {
-        draw_pending(f, app, body, &p);
+    // A modal takes the keys first, so it is drawn over everything.
+    if let Some(Modal::AllowAll(info)) = &app.modal {
+        draw_allow_all(f, app, body, info.as_ref());
     } else if let Some(Modal::Help) = app.modal {
         draw_help(f, app, body);
+    } else if let Some(p) = app.state.pending.front().cloned() {
+        draw_pending(f, app, body, &p);
     }
 }
 
@@ -1040,6 +1043,114 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
     // Keep the footer visible: drop preview lines from the top if needed.
     let shown: Vec<Line<'static>> = lines.into_iter().skip(skip).collect();
     f.render_widget(Paragraph::new(shown), inner);
+}
+
+/// The confirmation before Allow everything (plan 3.1.3): the same three lines as the
+/// apps' dialog; `y` confirms, anything else cancels.
+fn draw_allow_all(f: &mut Frame, app: &App, body: Rect, info: Option<&low_types::AllowAllInfo>) {
+    let pal = &app.pal;
+    let project = std::path::Path::new(&app.state.session.cwd)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| app.cwd_label.clone());
+    let width = body.width.saturating_sub(8).min(100) as usize;
+    let mut lines = wrap(
+        vec![s(
+            "LOW will edit files and run commands in this session without asking.",
+            pal.text(),
+        )],
+        width,
+        vec![],
+        vec![],
+    );
+    lines.push(Line::from(""));
+    let mut item = |mark: &str, st: Style, text: String| {
+        lines.extend(wrap(
+            vec![s(text, pal.text())],
+            width,
+            vec![s(format!("{mark} "), st)],
+            vec![s("  ", st)],
+        ));
+    };
+    match info {
+        Some(i) if i.sandbox => item(
+            "◆",
+            pal.accent(),
+            format!(
+                "Sandbox on: commands can write only inside this project{}. Leaving the \
+                 sandbox still asks.",
+                if i.network {
+                    ""
+                } else {
+                    " and cannot use the network"
+                }
+            ),
+        ),
+        Some(_) => item(
+            "!",
+            pal.warning(),
+            "Sandbox off: commands can change anything you can.".into(),
+        ),
+        None => item(
+            "◆",
+            pal.accent(),
+            "Commands run inside the sandbox when it is on; leaving it still asks.".into(),
+        ),
+    }
+    let asks = info.map_or(0, |i| i.ask_rules.len());
+    let ask_rules = match asks {
+        0 => String::new(),
+        1 => "; your 1 \"ask first\" rule".into(),
+        n => format!("; your {n} \"ask first\" rules"),
+    };
+    item(
+        "!",
+        pal.warning(),
+        format!("Still asked: erasing a disk or your home folder{ask_rules}."),
+    );
+    let deny = if info.is_some_and(|i| !i.deny_rules.is_empty()) {
+        "; your deny rules"
+    } else {
+        ""
+    };
+    item(
+        "✗",
+        pal.error(),
+        format!("Still blocked: keys and credentials{deny}."),
+    );
+    lines.push(Line::from(""));
+    lines.extend(wrap(
+        vec![s(
+            "It lasts until you change the mode or this session closes. It is never a default.",
+            pal.muted(),
+        )],
+        width,
+        vec![],
+        vec![],
+    ));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        s(
+            "[y] allow everything",
+            pal.warning().add_modifier(Modifier::BOLD),
+        ),
+        s("   any other key cancels", pal.muted()),
+    ]));
+    let area = modal_area(body, lines.len());
+    f.render_widget(Clear, area);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.warning())
+        .title(s(
+            format!(" Allow everything in {project}? "),
+            pal.warning().add_modifier(Modifier::BOLD),
+        ))
+        .style(pal.base());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    // Keep the keys in view on a short screen.
+    let skip = lines.len().saturating_sub(inner.height as usize);
+    f.render_widget(Paragraph::new(lines.split_off(skip)), inner);
 }
 
 /// Chords as the help lists them: `Ctrl+T`, `Shift+Tab`, `Esc`, `End / Ctrl+End`; "none"
