@@ -25,15 +25,18 @@ pub const RECORDS_PAGE: u32 = 100;
 /// A session that stops running asks again at most this often, in seconds.
 pub const STATUS_REFRESH_SECS: f64 = 5.0;
 
-/// A column of the table, for sorting.
+/// A column of the table, for sorting, in the order of
+/// [`crate::usage::TABLE_COLUMNS`], whose words it says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
     Name,
     Requests,
+    /// Input tokens.
     Read,
-    Written,
-    /// The share of the input read from the cache.
+    /// The share of the input that was cached.
     Cached,
+    /// Output tokens.
+    Written,
     Time,
     Cost,
 }
@@ -43,22 +46,15 @@ impl Column {
         Column::Name,
         Column::Requests,
         Column::Read,
-        Column::Written,
         Column::Cached,
+        Column::Written,
         Column::Time,
         Column::Cost,
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            Column::Name => "Name",
-            Column::Requests => "Requests",
-            Column::Read => "Input",
-            Column::Written => "Output",
-            Column::Cached => "Cached",
-            Column::Time => "Time",
-            Column::Cost => "Cost",
-        }
+        let i = Column::ALL.iter().position(|c| *c == self).unwrap_or(0);
+        crate::usage::TABLE_COLUMNS[i]
     }
 }
 

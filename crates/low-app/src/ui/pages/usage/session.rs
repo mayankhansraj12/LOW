@@ -2,8 +2,10 @@
 //! back row "‹ Usage"; the title, project, models and the session's totals; "Open session"
 //! (disabled with why when its log is gone) and "Copy resume command"; the waterfall (a bar
 //! a request, cached, uncached input, cache writes and output, a miss marked); then one row
-//! per request, newest first, with its exact figures (input, cached and its share, output,
-//! reasoning, time, first token, speed, cost), 100 a page with "Show earlier".
+//! per request, newest first, named by its kind and model, with its exact figures in
+//! `low_view::usage::REQUEST_COLUMNS` (time, kind, model, input, cached and its share,
+//! output, reasoning, took, first token, speed, retries, cost), 100 a page with "Show
+//! earlier".
 
 use super::{card, usage};
 use crate::ui::pages::models::{text, wrapped};
@@ -22,20 +24,10 @@ pub const LOG_GONE: &str = "This session's log is no longer on this computer";
 pub const REQUESTS: &str = "Requests";
 const ROW_H: f32 = 32.0;
 
-/// The columns of a request row. The model takes what is left.
-const COLS: [(&str, f32); 12] = [
-    ("Time", 44.0),
-    ("Kind", 76.0),
-    ("Model", 0.0),
-    ("Input", 68.0),
-    ("Cached", 100.0),
-    ("Output", 60.0),
-    ("Reasoning", 64.0),
-    ("Took", 52.0),
-    ("First token", 68.0),
-    ("Speed", 64.0),
-    ("Retries", 52.0),
-    ("Cost", 60.0),
+/// The widths of the request columns (`low_view::usage::REQUEST_COLUMNS`, in order). The
+/// model takes what is left.
+const COL_W: [f32; 12] = [
+    44.0, 76.0, 0.0, 68.0, 100.0, 60.0, 64.0, 52.0, 68.0, 64.0, 52.0, 60.0,
 ];
 /// The waterfall's bars.
 const WATERFALL_H: f32 = 72.0;
@@ -113,22 +105,9 @@ pub(super) fn show(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
     }
 }
 
-/// "24 requests · 586K read · 9.1K written · 3 min · $0.743".
+/// "24 requests · 586K input · 62 % cached · 9.1K output · 3 min · $0.743".
 fn totals_line(s: &UsageRow) -> String {
-    let t = &s.totals;
-    let requests = if t.requests == 1 {
-        "1 request".to_string()
-    } else {
-        format!("{} requests", low_view::format::count(t.requests))
-    };
-    format!(
-        "{requests} · {} input · {} cached · {} output · {} · {}",
-        words::tokens(t.usage.prompt_total()),
-        words::cached_share(t),
-        words::tokens(t.usage.output),
-        words::duration(t.wall_ms),
-        words::cost_cell(s.billing, t).long
-    )
+    words::session_totals(&s.totals, s.billing)
 }
 
 /// The project a session row is in, by its id or else its folder.
@@ -157,9 +136,9 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
             ui.spacing_mut().item_spacing.y = 0.0;
             let w = ui.available_width();
             // Narrow: Retries, then Took, go first.
-            let shown: Vec<(&str, f32)> = COLS
-                .iter()
-                .copied()
+            let shown: Vec<(&str, f32)> = words::REQUEST_COLUMNS
+                .into_iter()
+                .zip(COL_W)
                 .filter(|(n, _)| match *n {
                     "Retries" => w >= 1000.0,
                     "Reasoning" => w >= 820.0,
@@ -194,36 +173,11 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
             }
             for r in records {
                 let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::hover());
-                let rc = words::request_cells(r);
-                let cells = [
-                    ("Time", words::clock_time(r.at_ms, offset)),
-                    ("Kind", words::kind_chip(r)),
-                    ("Model", r.served.clone().unwrap_or_else(|| r.model.clone())),
-                    ("Input", rc.input),
-                    ("Cached", rc.cached),
-                    ("Output", rc.output),
-                    ("Reasoning", rc.reasoning),
-                    ("Took", rc.took),
-                    ("First token", rc.ttft),
-                    ("Speed", rc.tps),
-                    (
-                        "Retries",
-                        if r.retries > 0 {
-                            r.retries.to_string()
-                        } else {
-                            String::new()
-                        },
-                    ),
-                    ("Cost", rc.cost),
-                ];
-                let name = format!("{} {}", cells[0].1, cells[1].1);
+                let rc = words::request_cells(r, offset);
+                let cells = rc.by_column();
+                let name = words::request_name(r);
                 // Every figure is read, the columns a narrow window drops too.
-                let value: Vec<String> = cells[2..]
-                    .iter()
-                    .filter(|(_, v)| !v.is_empty())
-                    .map(|(n, v)| format!("{n} {v}"))
-                    .collect();
-                let value = value.join(", ");
+                let value = rc.spoken();
                 resp.widget_info(|| {
                     let mut info = WidgetInfo::labeled(Role::Row, true, &name);
                     info.current_text_value = Some(value.clone());
@@ -233,7 +187,7 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
                     continue;
                 }
                 for (n, cr) in lay(rect) {
-                    let Some((_, v)) = cells.iter().find(|(k, _)| *k == n) else {
+                    let Some(&(_, v)) = cells.iter().find(|(k, _)| *k == n) else {
                         continue;
                     };
                     let (ty, ink) = match n {
@@ -243,13 +197,7 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
                         "Model" => (Type::CodeSmall, c.text),
                         _ => (Type::Small, c.text),
                     };
-                    let g = look.layout_numbers(
-                        ui.ctx(),
-                        v.as_str(),
-                        ty,
-                        ink,
-                        Fit::Truncate(cr.width()),
-                    );
+                    let g = look.layout_numbers(ui.ctx(), v, ty, ink, Fit::Truncate(cr.width()));
                     ui.painter()
                         .galley(pos2(cr.left(), cr.center().y - g.size().y / 2.0), g, ink);
                 }
@@ -286,7 +234,12 @@ fn waterfall(ui: &mut Ui, model: &AppModel, records: &[UsageRecord]) {
     let offset = model.clock.utc_offset;
     card(ui, 16.0, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        text(ui, names::WATERFALL, Type::SmallStrong, c.text_muted);
+        text(
+            ui,
+            &words::waterfall_title(records.len()),
+            Type::SmallStrong,
+            c.text_muted,
+        );
         let spoken = words::waterfall_spoken(records);
         let r = BarChart::new(names::WATERFALL, key)
             .height(WATERFALL_H)

@@ -278,5 +278,2542 @@
     }
   ],
   "estimate_foot": "Costs are estimates from list prices as of 29 Nov 2026. Your provider's invoice is what you pay. Usage is kept on this computer.",
-  "not_configured": "Price updates are not set up in this build."
+  "not_configured": "Price updates are not set up in this build.",
+  "_comment_words": "The Usage page's words (ui-spec.md 6.13), low_view::usage in Rust and UsageWords, UsageInsights and UsageChart in Swift; both apps check every case. Inputs name a summary of usage-summary.json (`summary`) or its `records`; `patch` is merged into it first: an object into an object key by key (null removes the key), an array into an array of the same length element by element (null keeps the element), anything else replaces. Metrics: cost, tokens, cache, requests. Outputs are generated from Rust (`low_view::usage` tests, LOW_BLESS_USAGE_FORMAT).",
+  "numbers": {
+    "duration": [
+      [
+        0,
+        "0 s"
+      ],
+      [
+        45000,
+        "45 s"
+      ],
+      [
+        3480000,
+        "58 min"
+      ],
+      [
+        3600000,
+        "1 h"
+      ],
+      [
+        5220000,
+        "1 h 27 min"
+      ],
+      [
+        7230000,
+        "2 h 1 min"
+      ]
+    ],
+    "tokens": [
+      [
+        412,
+        "412"
+      ],
+      [
+        18200,
+        "18.2K"
+      ],
+      [
+        999999,
+        "1000K"
+      ],
+      [
+        1000000,
+        "1M"
+      ],
+      [
+        2000000,
+        "2M"
+      ],
+      [
+        5921000,
+        "5.9M"
+      ],
+      [
+        12345678,
+        "12.3M"
+      ],
+      [
+        99960000,
+        "100M"
+      ],
+      [
+        128400000,
+        "128M"
+      ]
+    ]
+  },
+  "columns": {
+    "help": {
+      "Cached": "The share of the input that was cached",
+      "Input": "Input tokens: uncached, cached and cache writes",
+      "Output": "Output tokens, reasoning included",
+      "Time": "Time spent on requests",
+      "Tokens": "Input and output tokens"
+    },
+    "requests": [
+      "Time",
+      "Kind",
+      "Model",
+      "Input",
+      "Cached",
+      "Output",
+      "Reasoning",
+      "Took",
+      "First token",
+      "Speed",
+      "Retries",
+      "Cost"
+    ],
+    "table": [
+      "Name",
+      "Requests",
+      "Input",
+      "Cached",
+      "Output",
+      "Time",
+      "Cost"
+    ],
+    "tokens": "Tokens"
+  },
+  "tiles": [
+    {
+      "case": "a week by model",
+      "summary": "by_model",
+      "reprice": false,
+      "tiles": [
+        {
+          "label": "Spend",
+          "metric": "cost",
+          "note": "ChatGPT plan: about $0.548 at API prices",
+          "spoken": "$2.45, ChatGPT plan: about $0.548 at API prices",
+          "value": "$2.45"
+        },
+        {
+          "label": "Tokens",
+          "metric": "tokens",
+          "note": "5.9M input · 185K output",
+          "spoken": "6.1M, 5.9M input · 185K output",
+          "value": "6.1M"
+        },
+        {
+          "label": "Cache",
+          "metric": "cache",
+          "note": "saved $13.95",
+          "spoken": "62 percent cached, saved $13.95",
+          "value": "62 % cached"
+        },
+        {
+          "label": "Speed",
+          "metric": null,
+          "note": "1.4 s to first token",
+          "spoken": "27 tok/s, 1.4 s to first token",
+          "value": "27 tok/s"
+        },
+        {
+          "label": "Work",
+          "metric": "requests",
+          "note": "1 h 27 min · 3 retried",
+          "spoken": "412 requests, 1 h 27 min · 3 retried",
+          "value": "412 requests"
+        }
+      ]
+    },
+    {
+      "case": "current prices",
+      "summary": "by_day_reprice",
+      "reprice": true,
+      "tiles": [
+        {
+          "label": "Spend",
+          "metric": "cost",
+          "note": "ChatGPT plan: about $0.548 at API prices",
+          "spoken": "$2.49, ChatGPT plan: about $0.548 at API prices",
+          "value": "$2.49"
+        },
+        {
+          "label": "Tokens",
+          "metric": "tokens",
+          "note": "5.9M input · 185K output",
+          "spoken": "6.1M, 5.9M input · 185K output",
+          "value": "6.1M"
+        },
+        {
+          "label": "Cache",
+          "metric": "cache",
+          "note": "3.7M cached",
+          "spoken": "62 percent cached, 3.7M cached",
+          "value": "62 % cached"
+        },
+        {
+          "label": "Speed",
+          "metric": null,
+          "note": "",
+          "spoken": "Not measured",
+          "value": "Not measured"
+        },
+        {
+          "label": "Work",
+          "metric": "requests",
+          "note": "1 h 27 min · 3 retried",
+          "spoken": "412 requests, 1 h 27 min · 3 retried",
+          "value": "412 requests"
+        }
+      ]
+    },
+    {
+      "case": "nothing cached",
+      "summary": "by_model",
+      "patch": {
+        "total": {
+          "usage": {
+            "cache_read": 0,
+            "cache_write": 0
+          },
+          "saved_usd": null,
+          "cache_expect": null
+        },
+        "cache_misses": []
+      },
+      "reprice": false,
+      "tiles": [
+        {
+          "label": "Spend",
+          "metric": "cost",
+          "note": "ChatGPT plan: about $0.548 at API prices",
+          "spoken": "$2.45, ChatGPT plan: about $0.548 at API prices",
+          "value": "$2.45"
+        },
+        {
+          "label": "Tokens",
+          "metric": "tokens",
+          "note": "2.2M input · 185K output",
+          "spoken": "2.4M, 2.2M input · 185K output",
+          "value": "2.4M"
+        },
+        {
+          "label": "Cache",
+          "metric": "cache",
+          "note": "nothing cached",
+          "spoken": "0 percent cached, nothing cached",
+          "value": "0 % cached"
+        },
+        {
+          "label": "Speed",
+          "metric": null,
+          "note": "1.4 s to first token",
+          "spoken": "27 tok/s, 1.4 s to first token",
+          "value": "27 tok/s"
+        },
+        {
+          "label": "Work",
+          "metric": "requests",
+          "note": "1 h 27 min · 3 retried",
+          "spoken": "412 requests, 1 h 27 min · 3 retried",
+          "value": "412 requests"
+        }
+      ]
+    },
+    {
+      "case": "nothing at all",
+      "summary": "by_model",
+      "patch": {
+        "total": {
+          "usage": {
+            "input": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "output": 0,
+            "reasoning": null
+          },
+          "requests": 0,
+          "retries": 0,
+          "wall_ms": 0,
+          "cost_usd": null,
+          "api_equiv_usd": null,
+          "unpriced": null,
+          "saved_usd": null,
+          "cache_expect": null,
+          "ttft_ms": null,
+          "out_tps": null
+        },
+        "billing": [],
+        "rows": [],
+        "cache_misses": [],
+        "series": [
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          }
+        ]
+      },
+      "reprice": false,
+      "tiles": [
+        {
+          "label": "Spend",
+          "metric": "cost",
+          "note": "estimate",
+          "spoken": "$0.000, estimate",
+          "value": "$0.000"
+        },
+        {
+          "label": "Tokens",
+          "metric": "tokens",
+          "note": "0 input · 0 output",
+          "spoken": "0, 0 input · 0 output",
+          "value": "0"
+        },
+        {
+          "label": "Cache",
+          "metric": "cache",
+          "note": "",
+          "spoken": "0 percent cached",
+          "value": "0 % cached"
+        },
+        {
+          "label": "Speed",
+          "metric": null,
+          "note": "",
+          "spoken": "Not measured",
+          "value": "Not measured"
+        },
+        {
+          "label": "Work",
+          "metric": "requests",
+          "note": "0 s",
+          "spoken": "0 requests, 0 s",
+          "value": "0 requests"
+        }
+      ]
+    }
+  ],
+  "speed_lines": [
+    {
+      "case": "each who pays",
+      "summary": "by_model",
+      "lines": [
+        "Metered · 39 tok/s · 1.4 s to first token",
+        "ChatGPT plan · 61 tok/s · 0.9 s to first token",
+        "Local · 18.4 tok/s · 2.1 s to first token"
+      ]
+    },
+    {
+      "case": "no speeds",
+      "summary": "by_day_reprice",
+      "lines": []
+    }
+  ],
+  "where_rows": [
+    {
+      "case": "by model, cost",
+      "summary": "by_model",
+      "metric": "cost",
+      "reprice": false,
+      "rows": [
+        {
+          "key": "anthropic/claude-opus-5-5",
+          "label": "claude-opus-5-5",
+          "share": 100,
+          "spoken": "$2.45, 100 percent",
+          "words": "$2.45"
+        },
+        {
+          "key": "chatgpt/gpt-6.2-sol",
+          "label": "gpt-6.2-sol",
+          "share": null,
+          "spoken": "Plan · ~$0.548",
+          "words": "Plan · ~$0.548"
+        },
+        {
+          "key": "local/bonsai-2.5-27b",
+          "label": "bonsai-2.5-27b",
+          "share": null,
+          "spoken": "Local",
+          "words": "Local"
+        },
+        {
+          "key": "openai/gpt-x",
+          "label": "gpt-x",
+          "share": null,
+          "spoken": "no price",
+          "words": "no price"
+        }
+      ]
+    },
+    {
+      "case": "by model, tokens",
+      "summary": "by_model",
+      "metric": "tokens",
+      "reprice": false,
+      "rows": [
+        {
+          "key": "anthropic/claude-opus-5-5",
+          "label": "claude-opus-5-5",
+          "share": 55,
+          "spoken": "3.3M tokens, 55 percent",
+          "words": "3.3M tokens"
+        },
+        {
+          "key": "local/bonsai-2.5-27b",
+          "label": "bonsai-2.5-27b",
+          "share": 33,
+          "spoken": "2M tokens, 33 percent",
+          "words": "2M tokens"
+        },
+        {
+          "key": "chatgpt/gpt-6.2-sol",
+          "label": "gpt-6.2-sol",
+          "share": 11,
+          "spoken": "661K tokens, 11 percent",
+          "words": "661K tokens"
+        },
+        {
+          "key": "openai/gpt-x",
+          "label": "gpt-x",
+          "share": 2,
+          "spoken": "124K tokens, 2 percent",
+          "words": "124K tokens"
+        }
+      ]
+    },
+    {
+      "case": "by model, cache",
+      "summary": "by_model",
+      "metric": "cache",
+      "reprice": false,
+      "rows": [
+        {
+          "key": "anthropic/claude-opus-5-5",
+          "label": "claude-opus-5-5",
+          "share": 84,
+          "spoken": "3.1M cached, 84 percent",
+          "words": "3.1M cached"
+        },
+        {
+          "key": "chatgpt/gpt-6.2-sol",
+          "label": "gpt-6.2-sol",
+          "share": 16,
+          "spoken": "580K cached, 16 percent",
+          "words": "580K cached"
+        },
+        {
+          "key": "local/bonsai-2.5-27b",
+          "label": "bonsai-2.5-27b",
+          "share": null,
+          "spoken": "0 cached",
+          "words": "0 cached"
+        },
+        {
+          "key": "openai/gpt-x",
+          "label": "gpt-x",
+          "share": null,
+          "spoken": "0 cached",
+          "words": "0 cached"
+        }
+      ]
+    },
+    {
+      "case": "by model, requests",
+      "summary": "by_model",
+      "metric": "requests",
+      "reprice": false,
+      "rows": [
+        {
+          "key": "anthropic/claude-opus-5-5",
+          "label": "claude-opus-5-5",
+          "share": 70,
+          "spoken": "289 requests, 70 percent",
+          "words": "289 requests"
+        },
+        {
+          "key": "chatgpt/gpt-6.2-sol",
+          "label": "gpt-6.2-sol",
+          "share": 16,
+          "spoken": "64 requests, 16 percent",
+          "words": "64 requests"
+        },
+        {
+          "key": "local/bonsai-2.5-27b",
+          "label": "bonsai-2.5-27b",
+          "share": 11,
+          "spoken": "47 requests, 11 percent",
+          "words": "47 requests"
+        },
+        {
+          "key": "openai/gpt-x",
+          "label": "gpt-x",
+          "share": 3,
+          "spoken": "12 requests, 3 percent",
+          "words": "12 requests"
+        }
+      ]
+    },
+    {
+      "case": "by day at current prices",
+      "summary": "by_day_reprice",
+      "metric": "cost",
+      "reprice": true,
+      "rows": [
+        {
+          "key": "2026-11-25",
+          "label": "Wed 25 Nov",
+          "share": 22,
+          "spoken": "$0.545 +, 22 percent",
+          "words": "$0.545 +"
+        },
+        {
+          "key": "2026-11-28",
+          "label": "Sat 28 Nov",
+          "share": 21,
+          "spoken": "$0.515 +, 21 percent",
+          "words": "$0.515 +"
+        },
+        {
+          "key": "2026-11-24",
+          "label": "Tue 24 Nov",
+          "share": 15,
+          "spoken": "$0.375 +, 15 percent",
+          "words": "$0.375 +"
+        },
+        {
+          "key": "2026-11-29",
+          "label": "Sun 29 Nov",
+          "share": 15,
+          "spoken": "$0.363 +, 15 percent",
+          "words": "$0.363 +"
+        },
+        {
+          "key": "2026-11-26",
+          "label": "Thu 26 Nov",
+          "share": 13,
+          "spoken": "$0.333 +, 13 percent",
+          "words": "$0.333 +"
+        },
+        {
+          "key": "2026-11-23",
+          "label": "Mon 23 Nov",
+          "share": 10,
+          "spoken": "$0.242 +, 10 percent",
+          "words": "$0.242 +"
+        },
+        {
+          "key": "2026-11-27",
+          "label": "Fri 27 Nov",
+          "share": 5,
+          "spoken": "$0.121, 5 percent",
+          "words": "$0.121"
+        }
+      ]
+    }
+  ],
+  "cache_health": [
+    {
+      "case": "a week by model",
+      "summary": "by_model",
+      "health": {
+        "expected": "3.7M of the 3.9M tokens expected from the cache were cached (95 %)",
+        "line": "62 % of input cached · 6 avoidable misses · $1.08 re-read",
+        "misses": [
+          {
+            "detail": "4 requests · 192K tok re-read · $0.864",
+            "name": "Expired"
+          },
+          {
+            "detail": "1 request · 48K tok re-read · $0.216",
+            "name": "Effort changed"
+          },
+          {
+            "detail": "1 request · 14K tok re-read",
+            "name": "Model changed"
+          }
+        ],
+        "parts": [
+          {
+            "label": "Cached tokens",
+            "value": "3,680,000"
+          },
+          {
+            "label": "Uncached input tokens",
+            "value": "2,180,000"
+          },
+          {
+            "label": "Cache writes",
+            "value": "61,000"
+          }
+        ],
+        "saved": "Saved $13.95 against uncached prices",
+        "spoken": "62 percent of input cached, 6 avoidable misses, $1.08 re-read",
+        "unknown": false
+      }
+    },
+    {
+      "case": "no avoidable misses",
+      "summary": "by_model",
+      "patch": {
+        "cache_misses": [],
+        "total": {
+          "saved_usd": null
+        }
+      },
+      "health": {
+        "expected": "3.7M of the 3.9M tokens expected from the cache were cached (95 %)",
+        "line": "62 % of input cached · no avoidable misses",
+        "misses": [],
+        "parts": [
+          {
+            "label": "Cached tokens",
+            "value": "3,680,000"
+          },
+          {
+            "label": "Uncached input tokens",
+            "value": "2,180,000"
+          },
+          {
+            "label": "Cache writes",
+            "value": "61,000"
+          }
+        ],
+        "saved": null,
+        "spoken": "62 percent of input cached, no avoidable misses",
+        "unknown": false
+      }
+    },
+    {
+      "case": "an unknown miss without a price",
+      "summary": "by_model",
+      "patch": {
+        "cache_misses": [
+          {
+            "reason": "unknown",
+            "requests": 2,
+            "tokens": 30000,
+            "cost_usd": null
+          },
+          {
+            "cost_usd": null
+          },
+          {
+            "cost_usd": null
+          }
+        ]
+      },
+      "health": {
+        "expected": "3.7M of the 3.9M tokens expected from the cache were cached (95 %)",
+        "line": "62 % of input cached · 4 avoidable misses · 92K tok re-read",
+        "misses": [
+          {
+            "detail": "2 requests · 30K tok re-read",
+            "name": "Unknown cause"
+          },
+          {
+            "detail": "1 request · 48K tok re-read",
+            "name": "Effort changed"
+          },
+          {
+            "detail": "1 request · 14K tok re-read",
+            "name": "Model changed"
+          }
+        ],
+        "parts": [
+          {
+            "label": "Cached tokens",
+            "value": "3,680,000"
+          },
+          {
+            "label": "Uncached input tokens",
+            "value": "2,180,000"
+          },
+          {
+            "label": "Cache writes",
+            "value": "61,000"
+          }
+        ],
+        "saved": "Saved $13.95 against uncached prices",
+        "spoken": "62 percent of input cached, 4 avoidable misses, 92K tok re-read",
+        "unknown": true
+      }
+    },
+    {
+      "case": "no input",
+      "summary": "by_model",
+      "patch": {
+        "total": {
+          "usage": {
+            "input": 0,
+            "cache_read": 0,
+            "cache_write": 0,
+            "output": 0,
+            "reasoning": null
+          },
+          "requests": 0,
+          "retries": 0,
+          "wall_ms": 0,
+          "cost_usd": null,
+          "api_equiv_usd": null,
+          "unpriced": null,
+          "saved_usd": null,
+          "cache_expect": null,
+          "ttft_ms": null,
+          "out_tps": null
+        },
+        "billing": [],
+        "rows": [],
+        "cache_misses": [],
+        "series": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      "health": null
+    }
+  ],
+  "calendar_spoken": [
+    {
+      "case": "a week by model, cost",
+      "summary": "by_model",
+      "metric": "cost",
+      "reprice": false,
+      "busiest": "Wed 25 Nov · $0.534",
+      "spoken": "7 active days. Busiest: Wed 25 Nov, $0.534"
+    },
+    {
+      "case": "a week by model, tokens",
+      "summary": "by_model",
+      "metric": "tokens",
+      "reprice": false,
+      "busiest": "Wed 25 Nov · 1.3M tokens",
+      "spoken": "7 active days. Busiest: Wed 25 Nov, 1.3M tokens"
+    },
+    {
+      "case": "a week by model, cache",
+      "summary": "by_model",
+      "metric": "cache",
+      "reprice": false,
+      "busiest": "Wed 25 Nov · 804K cached",
+      "spoken": "7 active days. Busiest: Wed 25 Nov, 804K cached"
+    },
+    {
+      "case": "a week by model, requests",
+      "summary": "by_model",
+      "metric": "requests",
+      "reprice": false,
+      "busiest": "Wed 25 Nov · 90 requests",
+      "spoken": "7 active days. Busiest: Wed 25 Nov, 90 requests"
+    },
+    {
+      "case": "no active days",
+      "summary": "by_model",
+      "patch": {
+        "series": [
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          }
+        ]
+      },
+      "metric": "cost",
+      "reprice": false,
+      "busiest": null,
+      "spoken": "No active days"
+    }
+  ],
+  "chart_name": [
+    {
+      "case": "a week by model, cost",
+      "summary": "by_model",
+      "metric": "cost",
+      "reprice": false,
+      "name": "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25 Nov"
+    },
+    {
+      "case": "a week by model, tokens",
+      "summary": "by_model",
+      "metric": "tokens",
+      "reprice": false,
+      "name": "Tokens per day, 23 to 29 Nov. Highest 1.3M tokens on Wed 25 Nov"
+    },
+    {
+      "case": "a week by model, cache",
+      "summary": "by_model",
+      "metric": "cache",
+      "reprice": false,
+      "name": "Cache per day, 23 to 29 Nov. Highest 804K cached on Wed 25 Nov"
+    },
+    {
+      "case": "a week by model, requests",
+      "summary": "by_model",
+      "metric": "requests",
+      "reprice": false,
+      "name": "Requests per day, 23 to 29 Nov. Highest 90 requests on Wed 25 Nov"
+    },
+    {
+      "case": "no usage",
+      "summary": "by_model",
+      "patch": {
+        "series": [
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          },
+          {
+            "requests": 0,
+            "retries": 0,
+            "usage": {
+              "input": 0,
+              "cache_read": 0,
+              "cache_write": 0,
+              "output": 0,
+              "reasoning": null
+            },
+            "wall_ms": 0,
+            "cost_usd": null,
+            "api_equiv_usd": null,
+            "unpriced": null,
+            "cache_expect": null,
+            "saved_usd": null,
+            "ttft_ms": null,
+            "out_tps": null
+          }
+        ]
+      },
+      "metric": "tokens",
+      "reprice": false,
+      "name": "Tokens per day, 23 to 29 Nov. No usage"
+    }
+  ],
+  "bucket_tip": [
+    {
+      "case": "Wed 25 Nov, cost",
+      "summary": "by_model",
+      "metric": "cost",
+      "reprice": false,
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: $0.534 · 3 requests have no price",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": null,
+            "name": "$0.534 · 3 requests have no price",
+            "value": ""
+          }
+        ]
+      }
+    },
+    {
+      "case": "Wed 25 Nov, tokens",
+      "summary": "by_model",
+      "metric": "tokens",
+      "reprice": false,
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: Cached tokens 803,883, Uncached input tokens 476,213, Cache writes 13,325, Output tokens 40,412, 1,293,421 input, 40,412 output",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": "series 0",
+            "name": "Cached tokens",
+            "value": "803,883"
+          },
+          {
+            "ink": "series 1",
+            "name": "Uncached input tokens",
+            "value": "476,213"
+          },
+          {
+            "ink": "series 2",
+            "name": "Cache writes",
+            "value": "13,325"
+          },
+          {
+            "ink": "series 3",
+            "name": "Output tokens",
+            "value": "40,412"
+          },
+          {
+            "ink": null,
+            "name": "1,293,421 input, 40,412 output",
+            "value": ""
+          }
+        ]
+      }
+    },
+    {
+      "case": "Wed 25 Nov, cache",
+      "summary": "by_model",
+      "metric": "cache",
+      "reprice": false,
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: Cached tokens 803,883, Missed the cache 43,689, 62 % of input cached",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": "series 0",
+            "name": "Cached tokens",
+            "value": "803,883"
+          },
+          {
+            "ink": "series 1",
+            "name": "Missed the cache",
+            "value": "43,689"
+          },
+          {
+            "ink": null,
+            "name": "62 % of input cached",
+            "value": ""
+          }
+        ]
+      }
+    },
+    {
+      "case": "Wed 25 Nov, requests",
+      "summary": "by_model",
+      "metric": "requests",
+      "reprice": false,
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: 90 requests, 1 retried",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": null,
+            "name": "90 requests, 1 retried",
+            "value": ""
+          }
+        ]
+      }
+    },
+    {
+      "case": "stacked by model, cost",
+      "summary": "by_model_stacked",
+      "metric": "cost",
+      "reprice": false,
+      "stacked": true,
+      "hidden": [],
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: claude-opus-5-5 $0.534, gpt-6.2-sol $0.000, bonsai-2.5-27b $0.000, gpt-x $0.000, $0.534 · 3 requests have no price",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": "series 0",
+            "name": "claude-opus-5-5",
+            "value": "$0.534"
+          },
+          {
+            "ink": "series 1",
+            "name": "gpt-6.2-sol",
+            "value": "$0.000"
+          },
+          {
+            "ink": "series 2",
+            "name": "bonsai-2.5-27b",
+            "value": "$0.000"
+          },
+          {
+            "ink": "series 3",
+            "name": "gpt-x",
+            "value": "$0.000"
+          },
+          {
+            "ink": null,
+            "name": "$0.534 · 3 requests have no price",
+            "value": ""
+          }
+        ]
+      }
+    },
+    {
+      "case": "stacked, Claude hidden, tokens",
+      "summary": "by_model_stacked",
+      "metric": "tokens",
+      "reprice": false,
+      "stacked": true,
+      "hidden": [
+        "anthropic/claude-opus-5-5"
+      ],
+      "bucket": 2,
+      "spoken": "Wed 25 Nov: gpt-6.2-sol 144,393, bonsai-2.5-27b 434,271, gpt-x 27,087, 1,293,421 input, 40,412 output",
+      "tip": {
+        "head": "Wed 25 Nov",
+        "lines": [
+          {
+            "ink": "series 1",
+            "name": "gpt-6.2-sol",
+            "value": "144,393"
+          },
+          {
+            "ink": "series 2",
+            "name": "bonsai-2.5-27b",
+            "value": "434,271"
+          },
+          {
+            "ink": "series 3",
+            "name": "gpt-x",
+            "value": "27,087"
+          },
+          {
+            "ink": null,
+            "name": "1,293,421 input, 40,412 output",
+            "value": ""
+          }
+        ]
+      }
+    }
+  ],
+  "total_details": [
+    {
+      "case": "the range",
+      "summary": "by_model",
+      "row": null,
+      "reprice": false,
+      "details": [
+        [
+          "Input tokens",
+          "5,921,000"
+        ],
+        [
+          "Cached tokens",
+          "3,680,000 · 62 %"
+        ],
+        [
+          "Cache writes",
+          "61,000"
+        ],
+        [
+          "Output tokens",
+          "185,000"
+        ],
+        [
+          "Reasoning tokens",
+          "21,000"
+        ],
+        [
+          "Requests",
+          "412"
+        ],
+        [
+          "First token",
+          "1.4 s"
+        ],
+        [
+          "Output speed",
+          "27 tok/s"
+        ],
+        [
+          "Saved by the cache",
+          "$13.95"
+        ],
+        [
+          "Cost",
+          "$2.45 · 12 requests have no price"
+        ]
+      ]
+    },
+    {
+      "case": "row 0",
+      "summary": "by_model",
+      "row": 0,
+      "reprice": false,
+      "details": [
+        [
+          "Input tokens",
+          "3,281,000"
+        ],
+        [
+          "Cached tokens",
+          "3,100,000 · 94 %"
+        ],
+        [
+          "Cache writes",
+          "61,000"
+        ],
+        [
+          "Output tokens",
+          "52,000"
+        ],
+        [
+          "Reasoning tokens",
+          "9,000"
+        ],
+        [
+          "Requests",
+          "289"
+        ],
+        [
+          "First token",
+          "1.4 s"
+        ],
+        [
+          "Output speed",
+          "39 tok/s"
+        ],
+        [
+          "Saved by the cache",
+          "$13.95"
+        ],
+        [
+          "Cost",
+          "$2.45"
+        ]
+      ]
+    },
+    {
+      "case": "row 1",
+      "summary": "by_model",
+      "row": 1,
+      "reprice": false,
+      "details": [
+        [
+          "Input tokens",
+          "620,000"
+        ],
+        [
+          "Cached tokens",
+          "580,000 · 93 %"
+        ],
+        [
+          "Output tokens",
+          "41,000"
+        ],
+        [
+          "Reasoning tokens",
+          "12,000"
+        ],
+        [
+          "Requests",
+          "64"
+        ],
+        [
+          "First token",
+          "0.9 s"
+        ],
+        [
+          "Output speed",
+          "61 tok/s"
+        ],
+        [
+          "Cost",
+          "Included in your ChatGPT plan · about $0.548 at API prices"
+        ]
+      ]
+    },
+    {
+      "case": "row 2",
+      "summary": "by_model",
+      "row": 2,
+      "reprice": false,
+      "details": [
+        [
+          "Input tokens",
+          "1,900,000"
+        ],
+        [
+          "Cached tokens",
+          "0 · 0 %"
+        ],
+        [
+          "Output tokens",
+          "88,000"
+        ],
+        [
+          "Requests",
+          "47"
+        ],
+        [
+          "First token",
+          "2.1 s"
+        ],
+        [
+          "Output speed",
+          "18.4 tok/s"
+        ],
+        [
+          "Cost",
+          "Local"
+        ]
+      ]
+    },
+    {
+      "case": "row 3",
+      "summary": "by_model",
+      "row": 3,
+      "reprice": false,
+      "details": [
+        [
+          "Input tokens",
+          "120,000"
+        ],
+        [
+          "Cached tokens",
+          "0 · 0 %"
+        ],
+        [
+          "Output tokens",
+          "4,000"
+        ],
+        [
+          "Requests",
+          "12"
+        ],
+        [
+          "First token",
+          "1.1 s"
+        ],
+        [
+          "Output speed",
+          "44 tok/s"
+        ],
+        [
+          "Cost",
+          "No price for this model"
+        ]
+      ]
+    },
+    {
+      "case": "a day at current prices",
+      "summary": "by_day_reprice",
+      "row": 0,
+      "reprice": true,
+      "details": [
+        [
+          "Input tokens",
+          "574,853"
+        ],
+        [
+          "Cached tokens",
+          "357,281 · 62 %"
+        ],
+        [
+          "Cache writes",
+          "5,922"
+        ],
+        [
+          "Output tokens",
+          "17,961"
+        ],
+        [
+          "Reasoning tokens",
+          "2,038"
+        ],
+        [
+          "Requests",
+          "40"
+        ],
+        [
+          "Cost",
+          "$0.242 · 2 requests have no price"
+        ]
+      ]
+    }
+  ],
+  "row_cells": [
+    {
+      "case": "row 0",
+      "summary": "by_model",
+      "row": 0,
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "289"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "3,281,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "94 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "52,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "58 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "$2.45"
+        }
+      ],
+      "session_totals": "289 requests · 3.3M input · 94 % cached · 52K output · 58 min · $2.45",
+      "spoken": "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45"
+    },
+    {
+      "case": "row 1",
+      "summary": "by_model",
+      "row": 1,
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "64"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "620,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "93 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "41,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "19 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "Plan · ~$0.548"
+        }
+      ],
+      "session_totals": "64 requests · 620K input · 93 % cached · 41K output · 19 min · Included in your ChatGPT plan · about $0.548 at API prices",
+      "spoken": "Requests 64, Input 620,000, Cached 93 %, Output 41,000, Time 19 min, Cost Plan · ~$0.548"
+    },
+    {
+      "case": "row 2",
+      "summary": "by_model",
+      "row": 2,
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "47"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "1,900,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "0 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "88,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "8 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "Local"
+        }
+      ],
+      "session_totals": "47 requests · 1.9M input · 0 % cached · 88K output · 8 min · Local",
+      "spoken": "Requests 47, Input 1,900,000, Cached 0 %, Output 88,000, Time 8 min, Cost Local"
+    },
+    {
+      "case": "row 3",
+      "summary": "by_model",
+      "row": 3,
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "12"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "120,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "0 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "4,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "2 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "no price"
+        }
+      ],
+      "session_totals": "12 requests · 120K input · 0 % cached · 4K output · 2 min · No price for this model",
+      "spoken": "Requests 12, Input 120,000, Cached 0 %, Output 4,000, Time 2 min, Cost no price"
+    },
+    {
+      "case": "row 0, narrow",
+      "summary": "by_model",
+      "row": 0,
+      "reprice": false,
+      "merged": true,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "289"
+        },
+        {
+          "column": "Tokens",
+          "recorded": null,
+          "text": "3,281,000 / 52,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "94 %"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "58 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "$2.45"
+        }
+      ],
+      "session_totals": "289 requests · 3.3M input · 94 % cached · 52K output · 58 min · $2.45",
+      "spoken": "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45"
+    },
+    {
+      "case": "a day at current prices",
+      "summary": "by_day_reprice",
+      "row": 0,
+      "reprice": true,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "40"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "574,853"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "62 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "17,961"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "8 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": "$0.237 +",
+          "text": "$0.242 +"
+        }
+      ],
+      "session_totals": "40 requests · 575K input · 62 % cached · 18K output · 8 min · $0.237 · 2 requests have no price",
+      "spoken": "Requests 40, Input 574,853, Cached 62 %, Output 17,961, Time 8 min, Cost $0.242 +"
+    },
+    {
+      "case": "every request partial",
+      "summary": "by_model",
+      "row": 3,
+      "patch": {
+        "rows": [
+          null,
+          null,
+          null,
+          {
+            "totals": {
+              "partial": 12
+            }
+          }
+        ]
+      },
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "12"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "120,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "0 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "4,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "2 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "no price"
+        }
+      ],
+      "session_totals": "12 requests · 120K input · 0 % cached · 4K output · 2 min · No price for this model",
+      "spoken": "Requests 12, Input 120,000, Cached 0 %, Output 4,000, Time 2 min, Cost no price"
+    }
+  ],
+  "request_cells": [
+    {
+      "case": "request 0",
+      "records": "records",
+      "index": 0,
+      "utc_offset": 0,
+      "cells": [
+        "09:30",
+        "Turn 4",
+        "claude-opus-5-5",
+        "50,100",
+        "48,000 · 95 %",
+        "412",
+        "",
+        "8.4 s",
+        "0.9 s",
+        "55 tok/s",
+        "1",
+        "$0.027"
+      ],
+      "name": "Turn 4 · claude-opus-5-5",
+      "spoken": "Time 09:30, Input 50,100, Cached 48,000 · 95 %, Output 412, Took 8.4 s, First token 0.9 s, Speed 55 tok/s, Retries 1, Cost $0.027"
+    },
+    {
+      "case": "request 1",
+      "records": "records",
+      "index": 1,
+      "utc_offset": 0,
+      "cells": [
+        "09:29",
+        "Sub-agent",
+        "claude-opus-5-5",
+        "10,500",
+        "0 · 0 %",
+        "820",
+        "",
+        "6.1 s",
+        "1.4 s",
+        "174 tok/s",
+        "",
+        "$0.064"
+      ],
+      "name": "Sub-agent · claude-opus-5-5",
+      "spoken": "Time 09:29, Input 10,500, Cached 0 · 0 %, Output 820, Took 6.1 s, First token 1.4 s, Speed 174 tok/s, Cost $0.064"
+    },
+    {
+      "case": "request 2",
+      "records": "records",
+      "index": 2,
+      "utc_offset": 0,
+      "cells": [
+        "09:29",
+        "Compaction",
+        "claude-opus-5-5",
+        "48,100",
+        "46,000 · 95 %",
+        "1,900",
+        "",
+        "21.0 s",
+        "1.1 s",
+        "95 tok/s",
+        "",
+        "$0.056"
+      ],
+      "name": "Compaction · claude-opus-5-5",
+      "spoken": "Time 09:29, Input 48,100, Cached 46,000 · 95 %, Output 1,900, Took 21.0 s, First token 1.1 s, Speed 95 tok/s, Cost $0.056"
+    },
+    {
+      "case": "request 3",
+      "records": "records",
+      "index": 3,
+      "utc_offset": 0,
+      "cells": [
+        "09:25",
+        "Turn 3",
+        "claude-opus-5",
+        "800",
+        "0 · 0 %",
+        "0",
+        "",
+        "2.4 s",
+        "",
+        "",
+        "",
+        "no price"
+      ],
+      "name": "Turn 3 · claude-opus-5",
+      "spoken": "Time 09:25, Input 800, Cached 0 · 0 %, Output 0, Took 2.4 s, Cost no price"
+    },
+    {
+      "case": "request 4",
+      "records": "records",
+      "index": 4,
+      "utc_offset": 0,
+      "cells": [
+        "09:24",
+        "Turn 3",
+        "claude-opus-5-5",
+        "42,650",
+        "41,000 · 96 %",
+        "380",
+        "",
+        "7.3 s",
+        "0.9 s",
+        "59 tok/s",
+        "",
+        "$0.023"
+      ],
+      "name": "Turn 3 · claude-opus-5-5",
+      "spoken": "Time 09:24, Input 42,650, Cached 41,000 · 96 %, Output 380, Took 7.3 s, First token 0.9 s, Speed 59 tok/s, Cost $0.023"
+    },
+    {
+      "case": "request 0, east of UTC",
+      "records": "records",
+      "index": 0,
+      "utc_offset": 19800,
+      "cells": [
+        "15:00",
+        "Turn 4",
+        "claude-opus-5-5",
+        "50,100",
+        "48,000 · 95 %",
+        "412",
+        "",
+        "8.4 s",
+        "0.9 s",
+        "55 tok/s",
+        "1",
+        "$0.027"
+      ],
+      "name": "Turn 4 · claude-opus-5-5",
+      "spoken": "Time 15:00, Input 50,100, Cached 48,000 · 95 %, Output 412, Took 8.4 s, First token 0.9 s, Speed 55 tok/s, Retries 1, Cost $0.027"
+    }
+  ],
+  "waterfall_spoken": [
+    {
+      "case": "no misses",
+      "records": "records",
+      "spoken": "5 requests. None missed the cache",
+      "tips": [
+        {
+          "head": "Request 1 · Turn 3 · 09:24",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "41,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "950"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "700"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "380"
+            }
+          ]
+        },
+        {
+          "head": "Request 2 · Turn 3 · 09:25",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "800"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "head": "Request 3 · Compaction · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "46,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "2,100"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "1,900"
+            }
+          ]
+        },
+        {
+          "head": "Request 4 · Sub-agent · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "5,400"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "5,100"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "820"
+            }
+          ]
+        },
+        {
+          "head": "Request 5 · Turn 4 · 09:30",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "48,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "1,200"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "900"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "412"
+            }
+          ]
+        }
+      ],
+      "title": "Requests"
+    },
+    {
+      "case": "one miss",
+      "records": "records",
+      "patch": [
+        null,
+        null,
+        {
+          "cache_expect": 90000,
+          "cache_miss": "expired"
+        },
+        null,
+        null
+      ],
+      "spoken": "5 requests. Request 3 missed the cache: expired",
+      "tips": [
+        {
+          "head": "Request 1 · Turn 3 · 09:24",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "41,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "950"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "700"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "380"
+            }
+          ]
+        },
+        {
+          "head": "Request 2 · Turn 3 · 09:25",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "800"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "head": "Request 3 · Compaction · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "46,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "2,100"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "1,900"
+            },
+            {
+              "ink": "warning",
+              "name": "missed the cache: expired",
+              "value": "44,000"
+            }
+          ]
+        },
+        {
+          "head": "Request 4 · Sub-agent · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "5,400"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "5,100"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "820"
+            }
+          ]
+        },
+        {
+          "head": "Request 5 · Turn 4 · 09:30",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "48,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "1,200"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "900"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "412"
+            }
+          ]
+        }
+      ],
+      "title": "Requests"
+    },
+    {
+      "case": "three misses",
+      "records": "records",
+      "patch": [
+        {
+          "cache_expect": 90000,
+          "cache_miss": "effort"
+        },
+        null,
+        {
+          "cache_expect": 90000,
+          "cache_miss": "expired"
+        },
+        null,
+        {
+          "cache_expect": 90000
+        }
+      ],
+      "spoken": "5 requests. 3 missed the cache: request 1 (unknown cause), request 3 (expired), request 5 (effort changed)",
+      "tips": [
+        {
+          "head": "Request 1 · Turn 3 · 09:24",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "41,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "950"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "700"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "380"
+            },
+            {
+              "ink": "warning",
+              "name": "missed the cache: unknown cause",
+              "value": "49,000"
+            }
+          ]
+        },
+        {
+          "head": "Request 2 · Turn 3 · 09:25",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "800"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "0"
+            }
+          ]
+        },
+        {
+          "head": "Request 3 · Compaction · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "46,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "2,100"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "0"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "1,900"
+            },
+            {
+              "ink": "warning",
+              "name": "missed the cache: expired",
+              "value": "44,000"
+            }
+          ]
+        },
+        {
+          "head": "Request 4 · Sub-agent · 09:29",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "0"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "5,400"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "5,100"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "820"
+            }
+          ]
+        },
+        {
+          "head": "Request 5 · Turn 4 · 09:30",
+          "lines": [
+            {
+              "ink": "series 0",
+              "name": "Cached tokens",
+              "value": "48,000"
+            },
+            {
+              "ink": "series 1",
+              "name": "Uncached input tokens",
+              "value": "1,200"
+            },
+            {
+              "ink": "series 2",
+              "name": "Cache writes",
+              "value": "900"
+            },
+            {
+              "ink": "series 3",
+              "name": "Output tokens",
+              "value": "412"
+            },
+            {
+              "ink": "warning",
+              "name": "missed the cache: effort changed",
+              "value": "42,000"
+            }
+          ]
+        }
+      ],
+      "title": "Requests"
+    }
+  ],
+  "class_lines": [
+    {
+      "case": "a week by model",
+      "summary": "by_model",
+      "lines": [
+        {
+          "detail": "1.9M input, 88K output",
+          "name": "Local"
+        },
+        {
+          "detail": "620K input, 41K output",
+          "name": "Included in your ChatGPT plan"
+        },
+        {
+          "detail": "124K tokens",
+          "name": "12 requests have no price"
+        }
+      ]
+    }
+  ],
+  "kind_names": {
+    "bench": "Benchmark",
+    "compaction": "Compaction",
+    "prewarm": "Pre-warm",
+    "sub_agent": "Sub-agent",
+    "turn": "Turns",
+    "unknown": "Other"
+  },
+  "cache_help": [
+    "Providers keep the start of a conversation for a few minutes, and charge a fraction of the price to use it again. LOW keeps that start the same from one request to the next, so most of each request's input is cached.",
+    "A miss is a request that got less than 80 % of what the one before it sent from the cache. LOW names why: the cache expired, the effort, model, tools or system prompt changed, a new context began, or a rewind cut the conversation.",
+    "An unknown cause is the alarm: nothing LOW did explains it. low doctor lists the last ten. Local models keep their own cache and report none of it, so their input counts as uncached."
+  ],
+  "words": {
+    "bar_parts": [
+      "Cached tokens",
+      "Uncached input tokens",
+      "Cache writes",
+      "Output tokens",
+      "Missed the cache"
+    ],
+    "no_speeds": "No speeds were measured in this range.",
+    "not_measured": "Not measured",
+    "speed_title": "Speed by who pays",
+    "unknown_miss": "nothing LOW did explains it",
+    "waterfall_title": [
+      [
+        5,
+        "Requests"
+      ],
+      [
+        140,
+        "The latest 78 of 140 requests"
+      ]
+    ]
+  }
 }

@@ -2,7 +2,7 @@
 //! a header that sorts and rows 32 high. Columns are tabular and right-aligned; the Cost
 //! cell uses the words of 7.9; a row that holds approximate records has a quiet chip
 //! "Approximate". Token counts are exact, with thousands marked; Cached is the share of
-//! the row's input read from the cache, and the hover lists every figure of the row (cache
+//! the row's input that was cached, and the hover lists every figure of the row (cache
 //! writes, reasoning, first token, speed). Narrow windows drop Time, then Requests, then
 //! merge Input and Output into Tokens. A row click sets a filter, narrows the range or
 //! opens a session.
@@ -29,15 +29,7 @@ pub const APPROXIMATE: &str = "Approximate";
 fn columns(width: f32, reprice: bool) -> Vec<Column> {
     let cost_w = if reprice { COST_W + 60.0 } else { COST_W };
     let full = 200.0 + 5.0 * NUM_W + cost_w + 2.0 * PAD;
-    let mut cols = vec![
-        Column::Name,
-        Column::Requests,
-        Column::Read,
-        Column::Written,
-        Column::Cached,
-        Column::Time,
-        Column::Cost,
-    ];
+    let mut cols = Column::ALL.to_vec();
     if width < full {
         cols.retain(|c| *c != Column::Time);
     }
@@ -47,7 +39,7 @@ fn columns(width: f32, reprice: bool) -> Vec<Column> {
     cols
 }
 
-/// Read and Written are one "Tokens" column below this width.
+/// Input and Output are one "Tokens" column below this width.
 fn merged(width: f32, reprice: bool) -> bool {
     let cost_w = if reprice { COST_W + 60.0 } else { COST_W };
     width < 200.0 + 3.0 * NUM_W + cost_w + 2.0 * PAD
@@ -160,7 +152,7 @@ fn header(
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     for (col, cr) in layout(r, cols, reprice, merged) {
         let label = if merged && col == Column::Read {
-            "Tokens"
+            words::TOKENS_COLUMN
         } else {
             col.label()
         };
@@ -169,7 +161,10 @@ fn header(
             ui.scope_id().with(("usage-head", label)),
             Sense::click(),
         );
-        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        let mut resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        if let Some(help) = words::column_help(label) {
+            resp = resp.on_hover_text(help);
+        }
         let name = label.to_string();
         resp.widget_info(|| WidgetInfo::labeled(Role::ColumnHeader, true, &name));
         // The order, as an arrow after the label of the column it is by.
@@ -207,44 +202,18 @@ fn header(
     );
 }
 
-/// A row's cells as words, in column order.
+/// A row's cells as words, by column (`low_view::usage::row_cells`).
 fn cells(r: &UsageRow, reprice: bool, merged: bool) -> Vec<(Column, String, Option<String>)> {
-    let t = &r.totals;
-    let partial = t.partial.unwrap_or(0) >= t.requests && t.requests > 0;
-    let read = if partial {
-        words::NOT_REPORTED.to_string()
-    } else {
-        low_view::format::count(t.usage.prompt_total())
-    };
-    let written = if partial {
-        words::NOT_REPORTED.to_string()
-    } else {
-        low_view::format::count(t.usage.output)
-    };
-    let cost = if reprice {
-        let now = words::cost_cell_now(r.billing, t).cell;
-        let was = words::cost_cell(r.billing, t).cell;
-        (now.clone(), (now != was).then_some(was))
-    } else {
-        (words::cost_cell(r.billing, t).cell, None)
-    };
-    let tokens = if merged {
-        if partial {
-            words::NOT_REPORTED.to_string()
-        } else {
-            format!("{} / {}", read, written)
-        }
-    } else {
-        read
-    };
-    vec![
-        (Column::Requests, low_view::format::count(t.requests), None),
-        (Column::Read, tokens, None),
-        (Column::Written, written, None),
-        (Column::Cached, words::cached_share(t), None),
-        (Column::Time, words::duration(t.wall_ms), None),
-        (Column::Cost, cost.0, cost.1),
-    ]
+    words::row_cells(&r.totals, r.billing, reprice, merged)
+        .into_iter()
+        .filter_map(|c| {
+            let col = match c.column {
+                words::TOKENS_COLUMN => Column::Read,
+                l => *Column::ALL.iter().find(|x| x.label() == l)?,
+            };
+            Some((col, c.text, c.recorded))
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -263,13 +232,9 @@ fn row(
     let c = look.colors();
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let cells = cells(r, reprice, merged);
-    let spoken: Vec<String> = cells
-        .iter()
-        .filter(|(col, ..)| cols.contains(col) && !(merged && *col == Column::Written))
-        .map(|(col, v, _)| format!("{} {v}", col.label()))
-        .collect();
+    // Every figure is read, the columns a narrow window drops too.
     let name = r.label.clone();
-    let value = spoken.join(", ");
+    let value = words::row_spoken(&r.totals, r.billing, reprice);
     resp.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Row, true, &name);
         info.current_text_value = Some(value.clone());

@@ -1,8 +1,9 @@
-//! Cache health (ui-spec.md 6.13, plan-frontier 3.4.5): the share of input read from the
-//! cache, the avoidable misses and what they re-read, then a bar of the range's input
-//! (cached, written to the cache, uncached) with its exact figures, and the misses by
-//! reason. An unknown cause, the alarm, is marked with the warning glyph. "What is this?"
-//! says what docs/caching.md says, in short.
+//! Cache health (ui-spec.md 6.13, plan-frontier 3.4.5): the share of input cached, the
+//! avoidable misses and what they re-read, then a bar of the range's input (cached,
+//! uncached, cache writes) with its exact figures, how much of what was expected from the
+//! cache was cached, what the cache saved, and the misses by reason. An unknown cause, the
+//! alarm, is marked with the warning glyph. "What is this?" says what docs/caching.md
+//! says, in short. Every word is `low_view::usage::cache_health`'s.
 //!
 //! The group "Cache health", its value the first line.
 
@@ -36,7 +37,7 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 text(ui, names::CACHE_HEALTH, Type::SmallStrong, c.text_muted);
                 text(ui, &h.line, Type::Ui, c.text);
-                // The input of the range, split: cached, written to the cache, uncached.
+                // The input of the range, split: cached, uncached, cache writes.
                 let parts = words::input_parts(&s.total);
                 let total: u64 = parts.iter().map(|(_, v)| v).sum();
                 let (r, _) =
@@ -67,24 +68,31 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
                         text(ui, &format::count(v), Type::Small, c.text);
                         ui.add_space(8.0);
                     }
-                    if let Some(v) = s.total.saved_usd.filter(|v| *v > 0.0) {
-                        text(
-                            ui,
-                            &format!("Saved {} against uncached prices", format::money(v)),
-                            Type::Small,
-                            c.text_muted,
-                        );
-                    }
                 });
-                ui.horizontal(|ui| {
-                    if !h.reasons.is_empty() {
-                        if h.unknown {
-                            let size = look.tokens().size.fixed.icon_sm;
-                            let (ir, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-                            icons::paint(ui.painter(), Icon::Alert, ir.center(), size, c.warning);
+                for line in [&h.expected, &h.saved].into_iter().flatten() {
+                    text(ui, line, Type::Small, c.text_muted);
+                }
+                // The misses by reason; an unknown cause, the alarm, in the warning glyph.
+                for m in &h.miss_rows {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let unknown = m.reason == low_types::CacheMiss::Unknown;
+                        let size = look.tokens().size.fixed.icon_sm;
+                        let (ir, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+                        let (icon, tint) = if unknown {
+                            (Icon::Alert, c.warning)
+                        } else {
+                            (Icon::Info, c.text_muted)
+                        };
+                        icons::paint(ui.painter(), icon, ir.center(), size, tint);
+                        text(ui, &m.name, Type::Small, c.text);
+                        text(ui, &m.detail, Type::Small, c.text_muted);
+                        if unknown {
+                            text(ui, words::UNKNOWN_MISS, Type::Small, c.warning);
                         }
-                        text(ui, &h.reasons, Type::Small, c.text_muted);
-                    }
+                    });
+                }
+                ui.horizontal(|ui| {
                     crate::ui::widgets::trailing(ui, "usage-cache-help", |ui| {
                         let resp = ui.add(Button::new(WHAT_IS_THIS).small().ghost());
                         help(ui, &resp);

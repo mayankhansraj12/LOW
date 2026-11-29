@@ -23,8 +23,6 @@ use low_view::app::{AppModel, UiAction};
 use low_view::usage::{self as words, Calendar, ChartMetric};
 use std::sync::Arc;
 
-/// At most this many bars.
-const WHERE_ROWS: usize = 8;
 const ROW_H: f32 = 28.0;
 const LABEL_W: f32 = 200.0;
 const VALUE_W: f32 = 150.0;
@@ -57,7 +55,7 @@ pub(super) fn where_it_went(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiActio
     let Some(s) = &u.summary else {
         return;
     };
-    let rows = words::where_rows(s, u.metric, u.query.reprice, WHERE_ROWS);
+    let rows = words::where_rows(s, u.metric, u.query.reprice, words::WHERE_LIMIT);
     if rows.is_empty() {
         return;
     }
@@ -285,11 +283,7 @@ pub(super) fn when_you_work(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>
             .filter(|_| resp.has_focus())
             .and_then(|i| cal.days.get(i))
         {
-            Some(d) => format!(
-                "{}, {}",
-                words::date_weekday(&d.day),
-                words::exact_value(d.value, u.metric)
-            ),
+            Some(d) => words::calendar_day(d, u.metric).replace(" · ", ", "),
             None => spoken,
         };
         resp.widget_info(|| {
@@ -330,12 +324,7 @@ pub(super) fn when_you_work(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>
         }
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         if let Some(d) = hovered.and_then(|i| cal.days.get(i)) {
-            let tip = format!(
-                "{} · {}",
-                words::date_weekday(&d.day),
-                words::exact_value(d.value, u.metric)
-            );
-            resp.on_hover_text_at_pointer(tip);
+            resp.on_hover_text_at_pointer(words::calendar_day(d, u.metric));
         }
         if let Some(d) = picked.and_then(|i| cal.days.get(i)) {
             out.push(usage(UsageAction::Day(d.day.clone())));

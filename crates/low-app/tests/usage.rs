@@ -637,7 +637,7 @@ fn the_tiles_read_their_value_and_note_and_set_the_chart() {
     );
     assert_eq!(
         value_of(&h, Role::Button, "Work").as_deref(),
-        Some("412 req, 1 h 27 · 3 retried")
+        Some("412 requests, 1 h 27 min · 3 retried")
     );
     assert_eq!(
         value_of(&h, Role::Label, "Local").as_deref(),
@@ -665,6 +665,15 @@ fn the_tiles_read_their_value_and_note_and_set_the_chart() {
         usage_actions(&h),
         [UsageAction::Metric(low_view::usage::ChartMetric::Requests)]
     );
+    // Speed has no metric: a click lists the speeds by who pays and leaves the chart be.
+    click(&mut h, Role::Button, "Speed");
+    assert!(usage_actions(&h).is_empty());
+    assert!(has_value(&h, low_view::usage::SPEED_TITLE));
+    for line in low_view::usage::speed_lines(&summary("by_model")) {
+        assert!(has_value(&h, &line), "{line}");
+    }
+    assert!(has_value(&h, "Metered · 39 tok/s · 1.4 s to first token"));
+    idle(&mut h, "the speed popover");
 }
 
 #[test]
@@ -733,12 +742,16 @@ fn cache_health_says_its_line_and_explains_itself() {
     let mut h = page();
     assert_eq!(
         value_of(&h, Role::Group, "Cache health").as_deref(),
-        Some("62 percent of input read from cache, 6 avoidable misses, $1.08 re-read")
+        Some("62 percent of input cached, 6 avoidable misses, $1.08 re-read")
     );
-    assert!(has_value(
-        &h,
-        "expired 4 · effort changed 1 · model changed 1"
-    ));
+    for words in [
+        "Expired",
+        "4 requests · 192K tok re-read · $0.864",
+        "3.7M of the 3.9M tokens expected from the cache were cached (95 %)",
+        "Saved $13.95 against uncached prices",
+    ] {
+        assert!(has_value(&h, words), "{words}");
+    }
     assert!(has_value(&h, "3,680,000"), "the cached tokens in full");
     click(&mut h, Role::Button, usage::WHAT_IS_THIS);
     assert!(has_value(&h, low_view::usage::CACHE_HELP[0]));
@@ -1132,4 +1145,119 @@ fn the_status_line_and_the_inspector_say_who_pays() {
     assert_eq!(row("Cache writes").as_deref(), Some("900"));
     assert_eq!(row("Output tokens").as_deref(), Some("412"));
     assert_eq!(row("Reasoning tokens").as_deref(), Some("120"));
+}
+
+// ---------------------------------------------------------------------------------------
+// The words both apps say (usage-format.json)
+
+fn format_doc() -> serde_json::Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/ui/usage-format.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The fixture's case of `section` named `case`.
+fn case<'a>(doc: &'a serde_json::Value, section: &str, case: &str) -> &'a serde_json::Value {
+    doc[section]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["case"] == case)
+        .unwrap_or_else(|| panic!("{section}: {case}"))
+}
+
+fn str_of(v: &serde_json::Value) -> &str {
+    v.as_str().unwrap()
+}
+
+/// The page on the week by model says the fixture's words: the tiles, Where it went,
+/// Cache health, the table's columns and rows; the drill-down its requests and waterfall.
+#[test]
+fn the_page_says_what_usage_format_json_says() {
+    let f = format_doc();
+    let mut h = page();
+    for t in case(&f, "tiles", "a week by model")["tiles"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(
+            value_of(&h, Role::Button, str_of(&t["label"])).as_deref(),
+            Some(str_of(&t["spoken"]))
+        );
+    }
+    for r in case(&f, "where_rows", "by model, cost")["rows"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(
+            value_of(&h, Role::Button, str_of(&r["label"])).as_deref(),
+            Some(str_of(&r["spoken"])),
+            "Where it went"
+        );
+    }
+    let health = &case(&f, "cache_health", "a week by model")["health"];
+    assert_eq!(
+        value_of(&h, Role::Group, "Cache health").as_deref(),
+        Some(str_of(&health["spoken"]))
+    );
+    for m in health["misses"].as_array().unwrap() {
+        assert!(has_value(&h, str_of(&m["detail"])), "{m}");
+    }
+    for p in health["parts"].as_array().unwrap() {
+        assert!(has_value(&h, str_of(&p["label"])), "{p}");
+    }
+    let cols: Vec<&str> = f["columns"]["table"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(str_of)
+        .collect();
+    for c in &cols {
+        assert!(has(&h, Role::ColumnHeader, c), "{c}");
+    }
+    let s = summary("by_model");
+    for (i, r) in s.rows.iter().enumerate() {
+        let c = case(&f, "row_cells", &format!("row {i}"));
+        assert_eq!(
+            value_of(&h, Role::Row, &r.label).as_deref(),
+            Some(str_of(&c["spoken"]))
+        );
+    }
+    // Speed's popover.
+    click(&mut h, Role::Button, "Speed");
+    for l in case(&f, "speed_lines", "each who pays")["lines"]
+        .as_array()
+        .unwrap()
+    {
+        assert!(has_value(&h, str_of(l)), "{l}");
+    }
+
+    // The drill-down.
+    let mut m = AppModel::new(true);
+    m.apply(AppAction::Ui(UiAction::Usage(UsageAction::Open {
+        range: None,
+        session: Some(SessionId("20261129-0915-k3f9aq".into())),
+    })));
+    m.apply(answer(UsageOutcome::Summary(Ok(summary("by_model")))));
+    m.apply(answer(UsageOutcome::Records(Ok(records("records")))));
+    let h = harness(m);
+    for i in 0..5 {
+        let c = case(&f, "request_cells", &format!("request {i}"));
+        assert_eq!(
+            value_of(&h, Role::Row, str_of(&c["name"])).as_deref(),
+            Some(str_of(&c["spoken"])),
+            "request {i}"
+        );
+    }
+    let w = case(&f, "waterfall_spoken", "no misses");
+    assert_eq!(
+        value_of(&h, Role::Image, "Requests of this session").as_deref(),
+        Some(str_of(&w["spoken"]))
+    );
+    assert!(has_value(&h, str_of(&w["title"])));
+    let session = records("records").session.unwrap();
+    let totals = low_view::usage::session_totals(&session.totals, session.billing);
+    assert!(has_value(&h, &totals), "{totals}");
 }

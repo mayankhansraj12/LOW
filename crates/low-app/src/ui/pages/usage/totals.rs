@@ -1,6 +1,7 @@
 //! The tiles (ui-spec.md 6.13, plan-frontier 5.3): Spend, Tokens, Cache, Speed and Work,
 //! each a value in `title`, a note in `small` `text_muted` and a sparkline of the range's
-//! series; a click sets the chart's metric, the hover lists the exact figures. Under them,
+//! series; a click sets the chart's metric (the metric's tile is drawn pressed), and
+//! Speed's lists the speeds by who pays; the hover lists the exact figures. Under them,
 //! one line per class that has usage: Local, the plan (with "See your limits"), and the
 //! requests without a price (with "Add a price…").
 //!
@@ -67,8 +68,8 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
     let inner_w = (tile_w - 2.0 * TILE_PAD).max(0.0);
     let lines = sparks(ui, u, &tiles, inner_w);
     let (row, _) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::hover());
-    // The tile that drives the chart: the first of its metric.
-    let lit = tiles.iter().position(|x| x.metric == u.metric);
+    // The tile that drives the chart, pressed: the first of its metric.
+    let lit = tiles.iter().position(|x| x.metric == Some(u.metric));
     for (i, tile) in tiles.iter().enumerate() {
         let r = Rect::from_min_size(
             pos2(row.left() + i as f32 * (tile_w + gap), row.top()),
@@ -84,7 +85,11 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
         });
         let on = lit == Some(i);
         let p = ui.painter();
-        let fill = if resp.hovered() { c.raised } else { c.surface };
+        let fill = if on || resp.hovered() {
+            c.raised
+        } else {
+            c.surface
+        };
         p.rect_filled(r, theme::corner(t.radius.md), fill);
         p.rect_stroke(
             r,
@@ -97,14 +102,15 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
         );
         let x = r.left() + TILE_PAD;
         let mut y = r.top() + TILE_PAD;
+        let label_ink = if on { c.text } else { c.text_muted };
         let g = look.layout(
             ui.ctx(),
             tile.label,
             Type::SmallStrong,
-            c.text_muted,
+            label_ink,
             Fit::Truncate(inner_w),
         );
-        p.galley(pos2(x, y), g, c.text_muted);
+        p.galley(pos2(x, y), g, label_ink);
         y += 16.0;
         let g = look.layout(
             ui.ctx(),
@@ -135,14 +141,39 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
             widgets::focus_ring(ui.painter(), r, t.radius.md, &look);
         }
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-        if resp.hovered() {
+        let speeds_open = Popover::is_open(ui.ctx(), resp.id);
+        if resp.hovered() && !speeds_open {
             let details = words::total_details(&s.total, None, u.query.reprice);
             resp.clone().on_hover_ui(|ui| details_tip(ui, &details));
         }
-        if resp.clicked() && u.metric != tile.metric {
-            out.push(usage(UsageAction::Metric(tile.metric)));
+        match tile.metric {
+            Some(m) => {
+                if resp.clicked() && u.metric != m {
+                    out.push(usage(UsageAction::Metric(m)));
+                }
+            }
+            // Speed has no metric: its click lists the speeds by who pays.
+            None => speeds(ui, &resp, s),
         }
     }
+}
+
+/// The Speed tile's popover: "Speed by who pays", a line each, "Metered · 38.8 tok/s · 1.4
+/// s to first token". Drawn only while open, on input.
+fn speeds(ui: &Ui, resp: &egui::Response, s: &UsageSummary) {
+    let look = look(ui);
+    let c = look.colors();
+    Popover::new(resp, words::SPEED_TITLE).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        text(ui, words::SPEED_TITLE, Type::SmallStrong, c.text);
+        let lines = words::speed_lines(s);
+        if lines.is_empty() {
+            text(ui, words::NO_SPEEDS, Type::Small, c.text_muted);
+        }
+        for l in &lines {
+            text(ui, l, Type::Small, c.text_muted);
+        }
+    });
 }
 
 /// Exact figures, a label and a value a line.

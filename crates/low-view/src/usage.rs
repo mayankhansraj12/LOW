@@ -210,13 +210,14 @@ pub fn series_unit(days: u32) -> SeriesUnit {
 // ---------------------------------------------------------------------------------------
 // Numbers
 
-/// Tokens as 7.9 says, and from a million one decimal and M: `5.9M`, `12M`.
+/// Tokens as 7.9 says, and as it says thousands, millions: one decimal and M from a
+/// million (`5.9M`, `12.3M`, a decimal of 0 dropped: `2M`), none from 100 million (`128M`).
 pub fn tokens(n: u64) -> String {
     if n < 1_000_000 {
         return format::tokens(n);
     }
     let tenths = (n + 50_000) / 100_000;
-    if tenths >= 100 {
+    if tenths >= 1000 {
         format!("{}M", (n + 500_000) / 1_000_000)
     } else if tenths.is_multiple_of(10) {
         format!("{}M", tenths / 10)
@@ -225,17 +226,17 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// Time spent on requests: `45 s`, `58 min`, `1 h 27`.
+/// Time spent on requests: `45 s`, `58 min`, `1 h 27 min`, `2 h`.
 pub fn duration(ms: u64) -> String {
     let secs = (ms + 500) / 1000;
     if secs < 60 {
         return format!("{secs} s");
     }
     let minutes = (secs + 30) / 60;
-    if minutes < 60 {
-        format!("{minutes} min")
-    } else {
-        format!("{} h {:02}", minutes / 60, minutes % 60)
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
 }
 
@@ -532,7 +533,7 @@ pub fn total_cells(s: &UsageSummary, reprice: bool) -> [TotalCell; 5] {
         TotalCell {
             label: "Input tokens",
             value: tokens(t.usage.prompt_total()),
-            note: format!("{} from cache", tokens(t.usage.cache_read)),
+            note: format!("{} cached", tokens(t.usage.cache_read)),
         },
         TotalCell {
             label: "Output tokens",
@@ -1141,12 +1142,24 @@ pub fn exact_value(v: f64, metric: ChartMetric) -> String {
     }
 }
 
-/// A value as the chart labels it: "$0.534", "1.3M", "90".
+/// A value as the chart labels it: "$0.534", "1.3M", "90"; its max label adds " max".
 pub fn chart_value(v: f64, metric: ChartMetric) -> String {
     match metric {
         ChartMetric::Cost => format::money(v),
         ChartMetric::Tokens | ChartMetric::Cache => tokens(v.max(0.0).round() as u64),
         ChartMetric::Requests => format::count(v.max(0.0).round() as u64),
+    }
+}
+
+/// A value as a sentence or a row says it: "$0.534", "1.3M tokens", "803K cached", "90
+/// requests". The chart's name, "Where it went" and the calendar use it.
+pub fn value_words(v: f64, metric: ChartMetric) -> String {
+    let n = v.max(0.0).round() as u64;
+    match metric {
+        ChartMetric::Cost => format::money(v),
+        ChartMetric::Tokens => format!("{} tokens", tokens(n)),
+        ChartMetric::Cache => format!("{} cached", tokens(n)),
+        ChartMetric::Requests => requests_words(n),
     }
 }
 
@@ -1252,7 +1265,7 @@ fn unit_word(unit: SeriesUnit) -> &'static str {
 }
 
 /// The chart's accessible name: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25
-/// Nov".
+/// Nov"; "Tokens per week, 23 to 29 Nov. No usage" when every bucket is empty.
 pub fn chart_name(s: &UsageSummary, metric: ChartMetric, now: bool) -> String {
     let (series, unit) = chart_series(s);
     let mut name = format!(
@@ -1270,12 +1283,13 @@ pub fn chart_name(s: &UsageSummary, metric: ChartMetric, now: bool) -> String {
             _ if v > 0.0 => Some((i, v)),
             _ => best,
         });
-    if let Some((i, v)) = highest {
-        name.push_str(&format!(
+    match highest {
+        Some((i, v)) => name.push_str(&format!(
             ". Highest {} {}",
-            chart_value(v, metric),
+            value_words(v, metric),
             bucket_when(&series[i].key, unit)
-        ));
+        )),
+        None => name.push_str(". No usage"),
     }
     name
 }
@@ -1337,7 +1351,7 @@ pub fn bucket_tip(
             format::count(t.usage.output)
         ),
         ChartMetric::Cache => match t.usage.cached_pct() {
-            Some(pct) => format!("{pct} % of input from cache"),
+            Some(pct) => format!("{pct} % of input cached"),
             None => "No input".into(),
         },
         ChartMetric::Requests => {
@@ -1348,13 +1362,10 @@ pub fn bucket_tip(
             s
         }
     };
+    // The total's words carry its figure.
     lines.push(TipLine {
         ink: None,
-        value: if stacked.is_some() || metric != ChartMetric::Cost {
-            exact_value(metric_value(t, metric, now), metric)
-        } else {
-            String::new()
-        },
+        value: String::new(),
         name: total,
     });
     (head, lines)
@@ -1407,14 +1418,15 @@ pub fn requests_words(n: u64) -> String {
 // ---------------------------------------------------------------------------------------
 // The tiles
 
-/// One of the five tiles: a value, a note, the metric a click sets, and its sparkline's
-/// values (one a bucket; `None` where there is nothing to measure).
+/// One of the five tiles: a value, a note, the metric a click sets (`None` for Speed,
+/// whose click lists the speeds by who pays), and its sparkline's values (one a bucket;
+/// `None` where there is nothing to measure).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tile {
     pub label: &'static str,
     pub value: String,
     pub note: String,
-    pub metric: ChartMetric,
+    pub metric: Option<ChartMetric>,
     pub spark: Vec<Option<f64>>,
 }
 
@@ -1434,6 +1446,14 @@ impl Tile {
 pub fn speed_words(tps: f64) -> String {
     format::speed(tps as f32)
 }
+
+/// "1.4 s to first token".
+pub fn first_token_words(ms: u64) -> String {
+    format!("{} to first token", format::took(ms))
+}
+
+/// The Speed tile's value without a measured speed.
+pub const NOT_MEASURED: &str = "Not measured";
 
 /// Spend, Tokens, Cache, Speed and Work.
 pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
@@ -1457,23 +1477,19 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
         (None, true, Some(_), Some(was)) => format!("{} recorded", format::money(was)),
         _ => "estimate".into(),
     };
-    let read = t.usage.prompt_total();
-    let cache_value = match t.usage.cached_pct() {
-        Some(p) => format!("{p} % cached"),
-        None => "0 % cached".into(),
-    };
+    let input = t.usage.prompt_total();
+    let cache_value = format!("{} % cached", t.usage.cached_pct().unwrap_or(0));
     let cache_note = match t.saved_usd {
         Some(v) if v > 0.0 => format!("saved {}", format::money(v)),
-        _ => format!("{} from cache", tokens(t.usage.cache_read)),
+        _ if t.usage.cache_read > 0 => format!("{} cached", tokens(t.usage.cache_read)),
+        _ if input > 0 => "nothing cached".into(),
+        _ => String::new(),
     };
     let speed_value = match t.out_tps {
         Some(v) if v > 0.0 => speed_words(v),
-        _ => "Not measured".into(),
+        _ => NOT_MEASURED.into(),
     };
-    let speed_note = match t.ttft_ms {
-        Some(ms) => format!("{} to first token", format::took(ms)),
-        None => String::new(),
-    };
+    let speed_note = t.ttft_ms.map(first_token_words).unwrap_or_default();
     let mut work_note = duration(t.wall_ms);
     if t.retries > 0 {
         work_note.push_str(&format!(" · {} retried", format::count(t.retries)));
@@ -1483,21 +1499,25 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
             label: "Spend",
             value: format::money(cost.unwrap_or(0.0)),
             note: spend_note,
-            metric: ChartMetric::Cost,
+            metric: Some(ChartMetric::Cost),
             spark: spark(&|t| Some(metric_value(t, ChartMetric::Cost, reprice))),
         },
         Tile {
             label: "Tokens",
-            value: tokens(read + t.usage.output),
-            note: format!("{} input · {} output", tokens(read), tokens(t.usage.output)),
-            metric: ChartMetric::Tokens,
+            value: tokens(input + t.usage.output),
+            note: format!(
+                "{} input · {} output",
+                tokens(input),
+                tokens(t.usage.output)
+            ),
+            metric: Some(ChartMetric::Tokens),
             spark: spark(&|t| Some(metric_value(t, ChartMetric::Tokens, false))),
         },
         Tile {
             label: "Cache",
             value: cache_value,
             note: cache_note,
-            metric: ChartMetric::Cache,
+            metric: Some(ChartMetric::Cache),
             spark: spark(&|t| {
                 let p = t.usage.prompt_total();
                 (p > 0).then(|| t.usage.cache_read as f64 / p as f64)
@@ -1507,17 +1527,51 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
             label: "Speed",
             value: speed_value,
             note: speed_note,
-            metric: ChartMetric::Tokens,
+            metric: None,
             spark: spark(&|t| t.out_tps.filter(|v| *v > 0.0)),
         },
         Tile {
             label: "Work",
-            value: format!("{} req", format::count(t.requests)),
+            value: requests_words(t.requests),
             note: work_note,
-            metric: ChartMetric::Requests,
+            metric: Some(ChartMetric::Requests),
             spark: spark(&|t| Some(t.requests as f64)),
         },
     ]
+}
+
+/// The head of the Speed tile's popover.
+pub const SPEED_TITLE: &str = "Speed by who pays";
+/// The popover without a measured speed.
+pub const NO_SPEEDS: &str = "No speeds were measured in this range.";
+
+/// Who pays, as the speeds name it: "Metered", "ChatGPT plan", "Local".
+pub fn billing_name(b: Billing) -> &'static str {
+    match b {
+        Billing::Metered => "Metered",
+        Billing::Plan => PLAN_SHORT,
+        Billing::Local => LOCAL,
+    }
+}
+
+/// The Speed tile's popover: a line for each who-pays with a measured speed, "Metered ·
+/// 38.8 tok/s · 1.4 s to first token".
+pub fn speed_lines(s: &UsageSummary) -> Vec<String> {
+    s.billing
+        .iter()
+        .filter(|b| b.totals.requests > 0)
+        .filter_map(|b| {
+            let t = &b.totals;
+            let mut parts = vec![billing_name(b.billing).to_string()];
+            if let Some(v) = t.out_tps.filter(|v| *v > 0.0) {
+                parts.push(speed_words(v));
+            }
+            if let Some(ms) = t.ttft_ms {
+                parts.push(first_token_words(ms));
+            }
+            (parts.len() > 1).then(|| parts.join(" · "))
+        })
+        .collect()
 }
 
 /// A sparkline's points in a `width` x `height` box, from its top left: at most
@@ -1587,7 +1641,7 @@ pub struct WhereRow {
     /// The metric's value, and its share of the range in whole percent (none at zero).
     pub value: f64,
     pub share: Option<u64>,
-    /// "$2.45", "Plan · ~$0.548", "Local", "3.3M".
+    /// "$2.45", "Plan · ~$0.548", "Local", "3.3M tokens", "3.1M cached", "289 requests".
     pub words: String,
 }
 
@@ -1601,8 +1655,12 @@ impl WhereRow {
     }
 }
 
+/// The most rows "Where it went" lists; the table has the rest.
+pub const WHERE_LIMIT: usize = 8;
+
 /// The table's rows as horizontal bars for the metric, largest first (ties keep the
-/// host's order), at most `limit`.
+/// host's order), at most `limit`. A plan's worth at API prices is never a cost: its row
+/// has no Cost bar.
 pub fn where_rows(s: &UsageSummary, metric: ChartMetric, now: bool, limit: usize) -> Vec<WhereRow> {
     let total = metric_value(&s.total, metric, now);
     let mut rows: Vec<WhereRow> = s
@@ -1613,7 +1671,7 @@ pub fn where_rows(s: &UsageSummary, metric: ChartMetric, now: bool, limit: usize
             let words = match metric {
                 ChartMetric::Cost if now => cost_cell_now(r.billing, &r.totals).cell,
                 ChartMetric::Cost => cost_cell(r.billing, &r.totals).cell,
-                m => chart_value(value, m),
+                m => value_words(value, m),
             };
             WhereRow {
                 key: r.key.clone(),
@@ -1728,12 +1786,21 @@ pub fn calendar_spoken(c: &Calendar, metric: ChartMetric) -> String {
     };
     match c.busiest.and_then(|i| c.days.get(i)) {
         Some(d) => format!(
-            "{days}. Busiest: {}, {}",
-            date_weekday(&d.day),
-            chart_value(d.value, metric)
+            "{days}. Busiest: {}",
+            calendar_day(d, metric).replace(" · ", ", ")
         ),
         None => days,
     }
+}
+
+/// A day of the calendar as its tooltip says it: "Wed 25 Nov · $0.534", "Sun 29 Nov · 3.1M
+/// cached".
+pub fn calendar_day(d: &CalendarDay, metric: ChartMetric) -> String {
+    format!(
+        "{} · {}",
+        date_weekday(&d.day),
+        value_words(d.value, metric)
+    )
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1742,22 +1809,40 @@ pub fn calendar_spoken(c: &Calendar, metric: ChartMetric) -> String {
 /// The Cache health card's words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CacheHealth {
-    /// "62 % of input read from cache · 6 avoidable misses · $1.08 re-read".
+    /// "62 % of input cached · 6 avoidable misses · $1.08 re-read".
     pub line: String,
-    /// "expired 4 · effort changed 1 · model changed 1"; empty without misses.
-    pub reasons: String,
     /// Some miss has no reason LOW knows: the alarm.
     pub unknown: bool,
     pub misses: u64,
+    /// "3.7M of the 3.9M tokens expected from the cache were cached (95 %)", when the
+    /// range expected any.
+    pub expected: Option<String>,
+    /// "Saved $13.95 against uncached prices", when the cache saved any.
+    pub saved: Option<String>,
+    /// The misses by reason, in the host's order.
+    pub miss_rows: Vec<MissRow>,
+}
+
+/// The misses of one reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissRow {
+    pub reason: low_types::CacheMiss,
+    /// "Expired", "Effort changed".
+    pub name: String,
+    /// "4 requests · 192K tok re-read · $0.864".
+    pub detail: String,
 }
 
 impl CacheHealth {
-    /// Its accessible value, the first line: "62 percent of input read from cache, 6
-    /// avoidable misses, $1.08 re-read".
+    /// Its accessible value, the first line: "62 percent of input cached, 6 avoidable
+    /// misses, $1.08 re-read".
     pub fn spoken(&self) -> String {
         self.line.replace(" % ", " percent ").replace(" · ", ", ")
     }
 }
+
+/// Beside an unknown miss: the alarm in words.
+pub const UNKNOWN_MISS: &str = "nothing LOW did explains it";
 
 /// A miss's reason as the card lists it: "expired", "effort changed".
 pub fn miss_reason(r: low_types::CacheMiss) -> &'static str {
@@ -1767,12 +1852,21 @@ pub fn miss_reason(r: low_types::CacheMiss) -> &'static str {
     }
 }
 
-/// The card, when the range read any input.
+/// "Expired", "Effort changed".
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+/// The card, when the range had any input. Its first line is also `low usage`'s.
 pub fn cache_health(s: &UsageSummary) -> Option<CacheHealth> {
     let t = &s.total;
     let pct = t.usage.cached_pct()?;
     let misses: u64 = s.cache_misses.iter().map(|m| m.requests).sum();
-    let mut line = format!("{pct} % of input read from cache");
+    let mut line = format!("{pct} % of input cached");
     if misses == 0 {
         line.push_str(" · no avoidable misses");
     } else {
@@ -1794,38 +1888,66 @@ pub fn cache_health(s: &UsageSummary) -> Option<CacheHealth> {
             }
         }
     }
-    let reasons = s
+    let expected = t.cache_expect.filter(|e| *e > 0).map(|e| {
+        let got = t.usage.cache_read.min(e);
+        format!(
+            "{} of the {} tokens expected from the cache were cached ({} %)",
+            tokens(got),
+            tokens(e),
+            format::percent_value(got as f64, e as f64)
+        )
+    });
+    let saved = t
+        .saved_usd
+        .filter(|v| *v > 0.0)
+        .map(|v| format!("Saved {} against uncached prices", format::money(v)));
+    let miss_rows = s
         .cache_misses
         .iter()
-        .map(|m| format!("{} {}", miss_reason(m.reason), format::count(m.requests)))
-        .collect::<Vec<_>>()
-        .join(" · ");
+        .map(|m| {
+            let mut detail = format!(
+                "{} · {} tok re-read",
+                requests_words(m.requests),
+                tokens(m.tokens)
+            );
+            if let Some(c) = m.cost_usd {
+                detail.push_str(&format!(" · {}", format::money(c)));
+            }
+            MissRow {
+                reason: m.reason,
+                name: capitalized(miss_reason(m.reason)),
+                detail,
+            }
+        })
+        .collect();
     Some(CacheHealth {
         line,
-        reasons,
         unknown: s
             .cache_misses
             .iter()
             .any(|m| m.reason == low_types::CacheMiss::Unknown),
         misses,
+        expected,
+        saved,
+        miss_rows,
     })
 }
 
-/// The range's input as the card's bar splits it: read from the cache, written to it,
-/// fresh; with their values.
+/// The range's input as the card's bar splits it, as the chart stacks it: cached,
+/// uncached, cache writes; with their values.
 pub fn input_parts(t: &UsageTotals) -> [(BarPart, u64); 3] {
     [
         (BarPart::Cached, t.usage.cache_read),
-        (BarPart::CacheWrite, t.usage.cache_write),
         (BarPart::Fresh, t.usage.input),
+        (BarPart::CacheWrite, t.usage.cache_write),
     ]
 }
 
 /// What "What is this?" says (docs/caching.md, short).
 pub const CACHE_HELP: [&str; 3] = [
-    "Providers keep the start of a conversation for a few minutes, and read it back for a fraction of the price. LOW keeps that start the same from one request to the next, so most of each request is read from the cache.",
-    "A miss is a request that read back less than 80 % of what the one before it sent. LOW names why: the cache expired, the effort, model, tools or system prompt changed, a new context began, or a rewind cut the conversation.",
-    "An unknown cause is the alarm: nothing LOW did explains it. low doctor lists the last ten.",
+    "Providers keep the start of a conversation for a few minutes, and charge a fraction of the price to use it again. LOW keeps that start the same from one request to the next, so most of each request's input is cached.",
+    "A miss is a request that got less than 80 % of what the one before it sent from the cache. LOW names why: the cache expired, the effort, model, tools or system prompt changed, a new context began, or a rewind cut the conversation.",
+    "An unknown cause is the alarm: nothing LOW did explains it. low doctor lists the last ten. Local models keep their own cache and report none of it, so their input counts as uncached.",
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -1889,23 +2011,198 @@ pub fn record_tps(r: &UsageRecord) -> Option<f64> {
     (r.usage.output > 0 && after > 0).then(|| r.usage.output as f64 * 1000.0 / after as f64)
 }
 
-/// A request's row of the drill-down, each figure exact.
+// ---------------------------------------------------------------------------------------
+// The tables
+
+/// The grouped table's columns, in order: the name, then the numbers. Narrow, Time goes,
+/// then Requests, then Input and Output become one column, [`TOKENS_COLUMN`].
+pub const TABLE_COLUMNS: [&str; 7] = [
+    "Name", "Requests", "Input", "Cached", "Output", "Time", "Cost",
+];
+/// Input and Output in one column, on a narrow page.
+pub const TOKENS_COLUMN: &str = "Tokens";
+/// The drill-down's request columns, in order. Narrow, Retries goes, then Reasoning,
+/// Speed, First token and Took.
+pub const REQUEST_COLUMNS: [&str; 12] = [
+    "Time",
+    "Kind",
+    "Model",
+    "Input",
+    "Cached",
+    "Output",
+    "Reasoning",
+    "Took",
+    "First token",
+    "Speed",
+    "Retries",
+    "Cost",
+];
+
+/// What a column of the grouped table counts, for its header's tooltip.
+pub fn column_help(label: &str) -> Option<&'static str> {
+    Some(match label {
+        "Input" => "Input tokens: uncached, cached and cache writes",
+        "Cached" => "The share of the input that was cached",
+        "Output" => "Output tokens, reasoning included",
+        "Tokens" => "Input and output tokens",
+        "Time" => "Time spent on requests",
+        _ => return None,
+    })
+}
+
+/// A row's cell of the grouped table: its column, its words, and with "Current prices" the
+/// recorded cost when it differs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowCell {
+    pub column: &'static str,
+    pub text: String,
+    pub recorded: Option<String>,
+}
+
+/// A row's number cells, in [`TABLE_COLUMNS`] order (`merged`: Input and Output as one
+/// Tokens cell, "5,921,000 / 185,000"). "not reported" for tokens where every request of
+/// the row is partial.
+pub fn row_cells(
+    t: &UsageTotals,
+    billing: Option<Billing>,
+    reprice: bool,
+    merged: bool,
+) -> Vec<RowCell> {
+    let partial = t.requests > 0 && t.partial.unwrap_or(0) >= t.requests;
+    let tok = |n: u64| {
+        if partial {
+            NOT_REPORTED.to_string()
+        } else {
+            format::count(n)
+        }
+    };
+    let input = tok(t.usage.prompt_total());
+    let output = tok(t.usage.output);
+    let (cost, recorded) = if reprice {
+        let now = cost_cell_now(billing, t).cell;
+        let was = cost_cell(billing, t).cell;
+        let recorded = (now != was).then_some(was);
+        (now, recorded)
+    } else {
+        (cost_cell(billing, t).cell, None)
+    };
+    let cell = |column: &'static str, text: String| RowCell {
+        column,
+        text,
+        recorded: None,
+    };
+    let mut out = vec![cell("Requests", format::count(t.requests))];
+    if merged {
+        let text = if partial {
+            NOT_REPORTED.to_string()
+        } else {
+            format!("{input} / {output}")
+        };
+        out.push(cell(TOKENS_COLUMN, text));
+        out.push(cell("Cached", cached_share(t)));
+    } else {
+        out.push(cell("Input", input));
+        out.push(cell("Cached", cached_share(t)));
+        out.push(cell("Output", output));
+    }
+    out.push(cell("Time", duration(t.wall_ms)));
+    out.push(RowCell {
+        column: "Cost",
+        text: cost,
+        recorded,
+    });
+    out
+}
+
+/// A row's accessible value: every figure, the columns a narrow window drops too, "Requests
+/// 412, Input 5,921,000, Cached 62 %, Output 185,000, Time 1 h 27 min, Cost $2.45".
+pub fn row_spoken(t: &UsageTotals, billing: Option<Billing>, reprice: bool) -> String {
+    row_cells(t, billing, reprice, false)
+        .iter()
+        .map(|c| format!("{} {}", c.column, c.text))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The drill-down's line under the session's title: "24 requests · 586K input · 62 %
+/// cached · 9.1K output · 3 min · $0.743".
+pub fn session_totals(t: &UsageTotals, billing: Option<Billing>) -> String {
+    format!(
+        "{} · {} input · {} cached · {} output · {} · {}",
+        requests_words(t.requests),
+        tokens(t.usage.prompt_total()),
+        cached_share(t),
+        tokens(t.usage.output),
+        duration(t.wall_ms),
+        cost_cell(billing, t).long
+    )
+}
+
+/// A request's row of the drill-down, each figure exact, in [`REQUEST_COLUMNS`] order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestCells {
+    /// Its local time of day, "09:31".
+    pub time: String,
+    /// "Turn 4", "Sub-agent".
+    pub kind: String,
+    /// The model that served it.
+    pub model: String,
     /// Input tokens, the cached part included.
     pub input: String,
-    /// "48,000 · 96 %", with the cache writes after when there are some.
+    /// "48,000 · 96 %".
     pub cached: String,
     pub output: String,
     pub reasoning: String,
     pub took: String,
     pub ttft: String,
     pub tps: String,
+    /// "2" when it was retried, else empty.
+    pub retries: String,
     pub cost: String,
 }
 
+impl RequestCells {
+    /// The cells by column, in [`REQUEST_COLUMNS`] order.
+    pub fn by_column(&self) -> [(&'static str, &str); 12] {
+        [
+            ("Time", &self.time),
+            ("Kind", &self.kind),
+            ("Model", &self.model),
+            ("Input", &self.input),
+            ("Cached", &self.cached),
+            ("Output", &self.output),
+            ("Reasoning", &self.reasoning),
+            ("Took", &self.took),
+            ("First token", &self.ttft),
+            ("Speed", &self.tps),
+            ("Retries", &self.retries),
+            ("Cost", &self.cost),
+        ]
+    }
+
+    /// The row's accessible value: every figure after the name's, "Time 09:31, Input
+    /// 50,100, Cached 48,000 · 95 %, Output 412, Took 8.4 s, …, Cost $0.027".
+    pub fn spoken(&self) -> String {
+        self.by_column()
+            .iter()
+            .filter(|(c, v)| !v.is_empty() && *c != "Kind" && *c != "Model")
+            .map(|(c, v)| format!("{c} {v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// A request's row name: its kind and model, "Turn 4 · claude-opus-5-5".
+pub fn request_name(r: &UsageRecord) -> String {
+    format!(
+        "{} · {}",
+        kind_chip(r),
+        r.served.as_deref().unwrap_or(&r.model)
+    )
+}
+
 /// The drill-down's figures of a request; "not reported" where its provider gave none.
-pub fn request_cells(r: &UsageRecord) -> RequestCells {
+pub fn request_cells(r: &UsageRecord, utc_offset: i32) -> RequestCells {
     let none = r.partial && r.usage.is_empty();
     let n = |v: u64| {
         if none {
@@ -1924,6 +2221,9 @@ pub fn request_cells(r: &UsageRecord) -> RequestCells {
         }
     };
     RequestCells {
+        time: clock_time(r.at_ms, utc_offset),
+        kind: kind_chip(r),
+        model: r.served.clone().unwrap_or_else(|| r.model.clone()),
         input: n(u.prompt_total()),
         cached,
         output: n(u.output),
@@ -1935,6 +2235,11 @@ pub fn request_cells(r: &UsageRecord) -> RequestCells {
         took: format::took(r.wall_ms),
         ttft: r.ttft_ms.map(format::took).unwrap_or_default(),
         tps: record_tps(r).map(speed_words).unwrap_or_default(),
+        retries: if r.retries > 0 {
+            r.retries.to_string()
+        } else {
+            String::new()
+        },
         cost: record_cost(r).cell,
     }
 }
@@ -1947,6 +2252,16 @@ pub fn request_cells(r: &UsageRecord) -> RequestCells {
 pub const WATERFALL_MAX: usize = 78;
 /// Above each bar, room for the mark of a miss.
 const FLAG_ROOM: f32 = 6.0;
+
+/// The waterfall card's title for a page of `n` requests: "Requests", or "The latest 78 of
+/// 140 requests".
+pub fn waterfall_title(n: usize) -> String {
+    if n > WATERFALL_MAX {
+        format!("The latest {WATERFALL_MAX} of {}", requests_words(n as u64))
+    } else {
+        "Requests".into()
+    }
+}
 
 /// The requests the waterfall shows, oldest first, from a page of them newest first.
 pub fn waterfall_records(records: &[UsageRecord]) -> Vec<&UsageRecord> {
@@ -2087,6 +2402,368 @@ mod tests {
         serde_json::from_value(fixture("usage-summary.json")[key].clone()).unwrap()
     }
 
+    // -----------------------------------------------------------------------------------
+    // The Usage page's words in usage-format.json, which the Mac app checks too.
+
+    /// `patch` merged into `base`: objects key by key (null removes), arrays of the same
+    /// length element by element (null keeps), anything else replaces.
+    fn merge(base: &mut Value, patch: &Value) {
+        match (base, patch) {
+            (Value::Array(b), Value::Array(p)) if b.len() != p.len() => *b = p.clone(),
+            (Value::Object(b), Value::Object(p)) => {
+                for (k, v) in p {
+                    if v.is_null() {
+                        b.remove(k);
+                    } else {
+                        merge(b.entry(k.clone()).or_insert(Value::Null), v);
+                    }
+                }
+            }
+            (Value::Array(b), Value::Array(p)) => {
+                for (x, v) in b.iter_mut().zip(p) {
+                    if !v.is_null() {
+                        merge(x, v);
+                    }
+                }
+            }
+            (b, p) => *b = p.clone(),
+        }
+    }
+
+    fn patched(mut v: Value, c: &Value) -> Value {
+        if let Some(p) = c.get("patch") {
+            merge(&mut v, p);
+        }
+        v
+    }
+
+    fn case_summary(c: &Value) -> UsageSummary {
+        let key = c["summary"].as_str().unwrap();
+        let v = patched(fixture("usage-summary.json")[key].clone(), c);
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn case_records(c: &Value) -> Vec<UsageRecord> {
+        let key = c["records"].as_str().unwrap();
+        let v = patched(fixture("usage-summary.json")[key]["records"].clone(), c);
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn case_metric(c: &Value) -> ChartMetric {
+        match c["metric"].as_str().unwrap() {
+            "cost" => ChartMetric::Cost,
+            "tokens" => ChartMetric::Tokens,
+            "cache" => ChartMetric::Cache,
+            "requests" => ChartMetric::Requests,
+            m => panic!("metric {m}"),
+        }
+    }
+
+    fn metric_name(m: ChartMetric) -> &'static str {
+        match m {
+            ChartMetric::Cost => "cost",
+            ChartMetric::Tokens => "tokens",
+            ChartMetric::Cache => "cache",
+            ChartMetric::Requests => "requests",
+        }
+    }
+
+    fn ink_name(i: Option<Ink>) -> Value {
+        match i {
+            Some(Ink::Series(n)) => format!("series {n}").into(),
+            Some(Ink::Other) => "other".into(),
+            Some(Ink::Warning) => "warning".into(),
+            None => Value::Null,
+        }
+    }
+
+    fn tip_json(head: String, lines: Vec<TipLine>) -> Value {
+        serde_json::json!({
+            "head": head,
+            "lines": lines
+                .into_iter()
+                .map(|l| serde_json::json!({"ink": ink_name(l.ink), "value": l.value, "name": l.name}))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// What a case of a section says, from its inputs.
+    fn words_of(section: &str, c: &Value) -> Value {
+        use serde_json::json;
+        let reprice = c["reprice"].as_bool().unwrap_or(false);
+        match section {
+            "tiles" => {
+                let s = case_summary(c);
+                let t: Vec<Value> = tiles(&s, reprice)
+                    .iter()
+                    .map(|t| {
+                        json!({
+                            "label": t.label,
+                            "value": t.value,
+                            "note": t.note,
+                            "metric": t.metric.map(metric_name),
+                            "spoken": t.spoken(),
+                        })
+                    })
+                    .collect();
+                json!({ "tiles": t })
+            }
+            "speed_lines" => json!({ "lines": speed_lines(&case_summary(c)) }),
+            "where_rows" => {
+                let s = case_summary(c);
+                let rows: Vec<Value> = where_rows(&s, case_metric(c), reprice, WHERE_LIMIT)
+                    .iter()
+                    .map(|r| {
+                        json!({"key": r.key, "label": r.label, "words": r.words, "share": r.share, "spoken": r.spoken()})
+                    })
+                    .collect();
+                json!({ "rows": rows })
+            }
+            "cache_health" => {
+                let s = case_summary(c);
+                let parts: Vec<Value> = input_parts(&s.total)
+                    .iter()
+                    .map(|(p, v)| json!({"label": p.label(), "value": format::count(*v)}))
+                    .collect();
+                let h = cache_health(&s).map(|h| {
+                    json!({
+                        "line": h.line,
+                        "spoken": h.spoken(),
+                        "expected": h.expected,
+                        "saved": h.saved,
+                        "unknown": h.unknown,
+                        "misses": h.miss_rows.iter().map(|m| json!({"name": m.name, "detail": m.detail})).collect::<Vec<_>>(),
+                        "parts": parts,
+                    })
+                });
+                json!({ "health": h })
+            }
+            "calendar_spoken" => {
+                let s = case_summary(c);
+                let m = case_metric(c);
+                let cal = calendar(&s, m, reprice).unwrap();
+                json!({
+                    "spoken": calendar_spoken(&cal, m),
+                    "busiest": cal.busiest.map(|i| calendar_day(&cal.days[i], m)),
+                })
+            }
+            "chart_name" => {
+                json!({ "name": chart_name(&case_summary(c), case_metric(c), reprice) })
+            }
+            "bucket_tip" => {
+                let s = case_summary(c);
+                let m = case_metric(c);
+                let hidden: BTreeSet<String> = c["hidden"]
+                    .as_array()
+                    .map(|a| a.iter().map(|k| k.as_str().unwrap().to_string()).collect())
+                    .unwrap_or_default();
+                let stack = Stack {
+                    groups: &s.series_groups,
+                    hidden: &hidden,
+                };
+                let st = c["stacked"].as_bool().unwrap_or(false).then_some(&stack);
+                let (series, unit) = chart_series(&s);
+                let p = &series[c["bucket"].as_u64().unwrap() as usize];
+                let (head, lines) = bucket_tip(p, unit, m, reprice, st);
+                json!({
+                    "tip": tip_json(head, lines),
+                    "spoken": bucket_spoken(p, unit, m, reprice, st),
+                })
+            }
+            "total_details" => {
+                let s = case_summary(c);
+                let (t, b) = match c["row"].as_u64() {
+                    Some(i) => (&s.rows[i as usize].totals, s.rows[i as usize].billing),
+                    None => (&s.total, None),
+                };
+                json!({ "details": total_details(t, b, reprice) })
+            }
+            "row_cells" => {
+                let s = case_summary(c);
+                let r = &s.rows[c["row"].as_u64().unwrap() as usize];
+                let merged = c["merged"].as_bool().unwrap();
+                let cells: Vec<Value> = row_cells(&r.totals, r.billing, reprice, merged)
+                    .iter()
+                    .map(|x| json!({"column": x.column, "text": x.text, "recorded": x.recorded}))
+                    .collect();
+                json!({
+                    "cells": cells,
+                    "spoken": row_spoken(&r.totals, r.billing, reprice),
+                    "session_totals": session_totals(&r.totals, r.billing),
+                })
+            }
+            "request_cells" => {
+                let rs = case_records(c);
+                let r = &rs[c["index"].as_u64().unwrap() as usize];
+                let cells = request_cells(r, c["utc_offset"].as_i64().unwrap() as i32);
+                let by: serde_json::Map<String, Value> = cells
+                    .by_column()
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), Value::from(*v)))
+                    .collect();
+                json!({
+                    "name": request_name(r),
+                    "cells": REQUEST_COLUMNS.iter().map(|k| by[*k].clone()).collect::<Vec<_>>(),
+                    "spoken": cells.spoken(),
+                })
+            }
+            "waterfall_spoken" => {
+                let rs = case_records(c);
+                let shown = waterfall_records(&rs);
+                let tips: Vec<Value> = shown
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        let (h, l) = request_tip(r, i + 1, 0);
+                        tip_json(h, l)
+                    })
+                    .collect();
+                json!({
+                    "spoken": waterfall_spoken(&rs),
+                    "title": waterfall_title(rs.len()),
+                    "tips": tips,
+                })
+            }
+            "class_lines" => {
+                let lines: Vec<Value> = class_lines(&case_summary(c))
+                    .into_iter()
+                    .map(|l| json!({"name": l.name, "detail": l.detail}))
+                    .collect();
+                json!({ "lines": lines })
+            }
+            _ => panic!("section {section}"),
+        }
+    }
+
+    /// The sections that are a whole, not cases.
+    fn fixed_words() -> Vec<(&'static str, Value)> {
+        use serde_json::json;
+        let kinds = [
+            UsageKind::Turn,
+            UsageKind::SubAgent,
+            UsageKind::Compaction,
+            UsageKind::Prewarm,
+            UsageKind::Bench,
+            UsageKind::Unknown,
+        ];
+        let help: serde_json::Map<String, Value> = TABLE_COLUMNS
+            .iter()
+            .chain([&TOKENS_COLUMN])
+            .filter_map(|c| Some((c.to_string(), Value::from(column_help(c)?))))
+            .collect();
+        let toks: Vec<Value> = [
+            412u64,
+            18_200,
+            999_999,
+            1_000_000,
+            2_000_000,
+            5_921_000,
+            12_345_678,
+            99_960_000,
+            128_400_000,
+        ]
+        .iter()
+        .map(|n| json!([n, tokens(*n)]))
+        .collect();
+        let durs: Vec<Value> = [0u64, 45_000, 3_480_000, 3_600_000, 5_220_000, 7_230_000]
+            .iter()
+            .map(|n| json!([n, duration(*n)]))
+            .collect();
+        let parts: Vec<&str> = [
+            BarPart::Cached,
+            BarPart::Fresh,
+            BarPart::CacheWrite,
+            BarPart::Output,
+            BarPart::Missed,
+        ]
+        .iter()
+        .map(|p| p.label())
+        .collect();
+        vec![
+            ("numbers", json!({ "tokens": toks, "duration": durs })),
+            (
+                "columns",
+                json!({
+                    "table": TABLE_COLUMNS,
+                    "tokens": TOKENS_COLUMN,
+                    "requests": REQUEST_COLUMNS,
+                    "help": help,
+                }),
+            ),
+            (
+                "kind_names",
+                Value::Object(
+                    kinds
+                        .iter()
+                        .map(|k| (k.as_str().to_string(), Value::from(kind_name(*k))))
+                        .collect(),
+                ),
+            ),
+            ("cache_help", json!(CACHE_HELP)),
+            (
+                "words",
+                json!({
+                    "speed_title": SPEED_TITLE,
+                    "no_speeds": NO_SPEEDS,
+                    "not_measured": NOT_MEASURED,
+                    "unknown_miss": UNKNOWN_MISS,
+                    "waterfall_title": [[5, waterfall_title(5)], [140, waterfall_title(140)]],
+                    "bar_parts": parts,
+                }),
+            ),
+        ]
+    }
+
+    const CASE_SECTIONS: [&str; 12] = [
+        "tiles",
+        "speed_lines",
+        "where_rows",
+        "cache_health",
+        "calendar_spoken",
+        "chart_name",
+        "bucket_tip",
+        "total_details",
+        "row_cells",
+        "request_cells",
+        "waterfall_spoken",
+        "class_lines",
+    ];
+
+    /// Every case of the Usage page's sections says what usage-format.json says. With
+    /// `LOW_BLESS_USAGE_FORMAT=<file>`, what they say now is written there instead, for the
+    /// fixture to be brought up to date from.
+    #[test]
+    fn the_usage_page_says_what_usage_format_json_says() {
+        let doc = fixture("usage-format.json");
+        let mut got = serde_json::Map::new();
+        for section in CASE_SECTIONS {
+            let cases = doc[section]
+                .as_array()
+                .unwrap_or_else(|| panic!("{section}"));
+            assert!(!cases.is_empty(), "{section}");
+            let mut out = Vec::new();
+            for c in cases {
+                let words = words_of(section, c);
+                for (k, v) in words.as_object().unwrap() {
+                    if std::env::var_os("LOW_BLESS_USAGE_FORMAT").is_none() {
+                        assert_eq!(&c[k], v, "{section}: {} › {k}", c["case"]);
+                    }
+                }
+                out.push(words);
+            }
+            got.insert(section.into(), Value::Array(out));
+        }
+        for (section, words) in fixed_words() {
+            if std::env::var_os("LOW_BLESS_USAGE_FORMAT").is_none() {
+                assert_eq!(doc[section], words, "{section}");
+            }
+            got.insert(section.into(), words);
+        }
+        if let Some(path) = std::env::var_os("LOW_BLESS_USAGE_FORMAT") {
+            std::fs::write(path, serde_json::to_string_pretty(&got).unwrap()).unwrap();
+        }
+    }
+
     #[test]
     fn session_cost_says_what_usage_format_json_says() {
         let doc = fixture("usage-format.json");
@@ -2190,10 +2867,10 @@ mod tests {
             words,
             [
                 ("Cost", cost.as_str(), "estimate"),
-                ("Input tokens", "5.9M", "3.7M from cache"),
+                ("Input tokens", "5.9M", "3.7M cached"),
                 ("Output tokens", "185K", "21K reasoning"),
                 ("Requests", "412", "3 retried"),
-                ("Time", "1 h 27", ""),
+                ("Time", "1 h 27 min", ""),
             ]
         );
         assert_eq!(
@@ -2243,7 +2920,7 @@ mod tests {
         );
         assert!(
             chart_name(&s, ChartMetric::Tokens, false)
-                .starts_with("Tokens per day, 23 to 29 Nov. Highest 1.3M on Wed 25 Nov")
+                .starts_with("Tokens per day, 23 to 29 Nov. Highest 1.3M tokens on Wed 25 Nov")
         );
     }
 
@@ -2521,7 +3198,7 @@ mod tests {
                 ("Tokens", "6.1M", "5.9M input · 185K output"),
                 ("Cache", "62 % cached", "saved $13.95"),
                 ("Speed", "27 tok/s", "1.4 s to first token"),
-                ("Work", "412 req", "1 h 27 · 3 retried"),
+                ("Work", "412 requests", "1 h 27 min · 3 retried"),
             ]
         );
         assert_eq!(
@@ -2575,7 +3252,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].label, "claude-opus-5-5");
         assert_eq!(rows[1].label, "bonsai-2.5-27b");
-        assert_eq!(rows[1].spoken(), "2M, 33 percent");
+        assert_eq!(rows[1].spoken(), "2M tokens, 33 percent");
     }
 
     #[test]
@@ -2584,19 +3261,24 @@ mod tests {
         let h = cache_health(&s).unwrap();
         assert_eq!(
             h.line,
-            "62 % of input read from cache · 6 avoidable misses · $1.08 re-read"
+            "62 % of input cached · 6 avoidable misses · $1.08 re-read"
         );
         assert_eq!(
             h.spoken(),
-            "62 percent of input read from cache, 6 avoidable misses, $1.08 re-read"
+            "62 percent of input cached, 6 avoidable misses, $1.08 re-read"
         );
-        assert_eq!(h.reasons, "expired 4 · effort changed 1 · model changed 1");
+        let names: Vec<&str> = h.miss_rows.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Expired", "Effort changed", "Model changed"]);
+        assert_eq!(
+            h.miss_rows[0].detail,
+            "4 requests · 192K tok re-read · $0.864"
+        );
         assert!(!h.unknown);
         let mut s = summary("by_model");
         s.cache_misses.clear();
         assert_eq!(
             cache_health(&s).unwrap().line,
-            "62 % of input read from cache · no avoidable misses"
+            "62 % of input cached · no avoidable misses"
         );
         s.total.usage = Default::default();
         assert_eq!(cache_health(&s), None);
@@ -2688,10 +3370,12 @@ mod tests {
         assert_eq!(tokens(999_999), "1000K");
         assert_eq!(tokens(5_921_000), "5.9M");
         assert_eq!(tokens(2_000_000), "2M");
-        assert_eq!(tokens(12_345_678), "12M");
+        assert_eq!(tokens(12_345_678), "12.3M");
+        assert_eq!(tokens(128_400_000), "128M");
         assert_eq!(duration(45_000), "45 s");
         assert_eq!(duration(3_480_000), "58 min");
-        assert_eq!(duration(5_220_000), "1 h 27");
+        assert_eq!(duration(5_220_000), "1 h 27 min");
+        assert_eq!(duration(7_200_000), "2 h");
         assert_eq!(
             prices_updated(&low_types::PricesUpdated {
                 as_of: "2026-12-15".into(),
@@ -2716,15 +3400,15 @@ mod tests {
             "1.2K · 48K cached · 900 written to cache"
         );
         assert_eq!(record_written(&r[0]), "412");
-        let c = request_cells(&r[0]);
+        let c = request_cells(&r[0], 0);
         assert_eq!(
             (c.input.as_str(), c.cached.as_str(), c.output.as_str()),
             ("50,100", "48,000 · 95 %", "412")
         );
         assert_eq!((c.took.as_str(), c.ttft.as_str()), ("8.4 s", "0.9 s"));
         assert_eq!(c.tps, "55 tok/s");
-        assert_eq!(request_cells(&r[3]).input, "800");
-        assert_eq!(request_cells(&r[3]).tps, "");
+        assert_eq!(request_cells(&r[3], 0).input, "800");
+        assert_eq!(request_cells(&r[3], 0).tps, "");
         assert_eq!(record_took(&r[0]), "8.4 s · first token 0.9 s");
         assert_eq!(record_cost(&r[0]).cell, "$0.027");
         // A partial request whose provider reported only its prompt, without a price.
