@@ -36,6 +36,9 @@ public struct ComposerView: View {
         .task(id: model.model) { await model.loadModels() }
     }
 
+    /// The Allow everything rail's height: 2 pt.
+    static let railHeight: CGFloat = 2
+
     /// 8 [6]: between the text and the control row, and around the row.
     private var gap: CGFloat {
         look.density == .compact ? Tokens.Space.sp6 : Tokens.Space.sp8
@@ -78,6 +81,18 @@ public struct ComposerView: View {
             shape.strokeBorder(
                 look.color(model.isFocused ? .borderStrong : .border),
                 lineWidth: Tokens.Stroke.hairline)
+        }
+        .overlay(alignment: .top) {
+            // Allow everything: a 2 pt `warning` rail on the box's top edge, inset by the
+            // corner radius (plan-frontier 3.1.3), as the egui composer draws it.
+            if model.mode == .allowAll {
+                Capsule()
+                    .fill(look.color(.warning))
+                    .frame(height: ComposerView.railHeight)
+                    .padding(.horizontal, Tokens.Radius.xl)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay {
             // Files dragged over the box: a 2 pt dashed `accent` line 4 inside its edge (7.4).
