@@ -13,7 +13,7 @@ use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
 use low_types::ProviderKind;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -706,5 +706,229 @@ async fn renames_archives_and_project_flags_show_in_the_lists() {
         )
         .await;
     assert_eq!(kind, "unknown_project");
+    c.shutdown().await;
+}
+
+/// The lexer of `review.jsonl`, 61 lines, before the session.
+fn lexer_before() -> String {
+    let mut lines: Vec<String> = (1..=61).map(|i| format!("// line {i}")).collect();
+    for (at, text) in [
+        (40, "    /// Look at the next token."),
+        (41, "    pub fn peek(&mut self) -> Option<&Token> {"),
+        (42, "        if self.buf.is_empty() {"),
+        (43, "            let tok = self.next()?;"),
+        (44, "            self.buf.push_back(tok);"),
+        (45, "        }"),
+        (46, "        self.buf.front()"),
+        (47, "    }"),
+        (58, "    fn next_token(&mut self) -> Option<Token> {"),
+        (59, "        self.skip_whitespace();"),
+        (60, "        self.scan()"),
+        (61, "    }"),
+    ] {
+        lines[at - 1] = text.into();
+    }
+    lines.join("\n") + "\n"
+}
+
+/// The agent's change of the fixture: line 43, and three lines after 59.
+fn lexer_after() -> String {
+    lexer_before().replace("self.next()?", "self.scan()?").replace(
+        "        self.skip_whitespace();\n",
+        "        self.skip_whitespace();\n        if self.at_comment() {\n            return self.comment();\n        }\n",
+    )
+}
+
+/// A diff's lines as the replay compares them: the headers, and each added or removed
+/// line with its numbers. Context lines and the hunks' own words are LOW's (three lines of
+/// context, no section names), so only the hunks' count is kept of them.
+fn diff_shape(lines: &Value) -> Value {
+    let lines = lines.as_array().unwrap();
+    let hunks = lines.iter().filter(|l| l["k"] == "hunk").count();
+    let kept: Vec<&Value> = lines
+        .iter()
+        .filter(|l| matches!(l["k"].as_str(), Some("meta" | "add" | "del")))
+        .collect();
+    json!({"hunks": hunks, "lines": kept})
+}
+
+/// `review.jsonl` against the host: the agent's edits and plan, then the Review tab's
+/// diffs and hunk reverts (one that applies, one against a diff the file moved on from)
+/// and the Plan tab's edit. Revs are the host's own, the session id and the cells' places
+/// are normalised, and the diff is compared by [`diff_shape`].
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_review_fixture_replays_against_the_host() {
+    let home = Home::new("changes-review");
+    let dir = home.folder("proj");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/lexer.rs"), lexer_before()).unwrap();
+    let peek: String = (1..=24).map(|i| format!("// test {i}\n")).collect();
+    let mut c = start(
+        &home,
+        vec![
+            tool("c1", "read", json!({"path": "src/lexer.rs"})),
+            tool(
+                "c2",
+                "write",
+                json!({"path": "src/lexer.rs", "content": lexer_after()}),
+            ),
+            tool(
+                "c3",
+                "write",
+                json!({"path": "tests/lexer_peek.rs", "content": peek}),
+            ),
+            tool(
+                "c4",
+                "todo",
+                json!({"todos": [
+                    {"text": "Reproduce the failure", "status": "done"},
+                    {"text": "Make peek() scan without advancing", "status": "in_progress"},
+                    {"text": "Run the parser tests"},
+                ]}),
+            ),
+            MockReply::text("Done."),
+        ],
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&dir).await;
+    let mut m = c.attach(&id, 200).await;
+    accept_edits(&mut c, &id).await;
+    send(&mut c, &id, "Fix peek.").await;
+    c.follow(&mut m, |m| idle_with(m, 2) && m.state.todos.len() == 3)
+        .await;
+
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/bridge/review.jsonl");
+    let lines: Vec<Value> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .collect();
+    let fixture_id = "20261129-1012-n4r8kt";
+    // The fixture's revs → the host's, in the order the diffs came.
+    let mut revs: Vec<(String, String)> = Vec::new();
+    let mut diffs: Vec<String> = Vec::new();
+    let mut compared = 0;
+    let mut fail = |what: String, want: &Value, got: &Value| {
+        compared += 1;
+        if want != got {
+            diffs.push(format!("{what}: the fixture has {want}, the host {got}"));
+        }
+    };
+    let notice_of = |u: &Value| -> Option<Value> {
+        u["cells"].as_array()?.iter().find_map(|op| {
+            let cell = &op["cell"];
+            (cell["kind"] == "notice").then(|| {
+                let mut cell = cell.clone();
+                let o = cell.as_object_mut().unwrap();
+                o.remove("index");
+                o.remove("version");
+                cell
+            })
+        })
+    };
+    for (i, line) in lines.iter().enumerate() {
+        let msg = &line["msg"];
+        match line["dir"].as_str().unwrap() {
+            "c2h" => {
+                let rid = msg["id"].as_u64().unwrap();
+                let method = msg["method"].as_str().unwrap();
+                let text = msg["params"].to_string().replace(fixture_id, &id);
+                let text = revs
+                    .iter()
+                    .fold(text, |t, (f, h)| t.replace(f.as_str(), h.as_str()));
+                c.send_as(rid, method, serde_json::from_str(&text).unwrap())
+                    .await;
+                let got = c.reply(rid).await.expect("the request succeeds");
+                let want = lines[i + 1..]
+                    .iter()
+                    .find(|l| l["msg"]["id"] == rid)
+                    .map(|l| l["msg"]["result"].clone())
+                    .unwrap();
+                if method == "session.diff" {
+                    let (f, h) = (
+                        want["rev"].as_str().unwrap().to_string(),
+                        got["rev"].as_str().unwrap().to_string(),
+                    );
+                    assert_eq!(h.len(), 16, "{got}");
+                    assert!(
+                        !revs.iter().any(|(_, x)| *x == h) || revs.iter().any(|(x, _)| *x == f)
+                    );
+                    if !revs.iter().any(|(x, _)| *x == f) {
+                        revs.push((f, h));
+                    }
+                    fail(format!("{rid} path"), &want["path"], &got["path"]);
+                    fail(
+                        format!("{rid} lines"),
+                        &diff_shape(&want["lines"]),
+                        &diff_shape(&got["lines"]),
+                    );
+                } else {
+                    fail(format!("{rid} result"), &want, &got);
+                }
+            }
+            _ if msg["method"] == "session.update" => {
+                let want = &msg["params"];
+                // Follow the session until it says what this update says.
+                let notice = notice_of(want);
+                let todos = want.get("todos").cloned();
+                let changes = want.get("changes").cloned();
+                let mut seen: Option<Value> = None;
+                let deadline = std::time::Instant::now() + PATIENCE;
+                loop {
+                    let todos_now = serde_json::to_value(&m.state.todos).unwrap();
+                    let changes_now = serde_json::to_value(&m.state.changes).unwrap();
+                    let done = (notice.is_none() || seen.is_some())
+                        && todos.as_ref().is_none_or(|t| *t == todos_now)
+                        && changes.as_ref().is_none_or(|ch| *ch == changes_now);
+                    if done || std::time::Instant::now() > deadline {
+                        if let Some(n) = &notice {
+                            fail(
+                                format!("update {} notice", want["seq"]),
+                                n,
+                                seen.as_ref().unwrap_or(&Value::Null),
+                            );
+                        }
+                        if let Some(t) = &todos {
+                            fail(format!("update {} todos", want["seq"]), t, &todos_now);
+                        }
+                        if let Some(ch) = &changes {
+                            fail(format!("update {} changes", want["seq"]), ch, &changes_now);
+                        }
+                        break;
+                    }
+                    let Some(got) = c
+                        .wait_for(Duration::from_millis(500), |g| {
+                            g.method() == Some("session.update")
+                                && g.msg["params"]["id"] == id.as_str()
+                        })
+                        .await
+                    else {
+                        continue;
+                    };
+                    let params = got.msg["params"].clone();
+                    m.apply(&serde_json::from_value::<SessionUpdate>(params.clone()).unwrap());
+                    if seen.is_none() {
+                        seen = notice_of(&params);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // Five replies (a diff's path and lines are two), two notices with their lists, two
+    // plans.
+    assert_eq!(compared, 13);
+    assert_eq!(
+        diffs,
+        Vec::<String>::new(),
+        "the host and review.jsonl differ"
+    );
+    // The file is as the fixture's last diff says: the second hunk reverted.
+    assert_eq!(
+        read(&dir, "src/lexer.rs"),
+        lexer_before().replace("self.next()?", "self.scan()?")
+    );
     c.shutdown().await;
 }
