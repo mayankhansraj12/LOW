@@ -1062,10 +1062,7 @@ fn queued_messages_show_three_and_can_be_taken_back() {
 #[test]
 fn the_plan_strip_names_the_step_and_opens_the_plan() {
     let mut snap = snapshot(false);
-    let todo = |text: &str, status| Todo {
-        text: text.into(),
-        status,
-    };
+    let todo = |text: &str, status| Todo::new(text, status);
     snap.todos = vec![
         todo("Read the lexer", TodoStatus::Done),
         todo("Fix peek", TodoStatus::Done),

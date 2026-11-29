@@ -20,7 +20,7 @@ pub use fs::{Glob, Read, Write};
 pub use grep::Grep;
 pub use meta::{Ask, ExitPlan};
 pub use task::Task;
-pub use todo::{TodoTool, render as todo_render};
+pub use todo::{TodoTool, number as todo_number, render as todo_render};
 
 use async_trait::async_trait;
 use low_types::{Level, PreviewKind, Todo, ToolKind, ToolSpec};

@@ -157,6 +157,7 @@ fn diff_of(path: &str) -> Event {
     Event::Diff {
         path: path.into(),
         unified: format!("--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n"),
+        rev: "0123456789abcdef".into(),
     }
 }
 
@@ -810,10 +811,7 @@ fn pins_are_listed_and_unpinned() {
 #[test]
 fn the_plan_tab_follows_todos() {
     let mut snap = snapshot(Vec::new());
-    let todo = |text: &str, status| Todo {
-        text: text.into(),
-        status,
-    };
+    let todo = |text: &str, status| Todo::new(text, status);
     snap.todos = vec![
         todo("Read the lexer", TodoStatus::Done),
         todo("Fix peek", TodoStatus::Done),

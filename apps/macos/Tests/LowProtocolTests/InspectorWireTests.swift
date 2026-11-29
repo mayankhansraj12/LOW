@@ -18,6 +18,36 @@ private func tree(_ text: String) throws -> JSONValue {
 
 @Suite("Inspector wire additions")
 struct InspectorWireTests {
+    @Test("a hunk revert and a plan edit are written as the engine's serde writes them")
+    func reviewOps() throws {
+        #expect(
+            try json(Op.revertHunks(path: "src/lexer.rs", rev: "5f1c2a9e07b3d468", hunks: [1]))
+                == #"{"data":{"hunks":[1],"path":"src/lexer.rs","rev":"5f1c2a9e07b3d468"},"type":"revert_hunks"}"#
+        )
+        let edit = Op.editTodos([
+            Todo(id: 2, text: "Fix peek", status: .inProgress),
+            Todo(text: "Update the changelog", status: .pending),
+        ])
+        #expect(
+            try json(edit)
+                == #"{"data":{"todos":[{"id":2,"status":"in_progress","text":"Fix peek"},{"status":"pending","text":"Update the changelog"}]},"type":"edit_todos"}"#
+        )
+        #expect(try Wire.decode(Op.self, from: Data(try json(edit).utf8)) == edit)
+    }
+
+    @Test("a diff's rev and a to-do's id are left out when the host has none")
+    func revAndId() throws {
+        let old = try Wire.decode(Diff.self, from: Data(#"{"path":"a.rs","lines":[]}"#.utf8))
+        #expect(old.rev == "")
+        #expect(try json(old) == #"{"lines":[],"path":"a.rs"}"#)
+        let new = try Wire.decode(
+            Diff.self, from: Data(#"{"path":"a.rs","lines":[],"rev":"absent"}"#.utf8))
+        #expect(new.rev == "absent")
+        let todo = try Wire.decode(Todo.self, from: Data(#"{"text":"x","status":"done"}"#.utf8))
+        #expect(todo.id == 0)
+        #expect(try json(Todo(id: 3, text: "x", status: .done)) == #"{"id":3,"status":"done","text":"x"}"#)
+    }
+
     @Test("the rewind preview op is written as the engine's serde writes it")
     func rewindPreviewOp() throws {
         #expect(try json(Op.rewindPreview(to: 3)) == #"{"data":{"to":3},"type":"rewind_preview"}"#)

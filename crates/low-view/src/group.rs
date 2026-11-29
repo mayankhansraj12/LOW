@@ -1383,10 +1383,7 @@ mod tests {
 
     #[test]
     fn the_chip_counts_the_to_do_in_progress() {
-        let todo = |s| low_types::Todo {
-            text: "x".into(),
-            status: s,
-        };
+        let todo = |s| low_types::Todo::new("x", s);
         use low_types::TodoStatus::*;
         assert_eq!(
             todo_chip(&[todo(Done), todo(InProgress), todo(Pending)]),

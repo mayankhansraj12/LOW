@@ -273,11 +273,33 @@ pub enum Op {
     RevertFile {
         path: String,
     },
+    /// Put some hunks of a changed file back as they were before the session changed them
+    /// (the Review tab's Revert, plan-frontier 5.2). `hunks` are 0-based positions among the
+    /// `@@` hunks of the [`Event::Diff`] whose `rev` is given, in any order. If the file's
+    /// content is no longer `rev`, nothing is reverted: the engine says so in a notice and
+    /// sends [`Event::Changes`] and a fresh [`Event::Diff`]. Otherwise it applies the inverse
+    /// of those hunks, records it as a change (so a rewind undoes it), tells the model ("The
+    /// user reverted lines 40–47 of src/lexer.rs"), and sends [`Event::Changes`] and a fresh
+    /// [`Event::Diff`] (or [`Event::FileReverted`] when nothing changed is left). Waits for a
+    /// running turn to finish, as [`Op::RevertFile`] does.
+    RevertHunks {
+        path: String,
+        rev: String,
+        hunks: Vec<u32>,
+    },
     /// Ask for a unified diff of a changed file, from before the session changed it to now.
     /// Answered by [`Event::Diff`] (or a notice if the session has no changes to that file),
     /// also while a turn runs.
     FileDiff {
         path: String,
+    },
+    /// The user edited the plan (the Plan tab, plan-frontier 5.2): the whole list as it is
+    /// to be now. Items keep their [`Todo::id`]; a new item has id 0 and is given one. The
+    /// engine replaces its list, sends [`Event::Todos`] and queues a reminder for the model
+    /// ("The user edited the todo list: …"). During a turn it applies at the next step
+    /// boundary.
+    EditTodos {
+        todos: Vec<Todo>,
     },
     /// Ask which files `Rewind { to, files: true, .. }` would change, without changing them.
     /// Answered by [`Event::RewindPreview`], also while a turn runs.
@@ -463,8 +485,28 @@ pub enum TodoStatus {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Todo {
+    /// The item's own number in the session, from 1, kept while its text is kept (the
+    /// engine matches a new list to the last by text), so a frontend can follow a row
+    /// across changes. 0: not given one yet (an item the user adds with [`Op::EditTodos`],
+    /// or a list from an older engine). Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub id: u32,
     pub text: String,
     pub status: TodoStatus,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl Todo {
+    pub fn new(text: impl Into<String>, status: TodoStatus) -> Self {
+        Self {
+            id: 0,
+            text: text.into(),
+            status,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -823,6 +865,11 @@ pub enum Event {
     Diff {
         path: String,
         unified: String,
+        /// The content the diff was made from: the first 16 hex digits of the file's
+        /// sha256 now, or `absent` when there is no file. [`Op::RevertHunks`] names it.
+        /// Left out by older engines.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rev: String,
     },
     /// Answer to [`Op::RewindPreview`]: the files a rewind to `to` with `files: true` would
     /// change, measured from their content at that checkpoint (`created`: the rewind deletes
@@ -849,6 +896,7 @@ mod tests {
     fn events_serialise_with_type_and_data() {
         let e = Event::Todos {
             todos: vec![Todo {
+                id: 1,
                 text: "x".into(),
                 status: TodoStatus::Done,
             }],
@@ -890,6 +938,7 @@ mod tests {
             Event::Diff {
                 path: "src/a.rs".into(),
                 unified: "--- a/src/a.rs\n+++ b/src/a.rs\n".into(),
+                rev: "0123456789abcdef".into(),
             },
             Event::RewindPreview {
                 to: ItemId(3),
@@ -905,6 +954,28 @@ mod tests {
         let s = serde_json::to_string(&op).unwrap();
         assert_eq!(s, r#"{"type":"revert_file","data":{"path":"src/a.rs"}}"#);
         assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+        let op = Op::RevertHunks {
+            path: "src/a.rs".into(),
+            rev: "0123456789abcdef".into(),
+            hunks: vec![1],
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"revert_hunks","data":{"path":"src/a.rs","rev":"0123456789abcdef","hunks":[1]}}"#
+        );
+        let op = Op::EditTodos {
+            todos: vec![Todo::new("new step", TodoStatus::Pending)],
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"edit_todos","data":{"todos":[{"text":"new step","status":"pending"}]}}"#
+        );
+        // A diff from an older engine has no rev.
+        let old: Event =
+            serde_json::from_str(r#"{"type":"diff","data":{"path":"a","unified":""}}"#).unwrap();
+        assert!(matches!(old, Event::Diff { rev, .. } if rev.is_empty()));
         for op in [
             Op::FileDiff {
                 path: "src/a.rs".into(),

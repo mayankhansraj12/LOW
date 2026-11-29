@@ -1096,7 +1096,27 @@ its state before this session`. During a turn the revert waits for the turn to e
 with nothing to revert gets a notice cell instead (`src/parse.rs has no changes from this
 session to revert`).
 
-`session.diff` returns the change as `DiffLine`s:
+**Reverting some hunks** (the Review tab's Revert, frontier S3):
+`{"type":"revert_hunks","data":{"path":"src/lexer.rs","rev":"5f1c2a9e07b3d468","hunks":[1]}}`
+→ `{}`. `hunks` are positions among the `hunk` lines of the `session.diff` answer whose
+`rev` is given, from 0. The engine applies the inverse of those hunks, records it as a
+change (a rewind undoes it), tells the model ("The user reverted lines 60–62 of
+src/lexer.rs"), and the file's row comes again in `changes` with its new counts (or leaves
+it when nothing changed is left); a notice cell says `reverted lines 60–62 of
+src/lexer.rs`. If the file is no longer at `rev`, nothing is reverted: a warning notice
+(`src/lexer.rs changed since its diff was made; nothing was reverted`) and the whole
+`changes` list again, so the client asks for the fresh diff. During a turn it waits for the
+turn to end, as `revert_file` does.
+
+**Editing the plan** (the Plan tab): `{"type":"edit_todos","data":{"todos":[…]}}` → `{}`,
+the whole list as it is to be. Items keep their `id`; a new item has none (0) and is given
+the next number. The engine replaces its list, `todos` comes in the next update, and the
+model gets a reminder ("The user edited the todo list: …"). During a turn it applies at
+the next step boundary.
+
+`session.diff` returns `{path, lines, rev?}`: the change as `DiffLine`s, and `rev`, the
+content they were made from (the first 16 hex digits of the file's sha256 now, `absent`
+when there is no file; left out by older hosts), which `revert_hunks` names.
 
 | `DiffLine` field | | |
 |---|---|---|
@@ -1466,7 +1486,7 @@ Structs (optional fields marked `?`):
 
 | Type | Fields |
 |---|---|
-| `Todo` | `text`, `status` |
+| `Todo` | `id`? (the item's own number in the session, from 1, kept while its text is kept; left out when 0: an item the user adds with `edit_todos`, or an older engine), `text`, `status` |
 | `Attachment` | `path` (as mentioned, relative to the project), `range`? (`[first, last]` line attached, when not the whole file), `lines` (how many were attached) |
 | `ToolSummary` | `ok`, `title` (e.g. `read src/lib.rs:1-150`), `detail`? (e.g. `212 lines, 60 shown`), `tokens` (added to the context), `elapsed_ms`, `spilled`? (where the full output was saved when capped), `allowed_by_mode`? (Allow everything let the call through where the default mode would have asked; the row says "allowed by mode" quietly; left out when false), `by_user`? (the user's own `!command`: a failure of it opens its card; left out when false) (`tool_flags.jsonl`) |
 | `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch` |
@@ -1523,6 +1543,7 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
+| `review.jsonl` | The Review and Plan tabs (frontier S3): a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step. Written by hand; not replayed by the golden test until the engine reverts hunks |
 | `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |

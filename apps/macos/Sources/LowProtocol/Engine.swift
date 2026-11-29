@@ -527,12 +527,35 @@ public struct ToolSummary: Codable, Hashable, Sendable {
 }
 
 public struct Todo: Codable, Hashable, Sendable {
+    /// The item's own number in the session, from 1, kept while its text is kept, so a row
+    /// can be followed across changes. 0: not given one yet (an item the user adds with
+    /// `Op.editTodos`, or a list from an older engine). Left out when 0.
+    public var id: Int
     public var text: String
     public var status: TodoStatus
 
-    public init(text: String, status: TodoStatus) {
+    public init(id: Int = 0, text: String, status: TodoStatus) {
+        self.id = id
         self.text = text
         self.status = status
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, status
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        text = try c.decode(String.self, forKey: .text)
+        status = try c.decode(TodoStatus.self, forKey: .status)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if id != 0 { try c.encode(id, forKey: .id) }
+        try c.encode(text, forKey: .text)
+        try c.encode(status, forKey: .status)
     }
 }
 
@@ -767,6 +790,14 @@ public enum Op: Codable, Hashable, Sendable {
     /// Restore a changed file. Accepted once the engine has `Op::RevertFile`; until then
     /// the host answers `bad_params`.
     case revertFile(path: String)
+    /// Put some hunks of a changed file back (the Review tab's Revert): their positions
+    /// among the `hunk` lines of the `session.diff` answer whose `rev` is given, from 0.
+    /// When the file is no longer at `rev`, nothing is reverted: a notice says so and
+    /// `changes` comes again. Waits for a running turn to end, as `revertFile` does.
+    case revertHunks(path: String, rev: String, hunks: [Int])
+    /// The Plan tab's edits: the whole list as it is to be now. Items keep their `id`; a
+    /// new one has 0. During a turn the engine applies it at the next step boundary.
+    case editTodos([Todo])
     /// Ask which files `rewind(to:conversation:files:)` with `files: true` would put back,
     /// without changing them. Answered once, in the next `session.update`, as
     /// `SessionUpdate.rewindPreview`. (Proposed: protocol section 16.)
@@ -812,6 +843,14 @@ public enum Op: Codable, Hashable, Sendable {
                 files: try d.decode(Bool.self, forKey: AnyKey("files")))
         case "revert_file":
             self = .revertFile(path: try data().decode(String.self, forKey: AnyKey("path")))
+        case "revert_hunks":
+            let d = try data()
+            self = .revertHunks(
+                path: try d.decode(String.self, forKey: AnyKey("path")),
+                rev: try d.decode(String.self, forKey: AnyKey("rev")),
+                hunks: try d.decode([Int].self, forKey: AnyKey("hunks")))
+        case "edit_todos":
+            self = .editTodos(try data().decode([Todo].self, forKey: AnyKey("todos")))
         case "rewind_preview":
             self = .rewindPreview(to: try data().decode(ItemID.self, forKey: AnyKey("to")))
         case "unqueue":
@@ -871,6 +910,16 @@ public enum Op: Codable, Hashable, Sendable {
             try c.encode("revert_file", forKey: .type)
             var d = data()
             try d.encode(path, forKey: AnyKey("path"))
+        case .revertHunks(let path, let rev, let hunks):
+            try c.encode("revert_hunks", forKey: .type)
+            var d = data()
+            try d.encode(path, forKey: AnyKey("path"))
+            try d.encode(rev, forKey: AnyKey("rev"))
+            try d.encode(hunks, forKey: AnyKey("hunks"))
+        case .editTodos(let todos):
+            try c.encode("edit_todos", forKey: .type)
+            var d = data()
+            try d.encode(todos, forKey: AnyKey("todos"))
         case .rewindPreview(let to):
             try c.encode("rewind_preview", forKey: .type)
             var d = data()

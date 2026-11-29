@@ -203,10 +203,7 @@ mod tests {
     use super::*;
 
     fn todo(text: &str, status: TodoStatus) -> Todo {
-        Todo {
-            text: text.into(),
-            status,
-        }
+        Todo::new(text, status)
     }
 
     #[test]

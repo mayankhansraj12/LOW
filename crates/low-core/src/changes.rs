@@ -168,6 +168,16 @@ pub fn rewind_preview(
         .collect()
 }
 
+/// What `Event::Diff::rev` calls a file's content: the first 16 hex digits of its sha256,
+/// or `absent` when there is no file. `Op::RevertHunks` reverts nothing unless the file is
+/// still at the rev its diff was made from.
+pub fn rev(content: Option<&[u8]>) -> String {
+    match content {
+        None => "absent".into(),
+        Some(bytes) => hex(&Sha256::digest(bytes))[..16].to_string(),
+    }
+}
+
 /// Save a file's current content in the store and return its sha256 (`None`: the file does
 /// not exist).
 pub fn save(store: &Path, path: &Path) -> io::Result<Option<String>> {
@@ -293,6 +303,14 @@ mod tests {
             call_id: "c".into(),
             revert,
         }
+    }
+
+    #[test]
+    fn a_rev_names_the_content() {
+        assert_eq!(rev(None), "absent");
+        assert_eq!(rev(Some(b"")), "e3b0c44298fc1c14");
+        assert_eq!(rev(Some(b"a\n")), rev(Some(b"a\n")));
+        assert_ne!(rev(Some(b"a\n")), rev(Some(b"b\n")));
     }
 
     #[test]

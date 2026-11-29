@@ -164,6 +164,16 @@ pub enum Phase {
     Waiting,
 }
 
+/// The last diff the engine sent ([`Event::Diff`]): what the Review tab shows, and the
+/// `rev` a hunk revert names ([`low_types::Op::RevertHunks`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownDiff {
+    pub path: String,
+    pub unified: String,
+    /// Empty from an older engine.
+    pub rev: String,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub cells: Vec<Cell>,
@@ -183,8 +193,8 @@ pub struct AppState {
     /// Files the session changed and has not reverted (the Changes panel), in the order it
     /// first changed them.
     pub changes: Vec<FileChangeSummary>,
-    /// The last `Event::Diff`: (path, unified diff). Dropped when that file changes again.
-    pub diff: Option<(String, String)>,
+    /// The last `Event::Diff`. Dropped when that file changes again.
+    pub diff: Option<ShownDiff>,
     /// The last `Event::RewindPreview`: (checkpoint, files a rewind would change). Dropped
     /// when any file changes.
     pub rewind_preview: Option<(low_types::ItemId, Vec<FileChangeSummary>)>,
@@ -832,7 +842,13 @@ impl AppState {
                 self.diff = None;
                 self.rewind_preview = None;
             }
-            Event::Diff { path, unified } => self.diff = Some((path.clone(), unified.clone())),
+            Event::Diff { path, unified, rev } => {
+                self.diff = Some(ShownDiff {
+                    path: path.clone(),
+                    unified: unified.clone(),
+                    rev: rev.clone(),
+                })
+            }
             Event::RewindPreview { to, files } => {
                 self.rewind_preview = Some((*to, files.clone()));
             }
@@ -897,7 +913,7 @@ impl AppState {
 
     /// A file's content changed: a diff of it and any rewind preview are out of date.
     fn drop_stale(&mut self, path: &str) {
-        if self.diff.as_ref().is_some_and(|(p, _)| p == path) {
+        if self.diff.as_ref().is_some_and(|d| d.path == *path) {
             self.diff = None;
         }
         self.rewind_preview = None;
@@ -1369,12 +1385,14 @@ mod tests {
         s.apply(&Event::Diff {
             path: "a.rs".into(),
             unified: "--- a/a.rs\n".into(),
+            rev: "absent".into(),
         });
         s.apply(&Event::RewindPreview {
             to: ItemId(1),
             files: vec![row("new.rs", true, 4, 0, 1)],
         });
-        assert_eq!(s.diff.as_ref().map(|d| d.0.as_str()), Some("a.rs"));
+        assert_eq!(s.diff.as_ref().map(|d| d.path.as_str()), Some("a.rs"));
+        assert_eq!(s.diff.as_ref().map(|d| d.rev.as_str()), Some("absent"));
         assert!(s.rewind_preview.is_some());
         // A change to another file keeps the diff but not the preview.
         s.apply(&changed("new.rs", true, 5, 0));

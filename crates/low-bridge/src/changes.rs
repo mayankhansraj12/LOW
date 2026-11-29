@@ -74,10 +74,15 @@ async fn diff(ctx: &Ctx, q: &DiffQuery) -> Reply {
         engine.send(Op::FileDiff { path: path.clone() });
         while let Some(ev) = events.recv().await {
             match ev {
-                Event::Diff { path: p, unified } if p == path => {
+                Event::Diff {
+                    path: p,
+                    unified,
+                    rev,
+                } if p == path => {
                     return Reply::ok(&Diff {
                         lines: diff_lines(&unified),
                         path,
+                        rev,
                     });
                 }
                 Event::Notice {

@@ -208,10 +208,32 @@ public struct DiffQuery: Codable, Hashable, Sendable {
 public struct Diff: Codable, Hashable, Sendable {
     public var path: String
     public var lines: [DiffLine]
+    /// The file's content the lines were made from: what `Op.revertHunks` names. Empty from
+    /// an older host.
+    public var rev: String
 
-    public init(path: String, lines: [DiffLine]) {
+    public init(path: String, lines: [DiffLine], rev: String = "") {
         self.path = path
         self.lines = lines
+        self.rev = rev
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path, lines, rev
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        lines = try c.decode([DiffLine].self, forKey: .lines)
+        rev = try c.decodeIfPresent(String.self, forKey: .rev) ?? ""
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(path, forKey: .path)
+        try c.encode(lines, forKey: .lines)
+        if !rev.isEmpty { try c.encode(rev, forKey: .rev) }
     }
 }
 

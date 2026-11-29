@@ -1571,6 +1571,12 @@ impl Engine {
                 files,
             } => self.rewind(to, conversation, files),
             Op::RevertFile { path } => self.revert_file(&path),
+            // Seam S3: the CORE lane applies these (plan-frontier 5.2, 7.4).
+            Op::RevertHunks { path, .. } => self.notice(
+                Level::Warn,
+                format!("reverting single hunks of {path} is not supported yet"),
+            ),
+            Op::EditTodos { .. } => {}
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
@@ -2099,6 +2105,7 @@ impl Engine {
                 self.emit(Event::Diff {
                     path: shown,
                     unified,
+                    rev: crate::changes::rev(now.as_deref()),
                 });
             }
             Err(e) => self.notice(
@@ -6839,7 +6846,7 @@ mod tests {
         let diffs: Vec<(String, String)> = events
             .iter()
             .filter_map(|e| match e {
-                Event::Diff { path, unified } => Some((path.clone(), unified.clone())),
+                Event::Diff { path, unified, .. } => Some((path.clone(), unified.clone())),
                 _ => None,
             })
             .collect();

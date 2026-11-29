@@ -25,6 +25,6 @@ pub mod tokens;
 pub mod usage;
 
 pub use prefs::UiPrefs;
-pub use state::{AppState, Cell, CellKind, Loading, Phase};
+pub use state::{AppState, Cell, CellKind, Loading, Phase, ShownDiff};
 pub use theme::{Rgb, Theme};
 pub use tokens::{Density, Layer, Palette, Tokens, contrast};

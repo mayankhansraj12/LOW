@@ -490,7 +490,8 @@ pub fn session_events() -> Vec<Event> {
         removed,
         edits: 1,
     };
-    let todo = |text: &str, status: TodoStatus| Todo {
+    let todo = |id: u32, text: &str, status: TodoStatus| Todo {
+        id,
         text: text.into(),
         status,
     };
@@ -511,14 +512,15 @@ pub fn session_events() -> Vec<Event> {
         Event::TurnStarted { turn: 1 },
         Event::Todos {
             todos: vec![
-                todo("Reproduce the failure", TodoStatus::Done),
-                todo("Find the cause", TodoStatus::Done),
-                todo("Make peek() scan without advancing", TodoStatus::Done),
+                todo(1, "Reproduce the failure", TodoStatus::Done),
+                todo(2, "Find the cause", TodoStatus::Done),
+                todo(3, "Make peek() scan without advancing", TodoStatus::Done),
                 todo(
+                    4,
                     "Update the parser test's expectation",
                     TodoStatus::InProgress,
                 ),
-                todo("Run the whole suite", TodoStatus::Pending),
+                todo(5, "Run the whole suite", TodoStatus::Pending),
             ],
         },
     ];
@@ -650,6 +652,7 @@ pub fn session_events() -> Vec<Event> {
         Event::Diff {
             path: "src/lexer.rs".into(),
             unified: LEXER_DIFF.into(),
+            rev: "5f1c2a9e07b3d468".into(),
         },
     ]);
     ev

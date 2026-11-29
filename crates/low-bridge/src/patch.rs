@@ -802,6 +802,7 @@ mod property {
                 }
                 20 => Event::Todos {
                     todos: vec![Todo {
+                        id: 1,
                         text: text(&mut self.rng),
                         status: TodoStatus::InProgress,
                     }],

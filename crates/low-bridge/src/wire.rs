@@ -782,6 +782,10 @@ pub struct DiffQuery {
 pub struct Diff {
     pub path: String,
     pub lines: Vec<DiffLine>,
+    /// The file's content the lines were made from (`Event::Diff::rev`): what a hunk revert
+    /// names (`revert_hunks`). Left out by older hosts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rev: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

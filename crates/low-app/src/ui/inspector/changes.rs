@@ -246,7 +246,7 @@ impl ChangesUi {
         file: &FileChangeSummary,
         out: &mut Vec<InspectorAction>,
     ) -> DiffShown {
-        if let Some((path, unified)) = &state.diff
+        if let Some(low_view::ShownDiff { path, unified, .. }) = &state.diff
             && *path == file.path
         {
             if self
