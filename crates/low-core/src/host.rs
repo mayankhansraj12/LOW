@@ -295,6 +295,9 @@ struct Inner {
     pub(crate) usage: Arc<crate::usage::Store>,
     /// Where "Check for latest prices" asks.
     pub(crate) prices_url: Option<String>,
+    /// Whether Allow everything is confirmed, by project folder: one flag each, shared
+    /// with every engine of the project (`EngineConfig::allow_all_acked`).
+    allow_all: Mutex<HashMap<PathBuf, crate::acks::Acked>>,
 }
 
 /// What a banner says of a config.toml that does not read: the file as the user writes
@@ -796,6 +799,7 @@ impl Host {
                 update_api: cfg.update_api,
                 usage,
                 prices_url: cfg.prices_url,
+                allow_all: Mutex::new(HashMap::new()),
             }),
         };
         host.forward_servers();
@@ -930,6 +934,62 @@ impl Host {
         if wrote_config {
             self.reload_config()
                 .map_err(|e| HostError::Invalid(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The flag that says whether Allow everything is confirmed in the project at `folder`,
+    /// shared with its engines; read from `acks.toml` the first time.
+    fn allow_all_flag(&self, folder: &Path) -> crate::acks::Acked {
+        let mut flags = self.inner.allow_all.lock().unwrap();
+        flags
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| crate::acks::Acked::of(&self.inner.paths, folder))
+            .clone()
+    }
+
+    /// What the "Allow everything in <project>?" dialog says (`permissions.allow_all_info`,
+    /// ui-spec 6.15): whether the project has its confirmation already, whether commands
+    /// run inside the OS sandbox, and the `ask` and `deny` rules in force there (config.toml's
+    /// and, for a trusted project, its own). Runs nothing.
+    pub fn allow_all_info(
+        &self,
+        project: &ProjectId,
+    ) -> Result<low_types::AllowAllInfo, HostError> {
+        let project = self.project(project).ok_or(HostError::UnknownProject)?;
+        let sandbox = self.sandbox_status();
+        let (config, _) = wiring::session_config(
+            &self.config(),
+            &self.inner.paths,
+            &project.path,
+            Some(project.trusted),
+        )
+        .map_err(|e| HostError::Invalid(format!("{e:#}")))?;
+        Ok(low_types::AllowAllInfo {
+            acked: self.allow_all_flag(&project.path).get(),
+            sandbox: sandbox.enabled && sandbox.state == low_types::SandboxState::Verified,
+            network: sandbox.network,
+            ask_rules: config.permissions.ask,
+            deny_rules: config.permissions.deny,
+        })
+    }
+
+    /// The user confirmed "Allow everything" in `project` (`permissions.ack_allow_all`):
+    /// keep it in `acks.toml`, and let its sessions, open ones included, choose the mode.
+    /// It chooses nothing by itself.
+    pub fn ack_allow_all(&self, project: &ProjectId) -> Result<(), HostError> {
+        let project = self.project(project).ok_or(HostError::UnknownProject)?;
+        crate::acks::Acks::load(&self.inner.paths).ack(&project.path)?;
+        self.allow_all_flag(&project.path).set(true);
+        Ok(())
+    }
+
+    /// "Forget confirmations" (Settings › Permissions, `permissions.forget_acks`): every
+    /// project asks again before Allow everything. A session in the mode now stays in it.
+    pub fn forget_acks(&self) -> Result<(), HostError> {
+        crate::acks::Acks::load(&self.inner.paths).forget_all()?;
+        for flag in self.inner.allow_all.lock().unwrap().values() {
+            flag.set(false);
         }
         Ok(())
     }
@@ -1738,6 +1798,7 @@ impl Host {
         let label = target.label.clone();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
+        opts.allow_all_acked = Some(self.allow_all_flag(&project.path));
         opts.trusted = Some(project.trusted);
         let ec = wiring::engine_config(&opts, cfg, &self.inner.paths, &target, resume)
             .map_err(|e| HostError::Open(format!("{e:#}")))?;
@@ -3433,6 +3494,75 @@ mod tests {
         wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
         assert_eq!(again.sessions(&p.id).len(), 2);
         assert!(again.sessions_archived(&p.id).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn allow_everything_is_chosen_only_after_the_projects_confirmation() {
+        use low_types::PermissionMode;
+        let (home, host, _rx) = host("allow-all");
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::write(
+            home.join("config/config.toml"),
+            "[permissions]\nask = [\"bash(git push*)\"]\ndeny = [\"bash(rm -rf*)\"]\n",
+        )
+        .unwrap();
+        host.reload_config().unwrap();
+        let dir = home.join("api-server");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let info = host.allow_all_info(&p.id).unwrap();
+        assert!(!info.acked && !info.sandbox);
+        assert_eq!(info.ask_rules, ["bash(git push*)"]);
+        assert_eq!(info.deny_rules, ["bash(rm -rf*)"]);
+        assert!(matches!(
+            host.allow_all_info(&ProjectId("000000000000".into())),
+            Err(HostError::UnknownProject)
+        ));
+
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let (snap, mut events) = s.engine.attach().await.unwrap();
+        assert_eq!(snap.modes.last(), Some(&PermissionMode::AllowAll));
+        // Not confirmed: a notice, and no change.
+        s.engine.send(Op::SetMode {
+            mode: PermissionMode::AllowAll,
+        });
+        let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&e, Event::Notice { text, .. } if text.contains("confirmation")),
+            "{e:?}"
+        );
+        // Confirmed while the session is open: it applies at once, and is kept.
+        host.ack_allow_all(&p.id).unwrap();
+        assert!(host.allow_all_info(&p.id).unwrap().acked);
+        assert!(crate::acks::Acks::load(host.paths()).acked(&dir));
+        s.engine.send(Op::SetMode {
+            mode: PermissionMode::AllowAll,
+        });
+        let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            e,
+            Event::ModeChanged {
+                mode: PermissionMode::AllowAll
+            }
+        );
+        // Forgotten: asked again next time.
+        host.forget_acks().unwrap();
+        assert!(!host.allow_all_info(&p.id).unwrap().acked);
+        assert!(!crate::acks::Acks::load(host.paths()).acked(&dir));
+        host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
 
