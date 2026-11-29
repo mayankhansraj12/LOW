@@ -114,9 +114,6 @@ public enum A11y {
     public static let revertThisFile = "Revert this file"
     /// Revert button.
     public static let revertAll = "Revert all"
-    /// Not in ui-spec 8.3 since F3 (the Review tab's Keep replaces the checkbox): it goes
-    /// with the checkbox.
-    public static let markAsReviewed = "Mark as reviewed"
     /// Diff view.
     public static let diffTemplate = "Diff of {path}"
     /// To-do item.

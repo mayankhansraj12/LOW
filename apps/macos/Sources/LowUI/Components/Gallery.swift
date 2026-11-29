@@ -476,7 +476,7 @@ private struct GalleryToggles: View {
                 ForEach(GalleryState.allCases) { state in
                     Checkbox(state.rawValue, isOn: $off).galleryState(state)
                 }
-                Checkbox(A11y.markAsReviewed, isOn: $on)
+                Checkbox("Checked", isOn: $on)
                 Checkbox("Mixed", isOn: $off, isMixed: true)
             }
             GalleryRow("Radio group") {

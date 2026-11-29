@@ -127,7 +127,7 @@ public struct Checkbox: View {
             fill: nil, outline: state.isHovered ? .textMuted : .borderStrong, mark: nil)
     }
 
-    /// Role, name and state (8.3: "Mark as reviewed", checked).
+    /// Role, name and state (8.3: its label, checked).
     public nonisolated static func descriptor(_ label: String, isOn: Bool, isMixed: Bool = false)
         -> A11yDescriptor
     {

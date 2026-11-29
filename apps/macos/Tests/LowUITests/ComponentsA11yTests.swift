@@ -117,11 +117,11 @@ struct ComponentsA11yTests {
         #expect(TabBar<Int>.panelDescriptor(A11y.review) == A11yDescriptor(.tabPanel, "Review"))
     }
 
-    @Test("reviewed checkbox: a checkbox Mark as reviewed, checked")
+    @Test("checkbox: a checkbox with its label, checked")
     func checkboxes() {
         #expect(
-            Checkbox.descriptor(A11y.markAsReviewed, isOn: true)
-                == A11yDescriptor(.checkbox, "Mark as reviewed", state: .checked))
+            Checkbox.descriptor("Low-memory mode", isOn: true)
+                == A11yDescriptor(.checkbox, "Low-memory mode", state: .checked))
         #expect(Checkbox.descriptor("x", isOn: false, isMixed: true).state == .mixed)
         #expect(LowToggle.descriptor("Low-memory mode", isOn: true).state == .checked)
         let radios = RadioGroup<Int>.descriptor(name: "Mode", labels: ["Ask", "Plan"], selected: 0)
