@@ -329,8 +329,8 @@ public enum ComposerIntent: Hashable, Sendable {
     case manageModels
     /// The plan strip: open the inspector on Plan.
     case openPlan
-    /// The mode picker's last item: Allow everything for this session, at once in a
-    /// confirmed project, else after its dialog (3.1.3).
+    /// The mode picker's last item, or a typed `/mode allow-all`: Allow everything for this
+    /// session, at once in a confirmed project, else after its dialog (3.1.3).
     case allowEverything
 }
 

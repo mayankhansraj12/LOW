@@ -117,6 +117,11 @@ extension AppModel {
             return true
         case .option(.mode, let value):
             guard let mode = PermissionMode(rawValue: value) else { return false }
+            // Allow everything asks first: its dialog, once per project.
+            if mode == .allowAll {
+                await chooseAllowAll()
+                return true
+            }
             return await sendOp(.setMode(mode))
         case .option(.effort, let value):
             return await sendOp(.setReasoning(ReasoningLevel(rawValue: value)))

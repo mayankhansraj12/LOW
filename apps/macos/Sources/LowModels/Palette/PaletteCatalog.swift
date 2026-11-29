@@ -214,13 +214,15 @@ public struct PaletteCatalog: Sendable {
 }
 
 extension PaletteOption {
-    /// The permission modes, as the mode picker lists them (5.17); Auto only when allowed.
+    /// The permission modes, as the mode picker lists them (5.17); Auto only when allowed,
+    /// Allow everything last (choosing it asks first, plan-frontier 3.1.3).
     public static func modes(auto: Bool, current: PermissionMode? = nil) -> [PaletteOption] {
         let all: [(PermissionMode, String, String)] = [
             (.plan, "Plan", "Read-only. LOW proposes, you decide."),
             (.ask, "Ask", "Edits and commands ask first."),
             (.acceptEdits, "Accept edits", "Edits inside the project run. Commands still ask."),
             (.auto, "Auto", "Everything runs except high-risk actions."),
+            (.allowAll, "Allow everything", ComposerModes.about(.allowAll)),
         ]
         return all.filter { auto || $0.0 != .auto }.map {
             PaletteOption($0.0.rawValue, $0.1, detail: $0.2, isCurrent: $0.0 == current)

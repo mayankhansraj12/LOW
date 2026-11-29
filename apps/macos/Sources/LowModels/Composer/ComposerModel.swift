@@ -347,6 +347,11 @@ import Observation
             held = text
             return SendResult(action: .unknown)
         }
+        if ComposerModel.isAllowAllCommand(text), let onIntent {
+            // Through the mode picker's way: the confirmation first (3.1.3).
+            onIntent(.allowEverything)
+            return SendResult(action: .sent)
+        }
         let wasBusy = busy
         sending = true
         arrivedWhileSending = []
@@ -366,6 +371,17 @@ import Observation
         }
         await perform(result)
         return result
+    }
+
+    /// `/mode allow-all` (or one of its other words: `allow_all`, `allowall`, `bypass`,
+    /// `yolo`, in any case), which asks for Allow everything's confirmation instead of
+    /// going to the host as typed.
+    public static func isAllowAllCommand(_ text: String) -> Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+        guard words.count == 2, words[0] == "/mode" else { return false }
+        return ["allow-all", "allow_all", "allowall", "bypass", "yolo"]
+            .contains(words[1].lowercased())
     }
 
     /// A plain message: not a slash command, a `# ` note or a `!` command.
