@@ -6,6 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 pub struct Palette {
     pub theme: Theme,
     truecolor: bool,
+    /// The theme's derived roles (ui-spec.md 3.3): `quiet`, `text_strong`, …
+    derived: low_view::tokens::Derived,
 }
 
 /// Truecolor support, from the usual environment hints.
@@ -30,13 +32,21 @@ pub fn detect_truecolor() -> bool {
 impl Palette {
     pub fn new(theme: Theme) -> Self {
         Self {
+            derived: low_view::Palette::resolve(&theme).derived(),
             theme,
             truecolor: detect_truecolor(),
         }
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
+        self.derived = low_view::Palette::resolve(&theme).derived();
         self.theme = theme;
+    }
+
+    /// The theme draws in the terminal's own colours (mono, `NO_COLOR`): emphasis is
+    /// dim, normal and bold only.
+    pub fn mono(&self) -> bool {
+        self.theme.terminal_default
     }
 
     pub fn set_truecolor(&mut self, truecolor: bool) {
@@ -143,6 +153,45 @@ impl Palette {
         } else {
             s
         }
+    }
+    /// Trace text: what the agent did, receding beside the prose (ui-spec.md 5.20).
+    pub fn quiet(&self) -> Style {
+        let s = self.fg(self.derived.quiet);
+        if self.mono() {
+            s.add_modifier(Modifier::DIM)
+        } else {
+            s
+        }
+    }
+    /// The brightest text: the launch's mark once it locks.
+    pub fn strong(&self) -> Style {
+        let s = self.fg(self.derived.text_strong);
+        if self.mono() {
+            s.add_modifier(Modifier::BOLD)
+        } else {
+            s
+        }
+    }
+    /// The faintest text: the launch's dots as they set out.
+    pub fn disabled(&self) -> Style {
+        let s = self.fg(self.derived.text_disabled);
+        if self.mono() {
+            s.add_modifier(Modifier::DIM)
+        } else {
+            s
+        }
+    }
+    /// A quiet failure mark: a failed step's cross, a failed trace row's.
+    pub fn error_quiet(&self) -> Style {
+        self.fg(self.derived.error_quiet)
+    }
+    /// A quiet success mark: a finished trace row's check.
+    pub fn success_quiet(&self) -> Style {
+        self.fg(self.derived.success_quiet)
+    }
+    /// The rail that joins the steps of one answer.
+    pub fn border_subtle(&self) -> Style {
+        self.fg(self.derived.border_subtle)
     }
     pub fn meter(&self, used: u32, warn: u32, crit: u32) -> Style {
         let c = &self.theme.colors;

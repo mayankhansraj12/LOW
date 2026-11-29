@@ -48,6 +48,26 @@ pub fn bars(cells: usize) -> String {
         .collect()
 }
 
+/// The working light: the bars `cells` wide with the dot at `phase` (0 to 1) along the
+/// lower bar, one half-cell thicker there (Braille dots 7 and 8 under dots 3 and 6), and
+/// the cell it is in, which is drawn in `accent`.
+pub fn working(cells: usize, phase: f32) -> (String, usize) {
+    let halves = 2 * cells.max(1);
+    let at = ((phase.clamp(0.0, 1.0) * (halves - 1) as f32).round() as usize).min(halves - 1);
+    let out = bars(cells)
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            if i != at / 2 {
+                return c;
+            }
+            let bit = if at.is_multiple_of(2) { 0x40 } else { 0x80 };
+            char::from_u32(c as u32 | bit).unwrap_or(c)
+        })
+        .collect();
+    (out, at / 2)
+}
+
 /// The light as one glyph: a ring at rest, a dot otherwise (its colour says which).
 pub fn light(state: Light, ascii: bool) -> &'static str {
     match (state, ascii) {
@@ -97,6 +117,17 @@ mod tests {
             .map(|c| (c as u32 - 0x2800).count_ones() - ((c as u32 - 0x2800) & 0x24).count_ones())
             .sum::<u32>();
         assert_eq!(upper, 13, "{wide}");
+    }
+
+    #[test]
+    fn the_working_dot_glides_along_the_lower_bar() {
+        let (s, at) = working(CELLS, 0.0);
+        assert_eq!((s.as_str(), at), ("⡭⠭⠭⠤⠤", 0));
+        let (s, at) = working(CELLS, 1.0);
+        assert_eq!((s.as_str(), at), ("⠭⠭⠭⠤⢤", 4));
+        let (s, at) = working(CELLS, 0.5);
+        assert_eq!(at, 2);
+        assert_eq!(s.chars().count(), CELLS);
     }
 
     #[test]
