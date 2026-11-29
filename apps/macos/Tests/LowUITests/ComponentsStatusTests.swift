@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LowProtocol
 import SwiftUI
@@ -73,6 +74,77 @@ struct ComponentsStatusTests {
         #expect(Spinner.angle(at: start + 1, interval: 0.125) == 0)
         #expect(Spinner.angle(at: start + 0.25, interval: 0.25) == 45)
         #expect(Spinner.descriptor == A11yDescriptor(.progressIndicator, "Working"))
+    }
+
+    /// The views under `view` of a type, depth first.
+    private func find<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        var out: [T] = []
+        if let v = view as? T { out.append(v) }
+        for sub in view.subviews { out += find(type, in: sub) }
+        return out
+    }
+
+    private func host(_ view: some View, look: Look = Look()) -> (NSWindow, NSView) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: view.environment(\.look, look))
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hosting.layoutSubtreeIfNeeded()
+        return (window, hosting)
+    }
+
+    @Test("the working indicator glides by a layer animation, only while in a window (1.7 #11)")
+    func workingIndicator() throws {
+        let (window, hosting) = host(Spinner(.statusLine, isAnimating: true))
+        defer { window.close() }
+        let mark = try #require(find(WorkingMarkView.self, in: hosting).first)
+        #expect(mark.bounds.width == 16)
+        #expect(abs(mark.bounds.height - 16 * Brand.aspect) <= 0.5, "\(mark.bounds.height)")
+        #expect(mark.isGliding)
+        let glide = try #require(
+            mark.lightLayer.animation(forKey: WorkingMarkView.key) as? CAKeyframeAnimation)
+        #expect(glide.duration == 1.6)
+        #expect(glide.repeatCount == .infinity)
+        #expect(glide.keyTimes == [0, 0.5, 1])
+        let points = (glide.values ?? []).compactMap { ($0 as? NSValue)?.pointValue }
+        // Left end, the hole, the left end; along the lower bar's middle.
+        #expect(points.count == 3)
+        #expect(abs(points[1].x - Brand.hole.x * 16) < 0.01)
+        #expect(abs(points[0].x - (1 - Brand.hole.x) * 16) < 0.01)
+        #expect(points[0] == points[2])
+        #expect(points.allSatisfy { abs($0.y - Brand.hole.y * 16) < 0.01 })
+        // Both layers start together, so the hole and the light stay one.
+        let bars = try #require(mark.barsLayer.animation(forKey: WorkingMarkView.key))
+        #expect(bars.beginTime == glide.beginTime)
+
+        // Out of the window: no animation is left.
+        mark.removeFromSuperview()
+        #expect(!mark.isGliding)
+    }
+
+    @Test("the light's phase runs from the hole mirrored at the left end to the hole")
+    func workingPhase() {
+        #expect(abs(WorkingIndicator.lightX(phase: 1) - Double(Brand.hole.x)) < 1e-9)
+        #expect(abs(WorkingIndicator.lightX(phase: 0) - (1 - Double(Brand.hole.x))) < 1e-9)
+        #expect(WorkingIndicator.steppedInterval == 0.25)
+    }
+
+    @Test("other spinners are still; in the reduced tier the indicator is the stepped glyph")
+    func stillSpinners() {
+        #expect(Spinner(.statusLine, isAnimating: true).isWorkingIndicator)
+        #expect(!Spinner(.row, isAnimating: true).isWorkingIndicator)
+        #expect(!Spinner(.statusLine).isWorkingIndicator)
+        let (window, hosting) = host(
+            Spinner(.statusLine, isAnimating: true), look: Look(reduceMotion: true))
+        defer { window.close() }
+        #expect(find(WorkingMarkView.self, in: hosting).isEmpty)
+        let (w2, h2) = host(Spinner(.row, isAnimating: true))
+        defer { w2.close() }
+        #expect(find(WorkingMarkView.self, in: h2).isEmpty)
     }
 
     @Test("progress bars fill whole points, in the colour of their state")

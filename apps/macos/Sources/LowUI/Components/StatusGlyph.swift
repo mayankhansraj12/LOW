@@ -189,18 +189,21 @@ public enum SpinnerSize: Hashable, Sendable {
     }
 }
 
-/// The spinner (5.9, 3.8): the `spinner` glyph, three quarters of a ring. Only the chat
-/// status line's spinner turns, and in steps: 45 degrees 8 times a second, or 4 while a
-/// local model reads the prompt and in low-memory mode, with no interpolation. Every other
-/// spinner is the still glyph. With "Reduce motion" it does not turn. Its role is a
-/// progress indicator named "Working". Remove it when nothing runs: its timeline exists
-/// only while it is on screen and turning.
+/// The spinner (5.9, 3.8): the `spinner` glyph, three quarters of a ring, still. The chat
+/// status line's animating spinner is the working indicator instead (`WorkingIndicator`):
+/// the mark whose light glides, drawn by the render server, or in the reduced tier the
+/// glyph stepping 45 degrees 4 times a second. Every other spinner is the still glyph
+/// (5.9: rows and other places are still). Its role is a progress indicator named
+/// "Working". Remove it when nothing runs: its animation exists only while it is on screen.
 public struct Spinner: View {
     let size: SpinnerSize
     let isAnimating: Bool
     let isReading: Bool
     @Environment(\.look) private var look
 
+    /// - Parameters:
+    ///   - isAnimating: in the status line, the working indicator; elsewhere still.
+    ///   - isReading: a local model reads the prompt; the indicator is the same.
     public init(_ size: SpinnerSize = .row, isAnimating: Bool = false, isReading: Bool = false) {
         self.size = size
         self.isAnimating = isAnimating
@@ -221,14 +224,13 @@ public struct Spinner: View {
     /// Role and name (8.3).
     public nonisolated static let descriptor = A11yDescriptor(.progressIndicator, A11y.working)
 
+    /// Whether this spinner is the working indicator.
+    public var isWorkingIndicator: Bool { isAnimating && size == .statusLine }
+
     public var body: some View {
         Group {
-            if isAnimating && !look.reduceMotion {
-                let interval = Spinner.interval(look: look, reading: isReading)
-                TimelineView(.periodic(from: .now, by: interval)) { context in
-                    glyph.rotationEffect(
-                        .degrees(Spinner.angle(at: context.date, interval: interval)))
-                }
+            if isWorkingIndicator {
+                WorkingIndicator()
             } else {
                 glyph
             }
