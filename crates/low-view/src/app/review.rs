@@ -856,6 +856,9 @@ pub enum ReviewEffect {
     },
 }
 
+/// The toast after a review comment's close button; its "Undo" brings the comment back.
+pub const COMMENT_DELETED: &str = "Comment deleted";
+
 pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
     let r = &mut m.review;
     // Kept marks live in `app.toml` (`SavedState::kept`): a change saves it.
@@ -926,10 +929,23 @@ pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
             line,
             side,
         } => {
-            if let Some(s) = r.sessions.get_mut(&session) {
-                s.drafts
-                    .retain(|c| !(c.path == path && c.line == line && c.side == side));
-            }
+            let Some(s) = r.sessions.get_mut(&session) else {
+                return Vec::new();
+            };
+            let Some(at) = s
+                .drafts
+                .iter()
+                .position(|c| c.path == path && c.line == line && c.side == side)
+            else {
+                return Vec::new();
+            };
+            // A toast offers it back (the Mac's "Comment deleted · Undo").
+            let comment = s.drafts.remove(at);
+            let undo = super::model::ToastAction {
+                label: "Undo".into(),
+                then: super::action::UiAction::Review(ReviewAction::Comment { session, comment }),
+            };
+            m.toast_with(low_types::Level::Info, COMMENT_DELETED, Some(undo));
         }
         ReviewAction::Send { session } => {
             let Some(s) = r.sessions.get_mut(&session) else {
@@ -1157,6 +1173,55 @@ mod tests {
         assert_eq!(reduce(&mut m, ReviewAction::Prefs(off)), vec![]);
         assert_eq!(m.saved().review, off);
         assert!(!split_at(2000.0, Split::Unified) && split_at(300.0, Split::Split));
+    }
+
+    #[test]
+    fn a_deleted_comment_comes_back_with_the_toast_s_undo() {
+        let mut m = AppModel::new(true);
+        let s = SessionId("s1".into());
+        let comment = ReviewComment {
+            path: "src/lexer.rs".into(),
+            line: 43,
+            text: "use peek_token here".into(),
+            ..Default::default()
+        };
+        reduce(
+            &mut m,
+            ReviewAction::Comment {
+                session: s.clone(),
+                comment: comment.clone(),
+            },
+        );
+        let drop = ReviewAction::DropComment {
+            session: s.clone(),
+            path: comment.path.clone(),
+            line: 43,
+            side: comment.side,
+        };
+        reduce(&mut m, drop.clone());
+        assert!(m.review.of(&s).unwrap().drafts.is_empty());
+        let toast = m.toasts.back().expect("a toast");
+        assert_eq!(toast.text, COMMENT_DELETED);
+        let undo = toast.action.clone().expect("Undo");
+        assert_eq!(undo.label, "Undo");
+        let super::super::action::UiAction::Review(again) = undo.then else {
+            panic!("{:?}", undo.then)
+        };
+        reduce(&mut m, again);
+        assert_eq!(m.review.of(&s).unwrap().drafts, vec![comment]);
+        // Nothing there: no toast.
+        let n = m.toasts.len();
+        reduce(&mut m, drop);
+        reduce(
+            &mut m,
+            ReviewAction::DropComment {
+                session: s.clone(),
+                path: "src/lexer.rs".into(),
+                line: 43,
+                side: Side::default(),
+            },
+        );
+        assert_eq!(m.toasts.len(), n + 1);
     }
 
     #[test]
