@@ -77,6 +77,12 @@ pub struct Cli {
     #[arg(long)]
     pub no_tools: bool,
 
+    /// Attach a file to the `-p` prompt: an image, a PDF, a document, a spreadsheet, text
+    /// (repeatable). `PATH:3-5` sends pages 3 to 5. A file that cannot go stops the run
+    /// with exit code 2.
+    #[arg(long = "attach", value_name = "PATH")]
+    pub attach: Vec<String>,
+
     /// Continue the most recent session in this folder.
     #[arg(short = 'c', long = "continue", global = true)]
     pub continue_last: bool,
@@ -174,6 +180,9 @@ pub enum Cmd {
         id: String,
         #[arg(long, value_enum, default_value_t = ExportFormat::Md)]
         format: ExportFormat,
+        /// Also copy the session's attached files into DIR, as `6-1-report.pdf`.
+        #[arg(long, value_name = "DIR")]
+        files: Option<std::path::PathBuf>,
     },
     /// Manage local GGUF models (llama.cpp).
     Local {
@@ -209,6 +218,16 @@ pub enum SessionsCmd {
         /// Keep the conversation up to this item; all of it when left out.
         #[arg(long, value_name = "ITEM")]
         at: Option<u64>,
+    },
+    /// Export a session as Markdown or JSON, as `low export` does.
+    Export {
+        /// Session id (see `low sessions`), or a unique start of it.
+        id: String,
+        #[arg(long, value_enum, default_value_t = ExportFormat::Md)]
+        format: ExportFormat,
+        /// Also copy the session's attached files into DIR, as `6-1-report.pdf`.
+        #[arg(long, value_name = "DIR")]
+        files: Option<std::path::PathBuf>,
     },
 }
 

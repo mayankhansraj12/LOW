@@ -554,12 +554,19 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
     match cell.kind {
         CellKind::User => {
             out.push(Line::from(""));
-            out.extend(wrap(
-                vec![s(cell.text.clone(), pal.user())],
-                width,
-                vec![s("› ", pal.user().add_modifier(Modifier::BOLD))],
-                vec![s("  ", pal.user())],
-            ));
+            if !cell.text.trim().is_empty() || cell.files.is_empty() {
+                out.extend(wrap(
+                    vec![s(cell.text.clone(), pal.user())],
+                    width,
+                    vec![s("› ", pal.user().add_modifier(Modifier::BOLD))],
+                    vec![s("  ", pal.user())],
+                ));
+            } else {
+                out.push(Line::from(s("›", pal.user().add_modifier(Modifier::BOLD))));
+            }
+            for card in &cell.files {
+                out.push(file_line(card, width, pal));
+            }
         }
         CellKind::Assistant => {
             out.push(Line::from(""));
@@ -928,12 +935,23 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     };
     let todo_rows = if app.state.todos.is_empty() { 0 } else { 1 };
     let queued_rows = if app.state.queued.is_empty() { 0 } else { 1 };
-    let [header, body, todos, queued, activity, composer, status] = Layout::vertical([
+    let tray_rows = app.tray.files.len() as u16;
+    let [
+        header,
+        body,
+        todos,
+        queued,
+        activity,
+        tray,
+        composer,
+        status,
+    ] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(todo_rows),
         Constraint::Length(queued_rows),
         Constraint::Length(1),
+        Constraint::Length(tray_rows),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(1),
     ])
@@ -948,6 +966,10 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_queued(f, app, queued);
     }
     draw_activity(f, app, activity);
+    if tray_rows > 0 {
+        let lines = tray_lines(app, tray.width as usize);
+        f.render_widget(Paragraph::new(lines), tray);
+    }
     draw_composer(f, app, composer);
     draw_status(f, app, status);
     // A modal takes the keys first, so it is drawn over everything.
@@ -1149,6 +1171,108 @@ pub fn fit(spans: Vec<Span<'static>>, width: usize, pal: &Palette) -> Vec<Span<'
     out
 }
 
+/// A sent file under its message (plan-attachments 7.13), with the marker and style of
+/// a mention: `  ▸ report.pdf · PDF · 12 pages · as text        #6.f2`.
+pub fn file_line(card: &low_types::FileCard, width: usize, pal: &Palette) -> Line<'static> {
+    let facts = match card.state {
+        Some(st) => low_view::attach::gone(st).to_string(),
+        None if card.kind == low_types::FileKind::Image
+            && card.facts.starts_with(|c: char| c.is_ascii_digit()) =>
+        {
+            format!("image {}", card.facts)
+        }
+        None => card.facts.clone(),
+    };
+    let name_style = if card.state.is_some() {
+        pal.muted()
+    } else {
+        pal.text()
+    };
+    let handle = card.handle.to_string();
+    let room = width.saturating_sub(handle.width() + 2);
+    let mut spans = fit(
+        vec![
+            s("  ▸ ", pal.muted()),
+            s(card.name.clone(), name_style),
+            s(format!(" · {facts}"), pal.muted()),
+        ],
+        room,
+        pal,
+    );
+    let used: usize = spans.iter().map(|s| s.content.width()).sum();
+    let pad = width.saturating_sub(used + handle.width()).max(2);
+    spans.push(s(" ".repeat(pad), pal.muted()));
+    spans.push(s(handle, pal.quiet()));
+    Line::from(spans)
+}
+
+/// The tray (plan-attachments 7.13): a line a file above the message box, in the dim
+/// style of the queued rows. A file that waits for a choice has `!` and its way out.
+///
+/// ```text
+///  files  1  screenshot.png   1456 × 819 · ~1.6K tok
+///         2  report.pdf       PDF · 12 pages · as text · ~9.1K tok
+///      !  3  scan.pdf         no text; this model does not read images    /detach 3
+/// ```
+pub fn tray_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+    let pal = &app.pal;
+    let files = &app.tray.files;
+    let name_w = files
+        .iter()
+        .map(|f| low_view::attach::middle(&f.name, 24).width())
+        .max()
+        .unwrap_or(0);
+    let num_w = files.len().to_string().len();
+    let mut out = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let held = f.held();
+        let error = f
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.level == low_types::Level::Error);
+        let lead = if held {
+            vec![
+                s("     ", pal.muted()),
+                s("!", if error { pal.error() } else { pal.warning() }),
+                s(" ", pal.muted()),
+            ]
+        } else if i == 0 {
+            vec![s(" files ", pal.muted())]
+        } else {
+            vec![s("       ", pal.muted())]
+        };
+        let name = low_view::attach::middle(&f.name, 24);
+        let pad = name_w.saturating_sub(name.width());
+        let mut spans = lead;
+        spans.push(s(format!(" {:>num_w$}  ", i + 1), pal.muted()));
+        spans.push(s(
+            format!("{name}{}   ", " ".repeat(pad)),
+            if held { pal.text() } else { pal.muted() },
+        ));
+        let facts = crate::files::row_facts(f);
+        if held {
+            let way = format!("/detach {}", i + 1);
+            let used: usize = spans.iter().map(|s| s.content.width()).sum();
+            let room = width.saturating_sub(used + way.width() + 4);
+            let body = fit(vec![s(facts, pal.text())], room, pal);
+            let body_w: usize = body.iter().map(|s| s.content.width()).sum();
+            spans.extend(body);
+            let gap = width.saturating_sub(used + body_w + way.width()).max(2);
+            spans.push(s(" ".repeat(gap), pal.muted()));
+            spans.push(s(way, pal.muted()));
+        } else {
+            let used: usize = spans.iter().map(|s| s.content.width()).sum();
+            spans.extend(fit(
+                vec![s(facts, pal.muted())],
+                width.saturating_sub(used),
+                pal,
+            ));
+        }
+        out.push(Line::from(spans));
+    }
+    out
+}
+
 /// The waiting messages, oldest first, and how to send the oldest now.
 fn draw_queued(f: &mut Frame, app: &App, area: Rect) {
     let pal = &app.pal;
@@ -1235,7 +1359,23 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
     let pal = &app.pal;
     let st = &app.state;
     let secs = st.phase_since.elapsed().as_secs();
-    let line = if !st.busy {
+    let line = if !st.busy && !app.tray.is_empty() {
+        // With files in the tray: what holds Enter, else what the files cost.
+        match app.tray.hold() {
+            Some(h) if h.choice => Line::from(vec![
+                s("  ! ", pal.warning()),
+                s(
+                    clip(&h.words, (area.width as usize).saturating_sub(4)),
+                    pal.text(),
+                ),
+            ]),
+            Some(h) => Line::from(s(format!("  {}", h.words), pal.muted())),
+            None => {
+                let room = crate::files::room(&app.state);
+                Line::from(s(format!("  {}", app.tray.total_line(&room)), pal.muted()))
+            }
+        }
+    } else if !st.busy {
         Line::from(s(
             "  Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc stop",
             pal.muted(),

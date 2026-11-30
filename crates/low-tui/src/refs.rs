@@ -1,5 +1,6 @@
 //! `#` completion in the composer (plan-frontier 3.5): `#` after a space, or `#6` and
-//! `#6.` anywhere, completes the handles of the conversation's turns and tool results.
+//! `#6.` anywhere, completes the handles of the conversation's turns, tool results and
+//! attached files (`#6.f1`, plan-attachments 7.13).
 //! `# ` at the start of a line stays "remember a note".
 
 use low_view::state::{Cell, CellKind};
@@ -30,7 +31,10 @@ pub fn complete(text: &str, cells: &[Cell]) -> Completion {
     let Some(digits) = word.strip_prefix('#') else {
         return Completion::None;
     };
-    if !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+    if !digits
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.' || c == 'f')
+    {
         return Completion::None;
     }
     // A lone `#` completes only after a space: at the start it begins a note.
@@ -39,6 +43,13 @@ pub fn complete(text: &str, cells: &[Cell]) -> Completion {
     }
     let mut seen: Vec<(String, String)> = Vec::new();
     for c in cells.iter().rev() {
+        // A message's files, last first, after the turns and calls that came later.
+        for card in c.files.iter().rev() {
+            let handle = card.handle.to_string();
+            if handle[1..].starts_with(digits) && !seen.iter().any(|(s, _)| *s == handle) {
+                seen.push((handle, short(&card.name)));
+            }
+        }
         let Some(h) = c.handle else { continue };
         let handle = h.to_string();
         if !handle[1..].starts_with(digits) {
@@ -80,6 +91,11 @@ fn about(c: &Cell) -> String {
         CellKind::Tool => c.title.as_str(),
         _ => c.text.lines().next().unwrap_or(""),
     };
+    short(words)
+}
+
+/// At most 32 characters of `words`.
+fn short(words: &str) -> String {
     let words = words.trim();
     if words.chars().count() <= 32 {
         words.to_string()

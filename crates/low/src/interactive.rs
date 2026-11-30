@@ -117,6 +117,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         acked: ec.allow_all_acked.clone(),
     };
     let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
+    // One store of attached files, for the engine and `/attach` (plan-attachments 4.3).
+    let files = low_core::attach::Store::open(&paths, &cfg.attachments);
     // `/model` moves the session to another model; those load through a hub of its own.
     let (handle, hub) = {
         let _rt = rt.enter();
@@ -125,6 +127,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         let extras = engine::Extras {
             models: Some(models),
             local_events: Some(hub.subscribe()),
+            files: Some(files.clone()),
             ..low_core::wiring::extras(&ec, &shared)
         };
         (engine::spawn_with(ec, extras), hub)
@@ -155,6 +158,10 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             plans: plans.clone(),
             mouse: Some(cfg.ui.mouse),
             allow_all: Some(Box::new(allow_all.clone())),
+            files: Some(std::sync::Arc::new(crate::attach_cmd::CliFiles {
+                store: files.clone(),
+                rt: rt.handle().clone(),
+            })),
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),
@@ -331,7 +338,7 @@ pub fn plan_accounts(
 /// The paced scripted model of `LOW_MOCK_SCRIPT` (plan 4.1, the real-terminal layer of
 /// T1's repro): every request is answered with the file's text, one line every
 /// `LOW_MOCK_PACE_MS` (40 by default), after a short reasoning block.
-mod paced {
+pub mod paced {
     use low_providers::mock::{MockProvider, MockReply};
     use low_providers::{
         CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
@@ -452,6 +459,14 @@ mod paced {
 
         fn cache_profile(&self) -> CacheProfile {
             self.inner.cache_profile()
+        }
+
+        fn input_limits(
+            &self,
+            model: &str,
+            caps: Option<&low_types::Capabilities>,
+        ) -> low_types::InputLimits {
+            self.inner.input_limits(model, caps)
         }
     }
 

@@ -137,6 +137,12 @@ pub struct App {
     pub skills: Vec<low_types::SkillInfo>,
     /// LOW's folders, for `/fork`; `None` in an embedder that did not say.
     pub paths: Option<low_core::config::Paths>,
+    /// Stages and plans attached files; `None`: this view cannot attach files.
+    pub files: Option<std::sync::Arc<dyn crate::files::FileHost>>,
+    /// The files that go with the next message.
+    pub tray: crate::files::Tray,
+    /// The transcript's files as the engine committed them, for `/files`.
+    pub known: crate::files::Known,
 }
 
 impl App {
@@ -194,6 +200,9 @@ impl App {
             places: (None, Vec::new()),
             skills: Vec::new(),
             paths: None,
+            files: None,
+            tray: Default::default(),
+            known: Default::default(),
         }
     }
 
@@ -371,6 +380,17 @@ impl App {
         {
             return;
         }
+        // A file dragged onto the terminal: its path, as `@path` or into the tray.
+        if let Some(host) = self.files.clone() {
+            let cwd = PathBuf::from(&self.state.session.cwd);
+            if let Some(p) = crate::files::pasted(text, &cwd, host.as_ref()) {
+                self.composer.insert_str(&p.text);
+                for path in p.attach {
+                    self.attach_path(path, crate::files::SendOpts::default());
+                }
+                return;
+            }
+        }
         self.composer.insert_str(text);
     }
 
@@ -532,8 +552,11 @@ impl App {
             KeyCode::PageUp => self.scroll_by(-self.page()),
             KeyCode::PageDown => self.scroll_by(self.page()),
             KeyCode::Tab => {
-                // Complete a handle (`#6.3`) or a slash command.
+                // Complete a handle (`#6.3`), a path (`/attach`, `@`) or a slash command.
                 let t = self.composer.text();
+                if self.complete_path(&t) {
+                    return;
+                }
                 match crate::refs::complete(&t, &self.state.cells) {
                     crate::refs::Completion::One(text) => {
                         self.composer.set_text(&text);
@@ -565,6 +588,18 @@ impl App {
 
     fn submit(&mut self, h: &dyn OpSender) {
         if self.composer.is_empty() {
+            // Files alone are a message too.
+            if !self.tray.is_empty()
+                && !self
+                    .state
+                    .pending
+                    .front()
+                    .is_some_and(|p| matches!(p, Pending::Ask(_)))
+            {
+                self.follow();
+                self.send_message(String::new(), "", h);
+                return;
+            }
             self.send_queued_now(h);
             return;
         }
@@ -582,13 +617,7 @@ impl App {
         if !slash::is_builtin(&text)
             && let Some(expanded) = commands::expand(&self.commands, &text)
         {
-            if self.state.busy {
-                self.state.note(
-                    Level::Info,
-                    "queued: it will be sent when the current turn finishes",
-                );
-            }
-            h.send(Op::user(expanded));
+            self.send_message(expanded, &text, h);
             return;
         }
         if let Some(on) = mouse_command(&text) {
@@ -677,10 +706,11 @@ impl App {
                 self.state.note(Level::Info, text);
             }
             Some(UiCommand::Fork) => self.fork(),
-            // The CLI-TUI lane attaches files (plan-attachments 7.13).
-            Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => {
-                self.state
-                    .note(Level::Info, "attaching files is not built yet");
+            Some(UiCommand::Attach(args)) => self.attach(&args),
+            Some(UiCommand::Detach(n)) => self.detach(n),
+            Some(UiCommand::Files) => {
+                let words = self.files_words();
+                self.state.note(Level::Info, words);
             }
             None => {
                 let text = text
@@ -688,13 +718,8 @@ impl App {
                     .filter(|_| text.starts_with("//"))
                     .map(str::to_string)
                     .unwrap_or(text);
-                if self.state.busy {
-                    self.state.note(
-                        Level::Info,
-                        "queued: it will be sent when the current turn finishes",
-                    );
-                }
-                h.send(Op::user(text));
+                let typed = text.clone();
+                self.send_message(text, &typed, h);
             }
         }
     }
@@ -753,6 +778,224 @@ impl App {
                 .note(Level::Warn, format!("cannot fork this session: {e}")),
         }
     }
+}
+
+/// Attached files (plan-attachments 7.13).
+impl App {
+    /// Send `text` with the tray's files. While a file is read or waits for a choice
+    /// nothing is sent: `typed` goes back in the box and the way out is said.
+    fn send_message(&mut self, text: String, typed: &str, h: &dyn OpSender) {
+        if let Some(hold) = self.tray.hold() {
+            self.composer.set_text(typed);
+            let level = if hold.choice {
+                Level::Warn
+            } else {
+                Level::Info
+            };
+            self.state.note(level, hold.words);
+            return;
+        }
+        let files = self.tray.sends();
+        if self.state.busy {
+            self.state.note(
+                Level::Info,
+                "queued: it will be sent when the current turn finishes",
+            );
+        }
+        if files.is_empty() {
+            h.send(Op::user(text));
+            return;
+        }
+        self.tray.files.clear();
+        self.tray.total = None;
+        h.send(Op::UserMessage {
+            text,
+            images: Vec::new(),
+            files,
+        });
+    }
+
+    /// `/attach <path>… [flags]`; alone, the tray.
+    fn attach(&mut self, args: &str) {
+        let (words, opts) = match crate::files::parse_attach(args) {
+            Ok(v) => v,
+            Err(e) => {
+                self.state.note(Level::Warn, e);
+                return;
+            }
+        };
+        if words.is_empty() {
+            if opts.is_default() {
+                let room = crate::files::room(&self.state);
+                let report = crate::files::tray_report(&self.tray, &room);
+                self.state.note(Level::Info, report);
+            } else {
+                self.state.note(
+                    Level::Warn,
+                    "name the file the flags are for: /attach <path> --text",
+                );
+            }
+            return;
+        }
+        if self.files.is_none() {
+            self.state.note(
+                Level::Info,
+                "this view cannot attach files; use the app's composer, or `low` in a terminal",
+            );
+            return;
+        }
+        let cwd = PathBuf::from(&self.state.session.cwd);
+        for w in words {
+            let path = crate::files::resolve(&w, &cwd);
+            // A file in the tray already: the flags change how it goes.
+            if let Some(i) = self.tray.find(&path, &w) {
+                if opts.is_default() {
+                    let name = self.tray.files[i].name.clone();
+                    self.state
+                        .note(Level::Info, format!("{name} is attached already"));
+                } else {
+                    self.tray.files[i].opts = opts.clone();
+                }
+                continue;
+            }
+            if let Some(why) = crate::files::not_a_file(&path, &w) {
+                self.state.note(Level::Warn, why);
+                continue;
+            }
+            self.attach_path(path, opts.clone());
+        }
+        self.replan();
+    }
+
+    /// Put `path` in the tray and start reading it; at most ten files a message.
+    pub fn attach_path(&mut self, path: PathBuf, opts: crate::files::SendOpts) {
+        let Some(host) = self.files.clone() else {
+            return;
+        };
+        if self.tray.files.len() >= low_types::FILES_PER_MESSAGE {
+            self.state.note(Level::Warn, low_view::attach::too_many(1));
+            return;
+        }
+        self.tray.add(&host, path, opts);
+    }
+
+    /// `/detach <n>`, `/detach all`.
+    fn detach(&mut self, n: Option<u32>) {
+        match n {
+            None if self.tray.is_empty() => self.state.note(Level::Info, "no files are attached"),
+            None => {
+                let k = self.tray.files.len();
+                self.tray.files.clear();
+                self.state.note(
+                    Level::Info,
+                    format!("took back {k} {}", if k == 1 { "file" } else { "files" }),
+                );
+            }
+            Some(n) if (n as usize) <= self.tray.files.len() => {
+                let f = self.tray.files.remove(n as usize - 1);
+                self.state
+                    .note(Level::Info, format!("took back {}", f.name));
+            }
+            Some(n) => self
+                .state
+                .note(Level::Info, format!("there is no file {n} in the tray")),
+        }
+        self.replan();
+    }
+
+    /// `/files`: the files in context with their tokens.
+    fn files_words(&self) -> String {
+        let limits = self.state.inputs.clone().unwrap_or_default();
+        let room = crate::files::room(&self.state);
+        let host = self.files.clone();
+        let plan = |b: &low_types::FileBlock| host.as_ref().map(|h| h.plan(b, &limits, &room));
+        crate::files::files_report(
+            &self.state.cells,
+            &self.known,
+            self.state.meter.epoch,
+            &plan,
+        )
+    }
+
+    /// Tab on a path: `/attach`'s last word, or an `@` mention's. `false` when the text
+    /// does not end in one.
+    fn complete_path(&mut self, text: &str) -> bool {
+        use crate::files::PathCompletion as P;
+        let attach = text.starts_with("/attach ");
+        let start = text
+            .rfind(char::is_whitespace)
+            .map(|i| i + text[i..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(0);
+        // `/attach`'s path may hold escaped spaces: complete from the last unescaped one.
+        let start = if attach {
+            last_word_start(text).max("/attach ".len())
+        } else {
+            start
+        };
+        let word = &text[start..];
+        let (lead, word) = match word.strip_prefix('@') {
+            Some(rest) if !attach => ("@", rest),
+            _ if attach && !word.starts_with("--") => ("", word),
+            _ => return false,
+        };
+        let cwd = PathBuf::from(&self.state.session.cwd);
+        match crate::files::complete_path(word, &cwd) {
+            P::One(done) => {
+                // A mention ends at a space: a file's is added, a folder's is not.
+                self.composer
+                    .set_text(&format!("{}{lead}{done}", &text[..start]));
+            }
+            P::Many(common, names) => {
+                if common.len() > word.len() {
+                    self.composer
+                        .set_text(&format!("{}{lead}{common}", &text[..start]));
+                }
+                self.state.note(Level::Info, names.join("  "));
+            }
+            P::Nothing => self.state.note(Level::Info, "no file there has that name"),
+        }
+        true
+    }
+
+    /// Plan the tray again for the session's model and room.
+    pub fn replan(&mut self) {
+        let Some(host) = self.files.clone() else {
+            return;
+        };
+        if self.tray.is_empty() {
+            self.tray.total = None;
+            return;
+        }
+        let limits = self.state.inputs.clone().unwrap_or_default();
+        let room = crate::files::room(&self.state);
+        self.tray.plan(host.as_ref(), &limits, &room);
+    }
+
+    /// A report from a file's reader.
+    pub fn on_staging(&mut self, token: u64, s: crate::files::Staging) {
+        match self.tray.on_staging(token, s) {
+            Some(Ok(_)) => self.replan(),
+            Some(Err(why)) => {
+                self.state.note(Level::Warn, why);
+                self.replan();
+            }
+            None => {}
+        }
+    }
+}
+
+/// Where the last word of `text` starts, a backslash-escaped space kept inside it.
+fn last_word_start(text: &str) -> usize {
+    let b = text.as_bytes();
+    let mut i = b.len();
+    while i > 0 {
+        let c = b[i - 1];
+        if c == b' ' && !(i >= 2 && b[i - 2] == b'\\') {
+            break;
+        }
+        i -= 1;
+    }
+    i
 }
 
 /// `/skills`: each skill with its description and where it is from, or how to add one.

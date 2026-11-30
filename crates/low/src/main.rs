@@ -2,6 +2,7 @@
 
 mod agent_print;
 mod app_cmd;
+mod attach_cmd;
 mod auth_cmd;
 mod cli;
 mod doctor;
@@ -76,6 +77,10 @@ fn main() -> ExitCode {
             }
         };
     }
+    if cli.print.is_none() && !cli.attach.is_empty() {
+        eprintln!("low: --attach goes with -p; in the terminal interface, use /attach");
+        return ExitCode::from(2);
+    }
     let interactive_cmd = cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui));
     if interactive_cmd {
         return match interactive::run(&rt, cli, paths) {
@@ -108,9 +113,14 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     }
     if let Some(prompt) = cli.print.clone() {
         let prompt = agent_print::with_stdin(prompt)?;
-        let target =
-            low_core::wiring::resolve(&cli.model_request(), &cfg, &paths, &local_cmd::progress)
-                .await?;
+        // `LOW_MOCK_SCRIPT=<file>` (hidden): the scripted model, as in the terminal.
+        let target = match interactive::paced::from_env() {
+            Some(t) => t,
+            None => {
+                low_core::wiring::resolve(&cli.model_request(), &cfg, &paths, &local_cmd::progress)
+                    .await?
+            }
+        };
         let owned = target.owned_server.clone();
         let result = if cli.no_tools {
             print::run_plain(&cli, &cfg, &paths, target, prompt).await
@@ -134,7 +144,12 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         Some(Cmd::Sessions {
             cmd: Some(cli::SessionsCmd::Fork { id, at }),
         }) => sessions_cmd::fork(&paths, &id, at),
-        Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
+        Some(Cmd::Sessions {
+            cmd: Some(cli::SessionsCmd::Export { id, format, files }),
+        })
+        | Some(Cmd::Export { id, format, files }) => {
+            sessions_cmd::export(&paths, &cfg, &id, format, files.as_deref())
+        }
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
         Some(Cmd::Mcp { cmd }) => mcp_cmd::run(cmd, &paths, &cfg).await,
         Some(Cmd::Usage(args)) => usage_cmd::run(args, cli.model.as_deref(), &paths, &cfg).await,

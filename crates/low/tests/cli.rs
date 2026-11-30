@@ -273,3 +273,195 @@ fn auth_status_shows_every_provider_without_keys_or_secrets() {
     assert!(text.contains("key from $ANTHROPIC_API_KEY"), "{text}");
     assert!(!text.contains(secret) && !stderr(&out).contains(secret));
 }
+
+/// A one-page PDF with a line of text, written here with correct offsets.
+fn one_page_pdf() -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        {
+            // Over 200 characters: a page with a text layer.
+            let lines: String = (0..8)
+                .map(|i| {
+                    format!(
+                        "BT /F1 12 Tf 72 {} Td (Finding {i}: the parser recovers from a missing \
+                         semicolon.) Tj ET\n",
+                        700 - 20 * i
+                    )
+                })
+                .collect();
+            let stream = lines.trim_end();
+            format!(
+                "<< /Length {} >>\nstream\n{stream}\nendstream",
+                stream.len()
+            )
+        },
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+
+impl Home {
+    /// `low -p PROMPT ARGS` against the scripted model, which answers `answer`.
+    fn print_with_mock(&self, prompt: &str, args: &[&str], answer: &str) -> Output {
+        let script = self.root.join("script.txt");
+        std::fs::write(&script, answer).unwrap();
+        let mut all = vec!["-p", prompt];
+        all.extend_from_slice(args);
+        self.command(&all)
+            .env("LOW_MOCK_SCRIPT", &script)
+            .env("LOW_MOCK_PACE_MS", "0")
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn an_attached_file_that_cannot_go_stops_the_run_with_exit_code_2() {
+    let h = Home::new("attno");
+    std::fs::create_dir_all(h.project().join("folder")).unwrap();
+
+    let out = h.print_with_mock("Summarise", &["--attach", "missing.pdf"], "never");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(stderr(&out).trim(), "missing.pdf was not found.");
+    assert!(stdout(&out).is_empty(), "no answer: nothing was sent");
+
+    let out = h.print_with_mock("Summarise", &["--attach", "folder"], "never");
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out).trim(),
+        "LOW attaches files. Mention a folder with @ instead."
+    );
+
+    // Without -p there is nothing to attach to.
+    let out = h.low(&["--attach", "missing.pdf"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("--attach goes with -p"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+#[ignore = "needs the store (ENG) and the readers (ATTACH); the close turns it on"]
+fn print_sends_one_attached_pdf_to_the_mock() {
+    let h = Home::new("attpdf");
+    std::fs::write(h.project().join("one-page.pdf"), one_page_pdf()).unwrap();
+    let out = h.print_with_mock(
+        "Summarise the findings",
+        &["--attach", "one-page.pdf", "--output-format", "json"],
+        "The parser recovers.",
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = v["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{v}");
+    assert_eq!(files[0]["name"], "one-page.pdf");
+    assert_eq!(files[0]["kind"], "pdf");
+    assert!(files[0]["sent"].is_string() && files[0]["tokens"].as_u64() > Some(0));
+    assert_eq!(v["result"], "The parser recovers.");
+}
+
+#[test]
+fn export_copies_the_attached_files_by_turn_and_number() {
+    use low_types::{
+        BlobId, ContentBlock, FileBlock, FileKind, ItemId, Message, Origin, Role, TokenCount,
+        TranscriptItem,
+    };
+    let h = Home::new("expf");
+    let key = low_core::engine::project_key(&h.project());
+    let id = "20261130-1015-k3f9aq";
+    let paths = h.paths();
+    let mut log =
+        SessionLog::open(&paths.sessions_dir().join(&key).join(format!("{id}.jsonl"))).unwrap();
+    log.append(&Record::Session {
+        forked_from: None,
+        profile: None,
+        v: 1,
+        id: SessionId(id.into()),
+        cwd: h.project().display().to_string(),
+        created: "2026-11-30T10:15:00Z".into(),
+        model: "mock/scripted".into(),
+        low: env!("CARGO_PKG_VERSION").into(),
+    })
+    .unwrap();
+    let pdf = one_page_pdf();
+    let blob = BlobId("9f2c".repeat(16));
+    log.append(&Record::Item {
+        item: TranscriptItem {
+            id: ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: Origin::User,
+            message: Message::new(
+                Role::User,
+                vec![
+                    ContentBlock::File(FileBlock {
+                        blob: blob.clone(),
+                        name: "report.pdf".into(),
+                        media_type: "application/pdf".into(),
+                        kind: FileKind::Pdf,
+                        bytes: pdf.len() as u64,
+                        facts: Default::default(),
+                        n: 1,
+                        form: Default::default(),
+                        part: None,
+                        edge: None,
+                    }),
+                    ContentBlock::Text {
+                        text: "Summarise the findings.".into(),
+                    },
+                ],
+            ),
+            tokens: TokenCount::default(),
+            shown: Default::default(),
+        },
+    })
+    .unwrap();
+    drop(log);
+    // The store's copy, where the store keeps it (plan-attachments 4.3).
+    let stored = paths
+        .files_dir()
+        .join("blobs")
+        .join("9f")
+        .join(blob.as_str());
+    std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
+    std::fs::write(&stored, &pdf).unwrap();
+
+    let dir = h.root.join("exported");
+    let out = h.low(&["sessions", "export", id, "--files", dir.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("Summarise the findings."),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(std::fs::read(dir.join("1-1-report.pdf")).unwrap(), pdf);
+    assert!(
+        stderr(&out).contains("copied 1 attached file"),
+        "{}",
+        stderr(&out)
+    );
+}

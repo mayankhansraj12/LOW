@@ -118,10 +118,35 @@ pub async fn run(
 ) -> anyhow::Result<ExitCode> {
     let ec = engine_config(cli, cfg, paths, &target, true, resume)?;
     let shared = low_core::wiring::Shared::new(paths, low_core::secrets::Keys::new(paths));
-    let extras = low_core::wiring::extras(&ec, &shared);
+    let store = low_core::attach::Store::open(paths, &cfg.attachments);
+    let extras = engine::Extras {
+        files: Some(store.clone()),
+        ..low_core::wiring::extras(&ec, &shared)
+    };
     let handle = engine::spawn_with(ec, extras);
     let Some((snapshot, mut rx)) = handle.attach().await else {
         bail!("the engine stopped unexpectedly")
+    };
+    // `--attach`: every file staged and planned before any request; one that cannot go
+    // stops the run (plan-attachments 7.13).
+    let attached = if cli.attach.is_empty() {
+        crate::attach_cmd::Attached::default()
+    } else {
+        let limits = snapshot
+            .inputs
+            .clone()
+            .unwrap_or_else(|| target.provider.input_limits(&target.model, None));
+        let room = crate::attach_cmd::room(&snapshot, &limits, target.read_tps);
+        let cwd = std::env::current_dir()?;
+        match crate::attach_cmd::stage_all(&store, &cli.attach, &cwd, &limits, &room).await {
+            Ok(a) => a,
+            Err(why) => {
+                eprintln!("{why}");
+                handle.send(Op::Shutdown);
+                shared.mcp.shutdown().await;
+                return Ok(ExitCode::from(2));
+            }
+        }
     };
     {
         let h = handle.clone();
@@ -134,7 +159,11 @@ pub async fn run(
             }
         });
     }
-    handle.send(Op::user(prompt));
+    handle.send(Op::UserMessage {
+        text: prompt,
+        images: Vec::new(),
+        files: attached.sends(),
+    });
 
     let tty = std::io::stderr().is_terminal();
     let (dim, reset) = if tty { (DIM, RESET) } else { ("", "") };
@@ -145,7 +174,23 @@ pub async fn run(
     let mut needs_permission = 0u32;
     let mut at_line_start = true;
     let mut finished: Option<(StopReason, TurnStats)> = None;
+    let mut started = false;
     while let Some(ev) = rx.recv().await {
+        // A message with files the engine will not send ends no turn: say why and stop.
+        if let Event::Notice { level, text } = &ev
+            && !started
+            && !attached.is_empty()
+            && *level != Level::Info
+            && crate::attach_cmd::refuses(text, &attached)
+        {
+            eprintln!("{text}");
+            handle.send(Op::Shutdown);
+            shared.mcp.shutdown().await;
+            return Ok(ExitCode::from(2));
+        }
+        if matches!(ev, Event::TurnStarted { .. }) {
+            started = true;
+        }
         if fmt == OutputFormat::StreamJson {
             writeln!(out, "{}", serde_json::to_string(&ev)?)?;
             out.flush()?;
@@ -262,7 +307,7 @@ pub async fn run(
             }
         }
         OutputFormat::Json => {
-            let v = json!({
+            let mut v = json!({
                 "result": last_text,
                 "session_id": snapshot.session.id,
                 "model": target.label,
@@ -274,6 +319,9 @@ pub async fn run(
                 "permission_denials": needs_permission,
                 "is_error": matches!(reason, StopReason::Other { .. } | StopReason::ContextOverflow),
             });
+            if !attached.is_empty() {
+                v["files"] = attached.json();
+            }
             writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
         }
         OutputFormat::StreamJson => {}

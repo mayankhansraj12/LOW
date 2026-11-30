@@ -111,7 +111,54 @@ pub async fn run_plain(
     target: Target,
     prompt: String,
 ) -> anyhow::Result<ExitCode> {
-    let mut req = ChatRequest::simple(target.model.clone(), vec![Message::user_text(prompt)]);
+    // `--attach`: staged and planned before the request, then expanded into it as the
+    // engine would (plan-attachments 7.13).
+    let (messages, attached) = if cli.attach.is_empty() {
+        (
+            vec![Message::user_text(prompt)],
+            crate::attach_cmd::Attached::default(),
+        )
+    } else {
+        let store = low_core::attach::Store::open(paths, &cfg.attachments);
+        let limits = target.provider.input_limits(&target.model, None);
+        let room = low_types::Room {
+            model: target.model.clone(),
+            free_tokens: target.window.saturating_sub(cli.max_tokens),
+            bytes_per_token: 4.0,
+            read_tps: target.read_tps,
+            input_usd_per_mtok: target.pricing.as_ref().map(|r| r.input),
+            files_bytes: 0,
+            files_room: limits.files_room,
+        };
+        let cwd = std::env::current_dir()?;
+        let attached =
+            match crate::attach_cmd::stage_all(&store, &cli.attach, &cwd, &limits, &room).await {
+                Ok(a) => a,
+                Err(why) => {
+                    eprintln!("{why}");
+                    return Ok(ExitCode::from(2));
+                }
+            };
+        let mut content: Vec<ContentBlock> = attached
+            .blocks
+            .iter()
+            .cloned()
+            .map(ContentBlock::File)
+            .collect();
+        content.push(ContentBlock::Text { text: prompt });
+        let item = low_types::TranscriptItem {
+            id: low_types::ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: low_types::Origin::User,
+            message: Message::new(low_types::Role::User, content),
+            tokens: Default::default(),
+            shown: Default::default(),
+        };
+        let messages = low_core::attach::expand(&[item], &limits, &target.model, &store).await;
+        (messages, attached)
+    };
+    let mut req = ChatRequest::simple(target.model.clone(), messages);
     if let Some(s) = &cli.system {
         req.system = Arc::from(s.as_str());
     }
@@ -273,7 +320,7 @@ pub async fn run_plain(
             }
         }
         OutputFormat::Json => {
-            let out = json!({
+            let mut out = json!({
                 "result": text,
                 "thinking": thinking,
                 "model": target.label,
@@ -282,6 +329,9 @@ pub async fn run_plain(
                 "timings": timings,
                 "is_error": false,
             });
+            if !attached.is_empty() {
+                out["files"] = attached.json();
+            }
             writeln!(stdout, "{}", serde_json::to_string_pretty(&out)?)?;
         }
         OutputFormat::StreamJson => {}

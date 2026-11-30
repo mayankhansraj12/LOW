@@ -8,6 +8,7 @@
 
 mod app;
 mod composer;
+mod files;
 mod intro;
 mod mark;
 pub mod mouse;
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 pub use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 /// The mouse types [`TuiSession::on_mouse`] takes.
 pub use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+pub use files::{FileHost, Staging};
 pub use low_view::UiPrefs;
 
 /// Where the interface sends engine operations: an [`EngineHandle`], or any `Fn(Op)` (an
@@ -129,9 +131,11 @@ pub struct TuiSession {
 impl TuiSession {
     pub fn new(snapshot: &Snapshot, opts: TuiOptions) -> Self {
         let pal = style::Palette::new(opts.theme.clone());
-        Self {
-            app: app::App::new(snapshot, pal, &opts),
+        let mut app = app::App::new(snapshot, pal, &opts);
+        for item in &snapshot.items {
+            app.known.note(item);
         }
+        Self { app }
     }
 
     /// The interface for a session whose state another view already holds, so it can take
@@ -165,6 +169,14 @@ impl TuiSession {
             _ => {}
         }
         self.app.state.apply(event);
+        match event {
+            Event::ItemCommitted(item) => self.app.known.note(item),
+            // The tray's plans follow the model and the room left.
+            Event::ModelChanged { .. } | Event::Context(_) if !self.app.tray.is_empty() => {
+                self.app.replan()
+            }
+            _ => {}
+        }
     }
 
     /// The text in the message box, typed and not sent.
@@ -343,6 +355,28 @@ impl TuiSession {
         self.app.paths = Some(paths.clone());
     }
 
+    /// What stages and plans attached files (plan-attachments 7.13): `/attach`, a pasted
+    /// path, the tray. Without one, `/attach` says this view cannot attach files.
+    pub fn set_files(&mut self, host: std::sync::Arc<dyn FileHost>) {
+        self.app.files = Some(host);
+    }
+
+    /// Take the readers' reports that came in (an embedder calls this on its own ticks;
+    /// [`run`] waits on them). Returns whether there is something new to draw.
+    pub fn poll_files(&mut self) -> bool {
+        let reports = self.app.tray.drain();
+        let any = !reports.is_empty();
+        for (token, s) in reports {
+            self.app.on_staging(token, s);
+        }
+        any
+    }
+
+    /// The files that go with the next message, as `Op::UserMessage` would send them.
+    pub fn tray(&self) -> Vec<low_types::FileSend> {
+        self.app.tray.sends()
+    }
+
     /// What keeps Allow everything's confirmation for this session's project.
     pub fn set_allow_all(&mut self, hook: Box<dyn AllowAll>) {
         self.app.allow_all = Some(hook);
@@ -419,6 +453,8 @@ pub struct RunExtras {
     pub mouse: Option<bool>,
     /// Keeps Allow everything's confirmation ([`TuiSession::set_allow_all`]).
     pub allow_all: Option<Box<dyn AllowAll>>,
+    /// Stages and plans attached files ([`TuiSession::set_files`]).
+    pub files: Option<std::sync::Arc<dyn FileHost>>,
 }
 
 /// Mouse reporting is on in the terminal now: the panic hook turns it off.
@@ -485,6 +521,10 @@ pub async fn run_with(
     if let Some(hook) = extras.allow_all {
         session.set_allow_all(hook);
     }
+    if let Some(files) = extras.files {
+        session.set_files(files);
+    }
+    let mut staged = session.app.tray.take_receiver();
     if session.mouse() && !note_seen.exists() {
         if session.state().cells.is_empty() {
             session.app.welcome_note = Some(MOUSE_NOTE);
@@ -561,6 +601,10 @@ pub async fn run_with(
                 }
                 None => break Ok(TuiExit::Quit),
             },
+            Some((token, s)) = next_staged(&mut staged) => {
+                session.app.on_staging(token, s);
+                dirty = true;
+            }
             _ = tick.tick(), if session.state().busy || dirty => {
                 if session.tick() {
                     dirty = true;
@@ -573,6 +617,16 @@ pub async fn run_with(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// The next report of a file's reader; never, without a receiver.
+async fn next_staged(
+    rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<(u64, Staging)>>,
+) -> Option<(u64, Staging)> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Play the launch until its last frame, a key, a paste, a click or a resize. A key other

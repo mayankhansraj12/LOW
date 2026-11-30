@@ -103,8 +103,23 @@ pub fn fork(paths: &Paths, id: &str, at: Option<u64>) -> anyhow::Result<ExitCode
     Ok(ExitCode::SUCCESS)
 }
 
-pub fn export(paths: &Paths, id: &str, format: ExportFormat) -> anyhow::Result<ExitCode> {
+pub fn export(
+    paths: &Paths,
+    cfg: &low_core::config::Config,
+    id: &str,
+    format: ExportFormat,
+    files: Option<&std::path::Path>,
+) -> anyhow::Result<ExitCode> {
     let s = session::load(&find(paths, id)?)?;
+    if let Some(dir) = files {
+        let store = low_core::attach::Store::open(paths, &cfg.attachments);
+        let copied = copy_files(&s.items, store.root(), dir)?;
+        eprintln!(
+            "copied {copied} attached {} to {}",
+            if copied == 1 { "file" } else { "files" },
+            dir.display()
+        );
+    }
     match format {
         ExportFormat::Md => print!("{}", session::export_markdown(&s)),
         ExportFormat::Json => {
@@ -119,4 +134,97 @@ pub fn export(paths: &Paths, id: &str, format: ExportFormat) -> anyhow::Result<E
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `--files DIR`: copy every file the session's messages attached into `dir`, named by
+/// turn and number (`6-1-report.pdf`), from the store under `root` (plan-attachments 4.3,
+/// 4.4). A file the store no longer has is said on stderr. Returns how many were copied.
+pub fn copy_files(
+    items: &[low_types::TranscriptItem],
+    root: &std::path::Path,
+    dir: &std::path::Path,
+) -> anyhow::Result<usize> {
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let mut copied = 0;
+    for item in items {
+        for b in &item.message.content {
+            let low_types::ContentBlock::File(f) = b else {
+                continue;
+            };
+            let src = root
+                .join("blobs")
+                .join(f.blob.shard())
+                .join(f.blob.as_str());
+            if !src.is_file() {
+                eprintln!("{}", low_view::attach::missing_notice(&f.name));
+                continue;
+            }
+            let name = low_view::attach::clean_name(&f.name);
+            let dest = dir.join(format!("{}-{}-{name}", item.turn, f.n));
+            std::fs::copy(&src, &dest)
+                .with_context(|| format!("cannot copy {} to {}", f.name, dest.display()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{
+        BlobId, ContentBlock, FileBlock, FileKind, ItemId, Message, Origin, Role, TranscriptItem,
+    };
+
+    fn item(turn: u32, files: &[(&str, &str)]) -> TranscriptItem {
+        let mut content: Vec<ContentBlock> = files
+            .iter()
+            .enumerate()
+            .map(|(i, (blob, name))| {
+                ContentBlock::File(FileBlock {
+                    blob: BlobId(blob.to_string()),
+                    name: name.to_string(),
+                    media_type: "application/pdf".into(),
+                    kind: FileKind::Pdf,
+                    bytes: 3,
+                    facts: Default::default(),
+                    n: i as u32 + 1,
+                    form: Default::default(),
+                    part: None,
+                    edge: None,
+                })
+            })
+            .collect();
+        content.push(ContentBlock::Text { text: "x".into() });
+        TranscriptItem {
+            id: ItemId(turn as u64),
+            epoch: 0,
+            turn,
+            origin: Origin::User,
+            message: Message::new(Role::User, content),
+            tokens: Default::default(),
+            shown: Default::default(),
+        }
+    }
+
+    #[test]
+    fn exported_files_are_named_by_turn_and_number() {
+        let tmp = std::env::temp_dir().join(format!("low-export-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let (a, b) = ("ab".repeat(32), "cd".repeat(32));
+        let blobs = tmp.join("files").join("blobs");
+        std::fs::create_dir_all(blobs.join("ab")).unwrap();
+        std::fs::write(blobs.join("ab").join(&a), b"pdf").unwrap();
+        let items = [
+            item(6, &[(&a, "report.pdf"), (&b, "gone.pdf")]),
+            item(7, &[(&a, "again.pdf")]),
+        ];
+        let out = tmp.join("out");
+        let n = copy_files(&items, &tmp.join("files"), &out).unwrap();
+        assert_eq!(n, 2, "the missing one is said, not copied");
+        assert_eq!(std::fs::read(out.join("6-1-report.pdf")).unwrap(), b"pdf");
+        assert!(out.join("7-1-again.pdf").is_file());
+        assert!(!out.join("6-2-gone.pdf").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
