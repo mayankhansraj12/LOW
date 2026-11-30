@@ -245,6 +245,9 @@ public struct ContextMeterReading: Hashable, Sendable {
     public var compactMark: Double?
     /// `18.2K / 64K · re-read ~2.5 min`.
     public var label: String
+    /// `18.2K / 64K`: what the label keeps when the line is short of room, before the
+    /// status words give any up.
+    public var short: String
     /// The accessible value: `28 percent used, 18.2K of 64K tokens, re-reading takes about
     /// 2.5 minutes`.
     public var spoken: String
@@ -283,7 +286,7 @@ public struct ContextMeterReading: Hashable, Sendable {
             state: state, fill: fraction(m.used) ?? 0,
             warnMark: m.warnAt > 0 ? fraction(m.warnAt) : nil,
             compactMark: m.compactAt > 0 ? fraction(m.compactAt) : nil,
-            label: "\(used) / \(window)\(extra)",
+            label: "\(used) / \(window)\(extra)", short: "\(used) / \(window)",
             spoken: "\(percent) percent used, \(used) of \(window) tokens\(extraSpoken)")
     }
 }

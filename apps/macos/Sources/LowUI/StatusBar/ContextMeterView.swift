@@ -35,6 +35,14 @@ struct ContextMeterView: View {
         A11yDescriptor(.button, A11y.context, value: meter.spoken)
     }
 
+    private func label(_ text: String, _ meter: ContextMeterReading) -> some View {
+        Text(text)
+            .lowFont(.small, tabular: true)
+            .foregroundStyle(look.color(meter.state == .ok ? .textMuted : .text))
+            .lineLimit(1)
+            .fixedSize()
+    }
+
     var body: some View {
         if let meter = model.meter {
             Button {
@@ -47,11 +55,13 @@ struct ContextMeterView: View {
                         }
                         MeterBar(meter: meter)
                             .frame(width: look.fixed.meterBarW, height: look.fixed.meterBarH)
-                        Text(meter.label)
-                            .lowFont(.small, tabular: true)
-                            .foregroundStyle(look.color(meter.state == .ok ? .textMuted : .text))
-                            .lineLimit(1)
-                            .fixedSize()
+                        // At narrow widths the label yields before the status words: whole,
+                        // then the counts alone, then the bar alone (the value says all).
+                        ViewThatFits(in: .horizontal) {
+                            label(meter.label, meter)
+                            if meter.short != meter.label { label(meter.short, meter) }
+                            Color.clear.frame(width: 0, height: 0)
+                        }
                     }
                     .padding(.horizontal, Tokens.Space.sp6)
                     .frame(height: look.scaled(20))

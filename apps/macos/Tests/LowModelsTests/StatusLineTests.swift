@@ -228,6 +228,9 @@ struct StatusLineTests {
         let empty = ContextMeterReading.of(ContextMeter(), local: true, autoCompact: true)
         #expect(empty.state == .ok && empty.fill == 0 && empty.warnMark == nil)
         #expect(empty.label == "0 / 0")
+        // The counts alone, which the meter keeps when the line is short of room.
+        let warn = ContextMeterReading.of(context(50_000), local: false, autoCompact: true)
+        #expect(warn.label.hasPrefix(warn.short + " · ") && warn.short == "50K / 64K")
         // The model follows `auto_compact`.
         let model = StatusModel(session: Kit.id, client: FakeHost(), env: .testing())
         model.reset(Kit.state(Status(model: "local/m", meter: context(58_200))))
