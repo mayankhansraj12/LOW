@@ -25,6 +25,9 @@
 //! - search (`search.jsonl`, not a mockup screen): the workspace screen with
 //!   `low_view::fixtures::search_session()` attached instead, a turn that searched the
 //!   web, for the captures of the search step.
+//! - live-search (`live-search.jsonl`, not a mockup screen): the same with
+//!   `low_view::fixtures::live_search_session()`, the turn still running its second search,
+//!   for the captures of a live search row.
 //! - attach (`attach.jsonl`, `Screen::Attach`, paused until its outline is proved): the
 //!   workspace screen with `low_view::fixtures::attach_session()` attached, a message with
 //!   two images and a PDF, then the tray the app stages and plans: `attach.stage` of a
@@ -357,6 +360,10 @@ fn value<T: serde::Serialize>(t: &T) -> Value {
 /// web search in both apps.
 pub const SEARCH: &str = "search";
 
+/// The workspace screen with a search still running
+/// (`low_view::fixtures::live_search_session`): `screens/live-search.jsonl`.
+pub const LIVE_SEARCH: &str = "live-search";
+
 fn lines(screen: Screen) -> Vec<Value> {
     lines_of(screen, None)
 }
@@ -618,6 +625,13 @@ fn files(dir: &Path) -> Vec<(PathBuf, String)> {
         .zip(Screen::ALL.map(text))
         .collect();
     out.push((dir.join(format!("{SEARCH}.jsonl")), search_text()));
+    out.push((
+        dir.join(format!("{LIVE_SEARCH}.jsonl")),
+        text_of(lines_of(
+            Screen::Workspace,
+            Some(fixtures::live_search_session()),
+        )),
+    ));
     if !Screen::ALL.contains(&Screen::Attach) {
         out.push((dir.join(format!("{ATTACH}.jsonl")), text(Screen::Attach)));
     }

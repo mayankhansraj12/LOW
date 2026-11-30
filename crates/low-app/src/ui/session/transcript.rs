@@ -2599,9 +2599,11 @@ fn tool_paint(
     let mut details = details;
     // A web search says what it found, or why it failed (`low_view::search`).
     if let Some(s) = &cell.search {
-        details = low_view::search::details(s);
+        let live = low_view::search::running(cell);
+        details = low_view::search::words(s, live).details;
         name = low_view::search::a11y_row(s);
         value = match (&s.error, details.is_empty()) {
+            _ if live => tool::state_word(st).to_string(),
             (Some(_), true) => "failed".into(),
             (Some(_), false) => format!("failed, {details}"),
             (None, _) => details.clone(),

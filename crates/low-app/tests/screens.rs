@@ -618,3 +618,32 @@ fn the_attach_screens_are_drawn_to_png() {
     }
     LIGHT.store(false, Ordering::Relaxed);
 }
+
+/// A web search running (`low_view::fixtures::live_search_session` on the workspace screen):
+/// its step open, the first search done and the second live. `egui-live-search.png` and
+/// `egui-light-live-search.png`.
+#[test]
+#[ignore = "draws a capture: needs a GPU, writes PNGs (see the header)"]
+fn the_live_search_is_drawn_to_png() {
+    for (light, name) in [(false, "live-search"), (true, "light-live-search")] {
+        LIGHT.store(light, Ordering::Relaxed);
+        let mut h = harness_with(
+            Screen::Workspace,
+            |_| {},
+            |s| *s = fixtures::live_search_session(),
+        );
+        h.run_ok();
+        if h.query_by_label("Web search: rust 2027 gen blocks")
+            .is_none()
+        {
+            h.get_by_label("Searched the web 2 times").click();
+            h.run_ok();
+        }
+        // Long enough for the messages to finish rising in.
+        for _ in 0..240 {
+            h.step();
+        }
+        write(&mut h, name);
+    }
+    LIGHT.store(false, Ordering::Relaxed);
+}

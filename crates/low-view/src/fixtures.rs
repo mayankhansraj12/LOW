@@ -934,6 +934,57 @@ pub fn search_session() -> AppState {
     s
 }
 
+/// The same turn as [`search_events`] while the provider still searches: the question,
+/// the first search done (as the answer will keep it), the second running with its query
+/// typed, as [`Event::HostedTool`]s come. The answer's commit ([`search_events`]' last
+/// event) then finishes it.
+pub fn live_search_events() -> Vec<Event> {
+    use low_types::{HostedCall, HostedPhase, WebSearch};
+    let all = search_events();
+    let Event::ItemCommitted(answer) = &all[2] else {
+        unreachable!("the answer is the third event")
+    };
+    let done = low_types::search::web_searches(&answer.message.content);
+    let mut out = all[..2].to_vec();
+    out.push(Event::HostedTool(HostedCall {
+        index: 0,
+        phase: HostedPhase::Started,
+        search: WebSearch {
+            id: done[0].1.id.clone(),
+            ..Default::default()
+        },
+    }));
+    out.push(Event::HostedTool(HostedCall {
+        index: 0,
+        phase: HostedPhase::Done,
+        search: done[0].1.clone(),
+    }));
+    out.push(Event::HostedTool(HostedCall {
+        index: 2,
+        phase: HostedPhase::Running,
+        search: WebSearch {
+            id: done[1].1.id.clone(),
+            query: done[1].1.query.clone(),
+            ..Default::default()
+        },
+    }));
+    out
+}
+
+/// The session of the live search captures (`ui_fixtures` writes it as
+/// `screens/live-search.jsonl`): [`session_snapshot`] with [`live_search_events`] applied,
+/// the turn running its second search.
+pub fn live_search_session() -> AppState {
+    let mut snap = session_snapshot();
+    snap.queued = Vec::new();
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    let mut s = AppState::new(&snap, false);
+    for e in live_search_events() {
+        s.apply(&e);
+    }
+    s
+}
+
 /// A blob id of the attach screen's files: `n` repeated.
 fn blob(n: &str) -> low_types::BlobId {
     low_types::BlobId(n.repeat(32))

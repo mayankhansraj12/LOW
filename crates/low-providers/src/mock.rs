@@ -180,6 +180,7 @@ impl Provider for MockProvider {
             notes,
         }];
         let mut out_tokens = 0u64;
+        let searches = low_types::search::web_searches(&reply.blocks);
         for (i, b) in reply.blocks.iter().enumerate() {
             let index = i as u32;
             match b {
@@ -221,6 +222,24 @@ impl Provider for MockProvider {
                     let json = raw.clone().unwrap_or_else(|| input.to_string());
                     out_tokens += (json.len() / 4) as u64 + 1;
                     events.push(StreamEvent::ToolInputDelta { index, json });
+                }
+                // A provider's web search, at the block it starts at: told running, then
+                // done, as the real adapters tell it.
+                ContentBlock::Opaque { .. } => {
+                    for (_, search) in searches.iter().filter(|(at, _)| *at == i) {
+                        let call = |phase| {
+                            StreamEvent::HostedTool(low_types::HostedCall {
+                                index,
+                                phase,
+                                search: search.clone(),
+                            })
+                        };
+                        events.push(call(low_types::HostedPhase::Running));
+                        events.push(call(match search.failed() {
+                            true => low_types::HostedPhase::Failed,
+                            false => low_types::HostedPhase::Done,
+                        }));
+                    }
                 }
                 _ => {}
             }

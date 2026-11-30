@@ -40,6 +40,41 @@ struct TranscriptOutlineTests {
         #expect(ReasoningRow.seconds(65_000) == "1:05")
     }
 
+    /// The session `screens/<name>.jsonl` attaches, as its attach reply has it.
+    func screen(_ name: String) throws -> TranscriptModel {
+        let url = Fixture.directory.deletingLastPathComponent()
+            .appendingPathComponent("ui/screens/\(name).jsonl")
+        let fixture = try Fixture(contentsOf: url)
+        let attach = try #require(fixture.lines.first { $0.method == "session.attach" })
+        let reply = try #require(fixture.lines.first { $0.isReply && $0.id == attach.id })
+        let state = try #require(reply.message["result"]).decode(SessionState.self)
+        let session = SessionModel(id: state.id, client: FakeHost(), env: .testing())
+        session.reset(state)
+        return session.transcript
+    }
+
+    @Test("live-search: the running search is a live row, the done one its step's row")
+    func liveSearch() throws {
+        let model = try screen("live-search")
+        let lines = outline(model)
+        #expect(lines.contains("  button | Web search: rust 2027 gen blocks | running"), "\(lines)")
+        let live = try #require(model.cells.first { $0.search?.id == "srvtoolu_02" })
+        let row = try #require(ToolRowInfo(model, live, now: epoch))
+        #expect(row.state == .running)
+        #expect(row.verb == "Searching the web" && row.argument == "rust 2027 gen blocks\u{2026}")
+        #expect(row.details.isEmpty && !row.hasOutput)
+        let done = try #require(model.cells.first { $0.search?.id == "srvtoolu_01" })
+        let doneRow = try #require(ToolRowInfo(model, done, now: epoch))
+        #expect(doneRow.state == .done)
+        #expect(doneRow.verb == "Searched the web" && doneRow.details == "5 results")
+        // The same replay finished (`search.jsonl`): the rows the live ones turned into.
+        let finished = try screen("search")
+        let failed = try #require(finished.cells.first { $0.search?.id == "srvtoolu_02" })
+        let failedRow = try #require(ToolRowInfo(finished, failed, now: epoch))
+        #expect(failedRow.verb == "Web search failed" && failedRow.state == .failed)
+        #expect(failed.index == live.index, "the same cell")
+    }
+
     @Test("chat_tools_approval: the edit waits below a scrolled view; then every tool's outcome")
     func tools() throws {
         let replay = try TranscriptReplay(

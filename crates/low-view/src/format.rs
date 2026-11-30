@@ -600,6 +600,15 @@ pub fn status_line(activity: Activity<'_>, elapsed_secs: f64) -> StatusLine {
             let rate = tps.map_or(String::new(), |t| format!(" · {}", speed(t)));
             line(spin, "Writing".into(), clock + &rate, true)
         }
+        // A web search the provider runs: its row says what it searches.
+        Activity::Tool(title)
+            if title.trim() == crate::search::VERB
+                || title
+                    .trim()
+                    .starts_with(&format!("{} ", crate::search::VERB)) =>
+        {
+            line(spin, crate::search::SEARCHING.into(), clock, true)
+        }
         Activity::Tool(title) => {
             // A command is named by itself; other tools by their whole title.
             let what = match title.trim().split_once(' ') {
@@ -1819,7 +1828,7 @@ mod tests {
         use LineGlyph::*;
         // Activity, seconds in it, glyph, text, the muted part, stops.
         type Row<'a> = (Activity<'a>, f64, Option<LineGlyph>, &'a str, &'a str, bool);
-        let rows: [Row; 15] = [
+        let rows: [Row; 16] = [
             (
                 Activity::Fresh,
                 0.0,
@@ -1885,6 +1894,14 @@ mod tests {
                 Some(Spinner),
                 "Running cargo test parser",
                 " · 0:03",
+                true,
+            ),
+            (
+                Activity::Tool("web_search rust 2027 edition"),
+                2.0,
+                Some(Spinner),
+                "Searching the web",
+                " · 0:02",
                 true,
             ),
             (

@@ -451,7 +451,7 @@ fn unknown_events_are_ignored() {
     let mut st = ResponsesStream::new("m");
     let mut out = Vec::new();
     for t in [
-        "response.web_search_call.searching",
+        "response.file_search_call.searching",
         "response.content_part.done",
         "response.something_new",
     ] {

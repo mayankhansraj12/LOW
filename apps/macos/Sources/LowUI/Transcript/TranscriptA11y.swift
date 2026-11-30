@@ -63,7 +63,8 @@ public enum TranscriptA11y {
         let state: A11yState = row.hasOutput ? (row.isOpen ? .expanded : .collapsed) : []
         return A11yDescriptor(
             .button, A11y.webSearch(search.query.trimmingCharacters(in: .whitespaces)),
-            value: WebSearchWords.spoken(search), state: state)
+            value: row.state == .running ? row.state.word : WebSearchWords.spoken(search),
+            state: state)
     }
 
     /// One of a search's results: a link (a button with the link trait) named "{title},
@@ -200,11 +201,14 @@ public struct ToolRowInfo: Hashable, Sendable {
     @MainActor public init?(_ model: TranscriptModel, _ cell: CellModel, now: Date) {
         guard let step = cell.step, let state = model.toolState(cell) else { return nil }
         if let search = cell.search {
-            verb = WebSearchWords.name(search)
-            argument = WebSearchWords.query(search)
+            // While the provider runs it: "Searching the web · query…" (`low_view::search`).
+            let live = state == .running
+            let w = WebSearchWords.words(search, live: live)
+            verb = w.phrase ? "\(w.name) \(w.argument)" : w.name
+            argument = w.phrase ? "" : w.argument
             self.state = state
-            details = WebSearchWords.details(search)
-            hasOutput = !(search.results ?? []).isEmpty
+            details = w.details
+            hasOutput = !live && !(search.results ?? []).isEmpty
             isOpen = hasOutput && model.isOpen(cell)
             self.search = search
             return

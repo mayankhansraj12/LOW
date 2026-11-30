@@ -35,6 +35,35 @@ impl WebSource {
     }
 }
 
+/// What a provider's web call did: OpenAI's `web_search_call` actions (Anthropic's
+/// `web_search` is always a search).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebAction {
+    /// A web search (`search`).
+    #[default]
+    Search,
+    /// A page opened (`open_page`): its `url`.
+    OpenPage,
+    /// Text looked for in a page (`find_in_page`): its `pattern`, and the page's `url`.
+    FindInPage,
+}
+
+impl WebAction {
+    pub fn is_search(&self) -> bool {
+        *self == WebAction::Search
+    }
+
+    /// The action of an OpenAI `action.type`; an unknown or missing one is a search.
+    pub fn of(kind: &str) -> Self {
+        match kind {
+            "open_page" => WebAction::OpenPage,
+            "find_in_page" => WebAction::FindInPage,
+            _ => WebAction::Search,
+        }
+    }
+}
+
 /// One web search the provider ran.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WebSearch {
@@ -44,6 +73,16 @@ pub struct WebSearch {
     /// looked for in it. Empty when the provider did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub query: String,
+    /// What the call did; left out for a search.
+    #[serde(default, skip_serializing_if = "WebAction::is_search")]
+    pub action: WebAction,
+    /// The page opened or looked in (`open_page`, `find_in_page`); empty otherwise or when
+    /// the provider did not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// The text looked for in the page (`find_in_page`); empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern: String,
     /// The results, in the provider's order; `None` when the provider did not list them
     /// (OpenAI lists them only when asked to, and LOW does not ask).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +143,146 @@ fn error_words(code: &str) -> String {
     }
 }
 
+/// An OpenAI `web_search_call` item as a search, as far as it says: the whole item at
+/// `response.output_item.done`, or the item as it starts (often without its `action`).
+pub fn openai_call(v: &Value) -> WebSearch {
+    let action = v.get("action").unwrap_or(&Value::Null);
+    let mut query = str_of(action, "query").to_string();
+    if query.is_empty()
+        && let Some(qs) = action.get("queries").and_then(Value::as_array)
+    {
+        let qs: Vec<&str> = qs.iter().filter_map(Value::as_str).collect();
+        query = qs.join(" · ");
+    }
+    if query.is_empty() {
+        query = [str_of(action, "pattern"), str_of(action, "url")]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+    }
+    let results = action
+        .get("sources")
+        .and_then(Value::as_array)
+        .map(|items| {
+            let mut list = Vec::new();
+            for r in items {
+                add_source(
+                    &mut list,
+                    WebSource::new(str_of(r, "url"), str_of(r, "title")),
+                );
+            }
+            list
+        });
+    let error = match str_of(v, "status") {
+        "failed" | "incomplete" => Some(String::new()),
+        _ => None,
+    };
+    WebSearch {
+        id: str_of(v, "id").to_string(),
+        query,
+        action: WebAction::of(str_of(action, "type")),
+        url: str_of(action, "url").to_string(),
+        pattern: str_of(action, "pattern").to_string(),
+        results,
+        error,
+    }
+}
+
+/// Read an Anthropic `web_search_tool_result` block into its search: the results, or why
+/// it failed.
+pub fn anthropic_result(v: &Value, s: &mut WebSearch) {
+    match v.get("content") {
+        Some(Value::Array(items)) => {
+            let mut results = Vec::new();
+            for r in items {
+                if str_of(r, "type") == "web_search_result" {
+                    add_source(
+                        &mut results,
+                        WebSource::new(str_of(r, "url"), str_of(r, "title")),
+                    );
+                }
+            }
+            s.results = Some(results);
+        }
+        Some(e) => s.error = Some(error_words(str_of(e, "error_code"))),
+        None => s.results = Some(Vec::new()),
+    }
+}
+
+/// Where a provider's web call is, as it runs ([`HostedCall`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostedPhase {
+    /// The provider started the call (OpenAI's `output_item.added` and `in_progress`,
+    /// Anthropic's `server_tool_use` start); its query may still be coming.
+    #[default]
+    Started,
+    /// The provider runs it (OpenAI's `searching`; Anthropic's query is whole).
+    Running,
+    /// It is over: the search as the answer will keep it.
+    Done,
+    /// It failed: `search.error` says why, maybe in no words.
+    Failed,
+}
+
+impl HostedPhase {
+    /// Started or running: the row is in the present tense.
+    pub fn live(&self) -> bool {
+        matches!(self, HostedPhase::Started | HostedPhase::Running)
+    }
+}
+
+/// A web call the provider runs itself, told as it runs, for display only: an adapter
+/// sends one whenever the provider says something new of it, the query as it is typed
+/// included, and the same call's block still comes at `BlockStop` as the
+/// [`ContentBlock::Opaque`] it always was (that block is what goes back). At [`HostedPhase::Done`]
+/// and [`HostedPhase::Failed`], `search` is what [`web_searches`] reads from the finished
+/// blocks, so the committed step is the live one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HostedCall {
+    /// The block the call is (OpenAI's `output_index`, Anthropic's block index).
+    pub index: u32,
+    pub phase: HostedPhase,
+    /// The call as far as it is known: its `id` always, its `query` (or page, or pattern)
+    /// once the provider says it, its `results` once done.
+    pub search: WebSearch,
+}
+
+/// The value of the string field `key` of a JSON object that is still streaming, as far as
+/// it came: `{"query": "rust 20` → `rust 20`. `None` until the field's value starts. Escapes
+/// are read; one cut in half is left out.
+pub fn partial_string(json: &str, key: &str) -> Option<String> {
+    let quoted = format!("\"{key}\"");
+    let at = json.find(&quoted)? + quoted.len();
+    let rest = json[at..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('b') | Some('f') => {}
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        Some(ch) if hex.len() == 4 => out.push(ch),
+                        _ => return Some(out),
+                    }
+                }
+                Some(other) => out.push(other),
+                None => return Some(out),
+            },
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// The web searches in an answer's blocks, in order, each with the index of the block it
 /// starts at. Blocks that are not searches are skipped; nothing is changed.
 pub fn web_searches(content: &[ContentBlock]) -> Vec<(usize, WebSearch)> {
@@ -150,67 +329,9 @@ pub fn web_searches(content: &[ContentBlock]) -> Vec<(usize, WebSearch)> {
                         out.len() - 1
                     }
                 };
-                let s = &mut out[i].1;
-                match v.get("content") {
-                    Some(Value::Array(items)) => {
-                        let mut results = Vec::new();
-                        for r in items {
-                            if str_of(r, "type") == "web_search_result" {
-                                add_source(
-                                    &mut results,
-                                    WebSource::new(str_of(r, "url"), str_of(r, "title")),
-                                );
-                            }
-                        }
-                        s.results = Some(results);
-                    }
-                    Some(e) => s.error = Some(error_words(str_of(e, "error_code"))),
-                    None => s.results = Some(Vec::new()),
-                }
+                anthropic_result(&v, &mut out[i].1);
             }
-            "web_search_call" => {
-                let action = v.get("action").unwrap_or(&Value::Null);
-                let mut query = str_of(action, "query").to_string();
-                if query.is_empty()
-                    && let Some(qs) = action.get("queries").and_then(Value::as_array)
-                {
-                    let qs: Vec<&str> = qs.iter().filter_map(Value::as_str).collect();
-                    query = qs.join(" · ");
-                }
-                if query.is_empty() {
-                    query = [str_of(action, "pattern"), str_of(action, "url")]
-                        .into_iter()
-                        .find(|s| !s.is_empty())
-                        .unwrap_or("")
-                        .to_string();
-                }
-                let results = action
-                    .get("sources")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        let mut list = Vec::new();
-                        for r in items {
-                            add_source(
-                                &mut list,
-                                WebSource::new(str_of(r, "url"), str_of(r, "title")),
-                            );
-                        }
-                        list
-                    });
-                let error = match str_of(&v, "status") {
-                    "failed" | "incomplete" => Some(String::new()),
-                    _ => None,
-                };
-                out.push((
-                    at,
-                    WebSearch {
-                        id: str_of(&v, "id").to_string(),
-                        query,
-                        results,
-                        error,
-                    },
-                ));
-            }
+            "web_search_call" => out.push((at, openai_call(&v))),
             _ => {}
         }
     }
@@ -315,6 +436,60 @@ mod tests {
         assert_eq!(found[1].1.query, "https://example.com/x");
         assert_eq!(found[1].1.results, None, "not listed");
         assert_eq!(found[2].1.error.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn openai_actions_keep_their_kind_page_and_pattern() {
+        let v = serde_json::json!({"type": "web_search_call", "id": "ws_4", "status": "completed",
+            "action": {"type": "find_in_page", "url": "https://docs.rs/x", "pattern": "fn main"}});
+        let s = openai_call(&v);
+        assert_eq!(s.action, WebAction::FindInPage);
+        assert_eq!(
+            (s.url.as_str(), s.pattern.as_str()),
+            ("https://docs.rs/x", "fn main")
+        );
+        assert_eq!(s.query, "fn main", "the query is what older readers show");
+        // As the item starts: no action yet.
+        let started = openai_call(&serde_json::json!({"type": "web_search_call", "id": "ws_5",
+            "status": "in_progress"}));
+        assert_eq!(started.action, WebAction::Search);
+        assert_eq!((started.query.as_str(), &started.results), ("", &None));
+        assert!(!started.failed());
+        // A search's wire form is what it was.
+        let plain = serde_json::to_value(WebSearch {
+            id: "ws_1".into(),
+            query: "q".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(plain, serde_json::json!({"id": "ws_1", "query": "q"}));
+    }
+
+    #[test]
+    fn a_streaming_query_reads_as_far_as_it_came() {
+        assert_eq!(partial_string("", "query"), None);
+        assert_eq!(partial_string("{\"que", "query"), None);
+        assert_eq!(partial_string("{\"query\": ", "query"), None);
+        assert_eq!(
+            partial_string("{\"query\": \"", "query").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            partial_string("{\"query\":\"rust 20", "query").as_deref(),
+            Some("rust 20")
+        );
+        assert_eq!(
+            partial_string("{\"query\":\"a \\\"b\\\" \\u00e9\"}", "query").as_deref(),
+            Some("a \"b\" é")
+        );
+        assert_eq!(
+            partial_string("{\"query\":\"cut \\u00", "query").as_deref(),
+            Some("cut ")
+        );
+        assert_eq!(
+            partial_string("{\"query\":\"x\\", "query").as_deref(),
+            Some("x")
+        );
     }
 
     #[test]

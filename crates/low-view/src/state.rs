@@ -270,6 +270,10 @@ pub struct AppState {
     /// made them: a call's handle is its place there (`#turn.n`).
     turn: u32,
     turn_calls: Vec<String>,
+    /// The web calls the provider runs in the answer that streams now
+    /// ([`Event::HostedTool`]), by id: their cells are live steps until the answer is
+    /// committed, which keeps them in place, finished.
+    hosted: Vec<String>,
     /// The model's price, when one applies.
     pub price: Option<low_types::Rate>,
 }
@@ -398,6 +402,7 @@ impl AppState {
             inputs: snap.inputs.clone(),
             turn: 0,
             turn_calls: Vec::new(),
+            hosted: Vec::new(),
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -410,6 +415,9 @@ impl AppState {
                     let mut c = Cell::new(CellKind::Thinking, live.thinking.clone());
                     c.streaming = true;
                     s.push(c);
+                }
+                for call in &live.hosted {
+                    s.hosted_tool(call);
                 }
                 if !live.text.is_empty() {
                     let mut c = Cell::new(CellKind::Assistant, live.text.clone());
@@ -437,7 +445,8 @@ impl AppState {
         let mut i = turn;
         while i < self.cells.len() {
             let c = &self.cells[i];
-            if c.kind != CellKind::Tool || c.summary.is_some() {
+            // A web search the provider runs is not one of the answer's calls.
+            if c.kind != CellKind::Tool || c.summary.is_some() || c.search.is_some() {
                 i += 1;
             } else if running.is_some() && c.call.as_deref() == running {
                 self.cells[i].streaming = true;
@@ -586,6 +595,81 @@ impl AppState {
         flush(self, &mut text, &mut searches);
     }
 
+    /// A web call the provider runs ([`Event::HostedTool`]): its live step, made the first
+    /// time just before the answer's text that streams now (where the committed answer puts
+    /// its searches) and changed in place after.
+    fn hosted_tool(&mut self, call: &low_types::HostedCall) {
+        let id = call.search.id.as_str();
+        let new = crate::search::live_cell(call);
+        let at = self
+            .cells
+            .iter()
+            .rposition(|c| c.search.is_some() && !id.is_empty() && c.call.as_deref() == Some(id));
+        match at {
+            Some(i) => {
+                if self.restep(i, new) {
+                    self.bump(i);
+                }
+            }
+            None => {
+                let at = match self.cells.last() {
+                    Some(c) if c.kind == CellKind::Assistant && c.streaming => self.cells.len() - 1,
+                    _ => self.cells.len(),
+                };
+                self.insert(at, new);
+                if !id.is_empty() {
+                    self.hosted.push(id.to_string());
+                }
+            }
+        }
+        self.reading = None;
+        if call.phase.live() {
+            let title = crate::search::cell(&call.search).title;
+            self.set_phase(Phase::Tool(title));
+        } else if matches!(self.phase, Phase::Tool(_)) {
+            self.set_phase(Phase::Reading);
+        }
+    }
+
+    /// Make cell `i` the search step `new` says, keeping its place and handle. Whether
+    /// anything changed.
+    fn restep(&mut self, i: usize, new: Cell) -> bool {
+        let c = &mut self.cells[i];
+        if c.search == new.search
+            && c.streaming == new.streaming
+            && c.summary == new.summary
+            && c.title == new.title
+            && c.text == new.text
+        {
+            return false;
+        }
+        c.title = new.title;
+        c.text = new.text;
+        c.lines = new.lines;
+        c.summary = new.summary;
+        c.search = new.search;
+        c.streaming = new.streaming;
+        true
+    }
+
+    /// The live steps of web calls that the answer `kept` does not have (the provider
+    /// dropped them, or the answer was cut off): gone. The others are the answer's now.
+    fn drop_hosted(&mut self, kept: &[String]) {
+        for id in std::mem::take(&mut self.hosted) {
+            if kept.contains(&id) {
+                continue;
+            }
+            if let Some(i) = self
+                .cells
+                .iter()
+                .rposition(|c| c.search.is_some() && c.call.as_deref() == Some(id.as_str()))
+            {
+                self.cells.remove(i);
+                self.generation += 1;
+            }
+        }
+    }
+
     /// Learn the tool calls of an answer, in order, for their handles; a new turn starts
     /// the count again.
     fn note_calls(&mut self, item: &low_types::TranscriptItem) {
@@ -652,13 +736,18 @@ impl AppState {
         }
     }
 
-    fn push(&mut self, mut c: Cell) {
+    fn push(&mut self, c: Cell) {
+        let at = self.cells.len();
+        self.insert(at, c);
+    }
+
+    fn insert(&mut self, at: usize, mut c: Cell) {
         if c.kind == CellKind::Assistant {
             c.md = markdown::parse(&c.text);
         }
         c.version = self.next_version;
         self.next_version += 1;
-        self.cells.push(c);
+        self.cells.insert(at, c);
         self.generation += 1;
     }
 
@@ -792,6 +881,8 @@ impl AppState {
                 self.bump(i);
             }
             Event::ToolInputDelta { .. } => {}
+            Event::HostedTool(_) if self.compaction.is_some() => {}
+            Event::HostedTool(call) => self.hosted_tool(call),
             Event::ItemCommitted(item) => match item.origin {
                 Origin::User | Origin::Mention => {
                     if let Some(mut c) = user_cell(item) {
@@ -801,6 +892,31 @@ impl AppState {
                 }
                 Origin::Assistant => {
                     self.note_calls(item);
+                    // The searches the provider ran. Those shown live stay where they are,
+                    // finished as the answer says; live ones it does not have go.
+                    let mut searches = low_types::search::web_searches(&item.message.content);
+                    let ids: Vec<String> = searches.iter().map(|(_, s)| s.id.clone()).collect();
+                    let live = std::mem::take(&mut self.hosted);
+                    searches.retain(|(_, s)| {
+                        let at = (!s.id.is_empty() && live.contains(&s.id))
+                            .then(|| {
+                                self.cells.iter().rposition(|c| {
+                                    c.search.is_some() && c.call.as_deref() == Some(s.id.as_str())
+                                })
+                            })
+                            .flatten();
+                        match at {
+                            Some(i) => {
+                                if self.restep(i, crate::search::cell(s)) {
+                                    self.bump(i);
+                                }
+                                false
+                            }
+                            None => true,
+                        }
+                    });
+                    self.hosted = live;
+                    self.drop_hosted(&ids);
                     // The last answer cell that streamed until now, if any.
                     let mut streamed = None;
                     let mut saw_thinking = false;
@@ -856,8 +972,7 @@ impl AppState {
                             self.push(Cell::new(CellKind::Note, note));
                         }
                     }
-                    // The searches the provider ran, as steps just before the answer's text.
-                    let searches = low_types::search::web_searches(&item.message.content);
+                    // The searches not shown live, as steps just before the answer's text.
                     if !searches.is_empty() {
                         let last = streamed.filter(|&i| i + 1 == self.cells.len());
                         let moved = last.map(|_| self.cells.pop().expect("the last cell"));
@@ -1103,6 +1218,8 @@ impl AppState {
                 self.rewind_preview = Some((*to, files.clone()));
             }
             Event::TurnFinished { stats, .. } => {
+                // Web calls no answer kept: the turn ended before its answer.
+                self.drop_hosted(&[]);
                 self.busy = false;
                 self.shell = None;
                 self.reading = None;
@@ -2613,5 +2730,166 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(rows[1], crate::group::StepRow::Cell(1));
+    }
+
+    fn hosted(phase: low_types::HostedPhase, search: low_types::WebSearch) -> Event {
+        Event::HostedTool(low_types::HostedCall {
+            index: 1,
+            phase,
+            search,
+        })
+    }
+
+    #[test]
+    fn a_web_search_shows_live_then_stays_the_step_the_answer_commits() {
+        use low_types::{HostedPhase, WebSearch};
+        let query = |q: &str| WebSearch {
+            id: "srvtoolu_1".into(),
+            query: q.into(),
+            ..Default::default()
+        };
+        let mut live = AppState::new(&snap(), false);
+        live.apply(&Event::TurnStarted { turn: 1 });
+        live.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+            note: false,
+        });
+        live.apply(&Event::TextDelta {
+            index: 0,
+            text: "Let me check. ".into(),
+        });
+        // The query as it is typed: one live row, before the answer's text.
+        live.apply(&hosted(HostedPhase::Started, query("")));
+        let row = |s: &AppState| crate::search::cell_line(&s.cells[0]).unwrap();
+        assert_eq!(row(&live), "Searching the web…");
+        live.apply(&hosted(HostedPhase::Started, query("rust 20")));
+        assert_eq!(row(&live), "Searching the web · rust 20…");
+        live.apply(&hosted(HostedPhase::Running, query("rust 2027 edition")));
+        assert_eq!(row(&live), "Searching the web · rust 2027 edition…");
+        assert_eq!(live.cells.len(), 2);
+        assert!(crate::search::running(&live.cells[0]));
+        assert_eq!(live.cells[1].kind, CellKind::Assistant);
+        assert!(live.cells[1].streaming);
+        assert_eq!(
+            live.phase,
+            Phase::Tool("web_search rust 2027 edition".into())
+        );
+        // In the Steps view it is a running step already.
+        let rows = crate::group::steps(&live.cells, None, false);
+        assert!(matches!(&rows[0], crate::group::StepRow::Step(s) if s.cells == [0]));
+        // Its results: the step as the answer will keep it.
+        let done = low_types::search::web_searches(&searched().message.content)
+            .remove(0)
+            .1;
+        live.apply(&hosted(HostedPhase::Done, done));
+        assert_eq!(
+            row(&live),
+            "Searched the web · rust 2027 edition · 2 results"
+        );
+        assert!(!live.cells[0].streaming);
+        let version = live.cells[0].version;
+        // The answer goes on in the same cell.
+        for (index, text) in [(3, "Rust 2027 is out"), (4, ", with a new edition.")] {
+            live.apply(&Event::BlockStart {
+                index,
+                kind: BlockKind::Text,
+                note: false,
+            });
+            live.apply(&Event::TextDelta {
+                index,
+                text: text.into(),
+            });
+        }
+        assert_eq!(live.cells.len(), 2);
+        // Committed: the same rows, the step unchanged (no second row, nothing moves).
+        live.apply(&Event::ItemCommitted(searched()));
+        assert_eq!(
+            shape(&live),
+            [
+                (
+                    CellKind::Tool,
+                    "Searched the web · rust 2027 edition · 2 results".to_string()
+                ),
+                (
+                    CellKind::Assistant,
+                    "Let me check. Rust 2027 is out, with a new edition.".to_string()
+                ),
+            ]
+        );
+        assert_eq!(live.cells[0].version, version, "the step did not change");
+        assert_eq!(live.cells[0].call.as_deref(), Some("srvtoolu_1"));
+        // As the session log replays it.
+        let mut snapshot = snap();
+        snapshot.items = vec![searched()];
+        assert_eq!(shape(&AppState::new(&snapshot, false)), shape(&live));
+    }
+
+    #[test]
+    fn a_session_attached_mid_search_shows_it_live() {
+        use low_types::{HostedCall, HostedPhase, WebSearch};
+        let mut sn = snap();
+        sn.busy = true;
+        sn.live = Some(low_types::LiveTurn {
+            turn: 1,
+            text: "Let me look.".into(),
+            hosted: vec![HostedCall {
+                index: 1,
+                phase: HostedPhase::Running,
+                search: WebSearch {
+                    id: "ws_1".into(),
+                    query: "rust 2027".into(),
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        });
+        let s = AppState::new(&sn, false);
+        assert_eq!(s.cells.len(), 2);
+        assert!(crate::search::running(&s.cells[0]));
+        assert_eq!(
+            crate::search::cell_line(&s.cells[0]).unwrap(),
+            "Searching the web · rust 2027…"
+        );
+        assert_eq!(s.cells[1].kind, CellKind::Assistant);
+    }
+
+    #[test]
+    fn several_live_searches_come_in_order_and_unkept_ones_go() {
+        use low_types::{HostedPhase, WebSearch};
+        let call = |id: &str, q: &str| WebSearch {
+            id: id.into(),
+            query: q.into(),
+            ..Default::default()
+        };
+        let mut live = AppState::new(&snap(), false);
+        live.apply(&Event::TurnStarted { turn: 1 });
+        live.apply(&hosted(HostedPhase::Started, call("ws_1", "")));
+        live.apply(&hosted(HostedPhase::Started, call("ws_2", "")));
+        assert_eq!(live.cells.len(), 2, "one row per search, as each starts");
+        let open = WebSearch {
+            id: "ws_2".into(),
+            query: "https://www.docs.rs/serde".into(),
+            action: low_types::WebAction::OpenPage,
+            url: "https://www.docs.rs/serde".into(),
+            ..Default::default()
+        };
+        live.apply(&hosted(HostedPhase::Started, open.clone()));
+        assert_eq!(
+            crate::search::cell_line(&live.cells[1]).unwrap(),
+            "Opening docs.rs…"
+        );
+        live.apply(&hosted(HostedPhase::Done, open));
+        assert_eq!(
+            crate::search::cell_line(&live.cells[1]).unwrap(),
+            "Opened docs.rs"
+        );
+        // The turn ends without an answer that keeps them: the unfinished one goes, and so
+        // does the finished one no answer kept.
+        live.apply(&Event::TurnFinished {
+            reason: low_types::StopReason::Interrupted,
+            stats: Default::default(),
+        });
+        assert!(live.cells.is_empty());
     }
 }

@@ -2379,3 +2379,68 @@ fn low_memory_mode_shows_images_as_cards() {
         "no thumbnails"
     );
 }
+
+#[test]
+fn a_web_search_shows_live_then_is_the_same_step_once_committed() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    for e in low_view::fixtures::live_search_events() {
+        h.state_mut().apply(&e);
+    }
+    h.run_ok();
+    let rows = outline(&h);
+    assert_eq!(rows[0], "item You");
+    let search_rows = |h: &Harness<'_, SessionUi>| {
+        h.query_all_by_role(Role::Button)
+            .filter(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.starts_with("Web search: "))
+            })
+            .count()
+    };
+    // The step is open while it runs, or opens on a click.
+    let open_step = |h: &mut Harness<'_, SessionUi>| {
+        if h.query_by_role_and_label(Role::Button, "Web search: rust 2027 gen blocks")
+            .is_none()
+        {
+            let rows = outline(h);
+            let step = rows[1]["button ".len()..]
+                .split(" = ")
+                .next()
+                .unwrap()
+                .to_string();
+            h.get_by_role_and_label(Role::Button, &step).click();
+            h.run_ok();
+        }
+    };
+    open_step(&mut h);
+    // The second search is live.
+    let running = h.get_by_role_and_label(Role::Button, "Web search: rust 2027 gen blocks");
+    assert_eq!(running.accesskit_node().value().as_deref(), Some("running"));
+    let found = h.get_by_role_and_label(Role::Button, "Web search: rust 2027 edition release");
+    assert_eq!(found.accesskit_node().value().as_deref(), Some("5 results"));
+    assert_eq!(search_rows(&h), 2);
+    let cells = h.state().state.cells.len();
+    // The answer commits: the same two rows, the live one finished, nothing added.
+    let commit = low_view::fixtures::search_events().pop().unwrap();
+    h.state_mut().apply(&commit);
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: low_types::StopReason::EndTurn,
+        stats: Default::default(),
+    });
+    h.run_ok();
+    assert_eq!(
+        h.state().state.cells.len(),
+        cells + 1,
+        "only the answer's text is new"
+    );
+    assert!(outline(&h)[1].starts_with("button Searched the web 2 times"));
+    open_step(&mut h);
+    assert_eq!(search_rows(&h), 2, "no second row for a search");
+    let failed = h.get_by_role_and_label(Role::Button, "Web search: rust 2027 gen blocks");
+    assert_eq!(
+        failed.accesskit_node().value().as_deref(),
+        Some("failed, search limit reached")
+    );
+}

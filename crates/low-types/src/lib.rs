@@ -32,7 +32,7 @@ pub use ops::*;
 pub use price::*;
 pub use problem::*;
 pub use refs::Handle;
-pub use search::{WebSearch, WebSource};
+pub use search::{HostedCall, HostedPhase, WebAction, WebSearch, WebSource};
 pub use stream::*;
 pub use tool::*;
 pub use usage::*;

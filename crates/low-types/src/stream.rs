@@ -51,6 +51,7 @@ pub struct ProviderNote {
 /// Normalised streaming events. Every adapter emits this sequence:
 /// `Started`, any number of `ReadProgress`, then per block
 /// `BlockStart` -> deltas -> `BlockStop` (with the assembled block), then `Finished`.
+/// `HostedTool` may come between them, for a web call the provider runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StreamEvent {
@@ -93,6 +94,11 @@ pub enum StreamEvent {
         index: u32,
         block: ContentBlock,
     },
+    /// A web call the provider runs itself (Anthropic's `web_search` server tool, OpenAI's
+    /// `web_search_call`), as it runs: for display only, never sent back. The call's block
+    /// still comes at its `BlockStop`, unchanged. Several may come for one call, as the
+    /// provider says more (its query as it is typed, then its results).
+    HostedTool(crate::HostedCall),
     /// The pages the answer cited (Anthropic's `citations` on text, OpenAI's
     /// `url_citation` annotations), once per URL, sent just before `Finished` when there
     /// are any. For display only ([`crate::Shown::sources`]); nothing is sent back.

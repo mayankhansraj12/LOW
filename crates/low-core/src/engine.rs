@@ -2886,6 +2886,18 @@ impl Engine {
                             }
                             blocks.insert(index, block);
                         }
+                        // A web call the provider runs: shown live, for display only (the
+                        // answer's own block is what is kept and sent back).
+                        StreamEvent::HostedTool(_) if compaction.is_some() => {}
+                        StreamEvent::HostedTool(call) => {
+                            live.reading = None;
+                            match live.hosted.iter_mut().find(|c| c.search.id == call.search.id) {
+                                Some(c) => *c = call.clone(),
+                                None => live.hosted.push(call.clone()),
+                            }
+                            self.live = Some(live.clone());
+                            self.emit(Event::HostedTool(call));
+                        }
                         StreamEvent::Sources { sources: cited } => {
                             for s in cited {
                                 low_types::search::add_source(&mut sources, s);
@@ -11114,6 +11126,27 @@ mod tests {
             })
             .collect();
         assert_eq!(searches, [1]);
+        // Shown live first: running, then done as the answer keeps it, before the answer.
+        let live: Vec<(usize, low_types::HostedPhase, &str)> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(at, e)| match e {
+                Event::HostedTool(c) => Some((at, c.phase, c.search.query.as_str())),
+                _ => None,
+            })
+            .collect();
+        let committed = events
+            .iter()
+            .position(|e| matches!(e, Event::ItemCommitted(i) if i.origin == low_types::Origin::Assistant))
+            .unwrap();
+        assert_eq!(
+            live.iter().map(|(_, p, q)| (*p, *q)).collect::<Vec<_>>(),
+            [
+                (low_types::HostedPhase::Running, "rust news"),
+                (low_types::HostedPhase::Done, "rust news"),
+            ]
+        );
+        assert!(live.iter().all(|(at, ..)| *at < committed));
         handle.send(Op::Shutdown);
         let _ = std::fs::remove_dir_all(&dir);
     }

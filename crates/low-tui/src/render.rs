@@ -388,12 +388,16 @@ fn trace_tool(
     // A web search: one line, "⌕ searched the web · query · 5 results"; opened (Ctrl+O),
     // its results.
     if let Some(search) = &cell.search {
-        let st = if search.failed() {
+        let live = low_view::search::running(cell);
+        let st = if live {
+            pal.accent()
+        } else if search.failed() {
             pal.error_quiet()
         } else {
             pal.muted()
         };
-        let line = low_view::search::tui_line(search);
+        // While the provider runs it: "⌕ searching the web · query…".
+        let line = low_view::search::tui_line_of(search, live);
         out.push(Line::from(vec![
             s(RAIL, pal.border_subtle()),
             s(clip(&line, width.saturating_sub(RAIL.width())), st),
@@ -627,12 +631,15 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
         }
         CellKind::Tool if cell.search.is_some() => {
             let search = cell.search.as_ref().expect("a search");
-            let st = if search.failed() {
+            let live = low_view::search::running(cell);
+            let st = if live {
+                pal.accent()
+            } else if search.failed() {
                 pal.error_quiet()
             } else {
                 pal.muted()
             };
-            let line = low_view::search::tui_line(search);
+            let line = low_view::search::tui_line_of(search, live);
             out.push(Line::from(vec![
                 s("  ", st),
                 s(clip(&line, width.saturating_sub(2)), st),
@@ -1956,12 +1963,14 @@ mod tests {
                     .collect(),
             ),
             error: None,
+            ..Default::default()
         };
         let failed = WebSearch {
             id: "s2".into(),
             query: "rust 2027 gen blocks".into(),
             results: None,
             error: Some("search limit reached".into()),
+            ..Default::default()
         };
         let mut out = Vec::new();
         for s in [&found, &failed] {
@@ -1973,6 +1982,23 @@ mod tests {
                 "  │ ⌕ searched the web · rust 2027 edition release · 5 results",
                 "  │ ⌕ web search failed · search limit reached",
             ]
+        );
+        // While the provider runs it: one live line, in the present tense, in both views.
+        let running = low_view::search::live_cell(&low_types::HostedCall {
+            index: 0,
+            phase: low_types::HostedPhase::Running,
+            search: WebSearch {
+                id: "s3".into(),
+                query: "rust 2027 gen".into(),
+                ..Default::default()
+            },
+        });
+        let mut out = Vec::new();
+        trace_tool(&running, false, 100, &pal, &mut out);
+        assert_eq!(text(&out), ["  │ ⌕ searching the web · rust 2027 gen…"]);
+        assert_eq!(
+            text(&own_lines(&running, 100, &pal, false)),
+            ["  ⌕ searching the web · rust 2027 gen…"]
         );
         let mut answer = Cell::new(CellKind::Assistant, "Rust 2027 is out.");
         answer.md = low_view::markdown::parse(&answer.text);

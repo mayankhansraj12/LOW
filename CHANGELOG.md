@@ -165,6 +165,13 @@ All notable changes to LOW are documented here. The format follows
   step ("Searched the web · query · 5 results") that opens to the results as links, a
   failed one as "Web search failed · reason", and a cited answer gets a "Sources" row, in
   both apps and the terminal; usage records count `web_searches`.
+- **Web searches show live.** A search the provider runs (Claude's web search, the
+  ChatGPT plan's) appears as it starts, with the working indicator: "Searching the web ·
+  query…" (Claude's query as it is typed; the plan says its query only once the search is
+  done, so its row reads "Searching the web…" until then), "Opening docs.rs…", "Finding
+  "fn main" on docs.rs…"; each further search adds its own row. Done, the row becomes the
+  step it stays, in place. In both apps, the terminal and `low -p` (on stderr); the
+  status line reads "Searching the web". Nothing sent back to the provider changes.
 - **Profiles: Code, General and Research.** A session starts in a profile that says who
   LOW is, the rules that fit the work, its tools and the mode it starts in; Research
   changes no files and writes only under `notes/`. Pick one in the new-session view or with

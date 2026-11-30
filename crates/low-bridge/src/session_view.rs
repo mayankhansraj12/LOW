@@ -1605,6 +1605,143 @@ mod tests {
     }
 
     #[test]
+    fn a_web_search_goes_out_live_then_finished_in_the_same_cell() {
+        use low_types::{HostedCall, HostedPhase, WebSearch};
+        let opaque = |raw: serde_json::Value| ContentBlock::Opaque {
+            origin: ProviderKind::Anthropic,
+            raw: raw.to_string(),
+        };
+        let a = answer(
+            1,
+            vec![
+                ContentBlock::Text {
+                    text: "Let me look. ".into(),
+                },
+                opaque(
+                    serde_json::json!({"type": "server_tool_use", "id": "srvtoolu_1",
+                    "name": "web_search", "input": {"query": "rust 2027"}}),
+                ),
+                opaque(serde_json::json!({"type": "web_search_tool_result",
+                    "tool_use_id": "srvtoolu_1", "content": [{"type": "web_search_result",
+                    "url": "https://blog.rust-lang.org/a", "title": "Rust 2027"}]})),
+                ContentBlock::Text {
+                    text: "Rust 2027 is out.".into(),
+                },
+            ],
+            Vec::new(),
+        );
+        let hosted = |phase, query: &str| {
+            Event::HostedTool(HostedCall {
+                index: 1,
+                phase,
+                search: WebSearch {
+                    id: "srvtoolu_1".into(),
+                    query: query.into(),
+                    ..Default::default()
+                },
+            })
+        };
+        let puts = |u: &SessionUpdate| -> Vec<Cell> {
+            u.cells
+                .iter()
+                .filter_map(|p| match p {
+                    CellPatch::Put { cell } => Some(cell.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (mut v, _) = SessionView::new(&snapshot(Vec::new()), 100);
+        v.apply(&Event::TurnStarted { turn: 1 });
+        v.apply(&Event::BlockStart {
+            index: 0,
+            kind: low_types::BlockKind::Text,
+            note: false,
+        });
+        v.apply(&Event::TextDelta {
+            index: 0,
+            text: "Let me look. ".into(),
+        });
+        let _ = v.update();
+        // It starts: a live tool cell before the text that streams.
+        v.apply(&hosted(HostedPhase::Started, ""));
+        let u = v.update().expect("an update");
+        let p = puts(&u);
+        assert_eq!(p[0].index, 0);
+        assert_eq!(p[0].kind, CellKind::Tool);
+        assert!(p[0].streaming && p[0].summary.is_none());
+        assert_eq!(p[0].search.as_ref().unwrap().id, "srvtoolu_1");
+        assert_eq!(p[1].index, 1);
+        assert_eq!(p[1].kind, CellKind::Assistant);
+        // Its query, typed: the same cell again.
+        v.apply(&hosted(HostedPhase::Running, "rust 2027"));
+        let u = v.update().expect("an update");
+        let p = puts(&u);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].index, 0);
+        assert_eq!(p[0].title, "web_search rust 2027");
+        let json = serde_json::to_value(&p[0]).unwrap();
+        assert_eq!(json["streaming"], true);
+        assert_eq!(
+            json["search"],
+            serde_json::json!({"id": "srvtoolu_1", "query": "rust 2027"})
+        );
+        // Done: finished, as the answer will give it.
+        let done = low_types::search::web_searches(&a.message.content)
+            .remove(0)
+            .1;
+        v.apply(&Event::HostedTool(HostedCall {
+            index: 1,
+            phase: HostedPhase::Done,
+            search: done,
+        }));
+        let u = v.update().expect("an update");
+        let p = puts(&u);
+        assert_eq!(p[0].index, 0);
+        assert!(!p[0].streaming);
+        assert_eq!(
+            p[0].summary.as_ref().unwrap().detail.as_deref(),
+            Some("1 result")
+        );
+        // The answer goes on, and commits: the search cell is not sent again.
+        v.apply(&Event::BlockStart {
+            index: 3,
+            kind: low_types::BlockKind::Text,
+            note: false,
+        });
+        v.apply(&Event::TextDelta {
+            index: 3,
+            text: "Rust 2027 is out.".into(),
+        });
+        let _ = v.update();
+        v.apply(&Event::ItemCommitted(a.clone()));
+        if let Some(u) = v.update() {
+            assert!(u.truncate.is_none());
+            assert!(
+                u.cells.iter().all(|p| match p {
+                    CellPatch::Put { cell } => cell.index == 1,
+                    _ => true,
+                }),
+                "{:?}",
+                u.cells
+            );
+        }
+        let cells = v.wire_cells();
+        assert_eq!(cells.len(), 2);
+        let (mut r, _) = SessionView::new(&snapshot(vec![a]), 100);
+        let strip = |cells: Vec<Cell>| -> Vec<Cell> {
+            cells
+                .into_iter()
+                .map(|mut c| {
+                    c.version = 0;
+                    c.handle = None;
+                    c
+                })
+                .collect()
+        };
+        assert_eq!(strip(cells), strip(r.wire_cells()), "as replayed");
+    }
+
+    #[test]
     fn the_status_says_a_local_model_loads_then_has_its_server() {
         let (mut v, state) = SessionView::new(&snapshot(Vec::new()), 100);
         assert!(state.status.server.is_none() && state.status.loading.is_none());

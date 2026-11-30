@@ -35,6 +35,37 @@ struct WebSearchWordsTests {
         #expect(WebSearchWords.spoken(found(5)) == "5 results")
     }
 
+    @Test("a live search reads in the present tense, as low_view says it")
+    func live() {
+        #expect(
+            WebSearchWords.line(WebSearch(id: "ws_1"), live: true) == "Searching the web\u{2026}")
+        #expect(
+            WebSearchWords.line(found(0), live: true)
+                == "Searching the web · rust 2027 edition\u{2026}")
+        #expect(
+            WebSearchWords.line(found(5), live: false)
+                == "Searched the web · rust 2027 edition · 5 results")
+        let open = WebSearch(
+            id: "ws_2", query: "https://www.docs.rs/serde/latest", action: .openPage,
+            url: "https://www.docs.rs/serde/latest")
+        #expect(WebSearchWords.line(open, live: true) == "Opening docs.rs\u{2026}")
+        #expect(WebSearchWords.line(open, live: false) == "Opened docs.rs")
+        #expect(
+            WebSearchWords.line(WebSearch(id: "ws_3", action: .openPage), live: true)
+                == "Opening a page\u{2026}")
+        var find = open
+        find.action = .findInPage
+        find.pattern = "fn main"
+        #expect(WebSearchWords.line(find, live: true) == "Finding \"fn main\" on docs.rs\u{2026}")
+        #expect(WebSearchWords.line(find, live: false) == "Looked for \"fn main\" on docs.rs")
+        let w = WebSearchWords.words(found(0), live: true)
+        #expect(w.name == "Searching the web" && w.argument == "rust 2027 edition\u{2026}")
+        #expect(w.details.isEmpty && !w.phrase)
+        var failed = open
+        failed.error = ""
+        #expect(WebSearchWords.line(failed, live: false) == "Web search failed")
+    }
+
     @Test("a page's domain and its link's words")
     func domains() {
         #expect(WebSearchWords.domain("https://www.rust-lang.org/learn") == "rust-lang.org")

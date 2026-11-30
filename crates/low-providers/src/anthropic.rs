@@ -37,9 +37,9 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, CacheTtl, Capabilities, ContentBlock, Control, ModelInfo, ProviderKind,
-    ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason, StreamEvent,
-    ThinkingDisplay, Timings, Usage,
+    BlockKind, CacheTtl, Capabilities, ContentBlock, Control, HostedCall, HostedPhase, ModelInfo,
+    ProviderKind, ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason,
+    StreamEvent, ThinkingDisplay, Timings, Usage,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -767,7 +767,44 @@ enum Acc {
     Server {
         block: Value,
         json: String,
+        /// A `web_search` call: the query last told in [`StreamEvent::HostedTool`], and
+        /// when. `None` for other server tools.
+        told: Option<(String, Instant)>,
     },
+}
+
+/// How often a web search's query is told again while it is typed.
+const QUERY_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A `server_tool_use` block's web search as far as it streamed: its id and query.
+fn server_search(block: &Value, json: &str) -> low_types::WebSearch {
+    let streamed = (!json.trim().is_empty())
+        .then(|| low_types::search::partial_string(json, "query"))
+        .flatten();
+    let query = streamed.unwrap_or_else(|| {
+        block
+            .pointer("/input/query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    });
+    low_types::WebSearch {
+        id: block
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        query,
+        ..Default::default()
+    }
+}
+
+fn hosted(index: u32, phase: HostedPhase, search: low_types::WebSearch) -> StreamEvent {
+    StreamEvent::HostedTool(HostedCall {
+        index,
+        phase,
+        search,
+    })
 }
 
 /// Turns Messages API SSE events into normalised [`StreamEvent`]s.
@@ -949,10 +986,57 @@ impl AnthropicStream {
                             json: String::new(),
                         }
                     }
-                    "server_tool_use" => Acc::Server {
-                        block: cb,
-                        json: String::new(),
-                    },
+                    "server_tool_use" => {
+                        let search = cb.get("name").and_then(Value::as_str) == Some("web_search");
+                        let told = search.then(|| {
+                            let s = server_search(&cb, "");
+                            let query = s.query.clone();
+                            out.push(hosted(index, HostedPhase::Started, s));
+                            (query, Instant::now())
+                        });
+                        Acc::Server {
+                            block: cb,
+                            json: String::new(),
+                            told,
+                        }
+                    }
+                    // A web search's results: told as done, the search as the answer
+                    // will keep it, before the block is kept as it came.
+                    "web_search_tool_result" => {
+                        let id = cb.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                        let call = self.blocks.iter().find_map(|(i, a)| match a {
+                            Acc::Server { block, json, .. }
+                                if !id.is_empty()
+                                    && block.get("id").and_then(Value::as_str) == Some(id) =>
+                            {
+                                let input = serde_json::from_str::<Value>(json).ok();
+                                let query = input
+                                    .as_ref()
+                                    .or(block.get("input"))
+                                    .and_then(|v| v.get("query"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                Some((*i, query.to_string()))
+                            }
+                            _ => None,
+                        });
+                        let (at, query) = call.unwrap_or((index, String::new()));
+                        let mut search = low_types::WebSearch {
+                            id: id.to_string(),
+                            query,
+                            ..Default::default()
+                        };
+                        low_types::search::anthropic_result(&cb, &mut search);
+                        let phase = match search.failed() {
+                            true => HostedPhase::Failed,
+                            false => HostedPhase::Done,
+                        };
+                        out.push(hosted(at, phase, search));
+                        if let Some(note) = server_tool_error(&cb) {
+                            self.notes.push(note);
+                        }
+                        Acc::Opaque(cb)
+                    }
                     _ => {
                         if let Some(note) = server_tool_error(&cb) {
                             self.notes.push(note);
@@ -997,13 +1081,40 @@ impl AnthropicStream {
                         json.push_str(&piece);
                         out.push(StreamEvent::ToolInputDelta { index, json: piece });
                     }
-                    ("input_json_delta", Some(Acc::Server { json, .. })) => {
-                        json.push_str(&s("partial_json"))
+                    ("input_json_delta", Some(Acc::Server { block, json, told })) => {
+                        json.push_str(&s("partial_json"));
+                        // A web search's query, told as it is typed, at most every
+                        // `QUERY_EVERY` (the whole of it comes at the block's stop).
+                        if let Some((last, at)) = told {
+                            let now = Instant::now();
+                            let search = server_search(block, json);
+                            if search.query != *last
+                                && (last.is_empty() || now.duration_since(*at) >= QUERY_EVERY)
+                            {
+                                *last = search.query.clone();
+                                *at = now;
+                                out.push(hosted(index, HostedPhase::Started, search));
+                            }
+                        }
                     }
                     _ => {}
                 }
             }
-            "content_block_stop" => {}
+            "content_block_stop" => {
+                // A web search's query is whole: the search runs now.
+                let index = data.get("index").and_then(Value::as_u64).unwrap_or(0) as u32;
+                if let Some(Acc::Server {
+                    block,
+                    json,
+                    told: Some((last, at)),
+                }) = self.acc(index)
+                {
+                    let search = server_search(block, json);
+                    *last = search.query.clone();
+                    *at = Instant::now();
+                    out.push(hosted(index, HostedPhase::Running, search));
+                }
+            }
             "message_delta" => {
                 if let Some(d) = data.get("delta") {
                     if let Some(r) = d.get("stop_reason").and_then(Value::as_str) {
@@ -1117,7 +1228,9 @@ impl AnthropicStream {
                         }
                     }
                     Acc::Server { .. } if before_boundary => continue,
-                    Acc::Server { mut block, json } => {
+                    Acc::Server {
+                        mut block, json, ..
+                    } => {
                         // The input as it streamed, else as the start event carried it.
                         if !json.trim().is_empty()
                             && let Ok(input) = serde_json::from_str::<Value>(&json)

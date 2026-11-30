@@ -266,6 +266,20 @@ enum Screens {
                     return (AnyView(RootView(model: app)), true)
                 })
         }
+        // 13b. A web search running: the same turn while its second search runs, its step
+        // open, the first search done and the second live ("Searching the web · …").
+        for name in ["mac-live-search", "mac-light-live-search"] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: window, band: band(theme)) {
+                    let app = try await screen("live-search", theme: theme)
+                    app.window.setSidebar(true)
+                    app.window.setInspector(false)
+                    try openStep(app)
+                    app.windowResized(to: Double(window.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
         // 14. Attached files (plan-attachments 10): the attach screen's replay, a message
         // with two images and a PDF. `composer`: a tray of three files ready, the total and
         // the meter's share; `choice`: the tray `attach.stage` and `attach.plan` gave, a
@@ -298,6 +312,17 @@ enum Screens {
             if !transcript.isOpen(step: step) { transcript.toggle(step: step) }
         }
         transcript.setOpen(search, true)
+    }
+
+    /// Open the step of the transcript's web searches, its searches closed.
+    static func openStep(_ app: AppModel) throws {
+        let id = try require(app.selection, "a session on screen")
+        let transcript = try require(app.sessions.model(for: id)?.transcript, "its transcript")
+        let search = try require(
+            transcript.cells.first { $0.search != nil }, "a web search in the transcript")
+        for case .step(let step) in transcript.rows where step.cells.contains(search.index) {
+            if !transcript.isOpen(step: step) { transcript.toggle(step: step) }
+        }
     }
 
     /// A built-in theme's `background`, the header band's fill.

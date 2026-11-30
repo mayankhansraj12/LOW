@@ -355,3 +355,140 @@ async fn the_server_reads_back_each_attached_file() {
         );
     }
 }
+
+/// A web search as the Messages API streams it (the web search tool's streaming example):
+/// a sentence, the `server_tool_use` start, its query in two `input_json_delta`s, its stop,
+/// the `web_search_tool_result` with two results, then the answer.
+fn searched() -> (&'static str, &'static str, String) {
+    let events = [
+        r#"{"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":1}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Let me look."}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search"}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"rust 20"}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"27 edition\"}"}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","title":"Announcing Rust 2027","url":"https://blog.rust-lang.org/2027","encrypted_content":"enc1","page_age":"2027"},{"type":"web_search_result","title":"LWN","url":"https://lwn.net/rust","encrypted_content":"enc2"}]}}"#,
+        r#"{"type":"content_block_stop","index":2}"#,
+        r#"{"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"Rust 2027 is out."}}"#,
+        r#"{"type":"content_block_stop","index":3}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}"#,
+        r#"{"type":"message_stop"}"#,
+    ];
+    let body: String = events
+        .iter()
+        .map(|e| format!("event: x\ndata: {e}\n\n"))
+        .collect();
+    ("200 OK", "text/event-stream", body)
+}
+
+async fn events_of(p: &Anthropic, req: ChatRequest) -> Vec<StreamEvent> {
+    let mut stream = p.stream(req, CancellationToken::new()).await.unwrap();
+    let mut out = Vec::new();
+    while let Some(ev) = stream.next().await {
+        out.push(ev.unwrap());
+    }
+    out
+}
+
+fn search_request() -> ChatRequest {
+    let mut r = ChatRequest::simple("claude-opus-5-5", vec![Message::user_text("Rust news?")]);
+    r.server_tools = Arc::from([low_providers::ServerTool::WebSearch { max_uses: None }]);
+    r
+}
+
+#[tokio::test]
+async fn a_web_search_is_told_as_it_runs_query_first_then_results() {
+    use low_types::HostedPhase;
+    let (base, _) = serve(vec![searched()]).await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    let events = events_of(&p, search_request()).await;
+    let hosted: Vec<(usize, HostedPhase, String, Option<usize>)> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(at, e)| match e {
+            StreamEvent::HostedTool(c) => {
+                assert_eq!((c.index, c.search.id.as_str()), (1, "srvtoolu_1"));
+                Some((
+                    at,
+                    c.phase,
+                    c.search.query.clone(),
+                    c.search.results.as_ref().map(Vec::len),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    let told: Vec<(HostedPhase, &str, Option<usize>)> = hosted
+        .iter()
+        .map(|(_, p, q, n)| (*p, q.as_str(), *n))
+        .collect();
+    // Started as the block starts, the query as it is typed, whole once the block stops,
+    // then the results.
+    assert_eq!(
+        told,
+        [
+            (HostedPhase::Started, "", None),
+            (HostedPhase::Started, "rust 20", None),
+            (HostedPhase::Running, "rust 2027 edition", None),
+            (HostedPhase::Done, "rust 2027 edition", Some(2)),
+        ]
+    );
+    // All before the answer's text, and before any block is kept.
+    let text_at = events
+        .iter()
+        .position(|e| matches!(e, StreamEvent::TextDelta { index: 3, .. }))
+        .unwrap();
+    let first_stop = events
+        .iter()
+        .position(|e| matches!(e, StreamEvent::BlockStop { .. }))
+        .unwrap();
+    assert!(
+        hosted
+            .iter()
+            .all(|(at, ..)| *at < text_at && *at < first_stop)
+    );
+    // Done is the search the answer keeps.
+    let message = Message::new(
+        low_types::Role::Assistant,
+        events
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::BlockStop { block, .. } => Some(block.clone()),
+                _ => None,
+            })
+            .collect(),
+    );
+    let kept = low_types::search::web_searches(&message.content);
+    let StreamEvent::HostedTool(done) = &events[hosted[3].0] else {
+        unreachable!()
+    };
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].1, done.search);
+}
+
+#[tokio::test]
+async fn a_web_searchs_blocks_are_kept_byte_for_byte() {
+    let (base, _) = serve(vec![searched()]).await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    let blocks: Vec<String> = events_of(&p, search_request())
+        .await
+        .into_iter()
+        .filter_map(|e| match e {
+            StreamEvent::BlockStop { block, .. } => Some(serde_json::to_string(&block).unwrap()),
+            _ => None,
+        })
+        .collect();
+    // What the adapter kept before it told searches live: the replayed blocks.
+    assert_eq!(
+        blocks,
+        [
+            r#"{"type":"text","text":"Let me look."}"#,
+            r#"{"type":"opaque","origin":"anthropic","raw":"{\"id\":\"srvtoolu_1\",\"input\":{\"query\":\"rust 2027 edition\"},\"name\":\"web_search\",\"type\":\"server_tool_use\"}"}"#,
+            r#"{"type":"opaque","origin":"anthropic","raw":"{\"content\":[{\"encrypted_content\":\"enc1\",\"page_age\":\"2027\",\"title\":\"Announcing Rust 2027\",\"type\":\"web_search_result\",\"url\":\"https://blog.rust-lang.org/2027\"},{\"encrypted_content\":\"enc2\",\"title\":\"LWN\",\"type\":\"web_search_result\",\"url\":\"https://lwn.net/rust\"}],\"tool_use_id\":\"srvtoolu_1\",\"type\":\"web_search_tool_result\"}"}"#,
+            r#"{"type":"text","text":"Rust 2027 is out."}"#,
+        ]
+    );
+}

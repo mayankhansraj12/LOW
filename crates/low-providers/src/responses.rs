@@ -70,9 +70,10 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, CHATGPT_USAGE_URL, CacheTtl, Capabilities, ContentBlock, Control, ImageTokens,
-    InputLimits, MediaDetail, Message, ModelInfo, ProviderKind, ProviderNote, ReasoningKind,
-    ReasoningLevel, ResultPart, Role, Route, StopReason, StreamEvent, Timings, Usage, result_text,
+    BlockKind, CHATGPT_USAGE_URL, CacheTtl, Capabilities, ContentBlock, Control, HostedCall,
+    HostedPhase, ImageTokens, InputLimits, MediaDetail, Message, ModelInfo, ProviderKind,
+    ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, Route, StopReason, StreamEvent,
+    Timings, Usage, result_text,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1042,6 +1043,9 @@ pub struct ResponsesStream {
     /// The pages the answer cited (`url_citation` annotations), once per URL: told in
     /// [`StreamEvent::Sources`] before the end.
     sources: Vec<low_types::WebSource>,
+    /// The built-in web searches started and not done yet, by output index, as last told
+    /// in [`StreamEvent::HostedTool`].
+    hosted: BTreeMap<u32, HostedCall>,
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -1093,6 +1097,58 @@ impl ResponsesStream {
             sent_at: Instant::now(),
             first_at: None,
             sources: Vec::new(),
+            hosted: BTreeMap::new(),
+        }
+    }
+
+    /// Tell a built-in web search's progress ([`StreamEvent::HostedTool`]), when it says
+    /// something new: what the item as it is now (`item`, maybe without its action) or the
+    /// phase adds to what was told.
+    fn hosted(
+        &mut self,
+        index: u32,
+        phase: HostedPhase,
+        item: Option<&Value>,
+        item_id: &str,
+        out: &mut Vec<StreamEvent>,
+    ) {
+        let before = self.hosted.get(&index).cloned();
+        if before.is_none() && item.is_none() && item_id.is_empty() {
+            return;
+        }
+        let mut call = before.clone().unwrap_or_else(|| HostedCall {
+            index,
+            phase,
+            search: low_types::WebSearch {
+                id: item_id.to_string(),
+                ..Default::default()
+            },
+        });
+        if let Some(item) = item {
+            let seen = low_types::search::openai_call(item);
+            // Keep what was told when the item says less (no action yet).
+            let s = &mut call.search;
+            if !seen.id.is_empty() {
+                s.id = seen.id;
+            }
+            if !seen.query.is_empty() || !phase.live() {
+                *s = low_types::WebSearch {
+                    id: std::mem::take(&mut s.id),
+                    ..seen
+                };
+            }
+        }
+        // A phase only goes forward.
+        if before.is_none() || phase as u8 > call.phase as u8 || !phase.live() {
+            call.phase = phase;
+        }
+        if before.as_ref() != Some(&call) {
+            out.push(StreamEvent::HostedTool(call.clone()));
+        }
+        if phase.live() {
+            self.hosted.insert(index, call);
+        } else {
+            self.hosted.remove(&index);
         }
     }
 
@@ -1321,8 +1377,13 @@ impl ResponsesStream {
                     },
                 });
             }
-            // The built-in web search: nothing to show, sent back as it came.
+            // The built-in web search: told as done for display, sent back as it came.
             "web_search_call" => {
+                let phase = match str_of(item, "status") {
+                    "failed" | "incomplete" => HostedPhase::Failed,
+                    _ => HostedPhase::Done,
+                };
+                self.hosted(index, phase, Some(item), "", out);
                 out.push(StreamEvent::BlockStop {
                     index,
                     block: ContentBlock::Opaque {
@@ -1454,6 +1515,9 @@ impl ResponsesStream {
             "response.output_item.added" => {
                 let item = event.get("item").unwrap_or(&Value::Null);
                 let index = index_of(event);
+                if str_of(item, "type") == "web_search_call" {
+                    self.hosted(index, HostedPhase::Started, Some(item), "", out);
+                }
                 if str_of(item, "type") == "function_call" {
                     self.first_output();
                     let id = str_of(item, "call_id").to_string();
@@ -1474,6 +1538,16 @@ impl ResponsesStream {
                         },
                     );
                 }
+            }
+            // The built-in web search's progress. These carry only the item's id: its
+            // action (the query, the page) comes with `response.output_item.done`.
+            "response.web_search_call.in_progress" => {
+                let id = str_of(event, "item_id");
+                self.hosted(index_of(event), HostedPhase::Started, None, id, out);
+            }
+            "response.web_search_call.searching" | "response.web_search_call.completed" => {
+                let id = str_of(event, "item_id");
+                self.hosted(index_of(event), HostedPhase::Running, None, id, out);
             }
             "response.function_call_arguments.delta" => {
                 let index = index_of(event);

@@ -345,22 +345,44 @@ public struct WebSource: Codable, Hashable, Sendable {
     }
 }
 
+/// What a provider's web call did (`low_types::WebAction`): a search, or the ChatGPT
+/// plan's opening of a page or looking for text in one.
+public enum WebAction: String, Codable, Hashable, Sendable {
+    case search
+    case openPage = "open_page"
+    case findInPage = "find_in_page"
+}
+
 /// A web search the provider ran itself (Anthropic's `web_search` server tool, the
-/// ChatGPT plan's built-in `web_search`), for display only.
+/// ChatGPT plan's built-in `web_search`), for display only. While the provider runs it, its
+/// cell streams and has no summary: the row is live.
 public struct WebSearch: Codable, Hashable, Sendable {
     /// The provider's id of the call (`srvtoolu_…`, `ws_…`).
     public var id: String
-    /// What was searched for; empty when the provider did not say.
+    /// What was searched for; for the plan's other actions, the page or the pattern. Empty
+    /// when the provider did not say (yet).
     public var query: String
+    /// What the call did; a search when the host leaves it out.
+    public var action: WebAction
+    /// The page opened or looked in; empty otherwise.
+    public var url: String
+    /// The text looked for in the page; empty otherwise.
+    public var pattern: String
     /// The results, in the provider's order; `nil` when the provider did not list them.
     public var results: [WebSource]?
     /// Why it failed (`search limit reached`), `""` when no reason was given; `nil` when it
     /// worked.
     public var error: String?
 
-    public init(id: String, query: String = "", results: [WebSource]? = nil, error: String? = nil) {
+    public init(
+        id: String, query: String = "", action: WebAction = .search, url: String = "",
+        pattern: String = "", results: [WebSource]? = nil, error: String? = nil
+    ) {
         self.id = id
         self.query = query
+        self.action = action
+        self.url = url
+        self.pattern = pattern
         self.results = results
         self.error = error
     }
@@ -371,6 +393,9 @@ public struct WebSearch: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id
         case query
+        case action
+        case url
+        case pattern
         case results
         case error
     }
@@ -379,6 +404,13 @@ public struct WebSearch: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
+        // An action this app does not know reads as a search.
+        action =
+            (try? c.decodeIfPresent(String.self, forKey: .action)).flatMap {
+                $0.flatMap(WebAction.init(rawValue:))
+            } ?? .search
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        pattern = try c.decodeIfPresent(String.self, forKey: .pattern) ?? ""
         results = try c.decodeIfPresent([WebSource].self, forKey: .results)
         error = try c.decodeIfPresent(String.self, forKey: .error)
     }
@@ -387,6 +419,9 @@ public struct WebSearch: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         if !query.isEmpty { try c.encode(query, forKey: .query) }
+        if action != .search { try c.encode(action, forKey: .action) }
+        if !url.isEmpty { try c.encode(url, forKey: .url) }
+        if !pattern.isEmpty { try c.encode(pattern, forKey: .pattern) }
         try c.encodeIfPresent(results, forKey: .results)
         try c.encodeIfPresent(error, forKey: .error)
     }

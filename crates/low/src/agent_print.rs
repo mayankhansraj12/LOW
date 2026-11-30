@@ -175,6 +175,8 @@ pub async fn run(
     let mut at_line_start = true;
     let mut finished: Option<(StopReason, TurnStats)> = None;
     let mut started = false;
+    // The web searches already told as they ran: the answer does not tell them again.
+    let mut searched: Vec<String> = Vec::new();
     while let Some(ev) = rx.recv().await {
         // A message with files the engine will not send ends no turn: say why and stop.
         if let Event::Notice { level, text } = &ev
@@ -220,6 +222,30 @@ pub async fn run(
             Event::ThinkingDelta { text, .. } if fmt == OutputFormat::Text && cli.show_thinking => {
                 clear(&mut progress_shown);
                 eprint!("{dim}{text}{reset}");
+            }
+            // A web search the provider runs: on a terminal, one line that follows it
+            // ("⌕ searching the web · query…"), then the step as it ends.
+            Event::HostedTool(call) if fmt == OutputFormat::Text => {
+                if !at_line_start {
+                    writeln!(out)?;
+                    out.flush()?;
+                    at_line_start = true;
+                }
+                let live = call.phase.live();
+                if live && tty {
+                    eprint!(
+                        "\r{dim}{}{reset}\x1b[K",
+                        low_view::search::tui_line_of(&call.search, true)
+                    );
+                    progress_shown = true;
+                } else if !live {
+                    clear(&mut progress_shown);
+                    eprintln!(
+                        "{dim}{}{reset}",
+                        low_view::search::tui_line_of(&call.search, false)
+                    );
+                    searched.push(call.search.id.clone());
+                }
             }
             Event::ToolStarted { title, .. } if fmt == OutputFormat::Text => {
                 clear(&mut progress_shown);
@@ -268,8 +294,11 @@ pub async fn run(
                 }
                 // The web searches the provider ran, and the pages the answer cited.
                 if fmt == OutputFormat::Text {
+                    clear(&mut progress_shown);
                     for (_, s) in low_types::search::web_searches(&item.message.content) {
-                        eprintln!("{dim}{}{reset}", low_view::search::tui_line(&s));
+                        if !searched.contains(&s.id) {
+                            eprintln!("{dim}{}{reset}", low_view::search::tui_line(&s));
+                        }
                     }
                     let domains: Vec<&str> = low_view::search::source_domains(&item.shown.sources)
                         .into_iter()

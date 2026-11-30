@@ -208,16 +208,17 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
         output,
         results: None,
     };
-    // A web search: "Searched the web · query · 5 results", which opens to its results.
+    // A web search: "Searched the web · query · 5 results", which opens to its results;
+    // while the provider runs it, "Searching the web · query…" ("Opening docs.rs…").
     if let Some(s) = &cell.search {
         let results = s.results.clone().unwrap_or_default();
-        out.verb = low_view::search::name(s).to_string();
-        out.argument = if s.failed() {
-            String::new()
+        let w = low_view::search::words(s, low_view::search::running(cell));
+        (out.verb, out.argument) = if w.phrase {
+            (format!("{} {}", w.name, w.argument), String::new())
         } else {
-            s.query.trim().to_string()
+            (w.name, w.argument)
         };
-        out.output = !results.is_empty();
+        out.output = !results.is_empty() && !cell.streaming;
         if open.is_open() && out.output {
             let line = look.tokens().stroke.hairline;
             let h = super::search::results_height(look, results.len());

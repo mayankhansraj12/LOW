@@ -14,9 +14,14 @@ struct WebSearchWireTests {
         return url.appendingPathComponent("tests/fixtures/ui/screens/search.jsonl")
     }()
 
+    /// `tests/fixtures/ui/screens/live-search.jsonl`: the same turn, its second search
+    /// still running.
+    private static let liveReplay: URL = replay.deletingLastPathComponent()
+        .appendingPathComponent("live-search.jsonl")
+
     /// The answer to `session.attach` in the replay.
-    private func attached() throws -> JSONValue {
-        let text = try String(contentsOf: Self.replay, encoding: .utf8)
+    private func attached(_ replay: URL = Self.replay) throws -> JSONValue {
+        let text = try String(contentsOf: replay, encoding: .utf8)
         let lines = try text.split(separator: "\n").map {
             try Wire.decode(JSONValue.self, from: Data($0.utf8))
         }
@@ -43,6 +48,43 @@ struct WebSearchWireTests {
         #expect(state.cells[0].search == nil && state.cells[0].sources == nil)
         // Encoded back, the cells are the same JSON the host sent.
         #expect(try JSONValue(encoding: state.cells) == raw["cells"])
+    }
+
+    @Test("a live search is a streaming tool cell with no summary, the done one finished")
+    func liveCells() throws {
+        let raw = try attached(Self.liveReplay)
+        let state = try raw.decode(SessionState.self)
+        let done = state.cells[1]
+        #expect(done.search?.id == "srvtoolu_01" && done.search?.results?.count == 5)
+        #expect(!done.streaming && done.summary?.ok == true)
+        let live = state.cells[2]
+        #expect(live.kind == .tool && live.streaming && live.summary == nil)
+        #expect(live.title == "web_search rust 2027 gen blocks")
+        #expect(
+            live.search == WebSearch(id: "srvtoolu_02", query: "rust 2027 gen blocks"))
+        #expect(state.cells.count == 3, "no answer yet")
+        #expect(try JSONValue(encoding: state.cells) == raw["cells"])
+    }
+
+    @Test("the plan's open and find carry their action, page and pattern")
+    func actions() throws {
+        let find = try Wire.decode(
+            WebSearch.self,
+            from: Data(
+                #"{"id":"ws_3","query":"fn main","action":"find_in_page","url":"https://docs.rs/x","pattern":"fn main"}"#
+                    .utf8))
+        #expect(find.action == .findInPage && find.url == "https://docs.rs/x")
+        #expect(find.pattern == "fn main")
+        #expect(
+            try JSONValue(encoding: find)
+                == JSONValue(encoding: [
+                    "id": "ws_3", "query": "fn main", "action": "find_in_page",
+                    "url": "https://docs.rs/x", "pattern": "fn main",
+                ]))
+        let unknown = try Wire.decode(
+            WebSearch.self, from: Data(#"{"id":"ws_4","action":"scroll_page"}"#.utf8))
+        #expect(unknown.action == .search)
+        #expect(try JSONValue(encoding: WebSearch(id: "ws_5"))["action"] == nil)
     }
 
     @Test("old hosts leave the fields out; empty parts stay out on the way back")

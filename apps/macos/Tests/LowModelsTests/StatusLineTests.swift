@@ -54,6 +54,10 @@ struct StatusLineTests {
                 " · 0:03", true
             ),
             (.tool("read src/lib.rs"), 0, .spinner, "Running read src/lib.rs", " · 0:00", true),
+            (
+                .tool("web_search rust 2027 edition"), 2, .spinner, "Searching the web", " · 0:02",
+                true
+            ),
             (.approval, 42, .approval, "Waiting for your approval", " · just now", false),
             (.approval, 240, .approval, "Waiting for your approval", " · 4 min", false),
             (.approval, 3725, .approval, "Waiting for your approval", " · 1 h 2 min", false),

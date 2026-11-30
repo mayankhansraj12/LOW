@@ -1089,7 +1089,7 @@ Rules:
 | `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam), always with its `#`; left out when it has none. |
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 | `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
-| `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
+| `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). Additive: `action` (`"open_page"` or `"find_in_page"`, the plan's other web calls; left out for a search), `url` (the page opened or looked in) and `pattern` (the text looked for); `query` stays the page or the pattern for a client that reads only it. While the provider runs it the cell has `streaming: true` and no `summary` (see Web searches below). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
 | `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"; the form of the request that sent it, which a later model change does not rewrite), `thumb` a 512 px JPEG for an image (and a PDF's first page with the renderer), `width` and `height` the stored picture's, `state` `missing` or `removed` once the store no longer has it; the cell is sent again when that changes. A message of files alone has a cell with `text` `""`. Left out when there are none. |
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 
@@ -1120,7 +1120,24 @@ so it joins the steps like any call: "Searched the web · rust 2027 edition · 5
 which opens to the results as links with their domain; a failed one reads "Web search failed
 · search limit reached". The answer's text arrives in one cell even when the provider splits
 it around searches and citations, and its `sources` come with its `put`. Both fields come
-only with `put` and do not change.
+only with `put`.
+
+A search shows live, as the provider runs it (engine `Event::HostedTool`, from Anthropic's
+`server_tool_use` start and its streamed query, and from the plan's `web_search_call` item
+and its `in_progress`, `searching` and `completed` events). Its cell comes as soon as the
+provider starts the search: a `tool` cell with `search` (its `id` at least), `streaming:
+true` and no `summary`, put just before the answer's text that streams now, else last.
+Each time the provider says more (Anthropic's query as it is typed, at most every 50 ms;
+the plan says its query only when the search is done) the same cell is `put` again at the
+same `index`. The client draws it in the present tense with the working indicator:
+"Searching the web · rust 2027 edition…" ("Searching the web…" until the query comes),
+"Opening docs.rs…", "Finding "fn main" on docs.rs…". Once done it is put once more,
+finished (`streaming: false`, the `summary`, the `results`), exactly as the committed answer
+will give it, so it reads "Searched the web · rust 2027 edition · 5 results", "Opened
+docs.rs", "Looked for "fn main" on docs.rs" and the answer's commit changes nothing. Several
+searches come one after another as each starts. A live search no answer keeps (the turn was
+stopped) is removed (`truncate` and puts of the cells after it). Nothing in it is sent back
+to the provider: the answer's own blocks are.
 
 **Handles and images** (finish seam). `handle` is the cell's reference: `#6` on turn 6's
 user cell and its answer, `#6.3` on its third tool call (`tests/fixtures/ui/refs.json` has

@@ -7,9 +7,16 @@
 //! results", which opens to the results as links with their domain. A failed one reads
 //! "Web search failed · search limit reached". The terminal draws one line:
 //! "⌕ searched the web · rust 2027 edition · 5 results".
+//!
+//! While the provider runs it ([`low_types::HostedCall`], a live step: its cell streams and
+//! has no summary yet) the row is in the present tense, with the working indicator:
+//! "Searching the web · rust 2027 edition…" ("Searching the web…" until the query comes:
+//! OpenAI says it only once the search is done), "Opening docs.rs…", "Finding "fn main" on
+//! docs.rs…". Done, the same cell reads as the step it stays: "Searched the web · rust
+//! 2027 edition · 5 results", "Opened docs.rs", "Looked for "fn main" on docs.rs".
 
 use crate::state::{Cell, CellKind};
-use low_types::{ToolSummary, WebSearch, WebSource};
+use low_types::{HostedCall, ToolSummary, WebAction, WebSearch, WebSource};
 
 /// The verb of a search's tool cell (its title is `web_search <query>`): the name the
 /// permission rules and the profiles give the tool.
@@ -53,27 +60,139 @@ pub fn details(s: &WebSearch) -> String {
     }
 }
 
+/// What a search still running is called on its row.
+pub const SEARCHING: &str = "Searching the web";
+
 /// The row's name: [`SEARCHED`] or [`FAILED`].
 pub fn name(s: &WebSearch) -> &'static str {
     if s.failed() { FAILED } else { SEARCHED }
 }
 
-/// The row as one line: "Searched the web · query · 5 results", "Web search failed ·
-/// reason". Empty parts are left out.
+/// A search's row in parts: its name ("Searching the web", "Opened"), its argument (the
+/// query, a page's domain) and its details (the count, why it failed). A live row's last
+/// part that is not empty ends with "…".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    pub name: String,
+    pub argument: String,
+    pub details: String,
+    /// The name and the argument read as one phrase ("Opened docs.rs"), not as a step
+    /// and its query ("Searched the web · query").
+    pub phrase: bool,
+}
+
+/// The page of an open or find, by its domain; empty when the provider did not say.
+fn page(s: &WebSearch) -> &str {
+    let url = if s.url.trim().is_empty() {
+        s.query.trim()
+    } else {
+        s.url.trim()
+    };
+    if url.contains("://") || url.contains('.') {
+        low_types::search::domain(url)
+    } else {
+        ""
+    }
+}
+
+/// A search's row in parts, `live` while the provider runs it.
+pub fn words(s: &WebSearch, live: bool) -> Words {
+    let mut w = Words::default();
+    if s.failed() && !live {
+        w.name = FAILED.into();
+        w.details = details(s);
+        return w;
+    }
+    match s.action {
+        WebAction::Search => {
+            w.name = if live { SEARCHING } else { SEARCHED }.into();
+            w.argument = s.query.trim().to_string();
+            if !live {
+                w.details = count(s);
+            }
+        }
+        WebAction::OpenPage => {
+            w.phrase = true;
+            w.name = if live { "Opening" } else { "Opened" }.into();
+            w.argument = match page(s) {
+                "" => "a page".into(),
+                d => d.to_string(),
+            };
+        }
+        WebAction::FindInPage => {
+            w.phrase = true;
+            let pattern = s.pattern.trim();
+            w.name = match (live, pattern.is_empty()) {
+                (true, false) => "Finding",
+                (true, true) => "Looking in",
+                (false, false) => "Looked for",
+                (false, true) => "Looked in",
+            }
+            .into();
+            let on = match page(s) {
+                "" if pattern.is_empty() => "a page".to_string(),
+                "" => String::new(),
+                d if pattern.is_empty() => d.to_string(),
+                d => format!("on {d}"),
+            };
+            w.argument = match pattern.is_empty() {
+                true => on,
+                false => join_with(&[&format!("\"{pattern}\""), &on], " "),
+            };
+        }
+    }
+    if live {
+        if w.argument.is_empty() {
+            w.name.push('…');
+        } else {
+            w.argument.push('…');
+        }
+    }
+    w
+}
+
+/// The row as one line, `live` while it runs: "Searching the web · query…", "Searched the
+/// web · query · 5 results", "Opened docs.rs", "Web search failed · reason". Empty parts
+/// are left out.
+pub fn line_of(s: &WebSearch, live: bool) -> String {
+    let w = words(s, live);
+    let head = if w.phrase {
+        join_with(&[&w.name, &w.argument], " ")
+    } else {
+        join(&[&w.name, &w.argument])
+    };
+    join(&[&head, &w.details])
+}
+
+/// The row of a search that is over as one line ([`line_of`]).
 pub fn line(s: &WebSearch) -> String {
-    let query = if s.failed() { "" } else { s.query.trim() };
-    join(&[name(s), query, &details(s)])
+    line_of(s, false)
 }
 
 /// The terminal's line: "⌕ searched the web · query · 5 results", "⌕ web search failed ·
 /// reason".
 pub fn tui_line(s: &WebSearch) -> String {
-    let mut l = line(s);
+    tui_line_of(s, false)
+}
+
+/// The terminal's line, `live` while it runs: "⌕ searching the web · query…".
+pub fn tui_line_of(s: &WebSearch, live: bool) -> String {
+    let mut l = line_of(s, live);
     if let Some(first) = l.get(..1) {
         let lower = first.to_lowercase();
         l.replace_range(..1, &lower);
     }
     format!("{GLYPH} {l}")
+}
+
+/// Whether a cell is a search the provider still runs: its row is live.
+pub fn running(c: &Cell) -> bool {
+    c.search.is_some() && c.streaming
+}
+
+/// A search cell's line ([`line_of`]), live while it runs.
+pub fn cell_line(c: &Cell) -> Option<String> {
+    c.search.as_ref().map(|s| line_of(s, running(c)))
 }
 
 /// A result as its link reads: its title, else its URL.
@@ -116,12 +235,16 @@ pub fn source_domains(sources: &[WebSource]) -> Vec<(&str, &WebSource)> {
 }
 
 fn join(parts: &[&str]) -> String {
+    join_with(parts, " · ")
+}
+
+fn join_with(parts: &[&str], sep: &str) -> String {
     parts
         .iter()
         .map(|p| p.trim())
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(sep)
 }
 
 /// The tool cell of a search: titled `web_search <query>`, finished, with the search
@@ -153,6 +276,20 @@ pub fn cell(s: &WebSearch) -> Cell {
     c
 }
 
+/// The cell of a web call as the provider runs it: while it runs, a tool cell that
+/// streams, titled as [`cell`] titles it, with no summary; once over, [`cell`] itself (what
+/// the committed answer gives, so the step does not change when it comes).
+pub fn live_cell(call: &HostedCall) -> Cell {
+    let mut c = cell(&call.search);
+    if call.phase.live() {
+        c.text.clear();
+        c.lines = 0;
+        c.summary = None;
+        c.streaming = true;
+    }
+    c
+}
+
 /// Whether a cell is a search's.
 pub fn is_search(c: &Cell) -> bool {
     c.search.is_some()
@@ -174,7 +311,83 @@ mod tests {
                     .collect(),
             ),
             error: None,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_live_search_reads_in_the_present_tense() {
+        let typing = WebSearch {
+            id: "ws_1".into(),
+            ..Default::default()
+        };
+        assert_eq!(line_of(&typing, true), "Searching the web…");
+        assert_eq!(
+            line_of(&found(0), true),
+            "Searching the web · rust 2027 edition…",
+            "no count while it runs"
+        );
+        assert_eq!(
+            tui_line_of(&found(0), true),
+            "⌕ searching the web · rust 2027 edition…"
+        );
+        let open = WebSearch {
+            action: WebAction::OpenPage,
+            url: "https://www.docs.rs/serde/latest".into(),
+            query: "https://www.docs.rs/serde/latest".into(),
+            ..typing.clone()
+        };
+        assert_eq!(line_of(&open, true), "Opening docs.rs…");
+        assert_eq!(line_of(&open, false), "Opened docs.rs");
+        let unknown = WebSearch {
+            action: WebAction::OpenPage,
+            ..typing.clone()
+        };
+        assert_eq!(line_of(&unknown, true), "Opening a page…");
+        let find = WebSearch {
+            action: WebAction::FindInPage,
+            pattern: "fn main".into(),
+            ..open.clone()
+        };
+        assert_eq!(line_of(&find, true), "Finding \"fn main\" on docs.rs…");
+        assert_eq!(line_of(&find, false), "Looked for \"fn main\" on docs.rs");
+        let w = words(&found(0), true);
+        assert_eq!(
+            (w.name.as_str(), w.argument.as_str(), w.details.as_str()),
+            ("Searching the web", "rust 2027 edition…", "")
+        );
+        // A failure reads the same whatever the action.
+        let failed = WebSearch {
+            error: Some(String::new()),
+            ..open
+        };
+        assert_eq!(line_of(&failed, false), "Web search failed");
+    }
+
+    #[test]
+    fn a_live_cell_streams_until_done_then_is_the_step() {
+        let mut call = HostedCall {
+            index: 2,
+            phase: low_types::HostedPhase::Running,
+            search: found(3),
+        };
+        let c = live_cell(&call);
+        assert!(c.streaming && c.summary.is_none() && c.text.is_empty());
+        assert_eq!(c.title, "web_search rust 2027 edition");
+        assert!(running(&c));
+        call.phase = low_types::HostedPhase::Done;
+        let done = live_cell(&call);
+        let step = cell(&found(3));
+        assert_eq!(
+            (
+                &done.title,
+                &done.text,
+                &done.summary,
+                &done.search,
+                done.streaming
+            ),
+            (&step.title, &step.text, &step.summary, &step.search, false)
+        );
     }
 
     #[test]

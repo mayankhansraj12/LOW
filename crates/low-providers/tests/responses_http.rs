@@ -1166,3 +1166,104 @@ async fn a_refusal_of_something_else_is_not_a_file_refusal() {
     assert!(l.pdf && l.pdf_detail);
     assert!(low_providers::Refusals::load(&*store, "chatgpt", "gpt-6-luna").is_empty());
 }
+
+/// Two built-in web calls as the route streams them (the Responses streaming events): each
+/// `web_search_call` item is added without its action, then `in_progress`, `searching` and
+/// `completed` with only its id, then the item done with its action. Then the answer.
+const LIVE_SEARCH_STREAM: &str = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-6.2-sol\"}}\n\n\
+event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"in_progress\"},\"sequence_number\":1}\n\n\
+event: response.web_search_call.in_progress\ndata: {\"type\":\"response.web_search_call.in_progress\",\"output_index\":0,\"item_id\":\"ws_1\",\"sequence_number\":2}\n\n\
+event: response.web_search_call.searching\ndata: {\"type\":\"response.web_search_call.searching\",\"output_index\":0,\"item_id\":\"ws_1\",\"sequence_number\":3}\n\n\
+event: response.web_search_call.completed\ndata: {\"type\":\"response.web_search_call.completed\",\"output_index\":0,\"item_id\":\"ws_1\",\"sequence_number\":4}\n\n\
+event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\",\"action\":{\"type\":\"search\",\"query\":\"rust news\"}},\"sequence_number\":5}\n\n\
+event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_2\",\"status\":\"in_progress\"},\"sequence_number\":6}\n\n\
+event: response.web_search_call.in_progress\ndata: {\"type\":\"response.web_search_call.in_progress\",\"output_index\":1,\"item_id\":\"ws_2\",\"sequence_number\":7}\n\n\
+event: response.web_search_call.searching\ndata: {\"type\":\"response.web_search_call.searching\",\"output_index\":1,\"item_id\":\"ws_2\",\"sequence_number\":8}\n\n\
+event: response.web_search_call.completed\ndata: {\"type\":\"response.web_search_call.completed\",\"output_index\":1,\"item_id\":\"ws_2\",\"sequence_number\":9}\n\n\
+event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_2\",\"status\":\"completed\",\"action\":{\"type\":\"open_page\",\"url\":\"https://blog.rust-lang.org/2027\"}},\"sequence_number\":10}\n\n\
+event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":2,\"content_index\":0,\"delta\":\"Rust 2027 is out.\"}\n\n\
+event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Rust 2027 is out.\"}]}}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":3}}}\n\n";
+
+#[tokio::test]
+async fn built_in_web_calls_are_told_as_they_run_and_kept_as_they_came() {
+    use low_types::{HostedPhase, WebAction};
+    let (base, _) = serve(vec![sse(LIVE_SEARCH_STREAM)]).await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()));
+    let events = events_of(&p, searching("gpt-6.2-sol")).await;
+    let told: Vec<(u32, &str, HostedPhase, WebAction, &str)> = events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::HostedTool(c) => Some((
+                c.index,
+                c.search.id.as_str(),
+                c.phase,
+                c.search.action,
+                c.search.query.as_str(),
+            )),
+            _ => None,
+        })
+        .collect();
+    // Each as it starts (no query yet: the route says it only when done), as it searches,
+    // then done with its query; `in_progress` and `completed` add nothing.
+    assert_eq!(
+        told,
+        [
+            (0, "ws_1", HostedPhase::Started, WebAction::Search, ""),
+            (0, "ws_1", HostedPhase::Running, WebAction::Search, ""),
+            (0, "ws_1", HostedPhase::Done, WebAction::Search, "rust news"),
+            (1, "ws_2", HostedPhase::Started, WebAction::Search, ""),
+            (1, "ws_2", HostedPhase::Running, WebAction::Search, ""),
+            (
+                1,
+                "ws_2",
+                HostedPhase::Done,
+                WebAction::OpenPage,
+                "https://blog.rust-lang.org/2027"
+            ),
+        ]
+    );
+    // Each done just before its block, both before the answer's text.
+    let at = |f: &dyn Fn(&StreamEvent) -> bool| events.iter().position(f).unwrap();
+    let done_1 = at(
+        &|e| matches!(e, StreamEvent::HostedTool(c) if c.search.id == "ws_1" && c.phase == HostedPhase::Done),
+    );
+    let stop_0 = at(&|e| matches!(e, StreamEvent::BlockStop { index: 0, .. }));
+    let started_2 = at(&|e| matches!(e, StreamEvent::HostedTool(c) if c.search.id == "ws_2"));
+    let text = at(&|e| matches!(e, StreamEvent::TextDelta { .. }));
+    assert_eq!(stop_0, done_1 + 1);
+    assert!(stop_0 < started_2 && started_2 < text);
+    // The blocks are the items as they came, byte for byte, as before.
+    let blocks: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::BlockStop { block, .. } => Some(serde_json::to_string(block).unwrap()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            r#"{"type":"opaque","origin":"open_ai_responses","raw":"{\"action\":{\"query\":\"rust news\",\"type\":\"search\"},\"id\":\"ws_1\",\"status\":\"completed\",\"type\":\"web_search_call\"}"}"#,
+            r#"{"type":"opaque","origin":"open_ai_responses","raw":"{\"action\":{\"type\":\"open_page\",\"url\":\"https://blog.rust-lang.org/2027\"},\"id\":\"ws_2\",\"status\":\"completed\",\"type\":\"web_search_call\"}"}"#,
+            r#"{"type":"text","text":"Rust 2027 is out."}"#,
+        ]
+    );
+    // Done is the search the answer keeps.
+    let content: Vec<low_types::ContentBlock> = events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::BlockStop { block, .. } => Some(block.clone()),
+            _ => None,
+        })
+        .collect();
+    let kept = low_types::search::web_searches(&content);
+    let done: Vec<&low_types::WebSearch> = events
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::HostedTool(c) if c.phase == HostedPhase::Done => Some(&c.search),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kept.iter().map(|(_, s)| s).collect::<Vec<_>>(), done);
+}

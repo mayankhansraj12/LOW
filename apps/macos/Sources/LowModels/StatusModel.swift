@@ -190,8 +190,13 @@ public struct ChatStatusLine: Hashable, Sendable {
             return ChatStatusLine(
                 glyph: .spinner, text: "Writing", detail: clock + rate, stops: true)
         case .tool(let title):
-            // A command is named by itself; other tools by their whole title.
+            // A web search the provider runs: its row says what it searches.
             let trimmed = title.trimmingCharacters(in: .whitespaces)
+            if trimmed == WebSearchWords.verb || trimmed.hasPrefix(WebSearchWords.verb + " ") {
+                return ChatStatusLine(
+                    glyph: .spinner, text: WebSearchWords.searching, detail: clock, stops: true)
+            }
+            // A command is named by itself; other tools by their whole title.
             var what = trimmed
             if let space = trimmed.firstIndex(of: " "), trimmed[..<space] == "bash" {
                 what = trimmed[trimmed.index(after: space)...]

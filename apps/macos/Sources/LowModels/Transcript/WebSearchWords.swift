@@ -6,6 +6,21 @@ import LowProtocol
 // rhythm: "Searched the web · rust 2027 edition · 5 results", which opens to the results
 // as links with their domain; a failed one reads "Web search failed · search limit
 // reached". An answer that cited pages has a "Sources" row under it.
+//
+// While the provider runs it (its cell streams, with no summary) the row is live, in the
+// present tense: "Searching the web · rust 2027 edition…" ("Searching the web…" until the
+// query comes), "Opening docs.rs…", "Finding "fn main" on docs.rs…". Done, the same row
+// reads "Searched the web · rust 2027 edition · 5 results", "Opened docs.rs", "Looked for
+// "fn main" on docs.rs".
+
+/// A search's row in parts (`low_view::search::Words`): its name, its argument and its
+/// details; `phrase` when the name and the argument read as one phrase ("Opened docs.rs").
+public struct WebSearchRowWords: Hashable, Sendable {
+    public var name: String
+    public var argument: String
+    public var details: String
+    public var phrase: Bool
+}
 
 /// The words of a web search's row and of an answer's sources.
 public enum WebSearchWords {
@@ -13,6 +28,8 @@ public enum WebSearchWords {
     public static let verb = "web_search"
     /// What a search that worked is called on its row.
     public static let searched = "Searched the web"
+    /// What a search still running is called on its row.
+    public static let searching = "Searching the web"
     /// What a search that failed is called on its row.
     public static let failed = "Web search failed"
     /// The label of the row of pages an answer cited.
@@ -51,6 +68,68 @@ public enum WebSearchWords {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " \u{00b7} ")
+    }
+
+    /// The page of an open or a find, by its domain; empty when the provider did not say.
+    static func page(_ s: WebSearch) -> String {
+        let trim = { (t: String) in t.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let url = trim(s.url).isEmpty ? trim(s.query) : trim(s.url)
+        return url.contains("://") || url.contains(".") ? domain(url) : ""
+    }
+
+    /// A search's row in parts, `live` while the provider runs it.
+    public static func words(_ s: WebSearch, live: Bool) -> WebSearchRowWords {
+        var w = WebSearchRowWords(name: "", argument: "", details: "", phrase: false)
+        if s.failed && !live {
+            w.name = failed
+            w.details = details(s)
+            return w
+        }
+        switch s.action {
+        case .search:
+            w.name = live ? searching : searched
+            w.argument = s.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !live { w.details = count(s) }
+        case .openPage:
+            w.phrase = true
+            w.name = live ? "Opening" : "Opened"
+            let d = page(s)
+            w.argument = d.isEmpty ? "a page" : d
+        case .findInPage:
+            w.phrase = true
+            let pattern = s.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch (live, pattern.isEmpty) {
+            case (true, false): w.name = "Finding"
+            case (true, true): w.name = "Looking in"
+            case (false, false): w.name = "Looked for"
+            case (false, true): w.name = "Looked in"
+            }
+            let d = page(s)
+            let on: String
+            if d.isEmpty {
+                on = pattern.isEmpty ? "a page" : ""
+            } else {
+                on = pattern.isEmpty ? d : "on \(d)"
+            }
+            w.argument =
+                pattern.isEmpty
+                ? on : ["\"\(pattern)\"", on].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        if live {
+            if w.argument.isEmpty { w.name += "\u{2026}" } else { w.argument += "\u{2026}" }
+        }
+        return w
+    }
+
+    /// The row as one line, `live` while it runs: "Searching the web · query…", "Opened
+    /// docs.rs", "Searched the web · query · 5 results". Empty parts are left out.
+    public static func line(_ s: WebSearch, live: Bool) -> String {
+        let w = words(s, live: live)
+        let head =
+            w.phrase
+            ? [w.name, w.argument].filter { !$0.isEmpty }.joined(separator: " ")
+            : [w.name, w.argument].filter { !$0.isEmpty }.joined(separator: " \u{00b7} ")
+        return [head, w.details].filter { !$0.isEmpty }.joined(separator: " \u{00b7} ")
     }
 
     /// What a screen reader says of the row after its name: "5 results", "failed, search

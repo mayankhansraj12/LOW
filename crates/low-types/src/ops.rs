@@ -681,6 +681,10 @@ pub struct LiveTurn {
     /// have not started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolCallId>,
+    /// The web calls the provider ran in the answer so far ([`Event::HostedTool`]), the
+    /// newest state of each, in order. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosted: Vec<crate::HostedCall>,
 }
 
 /// What the session changed in one file, measured from a baseline: the file's content before
@@ -835,6 +839,10 @@ pub enum Event {
         index: u32,
         json: String,
     },
+    /// A web call the provider runs itself, as it runs ([`crate::StreamEvent::HostedTool`]):
+    /// for display only. Frontends show it as a live step with `search.id` as its call;
+    /// the answer's [`Event::ItemCommitted`] then carries the same call, finished.
+    HostedTool(crate::HostedCall),
     ItemCommitted(TranscriptItem),
     ApprovalRequested(ApprovalRequest),
     AskRequested(AskRequest),
