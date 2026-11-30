@@ -32,7 +32,6 @@ button Local models
 button Usage
 button Settings
 [egui] splitter Resize sidebar
-[egui] splitter Resize inspector
 
 # Header
 toggle Sidebar
