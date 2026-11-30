@@ -27,6 +27,9 @@ struct ChangesPanel: View {
     @State private var anchor: String?
     @State private var shortcutsShown = false
     @State private var viewport: CGFloat = 600
+    /// The hunks' drawn heights, for scrolling one clear of the pinned header; not
+    /// observed, so measuring draws nothing again.
+    @State private var heights = HunkHeights()
     @FocusState private var focused: Bool
     @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.look) private var look
@@ -104,7 +107,6 @@ struct ChangesPanel: View {
                     }
                     ForEach(model.changes) { file in
                         Section {
-                            Color.clear.frame(height: 0).id(ReviewScroll.id(file: file.path))
                             body(of: file, geometry: geometry)
                         } header: {
                             ReviewFileHeader(
@@ -114,6 +116,7 @@ struct ChangesPanel: View {
                             .lowPopover(isPresented: revertShown(file.path)) {
                                 RevertPopover(model: model)
                             }
+                            .id(ReviewScroll.id(file: file.path))
                         }
                     }
                     if model.reviewDone {
@@ -126,10 +129,9 @@ struct ChangesPanel: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .onChange(of: model.scrollRequest) { _, request in
                 guard let request else { return }
-                // Clear of the pinned file header: a zero-high anchor at this fraction of
-                // the view lands just under it.
-                let below = request.target == .index ? 0 : look.size.reviewFile
-                let at = UnitPoint(x: 0, y: min(below / max(viewport, 1), 0.5))
+                let at = ChangesPanel.anchor(
+                    request, viewport: viewport, header: look.size.reviewFile,
+                    height: heights.of[request.id] ?? 0)
                 withAnimation(look.moveAnimation(.base)) {
                     proxy.scrollTo(request.id, anchor: at)
                 }
@@ -202,14 +204,18 @@ struct ChangesPanel: View {
             let header = kind != .created && kind != .deleted
             let shown = header ? diff.shown(showAll: model.expanded.contains(file.path)) : diff.hunks
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, hunk in
-                Color.clear.frame(height: 0)
-                    .id(ReviewScroll.id(hunk: HunkMark(path: file.path, key: hunk.key)))
+                let id = ReviewScroll.id(hunk: HunkMark(path: file.path, key: hunk.key))
                 ReviewHunkView(
                     model: model, path: file.path, hunk: hunk, geometry: geometry,
                     digits: digits, place: (i + 1, diff.hunks.count), first: i == 0,
                     header: header,
                     tone: kind == .created ? .plain : kind == .deleted ? .muted : .diff,
-                    limit: kind == .created ? Tokens.Limits.reviewNewFileLines : nil)
+                    limit: kind == .created ? Tokens.Limits.reviewNewFileLines : nil
+                )
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [heights] in
+                    heights.of[id] = $0
+                }
+                .id(id)
             }
             if shown.count < diff.hunks.count {
                 ReviewMessageRow(
@@ -220,6 +226,19 @@ struct ChangesPanel: View {
                     ))
             }
         }
+    }
+
+    /// Where a scroll request lands (1.11): a hunk clear of the pinned file header, its
+    /// top `header` below the view's; a file's header or the index at the top. A
+    /// `UnitPoint` puts the same fraction of the item and of the view together, so the
+    /// fraction is `header / (viewport − height)`.
+    static func anchor(
+        _ request: ReviewScroll, viewport: CGFloat, header: CGFloat, height: CGFloat
+    ) -> UnitPoint {
+        guard case .hunk = request.target else { return .top }
+        let room = viewport - height
+        guard abs(room) > 1 else { return .top }
+        return UnitPoint(x: 0, y: header / room)
     }
 
     // MARK: Asking first
@@ -252,6 +271,11 @@ struct ChangesPanel: View {
                 if !shown, case .all = model.revertScope { model.cancelRevert() }
             })
     }
+}
+
+/// The hunks' drawn heights by their scroll ids.
+final class HunkHeights {
+    var of: [String: CGFloat] = [:]
 }
 
 /// The end of the scroll when every hunk is kept (1.10): `check` and "All 6 hunks kept.".

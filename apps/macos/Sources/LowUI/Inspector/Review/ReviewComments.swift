@@ -77,7 +77,9 @@ struct ReviewCommentEditor: View {
         .padding(.trailing, Tokens.Space.sp8)
         .onAppear {
             text = model.composingText
-            if model.takeComposerFocus() { focused = true }
+            // After this layout pass: focused while the scroll is still being laid out, the
+            // field would scroll it to itself.
+            if model.takeComposerFocus() { DispatchQueue.main.async { focused = true } }
         }
         .accessibilityElement(children: .contain)
     }
