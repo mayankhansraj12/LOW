@@ -402,6 +402,17 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **Switching chats in the macOS app redrew more than it needed to.** Going back to a chat
+  kept in memory made every message again and re-parsed its markdown; the cells it already
+  had are now kept, with their parsed markdown and what you opened. A chat just switched
+  to shows at its end at once instead of gliding there while its rows are measured (up to
+  a second on a long chat). The inspector is one panel across switches, filled in after
+  the chat's first frames; before, a switch rebuilt it, and it could stay empty. The
+  self-test's new `switch` case times a switch (`switch_ms`, at most 100 ms) and checks
+  that a switch back re-parses nothing.
+- **Dragging the sidebar's or the inspector's edge did not resize it** in the macOS app,
+  and a narrow window could show the inspector the window had put away. Both panes now
+  take their width ranges (216–420 and 300–640) and keep a dragged width.
 - **A ChatGPT plan chat took a second or more to open.** Opening one asked OpenAI for the
   plan's model list (and renewed the sign-in first when it was due) only to learn the
   model's context window, so the transcript waited on the network, often past the launch
