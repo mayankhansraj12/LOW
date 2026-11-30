@@ -35,6 +35,8 @@ mod narration {
     fn config(mock: Arc<MockProvider>, cwd: &Path) -> EngineConfig {
         let home = cwd.join(".lowhome");
         EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             provider: mock,
             kind: ProviderKind::Anthropic,
             model: "claude-fable-5-2".into(),

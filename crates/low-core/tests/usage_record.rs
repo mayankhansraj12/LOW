@@ -172,6 +172,8 @@ mod usage_record {
     fn config(provider: Arc<dyn Provider>, cwd: &Path) -> EngineConfig {
         let home = cwd.join(".lowhome");
         EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             kind: provider.kind(),
             provider,
             model: "mock-model".into(),

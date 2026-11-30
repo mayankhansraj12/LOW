@@ -52,6 +52,12 @@ pub struct Target {
     pub pricing: Option<low_types::Rate>,
 }
 
+/// Where providers remember the optional fields a route refused, across processes
+/// (`<state>/refusals.toml`; PROV fills it in).
+fn refusals(paths: &Paths) -> Arc<dyn low_providers::Refusals> {
+    Arc::new(crate::refusals::FileRefusals::new(paths))
+}
+
 fn anthropic_target(
     id: &str,
     model: String,
@@ -69,7 +75,8 @@ fn anthropic_target(
         })?;
     let fallbacks = cfg.anthropic.fallbacks != "off";
     let info = low_providers::anthropic::model_info(&model);
-    let p = low_providers::anthropic::Anthropic::new(id, key, base_url, fallbacks);
+    let p = low_providers::anthropic::Anthropic::new(id, key, base_url, fallbacks)
+        .with_refusals(refusals(keys.paths()));
     Ok(Target {
         provider: Arc::new(p),
         label: format!("{id}/{model}"),
@@ -160,7 +167,8 @@ async fn chatgpt_target(
             Err(e) => tracing::debug!("no window from the ChatGPT catalog: {e}"),
         }
     }
-    let provider = low_providers::responses::OpenAiResponses::plan_route(id, &ep.api, auth);
+    let provider = low_providers::responses::OpenAiResponses::plan_route(id, &ep.api, auth)
+        .with_refusals(refusals(keys.paths()));
     Ok(Target {
         provider: Arc::new(provider),
         label: format!("{id}/{model}"),
@@ -518,6 +526,9 @@ pub struct SessionOptions {
     /// The project is trusted, so its own rules (`.low/settings.toml`) apply. `None`: as
     /// the project list says, so the terminal and the app agree.
     pub trusted: Option<bool>,
+    /// The profile to run with (`--profile`, the new-session state); `None` is the resumed
+    /// log's, else `[profiles] default`. A name no profile has falls back to `code`.
+    pub profile: Option<String>,
 }
 
 impl SessionOptions {
@@ -535,8 +546,21 @@ impl SessionOptions {
             system_extra: None,
             headless: false,
             trusted: None,
+            profile: None,
         }
     }
+}
+
+/// The profile a session runs with: the one asked for, else the resumed log's, else
+/// `[profiles] default`; `code` when none of them names a profile there is.
+pub fn session_profile(
+    asked: Option<&str>,
+    resumed: Option<&str>,
+    config: &Config,
+    paths: &Paths,
+) -> crate::profiles::ProfileSpec {
+    let id = asked.or(resumed).unwrap_or(&config.profiles.default);
+    crate::profiles::find(paths, id).unwrap_or_default()
 }
 
 /// The config of a session in the folder `cwd`, and whether the folder is trusted: `cfg`
@@ -602,7 +626,15 @@ pub fn engine_config(
         .label
         .parse()
         .unwrap_or_else(|_| ModelRef::new("local", target.model.clone()));
+    let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
+    let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
+    let skills = crate::skills::enabled(
+        crate::skills::discover(paths, &opts.cwd, trusted),
+        &config.skills.disabled,
+    );
     Ok(EngineConfig {
+        profile,
+        skills,
         provider: target.provider.clone(),
         model: target.model.clone(),
         model_ref,

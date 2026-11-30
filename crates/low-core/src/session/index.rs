@@ -58,8 +58,8 @@ fn summarise(path: &Path, size: u64, mtime: i64) -> Option<Entry> {
         mtime,
         cwd: s.info.as_ref().map(|i| i.cwd.clone()).unwrap_or_default(),
         meta: SessionMeta {
-            forked_from: None,
-            profile: None,
+            forked_from: s.forked_from.clone(),
+            profile: s.profile.clone(),
             title: s.title(),
             model: s.model.clone(),
             turns: s.items.iter().filter(|i| i.origin == Origin::User).count() as u32,
@@ -190,6 +190,8 @@ mod tests {
         let path = dir.join(format!("{id}.jsonl"));
         let mut log = SessionLog::open(&path).unwrap();
         log.write(&Record::Session {
+            forked_from: None,
+            profile: None,
             v: 1,
             id: SessionId(id.into()),
             cwd: "/projects/demo".into(),

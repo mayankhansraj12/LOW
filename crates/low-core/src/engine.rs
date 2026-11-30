@@ -71,6 +71,12 @@ pub struct EngineConfig {
     /// folders: config.toml's `add_dirs` only. A project's own `add_dirs` widen the edit
     /// tools' path guard (in `config`) but never the sandbox.
     pub sandbox_roots: Vec<PathBuf>,
+    /// The session's profile (`code` by default), fixed for the epoch: its identity line,
+    /// tools and default mode (KIT makes them count).
+    pub profile: crate::profiles::ProfileSpec,
+    /// The skills the session offers, sorted by name: the system prompt's index and the
+    /// `skill` tool's (KIT).
+    pub skills: Vec<crate::skills::Skill>,
 }
 
 /// Where an engine gets its model ready, and what it needs to move to another (seam S0;
@@ -693,16 +699,24 @@ const NARRATE_MAX: u32 = 2;
 
 /// The system prompt of a session (`child`: a sub-agent's).
 fn system_prompt(
+    cfg: &EngineConfig,
     profile: Profile,
     env: &crate::prompt::PromptEnv,
     memory: &str,
-    extra: Option<&str>,
     child: bool,
 ) -> crate::prompt::System {
     if child {
         crate::prompt::build_child(profile, env, memory)
     } else {
-        crate::prompt::build(profile, env, memory, extra)
+        let skills_index = crate::skills::index(&cfg.skills);
+        crate::prompt::build(
+            profile,
+            &cfg.profile,
+            env,
+            memory,
+            cfg.system_extra.as_deref(),
+            &skills_index,
+        )
     }
 }
 
@@ -768,10 +782,10 @@ impl Engine {
         );
         let env = crate::prompt::PromptEnv::detect(&cfg.cwd).with_identity(identity_of(&cfg));
         let system = system_prompt(
+            &cfg,
             profile,
             &env,
             &crate::memory::render(&memory, &cfg.cwd),
-            cfg.system_extra.as_deref(),
             extras.child.is_some(),
         );
         let (tools, tools_stamp) = Self::load_tools(&cfg, &extras, profile);
@@ -857,6 +871,10 @@ impl Engine {
                     created: now.clone(),
                     model,
                     low: env!("CARGO_PKG_VERSION").to_string(),
+                    // Left out for the default, so a `code` session's log is as before.
+                    profile: (cfg.profile.id() != crate::profiles::DEFAULT)
+                        .then(|| cfg.profile.id().to_string()),
+                    forked_from: None,
                 }
             });
         }
@@ -944,7 +962,7 @@ impl Engine {
         extras: &Extras,
         profile: Profile,
     ) -> (Vec<Arc<dyn Tool>>, u64) {
-        let mut tools = tools::registry();
+        let mut tools = tools::registry_for(&cfg.profile);
         if let Some(child) = &extras.child {
             // Read-only in v0.2, and nobody to ask: whatever `[agents] tools` names.
             tools.retain(|t| {
@@ -1372,7 +1390,10 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            profile: None,
+            // `None` is `code`, so a default session's snapshot is as before.
+            profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
+                .then(|| self.cfg.profile.id().to_string()),
+            // From the model's capabilities once the engine takes images (ENG, F4-10).
             vision: None,
             session: self.info.clone(),
             items: self.ctx.items().to_vec(),
@@ -1682,10 +1703,10 @@ impl Engine {
         let env =
             crate::prompt::PromptEnv::detect(&self.cfg.cwd).with_identity(identity_of(&self.cfg));
         system_prompt(
+            &self.cfg,
             profile,
             &env,
             &crate::memory::render(&memory, &self.cfg.cwd),
-            self.cfg.system_extra.as_deref(),
             self.extras.child.is_some(),
         )
     }
@@ -3456,6 +3477,8 @@ impl Engine {
         self.emit(Event::TurnStarted { turn });
 
         let mut recent: VecDeque<String> = VecDeque::new();
+        // The turn's tool calls so far, for each result's handle (`#turn.call`).
+        let mut calls_made = 0u32;
         // Tool steps in a row with nothing said, and the nudges given this turn.
         let (mut quiet, mut nudged) = (0u32, 0u32);
         let mut overflow_retried = false;
@@ -3594,16 +3617,19 @@ impl Engine {
             let mut results = Vec::with_capacity(calls.len());
             let mut interrupted = false;
             for call in calls {
+                calls_made += 1;
                 if interrupted || cancel.is_cancelled() {
                     interrupted = true;
-                    results.push(error_result(
-                        &call.id,
-                        "Interrupted by the user before this ran.",
+                    results.push(with_handle(
+                        error_result(&call.id, "Interrupted by the user before this ran."),
+                        turn,
+                        calls_made,
                     ));
                     continue;
                 }
                 let sig = format!("{}:{}", call.name, call.input);
                 let block = self.run_tool_call(call, answer, &cancel, &mut stats).await;
+                let block = with_handle(block, turn, calls_made);
                 self.log_changes();
                 if cancel.is_cancelled() {
                     interrupted = true;
@@ -4195,6 +4221,8 @@ impl Engine {
     /// force, `[agents] max_steps`, and a session of its own.
     fn child_config(&self) -> EngineConfig {
         EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             provider: self.cfg.provider.clone(),
             model: self.cfg.model.clone(),
             model_ref: self.cfg.model_ref.clone(),
@@ -5038,6 +5066,33 @@ fn error_result(id: &str, text: &str) -> ContentBlock {
     }
 }
 
+/// A result of call `call` of turn `turn` as it enters the transcript: with its handle on
+/// its own first line when [`crate::refs::result_prefix`] gives one (never afterwards, so
+/// requests stay append-only). Unchanged while handles are off.
+fn with_handle(block: ContentBlock, turn: u32, call: u32) -> ContentBlock {
+    let Some(prefix) = crate::refs::result_prefix(turn, call) else {
+        return block;
+    };
+    match block {
+        ContentBlock::ToolResult {
+            tool_use_id,
+            mut content,
+            is_error,
+        } => {
+            match content.first_mut() {
+                Some(ResultPart::Text { text }) => *text = format!("{prefix}\n{text}"),
+                _ => content.insert(0, ResultPart::text(prefix)),
+            }
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            }
+        }
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5160,6 +5215,8 @@ mod tests {
     ) -> EngineConfig {
         let home = cwd.join(".lowhome");
         EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             provider,
             model: "mock-model".into(),
             model_ref: ModelRef::new("mock", "mock-model"),
@@ -6186,6 +6243,8 @@ mod tests {
             c.config.providers.insert(
                 "router".into(),
                 ProviderConfig {
+                    body_encoding: Default::default(),
+                    hide: Vec::new(),
                     kind: ProviderType::Openrouter,
                     base_url: None,
                     api_key_env: None,
@@ -6196,6 +6255,8 @@ mod tests {
             c.config.providers.insert(
                 "lab".into(),
                 ProviderConfig {
+                    body_encoding: Default::default(),
+                    hide: Vec::new(),
                     kind: ProviderType::OpenaiCompatible,
                     base_url: None,
                     api_key_env: None,

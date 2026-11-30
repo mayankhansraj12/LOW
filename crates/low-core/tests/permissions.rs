@@ -762,6 +762,8 @@ fn paths_for(dir: &Path) -> Paths {
 
 fn config(provider: Arc<MockProvider>, dir: &Path, mode: PermissionMode) -> EngineConfig {
     EngineConfig {
+        profile: Default::default(),
+        skills: Vec::new(),
         provider,
         model: "mock-model".into(),
         model_ref: ModelRef::new("mock", "mock-model"),

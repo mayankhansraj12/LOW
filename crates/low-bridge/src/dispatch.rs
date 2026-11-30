@@ -704,8 +704,27 @@ impl Ctx {
         let Some(engine) = self.host.engine(&p.id) else {
             return unknown_session(&p.id);
         };
-        if p.text.trim().is_empty() {
+        if p.text.trim().is_empty() && p.images.is_empty() {
             return Reply::err(RpcError::bad_params("session.send: nothing to send"));
+        }
+        // Images come as files on this computer; a bad one refuses the whole message, with
+        // the words for the status line.
+        let mut images = Vec::with_capacity(p.images.len());
+        for img in &p.images {
+            match low_core::images::read(&img.path) {
+                Ok(data) => images.push(data),
+                Err(why) => return Reply::err(RpcError::bad_params(why)),
+            }
+        }
+        if !images.is_empty() {
+            engine.send(Op::UserMessage {
+                text: p.text.clone(),
+                images,
+            });
+            return Reply::ok(&SendResult {
+                action: SendAction::Sent,
+                arg: None,
+            });
         }
         // A user command sends its text; a built-in of the same name wins.
         if slash::command_name(&p.text).is_some() && !slash::is_builtin(&p.text) {
@@ -767,8 +786,11 @@ impl Ctx {
     }
 
     fn seen(&self, id: &SessionId) -> Reply {
-        // A `finished` session goes back to `idle`; the host sends the status.
+        // A `finished` session goes back to `idle`; the host sends the status. Seen also
+        // means on screen: a ready local model may pre-warm it (the Mac returns to a kept
+        // session without `session.attach`).
         self.host.mark_seen(id);
+        self.host.focus(id);
         Reply::empty()
     }
 
@@ -817,6 +839,12 @@ fn keymap(keys: &std::collections::BTreeMap<String, low_types::KeyChords>) -> Ve
             }
         })
         .collect()
+}
+
+/// This computer is in low-memory mode (8 GB or less).
+pub(crate) fn low_memory() -> bool {
+    let total = total_ram_mb();
+    total > 0 && total <= LOW_MEMORY_MB
 }
 
 fn total_ram_mb() -> u64 {

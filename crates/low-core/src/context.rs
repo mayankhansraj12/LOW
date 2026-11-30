@@ -489,6 +489,7 @@ impl ContextEngine {
             .collect();
         let System { base, rest } = self.epoch.system.clone();
         ChatRequest {
+            server_tools: std::sync::Arc::from([]),
             model: model.to_string(),
             system: self.epoch.system.joined(),
             system_parts: [base, rest],

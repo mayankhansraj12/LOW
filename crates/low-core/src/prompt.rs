@@ -153,7 +153,19 @@ How to work:
 
 When you are done, answer with a report: what you found or concluded, with every file you rely on named as path:line. The other agent sees only that report, not your tool calls.";
 
-pub fn build(profile: Profile, env: &PromptEnv, memory: &str, extra: Option<&str>) -> System {
+/// A session's system prompt: block A from the tool descriptions' `profile` and the
+/// session's `spec` (its identity line), block B from the environment, extra
+/// instructions, the skills index and memory. KIT makes `spec` and `skills_index` count;
+/// until then they change nothing, so no request changes.
+pub fn build(
+    profile: Profile,
+    spec: &crate::profiles::ProfileSpec,
+    env: &PromptEnv,
+    memory: &str,
+    extra: Option<&str>,
+    skills_index: &str,
+) -> System {
+    let _ = (spec, skills_index);
     let base = match profile {
         Profile::Lean => LEAN,
         Profile::Full => FULL,
@@ -214,7 +226,15 @@ mod tests {
             shell: "bash".into(),
             identity: String::new(),
         };
-        let p = build(Profile::Lean, &env, "", None).joined();
+        let p = build(
+            Profile::Lean,
+            &crate::profiles::ProfileSpec::default(),
+            &env,
+            "",
+            None,
+            "",
+        )
+        .joined();
         let toks = low_providers::tokens::estimate(&p, 3.6);
         assert!(toks < 450, "lean prompt is {toks} tokens");
         assert!(p.contains("git repository"));
@@ -232,12 +252,21 @@ mod tests {
             identity: String::new(),
         };
         for profile in [Profile::Lean, Profile::Full] {
-            let a = build(profile, &env("/p", "2026-11-27"), "", None);
+            let a = build(
+                profile,
+                &crate::profiles::ProfileSpec::default(),
+                &env("/p", "2026-11-27"),
+                "",
+                None,
+                "",
+            );
             let b = build(
                 profile,
+                &crate::profiles::ProfileSpec::default(),
                 &env("/q", "2026-11-28"),
                 "# Memory\nuse tabs",
                 Some("x"),
+                "",
             );
             assert_eq!(a.base, b.base, "block A moves with the project");
             assert_ne!(a.rest, b.rest);
@@ -247,7 +276,14 @@ mod tests {
             // Joined, it reads as the one prompt it was.
             assert_eq!(&*a.joined(), &format!("{}\n\n{}", a.base, a.rest));
         }
-        let full = build(Profile::Full, &env("/p", "d"), "", None);
+        let full = build(
+            Profile::Full,
+            &crate::profiles::ProfileSpec::default(),
+            &env("/p", "d"),
+            "",
+            None,
+            "",
+        );
         assert!(
             full.base
                 .contains("Before you start, say in one line what you are about to do.")
@@ -281,15 +317,19 @@ mod tests {
         for profile in [Profile::Lean, Profile::Full] {
             let a = build(
                 profile,
+                &crate::profiles::ProfileSpec::default(),
                 &env("/p", "gpt-6-luna", "chatgpt", "through the ChatGPT plan"),
                 "",
                 None,
+                "",
             );
             let b = build(
                 profile,
+                &crate::profiles::ProfileSpec::default(),
                 &env("/q", "claude-opus-5-5", "anthropic", ""),
                 "# Memory\nuse tabs",
                 None,
+                "",
             );
             assert_eq!(a.base, b.base, "block A is the same for every model");
             assert!(a.base.starts_with("You are LOW, an AI agent harness"));

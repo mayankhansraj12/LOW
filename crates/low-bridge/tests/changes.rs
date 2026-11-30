@@ -851,7 +851,20 @@ async fn the_review_fixture_replays_against_the_host() {
                         revs.push((f, h));
                     }
                     fail(format!("{rid} path"), &want["path"], &got["path"]);
-                    fail(format!("{rid} lines"), &want["lines"], &got["lines"]);
+                    // Syntax classes (`c`) are compared where the fixture writes them; the
+                    // answers recorded before the host sent them leave them out.
+                    let classed = want["lines"]
+                        .as_array()
+                        .is_some_and(|ls| ls.iter().any(|l| l.get("c").is_some()));
+                    let mut got_lines = got["lines"].clone();
+                    if !classed && let Some(ls) = got_lines.as_array_mut() {
+                        for l in ls {
+                            if let Some(o) = l.as_object_mut() {
+                                o.remove("c");
+                            }
+                        }
+                    }
+                    fail(format!("{rid} lines"), &want["lines"], &got_lines);
                 } else {
                     fail(format!("{rid} result"), &want, &got);
                 }
@@ -905,9 +918,9 @@ async fn the_review_fixture_replays_against_the_host() {
             _ => {}
         }
     }
-    // Five replies (a diff's path and lines are two), two notices with their lists, two
+    // Six replies (a diff's path and lines are two), two notices with their lists, two
     // plans.
-    assert_eq!(compared, 13);
+    assert_eq!(compared, 15);
     assert_eq!(
         diffs,
         Vec::<String>::new(),

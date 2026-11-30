@@ -25,7 +25,7 @@ use crate::patch::{self, Sent, len32};
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
     self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, LoadingInfo, Notification,
-    PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
+    PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL, Tok,
 };
 use low_core::engine::EngineHandle;
 use low_types::{
@@ -170,7 +170,9 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
             preview_kind: r.preview_kind,
             preview: match (&r.preview, r.preview_kind) {
                 (None, _) => Vec::new(),
-                (Some(diff), PreviewKind::Diff) => diff_lines(diff),
+                // No classes on previews until `chat_tools_approval.jsonl` is re-blessed
+                // with them (plan-finish C0); the apps colour them as before.
+                (Some(diff), PreviewKind::Diff) => diff_lines(diff, None),
                 (Some(text), _) => text
                     .lines()
                     .map(|l| DiffLine {
@@ -198,8 +200,74 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
 }
 
 /// A unified diff as [`DiffLine`]s, with old and new line numbers from the hunk headers.
-/// Lines outside a hunk (file headers, notes) are `meta`.
-pub(crate) fn diff_lines(unified: &str) -> Vec<DiffLine> {
+/// Lines outside a hunk (file headers, notes) are `meta`. With the file's `path`, the
+/// `ctx`, `add` and `del` lines carry syntax classes ([`classify`]).
+pub(crate) fn diff_lines(unified: &str, path: Option<&str>) -> Vec<DiffLine> {
+    let mut out = diff_lines_plain(unified);
+    if let Some(path) = path {
+        classify(&mut out, path);
+    }
+    out
+}
+
+/// Fill `c` on the code lines of a diff of `path` (D2-17): each side is highlighted as
+/// the file it is (context and removed lines the old side, context and added lines the
+/// new), so a string or comment that spans lines stays right, and each line gets its runs
+/// over its UTF-8 bytes. Nothing for a language the highlighter does not know, or a side
+/// longer than it highlights.
+pub(crate) fn classify(lines: &mut [DiffLine], path: &str) {
+    use low_view::highlight::{self, Class};
+    if !highlight::known(path) {
+        return;
+    }
+    let tok = |c: Class| match c {
+        Class::Plain => None,
+        Class::Keyword => Some(Tok::Keyword),
+        Class::String => Some(Tok::String),
+        Class::Number => Some(Tok::Number),
+        Class::Type => Some(Tok::Type),
+        Class::Func => Some(Tok::Func),
+        Class::Comment => Some(Tok::Comment),
+        Class::Punct => Some(Tok::Punct),
+    };
+    for old in [true, false] {
+        let side: Vec<usize> = (0..lines.len())
+            .filter(|&i| match lines[i].k {
+                DiffKind::Ctx => true,
+                DiffKind::Del => old,
+                DiffKind::Add => !old,
+                DiffKind::Hunk | DiffKind::Meta => false,
+            })
+            .collect();
+        if side.is_empty() || side.len() > highlight::MAX_LINES {
+            continue;
+        }
+        let code = side
+            .iter()
+            .map(|&i| lines[i].t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tokens = highlight::highlight(path, &code);
+        for (row, &i) in highlight::by_line(&code, &tokens).iter().zip(&side) {
+            // Context lines take the new side's classes.
+            if old && lines[i].k == DiffKind::Ctx {
+                continue;
+            }
+            let mut runs: Vec<(u32, Option<Tok>)> = Vec::new();
+            for t in row {
+                let len = u32::try_from(t.end - t.start).unwrap_or(u32::MAX);
+                let class = tok(t.class);
+                match runs.last_mut() {
+                    Some((n, c)) if *c == class => *n += len,
+                    _ => runs.push((len, class)),
+                }
+            }
+            lines[i].c = (!runs.is_empty()).then_some(runs);
+        }
+    }
+}
+
+fn diff_lines_plain(unified: &str) -> Vec<DiffLine> {
     fn range(s: &str) -> (u32, u32) {
         let s = &s[1..];
         let (start, count) = s.split_once(',').unwrap_or((s, "1"));
@@ -723,8 +791,8 @@ impl SessionView {
         let s = &self.state;
         let (phase, phase_label) = phase(&s.phase);
         Status {
-            profile: None,
-            vision: None,
+            profile: s.profile.clone(),
+            vision: s.vision,
             busy: s.busy,
             phase,
             phase_label,

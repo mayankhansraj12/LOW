@@ -611,10 +611,17 @@ impl Jobs {
         cfg: &Config,
         cancel: &CancellationToken,
     ) -> Outcome {
+        let started = std::time::Instant::now();
         let checked = tokio::select! {
             r = setup::check_key(&self.env.endpoints, cfg, provider, key) => r,
             _ = cancel.cancelled() => return Outcome::cancelled(),
         };
+        // The provider card's "tested today, 420 ms" (`keys.status` `checked`).
+        let works = matches!(&checked, Ok((r, _)) if r.check == KeyCheck::Works);
+        let latency = u64::try_from(started.elapsed().as_millis()).ok();
+        if let Err(e) = crate::provider_state::record_check(&self.paths, provider, works, latency) {
+            tracing::warn!("could not record the key check of {provider}: {e}");
+        }
         match checked {
             Ok((result, message)) => Outcome {
                 ok: result.check == KeyCheck::Works,

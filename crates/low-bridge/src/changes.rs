@@ -80,7 +80,11 @@ async fn diff(ctx: &Ctx, q: &DiffQuery) -> Reply {
                     rev,
                 } if p == path => {
                     return Reply::ok(&Diff {
-                        lines: diff_lines(&unified),
+                        // No classes in low-memory mode: the apps colour nothing there.
+                        lines: diff_lines(
+                            &unified,
+                            (!crate::dispatch::low_memory()).then_some(path.as_str()),
+                        ),
                         path,
                         rev,
                     });

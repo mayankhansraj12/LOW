@@ -276,6 +276,13 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
     v
 }
 
+/// The built-in tools a session of `profile` offers, sorted by name (KIT filters them by
+/// the profile's `tools`). Until then, every built-in, so no request changes.
+pub fn registry_for(profile: &crate::profiles::ProfileSpec) -> Vec<Arc<dyn Tool>> {
+    let _ = profile;
+    registry()
+}
+
 /// The longest label kept, in characters; a longer one is cut at a word, with "…".
 pub const LABEL_CHARS: usize = 80;
 

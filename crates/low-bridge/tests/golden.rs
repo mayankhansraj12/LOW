@@ -341,6 +341,11 @@ fn normalise(v: &mut Value) {
                     }
                 }
             }
+            // A diff line without its syntax classes (`c`): they are compared against
+            // `review.jsonl` by `tests/changes.rs`, and the fixtures here predate them.
+            if o.contains_key("k") && o.contains_key("t") {
+                o.remove("c");
+            }
             // Code: one plain span, whatever classes the host gave it. The classes are tested
             // against the shared vectors in `md.rs`; a fixture's classes show the shape.
             if o.get("kind").and_then(Value::as_str) == Some("code")

@@ -36,6 +36,8 @@ mod review {
     fn config(mock: Arc<MockProvider>, cwd: &Path, mode: PermissionMode) -> EngineConfig {
         let home = cwd.join(".lowhome");
         EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             provider: mock,
             kind: ProviderKind::Mock,
             model: "mock-model".into(),

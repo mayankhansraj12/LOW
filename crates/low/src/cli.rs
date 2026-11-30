@@ -158,8 +158,11 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: AuthCmd,
     },
-    /// List saved sessions for this folder.
-    Sessions,
+    /// List saved sessions for this folder, or fork one (`low sessions fork ID`).
+    Sessions {
+        #[command(subcommand)]
+        cmd: Option<SessionsCmd>,
+    },
     /// Export a session as Markdown or JSON.
     Export {
         /// Session id (see `low sessions`).
@@ -188,6 +191,19 @@ pub enum Cmd {
         /// Answer with the scripted model replies in FILE instead of real models.
         #[arg(long, value_name = "FILE")]
         mock: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub enum SessionsCmd {
+    /// Copy a saved session into a new one, up to a message, with the same model, so the
+    /// fork's first request reads the parent's cache.
+    Fork {
+        /// Session id (see `low sessions`), or a unique start of it.
+        id: String,
+        /// Keep the conversation up to this item; all of it when left out.
+        #[arg(long, value_name = "ITEM")]
+        at: Option<u64>,
     },
 }
 
@@ -286,6 +302,7 @@ impl Cli {
         headless: bool,
     ) -> low_core::wiring::SessionOptions {
         low_core::wiring::SessionOptions {
+            profile: None,
             cwd,
             allow: self.allow.clone(),
             mode: self.mode,

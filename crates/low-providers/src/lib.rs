@@ -61,7 +61,43 @@ pub struct ChatRequest {
     /// How long the provider keeps the stable prefix and the tail (`[cache]`). Providers
     /// with explicit breakpoints place them as [`CachePlan`] says; others ignore it.
     pub cache: CachePlan,
+    /// The provider's own tools to offer beside `tools` (web search), fixed for the epoch:
+    /// a change of the tool list invalidates cached and thinking state. Empty sends
+    /// nothing, so a request without them is byte-for-byte as before.
+    pub server_tools: Arc<[ServerTool]>,
 }
+
+/// A tool the provider runs itself. Its blocks come back as
+/// [`low_types::ContentBlock::Opaque`]
+/// and replay unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerTool {
+    /// Anthropic's `web_search` server tool; OpenAI Responses' built-in `web_search`.
+    WebSearch { max_uses: Option<u32> },
+}
+
+/// Optional request fields a provider refused, remembered per provider instance id, model
+/// and field across processes (`low_core::refusals::FileRefusals` over
+/// `<state>/refusals.toml`), so an update or a new process asks once more only when LOW's
+/// version changed. The default remembers nothing.
+pub trait Refusals: Send + Sync {
+    /// The fields `provider` refused for `model`.
+    fn load(&self, provider: &str, model: &str) -> Vec<String> {
+        let _ = (provider, model);
+        Vec::new()
+    }
+
+    /// `provider` refused `field` for `model`.
+    fn remember(&self, provider: &str, model: &str, field: &str) {
+        let _ = (provider, model, field);
+    }
+}
+
+/// Remembers nothing: what the providers used before the store existed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoRefusals;
+
+impl Refusals for NoRefusals {}
 
 /// The system prompt as one string: block A, a blank line, block B; an empty part and its
 /// blank line left out.
@@ -95,6 +131,7 @@ impl ChatRequest {
 
     pub fn simple(model: impl Into<String>, messages: Vec<Message>) -> Self {
         Self {
+            server_tools: std::sync::Arc::from([]),
             model: model.into(),
             system: Arc::from(""),
             system_parts: [Arc::from(""), Arc::from("")],
@@ -179,6 +216,11 @@ pub enum ProviderError {
     Decode(String),
     #[error("request cancelled")]
     Cancelled,
+    /// The request body is larger than the route takes (the ChatGPT plan route: about
+    /// 1 MiB). Reported before sending when the body is known to be too big, or from an
+    /// HTTP 413. The engine treats it as a context overflow.
+    #[error("the request is {bytes} bytes; this route takes at most {limit}")]
+    BodyTooLarge { bytes: u64, limit: u64 },
     #[error("{0}")]
     Other(String),
 }
@@ -278,5 +320,35 @@ mod tests {
         // A caller that set only `system`: it is block A.
         r.system = Arc::from("Only this.");
         assert_eq!(r.system_blocks(), ["Only this.", ""]);
+    }
+}
+
+/// zstd for request bodies the route takes compressed (`content-encoding: zstd`; the
+/// ChatGPT plan route, L-01). PROV decides when to use it; bodies under the threshold are
+/// sent as they are.
+pub mod body {
+    /// A body compressed at zstd's fastest level, as one frame.
+    pub fn zstd(body: &[u8]) -> Vec<u8> {
+        ruzstd::encoding::compress_to_vec(body, ruzstd::encoding::CompressionLevel::Fastest)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_body_compresses_and_decodes_to_the_same_bytes() {
+            let body =
+                br#"{"input":[{"role":"user","content":"hello hello hello hello"}]}"#.repeat(64);
+            let packed = super::zstd(&body);
+            assert!(
+                packed.len() < body.len() / 4,
+                "{} of {}",
+                packed.len(),
+                body.len()
+            );
+            let mut out = Vec::new();
+            let mut dec = ruzstd::decoding::StreamingDecoder::new(packed.as_slice()).unwrap();
+            std::io::Read::read_to_end(&mut dec, &mut out).unwrap();
+            assert_eq!(out, body);
+        }
     }
 }

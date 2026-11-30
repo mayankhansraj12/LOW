@@ -1564,6 +1564,84 @@ impl Host {
         self.inner.hibernating.lock().unwrap().contains(id)
     }
 
+    /// The profiles a session can run with: the built-in ones, then the user's
+    /// (`profiles.list`).
+    pub fn profiles(&self) -> Vec<low_types::ProfileInfo> {
+        crate::profiles::load(&self.inner.paths)
+            .into_iter()
+            .map(|p| p.info)
+            .collect()
+    }
+
+    /// `[profiles] default`: the profile a new session starts with unless one is chosen.
+    pub fn default_profile(&self) -> String {
+        self.config().profiles.default
+    }
+
+    /// The skills a session in `project` would offer, sorted by name, without those
+    /// `[skills] disabled` names: the user's, and a trusted project's `.low/skills`.
+    /// Without a project, the user's only (`skills.list`).
+    pub fn skills(&self, project: Option<&ProjectId>) -> Vec<low_types::SkillInfo> {
+        let (cwd, trusted) = match project.and_then(|id| self.project(id)) {
+            Some(p) => (p.path, p.trusted),
+            None => (PathBuf::new(), false),
+        };
+        let found = crate::skills::discover(&self.inner.paths, &cwd, trusted);
+        crate::skills::enabled(found, &self.config().skills.disabled)
+            .into_iter()
+            .map(|s| s.info)
+            .collect()
+    }
+
+    /// Fork saved session `id` of `project` after item `at` (all of it when `None`): the
+    /// new session's listing (`sessions.fork`). HOST builds [`crate::fork::fork`]; until
+    /// then it fails as unsupported.
+    pub fn fork(
+        &self,
+        project: &ProjectId,
+        id: &SessionId,
+        at: Option<low_types::ItemId>,
+    ) -> Result<SessionMeta, HostError> {
+        self.project(project).ok_or(HostError::UnknownProject)?;
+        let meta = crate::fork::fork(&self.inner.paths, project, id, at)?;
+        self.emit(AppEvent::SessionsChanged {
+            project: project.clone(),
+        });
+        Ok(meta)
+    }
+
+    /// A new scratch folder under `<data>/scratch/`, added as a trusted project flagged
+    /// `scratch` (`projects.scratch`). HOST builds [`crate::scratch::create`]; until then
+    /// it fails as unsupported.
+    pub fn scratch_project(&self) -> Result<Project, HostError> {
+        let dir = crate::scratch::create(&self.inner.paths)?;
+        let p = self.add_project(&dir)?;
+        self.set_project_flags(
+            &p.id,
+            ProjectFlags {
+                trusted: Some(true),
+                scratch: Some(true),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// How local model `model` would fit at `ctx` tokens of context and KV cache type
+    /// `kv` (both its configured ones when `None`), from its header only (`models.plan`).
+    /// LOCAL builds it; until then it fails as unsupported.
+    pub async fn plan_local(
+        &self,
+        model: &str,
+        ctx: Option<u32>,
+        kv: Option<&str>,
+    ) -> Result<low_types::overview::MemoryPlan, HostError> {
+        let _ = (model, ctx, kv);
+        Err(HostError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "fit plans for a context size are not built yet",
+        )))
+    }
+
     /// A session came on screen: when its local model is ready, no session has it or waits
     /// for it, and the server's cache does not hold this session's prompt, read the
     /// session's system prompt and tools into the cache ([`low_types::Op::Prewarm`]; the
@@ -1673,6 +1751,11 @@ impl Host {
             .project(req.project())
             .ok_or(HostError::UnknownProject)?;
         let cfg = self.config();
+        // A resumed session keeps the profile its log names.
+        let profile = match &req {
+            OpenSession::New { profile, .. } => profile.clone(),
+            OpenSession::Resume { .. } => None,
+        };
         let (model, resume) = match &req {
             // A trusted folder may name its own default model.
             OpenSession::New { model, .. } => (
@@ -1702,7 +1785,15 @@ impl Host {
         self.forward_servers();
         self.forward_gates();
         let (real, label, models) = self
-            .spawn_engine(&project, &cfg, model, resume, None, ResumeKind::Restart)
+            .spawn_engine(
+                &project,
+                &cfg,
+                model,
+                profile,
+                resume,
+                None,
+                ResumeKind::Restart,
+            )
             .await?;
         let (snapshot, rx) = real
             .attach()
@@ -1758,11 +1849,13 @@ impl Host {
     /// log when `resume` is given. `models`: the session's [`HostModels`] when it has one
     /// already (waking from hibernation); else a new one. Returns the engine, its model's
     /// label and its `HostModels`.
+    #[allow(clippy::too_many_arguments)]
     async fn spawn_engine(
         &self,
         project: &Project,
         cfg: &Config,
         model: Option<String>,
+        profile: Option<String>,
         resume: Option<crate::session::LoadedSession>,
         models: Option<Arc<HostModels>>,
         resume_kind: ResumeKind,
@@ -1804,6 +1897,7 @@ impl Host {
         opts.auto_allowed = self.inner.auto_allowed;
         opts.allow_all_acked = Some(self.allow_all_flag(&project.path));
         opts.trusted = Some(project.trusted);
+        opts.profile = profile;
         let ec = wiring::engine_config(&opts, cfg, &self.inner.paths, &target, resume)
             .map_err(|e| HostError::Open(format!("{e:#}")))?;
         let extras = Extras {
@@ -1878,6 +1972,7 @@ impl Host {
                 &project,
                 &cfg,
                 model,
+                None,
                 Some(loaded),
                 Some(models),
                 ResumeKind::Hibernation,

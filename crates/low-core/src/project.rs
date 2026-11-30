@@ -198,6 +198,9 @@ impl Projects {
         if let Some(pinned) = flags.pinned {
             p.pinned = pinned;
         }
+        if let Some(scratch) = flags.scratch {
+            p.scratch = scratch;
+        }
         if let Some(trusted) = flags.trusted {
             answered = self.trust.record(&p.path, trusted);
             with_trust(&self.trust, p);
@@ -411,6 +414,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut log = crate::session::SessionLog::open(&dir.join("s1.jsonl")).unwrap();
         log.write(&crate::session::Record::Session {
+            forked_from: None,
+            profile: None,
             v: 1,
             id: low_types::SessionId("s1".into()),
             cwd: work.display().to_string(),

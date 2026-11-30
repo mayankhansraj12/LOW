@@ -1,4 +1,4 @@
-//! `low sessions`, `low export`, and resolving `-c` / `--resume`.
+//! `low sessions`, `low sessions fork`, `low export`, and resolving `-c` / `--resume`.
 
 use crate::cli::{Cli, ExportFormat};
 use anyhow::{Context, bail};
@@ -82,6 +82,25 @@ pub fn list(paths: &Paths) -> anyhow::Result<ExitCode> {
         );
     }
     println!("\nresume with: low --resume <id>   (or `low -c` for the latest)");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `low sessions fork ID [--at ITEM]`: a new session from a saved one, up to an item
+/// (HOST fills `low_core::fork::fork`; until then it says it is not built).
+pub fn fork(paths: &Paths, id: &str, at: Option<u64>) -> anyhow::Result<ExitCode> {
+    let log = find(paths, id)?;
+    let s = session::load(&log)?;
+    let id = s
+        .info
+        .as_ref()
+        .map(|i| i.id.clone())
+        .with_context(|| format!("{} has no session header", log.display()))?;
+    let cwd = std::env::current_dir()?;
+    let project = low_types::ProjectId(low_core::engine::project_key(&cwd));
+    let meta = low_core::fork::fork(paths, &project, &id, at.map(low_types::ItemId))
+        .with_context(|| format!("cannot fork {id}"))?;
+    println!("forked {id} as {}", meta.id);
+    println!("resume with: low --resume {}", meta.id);
     Ok(ExitCode::SUCCESS)
 }
 

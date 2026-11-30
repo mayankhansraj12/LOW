@@ -33,7 +33,7 @@ use low_types::{
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -197,6 +197,8 @@ pub struct Anthropic {
     fallbacks: bool,
     /// Per model, the beta features it refused this run.
     options: Mutex<BTreeMap<String, BodyOptions>>,
+    /// Where refusals are remembered across processes (PROV, L-02); nothing by default.
+    refusals: Arc<dyn crate::Refusals>,
 }
 
 impl Anthropic {
@@ -216,7 +218,20 @@ impl Anthropic {
             http: http::client(Duration::from_secs(15)),
             fallbacks,
             options: Mutex::new(BTreeMap::new()),
+            refusals: Arc::new(crate::NoRefusals),
         }
+    }
+
+    /// Remember refused beta features in `store` (per provider id, model and field) from
+    /// now on.
+    pub fn with_refusals(mut self, store: Arc<dyn crate::Refusals>) -> Self {
+        self.refusals = store;
+        self
+    }
+
+    /// The store refusals are remembered in.
+    pub fn refusals(&self) -> &Arc<dyn crate::Refusals> {
+        &self.refusals
     }
 
     /// The beta features still on for `model`.

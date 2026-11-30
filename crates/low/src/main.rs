@@ -126,7 +126,10 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
             unreachable!("handled in main")
         }
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg).await,
-        Some(Cmd::Sessions) => sessions_cmd::list(&paths),
+        Some(Cmd::Sessions { cmd: None }) => sessions_cmd::list(&paths),
+        Some(Cmd::Sessions {
+            cmd: Some(cli::SessionsCmd::Fork { id, at }),
+        }) => sessions_cmd::fork(&paths, &id, at),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
         Some(Cmd::Mcp { cmd }) => mcp_cmd::run(cmd, &paths, &cfg).await,

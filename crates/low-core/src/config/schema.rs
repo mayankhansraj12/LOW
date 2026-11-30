@@ -54,6 +54,89 @@ pub struct Config {
     /// when written while it is the default.
     #[serde(skip_serializing_if = "SecretsConfig::is_default")]
     pub secrets: SecretsConfig,
+    /// `[profiles]`: the profile new sessions start with. Left out when written while it
+    /// is the default.
+    #[serde(skip_serializing_if = "ProfilesConfig::is_default")]
+    pub profiles: ProfilesConfig,
+    /// `[skills]`: skills to leave out of every session's index. Left out when default.
+    #[serde(skip_serializing_if = "SkillsConfig::is_default")]
+    pub skills: SkillsConfig,
+    /// `[tools]`: tools the provider runs itself. Left out when default.
+    #[serde(skip_serializing_if = "ToolsConfig::is_default")]
+    pub tools: ToolsConfig,
+}
+
+/// `[profiles]`: `default = "code"` (or `general`, `research`, or one of the user's
+/// `<config>/profiles/<id>.toml`), the profile a new session starts with unless one is
+/// chosen (`--profile`, the new-session state).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfilesConfig {
+    pub default: String,
+}
+
+impl Default for ProfilesConfig {
+    fn default() -> Self {
+        Self {
+            default: "code".into(),
+        }
+    }
+}
+
+impl ProfilesConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[skills]`: `disabled = ["release-notes"]` keeps those skills out of the index.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillsConfig {
+    pub disabled: Vec<String>,
+}
+
+impl SkillsConfig {
+    pub fn is_default(&self) -> bool {
+        self.disabled.is_empty()
+    }
+}
+
+/// `[tools]`: `web_search = true` offers the provider's own web search to cloud models
+/// whose profile allows it (never to local models; not on the ChatGPT plan route until
+/// its live test). Fixed for a context epoch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolsConfig {
+    pub web_search: bool,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self { web_search: true }
+    }
+}
+
+impl ToolsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[providers.<id>] body_encoding`: how large request bodies are sent on the ChatGPT plan
+/// route. `auto` compresses a body over 768 KiB with zstd; `none` never does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BodyEncoding {
+    #[default]
+    Auto,
+    None,
+}
+
+impl BodyEncoding {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
 }
 
 /// `[secrets]`: where LOW keeps the API keys and sign-ins it saves.
@@ -357,6 +440,12 @@ pub struct ProviderConfig {
     /// Context windows the server does not report.
     #[serde(default)]
     pub models: Vec<ModelEntry>,
+    /// Model ids left out of the pickers (the Providers page's "Models" toggles).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+    /// How large request bodies are sent (the ChatGPT plan route).
+    #[serde(default, skip_serializing_if = "BodyEncoding::is_auto")]
+    pub body_encoding: BodyEncoding,
 }
 
 /// Per-model facts a server does not report, e.g. `{ id = "my-model", context_window = 32768 }`.

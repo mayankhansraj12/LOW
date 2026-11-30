@@ -25,6 +25,12 @@ pub enum Record {
         created: String,
         model: String,
         low: String,
+        /// The session's profile; left out for `code` and by older versions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        /// The session this one was forked from (`sessions.fork`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<SessionId>,
     },
     Resume {
         at: String,
@@ -156,6 +162,10 @@ pub struct LoadedSession {
     pub allowed: Vec<String>,
     /// The highest request number of its [`Record::Usage`] records: the next one is above.
     pub usage_seq: u32,
+    /// The profile its header names; `None` is `code`.
+    pub profile: Option<String>,
+    /// The session it was forked from, as its header says.
+    pub forked_from: Option<SessionId>,
 }
 
 impl LoadedSession {
@@ -205,8 +215,12 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 cwd,
                 created,
                 model,
+                profile,
+                forked_from,
                 ..
             } => {
+                s.profile = profile;
+                s.forked_from = forked_from;
                 s.info = Some(SessionInfo {
                     id,
                     cwd,
@@ -494,6 +508,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut log = SessionLog::open(&path).unwrap();
         log.write(&Record::Session {
+            forked_from: None,
+            profile: None,
             v: 1,
             id: SessionId("s1".into()),
             cwd: "/p".into(),

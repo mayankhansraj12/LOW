@@ -145,6 +145,8 @@ fn sessions_lists_the_saved_sessions_of_this_folder_only() {
         .join(format!("{id}.jsonl"));
     let mut log = SessionLog::open(&path).unwrap();
     log.append(&Record::Session {
+        forked_from: None,
+        profile: None,
         v: 1,
         id: SessionId(id.into()),
         cwd: h.project().display().to_string(),

@@ -34,7 +34,7 @@ pub struct Setting {
 }
 
 /// The fields of a `[providers.<id>]` table that take one value.
-const PROVIDER_FIELDS: [&str; 3] = ["type", "base_url", "api_key_env"];
+const PROVIDER_FIELDS: [&str; 5] = ["type", "base_url", "api_key_env", "hide", "body_encoding"];
 
 /// Check `key` against the schema: every key of the default configuration, a provider's
 /// fields, its headers (`providers.lab.headers.x-team`), and an MCP server's `enabled`
@@ -57,6 +57,10 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["providers", _, "headers", _] => Value::String(String::new()),
         ["providers", ..] => return Err(unknown()),
         ["mcp", "servers", _, "enabled"] => Value::Bool(true),
+        // Tables left out of the serialised defaults while they are the default.
+        ["profiles", "default"] => Value::String(String::new()),
+        ["skills", "disabled"] => Value::Array(Vec::new()),
+        ["tools", "web_search"] => Value::Bool(true),
         ["mcp", "servers", ..] => return Err(unknown()),
         _ => {
             let defaults = serde_json::to_value(Config::default()).expect("the config serialises");

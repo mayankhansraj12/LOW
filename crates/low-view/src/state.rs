@@ -236,6 +236,10 @@ pub struct AppState {
     /// Who pays for the model (`low_view::usage` words its cost); `None` from an engine
     /// that does not say.
     pub billing: Option<low_types::Billing>,
+    /// The session's profile; `None` is `code` (or an engine that does not say).
+    pub profile: Option<String>,
+    /// Whether the model reads images; `None` when not known (offer none).
+    pub vision: Option<bool>,
     /// The model's price, when one applies.
     pub price: Option<low_types::Rate>,
 }
@@ -320,6 +324,8 @@ impl AppState {
             modes: snap.modes.clone(),
             billing: snap.billing,
             price: snap.price.clone(),
+            profile: snap.profile.clone(),
+            vision: snap.vision,
         };
         for item in &snap.items {
             s.replay_item(item);

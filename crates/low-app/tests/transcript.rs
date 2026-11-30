@@ -219,6 +219,8 @@ impl Live {
         }
         let home = dir.join(".lowhome");
         let cfg = EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
             provider: Arc::new(MockProvider::new(replies)),
             model: "mock-model".into(),
             model_ref: ModelRef::new("mock", "mock-model"),

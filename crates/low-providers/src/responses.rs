@@ -142,6 +142,8 @@ pub struct OpenAiResponses {
     http: reqwest::Client,
     /// Optional fields the route said it does not support; left out from then on.
     dropped: Mutex<BTreeSet<&'static str>>,
+    /// Where refusals are remembered across processes (PROV, L-02); nothing by default.
+    refusals: Arc<dyn crate::Refusals>,
 }
 
 impl OpenAiResponses {
@@ -153,7 +155,19 @@ impl OpenAiResponses {
             auth,
             http: crate::http::client(Duration::from_secs(10)),
             dropped: Mutex::new(BTreeSet::new()),
+            refusals: Arc::new(crate::NoRefusals),
         }
+    }
+
+    /// Remember refused fields in `store` (per provider id, model and field) from now on.
+    pub fn with_refusals(mut self, store: Arc<dyn crate::Refusals>) -> Self {
+        self.refusals = store;
+        self
+    }
+
+    /// The store refusals are remembered in.
+    pub fn refusals(&self) -> &Arc<dyn crate::Refusals> {
+        &self.refusals
     }
 
     /// The ChatGPT plan route as LOW uses it: without `prompt_cache_options`, explicit
