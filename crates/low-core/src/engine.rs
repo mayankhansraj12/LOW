@@ -10,15 +10,15 @@ use crate::permissions::{AutoBasis, Permissions, Rule, Verdict};
 use crate::subagent::ChildOf;
 use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolSource, ToolState};
 use futures_util::StreamExt;
-use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
+use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError, ServerTool};
 use low_types::{
-    ApprovalRequest, AskRequest, Attachment, BlockKind, Command, Compaction, ContentBlock,
-    Decision, EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
-    PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
-    ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
-    ServerEvent, ServerStatus, SessionId, SessionInfo, SessionProblem, SessionStats, Shown,
-    Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSpec, ToolSummary, TurnStats,
-    Usage, UsageKind,
+    ApprovalRequest, AskRequest, Attachment, BlockKind, Capabilities, Command, Compaction,
+    ContentBlock, Decision, EpochReason, Event, ImageData, Level, LiveTurn, Message, ModelRef, Op,
+    Pending, PermissionMode, PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo,
+    ReasoningConfig, ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role,
+    Sampling, ServerEvent, ServerStatus, SessionId, SessionInfo, SessionProblem, SessionStats,
+    Shown, Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSpec, ToolSummary,
+    TurnStats, Usage, UsageKind,
 };
 use low_types::{CacheMiss, Control};
 use serde_json::{Value, json};
@@ -516,6 +516,16 @@ struct Engine {
     rewound: bool,
     /// The cache misses told this session: once per reason.
     misses_told: std::collections::BTreeSet<CacheMiss>,
+    /// Text the user steered with ([`Op::Steer`]) while a turn runs, in order: it rides
+    /// on the step's results, or becomes the next message.
+    steer: Vec<String>,
+    /// What the session's model can do, when known ([`known_caps`], [`Engine::learn_caps`]).
+    caps: Option<Capabilities>,
+    /// The model's provider was asked for its capabilities (once per model).
+    caps_asked: bool,
+    /// The last request was refused for its size ([`ProviderError::BodyTooLarge`]): the
+    /// compaction that follows sends a slimmer conversation ([`slim_for_summary`]).
+    too_large: bool,
 }
 
 /// What a request held that decides how much of it the provider should read from its
@@ -893,6 +903,7 @@ impl Engine {
             .usage
             .clone()
             .unwrap_or_else(|| crate::usage::ledger_sink(&cfg.paths, &cfg.config));
+        let caps = known_caps(&cfg);
         let mut engine = Self {
             cfg,
             ctx,
@@ -945,7 +956,14 @@ impl Engine {
             cache_prev: None,
             rewound: false,
             misses_told: Default::default(),
+            steer: Vec::new(),
+            caps,
+            caps_asked: false,
+            too_large: false,
         };
+        // Before the saved conversation is restored: a resumed epoch offers what it did.
+        let server_tools = engine.server_tools();
+        engine.ctx.set_server_tools(server_tools);
         engine.restore_saved();
         engine.problem = engine
             .folder_problem()
@@ -1393,8 +1411,7 @@ impl Engine {
             // `None` is `code`, so a default session's snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
                 .then(|| self.cfg.profile.id().to_string()),
-            // From the model's capabilities once the engine takes images (ENG, F4-10).
-            vision: None,
+            vision: self.caps.as_ref().map(|c| c.vision),
             session: self.info.clone(),
             items: self.ctx.items().to_vec(),
             live: self.live.clone(),
@@ -1475,16 +1492,92 @@ impl Engine {
                     }
                 },
             };
-            if self.held && matches!(op, Op::UserMessage { .. }) {
-                // The user is back: what waited goes first, in order.
+            if self.held && matches!(op, Op::UserMessage { .. } | Op::Steer { .. }) {
+                // The user is back: what waited goes first, in order (a steer goes now).
                 self.held = false;
-                if !self.queued.is_empty() {
+                if !self.queued.is_empty() && matches!(op, Op::UserMessage { .. }) {
                     self.defer(op);
                     continue;
                 }
             }
             self.handle_op(op).await;
+            self.steer_next();
         }
+    }
+
+    /// `Op::Steer` while a turn runs: the text (or the waiting message `queued` names,
+    /// taken from the queue) rides on the step's results ([`Self::run_turn`]), or becomes
+    /// the next message when the turn ends first ([`Self::steer_next`]).
+    fn steer_later(&mut self, text: String, queued: Option<QueueId>) {
+        let text = match queued {
+            Some(id) => match self.queued_images(id) {
+                // Images go with a message of their own, never on a step's results.
+                Some(true) => {
+                    self.notice(
+                        Level::Info,
+                        "A message with images is sent when the turn ends.",
+                    );
+                    return;
+                }
+                Some(false) => match self.take_queued(id) {
+                    Some((text, _)) => text,
+                    None => return,
+                },
+                None => {
+                    self.not_waiting();
+                    return;
+                }
+            },
+            None => text,
+        };
+        if !text.trim().is_empty() {
+            self.steer.push(text);
+        }
+    }
+
+    /// Whether the waiting message `id` has images; `None` when it no longer waits.
+    fn queued_images(&self, id: QueueId) -> Option<bool> {
+        self.queued.iter().find_map(|(q, op)| match op {
+            Op::UserMessage { images, .. } if *q == id => Some(!images.is_empty()),
+            _ => None,
+        })
+    }
+
+    /// Take the waiting message `id` out of the queue, telling frontends
+    /// ([`Event::Queued`]). `None` when it no longer waits.
+    fn take_queued(&mut self, id: QueueId) -> Option<(String, Vec<ImageData>)> {
+        let i = self
+            .queued
+            .iter()
+            .position(|(q, op)| *q == id && matches!(op, Op::UserMessage { .. }))?;
+        let (_, op) = self.queued.remove(i)?;
+        let messages = self.queued_messages();
+        self.emit(Event::Queued { messages });
+        match op {
+            Op::UserMessage { text, images } => Some((text, images)),
+            _ => None,
+        }
+    }
+
+    fn not_waiting(&mut self) {
+        self.notice(
+            Level::Warn,
+            "that message is no longer waiting: it was sent already",
+        );
+    }
+
+    /// The text steered with that no step took (it came while the model wrote its last
+    /// answer, or no turn ran): the next message, before what was queued.
+    fn steer_next(&mut self) {
+        if self.steer.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.steer).join("\n\n");
+        self.queued
+            .push_front((QueueId(self.next_queued), Op::user(text)));
+        self.next_queued += 1;
+        let messages = self.queued_messages();
+        self.emit(Event::Queued { messages });
     }
 
     /// Ops that arrive while a turn runs: mode changes, renames, taking back a queued
@@ -1500,12 +1593,7 @@ impl Engine {
             Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
-            // Steering is ENG's (plan-finish F4-08). Until then a steer waits as a message
-            // does, and one that names a waiting message leaves it where it is.
-            Op::Steer {
-                queued: Some(_), ..
-            } => {}
-            Op::Steer { text, queued: None } => self.defer(Op::user(text)),
+            Op::Steer { text, queued } => self.steer_later(text, queued),
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
                 self.queued.push_back((QueueId(self.next_queued), other));
@@ -1544,10 +1632,7 @@ impl Engine {
                 let messages = self.queued_messages();
                 self.emit(Event::Queued { messages });
             }
-            None => self.notice(
-                Level::Warn,
-                "that message is no longer waiting: it was sent already",
-            ),
+            None => self.not_waiting(),
         }
     }
 
@@ -1578,12 +1663,19 @@ impl Engine {
 
     async fn handle_op(&mut self, op: Op) {
         match op {
-            // Images are ENG's (plan-finish F4-10); until then only the text is sent.
-            Op::UserMessage { text, .. } => self.run_turn(text).await,
-            // Idle, a steer is a plain message (ENG fills the running-turn paths).
-            Op::Steer { text, .. } => {
-                if !text.is_empty() {
-                    self.run_turn(text).await;
+            Op::UserMessage { text, images } => self.user_message(text, images).await,
+            // Idle, a steer is a plain message; one that names a waiting message sends it.
+            Op::Steer {
+                text,
+                queued: Some(id),
+            } => match self.take_queued(id) {
+                Some((text, images)) => self.user_message(text, images).await,
+                None if !text.trim().is_empty() => self.run_turn(text, Vec::new()).await,
+                None => self.not_waiting(),
+            },
+            Op::Steer { text, queued: None } => {
+                if !text.trim().is_empty() {
+                    self.run_turn(text, Vec::new()).await;
                 }
             }
             Op::SetMode { mode } => self.apply_mode(mode),
@@ -2376,7 +2468,13 @@ impl Engine {
         let mut req = self
             .ctx
             .build_request(&self.cfg.model, 4096, self.sampling(), effort);
-        let mut msgs = req.messages.to_vec();
+        // A conversation refused for its size is summed up without its long tool outputs
+        // and images, in this request only (the transcript keeps them).
+        let mut msgs = if std::mem::take(&mut self.too_large) {
+            slim_for_summary(self.ctx.epoch_items())
+        } else {
+            req.messages.to_vec()
+        };
         msgs.push(Message::user_text(COMPACT_INSTRUCTION));
         req.messages = Arc::from(msgs);
         let (stats, number) = turn.unzip();
@@ -2482,6 +2580,10 @@ impl Engine {
                     });
                 }
                 Err(ProviderError::ContextOverflow(m)) => return Err(TurnEnd::Overflow(m)),
+                Err(e @ ProviderError::BodyTooLarge { .. }) => {
+                    self.too_large = true;
+                    return Err(TurnEnd::Overflow(e.to_string()));
+                }
                 Err(e) if e.retryable() && attempt < 3 => {
                     attempt += 1;
                     let wait = e.retry_after_secs().unwrap_or(1 << attempt).min(30);
@@ -2632,6 +2734,10 @@ impl Engine {
                         return Err(match e {
                             ProviderError::Cancelled => TurnEnd::Interrupted { partial: std::mem::take(&mut live.text) },
                             ProviderError::ContextOverflow(m) => TurnEnd::Overflow(m),
+                            e @ ProviderError::BodyTooLarge { .. } => {
+                                self.too_large = true;
+                                TurnEnd::Overflow(e.to_string())
+                            }
                             e => {
                                 self.provider_failed(&e);
                                 TurnEnd::Error(e.to_string())
@@ -3237,6 +3343,12 @@ impl Engine {
         if local != was_local {
             self.reload_tools();
         }
+        // What the new model can do; its server tools come with the next epoch (now, when
+        // nothing was sent).
+        self.caps = known_caps(&self.cfg);
+        self.caps_asked = false;
+        let server_tools = self.server_tools();
+        self.ctx.set_server_tools(server_tools);
 
         let keep = self.ctx.epoch_items().is_empty()
             || (from_kind == self.cfg.kind
@@ -3390,7 +3502,76 @@ impl Engine {
         CarryOver { text, messages }
     }
 
-    async fn run_turn(&mut self, text: String) {
+    /// `Op::UserMessage`: a turn, after its images are checked against the model. A model
+    /// known to take no images gets no message; one LOW knows nothing of is sent them.
+    async fn user_message(&mut self, text: String, images: Vec<ImageData>) {
+        if !images.is_empty() {
+            let cancel = CancellationToken::new();
+            self.learn_caps(&cancel).await;
+            if self.shutdown {
+                return;
+            }
+            if self.caps.as_ref().is_some_and(|c| !c.vision) {
+                let name = self.cfg.model_ref.model.clone();
+                self.notice(
+                    Level::Warn,
+                    format!(
+                        "{name} does not take images, so the message was not sent. Choose a \
+                         model that does, or send it without them."
+                    ),
+                );
+                return;
+            }
+        }
+        if text.trim().is_empty() && images.is_empty() {
+            return;
+        }
+        self.run_turn(text, images).await;
+    }
+
+    /// Ask the model's provider what it can do, once per model, unless LOW knows already
+    /// ([`known_caps`]). Ops that come meanwhile wait ([`Self::pump`]).
+    async fn learn_caps(&mut self, cancel: &CancellationToken) {
+        if self.caps.is_some() || self.caps_asked {
+            return;
+        }
+        self.caps_asked = true;
+        let provider = self.cfg.provider.clone();
+        let listed = self
+            .pump(
+                tokio::time::timeout(CAPS_PATIENCE, provider.list_models()),
+                cancel,
+            )
+            .await;
+        if let Ok(Ok(models)) = listed {
+            self.caps = caps_of(models, &self.cfg.model);
+        }
+    }
+
+    /// The provider's own tools the session offers: web search where `[tools]
+    /// web_search`, the profile, the permission rules and the model allow it. Never to a
+    /// local model, and not on the ChatGPT plan route until its terms are known.
+    fn server_tools(&self) -> Vec<ServerTool> {
+        let cfg = &self.cfg;
+        let tools = &cfg.profile.info.tools;
+        let denied = cfg.config.permissions.deny.iter().any(|r| {
+            Rule::parse(r)
+                .is_some_and(|r| r.pattern.is_none() && (r.tool == WEB_SEARCH || r.tool == "*"))
+        });
+        let offered = cfg.config.tools.web_search
+            && !cfg.kind.is_local()
+            && cfg.kind != ProviderKind::OpenAiResponses
+            && (tools.is_empty() || tools.iter().any(|t| t == WEB_SEARCH))
+            && !denied
+            && self.caps.as_ref().is_some_and(|c| c.web_search);
+        if offered {
+            vec![ServerTool::WebSearch { max_uses: None }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    async fn run_turn(&mut self, text: String, images: Vec<ImageData>) {
         // Nothing can be done in a folder that is not there.
         self.check_folder();
         if let Some(SessionProblem::FolderMissing { path }) = &self.problem {
@@ -3401,7 +3582,12 @@ impl Engine {
         self.busy = true;
         self.by_mode = ByMode::default();
         if self.info.title.is_none() {
-            self.info.title = Some(text.lines().next().unwrap_or("").chars().take(60).collect());
+            let first = text.lines().next().unwrap_or("").trim();
+            self.info.title = Some(if first.is_empty() && !images.is_empty() {
+                "Image".to_string()
+            } else {
+                first.chars().take(60).collect()
+            });
         }
         let started = Instant::now();
         let cancel = CancellationToken::new();
@@ -3452,7 +3638,16 @@ impl Engine {
         // `configuration_update` guide; Claude applies it from the next turn with new
         // input, which is this one), so replay finds it in its original position.
         let control = self.effort_control().map(|c| self.ctx.push_control(c));
-        let item = self.ctx.push_user_shown(mentioned.text, mentioned.shown);
+        let mut shown = mentioned.shown;
+        shown.images = images.len() as u32;
+        let images = images
+            .into_iter()
+            .map(|i| ContentBlock::Image {
+                media_type: i.media_type,
+                data: i.data,
+            })
+            .collect();
+        let item = self.ctx.push_user_with(mentioned.text, images, shown);
         let n_changes = self.tool_state.lock().unwrap().changes.len();
         self.checkpoints.push((item.id, n_changes));
         self.log(crate::session::Record::Checkpoint {
@@ -3603,6 +3798,12 @@ impl Engine {
                 reason = streamed.stop;
                 break;
             }
+            if streamed.stop == StopReason::PauseTurn && !has_tools {
+                // The provider paused its own tool loop (a long web search): the same
+                // conversation goes again, with no message of the user's, and it resumes
+                // from the answer's last block.
+                continue;
+            }
             if !has_tools {
                 if streamed.stop == StopReason::MaxTokens {
                     self.notice(
@@ -3652,11 +3853,19 @@ impl Engine {
                 quiet = 0;
                 nudged += 1;
             }
-            // The step's boundary: the user's edit of the plan rides with its results.
+            // The step's boundary: the user's edit of the plan rides with its results, and
+            // so does what the user steered with meanwhile (unless the turn stops here: it
+            // is then the next message).
             if let Some(todos) = self.edited_todos.take() {
                 self.edit_todos(todos);
             }
-            let item = self.ctx.push_tool_results(results);
+            let mut shown = Shown::default();
+            if !interrupted && !self.steer.is_empty() {
+                let text = std::mem::take(&mut self.steer).join("\n\n");
+                results.push(ContentBlock::Text { text: text.clone() });
+                shown.steer = Some(text);
+            }
+            let item = self.ctx.push_tool_results_shown(results, shown);
             self.emit(Event::ItemCommitted(item));
             if interrupted {
                 reason = StopReason::Interrupted;
@@ -5091,6 +5300,119 @@ fn with_handle(block: ContentBlock, turn: u32, call: u32) -> ContentBlock {
         }
         other => other,
     }
+}
+
+/// The name of the provider's web search, for profiles and permission rules.
+const WEB_SEARCH: &str = "web_search";
+
+/// How long a provider may take to list its models when the engine needs a model's
+/// capabilities ([`Engine::learn_caps`]).
+const CAPS_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What LOW knows of `cfg`'s model without asking over the network: an Anthropic model's
+/// capabilities from its table, a mock's from its list (which answers at once). Others are
+/// asked for when they are needed ([`Engine::learn_caps`]).
+fn known_caps(cfg: &EngineConfig) -> Option<Capabilities> {
+    use futures_util::FutureExt;
+    match cfg.kind {
+        ProviderKind::Anthropic => caps_of(low_providers::anthropic::models(), &cfg.model),
+        ProviderKind::Mock => {
+            let listed = cfg.provider.list_models().now_or_never()?.ok()?;
+            caps_of(listed, &cfg.model)
+        }
+        _ => None,
+    }
+}
+
+/// The capabilities of `model` among `models`: by its id, or by an id it adds a date to
+/// (`claude-opus-5-5-20261001`).
+fn caps_of(models: Vec<low_types::ModelInfo>, model: &str) -> Option<Capabilities> {
+    let dated = |id: &str| {
+        model
+            .strip_prefix(id)
+            .and_then(|r| r.strip_prefix('-'))
+            .is_some_and(|d| d.len() >= 8 && d.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let exact = models.iter().position(|m| m.id == model);
+    let i = exact.or_else(|| models.iter().position(|m| dated(&m.id)))?;
+    models.into_iter().nth(i).map(|m| m.caps)
+}
+
+/// A tool output longer than this is cut to its handle and first lines in a summary
+/// request sent after a refusal for size ([`slim_for_summary`]).
+const SLIM_RESULT_BYTES: usize = 4096;
+/// The lines of such an output that stay, and the length each is cut to.
+const SLIM_LINES: usize = 12;
+const SLIM_LINE_CHARS: usize = 200;
+
+/// The epoch's messages for a summary request that must fit where the conversation did
+/// not: tool outputs over [`SLIM_RESULT_BYTES`] become their handle (`[#6.3]`, which
+/// `recall` reads back) and first lines, and images a line saying one was there.
+/// Everything else is as it was sent.
+fn slim_for_summary(items: &[low_types::TranscriptItem]) -> Vec<Message> {
+    let mut turn = None;
+    let mut calls = 0u32;
+    items
+        .iter()
+        .map(|item| {
+            if turn != Some(item.turn) {
+                turn = Some(item.turn);
+                calls = 0;
+            }
+            let mut m = item.message.clone();
+            for block in &mut m.content {
+                match block {
+                    ContentBlock::ToolResult { content, .. } => {
+                        calls += 1;
+                        let handle = low_types::Handle::call(item.turn, calls);
+                        slim_result(content, &handle);
+                    }
+                    ContentBlock::Image { .. } => {
+                        *block = ContentBlock::Text {
+                            text: SLIM_IMAGE.into(),
+                        };
+                    }
+                    _ => {}
+                }
+            }
+            m
+        })
+        .collect()
+}
+
+const SLIM_IMAGE: &str = "[An image was attached here; it is left out of this summary request.]";
+
+/// [`slim_for_summary`] for one tool result's parts.
+fn slim_result(content: &mut Vec<ResultPart>, handle: &low_types::Handle) {
+    for p in content.iter_mut() {
+        if let ResultPart::Image { .. } = p {
+            *p = ResultPart::Text {
+                text: SLIM_IMAGE.into(),
+            };
+        }
+    }
+    let text: String = content
+        .iter()
+        .filter_map(|p| match p {
+            ResultPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.len() <= SLIM_RESULT_BYTES {
+        return;
+    }
+    let (_, body) = low_types::Handle::strip(&text);
+    let mut out = handle.line();
+    for line in body.lines().take(SLIM_LINES) {
+        out.push('\n');
+        out.extend(line.chars().take(SLIM_LINE_CHARS));
+    }
+    out.push_str(&format!(
+        "\n… [{} bytes left out of this summary request; recall {handle} reads them.]",
+        text.len()
+    ));
+    *content = vec![ResultPart::Text { text: out }];
 }
 
 #[cfg(test)]
@@ -9692,6 +10014,305 @@ mod tests {
         });
         assert_eq!(resumed.attach().await.unwrap().0.stats.requests, 4);
         resumed.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_summary_after_a_refusal_for_size_cuts_long_outputs_to_their_handle() {
+        use low_types::{ItemId, Origin, TokenCount, TranscriptItem};
+        let item = |id: u64, turn: u32, origin: Origin, message: Message| TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn,
+            origin,
+            message,
+            tokens: TokenCount { n: 1, exact: false },
+            shown: Shown::default(),
+        };
+        let long: String = (0..1000).map(|i| format!("line {i}\n")).collect();
+        let result = |id: &str, text: &str| ContentBlock::ToolResult {
+            tool_use_id: id.into(),
+            content: vec![ResultPart::Text { text: text.into() }],
+            is_error: false,
+        };
+        let items = vec![
+            item(
+                1,
+                1,
+                Origin::User,
+                Message::new(
+                    Role::User,
+                    vec![
+                        ContentBlock::Image {
+                            media_type: "image/png".into(),
+                            data: "AAAA".into(),
+                        },
+                        ContentBlock::Text { text: "see".into() },
+                    ],
+                ),
+            ),
+            item(
+                2,
+                1,
+                Origin::ToolResults,
+                Message::new(Role::User, vec![result("a", "short"), result("b", &long)]),
+            ),
+            item(
+                3,
+                2,
+                Origin::ToolResults,
+                Message::new(Role::User, vec![result("c", &format!("[#2.1]\n{long}"))]),
+            ),
+        ];
+        let slim = slim_for_summary(&items);
+        assert_eq!(slim.len(), 3);
+        assert_eq!(
+            slim[0].content[0],
+            ContentBlock::Text {
+                text: SLIM_IMAGE.into()
+            }
+        );
+        let text = |m: &Message, i: usize| match &m.content[i] {
+            ContentBlock::ToolResult { content, .. } => match &content[0] {
+                ResultPart::Text { text } => text.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text(&slim[1], 0), "short", "short outputs stay");
+        let cut = text(&slim[1], 1);
+        assert!(cut.starts_with("[#1.2]\nline 0\n"), "{cut}");
+        assert_eq!(cut.lines().count(), 1 + SLIM_LINES + 1);
+        assert!(cut.ends_with("recall #1.2 reads them.]"), "{cut}");
+        // A result that has its handle already keeps one, and the count starts again
+        // each turn.
+        let cut = text(&slim[2], 0);
+        assert!(cut.starts_with("[#2.1]\nline 0\n"), "{cut}");
+        assert_eq!(cut.matches("[#2.1]").count(), 1);
+        // The transcript itself is untouched.
+        assert_eq!(text(&items[1].message, 1), long);
+    }
+
+    #[tokio::test]
+    async fn web_search_is_offered_where_the_config_profile_rules_and_model_allow() {
+        let dir = tmp("websearch");
+        let engine = |edit: &dyn Fn(&mut EngineConfig)| {
+            let mut cfg = config(
+                Arc::new(MockProvider::new([])),
+                dir.clone(),
+                true,
+                PermissionMode::Ask,
+            );
+            cfg.kind = ProviderKind::Anthropic;
+            cfg.model = "claude-opus-5-5".into();
+            cfg.model_ref = ModelRef::new("anthropic", "claude-opus-5-5");
+            edit(&mut cfg);
+            let (_ops, ops_rx) = mpsc::unbounded_channel();
+            let (_att, att_rx) = mpsc::unbounded_channel();
+            Engine::new(cfg, Extras::default(), ops_rx, att_rx)
+        };
+        let search = vec![ServerTool::WebSearch { max_uses: None }];
+        let e = engine(&|_| {});
+        assert_eq!(e.server_tools(), search, "a Claude model, by default");
+        assert_eq!(*e.ctx.epoch().server_tools, *search, "and the epoch has it");
+        let dated = engine(&|c| c.model = "claude-opus-5-5-20261001".into());
+        assert_eq!(dated.server_tools(), search, "a dated id is the same model");
+        assert!(
+            engine(&|c| c.config.tools.web_search = false)
+                .server_tools()
+                .is_empty()
+        );
+        assert!(
+            engine(&|c| c.config.permissions.deny = vec!["web_search".into()])
+                .server_tools()
+                .is_empty()
+        );
+        let mut lean = crate::profiles::ProfileSpec::default();
+        lean.info.tools = vec!["read".into()];
+        assert!(
+            engine(&|c| c.profile = lean.clone())
+                .server_tools()
+                .is_empty(),
+            "a profile without it"
+        );
+        let research = crate::profiles::builtin().remove(2);
+        assert_eq!(
+            engine(&|c| c.profile = research.clone()).server_tools(),
+            search
+        );
+        // Never local, nor on the ChatGPT plan route, whatever the model says it takes.
+        for kind in [ProviderKind::LlamaServer, ProviderKind::OpenAiResponses] {
+            let mut e = engine(&|c| c.kind = kind);
+            e.caps = Some(Capabilities {
+                web_search: true,
+                ..Default::default()
+            });
+            assert!(e.server_tools().is_empty(), "{kind:?}");
+        }
+        // A model LOW knows nothing of is offered none.
+        assert!(
+            engine(&|c| c.model = "claude-unknown".into())
+                .server_tools()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_paused_turn_is_sent_again_as_it_is_and_ends_once() {
+        let dir = tmp("pause");
+        let search = |raw: &str| ContentBlock::Opaque {
+            origin: ProviderKind::Anthropic,
+            raw: raw.into(),
+        };
+        let mock = Arc::new(MockProvider::new([
+            MockReply {
+                blocks: vec![
+                    search(
+                        r#"{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"low"}}"#,
+                    ),
+                    search(
+                        r#"{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]}"#,
+                    ),
+                ],
+                stop: StopReason::PauseTurn,
+            },
+            MockReply::text("Found it."),
+        ]));
+        let handle = spawn(config(mock.clone(), dir.clone(), true, PermissionMode::Ask));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("search for low"));
+        let events = until(&mut rx, |e| matches!(e, Event::TurnFinished { .. })).await;
+        let finished: Vec<&StopReason> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::TurnFinished { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(finished, [&StopReason::EndTurn]);
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 2);
+        let (a, b) = (&reqs[0].messages, &reqs[1].messages);
+        assert_eq!(b.len(), a.len() + 1, "only the paused answer is added");
+        assert_eq!(a[..], b[..a.len()]);
+        assert_eq!(b[a.len()].role, Role::Assistant);
+        assert!(
+            matches!(&b[a.len()].content[0], ContentBlock::Opaque { raw, .. } if raw.contains("server_tool_use"))
+        );
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The mock, except that the request numbered `refuse` (from 1) is refused for its size.
+    struct TooLarge {
+        inner: Arc<MockProvider>,
+        refuse: usize,
+        calls: Mutex<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for TooLarge {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            self.inner.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            let n = {
+                let mut c = self.calls.lock().unwrap();
+                *c += 1;
+                *c
+            };
+            if n == self.refuse {
+                return Err(ProviderError::BodyTooLarge {
+                    bytes: 1_400_000,
+                    limit: 1_048_576,
+                });
+            }
+            self.inner.stream(req, cancel).await
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_too_large_compacts_with_long_outputs_cut_then_goes_on() {
+        let dir = tmp("toolarge");
+        let big: String = (0..300)
+            .map(|i| format!("row {i} of the big file\n"))
+            .collect();
+        std::fs::write(dir.join("big.txt"), &big).unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "read", json!({"path": "big.txt"})),
+            // The second request is refused; this answers the summary request.
+            MockReply::text("The user asked to read big.txt; it holds 300 numbered rows."),
+            MockReply::text("It has 300 rows."),
+        ]));
+        let provider = Arc::new(TooLarge {
+            inner: mock.clone(),
+            refuse: 2,
+            calls: Mutex::new(0),
+        });
+        let handle = spawn(config(provider, dir.clone(), true, PermissionMode::Ask));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("read big.txt"));
+        let events = until(&mut rx, |e| matches!(e, Event::TurnFinished { .. })).await;
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                Event::EpochStarted {
+                    reason: EpochReason::Compaction,
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished {
+                reason: StopReason::EndTurn,
+                ..
+            })
+        ));
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 3, "the read, the summary, the answer");
+        let summary = &reqs[1].messages;
+        assert!(
+            summary
+                .last()
+                .unwrap()
+                .text()
+                .contains("about to be cleared")
+        );
+        let output = summary
+            .iter()
+            .flat_map(|m| &m.content)
+            .find_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => match &content[0] {
+                    ResultPart::Text { text } => Some(text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            output.contains("bytes left out of this summary request"),
+            "{output}"
+        );
+        assert!(output.len() < 4096, "{}", output.len());
+        // The answer's request is the new epoch's: the summary, then nothing of the old.
+        assert!(reqs[2].messages[0].text().contains("<summary"));
+        handle.send(Op::Shutdown);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

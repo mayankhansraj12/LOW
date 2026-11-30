@@ -30,14 +30,36 @@ provider's markers, and how a miss is named.
 The system prompt comes in two parts. The first is the profile's own text, the same for
 every project, session and day, so one cache entry serves them all. The second holds the
 environment line (working directory, OS, shell, date), extra instructions and memory. What
-reasoning shows (`[ui] reasoning`), the cache lifetimes (`[cache]`) and the top-level
-effort are fixed for the epoch too. An effort change inside it rides as a control message
+reasoning shows (`[ui] reasoning`), the cache lifetimes (`[cache]`), the provider's own
+tools (web search, below) and the top-level effort are fixed for the epoch too. An effort change inside it rides as a control message
 just before the next user message, on the models that take one; elsewhere it changes the top of
 the request, and LOW says once that the conversation will be read again.
 
 Notes for the model, such as a permission-mode change, a new pin, a line added to
 `LOW.md`, a warning about repeated tool calls or the reminder to say what it is doing, ride
 on the next message instead of being edited into the system prompt.
+
+**Steering.** A message sent with Send now (Enter on a queued message in the terminal)
+while a turn runs does not wait for the turn to end. If the model is running tools, the
+text rides on that step's results, in the same message as them, and the model reads it
+with its next request. If the model is writing its last answer, or the turn is
+interrupted, the text becomes the next message. With nothing running it is an ordinary
+message. A queued message that is sent now leaves the queue at once; one with images
+waits for the turn to end.
+
+**Images.** A message's images (PNG or JPEG, at most 5 MB each) go to the model before
+its text. They are sent only to a model that takes them: LOW knows a Claude model's
+capabilities from its own table, and asks another model's provider once, when images
+first come. A model known to take none gets no message, and a notice says why. A model
+nobody knows is sent them, and its provider decides.
+
+**Web search.** Cloud models that offer their provider's own web search get it, as a
+tool the provider runs: Anthropic's `web_search` today. It is never offered to local
+models, nor on the ChatGPT plan route for now. `[tools] web_search = false`, a profile
+whose tool list leaves it out, or a `deny = ["web_search"]` rule turns it off. The search
+results come back as blocks LOW does not read and sends back unchanged. When the provider
+pauses a long search (`pause_turn`), LOW sends the same conversation again, with no new
+message, and the provider carries on.
 
 A new epoch starts only for an explicit reason: compaction, `/clear`, `/memory reload`,
 a change of model, or a reasoning change on a local model (its template reads it). `/rewind` cuts the conversation back to an earlier
@@ -73,6 +95,12 @@ When the conversation reaches 90% of the window (80% for cloud models), LOW comp
 The notice gives the price up front ("Compacting 58,000 tokens (summary first, then ~40s
 to re-read the result)"). `/compact` does it on demand; `auto_compact = false` in
 `[context]` turns the automatic one into a suggestion.
+
+A route that refuses a request for its size (the ChatGPT plan route takes about 1 MiB)
+also leads to compaction. The summary request must fit where the conversation did not, so
+in that request only, each tool output over 4 KB is cut to its handle (`[#6.3]`) and first
+lines, and images become a line saying one was there. The conversation itself keeps them,
+and the model can read a cut output back with `recall`.
 
 ## Keeping things in view
 

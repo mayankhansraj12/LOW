@@ -1,9 +1,11 @@
 //! The standing cache check (plan-frontier 3.4.3, docs/caching.md).
 //!
 //! A scripted session runs through tool loops (parallel calls, reasoning with and without
-//! words), a permission-mode reminder, an effort change, a queued message and a rewind,
-//! with the real Responses (ChatGPT plan) and Anthropic adapters against a scripted
-//! server on 127.0.0.1. Every request body is captured, and for each consecutive pair:
+//! words), a permission-mode reminder, an effort change, a queued message, a rewind, a
+//! message with an image and a steer while tools run, with the real Responses (ChatGPT
+//! plan) and Anthropic adapters against a scripted server on 127.0.0.1. On the Anthropic
+//! route the session offers web search, and its last turn searches: the server pauses the
+//! turn, and the next request replays the opaque search blocks as they came. Every request body is captured, and for each consecutive pair:
 //!
 //! - the body without its growing list (`input`, `messages`) is byte-equal, cache markers
 //!   left out (breakpoints move to the newest item by design);
@@ -29,7 +31,8 @@ mod cache_prefix {
     use low_providers::mock::{MockProvider, MockReply};
     use low_providers::openai_chat::{self, Dialect};
     use low_types::{
-        CacheMiss, Event, ItemId, Op, Origin, PermissionMode, ProviderKind, ReasoningLevel, Usage,
+        CacheMiss, Event, ImageData, ItemId, Op, Origin, PermissionMode, ProviderKind,
+        ReasoningLevel, Usage,
     };
     use serde_json::{Map, Value, json};
     use std::path::{Path, PathBuf};
@@ -40,6 +43,9 @@ mod cache_prefix {
     use tokio::sync::mpsc;
 
     const PATIENCE: Duration = Duration::from_secs(30);
+    /// How long the [`SLOW`] request takes, so that a steer sent with its message comes
+    /// while it runs.
+    const STEER_TIME: Duration = Duration::from_millis(400);
 
     /// What request `k` answers.
     #[derive(Clone, Copy)]
@@ -47,10 +53,13 @@ mod cache_prefix {
         /// Reasoning (with words or without), then calls to `read` these files.
         Calls(bool, &'static [&'static str]),
         Text(&'static str),
+        /// A web search the server pauses the turn after (Anthropic only).
+        Search,
     }
 
-    /// The session's requests, in order (see [`drive`]).
-    const PLANS: [Plan; 12] = [
+    /// The session's requests, in order (see [`drive`]). The Anthropic route makes all of
+    /// them; the others stop before [`SEARCH`].
+    const PLANS: [Plan; 17] = [
         // Turn 1: four requests, one with two calls at once and wordless reasoning.
         Plan::Calls(true, &["a.txt"]),
         Plan::Calls(false, &["b.txt", "c.txt"]),
@@ -69,6 +78,14 @@ mod cache_prefix {
         Plan::Text("done six"),
         // Turn 7, after a rewind to turn 6's message.
         Plan::Text("done seven"),
+        // Turn 8: a message with an image.
+        Plan::Text("a red square"),
+        // Turn 9: the user steers while the call is under way; it rides on the results.
+        Plan::Calls(true, &["c.txt"]),
+        Plan::Text("steered"),
+        // Turn 10: a web search, paused by the server, then the answer.
+        Plan::Search,
+        Plan::Text("found it"),
     ];
 
     /// The request whose list is cut by the rewind (0-based): it is not an extension of
@@ -76,6 +93,14 @@ mod cache_prefix {
     const REWOUND: usize = 11;
     /// The first request after the effort change.
     const EFFORT: usize = 8;
+    /// The request with the image.
+    const IMAGE: usize = 12;
+    /// The request the server answers slowly, so the steer comes while it runs.
+    const SLOW: usize = 13;
+    /// The paused search.
+    const SEARCH: usize = 15;
+    /// What the steer says.
+    const STEER: &str = "and keep it short";
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Route {
@@ -90,6 +115,21 @@ mod cache_prefix {
                 Route::Responses => "input",
                 Route::Anthropic => "messages",
             }
+        }
+
+        /// The requests the route makes: only Anthropic's session searches.
+        fn plans(self) -> &'static [Plan] {
+            match self {
+                Route::Responses => &PLANS[..SEARCH],
+                Route::Anthropic => &PLANS,
+            }
+        }
+    }
+
+    fn image() -> ImageData {
+        ImageData {
+            media_type: "image/png".into(),
+            data: "iVBORw0KGgoAAAANSUhEUg==".into(),
         }
     }
 
@@ -175,7 +215,11 @@ mod cache_prefix {
                             "status":"completed","call_id":call,"name":"read","arguments":args}}));
                 }
             }
-            Plan::Text(t) => {
+            Plan::Text(_) | Plan::Search => {
+                let t = match plan {
+                    Plan::Text(t) => t,
+                    _ => "no search here",
+                };
                 s += &sse(json!({"type":"response.output_text.delta","output_index":0,
                     "content_index":0,"delta":t}));
                 s += &sse(json!({"type":"response.output_item.done","output_index":0,
@@ -245,6 +289,25 @@ mod cache_prefix {
                 );
                 "end_turn"
             }
+            Plan::Search => {
+                let id = format!("srvtoolu_{k}");
+                block(
+                    &mut s,
+                    0,
+                    json!({"type":"server_tool_use","id":id,"name":"web_search","input":{}}),
+                    vec![json!({"type":"input_json_delta",
+                        "partial_json": json!({"query": "low harness"}).to_string()})],
+                );
+                block(
+                    &mut s,
+                    1,
+                    json!({"type":"web_search_tool_result","tool_use_id":id,"content":[
+                        {"type":"web_search_result","url":"https://example.com/low",
+                         "title":"LOW","encrypted_content":format!("EC{k}"),"page_age":null}]}),
+                    Vec::new(),
+                );
+                "pause_turn"
+            }
         };
         s += &sse(json!({"type":"message_delta","delta":{"stop_reason":stop},
             "usage":{"output_tokens":20}}));
@@ -299,6 +362,10 @@ mod cache_prefix {
                 };
                 let (ty, out) = if head.starts_with("POST") {
                     let body: Value = serde_json::from_str(&body).unwrap();
+                    let slow = log.lock().unwrap().len() == SLOW;
+                    if slow {
+                        tokio::time::sleep(STEER_TIME).await;
+                    }
                     let mut log = log.lock().unwrap();
                     let earlier: Vec<Value> = log.iter().map(|s| s.body.clone()).collect();
                     let (cached, total) = ideal(route, &earlier, &body);
@@ -375,8 +442,9 @@ mod cache_prefix {
         seen
     }
 
-    /// The scripted session: seven turns, in [`PLANS`]' order. Returns every event.
-    async fn drive(handle: &EngineHandle, low: ReasoningLevel) -> Vec<Event> {
+    /// The scripted session, in [`PLANS`]' order (with the search turn when `search`).
+    /// Returns every event.
+    async fn drive(handle: &EngineHandle, low: ReasoningLevel, search: bool) -> Vec<Event> {
         let (_snap, mut rx) = handle.attach().await.unwrap();
         let mut all = Vec::new();
         let say = |text: &str| {
@@ -414,6 +482,22 @@ mod cache_prefix {
         });
         say("seven instead");
         all.extend(until_turns(&mut rx, 1).await);
+        handle.send(Op::UserMessage {
+            text: "what is in this picture?".into(),
+            images: vec![image()],
+        });
+        all.extend(until_turns(&mut rx, 1).await);
+        // The steer comes while the slow request runs, and rides on its call's result.
+        say("read c");
+        handle.send(Op::Steer {
+            text: STEER.into(),
+            queued: None,
+        });
+        all.extend(until_turns(&mut rx, 1).await);
+        if search {
+            say("search the web for low");
+            all.extend(until_turns(&mut rx, 1).await);
+        }
         handle.send(Op::Shutdown);
         all
     }
@@ -485,7 +569,7 @@ mod cache_prefix {
                 ..Default::default()
             },
         );
-        let events = drive(&handle, low).await;
+        let events = drive(&handle, low, route == Route::Anthropic).await;
         handle.closed().await;
         let seen = seen.lock().unwrap().clone();
         let _ = std::fs::remove_dir_all(cwd.parent().unwrap());
@@ -505,7 +589,7 @@ mod cache_prefix {
 
     /// The pair checks, the cache share and the records, for either route.
     fn check(route: Route, seen: &[Seen], events: &[Event], records: &[low_types::UsageRecord]) {
-        assert_eq!(seen.len(), PLANS.len(), "one request per plan");
+        assert_eq!(seen.len(), route.plans().len(), "one request per plan");
         for (n, w) in seen.windows(2).enumerate() {
             let (old, new) = (&w[0].body, &w[1].body);
             // The plan route sends no `configuration_update`: at the effort change only
@@ -585,6 +669,52 @@ mod cache_prefix {
             !tail[..at.wrapping_add(1)].iter().any(new_input),
             "{tail:?}"
         );
+        // The image rides with the text of its message (before it, on Anthropic's route;
+        // the Responses adapter puts a message's text first).
+        let message = list_of(route, &seen[IMAGE].body)
+            .last()
+            .unwrap()
+            .to_string();
+        let (img, text) = (
+            message.find("iVBORw0KGgo").expect("the image is sent"),
+            message.find("what is in this picture?").unwrap(),
+        );
+        assert!(route == Route::Responses || img < text, "{message}");
+        // The steer is on the slow request's results, in the next request.
+        let steered = list_of(route, &seen[SLOW + 1].body);
+        let steered = steered
+            .iter()
+            .rev()
+            .find(|i| i.to_string().contains(STEER))
+            .unwrap_or_else(|| panic!("no steer in {steered:?}"));
+        match route {
+            // Its own input item, after the call's output.
+            Route::Responses => assert_eq!(steered["role"], "user", "{steered}"),
+            Route::Anthropic => {
+                let content = steered["content"].as_array().unwrap();
+                assert_eq!(content[0]["type"], "tool_result", "{steered}");
+                assert!(content[1].to_string().contains(STEER), "{steered}");
+            }
+        }
+        if route == Route::Anthropic {
+            // Web search is offered from the first request, in the same place.
+            let tools = seen[0].body["tools"].as_array().unwrap();
+            assert_eq!(tools.last().unwrap()["name"], "web_search", "{tools:?}");
+            // The paused turn goes again with nothing of the user's: its answer, with
+            // the search blocks as the server sent them, is the last message.
+            let (paused, next) = (
+                list_of(route, &seen[SEARCH].body),
+                list_of(route, &seen[SEARCH + 1].body),
+            );
+            assert_eq!(next.len(), paused.len() + 1);
+            let answer = next.last().unwrap();
+            assert_eq!(answer["role"], "assistant");
+            let blocks = answer["content"].as_array().unwrap();
+            assert_eq!(blocks[0]["type"], "server_tool_use");
+            assert_eq!(blocks[0]["input"]["query"], "low harness");
+            assert_eq!(blocks[1]["type"], "web_search_tool_result");
+            assert_eq!(blocks[1]["content"][0]["encrypted_content"], "EC16");
+        }
         // What the server wrote reaches the usage events, request by request.
         let told: Vec<Usage> = events
             .iter()
@@ -656,13 +786,52 @@ mod cache_prefix {
         check(Route::Anthropic, &seen, &events, &records);
     }
 
+    /// The mock, answering request [`SLOW`] after [`STEER_TIME`] as the scripted server does.
+    struct Slowed {
+        inner: Arc<MockProvider>,
+        sent: Mutex<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl low_providers::Provider for Slowed {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(
+            &self,
+        ) -> Result<Vec<low_types::ModelInfo>, low_providers::ProviderError> {
+            self.inner.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: low_providers::ChatRequest,
+            cancel: low_providers::CancellationToken,
+        ) -> Result<low_providers::EventStream, low_providers::ProviderError> {
+            let n = {
+                let mut sent = self.sent.lock().unwrap();
+                *sent += 1;
+                *sent - 1
+            };
+            if n == SLOW {
+                tokio::time::sleep(STEER_TIME).await;
+            }
+            self.inner.stream(req, cancel).await
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
     /// The Chat Completions builder on the same session, through the mock: the messages
     /// only grow, and the top changes only where the effort changed in place (a route
     /// without control messages reads the conversation again there, priced and named).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_chat_completions_builder_only_ever_appends() {
         let (cwd, home) = project("chat");
-        let replies = PLANS.iter().enumerate().map(|(k, p)| match p {
+        let replies = PLANS[..SEARCH].iter().enumerate().map(|(k, p)| match p {
             Plan::Calls(_, files) => MockReply {
                 blocks: files
                     .iter()
@@ -677,10 +846,14 @@ mod cache_prefix {
                 stop: low_types::StopReason::ToolUse,
             },
             Plan::Text(t) => MockReply::text(*t),
+            Plan::Search => unreachable!("only Anthropic's session searches"),
         });
         let mock = Arc::new(MockProvider::new(replies.collect::<Vec<_>>()));
         let target = Target {
-            provider: mock.clone(),
+            provider: Arc::new(Slowed {
+                inner: mock.clone(),
+                sent: Mutex::new(0),
+            }),
             model: "gpt-5.5".into(),
             kind: ProviderKind::OpenAiCompat,
             label: "openrouter/gpt-5.5".into(),
@@ -705,7 +878,7 @@ mod cache_prefix {
         cfg.headless = true;
         cfg.reasoning = Some(ReasoningLevel::Medium);
         let handle = engine::spawn(cfg);
-        drive(&handle, ReasoningLevel::Low).await;
+        drive(&handle, ReasoningLevel::Low, false).await;
         handle.closed().await;
         let bodies: Vec<Value> = mock
             .requests
@@ -714,7 +887,7 @@ mod cache_prefix {
             .iter()
             .map(|r| openai_chat::build_body(r, Dialect::OpenRouter))
             .collect();
-        assert_eq!(bodies.len(), PLANS.len());
+        assert_eq!(bodies.len(), SEARCH);
         for (n, w) in bodies.windows(2).enumerate() {
             let (a, b) = (
                 list_of(Route::Anthropic, &w[0]),

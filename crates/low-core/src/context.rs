@@ -9,15 +9,16 @@
 //! 3. **Rewrites are explicit and priced.** Compaction or a model change starts a new epoch.
 //!
 //! What else a request carries is frozen per epoch too: the system prompt in its two cached
-//! parts, the reasoning display, the cache plan and the top-level effort. An effort change
+//! parts, the provider's server tools (web search), the reasoning display, the cache plan
+//! and the top-level effort. An effort change
 //! inside an epoch is an appended control message ([`ContextEngine::push_control`]) where
 //! the provider takes one (docs/caching.md).
 
 use crate::config::ContextConfig;
 use crate::prompt::System;
 use crate::tools::ToolOutput;
-use low_providers::ChatRequest;
 use low_providers::tokens::{self, Calibrator};
+use low_providers::{ChatRequest, ServerTool};
 use low_types::{
     CachePlan, CallSummary, Categories, ContentBlock, ContextMeter, Control, EpochReason, ItemId,
     Message, Origin, ReasoningConfig, ReasoningLevel, ResultPart, Role, Sampling, Shown,
@@ -115,6 +116,9 @@ pub struct Epoch {
     /// The system prompt in its two cached parts.
     pub system: System,
     pub tools: Arc<[ToolSpec]>,
+    /// The provider's own tools (web search): changing them mid-conversation would
+    /// invalidate the cached prefix and the thinking state, so they are fixed too.
+    pub server_tools: Arc<[ServerTool]>,
     /// Frozen extra request fields (e.g. llama.cpp `chat_template_kwargs`).
     pub extra: serde_json::Map<String, serde_json::Value>,
     /// Index of the epoch's first item.
@@ -166,6 +170,7 @@ pub struct ContextEngine {
     /// The reasoning display and cache plan the next epoch takes.
     next_display: ThinkingDisplay,
     next_cache: CachePlan,
+    next_server_tools: Arc<[ServerTool]>,
 }
 
 fn message_bytes(m: &Message, include_thinking: bool) -> usize {
@@ -230,6 +235,7 @@ impl ContextEngine {
                 reason: EpochReason::Start,
                 system,
                 tools: Arc::from(tools),
+                server_tools: Arc::from([]),
                 extra,
                 first: 0,
                 display: ThinkingDisplay::default(),
@@ -249,6 +255,7 @@ impl ContextEngine {
             spill_seq: 0,
             next_display: ThinkingDisplay::default(),
             next_cache: CachePlan::default(),
+            next_server_tools: Arc::from([]),
         }
     }
 
@@ -260,6 +267,15 @@ impl ContextEngine {
         if self.epoch_items().is_empty() {
             self.epoch.display = display;
             self.epoch.cache = cache;
+        }
+    }
+
+    /// The server tools requests offer: from the next epoch, or at once while nothing of
+    /// this one was sent.
+    pub fn set_server_tools(&mut self, tools: Vec<ServerTool>) {
+        self.next_server_tools = Arc::from(tools);
+        if self.epoch_items().is_empty() {
+            self.epoch.server_tools = self.next_server_tools.clone();
         }
     }
 
@@ -367,8 +383,22 @@ impl ContextEngine {
 
     /// [`Self::push_user`], with how frontends show it (the text as typed, attachments).
     pub fn push_user_shown(&mut self, text: String, shown: Shown) -> TranscriptItem {
+        self.push_user_with(text, Vec::new(), shown)
+    }
+
+    /// A user message with `images` ([`ContentBlock::Image`]s) before its text, as the
+    /// providers advise; a message of images alone has no text block.
+    pub fn push_user_with(
+        &mut self,
+        text: String,
+        images: Vec<ContentBlock>,
+        shown: Shown,
+    ) -> TranscriptItem {
         self.turn += 1;
-        let mut content = vec![ContentBlock::Text { text }];
+        let mut content = images;
+        if content.is_empty() || !text.is_empty() {
+            content.push(ContentBlock::Text { text });
+        }
         self.take_reminders(&mut content);
         self.push_shown(Origin::User, Message::new(Role::User, content), shown)
     }
@@ -390,9 +420,18 @@ impl ContextEngine {
         }
     }
 
-    pub fn push_tool_results(&mut self, mut blocks: Vec<ContentBlock>) -> TranscriptItem {
+    pub fn push_tool_results(&mut self, blocks: Vec<ContentBlock>) -> TranscriptItem {
+        self.push_tool_results_shown(blocks, Shown::default())
+    }
+
+    /// [`Self::push_tool_results`], with how frontends show it (text the user steered with).
+    pub fn push_tool_results_shown(
+        &mut self,
+        mut blocks: Vec<ContentBlock>,
+        shown: Shown,
+    ) -> TranscriptItem {
         self.take_reminders(&mut blocks);
-        self.push(Origin::ToolResults, Message::new(Role::User, blocks))
+        self.push_shown(Origin::ToolResults, Message::new(Role::User, blocks), shown)
     }
 
     /// Current per-result cap: the policy cap, limited to 25% of what is left.
@@ -489,7 +528,7 @@ impl ContextEngine {
             .collect();
         let System { base, rest } = self.epoch.system.clone();
         ChatRequest {
-            server_tools: std::sync::Arc::from([]),
+            server_tools: self.epoch.server_tools.clone(),
             model: model.to_string(),
             system: self.epoch.system.joined(),
             system_parts: [base, rest],
@@ -668,6 +707,7 @@ impl ContextEngine {
         self.epoch.first = self.items.len();
         self.epoch.display = self.next_display;
         self.epoch.cache = self.next_cache;
+        self.epoch.server_tools = self.next_server_tools.clone();
         self.epoch.effort = None;
         self.last_prompt = 0;
         self.last_output = 0;
