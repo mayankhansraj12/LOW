@@ -1488,7 +1488,7 @@ model card, the sidebar foot and the new-session state draw it (`loadbar.rs`,
 **Stat tile.** A figure with its label: `stat_tile` (72) high, padding 12, fill `surface`,
 radius `r.md`, no outline (3.3 rule 7). The label in `small` `text_muted`, the value in
 `metric`, the note in `small` `text_muted` on exactly two lines (the model gives two
-strings, so tiles in a row line up). An unknown value is "—", never 0. As a selector
+strings, so tiles in a row line up; a first string alone may wrap onto the second line). An unknown value is "—", never 0. As a selector
 (Usage) the chosen tile has a 2 pt `accent` underline, not an outline.
 
 **Stacked bar.** One whole split into parts: `stacked_bar` (8) high, radius 4, segments
@@ -3633,9 +3633,8 @@ installed model (padding 16, 12 between its parts):
   the port, the context and the KV cache type; for a stopped one what it would use:
   "would use 3.1 of 10.6 GB at 64K context".
 - Running: the memory-fit bar (5.10). Stopped: the thin plan bar.
-- Running: under a `border_subtle` line, three facts side by side, each a label in `micro`
-  `text_muted` over a value in `ui_medium`: "Input 118 tok/s", "Output 12.4 tok/s",
-  "Sessions 2 · 1 waiting".
+- Running: the facts in `small` `text_muted`, a line each, in `low_view`'s words: "reads
+  118 tok/s · writes 12.4 tok/s", "2 sessions · 1 waiting".
 
 "Stop" on a model that sessions are using asks first, in a popover: "2 sessions use this
 model. A running turn is interrupted." "Remove…" opens a dialog: "Remove granite-4.2-3b?

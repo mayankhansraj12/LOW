@@ -268,6 +268,10 @@ async fn a_stalled_client_gets_the_latest_state_once_not_a_backlog() {
     let proj = home.folder("proj");
     let (_, id) = c.new_session(&proj).await;
     let mut m = c.attach(&id, 200).await;
+    // What came before the stall (the hello's command list, the attach state) is not
+    // counted: only lines the client took after it stopped reading.
+    let stalled = Instant::now();
+    let replay = m.clone();
     c.reading(false);
     let send = c
         .send("session.send", json!({"id": id, "text": "go"}))
@@ -292,12 +296,24 @@ async fn a_stalled_client_gets_the_latest_state_once_not_a_backlog() {
         .filter(|g| g.method() == Some("session.update"))
         .collect();
     // Before the pipe filled, a few early (small) updates got through; after that the
-    // host kept one update in flight and folded everything else into the next one.
-    let last = updates.last().unwrap();
+    // host kept one update in flight and folded everything else into the next one: the
+    // first update that brings the whole text. Found by replaying the updates, so a
+    // status update the host sends after it (on a slow machine) does not move it.
+    let mut replay = replay;
+    let whole = updates
+        .iter()
+        .find(|g| {
+            replay.apply(&serde_json::from_value(g.msg["params"].clone()).unwrap());
+            replay
+                .cell(1)
+                .is_some_and(|c| c.text_len as usize == full.len())
+        })
+        .expect("an update brings the whole text");
     let before: usize = c
         .log
         .iter()
-        .take_while(|g| g.at < last.at)
+        .take_while(|g| g.at < whole.at)
+        .filter(|g| g.at >= stalled)
         .map(|g| g.msg.to_string().len() + 1)
         .sum();
     eprintln!(
@@ -306,7 +322,7 @@ async fn a_stalled_client_gets_the_latest_state_once_not_a_backlog() {
     );
     assert!(
         before <= 4096 + 8192 + 1024,
-        "{before} bytes before the last update: more than the pipe holds, a backlog built up"
+        "{before} bytes before the whole text: more than the pipe holds, a backlog built up"
     );
     assert!(updates.len() < 20, "{} updates", updates.len());
     assert_eq!(m.cell(1).unwrap().text_len as usize, full.len());

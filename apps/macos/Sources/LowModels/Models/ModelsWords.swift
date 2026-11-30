@@ -72,10 +72,9 @@ public enum ModelsWords {
     // The catalog.
     public static let searchCatalog = "Search the catalog"
     public static let searchPlaceholder = "Search, or paste a Hugging Face address"
-    /// "Look up owner/repo on Hugging Face".
-    public static func lookUpAddress(_ address: String) -> String {
-        "Look up \(address) on Hugging Face"
-    }
+    /// The button under the search field when it holds a Hugging Face address
+    /// (`low_view::app::LOOK_UP_HF`).
+    public static let lookUpOnHuggingFace = "Look up on Hugging Face"
     public static let filters = "Filters"
     public static let noMatches = "No model in the catalog matches."
     public static let run = "Run"

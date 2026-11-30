@@ -32,7 +32,7 @@ struct ContextPanel: View {
                     VStack(spacing: Tokens.Space.sp4) {
                         ForEach(facts.facts) { FactRow(fact: $0) }
                     }
-                    if let files = model.contextFiles, !files.rows.isEmpty {
+                    if let files = model.contextFiles, !files.isEmpty {
                         ContextFilesList(model: model, files: files)
                     }
                     pins
@@ -317,14 +317,45 @@ struct ContextPrompt: View {
 }
 
 /// "Files in context" (plan-attachments 7.12): the head with the total, a row per file of
-/// the chat (its icon, name, facts and tokens), and the fact under them. A row scrolls the
-/// transcript to its message; its menu has Preview, Go to the message, Remove from LOW….
+/// this epoch (its icon, name, facts and tokens), and the fact under them; then "Earlier
+/// files", folded, the files a compaction took out of what is sent. A row scrolls the
+/// transcript to its message; its menu has Preview, Go to the message, Remove from LOW…,
+/// and an earlier file's has Attach again and Go to the message.
 struct ContextFilesList: View {
     let model: InspectorModel
     let files: ContextFiles
+    @State private var earlierOpen = false
     @Environment(\.look) private var look
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            if !files.rows.isEmpty { now }
+            if !files.earlier.isEmpty { earlier }
+        }
+    }
+
+    private var earlier: some View {
+        Disclosure(
+            isExpanded: $earlierOpen, name: files.earlierLabel, value: ContextFiles.earlierDetail
+        ) {
+            HStack(spacing: Tokens.Space.sp6) {
+                Text(files.earlierLabel)
+                    .lowFont(.ui)
+                    .foregroundStyle(look.color(.text))
+                Text(ContextFiles.earlierDetail)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+            }
+        } content: {
+            VStack(spacing: 0) {
+                ForEach(files.earlier) { row in
+                    ContextFileRowView(model: model, row: row, earlier: true)
+                }
+            }
+        }
+    }
+
+    private var now: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(ContextFiles.heading)
@@ -358,6 +389,8 @@ struct ContextFilesList: View {
 struct ContextFileRowView: View {
     let model: InspectorModel
     let row: ContextFileRow
+    /// An earlier epoch's file: no tokens, and "Attach again" in its menu.
+    var earlier = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -404,6 +437,12 @@ struct ContextFileRowView: View {
     }
 
     private func menu(_ card: FileCard) -> [MenuEntry] {
+        if earlier {
+            return [
+                .item(MenuItem("Attach again") { model.attachAgain(card) }),
+                .item(MenuItem("Go to the message") { model.goToMessage(card) }),
+            ]
+        }
         var out: [MenuEntry] = []
         if card.state == nil {
             out.append(

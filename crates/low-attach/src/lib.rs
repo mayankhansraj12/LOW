@@ -20,6 +20,7 @@ pub use low_types::{
     InputLimits, Level, Room, Sent, SentAs, Unreadable,
 };
 
+pub mod jail;
 pub mod text;
 pub mod worker;
 

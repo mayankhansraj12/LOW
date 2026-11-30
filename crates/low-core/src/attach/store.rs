@@ -671,8 +671,25 @@ impl Store {
             }
             None => return Err(missing()),
         };
+        // The reader's index of its parts (`text.json`), when it fits the text.
+        let index = self
+            .form_path(blob, &FormKey::Text)
+            .and_then(|p| std::fs::read(p.with_file_name("text.json")).ok())
+            .and_then(|b| serde_json::from_slice::<low_attach::TextIndex>(&b).ok())
+            .filter(|i| !i.parts.is_empty() && i.bytes == text.len() as u64);
+        if let (Some([a, b]), Some(index)) = (part.and_then(|p| p.pages), &index) {
+            let of = index.parts.len() as u32;
+            let body = index.slice(&text, [a, b]).unwrap_or_default();
+            return Ok(TextPart {
+                text: body.replace("\r\n", "\n").trim_end().to_string(),
+                from: a,
+                to: b.min(of),
+                of,
+            });
+        }
         let text = text.replace("\r\n", "\n");
         if let Some([a, b]) = part.and_then(|p| p.pages) {
+            // No index: the marker lines tell the parts.
             let secs = sections(&text);
             let of = secs.last().map_or(0, |(n, _)| *n).max(secs.len() as u32);
             let picked: Vec<&(u32, std::ops::Range<usize>)> =

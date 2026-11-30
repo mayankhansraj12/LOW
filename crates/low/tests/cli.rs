@@ -227,7 +227,8 @@ fn app_dry_run_prints_the_plan_and_starts_nothing() {
     } else {
         assert_eq!(out.status.code(), Some(1), "{text}");
         assert!(
-            text.starts_with("low app: found no LOW app to open"),
+            // No folder given: a running app would come to the front (tests/app.rs).
+            text.starts_with("low app: found no LOW app to come to the front"),
             "{text}"
         );
     }

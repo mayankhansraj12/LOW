@@ -571,13 +571,18 @@ impl Provider for Scripted {
         model: &str,
         caps: Option<&low_types::Capabilities>,
     ) -> low_types::InputLimits {
-        let mut l = low_providers::anthropic::input_limits("claude-mock", None);
-        l.route = low_types::Route::Other;
         let id = model.split_once('/').map_or(model, |(_, id)| id);
         let listed = self.listed.iter().find(|m| m.id == id).map(|m| &m.caps);
         let caps = caps.or(listed);
-        l.vision = caps.is_some_and(|c| c.vision);
-        l.pdf = caps.is_some_and(|c| c.pdf);
+        let (vision, pdf) = (caps.is_some_and(|c| c.vision), caps.is_some_and(|c| c.pdf));
+        // A text model's limits stay the text-only ones every other text provider gives.
+        if !vision && !pdf {
+            return low_types::InputLimits::text_only();
+        }
+        let mut l = low_providers::anthropic::input_limits("claude-mock", None);
+        l.route = low_types::Route::Other;
+        l.vision = vision;
+        l.pdf = pdf;
         l
     }
 

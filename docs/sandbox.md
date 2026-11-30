@@ -16,7 +16,8 @@ no network unless you turn the network on.
 A project's own `.low/settings.toml` `add_dirs` let LOW's edit tools write there, but they
 never widen the sandbox.
 
-LOW itself is not sandboxed, and neither are MCP servers or hooks. That means `fetch`,
+LOW itself is not sandboxed, and neither are MCP servers or hooks. The readers of attached
+files are sandboxed on macOS whatever `[sandbox]` says ([below](#the-reader-child)). That means `fetch`,
 MCP tools and hooks still go through permission rules and trust.
 
 ```toml
@@ -207,3 +208,31 @@ CI runs the battery on both Linux paths.
 
 LOW has no OS sandbox on Windows yet. With `enabled = true`, the status says
 **unavailable**, commands run unsandboxed, and auto mode needs `--dangerously-auto`.
+
+## The reader child
+
+Every reader that parses an attached file (pictures, PDFs, Office files) runs in a
+short-lived copy of LOW started for one job, with a time limit and an empty environment
+([attachments.md](attachments.md#safety)). That process boundary is the main defence: a
+reader that panics, loops or allocates on a hostile file is killed, and LOW goes on.
+
+On macOS the child also runs in Seatbelt, always, whatever `[sandbox]` says, under a
+profile of its own that is stricter than the one commands get:
+
+- `(deny default)`: no network, no Mach services (so no keychain, LaunchServices or Apple
+  Events), no `process-fork`, and no program but LOW itself;
+- writing only in the job's own folder under `<state>/files/tmp/`;
+- reading only that folder, the one file the job reads, LOW's own program and the
+  system's libraries (`/System`, `/usr/lib`); a path's metadata may be read anywhere, as
+  the loader needs.
+
+As for commands, every path is a canonical `-D` parameter and the profile is passed
+inline. LOW checks the profile once a process by running `/usr/bin/true` under it; when
+that fails (no `sandbox-exec`, or LOW is itself inside a sandbox, where `sandbox-exec`
+cannot start), and when the wrapper fails to start for a job, readers run without it.
+`LOW_SANDBOX_MECHANISM=none` turns it off. `crates/low-attach/tests/jail.rs` checks that a
+job still works inside it and that the child cannot write beside its folder, read a file
+next to it, start a program or reach a listener on 127.0.0.1.
+
+On Linux and Windows the reader child has no OS sandbox yet; the process boundary stands
+alone. Wrapping it in bubblewrap or Landlock as commands are is planned.

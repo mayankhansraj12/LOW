@@ -173,6 +173,9 @@ public enum AttachState: Equatable, Sendable {
         inspector.onComment = { [weak composer] in composer?.insertText($0 + " ") }
         inspector.onRewound = { [weak self] in self?.restore($0) }
         inspector.onReveal = { [weak self] in self?.reveal(handle: $0) }
+        inspector.onAttachAgain = { [weak composer] card in
+            composer?.attachAgain(blob: card.blob, name: card.name)
+        }
         // A Plan row's "Show in the conversation": the transcript scrolls to the cell.
         inspector.onShowCell = { [weak self] cell in
             self?.run { [weak self] in await self?.transcript.reveal(cell: cell) }

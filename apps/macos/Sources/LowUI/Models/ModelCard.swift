@@ -121,19 +121,15 @@ struct ModelCard: View {
             .accessibilityHidden(true)
     }
 
-    /// "Input 118 tok/s", "Output 12.4 tok/s", "Sessions 2 · 1 waiting": each a label in
-    /// `micro` `text_muted` over its value in `ui_medium`, wrapping as the card narrows.
+    /// "reads 118 tok/s · writes 12.4 tok/s", "2 sessions · 1 waiting": a line each in
+    /// `small` `text_muted`, as egui draws them.
     private var facts: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
-            Rectangle().fill(look.color(.borderSubtle)).frame(height: 1)
-            FlowLayout(spacing: Tokens.Space.sp16, lineSpacing: Tokens.Space.sp8) {
-                ForEach(card.measured, id: \.label) { fact in
-                    VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
-                        Text(fact.label).lowFont(.micro).foregroundStyle(look.color(.textMuted))
-                        Text(fact.value).lowFont(.uiMedium).foregroundStyle(look.color(.text))
-                    }
-                    .fixedSize()
-                }
+        VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+            ForEach(card.measured, id: \.self) { line in
+                Text(line)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityHidden(true)

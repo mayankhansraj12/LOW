@@ -289,6 +289,7 @@ pub(crate) fn strip(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
         ImageFormat::Jpeg => strip_jpeg(bytes),
         ImageFormat::Png => strip_png(bytes),
         ImageFormat::WebP => strip_webp(bytes),
+        ImageFormat::Gif => strip_gif(bytes),
         _ => None,
     }
 }
@@ -415,6 +416,73 @@ fn strip_webp(b: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Drops comment extensions and the application extensions other than looping
+/// (`NETSCAPE2.0`, `ANIMEXTS1.0`) and the colour profile (`ICCRGBG1`): XMP lives there.
+fn strip_gif(b: &[u8]) -> Option<Vec<u8>> {
+    if !(b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")) {
+        return None;
+    }
+    /// The end of the sub-blocks that start at `i` (after their zero terminator).
+    fn sub_blocks(b: &[u8], mut i: usize) -> Option<usize> {
+        loop {
+            let n = usize::from(*b.get(i)?);
+            i += 1;
+            if n == 0 {
+                return Some(i);
+            }
+            i = i.checked_add(n)?;
+        }
+    }
+    let table = |packed: u8| {
+        if packed & 0x80 != 0 {
+            3 << ((packed & 7) + 1)
+        } else {
+            0
+        }
+    };
+    let mut i = 13usize.checked_add(table(*b.get(10)?))?;
+    let mut out = Vec::with_capacity(b.len());
+    out.extend_from_slice(b.get(..i)?);
+    let mut dropped = false;
+    loop {
+        match *b.get(i)? {
+            0x3b => {
+                out.push(0x3b);
+                break;
+            }
+            0x21 => {
+                let label = *b.get(i + 1)?;
+                let end = sub_blocks(b, i + 2)?;
+                let keep = match label {
+                    0xfe => false,
+                    0xff => {
+                        let app = b.get(i + 3..i + 14)?;
+                        b.get(i + 2) == Some(&11)
+                            && matches!(app, b"NETSCAPE2.0" | b"ANIMEXTS1.0" | b"ICCRGBG1012")
+                    }
+                    _ => true,
+                };
+                if keep {
+                    out.extend_from_slice(&b[i..end]);
+                } else {
+                    dropped = true;
+                }
+                i = end;
+            }
+            0x2c => {
+                let packed = *b.get(i + 9)?;
+                // The descriptor, the local table, the LZW code size, then the data.
+                let data = i.checked_add(10 + table(packed) + 1)?;
+                let end = sub_blocks(b, data)?;
+                out.extend_from_slice(&b[i..end]);
+                i = end;
+            }
+            _ => return None,
+        }
+    }
+    dropped.then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +531,31 @@ mod tests {
         with.extend_from_slice(&[0, 0, 0, 0]);
         with.extend_from_slice(&data[33..]);
         assert_eq!(strip_png(&with), Some(data));
+    }
+
+    #[test]
+    fn gif_comments_are_dropped() {
+        let mut data = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut data);
+            enc.encode_frame(image::Frame::new(sample(4, 4).to_rgba8()))
+                .unwrap();
+        }
+        assert_eq!(data.last(), Some(&0x3b));
+        assert_eq!(strip_gif(&data), None, "nothing to drop");
+        let n = data.len() - 1;
+        let mut with = data[..n].to_vec();
+        with.extend_from_slice(&[0x21, 0xfe, 5]);
+        with.extend_from_slice(b"hello");
+        with.push(0);
+        // An XMP application extension too.
+        with.extend_from_slice(&[0x21, 0xff, 11]);
+        with.extend_from_slice(b"XMP DataXMP");
+        with.extend_from_slice(&[3, b'a', b'b', b'c', 0]);
+        with.push(0x3b);
+        assert_eq!(strip_gif(&with), Some(data.clone()));
+        assert!(image::load_from_memory(&strip_gif(&with).unwrap()).is_ok());
+        // A truncated one is left alone.
+        assert_eq!(strip_gif(&with[..with.len() - 4]), None);
     }
 }

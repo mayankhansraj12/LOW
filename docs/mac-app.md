@@ -159,6 +159,18 @@ checks the plist and the signature, and runs the demo self-test; `--app PATH` an
 `--dmg PATH` test something already built, `--host` adds the self-test on the real host.
 It points `LOW_HOME` at an empty temporary folder for everything it starts.
 
+## Attached files
+
+The app attaches files through its helper: the picker, a drop or a paste hands the helper
+paths (never bytes, [bridge-protocol.md](bridge-protocol.md)), and the helper copies,
+reads and plans them, so the readers run in a child of `low`, in the OS sandbox
+([sandbox.md](sandbox.md#the-reader-child)), never in the app. Session › Attach Files…
+(⇧⌘I) opens the same chooser as the add menu's **Attach files…**. Preview opens Quick Look on
+the store's copy under the file's own name. A HEIC picture is converted to JPEG with the
+system's own converter before it is read. The self-test's `attach` and `attach_drop`
+cases hold a tray of three files with a gallery, and a drag entering and leaving, still;
+`--screens` draws `attach-composer`, `attach-choice` and `attach-transcript`.
+
 ## Disk image and notarization
 
 ```sh

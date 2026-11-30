@@ -40,8 +40,8 @@ pub use model::{
     SessionFacts, SettingsSection, SidebarFilter, Starting, Toast, ToastAction,
 };
 pub use models::{
-    ActivityItem, BenchState, CloudLine, FINDING, FileList, FootLine, FootModel, LOOKUP,
-    LoadRecord, LoadSegment, LoadView, ModelDownload, ModelQueue, ModelState, ModelsAction,
+    ActivityItem, BenchState, CloudLine, FINDING, FileList, FootLine, FootModel, LOOK_UP_HF,
+    LOOKUP, LoadRecord, LoadSegment, LoadView, ModelDownload, ModelQueue, ModelState, ModelsAction,
     ModelsState, ModelsTab, PickerRow, PullButton, PullState, QueueNote, READS_IMAGES, SegmentFill,
     ServerOp, SpeedSamples, cache_note, ctx_k, file_fit, load_view, machine_line, queue_note,
     recommended_because, would_use,

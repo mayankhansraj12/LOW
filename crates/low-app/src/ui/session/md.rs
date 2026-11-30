@@ -921,6 +921,10 @@ mod tests {
     }
 
     fn laid_streaming(md: &str, streaming: bool) -> MdLayout {
+        laid_at(md, streaming, 600.0)
+    }
+
+    fn laid_at(md: &str, streaming: bool, width: f32) -> MdLayout {
         let ctx = Context::default();
         let mut out = None;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
@@ -929,7 +933,7 @@ mod tests {
                 &look(),
                 &parse(md),
                 MdParams {
-                    width: 600.0,
+                    width,
                     streaming,
                     wrap_code: false,
                 },
@@ -985,5 +989,37 @@ mod tests {
         };
         assert_eq!(colored(&laid_streaming(text, true)), [true, false]);
         assert_eq!(colored(&laid(text)), [true, true]);
+    }
+
+    #[test]
+    fn opening_punctuation_stays_with_the_reference_chip() {
+        let text = "The report mentions it once, on page 3 (#1.f3:p3), as planned work.";
+        let mut widths_seen = 0;
+        for w in (120..=600).step_by(2) {
+            let md = laid_at(text, false, w as f32);
+            let PieceKind::Prose(p) = &md.pieces[0].kind else {
+                panic!("prose")
+            };
+            assert_eq!(p.refs.len(), 1);
+            let rows: Vec<String> = p
+                .galley
+                .rows
+                .iter()
+                .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
+                .collect();
+            for (i, row) in rows.iter().enumerate() {
+                assert!(
+                    !row.trim_end().ends_with('('),
+                    "at {w} px row {i} ends with the chip's opening bracket: {rows:?}"
+                );
+                if row.starts_with("#1") {
+                    widths_seen += 1;
+                }
+            }
+        }
+        assert_eq!(
+            widths_seen, 0,
+            "the chip never starts a row without its bracket"
+        );
     }
 }

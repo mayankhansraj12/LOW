@@ -256,8 +256,8 @@ public enum ModelsOutline {
     private static func meta(_ card: ModelsModel.Card) -> String {
         let line = [card.file, card.facts, card.isDefault ? "default" : nil].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        // A running model's facts: "Input 118 tok/s, Output 12.4 tok/s".
-        let facts = card.measured.map { ", \($0.label) \($0.value)" }.joined()
+        // A running model's facts: "reads 118 tok/s · writes 12.4 tok/s".
+        let facts = card.measured.map { ", \($0)" }.joined()
         return (line.isEmpty ? "" : ", " + line) + facts
     }
 
@@ -322,8 +322,8 @@ public enum ModelsOutline {
         out += ModelsModel.CatalogFilter.allCases.map {
             IconButton.descriptor(name: $0.label, isOn: model.filters.contains($0))
         }
-        if let address = model.queryAddress {
-            out.append(LowButton.descriptor(ModelsWords.lookUpAddress(address)))
+        if model.queryAddress != nil {
+            out.append(LowButton.descriptor(ModelsWords.lookUpOnHuggingFace))
         }
         let rows = model.discoverRows
         out += rows.flatMap(catalogRow)

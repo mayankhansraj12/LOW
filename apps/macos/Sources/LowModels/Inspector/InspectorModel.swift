@@ -50,6 +50,12 @@ public enum DiffLoad: Equatable, Sendable {
     public internal(set) var contextFiles: ContextFiles?
     /// The files the conversation's messages carried, oldest first.
     public internal(set) var fileCards: [FileCard] = []
+    /// The cell each file card is in, by handle.
+    var fileCells: [String: Int] = [:]
+    /// The index of the last divider cell (a compaction, a restart), or -1.
+    var lastDivider = -1
+    /// Set by the session: "Attach again" puts a stored file in the composer's tray.
+    @ObservationIgnored public var onAttachAgain: (@MainActor (FileCard) -> Void)?
     /// Set by the session: scroll the transcript to a block, by its handle.
     @ObservationIgnored public var onReveal: (@MainActor (String) -> Void)?
     /// The project folder.

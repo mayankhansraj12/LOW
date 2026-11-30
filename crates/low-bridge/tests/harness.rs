@@ -5,7 +5,9 @@
 //! - send, cite `#1.2` (handles on the cells, a handle and a `path:line` in prose as
 //!   references), `#` completion, and a fork that carries the conversation on;
 //! - steering a running turn and the model's `recall` of a handle;
-//! - an image sent to a model that reads images, and refused by one that reads none.
+//! - an image sent to a model that reads images, and refused by one that reads none;
+//! - an attached file staged, planned, sent, cited, recalled, forked and compacted away
+//!   (its manifest stays), and a PDF's page drawn by the renderer.
 //!
 //! A temporary `LOW_HOME`, the mock model, no network.
 
@@ -16,6 +18,86 @@ use low_bridge::MockScript;
 use low_bridge::wire::{Cell, CellKind};
 use serde_json::{Value, json};
 use std::path::Path;
+
+/// When this test binary is started as a reader child, it is one (see `as_reader_child`).
+#[test]
+fn worker_child() {
+    if low_core::attach::worker::child().is_some() {
+        std::process::exit(0);
+    }
+}
+
+/// The store's reader children are this test binary, answering in `worker_child`.
+fn as_reader_child() {
+    let mut p = low_core::attach::worker::Program::current().unwrap();
+    p.args = [
+        "worker_child",
+        "--exact",
+        "-q",
+        "--nocapture",
+        "--test-threads=1",
+    ]
+    .map(String::from)
+    .to_vec();
+    low_core::attach::worker::set_child_program(p);
+}
+
+/// A cell's text: its own, then its blocks' spans run together.
+fn text_of(cell: &Cell) -> String {
+    let spans: String = cell
+        .blocks
+        .iter()
+        .flat_map(|b| b.spans.iter())
+        .map(|s| s.t.as_str())
+        .collect();
+    format!("{}{spans}", cell.text)
+}
+
+/// A PDF of `pages`, one line of text each, with a correct cross-reference table.
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let n = pages.len();
+    let mut objs: Vec<String> = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {n} >>",
+            (0..n)
+                .map(|i| format!("{} 0 R", 4 + 2 * i))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ];
+    for (i, text) in pages.iter().enumerate() {
+        let stream = format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET");
+        objs.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            5 + 2 * i
+        ));
+        objs.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
 
 fn done(m: &Mirror, cells: usize) -> bool {
     !m.state.status.busy
@@ -461,10 +543,12 @@ async fn a_file_is_staged_sent_cited_recalled_and_forked() {
     let mut c = Client::start(
         &home,
         script(
-            r##"{"text": "The south fell (#1.f1:3-3)."}
+            r###"{"text": "The south fell (#1.f1:3-3)."}
 {"tools": [{"name": "recall", "input": {"ref": "#1.f1:2-3"}}]}
 {"text": "Recalled."}
-{"echo": true}"##,
+{"text": "## Goal\nAnswer questions about the Q3 notes: north grew, south fell, west held."}
+{"tools": [{"name": "recall", "input": {"ref": "#1.f1:4-4"}}]}
+{"text": "West held."}"###,
         ),
     );
     c.hello().await;
@@ -530,5 +614,106 @@ async fn a_file_is_staged_sent_cited_recalled_and_forked() {
         (usage["files"].as_u64(), usage["unused_files"].as_u64()),
         (Some(1), Some(0))
     );
+
+    // A compaction: the file is no longer sent, and LOW's manifest of it stays.
+    c.ok("session.send", json!({"id": id, "text": "/compact"}))
+        .await;
+    c.follow(&mut m, |m| {
+        !m.state.status.busy
+            && !m.state.status.compacting
+            && m.state
+                .cells
+                .iter()
+                .any(|c| c.kind == CellKind::Notice && text_of(c).contains("no longer sent"))
+    })
+    .await;
+    let notice = m
+        .state
+        .cells
+        .iter()
+        .find(|c| c.kind == CellKind::Notice && text_of(c).contains("no longer sent"))
+        .map(text_of)
+        .unwrap();
+    assert!(
+        notice.ends_with("1 file is no longer sent; LOW reads it again when it needs to."),
+        "{notice}"
+    );
+    let log = home
+        .paths
+        .sessions_dir()
+        .join(low_core::engine::project_key(&folder))
+        .join(format!("{id}.jsonl"));
+    let saved = low_core::session::load(&log).unwrap();
+    let epoch = &saved.items[saved.epoch_first..];
+    let opening = epoch.first().unwrap().message.text();
+    assert!(
+        opening.contains(
+            "Files attached earlier are not sent again. Read one with recall:\n[#1.f1] notes.md"
+        ),
+        "{opening}"
+    );
+    assert!(
+        !epoch
+            .iter()
+            .flat_map(|i| &i.message.content)
+            .any(|b| matches!(b, low_types::ContentBlock::File(_))),
+        "no file in the new epoch"
+    );
+    // The model still reads it, by the handle the manifest gives.
+    let before = m.state.cells.len();
+    c.ok("session.send", json!({"id": id, "text": "And the west?"}))
+        .await;
+    c.follow(&mut m, |m| done(m, before + 3)).await;
+    let recalled = c
+        .ok(
+            "session.cell_text",
+            json!({"id": id, "index": before as u32 + 1}),
+        )
+        .await;
+    let text = recalled["text"].as_str().unwrap();
+    assert!(
+        text.contains("west held") && !text.contains("north"),
+        "{recalled}"
+    );
+    c.shutdown().await;
+}
+
+/// `attach.page` draws a PDF's page with the renderer, in a reader child (this test
+/// binary); a build without the renderer says the method is unsupported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pdf_page_is_drawn_by_the_renderer() {
+    as_reader_child();
+    let home = Home::new("harness-page");
+    let path = home.root.join("report.pdf");
+    std::fs::write(&path, pdf(&["First page", "Second page"])).unwrap();
+    let mut c = Client::start(&home, script(r#"{"text": "unused"}"#));
+    c.hello().await;
+    let staged = c
+        .ok(
+            "attach.stage",
+            json!({"files": [{"token": 1, "path": path}]}),
+        )
+        .await;
+    let file = &staged["files"][0]["file"];
+    assert_eq!(file["facts"]["pages"], 2, "{staged}");
+    let blob = file["blob"].as_str().unwrap().to_string();
+    let page = c
+        .call("attach.page", json!({"blob": blob, "page": 2, "edge": 512}))
+        .await;
+    if low_core::attach::RENDERER {
+        let page = page.unwrap_or_else(|e| panic!("attach.page failed: {e}"));
+        let drawn = std::fs::read(page["path"].as_str().unwrap()).unwrap();
+        assert!(
+            drawn.starts_with(&[0xff, 0xd8]) || drawn.starts_with(b"\x89PNG"),
+            "an image"
+        );
+        let wrong = c
+            .call("attach.page", json!({"blob": blob, "page": 3, "edge": 512}))
+            .await;
+        assert!(wrong.is_err(), "{wrong:?}");
+    } else {
+        let e = page.unwrap_err();
+        assert!(e.to_string().contains("attach.page"), "{e}");
+    }
     c.shutdown().await;
 }

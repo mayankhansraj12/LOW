@@ -182,9 +182,23 @@ fn perform(job: Job) -> Result<Done, Failed> {
                 .filter_map(|l| l.strip_prefix("PAGE "))
                 .collect();
             let mut body = String::new();
+            let mut parts = Vec::new();
             for (i, p) in pages.iter().enumerate() {
+                parts.push(low_attach::IndexPart {
+                    start: body.len() as u64,
+                    line: 1 + 2 * i as u32,
+                    name: None,
+                    rows: None,
+                });
                 body.push_str(&format!("--- page {} ---\n{p}\n", i + 1));
             }
+            let index = low_attach::TextIndex {
+                by: "fake-pdf/1".into(),
+                unit: Some(low_attach::IndexUnit::Page),
+                parts,
+                lines: body.lines().count() as u32,
+                bytes: body.len() as u64,
+            };
             done.facts = FileFacts {
                 pages: Some(pages.len() as u32),
                 text_layer: Some(true),
@@ -194,11 +208,8 @@ fn perform(job: Job) -> Result<Done, Failed> {
             };
             let f = write(&out, "text.txt", body.as_bytes());
             done.files.insert("text".into(), f);
-            let f = write(
-                &out,
-                "text.json",
-                br#"{"by":"fake-pdf/1","lines":0,"bytes":0}"#,
-            );
+            let json = serde_json::to_vec(&index).unwrap();
+            let f = write(&out, "text.json", &json);
             done.files.insert("text_index".into(), f);
         }
         Job::PdfPages {

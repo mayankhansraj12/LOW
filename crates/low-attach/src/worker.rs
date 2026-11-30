@@ -329,6 +329,15 @@ impl Program {
     }
 }
 
+static CHILD: std::sync::Mutex<Option<Program>> = std::sync::Mutex::new(None);
+
+/// Tests only: start reader children as `program` instead of this executable: an
+/// integration test's binary, whose `worker_child` test calls [`child`] first.
+#[doc(hidden)]
+pub fn set_child_program(program: Program) {
+    *CHILD.lock().unwrap_or_else(|e| e.into_inner()) = Some(program);
+}
+
 /// Runs `job` in a reader child, killed after `limit`; `on` hears its progress.
 pub async fn run(
     job: Job,
@@ -344,14 +353,16 @@ pub async fn run_full(
     limit: Duration,
     on: &(dyn Fn(StageProgress) + Send + Sync),
 ) -> Result<Done, Refused> {
-    match Program::current() {
+    let set = CHILD.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match set.or_else(Program::current) {
         Some(program) => run_with(&program, job, limit, on).await,
         None => Err(Failed::Crashed.into()),
     }
 }
 
 /// [`run_full`] with `program` as the child. At most [`MAX_CHILDREN`] run at once; more
-/// wait (the wait is not part of `limit`).
+/// wait (the wait is not part of `limit`). Where the OS sandbox works the child runs in it
+/// ([`crate::jail`]); a wrapper that fails to start runs the job again without it.
 pub async fn run_with(
     program: &Program,
     job: Job,
@@ -360,13 +371,44 @@ pub async fn run_with(
 ) -> Result<Done, Refused> {
     let _slot = slots::acquire().await;
     let line = serde_json::to_string(&job).map_err(|_| Refused::from(Failed::Unsupported))?;
+    let folder = job_folder(&job);
+    let folder = folder.is_dir().then_some(folder);
+    if let Some(out) = folder
+        && let Some(cmd) = crate::jail::command(&program.exe, &program.args, job_src(&job), out)
+    {
+        match talk(cmd, folder, &line, limit, on).await {
+            Talked::Wrapper => crate::jail::give_up(),
+            Talked::Answer(a) => return a,
+        }
+    }
     let mut cmd = tokio::process::Command::new(&program.exe);
-    cmd.args(&program.args)
-        .env_clear()
+    cmd.args(&program.args);
+    match talk(cmd, folder, &line, limit, on).await {
+        Talked::Answer(a) => a,
+        Talked::Wrapper => Err(Failed::Crashed.into()),
+    }
+}
+
+/// How a child ended.
+enum Talked {
+    Answer(Result<Done, Refused>),
+    /// The sandbox's wrapper failed before the reader ran.
+    Wrapper,
+}
+
+/// Start `cmd` as a reader child in `dir`, send it `line`, hear its progress and answer.
+async fn talk(
+    mut cmd: tokio::process::Command,
+    dir: Option<&Path>,
+    line: &str,
+    limit: Duration,
+    on: &(dyn Fn(StageProgress) + Send + Sync),
+) -> Talked {
+    cmd.env_clear()
         .env(ENV, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     // What the OS needs to start a process, and nothing else of the host's environment.
     for keep in ["SystemRoot", "SYSTEMROOT", "windir"] {
@@ -374,14 +416,16 @@ pub async fn run_with(
             cmd.env(keep, v);
         }
     }
-    let folder = job_folder(&job);
-    if folder.is_dir() {
-        cmd.current_dir(folder);
+    if let Some(dir) = dir {
+        cmd.current_dir(dir);
     }
-    let mut child = cmd.spawn().map_err(|_| Refused::from(Failed::Crashed))?;
+    let Ok(mut child) = cmd.spawn() else {
+        return Talked::Answer(Err(Failed::Crashed.into()));
+    };
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
-    let talk = async {
+    let stderr = child.stderr.take();
+    let answer = async {
         if let Some(mut stdin) = stdin {
             // A child that dies first closes the pipe; its answer (none) tells.
             let _ = stdin.write_all(format!("{line}\n").as_bytes()).await;
@@ -400,19 +444,49 @@ pub async fn run_with(
         }
         answer
     };
-    let answer = tokio::time::timeout(limit, talk).await;
-    match answer {
-        Ok(answer) => {
-            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-            if status.is_err() {
-                let _ = child.kill().await;
+    // The first line of stderr, for the wrapper's own error; the rest is drained.
+    let first_err = async {
+        let mut head = String::new();
+        if let Some(stderr) = stderr {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                if head.is_empty() {
+                    head = l.chars().take(200).collect();
+                }
             }
-            answer.unwrap_or(Err(Failed::Crashed.into()))
+        }
+        head
+    };
+    let talked = tokio::time::timeout(limit, async { tokio::join!(answer, first_err) }).await;
+    match talked {
+        Ok((answer, err)) => {
+            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            let code = match status {
+                Ok(Ok(s)) => s.code(),
+                _ => {
+                    let _ = child.kill().await;
+                    None
+                }
+            };
+            match answer {
+                Some(a) => Talked::Answer(a),
+                None if crate::jail::wrapper_failed(code, &err) => Talked::Wrapper,
+                None => Talked::Answer(Err(Failed::Crashed.into())),
+            }
         }
         Err(_) => {
             let _ = child.kill().await;
-            Err(Failed::TimedOut.into())
+            Talked::Answer(Err(Failed::TimedOut.into()))
         }
+    }
+}
+
+fn job_src(job: &Job) -> &Path {
+    match job {
+        Job::Image { src, .. }
+        | Job::Pdf { src, .. }
+        | Job::PdfPages { src, .. }
+        | Job::Office { src, .. } => src,
     }
 }
 

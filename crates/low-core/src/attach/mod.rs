@@ -36,6 +36,9 @@ use low_types::{BlobId, FileFacts, FileKind, InputLimits, Message, TranscriptIte
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
+/// The reader child: `low` and `low-app` answer as one first in `main`; a test binary
+/// names itself with `worker::set_child_program`.
+pub use low_attach::worker;
 pub use low_attach::{FormKey, RENDERER, SNIFF_BYTES};
 
 /// What the sidecar `blobs/<shard>/<blob>.json` says of a stored file.

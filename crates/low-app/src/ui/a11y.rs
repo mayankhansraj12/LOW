@@ -277,7 +277,7 @@ pub mod names {
     /// The Providers page's add tiles (a group).
     pub const ADD_A_PROVIDER: &str = "Add a provider";
     /// A Discover model's look-up of its files.
-    pub const LOOK_UP_HF: &str = "Look up on Hugging Face";
+    pub const LOOK_UP_HF: &str = low_view::app::LOOK_UP_HF;
     /// A web search's row in the transcript (`low_view::search`).
     pub const WEB_SEARCH: &str = low_view::search::A11Y_ROW;
     /// One of a web search's results, a link.

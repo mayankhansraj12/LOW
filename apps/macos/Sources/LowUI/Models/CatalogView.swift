@@ -32,7 +32,7 @@ struct CatalogView: View {
             LookUpDialog(model: model, address: $address) { lookingUp = false }
         }
         if let found = model.queryAddress {
-            LowButton(ModelsWords.lookUpAddress(found), icon: .search) {
+            LowButton(ModelsWords.lookUpOnHuggingFace, icon: .search) {
                 address = found
                 model.lookup = .idle
                 lookingUp = true

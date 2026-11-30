@@ -24,11 +24,15 @@ struct ModelsModelTests {
         #expect(models.machine?.serverPath == "/opt/homebrew/bin/llama-server")
         #expect(models.installedCards.isEmpty)
         #expect(models.runningCards.isEmpty)
-        #expect(models.catalogRows.map(\.id) == ["granite-4.2-3b", "bonsai-2-9b", "qwen3.5-4b"])
-        #expect(models.catalogRows.map(\.entry.fit) == [.fits, .fits, .tight])
-        #expect(models.catalogRows.map(\.action) == [.download, .download, .download])
-        #expect(models.catalogRows.map(\.size) == ["1.5 GB", "2.0 GB", "3.0 GB"])
-        #expect(models.hiddenCount == 10)
+        #expect(
+            models.catalogRows.map(\.id) == [
+                "internvl3-2b", "granite-4.2-3b", "bonsai-2-9b", "qwen3-vl-4b", "qwen3.5-4b",
+            ])
+        #expect(models.catalogRows.map(\.entry.fit) == [.fits, .fits, .fits, .fits, .tight])
+        #expect(models.catalogRows.allSatisfy { $0.action == .download })
+        #expect(
+            models.catalogRows.map(\.size) == ["1.1 GB", "1.5 GB", "2.0 GB", "2.5 GB", "3.0 GB"])
+        #expect(models.hiddenCount == 11)
         #expect(models.downloads.map(\.state) == [.failed, .paused])
         #expect(ModelsModel.Tab.allCases.map(models.count) == [nil, nil, 2])
         #expect(models.modelsFolder == "/Users/demo/.local/share/low/models")
@@ -58,7 +62,7 @@ struct ModelsModelTests {
         #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
         #expect(models.runningCards[0].actions == [.stop])
         #expect(models.libraryCards.map(\.id) == ["granite-4.2-3b"])
-        #expect(models.catalogRows.first?.action == .installed)
+        #expect(models.catalogRows.first { $0.id == "granite-4.2-3b" }?.action == .installed)
         #expect(models.downloads.map(\.state) == [.failed, .paused, .finished])
         #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2])
         // The machine line's rail: the running server's parts on the budget.
@@ -322,10 +326,7 @@ struct ModelsModelTests {
         let after = try #require(models.runningCards.first)
         #expect(after.benchmarking == false)
         #expect(
-            after.measured == [
-                .init(label: "Input", value: "413 tok/s"),
-                .init(label: "Output", value: "38 tok/s"),
-            ])
+            after.measured == ["reads 413 tok/s · writes 38 tok/s"])
         #expect(models.speeds("granite-4.2-3b").reads == 412.5)
         #expect(models.problem == nil)
 
@@ -362,7 +363,7 @@ struct ModelsModelTests {
         models.showTooBig = true
         #expect(models.hiddenCount == 0)
         let rows = models.catalogRows
-        #expect(rows.count == 13)
+        #expect(rows.count == 16)
         #expect(
             rows.filter { $0.action == .tooBig }.map(\.id).prefix(2) == [
                 "granite-4.2-8b", "gemma-4-e4b",

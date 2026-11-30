@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The five tiles (6.13, D2-06): Spend, Tokens, Cache, Speed, Work, and the one selector of
 /// the chart's metric. Each is a button: the label in `small` `text_muted`, the value in
-/// `metric`, its note on exactly two lines (bug 18), and a sparkline of the range when the
-/// series has three distinct values or more. `surface`, no outline; the tile of the metric
+/// `metric`, its note on exactly two lines (bug 18; a note alone may wrap onto the second),
+/// and a sparkline of the range when the series has three distinct values or more. `surface`, no outline; the tile of the metric
 /// shown has a 2 pt `accent` underline. Speed has no metric: it opens the speeds by who
 /// pays. Under the tiles, one strip, "Not in the total", for Local, the plan (with "See
 /// your limits") and no price (with "Add a price…").
@@ -46,13 +46,25 @@ struct UsageTileView: View {
                     .foregroundStyle(look.color(.textStrong))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                ForEach(Array([tile.note, tile.note2].enumerated()), id: \.offset) { _, line in
-                    // An empty line keeps its height, so tiles in a row line up.
-                    Text(line.isEmpty ? " " : line)
+                if tile.note2.isEmpty {
+                    // A note alone may take both lines ("ChatGPT plan: about $0.548 at API
+                    // prices"); the two lines are kept either way, so tiles line up.
+                    Text(tile.note)
                         .lowFont(.small, tabular: true)
                         .foregroundStyle(look.color(.textMuted))
-                        .lineLimit(1)
+                        .lineLimit(2, reservesSpace: true)
                         .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Array([tile.note, tile.note2].enumerated()), id: \.offset) {
+                        _, line in
+                        // An empty line keeps its height, so tiles in a row line up.
+                        Text(line.isEmpty ? " " : line)
+                            .lowFont(.small, tabular: true)
+                            .foregroundStyle(look.color(.textMuted))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
                 Group {
                     if UsageGeometry.sparkShown(tile.spark) {

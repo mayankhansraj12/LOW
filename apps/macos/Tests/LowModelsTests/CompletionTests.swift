@@ -40,7 +40,7 @@ struct CompletionTests {
         }
         #expect(names("co") == ["/context", "/compact"])
         #expect(names("m") == ["/mode", "/model", "/memory", "/mouse", "/compact", "/theme"])
-        #expect(names("TH") == ["/theme", "/thinking"])
+        #expect(names("TH") == ["/theme", "/thinking", "/attach", "/detach"])
         #expect(names("zz").isEmpty)
         // Every slash command for an empty query; `# <note>` is not one.
         #expect(names("") == commands.map(\.name).filter { $0.hasPrefix("/") })
@@ -53,7 +53,7 @@ struct CompletionTests {
         Kit.type("/", into: composer)
         let open = try #require(composer.completion)
         #expect(open.kind == .commands && open.isVisible)
-        #expect(open.items.count == 21)
+        #expect(open.items.count == 24)
         Kit.type("/m", into: composer)
         #expect(
             composer.completion?.items.map(\.insert) == [

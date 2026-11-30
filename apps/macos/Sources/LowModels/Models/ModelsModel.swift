@@ -312,16 +312,19 @@ import Observation
         }
         if server != nil {
             // A running model's facts (6.5): its speeds, then who uses it.
+            // In egui's words (low_view's `card_facts`): "reads 118 tok/s · writes 12.4
+            // tok/s", then "2 sessions · 1 waiting".
             let (reads, writes) = speeds(installed.id)
-            card.measured += StatusFormat.speedFacts(input: reads, output: writes).map {
-                .init(label: $0.label, value: $0.value)
+            let speeds = StatusFormat.speedFacts(input: reads, output: writes).map {
+                "\($0.label == "Input" ? "reads" : "writes") \($0.value)"
             }
+            if !speeds.isEmpty { card.measured.append(speeds.joined(separator: " · ")) }
             if let sessions = server?.sessions, !sessions.isEmpty {
-                var value = "\(sessions.count)"
+                var line = sessions.count == 1 ? "1 session" : "\(sessions.count) sessions"
                 if let queued = server?.queued, !queued.isEmpty {
-                    value += " · \(queued.count) waiting"
+                    line += " · \(queued.count) waiting"
                 }
-                card.measured.append(.init(label: "Sessions", value: value))
+                card.measured.append(line)
             }
         }
         return card
@@ -1130,20 +1133,9 @@ extension ModelsModel {
         /// A stopped model's warning banner in low-memory mode (10.3): "This model leaves
         /// 614 MB for everything else. …"; `nil`: none.
         public var warning: String?
-        /// A running model's facts under a line: "Input 118 tok/s", "Output 12.4 tok/s",
-        /// "Sessions 2 · 1 waiting".
-        public var measured: [Fact] = []
-
-        /// One of a running model's facts: a label over a value.
-        public struct Fact: Hashable, Sendable {
-            public var label: String
-            public var value: String
-
-            public init(label: String, value: String) {
-                self.label = label
-                self.value = value
-            }
-        }
+        /// A running model's facts under a line, one line each: "reads 118 tok/s · writes
+        /// 12.4 tok/s", "2 sessions · 1 waiting".
+        public var measured: [String] = []
 
         public init(
             id: String, model: String, state: State, isDefault: Bool, fit: Fit,

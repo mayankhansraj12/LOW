@@ -128,19 +128,34 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
         );
         p.galley(pos2(x, y), g, c.text_strong);
         y += 28.0;
-        // The note, on exactly two lines (the model gives both), so tiles line up.
-        for note in [&tile.note, &tile.note2] {
-            if !note.is_empty() {
+        // The note, on exactly two lines (the model gives both), so tiles line up. A note
+        // alone may take both lines ("ChatGPT plan: about $0.548 at API prices").
+        if tile.note2.is_empty() {
+            if !tile.note.is_empty() {
                 let g = look.layout(
                     ui.ctx(),
-                    note.as_str(),
+                    tile.note.as_str(),
                     Type::Small,
                     c.text_muted,
-                    Fit::Truncate(inner_w),
+                    Fit::Lines(inner_w, 2),
                 );
                 p.galley(pos2(x, y), g, c.text_muted);
             }
-            y += 16.0;
+            y += 32.0;
+        } else {
+            for note in [&tile.note, &tile.note2] {
+                if !note.is_empty() {
+                    let g = look.layout(
+                        ui.ctx(),
+                        note.as_str(),
+                        Type::Small,
+                        c.text_muted,
+                        Fit::Truncate(inner_w),
+                    );
+                    p.galley(pos2(x, y), g, c.text_muted);
+                }
+                y += 16.0;
+            }
         }
         y += 6.0;
         // No sparkline for a series of fewer than three distinct values (a flat line).

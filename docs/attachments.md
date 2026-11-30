@@ -9,7 +9,7 @@ when a model cannot take it and what you can do instead.
 
 | Where | How |
 |---|---|
-| The apps | The add menu's **Attach files** (⇧⌘I on the Mac, Ctrl+Shift+I elsewhere), dropping files on the chat, or pasting them. A pasted picture is attached as "Pasted image" |
+| The apps | **Attach files…** in the add menu (`+`) under the message box, or ⇧⌘I on a Mac (in both apps) and Ctrl+Shift+I on Windows and Linux; dropping files on the chat; or pasting them. A pasted picture is attached as "Pasted image" |
 | The terminal | `/attach <path>…` (Tab completes paths, `~` works, quotes hold spaces), or a pasted or dragged path to a picture, PDF or Office file |
 | A mention | `@report.pdf` in a message attaches a picture, a PDF or an Office file whole. A text file is mentioned as before: its lines, numbered, after your message |
 | `low -p` | `--attach <path>`, as many times as you like; `--attach report.pdf:3-5` sends pages 3 to 5 |
@@ -57,8 +57,9 @@ choices under it, and Send waits for you:
 **Changing model.** Switching a chat to another model sends its files in the forms the
 new model takes, and says what changed: "Switched to bonsai-2.5-27b. It does not read
 images: 2 images in this chat are left out. report.pdf is now sent as text." Switching
-back sends the originals again. The model picker says before you click when a model
-cannot read some of the chat's files, or would send them to another provider.
+back sends the originals again. The model picker says it under a model's name before you
+click: "Can't read 2 images in this chat", "Sends this chat's 3 files to OpenAI", or
+"Reads report.pdf as text".
 
 ## What the model reads, and handles
 
@@ -81,8 +82,10 @@ then Tab completes a turn's files.
 
 **After a compaction** the files are no longer sent: the summary ends with a list of them
 ("Files attached earlier are not sent again. Read one with recall: …"), and the notice
-says "3 files are no longer sent; LOW reads them again when it needs to." "Attach again"
-in the Context tab puts one back in the message box.
+says "3 files are no longer sent; LOW reads them again when it needs to." In the
+inspector's Context tab they fold under "Earlier files · 3" ("not sent now"); "Attach again"
+in a file's menu puts it back in the tray. A file card's menu in the conversation has
+"Attach again" too.
 
 ## In the terminal
 
@@ -124,8 +127,9 @@ bytes, so forking or resuming a chat copies nothing.
 
 **Cleaning up.** A stored file stays while any saved conversation names it, archived ones
 included. Files no conversation names are removed after `keep_days` (7 by default): once
-a day, when LOW has been idle for a minute. Settings › General › Attached files shows how
-much the store holds and cleans up now. "Remove from LOW…" on a file's card deletes LOW's
+a day, when LOW has been idle for a minute. In Settings › General › Attached files,
+**Storage** shows how much the store holds, and **Clean up…** removes the files no chat
+uses now (it asks first). "Remove from LOW…" on a file's card deletes LOW's
 copy at once: the chats that used it keep their words, the card says "Removed", and the
 model is told the file is gone. Your own file is not touched.
 
@@ -150,9 +154,16 @@ prompt, is what stops an action.
 
 Every reader that parses a file runs in a short-lived child process of LOW with a time
 limit, so a damaged or hostile file can stop that process, never LOW or your other chats.
-LOW never opens or runs a file by itself.
+On macOS that process also runs in the OS sandbox: no network, no other programs, writing
+only in its own folder, and reading only the one file and the system's libraries
+([sandbox.md](sandbox.md#the-reader-child)). On Linux and Windows the process boundary
+stands alone for now. LOW never opens or runs a file by itself.
 
 ## Settings
+
+Settings › General › Attached files has the same rows: **Image detail** (Automatic,
+Standard), **PDFs** (Automatic, Always the original, Always as text), **Remove location
+and camera details from images**, and **Storage**.
 
 ```toml
 [attachments]

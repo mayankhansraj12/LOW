@@ -32,6 +32,9 @@ pub const FINDING: &str = "finding the file that fits this machine";
 /// one config.toml says has vision.
 pub const READS_IMAGES: &str = "reads images";
 
+/// The button beside a Hugging Face address typed in Discover's search field.
+pub const LOOK_UP_HF: &str = "Look up on Hugging Face";
+
 /// The model manager's three views (plan-frontier 5.4): the route's [`ModelsView`], by
 /// the name this module uses.
 pub type ModelsTab = ModelsView;

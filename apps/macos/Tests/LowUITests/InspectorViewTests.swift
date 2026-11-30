@@ -759,4 +759,43 @@ extension InspectorViewTests {
         #expect(local.fact == "Reading them again takes about 1.2 min.")
         #expect(ContextFacts.named(Categories()).last?.name == "Attached files")
     }
+
+    @Test("files of an earlier epoch fold under Earlier files and can be attached again")
+    func earlierFiles() async throws {
+        let host = FakeHost()
+        host.replyAttach()
+        let inspector = InspectorModel(session: "s", client: host, env: .testing())
+        let old = FileCard(
+            n: 1, handle: "#1.f1", blob: String(repeating: "9f2c", count: 16),
+            name: "report.pdf", kind: .pdf, facts: "PDF · 12 pages · as text")
+        let new = FileCard(
+            n: 1, handle: "#3.f1", blob: String(repeating: "7a1b", count: 16),
+            name: "chart.png", kind: .image, facts: "1200 × 800")
+        inspector.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 4,
+                cells: [
+                    Cell(index: 0, version: 1, kind: .user, text: "", handle: "#1", files: [old]),
+                    Cell(index: 1, version: 1, kind: .assistant, text: "Read it."),
+                    Cell(index: 2, version: 1, kind: .divider, text: "context compacted · epoch 1"),
+                    Cell(index: 3, version: 1, kind: .user, text: "", handle: "#3", files: [new]),
+                ], status: Status(model: "anthropic/claude-opus-5-5", meter: ContextMeter())))
+        var again: [String] = []
+        inspector.onAttachAgain = { again.append($0.name) }
+        inspector.show(.context)
+        inspector.appeared()
+        await inspector.settle()
+        let list = try #require(inspector.contextFiles)
+        #expect(list.rows.map(\.card.name) == ["chart.png"])
+        #expect(list.earlier.map(\.card.name) == ["report.pdf"])
+        #expect(list.earlierLabel == "Earlier files · 1")
+        #expect(list.earlier[0].tokensText.isEmpty)
+        #expect(renders(ContextPanel(model: inspector)))
+        inspector.attachAgain(old)
+        #expect(again == ["report.pdf"])
+        // Before any compaction every file is this epoch's.
+        let all = ContextFiles.of(
+            [old, new], plans: nil, total: nil, filesBytes: nil, local: false, inputs: nil)
+        #expect(all.earlier.isEmpty && all.rows.count == 2)
+    }
 }

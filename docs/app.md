@@ -107,18 +107,43 @@ time; starting a second hands its request to the first.
 `--version`, and `--self-test` (opens a window with a scripted session, prints
 measurements as JSON and exits; see [app-perf.md](app-perf.md)).
 
+## Attached files
+
+Both apps attach files the same way ([attachments.md](attachments.md) has what each kind
+becomes and what it costs):
+
+- **Attach files…** in the add menu (`+`) under the message box, ⇧⌘I on a Mac or
+  Ctrl+Shift+I on Windows and Linux; or drop files on the chat, or paste them (a pasted
+  picture is "Pasted image").
+- The tray above the message box shows each file with what it will cost, and the status
+  line the total. A file that cannot go as it is waits with a row of choices under it
+  ("Choose another model", "Send as text", some of its pages), and Send waits too.
+- A sent message shows its pictures as a gallery and its other files as cards; a card's
+  menu has Preview, Copy reference, Quote in reply, Attach again, Save a copy… and
+  Remove from LOW….
+  Preview is Quick Look in `LOW.app` and LOW's own sheet in `low-app`.
+- The inspector's Context tab lists the files in context with their tokens, and folds the
+  files an earlier compaction stopped sending under "Earlier files", each with "Attach
+  again".
+- Settings › General › Attached files: Image detail, PDFs, removing location and camera
+  details, and Storage with **Clean up…**.
+
+`low-app` keeps at most 24 thumbnails in memory (`thumb_textures` in its self-test) and
+none in low-memory mode, where files show as cards only.
+
 ## `low app`
 
 `low app` opens the app from a terminal:
 
 ```sh
-low app                  # the app, on the current folder
+low app                  # the app: to the front, or started on the current folder
 low app ~/code/project   # on that folder
 low app --resume ID      # a saved session (see `low sessions`)
 low app --dry-run        # print what it would do, and do nothing
 ```
 
-It asks the app that runs to open the folder or session; if none runs, it opens the
+It asks the app that runs to open the folder or session (with neither, to come to the
+front); if none runs, it opens the
 `LOW.app` that holds this `low`, else starts `low-app` from beside `low`, then from your
 `PATH`, and returns at once. `low gui` is the same command.
 
@@ -155,6 +180,8 @@ macOS uses the same paths as Linux on purpose: one layout to document.
 | state `ui.toml` | theme and reasoning display, shared by the app and the terminal |
 | state `jobs.json` | downloads that have not finished, so they resume |
 | state `servers/`, `logs/` | the llama-servers LOW started, and logs |
+| state `files/` | attached files, one copy each, and what LOW made of them ([attachments.md](attachments.md#where-files-are-kept)) |
+| cache `preview/`, `paste/` | links for previews under a file's own name, and pasted pictures before they are attached |
 | state `app.sock` | where a running app listens for `low app` (Windows: the named pipe `\\.\pipe\low-app-<user>`) |
 
 Keys are looked up in the provider's environment variable, then in the OS keychain

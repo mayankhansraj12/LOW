@@ -209,30 +209,49 @@ public struct ContextFileRow: Hashable, Sendable, Identifiable {
     }
 }
 
-/// The Context tab's "Files in context" (plan-attachments 7.12).
+/// The Context tab's "Files in context" (plan-attachments 7.12), and the files of earlier
+/// epochs, which a compaction or a restart of the context took out of what is sent.
 public struct ContextFiles: Hashable, Sendable {
+    /// This epoch's files.
     public var rows: [ContextFileRow]
     /// Their tokens in all, "33.5K".
     public var total: String
     /// The line under the list: what the files cost again with every request.
     public var fact: String?
+    /// The earlier epochs' files, folded under "Earlier files · N", each offering
+    /// "Attach again".
+    public var earlier: [ContextFileRow] = []
 
     public static let heading = "Files in context"
+    /// The fold's detail.
+    public static let earlierDetail = "not sent now"
+
+    /// "Earlier files · 2".
+    public var earlierLabel: String { "Earlier files · \(earlier.count)" }
+
+    public var isEmpty: Bool { rows.isEmpty && earlier.isEmpty }
 
     /// The list of `cards`, their tokens from `plans` (in order) and the fact from `total`:
     /// metered, "Sent again with every request: 2.1 MB. Cached input makes repeats cheap.";
     /// local, "Reading them again takes about 1.2 min."; the plan route, "0.5 of the 0.7 MB
     /// the ChatGPT plan route takes per request."
+    /// `earlier` names (by handle) the cards of earlier epochs: they are listed apart, with
+    /// no tokens, and `plans` follows the live cards of this epoch.
     public static func of(
         _ cards: [FileCard], plans: [FilePlan]?, total: FileTotal?, filesBytes: Int?,
-        local: Bool, inputs: InputLimits?
+        local: Bool, inputs: InputLimits?, earlier: Set<String> = []
     ) -> ContextFiles {
-        let live = cards.filter { $0.state == nil }
+        let now = cards.filter { !earlier.contains($0.handle) }
+        let live = now.filter { $0.state == nil }
         var tokens: [String: Int] = [:]
         if let plans {
             for (card, plan) in zip(live, plans) { tokens[card.handle] = plan.tokens }
         }
-        let rows = cards.map { ContextFileRow(card: $0, tokens: tokens[$0.handle]) }
+        let rows = now.map { ContextFileRow(card: $0, tokens: tokens[$0.handle]) }
+        let before =
+            cards
+            .filter { earlier.contains($0.handle) && $0.state == nil }
+            .map { ContextFileRow(card: $0, tokens: nil) }
         let sum = rows.compactMap(\.tokens).reduce(0, +)
         let bytes = filesBytes ?? total?.bytes ?? 0
         var fact: String?
@@ -249,7 +268,9 @@ public struct ContextFiles: Hashable, Sendable {
                 "Sent again with every request: \(megabytes(bytes)) MB. Cached input makes "
                 + "repeats cheap."
         }
-        return ContextFiles(rows: rows, total: StatusFormat.tokens(sum), fact: fact)
+        if rows.isEmpty { fact = nil }
+        return ContextFiles(
+            rows: rows, total: StatusFormat.tokens(sum), fact: fact, earlier: before)
     }
 
     /// Bytes in MB with one decimal, "2.1".
