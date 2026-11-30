@@ -51,6 +51,15 @@ struct OutlineTests {
         case "settings-providers":
             app.settings.open(.providers)
             await app.settings.load()
+        case "attach":
+            // The inspector is closed; the tray holds what `attach.stage` and `attach.plan`
+            // answer: a pasted image, ready, and a PDF that waits for a choice.
+            app.window.setInspector(false)
+            host.replyStage(from: fixture)
+            if let attached, let session = app.sessions.model(for: SessionID(attached)) {
+                session.composer.addFiles(Self.attachTray)
+                await session.composer.settle()
+            }
         default:
             break
         }
@@ -64,6 +73,14 @@ struct OutlineTests {
         }
         return app
     }
+
+    /// The attach screen's tray, as `screens/attach.jsonl` stages it.
+    static let attachTray = [
+        FileSource(
+            path: "/Users/demo/Library/Caches/low/paste/paste-20261127-0931.png",
+            name: "Pasted image", temp: true),
+        FileSource(path: "/Users/demo/Documents/manual.pdf"),
+    ]
 
     /// The outlines under construction (`outline-paused.txt`, plan-finish FS-8): their
     /// files hold the target the apps do not draw yet, compared only with

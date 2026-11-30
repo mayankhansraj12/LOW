@@ -103,7 +103,7 @@ struct TranscriptViewTests {
                 == .latest)
         // ⇧⌘I attaches an image, over typed text too; `queued.send_now` only once bound.
         let attach = KeyChord(.character("i"), [.shift, .command])
-        #expect(SessionKeys.request(attach, keymap: keymap, context: typing) == .attachImage)
+        #expect(SessionKeys.request(attach, keymap: keymap, context: typing) == .attachFiles)
         let sendNow = KeyChord(.enter, [.option, .command])
         #expect(SessionKeys.request(sendNow, keymap: keymap, context: free) == nil)
         let steer = Keymap([KeyBinding(action: "queued.send_now", chord: "cmd+alt+enter")])

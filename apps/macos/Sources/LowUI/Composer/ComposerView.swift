@@ -55,10 +55,16 @@ public struct ComposerView: View {
             if let shelf {
                 PlanStrip(shelf: shelf) { model.openPlan() }
             }
-            if !model.images.isEmpty {
-                ImageChips(images: model.images) { [model] in model.removeImage($0) }
-                    .padding(.horizontal, gap)
-                    .padding(.top, gap)
+            // The tray, `composer_pad` from the top and sides, and its choice rows.
+            if !model.files.isEmpty {
+                ComposerTray(model: model)
+                    .padding(.horizontal, look.size.composerPad)
+                    .padding(.top, look.size.composerPad)
+                if !model.choiceRows.isEmpty {
+                    ChoiceRows(model: model)
+                        .padding(.horizontal, look.size.composerPad)
+                        .padding(.top, gap)
+                }
             }
             ComposerTextView(
                 model: model, text: model.draft, revision: model.revision,
@@ -66,7 +72,7 @@ public struct ComposerView: View {
                 placeholder: controls.placeholder, look: look
             )
             .padding(.horizontal, 14)
-            .padding(.top, look.size.composerPad)
+            .padding(.top, model.files.isEmpty ? look.size.composerPad : gap)
             .padding(.bottom, gap)
             HStack(spacing: Tokens.Space.sp2) {
                 AddButton(model: model)
@@ -87,6 +93,9 @@ public struct ComposerView: View {
             .padding(.bottom, gap)
             .disabled(!controls.enabled)
         }
+        // Files dragged over the chat: the box's own content fades to 40 % (plan 7.5).
+        .opacity(model.dropping == nil ? 1 : 0.4)
+        .animation(look.animation(.fast), value: model.dropping == nil)
         // The 1 pt outline is outside the content: one line is 1 + 12 + 22 + 8 + 28 + 8 + 1.
         .padding(Tokens.Stroke.hairline)
         // A `raised` surface (3.7, 5.17): its fill with a 3 % gradient, a soft shadow, a
@@ -141,8 +150,15 @@ public struct ComposerView: View {
             }
         }
         .overlay {
-            // Files dragged over the box: a 2 pt dashed `accent` line 4 inside its edge (7.4).
-            if model.dropCount > 0 {
+            // Files dragged over the chat: a 2 pt dashed `accent` line 4 inside its edge, and
+            // the words centred (plan-attachments 7.5).
+            if let dropping = model.dropping {
+                DropWords(words: dropping.words)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if model.dropping != nil {
                 RoundedRectangle(
                     cornerRadius: Tokens.Radius.xl - Tokens.Space.sp4, style: .continuous
                 )

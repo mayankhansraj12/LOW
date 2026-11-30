@@ -103,7 +103,7 @@ public enum PaletteRoute: Hashable, Sendable {
         "transcript.latest": .latest, "transcript.prev_user": .previousUserMessage,
         "transcript.next_user": .nextUserMessage, "reply.copy": .copyReply,
         "approval.allow_once": .allowOnce, "approval.allow_always": .allowAlways,
-        "approval.deny": .deny, "composer.attach": .attachImage,
+        "approval.deny": .deny, "composer.attach": .attachFiles, "composer.files": .goToFiles,
         "queued.send_now": .sendQueuedNow,
     ]
 
@@ -130,10 +130,10 @@ public enum PaletteRoute: Hashable, Sendable {
                 model.settings.open(section)
             }
             openSettings()
-        case .session(.attachImage):
+        case .session(.attachFiles):
             // The image chooser, for the composer of the session on screen (F5-07).
             if let id = model.selection, let session = model.sessions.model(for: id) {
-                AddButton.pickImages(into: session.composer)
+                AddButton.pickFiles(into: session.composer)
             }
         case .session(let request):
             Task { await model.request(request) }

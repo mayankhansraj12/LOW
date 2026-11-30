@@ -318,7 +318,8 @@ public enum ParityOutline {
         }
     }
 
-    /// The dock: the plan strip, the composer's text and controls, Stop and Send, the chat
+    /// The dock: the plan strip, the tray and its choice rows, the composer's text and
+    /// controls, Stop and Send, the chat
     /// status line and the context meter.
     @MainActor static func dock(_ session: SessionModel) -> [Line] {
         let composer = session.composer
@@ -334,6 +335,7 @@ public enum ParityOutline {
         if PlanShelf.of(composer.todos) != nil {
             out.append(Line(depth: 0, role: "button", name: A11y.plan))
         }
+        out += tray(composer)
         out.append(Line(depth: 0, role: "text-field", name: A11y.message))
         for name in [A11y.add, A11y.permissionMode, A11y.model] {
             out.append(Line(depth: 0, role: "menu-button", name: name))
@@ -353,6 +355,24 @@ public enum ParityOutline {
             }
             if status.meter != nil {
                 out.append(Line(depth: 0, role: "button", name: A11y.context))
+            }
+        }
+        return out
+    }
+
+    /// The tray (plan-attachments 7.14): its group, each tile and its close, then a group
+    /// for each choice row shown with its buttons, named by their labels.
+    @MainActor static func tray(_ composer: ComposerModel) -> [Line] {
+        guard !composer.files.isEmpty else { return [] }
+        var out = [Line(depth: 0, role: "group", name: A11y.attachments)]
+        for file in composer.files {
+            out.append(Line(depth: 1, role: "button", name: A11y.fileTile(file.name)))
+            out.append(Line(depth: 1, role: "button", name: A11y.removeFile(file.name)))
+        }
+        for row in composer.choiceRows.prefix(ComposerFiles.choiceRows) {
+            out.append(Line(depth: 0, role: "group", name: A11y.needsAChoice(row.name)))
+            for offer in row.offers {
+                out.append(Line(depth: 1, role: "button", name: ComposerFiles.spoken(offer.label)))
             }
         }
         return out

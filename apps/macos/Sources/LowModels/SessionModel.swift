@@ -261,8 +261,9 @@ public enum AttachState: Equatable, Sendable {
         case .compact: askCompact()
         case .rewindLastTurn: rewindLast()
         case .sendQueuedNow: composer.sendFirstNow()
+        case .goToFiles: composer.focusTray()
         case .chooseModel, .chooseEffort, .copyReply, .allowOnce, .allowAlways, .deny,
-            .attachImage:
+            .attachFiles:
             break
         }
     }

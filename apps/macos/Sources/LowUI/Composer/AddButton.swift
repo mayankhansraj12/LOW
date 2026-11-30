@@ -1,10 +1,10 @@
 import LowModels
 import LowProtocol
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// The add button (5.17): `plus`, its menu "Mention a file  @", "Command  /", "Remember a
-/// note in LOW.md  #", and with a model that reads images "Attach an image…" (F5-07). Its
+/// The add button (5.17, plan-attachments 7.2): `plus`, its menu 260 wide: "Attach
+/// files…" first with the `paperclip` icon and its keycap, offered with every model, a
+/// separator, then "Mention a file  @", "Command  /", "Remember a note in LOW.md  #". Its
 /// menu opens above, as the composer's menus do.
 struct AddButton: View {
     let model: ComposerModel
@@ -12,36 +12,39 @@ struct AddButton: View {
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
 
-    /// "Attach an image…".
-    static let attachImage = A11y.attachAnImage + "…"
+    /// "Attach files…".
+    static let attachFiles = A11y.attachFiles + "…"
 
     static func menu(
         insert: @escaping @MainActor (ComposerInsert) -> Void,
-        attachImage: (@MainActor () -> Void)? = nil
+        attach: @escaping @MainActor () -> Void
     ) -> [MenuEntry] {
-        var entries: [MenuEntry] = ComposerInsert.allCases.map { what in
+        let inserts: [MenuEntry] = ComposerInsert.allCases.map { what in
             .item(
                 MenuItem(what.title, trailing: .value(what.rawValue), id: what.rawValue) {
                     insert(what)
                 })
         }
-        if let attachImage {
-            entries.append(
-                .item(
-                    MenuItem(
-                        AddButton.attachImage, icon: .image, trailing: .keycap(.attachImage),
-                        id: "image", action: attachImage)))
-        }
-        return entries
+        return [
+            .item(
+                MenuItem(
+                    AddButton.attachFiles, icon: .paperclip, trailing: .keycap(.attachFiles),
+                    id: "attach", action: attach)),
+            .separator,
+        ] + inserts
     }
 
-    /// The open panel for "Attach an image…": PNG and JPEG files, several at once.
-    @MainActor static func pickImages(into model: ComposerModel) {
+    /// The open panel of "Attach files…" (plan 7.2): several files, no folders and no type
+    /// restriction, since LOW decides by content. What it picks is always attached, also a
+    /// text file inside the project: that is how a snapshot is sent instead of a mention.
+    @MainActor static func pickFiles(into model: ComposerModel) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg]
+        panel.title = ComposerFiles.pickerTitle
+        panel.prompt = ComposerFiles.pickerButton
+        panel.message = ComposerFiles.pickerMessage
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.prompt = "Attach"
+        panel.canChooseFiles = true
         guard panel.runModal() == .OK else { return }
         model.attach(panel.urls)
     }
@@ -68,13 +71,12 @@ struct AddButton: View {
                 NativeMenuHost(
                     entries: AddButton.menu(
                         insert: { [model] in model.insert($0) },
-                        attachImage: model.vision
-                            ? { [model] in AddButton.pickImages(into: model) } : nil),
+                        attach: { [model] in AddButton.pickFiles(into: model) }),
                     above: true, look: look
                 ) { isOpen = false }
             }
         }
-        .help(A11y.add)
+        .help(ComposerFiles.addTooltip)
         .accessibility(IconButton.descriptor(name: A11y.add, hasMenu: true, isEnabled: isEnabled))
     }
 }

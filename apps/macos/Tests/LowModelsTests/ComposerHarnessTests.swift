@@ -4,7 +4,7 @@ import LowModels
 import LowProtocol
 import Testing
 
-/// The general harness in the composer (plan-finish F5): Send now, images, the profile
+/// The general harness in the composer (plan-finish F5): Send now, attached files, the profile
 /// choice, `#` completion, the load words and the two-line mode descriptions.
 extension ComposerTests {
     /// A folder of its own under the temporary folder, for image files.
@@ -46,97 +46,257 @@ extension ComposerTests {
         #expect(try !Kit.composer(FakeHost(), Kit.state(Self.seeing(nil, busy: true))).canSendNow)
     }
 
-    // MARK: Images (F5-07)
+    // MARK: Attached files (plan-attachments 7.3 to 7.7)
 
-    @Test("an image is taken only with vision, as a PNG or JPEG of at most 5 MB")
-    func attachImages() throws {
-        let dir = try Self.folder("attach")
-        let png = dir.appendingPathComponent("shot.png")
-        let jpg = dir.appendingPathComponent("photo.jpg")
-        let text = dir.appendingPathComponent("notes.png")
-        let big = dir.appendingPathComponent("big.png")
-        try Self.png.write(to: png)
-        try Self.jpeg.write(to: jpg)
-        try Data("hello".utf8).write(to: text)
-        try Self.png.write(to: big)
-        let handle = try FileHandle(forWritingTo: big)
-        try handle.truncate(atOffset: UInt64(ComposerImages.maxBytes + 1))
-        try handle.close()
+    /// A PDF that waits for a choice, as the attach screen's plan has it.
+    static let longPlan = FilePlan(
+        sent: .native, tokens: 310_000, bytes: 9_400_000, facts: "PDF · 212 pages · ≈ 310K tok",
+        level: .warn, note: "report.pdf is about 310K tokens; this chat has room for 182K.",
+        short: "too long for this chat",
+        offers: [
+            Offer(
+                id: .pages, label: "Send pages 1–58",
+                send: FileSend(
+                    blob: FakeHost.demoFiles[0].blob, form: .native,
+                    part: FilePart(pages: 1...58))),
+            Offer(
+                id: .text, label: "Send as text (96K tok)",
+                send: FileSend(blob: FakeHost.demoFiles[0].blob, form: .text)),
+            Offer(id: .remove, label: "Remove"),
+        ])
 
-        let blind = try Kit.composer(FakeHost(), Kit.state(Self.seeing(false)))
-        #expect(!blind.vision)
-        #expect(blind.attach([png]) == 0)
-        #expect(blind.images.isEmpty && blind.statusHint == "This model does not read images")
-
-        let composer = try Kit.composer(FakeHost(), Kit.state(Self.seeing(true)))
-        #expect(composer.vision)
-        #expect(composer.attach([png, jpg, png]) == 2)
-        #expect(composer.images.map(\.name) == ["shot.png", "photo.jpg"])
+    @Test("files are staged and planned: each tile's line, the total, and Send held by a choice")
+    func stageAndPlan() async throws {
+        let host = FakeHost()
+        host.replyAttach(plans: [FakeHost.demoFiles[0].blob: Self.longPlan])
+        let composer = try Kit.composer(host, Kit.state(Self.seeing(true)))
+        Kit.type("compare", into: composer)
+        #expect(composer.attach([URL(fileURLWithPath: "/d/report.pdf")]) == 1)
+        // The tile is there at once, before the host answered.
+        #expect(composer.files.map(\.name) == ["report.pdf"])
+        #expect(composer.files[0].state == .quiet && composer.files[0].kind == .pdf)
+        #expect(composer.statusHint == "Reading report.pdf…")
+        #expect(composer.controls.send?.enabled == false)
+        #expect(composer.controls.send?.tooltip == "Waiting for report.pdf")
+        await composer.settle()
+        let file = try #require(composer.files.first)
+        #expect(file.state == .choice && file.line == "too long for this chat")
+        #expect(composer.statusHint == "Choose how to send report.pdf")
+        #expect(composer.statusAlerts)
+        #expect(!composer.canSend)
+        #expect(composer.controls.send?.tooltip == "Choose how to send report.pdf")
+        let row = try #require(composer.choiceRows.first)
+        #expect(row.sentence == Self.longPlan.note && !row.blocked)
+        #expect(
+            row.offers.map { ComposerFiles.spoken($0.label) } == [
+                "Send pages 1 to 58", "Send as text", "Remove",
+            ])
+        // A choice goes to the host as the offer says, and the tray is planned again.
+        host.on(RPC.AttachPlan.self) { params in
+            let plans = params.files.map { send in
+                FilePlan(
+                    sent: send.form == .text ? .text : .native, tokens: 96_000, bytes: 380_000,
+                    facts: "PDF · 212 pages · as text · ≈ 96K tok")
+            }
+            return AttachPlanned(
+                plans: plans,
+                total: FileTotal(
+                    files: plans.count, tokens: 96_000, bytes: 380_000,
+                    line: "1 file · ≈ 96K tokens · about $0.29 to read once", fits: true))
+        }
+        composer.choose(row.offers[1], for: row.file)
+        await composer.settle()
+        #expect(composer.files[0].send?.form == .text)
+        #expect(composer.files[0].state == .ready)
+        #expect(composer.files[0].line == "PDF · 212 pages · as text · ≈ 96K tok")
+        #expect(composer.statusHint == "1 file · ≈ 96K tokens · about $0.29 to read once")
+        #expect(!composer.statusAlerts)
+        #expect(composer.pendingTokens == 96_000)
+        #expect(composer.trayValue == "1 file, about 96K tokens")
+        #expect(composer.canSend)
+        let planned = host.params(of: "attach.plan").last?["files"]
+        #expect(
+            planned
+                == (try Kit.json(
+                    #"[{"blob":"\#(FakeHost.demoFiles[0].blob)","name":"report.pdf","form":"text"}]"#
+                )))
+        // Remove: the tray is empty and its total goes.
+        composer.removeFile(row.file)
+        #expect(
+            composer.files.isEmpty && composer.fileTotal == nil && composer.pendingTokens == nil)
         #expect(composer.statusHint == nil)
-        #expect(composer.attach([big]) == 0)
-        #expect(composer.statusHint == "This image is 5.0 MB; the limit is 5 MB")
-        // Typing clears the reason.
-        Kit.type("look", into: composer)
-        #expect(composer.statusHint == nil)
-        #expect(composer.attach([text]) == 0)
-        #expect(composer.imageNote == ComposerImages.notAnImage)
-        composer.removeImage(composer.images[0].id)
-        #expect(composer.images.map(\.name) == ["photo.jpg"])
-        #expect(ComposerImages.tooBig(6_500_000) == "This image is 6.2 MB; the limit is 5 MB")
     }
 
-    @Test("a message goes with its images as paths, and may be images alone")
-    func sendImages() async throws {
-        let dir = try Self.folder("send")
-        let png = dir.appendingPathComponent("shot.png")
-        try Self.png.write(to: png)
+    @Test("a file the host refuses leaves the tray, and the status line says why")
+    func refused() async throws {
         let host = FakeHost()
+        host.replyAttach()
+        let composer = try Kit.composer(host, Kit.state(Self.seeing(true)))
+        var toasts: [String] = []
+        composer.onToast = { toasts.append($0) }
+        composer.attach([
+            URL(fileURLWithPath: "/d/clip.mp4"), URL(fileURLWithPath: "/d/report.pdf"),
+            URL(fileURLWithPath: "/d/movie.mov"),
+        ])
+        await composer.settle()
+        #expect(composer.files.map(\.name) == ["report.pdf"])
+        #expect(composer.statusHint == "movie.mov is a video. LOW does not read audio or video.")
+        #expect(composer.statusAlerts)
+        #expect(toasts == ["2 files were left out"])
+        // Typing clears the reason; the total comes back.
+        Kit.type("look", into: composer)
+        #expect(composer.statusHint == "1 file")
+        // A message takes ten; a toast says how many were left out.
+        composer.attach((1...12).map { URL(fileURLWithPath: "/d/f\($0).png") })
+        await composer.settle()
+        #expect(composer.files.count == ComposerFiles.limit)
+        #expect(toasts.last == "A message takes at most 10 files; 3 were left out.")
+    }
+
+    @Test("a message goes with its files, and may be files alone")
+    func sendFiles() async throws {
+        let host = FakeHost()
+        host.replyAttach()
         host.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
         let composer = try Kit.composer(host, Kit.state(Self.seeing(true)))
         #expect(!composer.canSend)
-        composer.attach([png])
-        // An image alone is a message.
+        composer.attach([URL(fileURLWithPath: "/d/shot.png")])
+        await composer.settle()
+        // Files alone are a message.
         #expect(composer.canSend)
         try await composer.send()
+        let blob = FakeHost.demoFiles[0].blob
         #expect(
             host.params(of: "session.send")
-                == [try Kit.json(#"{"id":"s1","text":"","images":[{"path":"\#(png.path)"}]}"#)])
-        #expect(composer.images.isEmpty)
-        // Without images the params are as before.
+                == [
+                    try Kit.json(
+                        #"{"id":"s1","text":"","files":[{"blob":"\#(blob)","name":"shot.png","form":"auto"}]}"#
+                    )
+                ])
+        #expect(composer.files.isEmpty && composer.fileTotal == nil)
+        // Without files the params are as before.
         Kit.type("thanks", into: composer)
         try await composer.send()
         #expect(
             host.params(of: "session.send").last == (try Kit.json(#"{"id":"s1","text":"thanks"}"#)))
     }
 
-    @Test(
-        "a pasted image is written to the paste folder and attached; a drop splits images from files"
-    )
-    func pasteAndDrop() throws {
+    @Test("a pasted image or long text is written to the paste folder and staged as temporary")
+    func paste() async throws {
         let dir = try Self.folder("paste")
-        let composer = try Kit.composer(FakeHost(), Kit.state(Self.seeing(true)))
+        let host = FakeHost()
+        host.replyAttach()
+        let composer = try Kit.composer(host, Kit.state(Self.seeing(nil)))
         composer.pasteFolder = dir.appendingPathComponent("paste")
+        // Offered with every model: the plan says what happens.
         #expect(composer.paste(image: Self.png))
-        #expect(composer.paste(image: Self.png))
-        // The environment's clock is fixed at 1970-01-01 00:00:00 UTC.
-        #expect(
-            composer.images.map(\.name) == [
-                "paste-19700101-000000.png", "paste-19700101-000000-2.png",
-            ])
-        #expect(FileManager.default.fileExists(atPath: composer.images[0].path))
         #expect(!composer.paste(image: Data("text".utf8)))
-        #expect(composer.imageNote == ComposerImages.notAnImage)
+        let long = (1...80).map { "line \($0)" }.joined(separator: "\n")
+        #expect(ComposerFiles.pastesAsFile(long) && !ComposerFiles.pastesAsFile("short"))
+        #expect(composer.paste(longText: long))
+        await composer.settle()
+        #expect(composer.files.map(\.name) == ["Pasted image", "Pasted text"])
+        #expect(composer.files.allSatisfy { $0.origin == nil })
+        let staged: [JSONValue] = host.params(of: "attach.stage").compactMap {
+            if case .array(let files)? = $0["files"] { return files.first }
+            return nil
+        }
+        // The environment's clock is fixed at 1970-01-01 00:00:00 UTC.
+        // Each paste stages on its own; they may reach the host in either order.
+        #expect(Set(staged.map { $0["name"]?.stringValue }) == ["Pasted image", "Pasted text"])
+        #expect(staged.map { $0["temp"]?.boolValue } == [true, true])
+        #expect(
+            Set(
+                staged.map {
+                    URL(fileURLWithPath: $0["path"]?.stringValue ?? "").lastPathComponent
+                }) == ["paste-19700101-000000.png", "paste-19700101-000000.txt"])
+        #expect(composer.announcement?.hasPrefix("Attached Pasted") == true)
+        // "Insert as text instead".
+        composer.insertInstead(composer.files[1].id)
+        #expect(composer.files.map(\.name) == ["Pasted image"])
+        #expect(composer.draft == long)
+    }
 
-        let shot = dir.appendingPathComponent("drop.jpg")
-        try Self.jpeg.write(to: shot)
-        composer.drop([shot.path, "/p/src/lexer.rs"])
-        #expect(composer.images.last?.name == "drop.jpg")
-        #expect(composer.draft == "@src/lexer.rs ")
-        // Without vision a dropped image says why, and other files are mentioned as before.
-        let blind = try Kit.composer(FakeHost(), Kit.state(Self.seeing(nil)))
-        blind.drop([shot.path])
-        #expect(blind.images.isEmpty && blind.draft.isEmpty)
-        #expect(blind.statusHint == ComposerImages.noVision)
+    @Test("a drop attaches files, mentions text inside the project and folders")
+    func dropRoutes() async throws {
+        let host = FakeHost()
+        host.replyAttach()
+        let composer = try Kit.composer(host, Kit.state(Self.seeing(true)))
+        composer.dragging(["/d/shot.png", "/p/src/lexer.rs", "/p/docs/", "/d/notes.md"])
+        #expect(composer.dropping == ComposerDrop(attach: 2, mentionFiles: 1, mentionFolders: 1))
+        #expect(composer.statusHint == "Drop to attach 2 files and mention 2")
+        composer.drop(["/d/shot.png", "/p/src/lexer.rs", "/p/docs/", "/d/notes.md"])
+        await composer.settle()
+        #expect(composer.dropping == nil)
+        #expect(composer.files.map(\.name) == ["shot.png", "notes.md"])
+        #expect(composer.draft == "@src/lexer.rs @docs/ ")
+        // A PDF inside the project is attached too.
+        #expect(ComposerFiles.route("/p/report.pdf", project: "/p") == .attach)
+    }
+
+    @Test("a tile's state and line follow its reading, its plan and its choice")
+    func tileStates() {
+        var file = TrayFile(id: 1, name: "huge.pdf")
+        #expect(file.state == .quiet && file.line == "" && file.holds)
+        file.slow = true
+        #expect(file.state == .reading(nil) && file.line == "Reading…")
+        file.progress = AttachProgress(token: 1, phase: .reading, done: 37, total: 120)
+        #expect(file.line == "Reading page 37 of 120")
+        if case .reading(let share?) = file.state {
+            #expect(abs(share - 37.0 / 120) < 0.001)
+        } else {
+            Issue.record("not reading")
+        }
+        file.staged = FakeHost.demoFiles[0]
+        file.plan = FilePlan(
+            sent: .leftOut, tokens: 0, bytes: 0, facts: "1456 × 819", level: .error,
+            note: "bonsai-2.5-27b does not read images.", short: "this model does not read images",
+            offers: [
+                Offer(id: .model, label: "Choose another model"),
+                Offer(id: .remove, label: "Remove"),
+            ])
+        #expect(file.state == .refused && file.line == "this model does not read images")
+        #expect(file.choice?.blocked == true)
+        #expect(file.tooltip == "bonsai-2.5-27b does not read images.")
+    }
+
+    @Test("the words of attached files")
+    func fileWords() {
+        #expect(ComposerDrop(attach: 1).words == "Drop to attach 1 file")
+        #expect(ComposerDrop(mentionFolders: 1).words == "Drop to mention 1 folder")
+        #expect(
+            ComposerDrop(mentionFiles: 1, mentionFolders: 2).words
+                == "Drop to mention 1 file and 2 folders")
+        #expect(ComposerDrop().words == "Drop to add files")
+        #expect(ComposerFiles.tooMany(1) == "A message takes at most 10 files; 1 was left out.")
+        #expect(ComposerFiles.spoken("Send pages 3–5 as images") == "Send pages 3 to 5 as images")
+        #expect(ComposerFiles.spoken("Send it smaller (1024 px)") == "Send it smaller")
+        #expect(ComposerFiles.moreChoices(2) == "2 more files need a choice")
+        #expect(ComposerFiles.groupValue(files: 3, tokens: 45_000) == "3 files, about 45K tokens")
+        let files: [(name: String, kind: AttachKind)] = [
+            ("shot.png", .image), ("chart.png", .image), ("report.pdf", .pdf),
+        ]
+        let native = FilePlan(sent: .native, tokens: 1, bytes: 1, facts: "")
+        let text = FilePlan(sent: .text, tokens: 1, bytes: 1, facts: "")
+        let none = FilePlan(sent: .leftOut, tokens: 0, bytes: 0, facts: "")
+        #expect(
+            ComposerFiles.pickerLine(
+                model: "local/bonsai-2.5-27b", current: "anthropic/claude-opus-5-5", files: files,
+                plans: [none, none, text], now: nil) == "Can't read 2 images in this chat")
+        #expect(
+            ComposerFiles.pickerLine(
+                model: "openai/gpt-5.2", current: "anthropic/claude-opus-5-5", files: files,
+                plans: [native, native, native], now: nil)
+                == "Sends this chat's 3 files to OpenAI")
+        #expect(
+            ComposerFiles.pickerLine(
+                model: "anthropic/claude-haiku-5", current: "anthropic/claude-opus-5-5",
+                files: files, plans: [native, native, text], now: [native, native, native])
+                == "Reads report.pdf as text")
+        #expect(
+            ComposerFiles.pickerLine(
+                model: "anthropic/claude-opus-5-5", current: "anthropic/claude-opus-5-5",
+                files: files, plans: [], now: nil) == nil)
     }
 
     // MARK: Profiles (F5-03)

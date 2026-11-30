@@ -46,7 +46,9 @@ public enum SessionRequest: String, Hashable, Sendable {
     case allowAlways
     case deny
     /// `composer.attach` (⇧⌘I), "Attach files": the chooser, for the composer (F5-07).
-    case attachImage
+    case attachFiles
+    /// `composer.files` (no default chord), "Go to the attached files": focus to the tray.
+    case goToFiles
     /// `queued.send_now` (no default chord): steer the running turn with the first queued
     /// message (F5-05).
     case sendQueuedNow

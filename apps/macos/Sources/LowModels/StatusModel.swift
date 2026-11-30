@@ -261,12 +261,17 @@ public struct ContextMeterReading: Hashable, Sendable {
     /// The accessible value: `28 percent used, 18.2K of 64K tokens, re-reading takes about
     /// 2.5 minutes`.
     public var spoken: String
+    /// What the tray's files will add (plan-attachments 7.7), as a share of the bar after
+    /// the fill; 0 without files.
+    public var pending: Double = 0
+    /// Used plus pending reaches `compact_at`: the pending share is `meter_warn`.
+    public var pendingCompacts = false
 
     /// The meter of a context. `local`: the model runs on this computer, so re-reading the
     /// context is a cost worth stating. `autoCompact`: `context.auto_compact` is on.
-    public static func of(_ m: ContextMeter, local: Bool, autoCompact: Bool)
-        -> ContextMeterReading
-    {
+    public static func of(
+        _ m: ContextMeter, local: Bool, autoCompact: Bool, pending: Int? = nil
+    ) -> ContextMeterReading {
         let state = ContextMeterState.of(m)
         func fraction(_ n: Int) -> Double? {
             m.window > 0 ? min(max(Double(n) / Double(m.window), 0), 1) : nil
@@ -292,12 +297,25 @@ public struct ContextMeterReading: Hashable, Sendable {
             extraSpoken = ", " + next
         }
         let percent = StatusFormat.percent(Double(m.used), of: Double(m.window))
-        return ContextMeterReading(
-            state: state, fill: fraction(m.used) ?? 0,
+        let fill = fraction(m.used) ?? 0
+        var reading = ContextMeterReading(
+            state: state, fill: fill,
             warnMark: m.warnAt > 0 ? fraction(m.warnAt) : nil,
             compactMark: m.compactAt > 0 ? fraction(m.compactAt) : nil,
             label: "\(used) / \(window)\(extra)", short: "\(used) / \(window)",
             spoken: "\(percent) percent used, \(used) of \(window) tokens\(extraSpoken)")
+        // The tray's share (plan-attachments 7.7): "18.2K + 45K / 1M", and "· compacts
+        // first" when it would reach `compact_at`.
+        if let pending, pending > 0 {
+            let added = StatusFormat.tokens(pending)
+            let compacts = m.compactAt > 0 && m.used + pending >= m.compactAt
+            reading.pending = max(0, min(fraction(m.used + pending) ?? 0, 1) - fill)
+            reading.pendingCompacts = compacts
+            reading.short = "\(used) + \(added) / \(window)"
+            reading.label = reading.short + (compacts ? " · compacts first" : "")
+            reading.spoken += ", the attached files add \(added)"
+        }
+        return reading
     }
 }
 
@@ -463,6 +481,9 @@ public struct ContextSummary: Hashable, Sendable {
         return LocalQueues.of(env).cacheNote(for: session, model: status.model, meter: status.meter)
     }
 
+    /// The hint is a warning: the `alert` glyph comes before it, and it is in `text`.
+    public var hintAlerts: Bool { link.composer?.statusAlerts ?? false }
+
     /// The model runs on this computer.
     public var isLocal: Bool {
         guard let status else { return false }
@@ -487,7 +508,11 @@ public struct ContextSummary: Hashable, Sendable {
 
     /// The context meter.
     public var meter: ContextMeterReading? {
-        status.map { ContextMeterReading.of($0.meter, local: isLocal, autoCompact: autoCompact) }
+        status.map {
+            ContextMeterReading.of(
+                $0.meter, local: isLocal, autoCompact: autoCompact,
+                pending: link.composer?.pendingTokens)
+        }
     }
 
     /// The context popover.

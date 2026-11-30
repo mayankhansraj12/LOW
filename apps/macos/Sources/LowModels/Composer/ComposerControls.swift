@@ -18,15 +18,20 @@ public struct ComposerSituation: Hashable, Sendable {
     public var disabled: String?
     /// What is typed.
     public var text: String
-    /// Images wait to go with the message (F5-07): it may be sent without text.
-    public var hasImages: Bool
+    /// Files wait to go with the message (plan-attachments 7.3): it may be sent without
+    /// text.
+    public var hasFiles: Bool
+    /// A file is being read or waits for a choice: Send is off, and its tooltip says which
+    /// ("Waiting for report.pdf", "Choose how to send manual.pdf").
+    public var filesWait: String?
 
     public init(
         newSession: Bool = false, running: Bool = false, question: Bool = false,
         planMode: Bool = false, disabled: String? = nil, text: String = "",
-        hasImages: Bool = false
+        hasFiles: Bool = false, filesWait: String? = nil
     ) {
-        self.hasImages = hasImages
+        self.hasFiles = hasFiles
+        self.filesWait = filesWait
         self.newSession = newSession
         self.running = running
         self.question = question
@@ -84,10 +89,12 @@ public struct ComposerControls: Hashable, Sendable {
         let enabled = s.disabled == nil
         let typed = !s.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let note = s.text.hasPrefix("# ") && typed
-        // An image alone is a message, except as the answer to a question.
-        let hasText = typed || (s.hasImages && !s.question)
+        // Files alone are a message, except as the answer to a question.
+        let hasText = typed || (s.hasFiles && !s.question)
         let name = note ? "Remember" : "Send"
-        let send: ComposerSendButton? =
+        // A file being read or waiting for a choice holds the message.
+        let wait = s.question ? nil : s.filesWait
+        var send: ComposerSendButton? =
             switch (s.running, hasText) {
             case (true, false): nil
             case (true, true):
@@ -96,6 +103,10 @@ public struct ComposerControls: Hashable, Sendable {
             case (false, _):
                 ComposerSendButton(enabled: enabled && hasText, name: name, tooltip: name)
             }
+        if let wait, send != nil {
+            send?.enabled = false
+            send?.tooltip = wait
+        }
         return ComposerControls(
             placeholder: placeholder, enabled: enabled, stop: s.running && enabled, send: send,
             hint: note && enabled ? "Enter saves this line to LOW.md" : nil)

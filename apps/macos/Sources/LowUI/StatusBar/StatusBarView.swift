@@ -48,11 +48,19 @@ struct StatusLineView: View {
 
     var body: some View {
         if let hint = model.hint {
-            Text(hint)
-                .lowFont(.small)
-                .foregroundStyle(look.color(.textMuted))
-                .lineLimit(1)
-                .accessibility(A11yDescriptor(.status, A11y.text(hint)), grouping: .combine)
+            // A file not added, or one that waits for a choice: the `alert` glyph and the
+            // words in `text` (plan-attachments 7.7, 7.9).
+            let alerts = model.hintAlerts
+            HStack(spacing: Tokens.Space.sp6) {
+                if alerts {
+                    LowIcon(.alert, size: .mini).foregroundStyle(look.color(.warning))
+                }
+                Text(hint)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(alerts ? .text : .textMuted))
+                    .lineLimit(1)
+            }
+            .accessibility(A11yDescriptor(.status, A11y.text(hint)), grouping: .combine)
         } else if model.ticks {
             TimelineView(.periodic(from: model.phaseSince, by: model.tickSeconds)) { _ in
                 StatusLineText(line: model.line())
@@ -79,11 +87,16 @@ struct StatusLineText: View {
         if let line {
             HStack(spacing: Tokens.Space.sp6) {
                 glyph(line.glyph)
-                (Text(line.text).foregroundStyle(look.color(.text))
-                    + Text(line.detail).foregroundStyle(look.color(.textMuted)))
-                    .lowFont(.small, tabular: true)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if line.glyph == nil && line.text.isEmpty && line.detail.hasPrefix("Enter") {
+                    // The idle hint's last part, the first to go when space is short
+                    // (plan-attachments 7.2).
+                    ViewThatFits(in: .horizontal) {
+                        words(line, more: " · " + ComposerFiles.idleHint)
+                        words(line, more: "")
+                    }
+                } else {
+                    words(line, more: "")
+                }
                 if line.stops {
                     HStack(spacing: Tokens.Space.sp4) {
                         Keycap(.stopTurn)
@@ -95,6 +108,14 @@ struct StatusLineText: View {
             .accessibility(
                 StatusLineText.descriptor(line), grouping: .combine)
         }
+    }
+
+    private func words(_ line: ChatStatusLine, more: String) -> some View {
+        (Text(line.text).foregroundStyle(look.color(.text))
+            + Text(line.detail + more).foregroundStyle(look.color(.textMuted)))
+            .lowFont(.small, tabular: true)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     /// The spinner, 14, in `accent`: 8 steps a second, 4 while a local model reads.

@@ -16,7 +16,7 @@ extension DockViewsTests {
         return renderer.cgImage != nil
     }
 
-    @Test("queued rows offer Send now while a turn runs; the add menu offers images with vision")
+    @Test("queued rows offer Send now while a turn runs; the add menu starts with Attach files")
     func harnessControls() {
         var steered: [Int] = []
         let rows = QueuedRows(
@@ -33,15 +33,23 @@ extension DockViewsTests {
                 return nil
             }
         }
-        #expect(titles(AddButton.menu(insert: { _ in })).count == 3)
+        var attached = 0
+        let menu = AddButton.menu(insert: { _ in }, attach: { attached += 1 })
         #expect(
-            titles(AddButton.menu(insert: { _ in }, attachImage: {})).last == "Attach an image…")
-        #expect(ImageChip.name("/k/paste/paste-1.png") == "Image paste-1.png")
+            titles(menu) == [
+                "Attach files…", "Mention a file", "Command", "Remember a note in LOW.md",
+            ])
+        if case .separator = menu[1] {} else { Issue.record("no separator after Attach files…") }
+        if case .item(let first) = menu[0] {
+            #expect(first.icon == .paperclip)
+            first.action()
+        }
+        #expect(attached == 1)
         #expect(SentImages.words(1) == "1 image" && SentImages.words(3) == "3 images")
         #expect(ModePicker.menuWidth == 320)
     }
 
-    @Test("the image chips, the profile choice and the model picker's popover draw")
+    @Test("the tray, its choice row, the profile choice and the model picker's popover draw")
     func harnessViews() async throws {
         let host = FakeHost()
         host.replyHarness()
@@ -54,9 +62,34 @@ extension DockViewsTests {
         let profiles = try #require(composer.profileChoice)
         #expect(draws(ProfileChoice(model: composer, profiles: profiles)))
         #expect(draws(ComposerView(model: composer)))
-        let chips = ImageChips(
-            images: [ComposerImage(id: 1, path: "/k/paste/paste-1.png", bytes: 10)]) { _ in }
-        #expect(draws(chips))
+        host.replyAttach(plans: [
+            FakeHost.demoFiles[0].blob: FilePlan(
+                sent: .native, tokens: 310_000, bytes: 9_400_000,
+                facts: "PDF · 212 pages · ≈ 310K tok", level: .warn,
+                note: "manual.pdf is about 310K tokens; this chat has room for 182K.",
+                short: "too long for this chat",
+                offers: [
+                    Offer(id: .text, label: "Send as text (96K tok)"),
+                    Offer(id: .remove, label: "Remove"),
+                ])
+        ])
+        composer.attach([
+            URL(fileURLWithPath: "/d/manual.pdf"), URL(fileURLWithPath: "/d/screenshot.png"),
+        ])
+        await composer.settle()
+        #expect(composer.choiceRows.count == 1)
+        #expect(draws(ComposerTray(model: composer)))
+        #expect(draws(ChoiceRows(model: composer)))
+        #expect(draws(ComposerView(model: composer)))
+        #expect(
+            TrayTile.menu(composer.files[0], model: composer) { _ in }.compactMap { entry in
+                if case .item(let item) = entry { return item.title }
+                return nil
+            } == [
+                "Preview", "Automatic", "The original", "Text only", "Pages as images…",
+                "Choose pages…", "Show in the file manager", "Remove",
+            ])
+        #expect(draws(DropWords(words: "Drop to attach 2 files")))
         #expect(draws(ModelPickerPanel(model: composer) {}, width: ModelPicker.width))
     }
 }

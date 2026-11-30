@@ -246,8 +246,9 @@ struct PaletteResultsTests {
     func actionCatalog() {
         let ids = PaletteAction.all.map(\.id)
         #expect(Set(ids).count == ids.count)
-        // 7.1 gives these two no default chord, so they show none.
-        let unbound: Set<String> = ["session.fork", "queued.send_now"]
+        // 7.1 gives these no default chord, so they show none (`composer.files`:
+        // plan-attachments 7.14).
+        let unbound: Set<String> = ["session.fork", "queued.send_now", "composer.files"]
         #expect(
             PaletteAction.keyboardMap.allSatisfy { $0.hasShortcut || unbound.contains($0.id) })
         #expect(!PaletteAction.more.contains { $0.hasShortcut })

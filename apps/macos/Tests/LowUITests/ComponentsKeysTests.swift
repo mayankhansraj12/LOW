@@ -18,7 +18,7 @@ struct ComponentsKeysTests {
             .zoomReset: "⌘0", .quit: "⌘Q", .focusComposer: "⌘L", .stopTurn: "Esc",
             .cycleMode: "⇧Tab", .toggleReasoning: "⌃T", .toggleLastTool: "⌃O", .latest: "End",
             .previousUserMessage: "⌥↑", .nextUserMessage: "⌥↓", .copyReply: "⇧⌘C",
-            .attachImage: "⇧⌘I", .allowOnce: "⌘↩", .allowAlways: "⇧⌘↩", .deny: "⇧⌘⌫",
+            .attachFiles: "⇧⌘I", .allowOnce: "⌘↩", .allowAlways: "⇧⌘↩", .deny: "⇧⌘⌫",
         ]
         #expect(Set(expected.keys) == Set(KeyAction.allCases))
         for action in KeyAction.allCases {

@@ -163,6 +163,23 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         reply(RPC.AttachSweep.self, with: AttachSwept(removed: 12, bytes: 83_886_080))
     }
 
+    /// Answer `attach.stage` with a fixture's recorded outcomes, in order, under the tokens
+    /// the request gives: tokens are the app's own and differ from run to run.
+    public func replyStage(from fixture: Fixture) {
+        let request = fixture.lines.first { $0.isRequest && $0.method == "attach.stage" }
+        guard let id = request?.id,
+            let reply = fixture.lines.first(where: { $0.isReply && $0.id == id }),
+            let recorded = try? reply.message["result"]?.decode(Staged.self).files
+        else { return }
+        on(RPC.AttachStage.self) { params in
+            Staged(
+                files: params.files.enumerated().map { i, f in
+                    let r = recorded[i % max(recorded.count, 1)]
+                    return StageOutcome(token: f.token, file: r.file, refused: r.refused)
+                })
+        }
+    }
+
     /// Answer `usage.summary` from `summary` for the range each query asks (bug 16): the
     /// query's own `from` and `to`, else its range ending on the summary's last day (Today
     /// 1 day, Week 7, Month 30, Year 365, All the summary's own span). The answer carries

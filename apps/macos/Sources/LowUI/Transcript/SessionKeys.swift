@@ -19,7 +19,7 @@ enum SessionKeys {
         if chord == keymap.chord(.toggleReasoning) { return .toggleReasoning }
         if chord == keymap.chord(.toggleLastTool) { return .toggleLastTool }
         if chord == keymap.chord(.copyReply) { return .copyReply }
-        if chord == keymap.chord(.attachImage) { return .attachImage }
+        if chord == keymap.chord(.attachFiles) { return .attachFiles }
         // Only when the user bound it: it has no chord of its own.
         if let bound = keymap.overrides[SessionKeys.sendQueuedNow], chord == bound {
             return .sendQueuedNow

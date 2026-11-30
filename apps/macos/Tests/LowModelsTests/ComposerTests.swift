@@ -491,7 +491,7 @@ struct ComposerTests {
         #expect(left == 0)
         #expect(dropped.draft == "compare @src/a.rs @/elsewhere/b.rs ")
         #expect(dropped.mention((0..<12).map { "/p/f\($0)" }) == 2)
-        dropped.dropCount = 2
+        dropped.dragging(["/p/src/a.rs", "/p/src/b.rs"])
         #expect(dropped.statusHint == "Drop to mention 2 files")
     }
 

@@ -267,19 +267,20 @@ enum Screens {
                 })
         }
         // 14. Attached files (plan-attachments 10): the attach screen's replay, a message
-        // with two images and a PDF, and the tray `attach.stage` and `attach.plan` gave.
-        // The tray and its choice row come with MAC-DOCK, the group above the bubble with
-        // MAC-CHAT; until then the three show the screen as it is.
+        // with two images and a PDF. `composer`: a tray of three files ready, the total and
+        // the meter's share; `choice`: the tray `attach.stage` and `attach.plan` gave, a
+        // PDF waiting for a choice; `drop`: two files dragged over the chat; `transcript`:
+        // the message's files above its bubble.
         for name in [
-            "mac-attach-composer", "mac-attach-choice", "mac-attach-transcript",
-            "mac-light-attach-composer", "mac-light-attach-choice", "mac-light-attach-transcript",
+            "mac-attach-composer", "mac-attach-choice", "mac-attach-drop",
+            "mac-attach-transcript", "mac-light-attach-composer", "mac-light-attach-choice",
+            "mac-light-attach-drop", "mac-light-attach-transcript",
         ] {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            let state = String(name.split(separator: "-").last ?? "")
             out.append(
                 Shot(name: name, size: window, band: band(theme)) {
-                    let app = try await screen("attach", theme: theme)
-                    app.window.setSidebar(true)
-                    app.window.setInspector(false)
+                    let app = try await attach(state, theme: theme)
                     app.windowResized(to: Double(window.width))
                     return (AnyView(RootView(model: app)), true)
                 })
@@ -327,6 +328,78 @@ enum Screens {
             await app.select(SessionID(attached))
             await host.settle()
         }
+        return app
+    }
+
+    /// The attach screen in one of its states (`composer`, `choice`, `drop`, `transcript`),
+    /// the sidebar open and the inspector closed.
+    static func attach(_ state: String, theme: String) async throws -> AppModel {
+        let app = try await screen("attach", theme: theme)
+        app.window.setSidebar(true)
+        app.window.setInspector(false)
+        let id = try require(app.selection, "a session on screen")
+        let session = try require(app.sessions.model(for: id), "its model")
+        let composer = session.composer
+        let host = try require(app.client as? FakeHost, "the fake host")
+        switch state {
+        case "composer":
+            // Three files of the case's own, so their pictures are real.
+            let files = try SelfTest.attachFiles(named: [
+                "screenshot.png", "report.pdf", "notes.md",
+            ])
+            let staged = [
+                StagedFile(
+                    blob: String(repeating: "a1", count: 32), name: "screenshot.png",
+                    mediaType: "image/png", kind: .image, bytes: 421_888,
+                    facts: FileFacts(width: 1456, height: 819), thumb: files[0].path),
+                StagedFile(
+                    blob: String(repeating: "c3", count: 32), name: "report.pdf",
+                    mediaType: "application/pdf", kind: .pdf, bytes: 1_843_200,
+                    facts: FileFacts(pages: 12, textLayer: true)),
+                StagedFile(
+                    blob: String(repeating: "f6", count: 32), name: "notes.md",
+                    mediaType: "text/markdown", kind: .text, bytes: 9_120,
+                    facts: FileFacts(lines: 212)),
+            ]
+            let plans = [
+                (1_600, "1456 × 819 · 412 KB · ≈ 1.6K tok"), (41_000, "PDF · 12 pages · ≈ 41K tok"),
+                (2_400, "Markdown · 212 lines · ≈ 2.4K tok"),
+            ]
+            var byBlob: [String: FilePlan] = [:]
+            for (file, plan) in zip(staged, plans) {
+                byBlob[file.blob] = FilePlan(
+                    sent: .native, tokens: plan.0, bytes: file.bytes, facts: plan.1)
+            }
+            host.replyAttach(files: staged, plans: byBlob)
+            let known = byBlob
+            host.on(RPC.AttachPlan.self) { params in
+                AttachPlanned(
+                    plans: params.files.compactMap { known[$0.blob] },
+                    total: FileTotal(
+                        files: 3, tokens: 45_000, bytes: 2_274_208,
+                        line: "3 files · ≈ 45K tokens · about $0.18 to read once", fits: true))
+            }
+            composer.attach(files)
+            composer.edited("What changed between these two?", caret: 31)
+        case "choice", "drop":
+            host.replyStage(
+                from: try Fixture(contentsOf: ui.appendingPathComponent("screens/attach.jsonl")))
+            composer.addFiles([
+                FileSource(
+                    path: "/Users/demo/Library/Caches/low/paste/paste-20261127-0931.png",
+                    name: "Pasted image", temp: true),
+                FileSource(path: "/Users/demo/Documents/manual.pdf"),
+            ])
+            composer.edited("Compare the two and list what changed.", caret: 38)
+        default:
+            break
+        }
+        await composer.settle()
+        if state == "drop" {
+            composer.dragging(["/Users/demo/Desktop/chart.png", "/Users/demo/Desktop/q3.pdf"])
+        }
+        // Thumbnails are made off the main actor.
+        try await Task.sleep(for: .milliseconds(300))
         return app
     }
 

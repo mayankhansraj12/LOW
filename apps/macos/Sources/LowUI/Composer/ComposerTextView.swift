@@ -64,6 +64,11 @@ struct ComposerTextView: NSViewRepresentable {
     let placeholder: String
     let look: Look
 
+    /// Paths of file URLs, a folder's ending in `/`.
+    static func paths(_ urls: [URL]) -> [String] {
+        urls.map { $0.hasDirectoryPath ? $0.path + "/" : $0.path }
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(model: model)
     }
@@ -269,24 +274,30 @@ struct ComposerTextView: NSViewRepresentable {
             if model.isFocused != focused { model.isFocused = focused }
         }
 
-        func dragged(files: Int) {
-            if model.dropCount != files { model.dropCount = files }
+        /// Files over the text (their URLs), or `nil` when the drag left.
+        func dragged(_ urls: [URL]?) {
+            model.dragging(urls.map(ComposerTextView.paths))
         }
 
         func dropped(_ urls: [URL]) {
-            model.drop(urls.map { $0.hasDirectoryPath ? $0.path + "/" : $0.path })
+            model.drop(ComposerTextView.paths(urls))
         }
 
         /// An image pasted, as PNG or JPEG data: it goes with the message.
         func pasted(image data: Data) {
             model.paste(image: data)
         }
+
+        /// Text too long to insert: it goes as "Pasted text".
+        func pasted(longText text: String) {
+            model.paste(longText: text)
+        }
     }
 }
 
 /// The composer's `NSTextView`: keys go to the model first (unless an input method is
-/// composing), the placeholder is drawn where the first line goes, and dropped files
-/// become `@path` mentions.
+/// composing), the placeholder is drawn where the first line goes, and dropped or pasted
+/// files are attached or mentioned by the rules of plan-attachments 7.5.
 final class ComposerNSTextView: NSTextView {
     weak var coordinator: ComposerTextView.Coordinator?
 
@@ -356,14 +367,29 @@ final class ComposerNSTextView: NSTextView {
         return (caretTop <= top(ofCharacter: 0), caretTop >= lastTop)
     }
 
-    // MARK: Pasted images
+    // MARK: Pasting (plan-attachments 7.6)
 
-    /// A paste with an image and no text on the pasteboard (a screenshot copied) goes to
-    /// the composer as an image (F5-07); text pastes as text.
+    /// File references (copied in the Finder) go as a drop; an image and no text (a
+    /// screenshot copied) is attached as "Pasted image"; text of more than 60 lines or
+    /// 6,000 characters as "Pasted text"; other text, and text with an image (copied from a
+    /// browser), is inserted.
     override func paste(_ sender: Any?) {
         let board = NSPasteboard.general
-        if board.string(forType: .string) == nil, let data = ComposerNSTextView.imageData(board) {
+        let files =
+            board.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            ?? []
+        if !files.isEmpty {
+            coordinator?.dropped(files)
+            return
+        }
+        let text = board.string(forType: .string)
+        if text == nil, let data = ComposerNSTextView.imageData(board) {
             coordinator?.pasted(image: data)
+            return
+        }
+        if let text, ComposerFiles.pastesAsFile(text) {
+            coordinator?.pasted(longText: text)
             return
         }
         super.paste(sender)
@@ -391,7 +417,7 @@ final class ComposerNSTextView: NSTextView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let files = fileURLs(sender)
         guard !files.isEmpty else { return super.draggingEntered(sender) }
-        coordinator?.dragged(files: files.count)
+        coordinator?.dragged(files)
         return .copy
     }
 
@@ -400,20 +426,20 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        coordinator?.dragged(files: 0)
+        coordinator?.dragged(nil)
         super.draggingExited(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let files = fileURLs(sender)
-        coordinator?.dragged(files: 0)
+        coordinator?.dragged(nil)
         guard !files.isEmpty else { return super.performDragOperation(sender) }
         coordinator?.dropped(files)
         return true
     }
 
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
-        coordinator?.dragged(files: 0)
+        coordinator?.dragged(nil)
         super.concludeDragOperation(sender)
     }
 }

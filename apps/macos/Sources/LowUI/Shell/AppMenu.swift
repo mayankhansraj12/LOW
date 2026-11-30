@@ -149,7 +149,7 @@ public enum AppMenu {
         (
             .session,
             [
-                [AppMenuItem(.attachFiles, "Attach Files…", action: .attachImage)],
+                [AppMenuItem(.attachFiles, "Attach Files…", action: .attachFiles)],
                 [
                     AppMenuItem(.stop, "Stop"),
                     AppMenuItem(.nextMode, "Next Mode"),
@@ -317,7 +317,7 @@ public enum AppMenu {
             if let selected { Task { await model.startRename(selected) } }
         case .attachFiles:
             if let selected, let session = model.sessions.model(for: selected) {
-                AddButton.pickImages(into: session.composer)
+                AddButton.pickFiles(into: session.composer)
             }
         case .fork:
             if let selected { Task { await model.fork(selected) } }

@@ -469,6 +469,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 self?.toast(Toast(id: 0, kind: .info, title: ComposerModel.leftOut(n)))
             }
             model.composer.onLeftOut = leftOut
+            model.composer.onToast = { [weak self] text in
+                self?.toast(Toast(id: 0, kind: .info, title: text))
+            }
             model.terminal.onLeftOut = leftOut
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
@@ -995,9 +998,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             _ = model.approvals.key(.deny, ApprovalKeyContext())
         case .sendQueuedNow:
             model.composer.sendFirstNow()
-        case .attachImage:
+        case .attachFiles:
             // The chooser is a window's: the session screen and the palette open it.
             break
+        case .goToFiles:
+            model.composer.focusTray()
         }
     }
 
@@ -1525,7 +1530,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 window.setView(.rich, for: exit.id)
             case .external(let request):
                 receiveExternal(request)
-            case .session, .term, .job, .attachProgress:
+            case .attachProgress(let progress):
+                // Tokens are the app's own: the composer that staged it takes it.
+                for session in sessions.models.values { session.composer.progress(progress) }
+            case .session, .term, .job:
                 break
             }
             if case .app(.status(let id, let status, _)) = event, before?.status != status {

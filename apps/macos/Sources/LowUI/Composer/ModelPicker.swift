@@ -7,8 +7,9 @@ import SwiftUI
 /// choose (`models.list`): the recent ones first, then the rest in the host's order. Each
 /// row has the place icon, the name, a state or fit chip and the host's hint ("$4 / $20",
 /// "Plan", "Local · 118 tok/s"); a local model in a session with turns says what moving to
-/// it costs ("Re-reads 18K tokens · about 2.5 min"). "Manage models" ends it. Choosing one
-/// moves the session to it.
+/// it costs ("Re-reads 18K tokens · about 2.5 min"), and with files in the chat what it
+/// does with them ("Sends this chat's 3 files to OpenAI"). "Manage models" ends it.
+/// Choosing one moves the session to it.
 struct ModelPicker: View {
     let model: ComposerModel
     @State private var isOpen = false
@@ -150,7 +151,10 @@ struct ModelPickerPanel: View {
                         VStack(spacing: 0) {
                             ForEach(rows) { row in
                                 ModelPickerRow(
-                                    row: row, price: prices[row.id],
+                                    row: row,
+                                    // With files in the chat, what choosing it does with
+                                    // them comes first (plan-attachments 7.10).
+                                    price: model.pickerFileLines[row.id] ?? prices[row.id],
                                     isCurrent: row.id == model.model,
                                     isSelected: row.id == selected
                                 ) { choose(row.id) }
@@ -178,6 +182,7 @@ struct ModelPickerPanel: View {
         .padding(Tokens.Space.sp6)
         .frame(width: ModelPicker.width)
         .onAppear { fieldFocused = true }
+        .task { await model.loadPickerLines(for: model.pickerRows().map(\.id)) }
     }
 
     private func move(_ rows: [PickerRow], by step: Int, from selected: String?) {

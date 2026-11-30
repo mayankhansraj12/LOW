@@ -1,6 +1,7 @@
 import LowModels
 import LowProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Frozen after P0: how a session's panes fit together. Each pane package owns its view;
 // this file only places them. Change it through the lead. The header lives in the shell
@@ -70,6 +71,8 @@ public struct SessionScreen: View {
                             }
                             ComposerView(model: model.composer)
                         }
+                        // The whole chat area takes dropped files; the composer shows it.
+                        .onDrop(of: [.fileURL], delegate: ChatDrop(composer: model.composer))
                         .opacity(reviewing ? 0 : 1)
                         .allowsHitTesting(!reviewing)
                         .accessibilityHidden(reviewing)
@@ -86,9 +89,9 @@ public struct SessionScreen: View {
                 // ⌃T, ⌃O, End, ⌥↑, ⌥↓, ⇧⌘C and ⇧⌘I (7.1, Session).
                 .background(
                     SessionKeyMonitor(keymap: keymap) { [model] request in
-                        // The image chooser is the window's (F5-07).
-                        if request == .attachImage {
-                            AddButton.pickImages(into: model.composer)
+                        // The file chooser is the window's (plan-attachments 7.2).
+                        if request == .attachFiles {
+                            AddButton.pickFiles(into: model.composer)
                         } else {
                             model.perform(request)
                         }

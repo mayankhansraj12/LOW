@@ -173,11 +173,6 @@ public enum A11y {
     // The general harness (plan-finish F5).
     /// A queued row's button that steers the running turn with it.
     public static let sendNow = "Send now"
-    /// An image chip in the composer or a message. Out of 8.3 with attachments; it goes
-    /// when the composer's chips become file tiles (MAC-DOCK).
-    public static let imageTemplate = "Image {file name}"
-    /// The composer's add menu entry, with a vision model. Out of 8.3: `attachFiles`.
-    public static let attachAnImage = "Attach an image"
     /// A block's handle in the gutter.
     public static let copyReferenceTemplate = "Copy reference {handle}"
     /// A block's menu items: copy its handle, quote it in the composer.
@@ -285,8 +280,6 @@ public enum A11y {
     public static let requestsOfThisSession = "Requests of this session"
 
     // The finish round's names (plan-finish C0).
-    /// An image chip's close, in the composer. Out of 8.3: `removeFileTemplate`.
-    public static let removeImage = "Remove image"
     /// A block's menu item: a link to the block (`low://session/<id>#6.3`).
     public static let copyLink = "Copy link"
     /// An answer's menu item and its line's button.

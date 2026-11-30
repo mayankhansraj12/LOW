@@ -112,6 +112,16 @@ struct MeterBar: View {
             FillLayout(fraction: 1) {
                 Track(highContrast: look.palette.highContrast, corner: corner)
             }
+            // What the tray will add (plan-attachments 7.7): after the fill, the same colour
+            // at 40 %, `meter_warn` when it would reach `compact_at`.
+            MeterFill(fraction: meter.fill + meter.pending, corner: corner)
+                .fill(
+                    look.color(
+                        meter.pendingCompacts ? .meterWarn : ContextMeterView.fill(meter.state)
+                    )
+                    .opacity(meter.pending > 0 ? 0.4 : 0)
+                )
+                .animation(look.spring(.smooth), value: meter.pending)
             MeterFill(fraction: meter.fill, corner: corner)
                 .fill(colour)
                 .animation(look.spring(.smooth), value: meter.fill)

@@ -138,16 +138,126 @@ extension SelfTest {
     }
 }
 
-// Attached files (plan-attachments 10): a tray of three files and a sent message's gallery
-// held still (`attach`), and a drag of files that enters the chat area and leaves
-// (`attach_drop`). Stubs until MAC-DOCK and MAC-CHAT draw them: the workspace stands in,
-// held still the same way.
+// Attached files (plan-attachments 10): a tray of three files held still (`attach`), and
+// a drag of files that enters the chat area and leaves (`attach_drop`). On the demo's
+// FakeHost the `attach.*` methods answer as attach.jsonl does; on the real host the files
+// are written for the case into a folder of its own.
 extension SelfTest {
+    /// The tray: an image, a PDF and a Markdown file, staged and planned, then two idle
+    /// seconds with the composer focused.
     func attachCase(_ session: SessionModel) async -> SelfTestCase {
-        await workspaceCase(session)
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        if let fake = model.client as? FakeHost { fake.replyAttach() }
+        let files: [URL]
+        do {
+            files = try Self.attachFiles()
+        } catch {
+            return SelfTestCase(name: "attach", problem: "cannot write the files: \(error)")
+        }
+        let composer = session.composer
+        composer.attach(files)
+        let limit = Date().addingTimeInterval(20)
+        while composer.files.count == files.count && composer.files.contains(where: \.holds),
+            Date() < limit
+        {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard composer.files.count == files.count, composer.fileTotal != nil else {
+            let left = composer.files.map(\.name).joined(separator: ", ")
+            return SelfTestCase(
+                name: "attach",
+                problem: "the tray holds \(left.isEmpty ? "nothing" : left): "
+                    + (composer.statusHint ?? "no words"))
+        }
+        model.window.requestFocus(.composer)
+        composer.requestFocus()
+        try? await Task.sleep(for: Self.settle)
+        return await hold()
     }
 
+    /// A drag of two files enters the chat area, as its drop target reports it, then
+    /// leaves; once `settle_ms` has passed nothing may change.
     func attachDropCase(_ session: SessionModel) async -> SelfTestCase {
-        await workspaceCase(session)
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        try? await Task.sleep(for: Self.settle)
+        let composer = session.composer
+        composer.dragging(["/tmp/low-drop/shot.png", "/tmp/low-drop/report.pdf"])
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.baseMs))
+        let words = composer.statusHint
+        composer.dragging(nil)
+        guard words == "Drop to attach 2 files" else {
+            return SelfTestCase(
+                name: "attach_drop", problem: "the drag said \(words ?? "nothing")")
+        }
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.settleMs))
+        try? await Task.sleep(for: Self.settle)
+        return await hold()
+    }
+
+    /// The case's files, written afresh into a folder of the case's own under the
+    /// temporary folder: `shot.png` (640 x 400), `report.pdf` (two pages) and `notes.md`.
+    static func attachFiles(named names: [String] = ["shot.png", "report.pdf", "notes.md"])
+        throws -> [URL]
+    {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "low-selftest-attach-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let png = dir.appendingPathComponent(names[0])
+        let pdf = dir.appendingPathComponent(names[1])
+        let md = dir.appendingPathComponent(names[2])
+        try picture(640, 400).write(to: png)
+        try document(pages: 12).write(to: pdf)
+        try Data(
+            (["# Notes", ""] + (1...40).map { "- Item \($0): the parser keeps its place." })
+                .joined(separator: "\n").utf8
+        ).write(to: md)
+        return [png, pdf, md]
+    }
+
+    /// A PNG of a soft two-colour gradient.
+    static func picture(_ width: Int, _ height: Int) -> Data {
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard
+            let ctx = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let gradient = CGGradient(
+                colorsSpace: space,
+                colors: [
+                    CGColor(red: 0.23, green: 0.29, blue: 0.42, alpha: 1),
+                    CGColor(red: 0.35, green: 0.29, blue: 0.43, alpha: 1),
+                ] as CFArray, locations: [0, 1])
+        else { return Data() }
+        ctx.drawLinearGradient(
+            gradient, start: .zero, end: CGPoint(x: width, y: height), options: [])
+        guard let image = ctx.makeImage() else { return Data() }
+        let rep = NSBitmapImageRep(cgImage: image)
+        return rep.representation(using: .png, properties: [:]) ?? Data()
+    }
+
+    /// A PDF of `pages` pages of text.
+    static func document(pages: Int) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 595, height: 842)
+        guard let consumer = CGDataConsumer(data: data),
+            let ctx = CGContext(consumer: consumer, mediaBox: &box, nil)
+        else { return Data() }
+        for page in 1...pages {
+            ctx.beginPDFPage(nil)
+            let text = NSAttributedString(
+                string: "Report, page \(page)\n\nThe retry step cut failed uploads by a third.",
+                attributes: [.font: NSFont.systemFont(ofSize: 18)])
+            let line = CTFramesetterCreateWithAttributedString(text)
+            let frame = CTFramesetterCreateFrame(
+                line, CFRange(location: 0, length: text.length),
+                CGPath(rect: CGRect(x: 60, y: 60, width: 475, height: 722), transform: nil), nil)
+            CTFrameDraw(frame, ctx)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return data as Data
     }
 }

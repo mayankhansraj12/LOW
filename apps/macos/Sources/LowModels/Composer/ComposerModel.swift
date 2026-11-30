@@ -20,14 +20,14 @@ import Observation
     public var caret = 0
     /// The text has keyboard focus; the text view reports it.
     public var isFocused = false
-    /// Files dragged over the composer, for "Drop to mention 2 files".
-    public var dropCount = 0
+    /// Files dragged over the chat: what dropping them would do, by their names (plan 7.5).
+    public internal(set) var dropping: ComposerDrop?
     /// Bumped each time the model changes `draft` or `caret` itself.
     public private(set) var revision = 0
     /// Bumped to ask the text view to take focus (Mod+L, the add menu).
     public private(set) var focusRequest = 0
     /// Bumped to open the model or the effort picker (Session › Model…, Effort…).
-    public private(set) var modelPickerRequest = 0
+    public internal(set) var modelPickerRequest = 0
     public private(set) var effortPickerRequest = 0
 
     // MARK: Sending
@@ -67,11 +67,19 @@ import Observation
     public private(set) var planAccounts: Set<String> = []
     /// The completion popup, while it is open.
     public private(set) var completion: ComposerCompletion?
-    /// Images to send with the message (F5-07), as chips above the text, oldest first.
-    public private(set) var images: [ComposerImage] = []
-    /// Why an image was not taken ("This image is 6.2 MB; the limit is 5 MB"), for the
-    /// status line until the text changes or a message goes out.
-    public private(set) var imageNote: String?
+    /// The files that go with the message (plan-attachments 7.3), as tiles above the text,
+    /// oldest first.
+    public internal(set) var files: [TrayFile] = []
+    /// What the tray costs in all, as `attach.plan` last said.
+    public internal(set) var fileTotal: FileTotal?
+    /// Why the last file was not added ("clip.mp4 is a video. LOW does not read audio or
+    /// video."), for the status line at the `warn` level until the draft or the tray
+    /// changes.
+    public internal(set) var fileNote: String?
+    /// Bumped to move focus to the tray (Tab from the text, `composer.files`).
+    public internal(set) var trayFocusRequest = 0
+    /// The last announcement for assistive technology ("Attached Pasted image").
+    public internal(set) var announcement: String?
     /// The profiles a new session can start as (`profiles.list`), read once while the
     /// session has no turns; the profile choice shows when there are two or more.
     public private(set) var profiles: [ProfileInfo] = []
@@ -118,9 +126,9 @@ import Observation
     /// Where the history is kept: per project folder, newest last.
     static let historyKey = "low.composer.history"
 
-    @ObservationIgnored private let session: SessionID
-    @ObservationIgnored private let client: any LowClient
-    @ObservationIgnored private let env: AppEnvironment
+    @ObservationIgnored let session: SessionID
+    @ObservationIgnored let client: any LowClient
+    @ObservationIgnored let env: AppEnvironment
     @ObservationIgnored private let link: SessionLink
     @ObservationIgnored private var history: [String] = []
     /// Up and Down are walking the history: the entry shown and its text.
@@ -137,7 +145,8 @@ import Observation
     /// User cells that arrived while a `session.send` was on its way.
     @ObservationIgnored private var arrivedWhileSending: [String]?
     @ObservationIgnored private var refTask: Task<Void, Never>?
-    @ObservationIgnored private var nextImage = 1
+    /// The tray's plans asked for: an answer to an older one is dropped.
+    @ObservationIgnored var planRound = 0
     @ObservationIgnored private var profilesAsked = false
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
@@ -210,7 +219,7 @@ import Observation
         ComposerSituation(
             newSession: !hasTurns, running: busy, question: question != nil,
             planMode: mode == .plan, disabled: unavailable ?? appUnavailable?(), text: draft,
-            hasImages: !images.isEmpty)
+            hasFiles: !files.isEmpty, filesWait: filesWait)
     }
 
     /// The placeholder and buttons of 5.17.
@@ -220,10 +229,17 @@ import Observation
 
     /// What the status line says instead of its own text while it applies.
     public var statusHint: String? {
-        if dropCount > 0 {
-            return dropCount == 1 ? "Drop to mention 1 file" : "Drop to mention \(dropCount) files"
-        }
-        return imageNote ?? controls.hint
+        if let dropping { return dropping.words }
+        if let fileNote { return fileNote }
+        if let hint = controls.hint { return hint }
+        return filesLine
+    }
+
+    /// The status line's hint is a warning: a file was not added, or one waits for a
+    /// choice (the `alert` glyph before it).
+    public var statusAlerts: Bool {
+        guard dropping == nil, controls.hint == nil else { return false }
+        return fileNote != nil || files.contains { $0.choice != nil && $0.staged != nil }
     }
 
     /// A local model reading the prompt: the line on the box's top edge.
@@ -240,7 +256,7 @@ import Observation
     /// The text or the caret changed in the text view.
     public func edited(_ text: String, caret: Int) {
         if text != draft, let walk, walk.text != text { self.walk = nil }
-        if text != draft, imageNote != nil { imageNote = nil }
+        if text != draft, fileNote != nil { fileNote = nil }
         draft = text
         self.caret = min(max(caret, 0), text.utf16.count)
         refreshCompletion()
@@ -274,7 +290,14 @@ import Observation
         case .lineFeed:
             return .newline
         case .tab:
-            guard let popup else { return .focusNext }
+            guard let popup else {
+                // To the tray when it has files, then to the controls (plan 7.14).
+                guard files.isEmpty else {
+                    focusTray()
+                    return .handled
+                }
+                return .focusNext
+            }
             if popup.current != nil { acceptCompletion() }
             return .handled
         case .backtab:
@@ -337,7 +360,8 @@ import Observation
     private var canSubmit: Bool {
         controls.enabled && !sending
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || (!images.isEmpty && question == nil))
+                || (!files.isEmpty && question == nil))
+            && (question != nil || filesWait == nil)
     }
 
     /// Send the draft, or answer the question that waits with it. The draft is cleared once
@@ -352,14 +376,15 @@ import Observation
             clear(sent)
             return nil
         }
-        let attached = images
-        let result = try await send(text, images: attached.map(\.path))
+        let attached = files
+        let result = try await send(text, files: attached.compactMap(\.send))
         if !text.isEmpty { remember(text) }
         if result.action != .note && result.action != .unknown {
             clear(sent)
             let ids = Set(attached.map(\.id))
-            images.removeAll { ids.contains($0.id) }
-            imageNote = nil
+            files.removeAll { ids.contains($0.id) }
+            fileNote = nil
+            if files.isEmpty { fileTotal = nil }
         }
         return result
     }
@@ -367,7 +392,7 @@ import Observation
     /// Send a text through `session.send` and carry out what the host hands back. A
     /// message sent during a turn is listed as queued until it appears in the transcript.
     @discardableResult
-    public func send(_ text: String, images: [String] = []) async throws -> SendResult {
+    public func send(_ text: String, files: [FileSend] = []) async throws -> SendResult {
         if holdsMessage {
             // No session yet: the message waits here, in the box, until one opens.
             held = text
@@ -386,9 +411,9 @@ import Observation
             arrivedWhileSending = nil
         }
         let result =
-            images.isEmpty
+            files.isEmpty
             ? try await client.send(session, text: text)
-            : try await client.send(session, text: text, images: images)
+            : try await client.send(session, text: text, files: files)
         lastResult = result
         if result.action == .sent { onSent?() }
         let arrived = arrivedWhileSending ?? []
@@ -710,6 +735,14 @@ import Observation
 
     /// Set by the app: files dropped past the ten taken, for the toast (7.4).
     @ObservationIgnored public var onLeftOut: (@MainActor (Int) -> Void)?
+    /// Set by the app: a toast about attached files ("A message takes at most 10 files; 3
+    /// were left out.").
+    @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
+    /// The files the conversation's messages carried, oldest first, for the model picker.
+    public internal(set) var conversationFiles: [FileCard] = []
+    /// What choosing each model does with the chat's files ("Sends this chat's 3 files to
+    /// OpenAI"), by model, while the picker is open (plan 7.10).
+    public internal(set) var pickerFileLines: [String: String] = [:]
 
     /// The toast's words for dropped files left out (7.4, 12.5): "3 files were left out".
     public nonisolated static func leftOut(_ n: Int) -> String {
@@ -753,94 +786,7 @@ import Observation
         return true
     }
 
-    // MARK: - Images (F5-07)
-
-    /// The model reads images (`Status.vision`); without it nothing offers them.
-    public var vision: Bool { status?.vision == true }
-
-    /// Where a pasted image is written: `pasteFolder`, else `<cache>/paste/` of the host.
-    public var pasteDirectory: URL? {
-        if let pasteFolder { return pasteFolder }
-        guard let cache = env.info.hello?.paths.cache, !cache.isEmpty else { return nil }
-        return URL(fileURLWithPath: cache, isDirectory: true)
-            .appendingPathComponent("paste", isDirectory: true)
-    }
-
-    /// Image files picked or dropped: each PNG or JPEG of at most 5 MB becomes a chip; for
-    /// one that is not, the status line says why. Without vision none is taken. Returns how
-    /// many were taken.
-    @discardableResult
-    public func attach(_ urls: [URL]) -> Int {
-        guard !urls.isEmpty else { return 0 }
-        guard vision else {
-            imageNote = ComposerImages.noVision
-            return 0
-        }
-        var taken = 0
-        var refused: String?
-        for url in urls {
-            switch ComposerImages.check(url) {
-            case .success(let bytes):
-                guard !images.contains(where: { $0.path == url.path }) else { continue }
-                images.append(ComposerImage(id: nextImage, path: url.path, bytes: bytes))
-                nextImage += 1
-                taken += 1
-            case .failure(let refusal):
-                refused = refusal.reason
-            }
-        }
-        imageNote = refused
-        requestFocus()
-        return taken
-    }
-
-    /// An image pasted as PNG or JPEG data: written to the paste folder, then attached.
-    @discardableResult
-    public func paste(image data: Data) -> Bool {
-        guard vision else {
-            imageNote = ComposerImages.noVision
-            return false
-        }
-        guard data.count <= ComposerImages.maxBytes else {
-            imageNote = ComposerImages.tooBig(data.count)
-            return false
-        }
-        guard let kind = ComposerImages.kind(data) else {
-            imageNote = ComposerImages.notAnImage
-            return false
-        }
-        guard let folder = pasteDirectory else {
-            imageNote = ComposerImages.unreadable
-            return false
-        }
-        let files = FileManager.default
-        do {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true)
-            let name = ComposerImages.pasteName(env.clock.now(), kind: kind) {
-                files.fileExists(atPath: folder.appendingPathComponent($0).path)
-            }
-            let url = folder.appendingPathComponent(name)
-            try data.write(to: url)
-            return attach([url]) == 1
-        } catch {
-            imageNote = ComposerImages.unreadable
-            return false
-        }
-    }
-
-    /// An image chip's close button.
-    public func removeImage(_ id: Int) {
-        images.removeAll { $0.id == id }
-    }
-
-    /// Files dropped on the box: images go with the message (or, without vision, the
-    /// status line says the model does not read them); other files become mentions.
-    public func drop(_ paths: [String]) {
-        let pictures = paths.filter(ComposerImages.looksLikeImage)
-        let others = paths.filter { !ComposerImages.looksLikeImage($0) }
-        if !pictures.isEmpty { attach(pictures.map { URL(fileURLWithPath: $0) }) }
-        if !others.isEmpty { mention(others) }
-    }
+    // MARK: - Attached files: see ComposerModel+Files.swift
 
     // MARK: - Steering (F5-05)
 
@@ -1050,7 +996,7 @@ import Observation
     /// order they were asked for (Shift+Tab pressed three times sends three modes in turn);
     /// file queries (`ordered: false`) do not wait behind them.
     @discardableResult
-    private func run(ordered: Bool = true, _ body: @escaping @MainActor () async -> Void)
+    func run(ordered: Bool = true, _ body: @escaping @MainActor () async -> Void)
         -> Task<Void, Never>
     {
         nextWork += 1
@@ -1077,7 +1023,7 @@ import Observation
 
     /// Replace a range of UTF-16 offsets, with the caret after the new text and
     /// `stepOver` more units.
-    private func replace(_ range: Range<Int>, with text: String, stepOver: Int = 0) {
+    func replace(_ range: Range<Int>, with text: String, stepOver: Int = 0) {
         var units = Array(draft.utf16)
         let lower = min(max(range.lowerBound, 0), units.count)
         let upper = min(max(range.upperBound, lower), units.count)
@@ -1097,6 +1043,7 @@ import Observation
         cwd = state.cwd
         userCommands = state.commands ?? []
         userCells = Set(state.cells.filter { $0.kind == .user }.map(\.index))
+        conversationFiles = state.cells.flatMap { $0.files ?? [] }
         hasTurns =
             state.status.stats.turns > 0 || !userCells.isEmpty
             || state.totalCells > state.cells.count
@@ -1107,6 +1054,15 @@ import Observation
 
     public func apply(_ update: SessionUpdate) {
         if let n = update.truncate { userCells = userCells.filter { $0 < n } }
+        for case .put(let cell) in update.cells {
+            for card in cell.files ?? [] {
+                if let i = conversationFiles.firstIndex(where: { $0.handle == card.handle }) {
+                    conversationFiles[i] = card
+                } else {
+                    conversationFiles.append(card)
+                }
+            }
+        }
         for case .put(let cell) in update.cells
         where cell.kind == .user && !userCells.contains(cell.index) {
             userCells.insert(cell.index)
@@ -1114,7 +1070,10 @@ import Observation
             userCellArrived(cell.text)
         }
         if let status = update.status {
+            let before = self.status?.model
             self.status = status
+            // Another model takes files otherwise: plan the tray again.
+            if before != status.model, !files.isEmpty { replan() }
             busy = status.busy
             requestedMode = nil
             if status.stats.turns > 0 { hasTurns = true }

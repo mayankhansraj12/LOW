@@ -302,7 +302,10 @@ struct StatusLineTests {
         #expect(model.status.hint == nil)
         Kit.type("# always run cargo fmt", into: model.composer)
         #expect(model.status.hint == "Enter saves this line to LOW.md")
-        model.composer.dropCount = 1
+        model.composer.dragging([model.composer.cwd + "/src/lexer.rs"])
         #expect(model.status.hint == "Drop to mention 1 file")
+        model.composer.dragging(["/Users/demo/Desktop/report.pdf"])
+        #expect(model.status.hint == "Drop to attach 1 file")
+        model.composer.dragging(nil)
     }
 }

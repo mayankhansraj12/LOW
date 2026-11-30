@@ -40,6 +40,9 @@ public struct FileTile: View {
     let tooltip: String?
     let onOpen: () -> Void
     let onRemove: () -> Void
+    /// The tray's focus, when it moves focus between its tiles itself.
+    var focus: FocusState<Int?>.Binding?
+    var focusID = 0
     @Environment(\.look) private var look
 
     public init(
@@ -61,7 +64,7 @@ public struct FileTile: View {
     /// The line under the name in this state.
     public var line: String {
         switch state {
-        case .reading: "Reading…"
+        case .reading: facts.isEmpty ? "Reading…" : facts
         case .choice, .refused: short ?? facts
         case .ready: facts
         }
@@ -74,7 +77,7 @@ public struct FileTile: View {
             Button(action: onOpen) {
                 Interactive { state in tile(state) }
             }
-            .pressReporting()
+            .modifier(TileFocus(focus: focus, id: focusID))
             .focusEffectDisabled()
             .activatesOnEnter(onOpen)
             .help(tooltip ?? name)
@@ -109,14 +112,21 @@ public struct FileTile: View {
                     } else if state == .refused {
                         LowIcon(.error, size: .mini).foregroundStyle(look.color(.error))
                     }
-                    Text(line)
-                        .lowFont(.small)
-                        .monospacedDigit()
-                        .foregroundStyle(
-                            look.color(state == .choice || state == .refused ? .text : .textMuted)
-                        )
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                    // The token part is last and never cut; the first parts give way.
+                    let parts = FileTile.split(line)
+                    let colour = look.color(
+                        state == .choice || state == .refused ? .text : .textMuted)
+                    HStack(spacing: 0) {
+                        Text(parts.lead)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let tokens = parts.tokens {
+                            Text(tokens).lineLimit(1).fixedSize()
+                        }
+                    }
+                    .lowFont(.small)
+                    .monospacedDigit()
+                    .foregroundStyle(colour)
                 }
             }
             Spacer(minLength: 0)
@@ -126,6 +136,21 @@ public struct FileTile: View {
         .contentShape(Rectangle())
         .background(s.isHovered ? look.layer(.hover) : Color.clear)
         .focusRing(s.isFocused, corner: Tokens.Radius.md)
+    }
+
+    /// The tile with the tray's focus, which moves between tiles with the arrow keys.
+    func focus(_ binding: FocusState<Int?>.Binding, id: Int) -> FileTile {
+        var tile = self
+        tile.focus = binding
+        tile.focusID = id
+        return tile
+    }
+
+    /// A facts line split before its token part ("1456 × 819 · 412 KB", " · ≈ 1.6K tok").
+    static func split(_ line: String) -> (lead: String, tokens: String?) {
+        guard line.hasSuffix(" tok"), let cut = line.range(of: " · ", options: .backwards)
+        else { return (line, nil) }
+        return (String(line[..<cut.lowerBound]), String(line[cut.lowerBound...]))
     }
 
     private var isReading: Bool {
@@ -240,6 +265,20 @@ struct FileWell: View {
             shape.fill(look.color(.background))
             if reading {
                 shape.fill(look.layer(.hover)).padding(4)
+            } else if let thumb, kind == .pdf {
+                // A PDF's first page: scaled to fit, on white, with a hairline.
+                ZStack {
+                    shape.fill(Color.white)
+                    Image(decorative: thumb, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(2)
+                }
+                .frame(width: side, height: side)
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        look.color(.borderSubtle), lineWidth: Tokens.Stroke.hairline))
             } else if let thumb {
                 Image(decorative: thumb, scale: 1)
                     .resizable()
@@ -253,5 +292,24 @@ struct FileWell: View {
         }
         .frame(width: side, height: side)
         .accessibilityHidden(true)
+    }
+}
+
+/// A tile's focus: the tray's own when it moves focus between its tiles, else the button's
+/// (`OwnFocus`). Either way the label draws the ring for the button's own focus only.
+struct TileFocus: ViewModifier {
+    let focus: FocusState<Int?>.Binding?
+    let id: Int
+
+    func body(content: Content) -> some View {
+        if let focus {
+            content
+                .buttonStyle(PressReporting())
+                .focusable(interactions: .activate)
+                .focused(focus, equals: id)
+                .environment(\.controlFocused, focus.wrappedValue == id)
+        } else {
+            content.pressReporting()
+        }
     }
 }
