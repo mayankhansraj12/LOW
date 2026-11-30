@@ -900,6 +900,9 @@ fn changed_file(c: &FileChangeSummary) -> ChangedFile {
         added: c.added,
         removed: c.removed,
         edits: c.edits,
+        hunks: c.hunks,
+        deleted: c.deleted,
+        binary: c.binary,
     }
 }
 

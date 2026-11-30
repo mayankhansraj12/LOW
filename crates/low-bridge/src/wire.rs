@@ -1221,6 +1221,16 @@ pub struct ChangedFile {
     pub removed: u32,
     /// Tool calls that changed it.
     pub edits: u32,
+    /// Its `@@` hunks from before the first change to now (0 for a binary file); absent
+    /// from an engine that does not count them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunks: Option<u32>,
+    /// It existed before and is gone now, so reverting it restores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// It is binary before or now: its diff has no lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
 }
 
 /// Proposed (`docs/bridge-protocol.md` section 16): the engine's answer to `Op`

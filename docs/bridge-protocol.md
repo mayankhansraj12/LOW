@@ -1091,11 +1091,19 @@ the call prints anything. A denied call finishes next, its summary saying `denie
 changed them, measured from each file's content before the session first changed it:
 
 ```json
-{"path":"benches/many0.rs","created":true,"added":23,"removed":0,"edits":1}
+{"path":"benches/many0.rs","created":true,"added":23,"removed":0,"edits":1,"hunks":1}
 ```
 
 `created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
-that changed it. The attach reply has the list as the engine counts it then; after that the
+that changed it. Three fields are left out at their defaults, and by older hosts (D1):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `hunks` | int? | The `@@` hunks of the file's diff (`session.op` `file_diff`) from before its first change to now; 0 for a binary file. The Review tab's totals ("2 of 6 kept") come from it, not from the diffs it has loaded. Absent: the app counts the hunks of the diffs it has. |
+| `deleted` | bool | The file existed before and is gone now, so reverting it restores it ("Restore this file…"). |
+| `binary` | bool | The file is binary before or now (a NUL byte in its first 8000): its diff is one "Binary files … differ" line. |
+
+The engine's `FileChanged` event carries the same three, so a tool's change keeps them current. Renames are not detected yet; a renamed file is a deleted one and a created one. The attach reply has the list as the engine counts it then; after that the
 whole list comes again whenever it changes. A tool's change replaces the file's row (or adds
 one at the end), a revert removes it, and a rewind that puts files back replaces the list.
 The counts are those of the file's last change: a file edited outside the session is

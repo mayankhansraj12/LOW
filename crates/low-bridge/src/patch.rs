@@ -837,6 +837,9 @@ mod property {
                     created: self.rng.bool(),
                     added: self.rng.u32(..9),
                     removed: self.rng.u32(..9),
+                    hunks: None,
+                    deleted: false,
+                    binary: false,
                 },
                 27 => Event::Changes {
                     files: vec![FileChangeSummary {

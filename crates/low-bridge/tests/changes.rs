@@ -50,6 +50,10 @@ fn file(path: &str, created: bool, added: u32, removed: u32, edits: u32) -> Chan
         added,
         removed,
         edits,
+        // Every change these tests make is one hunk.
+        hunks: Some(1),
+        deleted: false,
+        binary: false,
     }
 }
 

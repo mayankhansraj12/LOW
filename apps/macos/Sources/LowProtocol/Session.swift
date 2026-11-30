@@ -883,14 +883,56 @@ public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
     public var removed: Int
     /// Tool calls that changed it.
     public var edits: Int
+    /// Its `@@` hunks from before the first change to now (0 for a binary file); nil from a
+    /// host that does not count them, when the Review tab counts the diffs it has loaded.
+    public var hunks: Int?
+    /// It existed before and is gone now, so reverting it restores it.
+    public var deleted: Bool
+    /// It is binary before or now: its diff has no lines.
+    public var binary: Bool
 
     public var id: String { path }
 
-    public init(path: String, created: Bool = false, added: Int, removed: Int, edits: Int = 1) {
+    public init(
+        path: String, created: Bool = false, added: Int, removed: Int, edits: Int = 1,
+        hunks: Int? = nil, deleted: Bool = false, binary: Bool = false
+    ) {
         self.path = path
         self.created = created
         self.added = added
         self.removed = removed
         self.edits = edits
+        self.hunks = hunks
+        self.deleted = deleted
+        self.binary = binary
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path, created, added, removed, edits, hunks, deleted, binary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        created = try c.decode(Bool.self, forKey: .created)
+        added = try c.decode(Int.self, forKey: .added)
+        removed = try c.decode(Int.self, forKey: .removed)
+        edits = try c.decode(Int.self, forKey: .edits)
+        hunks = try c.decodeIfPresent(Int.self, forKey: .hunks)
+        deleted = try c.decodeIfPresent(Bool.self, forKey: .deleted) ?? false
+        binary = try c.decodeIfPresent(Bool.self, forKey: .binary) ?? false
+    }
+
+    /// The three later fields are left out at their defaults, as the host leaves them out.
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(path, forKey: .path)
+        try c.encode(created, forKey: .created)
+        try c.encode(added, forKey: .added)
+        try c.encode(removed, forKey: .removed)
+        try c.encode(edits, forKey: .edits)
+        try c.encodeIfPresent(hunks, forKey: .hunks)
+        if deleted { try c.encode(deleted, forKey: .deleted) }
+        if binary { try c.encode(binary, forKey: .binary) }
     }
 }

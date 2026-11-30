@@ -193,6 +193,7 @@ mod tests {
             added: 1,
             removed: 0,
             edits: 1,
+            ..Default::default()
         }
     }
 

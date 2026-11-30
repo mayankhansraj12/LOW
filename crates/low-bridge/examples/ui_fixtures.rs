@@ -297,6 +297,9 @@ fn attached(s: &AppState) -> SessionState {
                 added: c.added,
                 removed: c.removed,
                 edits: c.edits,
+                hunks: c.hunks,
+                deleted: c.deleted,
+                binary: c.binary,
             })
             .collect(),
         pins: s.pins.clone(),
