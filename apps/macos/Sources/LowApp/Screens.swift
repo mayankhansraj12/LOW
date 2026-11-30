@@ -286,9 +286,7 @@ enum Screens {
         let host = try require(app.client as? FakeHost, "the fake host")
         let url = ui.appendingPathComponent("usage-summary.json")
         let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
-        host.reply(
-            RPC.UsageSummary.self,
-            with: try require(all["by_model"], "by_model").decode(UsageSummary.self))
+        host.replyUsage(try require(all["by_model"], "by_model").decode(UsageSummary.self))
         app.openUsage("week")
         await app.usage.settled()
         await host.settle()

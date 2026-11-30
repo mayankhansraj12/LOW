@@ -387,7 +387,12 @@ public enum UsageWords {
                 cachedPercent(u).map { "\(count(u.cacheRead)) · \($0) %" } ?? count(u.cacheRead)
             ),
         ]
-        if u.cacheWrite > 0 { out.append(("Cache writes", count(u.cacheWrite))) }
+        if u.cacheWrite > 0 {
+            out.append(("Cache writes", count(u.cacheWrite)))
+        } else if u.cacheWriteReported == false {
+            // The route does not report its cache writes: unknown, not none.
+            out.append(("Cache writes", "—"))
+        }
         out.append(("Output tokens", count(u.output)))
         if let r = u.reasoning, r > 0 { out.append(("Reasoning tokens", count(r))) }
         out.append(("Requests", count(t.requests)))

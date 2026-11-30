@@ -85,6 +85,48 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         }
     }
 
+    /// Answer `usage.summary` from `summary` for the range each query asks (bug 16): the
+    /// query's own `from` and `to`, else its range ending on the summary's last day (Today
+    /// 1 day, Week 7, Month 30, Year 365, All the summary's own span). The answer carries
+    /// those dates and a day point for every day of them: the summary's where it has one,
+    /// else an empty one. The totals and rows stay the summary's.
+    public func replyUsage(_ summary: UsageSummary) {
+        on(RPC.UsageSummary.self) { query in
+            FakeHost.usage(summary, for: query)
+        }
+    }
+
+    /// `summary` as an answer to `query` (see `replyUsage`).
+    public nonisolated static func usage(_ summary: UsageSummary, for query: UsageQuery)
+        -> UsageSummary
+    {
+        guard let last = UsageDays.number(summary.to) else { return summary }
+        let span: Int? =
+            switch query.range {
+            case .day: 1
+            case .week: 7
+            case .month: 30
+            case .year: 365
+            case .all, .unknown, nil: nil
+            }
+        let from =
+            query.from.flatMap(UsageDays.number)
+            ?? span.map { last - $0 + 1 } ?? UsageDays.number(summary.from) ?? last
+        let to = query.to.flatMap(UsageDays.number) ?? last
+        guard from <= to else { return summary }
+        var out = summary
+        out.from = UsageDays.day(from)
+        out.to = UsageDays.day(to)
+        if summary.seriesUnit == .day {
+            let byKey = Dictionary(summary.series.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            out.series = (from...to).map { n in
+                let key = UsageDays.day(n)
+                return byKey[key] ?? UsagePoint(key: key)
+            }
+        }
+        return out
+    }
+
     /// A report as `app.diagnostics` sends it from a host run with `--mock`: `low doctor`'s
     /// headings, no llama-server, no key.
     public static let diagnosticsReport = """
@@ -266,4 +308,29 @@ private final class ScratchCount: @unchecked Sendable {
     private var n = 0
 
     func next() -> Int { lock.withLock { n += 1; return n } }
+}
+
+/// Days as numbers for the fake host's ranges: `2026-11-29` and back, in UTC.
+enum UsageDays {
+    private static let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+
+    /// Days since 1970-01-01.
+    static func number(_ day: String) -> Int? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+            let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        else { return nil }
+        return Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
+    }
+
+    /// `YYYY-MM-DD` of a day number.
+    static func day(_ n: Int) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(n) * 86_400)
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
 }

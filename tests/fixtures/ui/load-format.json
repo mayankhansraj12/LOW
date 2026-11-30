@@ -1,5 +1,5 @@
 {
-  "about": "The load sequence's words (ui-spec.md 5.10; low_view::format::load_line, load_stage_words, per_turn). The Mac app checks the same cases. LOW_BLESS=1 cargo test -p low-view --lib format:: rewrites the outputs.",
+  "about": "The load sequence's words (ui-spec.md 5.10; low_view::format::load_line, load_stage_words, per_turn; the stage bar of low_view::app::models::load_view in `segments`). The Mac app checks the same cases. LOW_BLESS=1 cargo test -p low-view --lib format:: rewrites the outputs.",
   "lines": [
     {
       "case": "a recorded load, nine seconds left",
@@ -70,6 +70,146 @@
       "text": null,
       "total": 5000,
       "turns": null
+    }
+  ],
+  "segments": [
+    {
+      "bar": [
+        [
+          "Start",
+          "live"
+        ],
+        [
+          "Read",
+          "ahead"
+        ],
+        [
+          "Load",
+          "ahead"
+        ],
+        [
+          "Warm",
+          "ahead"
+        ]
+      ],
+      "case": "before the first stage",
+      "progress": null,
+      "stage": null
+    },
+    {
+      "bar": [
+        [
+          "Start",
+          "passed"
+        ],
+        [
+          "Read",
+          "live"
+        ],
+        [
+          "Load",
+          "ahead"
+        ],
+        [
+          "Warm",
+          "ahead"
+        ]
+      ],
+      "case": "reading, no record",
+      "progress": null,
+      "stage": "read"
+    },
+    {
+      "bar": [
+        [
+          "Start",
+          "passed"
+        ],
+        [
+          "Read",
+          "passed"
+        ],
+        [
+          "Load",
+          0.4
+        ],
+        [
+          "Warm",
+          "ahead"
+        ]
+      ],
+      "case": "the weights, 0.6 of the whole load",
+      "progress": 0.6,
+      "stage": "weights"
+    },
+    {
+      "bar": [
+        [
+          "Start",
+          "passed"
+        ],
+        [
+          "Read",
+          "passed"
+        ],
+        [
+          "Load",
+          0.8
+        ],
+        [
+          "Warm",
+          "ahead"
+        ]
+      ],
+      "case": "setting up is drawn as Load",
+      "progress": 0.7,
+      "stage": "setup"
+    },
+    {
+      "bar": [
+        [
+          "Start",
+          "passed"
+        ],
+        [
+          "Read",
+          "passed"
+        ],
+        [
+          "Load",
+          "passed"
+        ],
+        [
+          "Warm",
+          0.6
+        ]
+      ],
+      "case": "warming, near the end",
+      "progress": 0.9,
+      "stage": "warm"
+    },
+    {
+      "bar": [
+        [
+          "Start",
+          "passed"
+        ],
+        [
+          "Read",
+          "passed"
+        ],
+        [
+          "Load",
+          "passed"
+        ],
+        [
+          "Warm",
+          0.6
+        ]
+      ],
+      "case": "a stray share past 0.9",
+      "progress": 1.0,
+      "stage": "warm"
     }
   ],
   "send_now": "Send now",

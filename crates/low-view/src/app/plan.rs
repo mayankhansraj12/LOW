@@ -7,7 +7,7 @@
 //! to the next `todo` call, are that item's. The Mac app ports this file.
 
 use crate::format;
-use crate::group::verb_and_argument;
+use crate::group::{calls_title, verb_and_argument};
 use crate::state::{Cell, CellKind};
 use low_types::{Todo, TodoStatus};
 
@@ -24,6 +24,59 @@ pub struct PlanRow {
     pub actions: usize,
     /// The transcript cell a click scrolls to: its first step's.
     pub cell: Option<usize>,
+    /// Its tool calls, as transcript cells, in order: what a click on the row lists.
+    pub calls: Vec<usize>,
+}
+
+/// One line of what a step did, under its row in the Plan tab ("edit  tests/parser.rs"):
+/// a click scrolls the transcript there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivityRow {
+    /// The tool's verb in `code_small` ("edit", "read", "bash").
+    pub verb: String,
+    /// What it acted on ("tests/parser.rs").
+    pub argument: String,
+    /// The transcript cell.
+    pub cell: usize,
+}
+
+/// The live step shows its last this many trace rows (D2, the Plan wireframe).
+pub const LIVE_ROWS: usize = 3;
+
+/// A step's activity as rows: each of its tool calls, in order. A done step lists them
+/// all when opened; the live one its last [`LIVE_ROWS`] ([`live_rows`]).
+pub fn activity(row: &PlanRow, cells: &[Cell]) -> Vec<ActivityRow> {
+    row.calls
+        .iter()
+        .filter_map(|&i| {
+            let c = cells.get(i)?;
+            let (verb, argument) = verb_and_argument(&c.title);
+            Some(ActivityRow {
+                verb: verb.to_string(),
+                argument: argument.to_string(),
+                cell: i,
+            })
+        })
+        .collect()
+}
+
+/// The live step's last [`LIVE_ROWS`] rows.
+pub fn live_rows(row: &PlanRow, cells: &[Cell]) -> Vec<ActivityRow> {
+    let all = activity(row, cells);
+    let skip = all.len().saturating_sub(LIVE_ROWS);
+    all.into_iter().skip(skip).collect()
+}
+
+/// A step's one-line summary under its title ("Explored 2 files, 1 search"), from its
+/// calls as a step's title is (`group::calls_title`); `None` before it has any.
+pub fn activity_summary(row: &PlanRow, cells: &[Cell]) -> Option<String> {
+    let calls: Vec<usize> = row
+        .calls
+        .iter()
+        .copied()
+        .filter(|&i| i < cells.len())
+        .collect();
+    (!calls.is_empty()).then(|| calls_title(cells, &calls))
 }
 
 /// The rows of `todos`, with what the transcript's `cells` say about each: the tool calls
@@ -38,6 +91,7 @@ pub fn rows(todos: &[Todo], cells: &[Cell]) -> Vec<PlanRow> {
             elapsed_ms: None,
             actions: 0,
             cell: None,
+            calls: Vec::new(),
         })
         .collect();
     let mut current: Option<usize> = None;
@@ -57,6 +111,7 @@ pub fn rows(todos: &[Todo], cells: &[Cell]) -> Vec<PlanRow> {
         };
         if c.kind == CellKind::Tool {
             row.actions += 1;
+            row.calls.push(i);
         }
         *row.elapsed_ms.get_or_insert(0) += ms;
         row.cell.get_or_insert(i);
@@ -312,5 +367,19 @@ mod tests {
         assert_eq!(meta(&r[1]).as_deref(), Some("live · 1"));
         assert_eq!(spoken(&r[1]), "in progress, 1 action");
         assert_eq!((r[2].elapsed_ms, r[2].cell), (None, None));
+        // A done step lists its steps; the live one its last three.
+        let done = activity(&r[0], &cells);
+        assert_eq!(
+            done.iter()
+                .map(|a| (a.verb.as_str(), a.argument.as_str(), a.cell))
+                .collect::<Vec<_>>(),
+            [("read", "src/lexer.rs", 3), ("grep", "peek", 5)]
+        );
+        assert_eq!(
+            activity_summary(&r[0], &cells).as_deref(),
+            Some("Explored 1 file, 1 search")
+        );
+        assert_eq!(live_rows(&r[1], &cells).len(), 1);
+        assert_eq!(activity_summary(&r[2], &cells), None);
     }
 }

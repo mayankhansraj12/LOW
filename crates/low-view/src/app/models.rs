@@ -19,8 +19,8 @@ use low_types::overview::{
     CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles, RunningServer,
 };
 use low_types::{
-    BenchResult, ContextMeter, JobEvent, JobId, JobSpec, LocalState, ModelRow, ModelRowSource,
-    PulledModel, SessionId, SessionStatus, UnfinishedJob,
+    BenchResult, ContextMeter, JobEvent, JobId, JobSpec, LoadStage, LocalState, ModelRow,
+    ModelRowSource, PulledModel, SessionId, SessionStatus, UnfinishedJob,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1306,6 +1306,141 @@ pub fn would_use(m: &InstalledModel) -> Option<String> {
     ))
 }
 
+// ---------------------------------------------------------------------------------------
+// The load sequence (ui-spec.md 5.10)
+
+/// The four segments the load sequence draws. The host reports five stages; `Weights` and
+/// `Setup` are both drawn as [`LoadSegment::Load`] (R2: 3 to 7 s pass between them with
+/// no marker). The Mac's `LoadSegment.of` is the same mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LoadSegment {
+    Start,
+    Read,
+    Load,
+    Warm,
+}
+
+impl LoadSegment {
+    pub const ALL: [LoadSegment; 4] = [Self::Start, Self::Read, Self::Load, Self::Warm];
+
+    /// The segment a host stage is drawn in; before the first stage, `Start`.
+    pub fn of(stage: Option<LoadStage>) -> LoadSegment {
+        match stage {
+            None | Some(LoadStage::Start) => Self::Start,
+            Some(LoadStage::Read) => Self::Read,
+            Some(LoadStage::Weights | LoadStage::Setup) => Self::Load,
+            Some(LoadStage::Warm) => Self::Warm,
+        }
+    }
+
+    /// Its word under the bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::Read => "Read",
+            Self::Load => "Load",
+            Self::Warm => "Warm",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+/// How one segment of the stage bar is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SegmentFill {
+    /// Passed: `ink`.
+    Passed,
+    /// The live one: `accent` filled to this share of the segment, or, with no recorded
+    /// load to measure against (`None`), filled whole in `accent_soft`.
+    Live(Option<f32>),
+    /// Not reached: `border`.
+    Ahead,
+}
+
+/// The load sequence of one model, as both apps draw it: the words, the four segments and
+/// the memory parts that fill as the stages pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadView {
+    pub model: String,
+    /// "Loading bonsai-2.5-27b · about 9 s left" (`format::load_line`).
+    pub words: String,
+    pub segments: [(LoadSegment, SegmentFill); 4],
+    /// The share of the whole load done, never past 0.9 before Ready; `None` without a
+    /// record.
+    pub progress: Option<f32>,
+    pub eta_ms: Option<u64>,
+    /// What the server's memory breakdown says the model takes, once it has said it.
+    pub parts: Option<low_types::LoadParts>,
+}
+
+/// The load view of `model` at `stage`, `elapsed_secs` after the load started.
+/// `progress` is the share of the whole load against the last recorded load; the live
+/// segment's fill is that share over the four equal segments.
+pub fn load_view(
+    model: &str,
+    stage: Option<LoadStage>,
+    progress: Option<f32>,
+    eta_ms: Option<u64>,
+    elapsed_secs: f64,
+    parts: Option<low_types::LoadParts>,
+) -> LoadView {
+    let live = LoadSegment::of(stage).index();
+    let progress = progress
+        .filter(|p| p.is_finite())
+        .map(|p| p.clamp(0.0, 0.9));
+    let n = LoadSegment::ALL.len() as f32;
+    let segments = LoadSegment::ALL.map(|seg| {
+        let i = seg.index();
+        let fill = if i < live {
+            SegmentFill::Passed
+        } else if i == live {
+            SegmentFill::Live(progress.map(|p| (p * n - i as f32).clamp(0.0, 1.0)))
+        } else {
+            SegmentFill::Ahead
+        };
+        (seg, fill)
+    });
+    LoadView {
+        model: model.to_string(),
+        words: format::load_line(model, stage, eta_ms, elapsed_secs),
+        segments,
+        progress,
+        eta_ms,
+        parts,
+    }
+}
+
+impl LoadView {
+    /// The view of a session's loading model (`AppState.loading`).
+    pub fn of_session(l: &crate::state::Loading, elapsed_secs: f64) -> LoadView {
+        load_view(&l.model, l.stage, l.progress, l.eta_ms, elapsed_secs, None)
+    }
+
+    /// The view of a local model in the model list, when it is loading.
+    pub fn of_local(model: &str, state: &LocalState, elapsed_secs: f64) -> Option<LoadView> {
+        match state {
+            LocalState::Loading {
+                stage,
+                progress,
+                eta_ms,
+                parts,
+                ..
+            } => Some(load_view(
+                model,
+                *stage,
+                *progress,
+                *eta_ms,
+                elapsed_secs,
+                *parts,
+            )),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2189,5 +2324,49 @@ mod tests {
         assert_eq!(s.speeds("granite"), (None, None));
         s.start_failed(&spec, "no host".into());
         assert_eq!(s.benches["granite"], BenchState::Failed("no host".into()));
+    }
+
+    /// The stage bar of `tests/fixtures/ui/load-format.json`'s `segments` (the Mac app
+    /// draws the same; LOW_BLESS=1 writes the outputs).
+    #[test]
+    fn the_stage_bar_is_the_fixture_s() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ui/load-format.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let bless = std::env::var_os("LOW_BLESS").is_some();
+        let mut wrong = Vec::new();
+        for c in doc["segments"].as_array_mut().unwrap() {
+            let stage: Option<LoadStage> = serde_json::from_value(c["stage"].clone()).unwrap();
+            let progress = c["progress"].as_f64().map(|p| p as f32);
+            let v = load_view("m", stage, progress, None, 0.0, None);
+            let got: Vec<serde_json::Value> = v
+                .segments
+                .iter()
+                .map(|(seg, fill)| {
+                    let fill = match fill {
+                        SegmentFill::Passed => serde_json::json!("passed"),
+                        SegmentFill::Ahead => serde_json::json!("ahead"),
+                        SegmentFill::Live(None) => serde_json::json!("live"),
+                        SegmentFill::Live(Some(f)) => {
+                            serde_json::json!((f64::from(*f) * 100.0).round() / 100.0)
+                        }
+                    };
+                    serde_json::json!([seg.label(), fill])
+                })
+                .collect();
+            let got = serde_json::Value::from(got);
+            if bless {
+                c["bar"] = got;
+            } else if c["bar"] != got {
+                wrong.push(c["case"].to_string());
+            }
+        }
+        if bless {
+            std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+        }
+        assert!(wrong.is_empty(), "differ from load-format.json: {wrong:?}");
+        assert_eq!(LoadSegment::of(Some(LoadStage::Setup)), LoadSegment::Load);
+        assert_eq!(LoadSegment::of(None), LoadSegment::Start);
     }
 }

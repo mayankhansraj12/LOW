@@ -389,6 +389,7 @@
           "label": "Spend",
           "metric": "cost",
           "note": "ChatGPT plan: about $0.548 at API prices",
+          "note2": "",
           "spoken": "$2.45, ChatGPT plan: about $0.548 at API prices",
           "value": "$2.45"
         },
@@ -396,6 +397,7 @@
           "label": "Tokens",
           "metric": "tokens",
           "note": "5.9M input · 185K output",
+          "note2": "",
           "spoken": "6.1M, 5.9M input · 185K output",
           "value": "6.1M"
         },
@@ -403,13 +405,15 @@
           "label": "Cache",
           "metric": "cache",
           "note": "saved $13.95",
-          "spoken": "62 percent cached, saved $13.95",
+          "note2": "writes 61K",
+          "spoken": "62 percent cached, saved $13.95, writes 61K",
           "value": "62 % cached"
         },
         {
           "label": "Speed",
           "metric": null,
           "note": "1.4 s to first token",
+          "note2": "",
           "spoken": "27 tok/s, 1.4 s to first token",
           "value": "27 tok/s"
         },
@@ -417,6 +421,7 @@
           "label": "Work",
           "metric": "requests",
           "note": "1 h 27 min · 3 retried",
+          "note2": "",
           "spoken": "412 requests, 1 h 27 min · 3 retried",
           "value": "412 requests"
         }
@@ -431,6 +436,7 @@
           "label": "Spend",
           "metric": "cost",
           "note": "ChatGPT plan: about $0.548 at API prices",
+          "note2": "",
           "spoken": "$2.49, ChatGPT plan: about $0.548 at API prices",
           "value": "$2.49"
         },
@@ -438,6 +444,7 @@
           "label": "Tokens",
           "metric": "tokens",
           "note": "5.9M input · 185K output",
+          "note2": "",
           "spoken": "6.1M, 5.9M input · 185K output",
           "value": "6.1M"
         },
@@ -445,13 +452,15 @@
           "label": "Cache",
           "metric": "cache",
           "note": "3.7M cached",
-          "spoken": "62 percent cached, 3.7M cached",
+          "note2": "writes 61K",
+          "spoken": "62 percent cached, 3.7M cached, writes 61K",
           "value": "62 % cached"
         },
         {
           "label": "Speed",
           "metric": null,
           "note": "",
+          "note2": "",
           "spoken": "Not measured",
           "value": "Not measured"
         },
@@ -459,6 +468,7 @@
           "label": "Work",
           "metric": "requests",
           "note": "1 h 27 min · 3 retried",
+          "note2": "",
           "spoken": "412 requests, 1 h 27 min · 3 retried",
           "value": "412 requests"
         }
@@ -484,6 +494,7 @@
           "label": "Spend",
           "metric": "cost",
           "note": "ChatGPT plan: about $0.548 at API prices",
+          "note2": "",
           "spoken": "$2.45, ChatGPT plan: about $0.548 at API prices",
           "value": "$2.45"
         },
@@ -491,6 +502,7 @@
           "label": "Tokens",
           "metric": "tokens",
           "note": "2.2M input · 185K output",
+          "note2": "",
           "spoken": "2.4M, 2.2M input · 185K output",
           "value": "2.4M"
         },
@@ -498,13 +510,15 @@
           "label": "Cache",
           "metric": "cache",
           "note": "nothing cached",
-          "spoken": "0 percent cached, nothing cached",
+          "note2": "writes 0",
+          "spoken": "0 percent cached, nothing cached, writes 0",
           "value": "0 % cached"
         },
         {
           "label": "Speed",
           "metric": null,
           "note": "1.4 s to first token",
+          "note2": "",
           "spoken": "27 tok/s, 1.4 s to first token",
           "value": "27 tok/s"
         },
@@ -512,6 +526,7 @@
           "label": "Work",
           "metric": "requests",
           "note": "1 h 27 min · 3 retried",
+          "note2": "",
           "spoken": "412 requests, 1 h 27 min · 3 retried",
           "value": "412 requests"
         }
@@ -685,6 +700,7 @@
           "label": "Spend",
           "metric": "cost",
           "note": "estimate",
+          "note2": "",
           "spoken": "$0.000, estimate",
           "value": "$0.000"
         },
@@ -692,6 +708,7 @@
           "label": "Tokens",
           "metric": "tokens",
           "note": "0 input · 0 output",
+          "note2": "",
           "spoken": "0, 0 input · 0 output",
           "value": "0"
         },
@@ -699,6 +716,7 @@
           "label": "Cache",
           "metric": "cache",
           "note": "",
+          "note2": "",
           "spoken": "0 percent cached",
           "value": "0 % cached"
         },
@@ -706,6 +724,7 @@
           "label": "Speed",
           "metric": null,
           "note": "",
+          "note2": "",
           "spoken": "Not measured",
           "value": "Not measured"
         },
@@ -713,8 +732,64 @@
           "label": "Work",
           "metric": "requests",
           "note": "0 s",
+          "note2": "",
           "spoken": "0 requests, 0 s",
           "value": "0 requests"
+        }
+      ]
+    },
+    {
+      "case": "per turn, writes not reported",
+      "summary": "by_model",
+      "patch": {
+        "total": {
+          "turns": 12,
+          "usage": {
+            "cache_write": 0,
+            "cache_write_reported": false
+          }
+        }
+      },
+      "tiles": [
+        {
+          "label": "Spend",
+          "metric": "cost",
+          "note": "ChatGPT plan: about $0.548 at API prices",
+          "note2": "$0.204 per turn",
+          "spoken": "$2.45, ChatGPT plan: about $0.548 at API prices, $0.204 per turn",
+          "value": "$2.45"
+        },
+        {
+          "label": "Tokens",
+          "metric": "tokens",
+          "note": "5.9M input · 185K output",
+          "note2": "504K per turn",
+          "spoken": "6M, 5.9M input · 185K output, 504K per turn",
+          "value": "6M"
+        },
+        {
+          "label": "Cache",
+          "metric": "cache",
+          "note": "saved $13.95",
+          "note2": "writes —",
+          "spoken": "62 percent cached, saved $13.95, writes —",
+          "value": "62 % cached"
+        },
+        {
+          "label": "Speed",
+          "metric": null,
+          "note": "1.4 s to first token",
+          "note2": "",
+          "spoken": "27 tok/s, 1.4 s to first token",
+          "value": "27 tok/s"
+        },
+        {
+          "label": "Work",
+          "metric": "requests",
+          "note": "1 h 27 min · 3 retried",
+          "note2": "12 turns",
+          "spoken": "412 requests, 1 h 27 min · 3 retried, 12 turns",
+          "value": "412 requests"
         }
       ]
     }
@@ -1905,6 +1980,62 @@
           "$0.242 · 2 requests have no price"
         ]
       ]
+    },
+    {
+      "case": "cache writes not reported",
+      "summary": "by_model",
+      "row": null,
+      "reprice": false,
+      "patch": {
+        "total": {
+          "usage": {
+            "cache_write": 0,
+            "cache_write_reported": false
+          }
+        }
+      },
+      "details": [
+        [
+          "Input tokens",
+          "5,860,000"
+        ],
+        [
+          "Cached tokens",
+          "3,680,000 · 62 %"
+        ],
+        [
+          "Cache writes",
+          "—"
+        ],
+        [
+          "Output tokens",
+          "185,000"
+        ],
+        [
+          "Reasoning tokens",
+          "21,000"
+        ],
+        [
+          "Requests",
+          "412"
+        ],
+        [
+          "First token",
+          "1.4 s"
+        ],
+        [
+          "Output speed",
+          "27 tok/s"
+        ],
+        [
+          "Saved by the cache",
+          "$13.95"
+        ],
+        [
+          "Cost",
+          "$2.45 · 12 requests have no price"
+        ]
+      ]
     }
   ],
   "row_cells": [
@@ -3002,5 +3133,141 @@
         ]
       ]
     }
-  ]
+  ],
+  "geometry": {
+    "bar_date": [
+      [
+        "2026-11-23",
+        "Mon 23"
+      ],
+      [
+        "2026-11-29",
+        "Sun 29"
+      ]
+    ],
+    "bar_width": [
+      [
+        1.0,
+        1.0
+      ],
+      [
+        4.0,
+        3.0
+      ],
+      [
+        9.0,
+        6.0
+      ],
+      [
+        12.0,
+        7.0
+      ],
+      [
+        20.0,
+        12.0
+      ],
+      [
+        40.0,
+        24.0
+      ],
+      [
+        66.5,
+        39.0
+      ],
+      [
+        118.0,
+        40.0
+      ],
+      [
+        580.0,
+        40.0
+      ]
+    ],
+    "date_step": [
+      [
+        1,
+        1
+      ],
+      [
+        7,
+        1
+      ],
+      [
+        14,
+        1
+      ],
+      [
+        15,
+        2
+      ],
+      [
+        30,
+        3
+      ],
+      [
+        31,
+        3
+      ],
+      [
+        92,
+        7
+      ]
+    ],
+    "gridlines": [
+      [
+        0.0,
+        "0"
+      ],
+      [
+        0.5,
+        "$0.267"
+      ],
+      [
+        1.0,
+        "$0.534"
+      ]
+    ],
+    "legend_foot": [
+      [
+        [
+          "gpt-5.2 (plan)"
+        ],
+        "1 model has no cost here: gpt-5.2 (plan)"
+      ],
+      [
+        [
+          "bonsai-2.5-27b",
+          "granite (no price)"
+        ],
+        "2 models have no cost here: bonsai-2.5-27b, granite (no price)"
+      ]
+    ],
+    "spark_shown": [
+      [
+        [
+          1.0,
+          1.0,
+          1.0
+        ],
+        false
+      ],
+      [
+        [
+          1.0,
+          null,
+          2.0,
+          1.0
+        ],
+        false
+      ],
+      [
+        [
+          1.0,
+          2.0,
+          3.0
+        ],
+        true
+      ]
+    ]
+  }
 }

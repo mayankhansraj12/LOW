@@ -101,7 +101,8 @@ struct UsageWordsTests {
                         tiles.map {
                             [
                                 "label": Self.s($0.label), "value": Self.s($0.value),
-                                "note": Self.s($0.note), "metric": Self.s($0.metric?.rawValue),
+                                "note": Self.s($0.note), "note2": Self.s($0.note2),
+                                "metric": Self.s($0.metric?.rawValue),
                                 "spoken": Self.s($0.spoken),
                             ]
                         })

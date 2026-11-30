@@ -19,6 +19,9 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
     /// "$2.45", "6.1M", "62 % cached", "26.8 tok/s", "412 requests".
     public var value: String
     public var note: String
+    /// The note's second line (`low_view::usage::Tile::note2`): a tile's note is exactly
+    /// two lines, so tiles in a row line up (bug 18); empty when there is nothing to say.
+    public var note2: String = ""
     /// The sparkline, each point 0 to 1 of its height; `nil` where a bucket has no figure.
     public var spark: [Double?]
     public var metric: UsageModel.Metric?
@@ -28,7 +31,16 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
     /// API prices", "62 percent cached, saved $13.95".
     public var spoken: String {
         let v = value.replacingOccurrences(of: " %", with: " percent")
-        return note.isEmpty ? v : "\(v), \(note)"
+        return ([v] + [note, note2].filter { !$0.isEmpty }).joined(separator: ", ")
+    }
+
+    /// The words after a figure divided by turns (`low_view::format::PER_TURN`).
+    public static let perTurn = "per turn"
+
+    /// A count of cache writes: "—" when the route does not report them
+    /// (`low_view::format::cache_writes`).
+    public static func cacheWrites(_ u: Usage) -> String {
+        u.cacheWrite == 0 && u.cacheWriteReported == false ? "—" : UsageWords.compact(u.cacheWrite)
     }
 
     /// The tiles of a summary (`low_view::usage::tiles`); with `reprice`, Spend at today's
@@ -61,10 +73,21 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
         var work = UsageWords.duration(ms: t.wallMs)
         if t.retries > 0 { work += " · \(UsageWords.count(t.retries)) retried" }
 
+        // The second lines: per turn where the turns are known, and the cache writes.
+        let turns = (t.turns ?? 0) > 0 ? t.turns : nil
+        var spend2 = ""
+        if let cost, let turns { spend2 = "\(UsageWords.money(cost / Double(turns))) \(perTurn)" }
+        var tokens2 = ""
+        if let turns { tokens2 = "\(UsageWords.compact((input + t.usage.output) / turns)) \(perTurn)" }
+        let cache2 =
+            input > 0 || t.usage.cacheWriteReported == false ? "writes \(cacheWrites(t.usage))" : ""
+        var work2 = ""
+        if let turns { work2 = turns == 1 ? "1 turn" : "\(UsageWords.count(turns)) turns" }
+
         return [
             UsageTile(
                 kind: .spend, label: "Spend", value: UsageWords.money(cost ?? 0),
-                note: costNote,
+                note: costNote, note2: spend2,
                 spark: UsageSpark.points(
                     points.map { UsageSeries.value($0.totals, .cost, now: reprice) }),
                 metric: .cost),
@@ -73,12 +96,13 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
                 value: UsageWords.compact(input + t.usage.output),
                 note:
                     "\(UsageWords.compact(input)) input · \(UsageWords.compact(t.usage.output)) output",
+                note2: tokens2,
                 spark: UsageSpark.points(points.map { UsageSeries.value($0.totals, .tokens) }),
                 metric: .tokens),
             UsageTile(
                 kind: .cache, label: "Cache",
                 value: "\(UsageWords.cachedPercent(t.usage) ?? 0) % cached",
-                note: cacheNote,
+                note: cacheNote, note2: cache2,
                 spark: UsageSpark.points(
                     points.map { p in
                         let prompt = UsageWords.read(p.totals.usage)
@@ -91,6 +115,7 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
                 metric: nil),
             UsageTile(
                 kind: .work, label: "Work", value: UsageWords.requests(t.requests), note: work,
+                note2: work2,
                 spark: UsageSpark.points(points.map { Double($0.totals.requests) }),
                 metric: .requests),
         ]

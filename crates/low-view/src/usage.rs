@@ -744,8 +744,14 @@ pub fn record_cost(r: &UsageRecord) -> CostCell {
 pub const CHART_RECTS: usize = 400;
 /// The rectangles the chart keeps for the hover column and the crosshair.
 const OVERLAY_RECTS: usize = 2;
-/// A bar is at most this thick; the rest of its column is air (dataviz).
-pub const BAR_MAX_W: f32 = 24.0;
+/// A bar is at most this thick; the rest of its column is air (ui-spec.md 6.13, D2).
+pub const BAR_MAX_W: f32 = 40.0;
+/// A bar is at least this thick while its column has the room.
+pub const BAR_MIN_W: f32 = 6.0;
+/// A bar takes this share of its column: `clamp(slot × 0.6, 6, 40)`.
+pub const BAR_SHARE: f32 = 0.6;
+/// A date under every bar up to this many bars, every nth beyond.
+pub const DATED_BARS: usize = 14;
 /// The surface gap between the segments of a stack.
 pub const SEGMENT_GAP: f32 = 2.0;
 /// The rounding of a bar's data end; its baseline end stays square.
@@ -962,6 +968,150 @@ pub fn parts(
 }
 
 /// The gap between bars for the room each has.
+/// The thickness of a bar in a column `slot` wide, in whole points:
+/// `clamp(slot × 0.6, 6, 40)`, and never wider than the column less its air.
+pub fn bar_width(slot: f32) -> f32 {
+    let air = (slot - bar_gap(slot)).floor().max(1.0);
+    (slot * BAR_SHARE)
+        .clamp(BAR_MIN_W, BAR_MAX_W)
+        .floor()
+        .min(air)
+}
+
+/// Every how many bars a date is written under the chart: each bar up to
+/// [`DATED_BARS`], then every nth so at most about 14 are written.
+pub fn date_step(bars: usize) -> usize {
+    if bars <= DATED_BARS {
+        1
+    } else {
+        bars.div_ceil(DATED_BARS)
+    }
+}
+
+/// The date under a bar: "Mon 23" for a day, else the bucket's short label.
+pub fn bar_date(key: &str, unit: SeriesUnit) -> String {
+    match unit {
+        SeriesUnit::Day => match day_number(key) {
+            Some(n) => {
+                let (_, _, d) = civil_from_days(n);
+                format!("{} {d}", WEEKDAYS[(n + 3).rem_euclid(7) as usize])
+            }
+            None => key.to_string(),
+        },
+        _ => bucket_label(key, unit),
+    }
+}
+
+/// One of the chart's three gridlines (0, half, max), in `border_subtle`, labelled in
+/// `micro` `text_disabled`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gridline {
+    /// Its height as a share of the chart's: 0, 0.5, 1.
+    pub at: f32,
+    pub label: String,
+}
+
+/// The gridlines of a chart whose tallest bar is `max`.
+pub fn gridlines(max: f64, metric: ChartMetric) -> [Gridline; 3] {
+    let max = max.max(0.0);
+    [0.0, 0.5, 1.0].map(|at| Gridline {
+        at: at as f32,
+        label: if at == 0.0 {
+            "0".to_string()
+        } else {
+            chart_value(max * at, metric)
+        },
+    })
+}
+
+/// What the chart's legend lists: only the series with something in the metric (bug 15).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Legend {
+    /// The groups listed, by index into the summary's `series_groups`.
+    pub shown: Vec<usize>,
+    /// The labels of those left out, with a reason where one is known ("plan", "no
+    /// price").
+    pub left_out: Vec<String>,
+}
+
+/// The legend of a stacked chart: the groups above zero in `metric`, and the rest.
+pub fn legend(groups: &[SeriesGroup], metric: ChartMetric, now: bool) -> Legend {
+    let mut out = Legend::default();
+    for (i, g) in groups.iter().enumerate() {
+        if metric_value(&g.totals, metric, now) > 0.0 {
+            out.shown.push(i);
+            continue;
+        }
+        let label = if g.key == OTHER_GROUP {
+            "Other".to_string()
+        } else {
+            g.label.clone()
+        };
+        let reason = match metric {
+            ChartMetric::Cost if g.totals.api_equiv_usd.is_some_and(|v| v > 0.0) => Some("plan"),
+            ChartMetric::Cost if g.totals.unpriced.is_some_and(|n| n > 0) => Some(NO_PRICE),
+            _ => None,
+        };
+        out.left_out.push(match reason {
+            Some(r) => format!("{label} ({r})"),
+            None => label,
+        });
+    }
+    out
+}
+
+/// The legend's footnote: "3 models have no cost here: gpt-5.2 (plan), bonsai, granite";
+/// `None` when nothing was left out. `noun` is the stacking's, singular ("model").
+pub fn legend_foot(legend: &Legend, metric: ChartMetric, noun: &str) -> Option<String> {
+    let n = legend.left_out.len();
+    if n == 0 {
+        return None;
+    }
+    let what = match metric {
+        ChartMetric::Cost => "cost",
+        ChartMetric::Tokens => "tokens",
+        ChartMetric::Cache => "cached tokens",
+        ChartMetric::Requests => "requests",
+    };
+    let (noun, have) = if n == 1 {
+        (noun.to_string(), "has")
+    } else {
+        (format!("{noun}s"), "have")
+    };
+    Some(format!(
+        "{n} {noun} {have} no {what} here: {}",
+        legend.left_out.join(", ")
+    ))
+}
+
+/// The table's "Per turn" column (L-07): the tokens read and written each turn, "—"
+/// where the turns are not known.
+pub const PER_TURN_COLUMN: &str = "Per turn";
+
+/// A row's tokens per turn ("4.2K per turn" says [`format::per_turn`]; the column says
+/// "4.2K"), or "—" without turns.
+pub fn per_turn_cell(t: &UsageTotals) -> String {
+    match t.turns.filter(|n| *n > 0) {
+        Some(n) => tokens((t.usage.prompt_total() + t.usage.output) / n),
+        None => format::UNKNOWN.into(),
+    }
+}
+
+/// A tile draws its sparkline only for a series of at least three distinct values: a flat
+/// line with a dot says nothing (D2).
+pub fn spark_shown(values: &[Option<f64>]) -> bool {
+    let mut seen: Vec<f64> = Vec::new();
+    for v in values.iter().flatten() {
+        if !seen.iter().any(|s| (s - v).abs() < f64::EPSILON) {
+            seen.push(*v);
+            if seen.len() >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn bar_gap(room: f32) -> f32 {
     match room {
         r if r >= 24.0 => 8.0,
@@ -1071,8 +1221,7 @@ fn columns(
         return Bars::default();
     }
     let pitch = width / n as f32;
-    let gap = bar_gap(pitch);
-    let bw = (pitch - gap).floor().clamp(1.0, BAR_MAX_W);
+    let bw = bar_width(pitch);
     let sums: Vec<f64> = all
         .iter()
         .map(|ps| ps.iter().map(|(_, v)| v.max(0.0)).sum())
@@ -1426,6 +1575,9 @@ pub struct Tile {
     pub label: &'static str,
     pub value: String,
     pub note: String,
+    /// The note's second line: a tile's note is exactly two lines, so tiles in a row line
+    /// up (bug 18); empty when there is nothing to say.
+    pub note2: String,
     pub metric: Option<ChartMetric>,
     pub spark: Vec<Option<f64>>,
 }
@@ -1434,11 +1586,10 @@ impl Tile {
     /// Its accessible value: "$2.45, ChatGPT plan: about $0.548 at API prices".
     pub fn spoken(&self) -> String {
         let value = self.value.replace(" %", " percent");
-        if self.note.is_empty() {
-            value
-        } else {
-            format!("{value}, {}", self.note)
-        }
+        [self.note.as_str(), self.note2.as_str()]
+            .into_iter()
+            .filter(|n| !n.is_empty())
+            .fold(value, |acc, n| format!("{acc}, {n}"))
     }
 }
 
@@ -1494,11 +1645,29 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
     if t.retries > 0 {
         work_note.push_str(&format!(" · {} retried", format::count(t.retries)));
     }
+    // The second lines: per turn where the turns are known, and the cache writes ("—"
+    // where the route does not report them).
+    let spend_note2 = match (cost, t.turns.filter(|n| *n > 0)) {
+        (Some(c), Some(n)) => format!("{} {}", format::money(c / n as f64), format::PER_TURN),
+        _ => String::new(),
+    };
+    let tokens_note2 = format::per_turn(input + t.usage.output, t.turns).unwrap_or_default();
+    let cache_note2 = if input > 0 || t.usage.cache_write_reported == Some(false) {
+        format!("writes {}", format::cache_writes(&t.usage))
+    } else {
+        String::new()
+    };
+    let work_note2 = match t.turns {
+        Some(1) => "1 turn".to_string(),
+        Some(n) if n > 0 => format!("{} turns", format::count(n)),
+        _ => String::new(),
+    };
     [
         Tile {
             label: "Spend",
             value: format::money(cost.unwrap_or(0.0)),
             note: spend_note,
+            note2: spend_note2,
             metric: Some(ChartMetric::Cost),
             spark: spark(&|t| Some(metric_value(t, ChartMetric::Cost, reprice))),
         },
@@ -1510,6 +1679,7 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
                 tokens(input),
                 tokens(t.usage.output)
             ),
+            note2: tokens_note2,
             metric: Some(ChartMetric::Tokens),
             spark: spark(&|t| Some(metric_value(t, ChartMetric::Tokens, false))),
         },
@@ -1517,6 +1687,7 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
             label: "Cache",
             value: cache_value,
             note: cache_note,
+            note2: cache_note2,
             metric: Some(ChartMetric::Cache),
             spark: spark(&|t| {
                 let p = t.usage.prompt_total();
@@ -1527,6 +1698,7 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
             label: "Speed",
             value: speed_value,
             note: speed_note,
+            note2: String::new(),
             metric: None,
             spark: spark(&|t| t.out_tps.filter(|v| *v > 0.0)),
         },
@@ -1534,6 +1706,7 @@ pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
             label: "Work",
             value: requests_words(t.requests),
             note: work_note,
+            note2: work_note2,
             metric: Some(ChartMetric::Requests),
             spark: spark(&|t| Some(t.requests as f64)),
         },
@@ -1989,6 +2162,9 @@ pub fn total_details(
     ];
     if u.cache_write > 0 {
         out.push(("Cache writes".into(), format::count(u.cache_write)));
+    } else if u.cache_write_reported == Some(false) {
+        // The route does not report its cache writes: unknown, not none.
+        out.push(("Cache writes".into(), format::UNKNOWN.into()));
     }
     out.push(("Output tokens".into(), format::count(u.output)));
     if let Some(r) = u.reasoning.filter(|r| *r > 0) {
@@ -2307,7 +2483,7 @@ pub fn waterfall(records: &[UsageRecord], width: f32, height: f32) -> Bars {
             .map(|x| x.y)
             .fold(height.floor(), f32::min);
         let (sx, sw) = b.slots[i];
-        let w = sw.clamp(1.0, BAR_MAX_W);
+        let w = bar_width(sw);
         flags.push(BarRect {
             bucket: i,
             part: BarPart::Flag,
@@ -2509,6 +2685,7 @@ mod tests {
                             "label": t.label,
                             "value": t.value,
                             "note": t.note,
+                            "note2": t.note2,
                             "metric": t.metric.map(metric_name),
                             "spoken": t.spoken(),
                         })
@@ -2687,7 +2864,58 @@ mod tests {
         .iter()
         .map(|p| p.label())
         .collect();
+        let slots: Vec<Value> = [1.0f32, 4.0, 9.0, 12.0, 20.0, 40.0, 66.5, 118.0, 580.0]
+            .iter()
+            .map(|w| json!([w, bar_width(*w)]))
+            .collect();
+        let steps: Vec<Value> = [1usize, 7, 14, 15, 30, 31, 92]
+            .iter()
+            .map(|n| json!([n, date_step(*n)]))
+            .collect();
+        let dates: Vec<Value> = [
+            ("2026-11-23", SeriesUnit::Day),
+            ("2026-11-29", SeriesUnit::Day),
+        ]
+        .iter()
+        .map(|(k, u)| json!([k, bar_date(k, *u)]))
+        .collect();
+        let grid: Vec<Value> = gridlines(0.534, ChartMetric::Cost)
+            .iter()
+            .map(|g| json!([g.at, g.label]))
+            .collect();
+        let foot = |left: &[&str]| {
+            legend_foot(
+                &Legend {
+                    shown: vec![0],
+                    left_out: left.iter().map(|s| s.to_string()).collect(),
+                },
+                ChartMetric::Cost,
+                "model",
+            )
+        };
+        let sparks: Vec<Value> = [
+            vec![Some(1.0), Some(1.0), Some(1.0)],
+            vec![Some(1.0), None, Some(2.0), Some(1.0)],
+            vec![Some(1.0), Some(2.0), Some(3.0)],
+        ]
+        .iter()
+        .map(|v| json!([v, spark_shown(v)]))
+        .collect();
         vec![
+            (
+                "geometry",
+                json!({
+                    "bar_width": slots,
+                    "date_step": steps,
+                    "bar_date": dates,
+                    "gridlines": grid,
+                    "legend_foot": [
+                        [["gpt-5.2 (plan)"], foot(&["gpt-5.2 (plan)"])],
+                        [["bonsai-2.5-27b", "granite (no price)"], foot(&["bonsai-2.5-27b", "granite (no price)"])],
+                    ],
+                    "spark_shown": sparks,
+                }),
+            ),
             ("numbers", json!({ "tokens": toks, "duration": durs })),
             (
                 "columns",
@@ -2930,6 +3158,48 @@ mod tests {
             chart_name(&s, ChartMetric::Tokens, false)
                 .starts_with("Tokens per day, 23 to 29 Nov. Highest 1.3M tokens on Wed 25 Nov")
         );
+    }
+
+    #[test]
+    fn the_legend_lists_only_series_above_zero_and_says_what_it_left_out() {
+        let g =
+            |key: &str, cost: Option<f64>, api: Option<f64>, unpriced: Option<u64>| SeriesGroup {
+                key: key.into(),
+                label: key.rsplit('/').next().unwrap().into(),
+                totals: UsageTotals {
+                    requests: 3,
+                    cost_usd: cost,
+                    api_equiv_usd: api,
+                    unpriced,
+                    ..Default::default()
+                },
+            };
+        let groups = [
+            g("anthropic/claude", Some(1.2), None, None),
+            g("chatgpt/gpt-5.2", Some(0.0), Some(0.5), None),
+            g("local/bonsai", None, None, None),
+            g("x/granite", None, None, Some(2)),
+        ];
+        let l = legend(&groups, ChartMetric::Cost, false);
+        assert_eq!(l.shown, [0]);
+        assert_eq!(
+            l.left_out,
+            ["gpt-5.2 (plan)", "bonsai", "granite (no price)"]
+        );
+        assert_eq!(
+            legend_foot(&l, ChartMetric::Cost, "model").as_deref(),
+            Some("3 models have no cost here: gpt-5.2 (plan), bonsai, granite (no price)")
+        );
+        let all = legend(&groups, ChartMetric::Requests, false);
+        assert_eq!(all.shown, [0, 1, 2, 3]);
+        assert_eq!(legend_foot(&all, ChartMetric::Requests, "model"), None);
+        // A bar is 6 to 40 wide, and dates thin out past 14 bars.
+        assert_eq!(bar_width(118.0), BAR_MAX_W);
+        assert_eq!(bar_width(12.0), 7.0);
+        assert_eq!(bar_width(9.0), BAR_MIN_W);
+        assert_eq!((date_step(14), date_step(15), date_step(92)), (1, 2, 7));
+        assert_eq!(bar_date("2026-11-23", SeriesUnit::Day), "Mon 23");
+        assert_eq!(per_turn_cell(&UsageTotals::default()), "—");
     }
 
     #[test]
@@ -3213,7 +3483,10 @@ mod tests {
             t[0].spoken(),
             format!("{cost}, ChatGPT plan: about $0.548 at API prices")
         );
-        assert_eq!(t[2].spoken(), "62 percent cached, saved $13.95");
+        assert_eq!(t[2].spoken(), "62 percent cached, saved $13.95, writes 61K");
+        assert_eq!(t[2].note2, "writes 61K");
+        // No turns in this summary: no per-turn lines.
+        assert!(t[0].note2.is_empty() && t[1].note2.is_empty() && t[4].note2.is_empty());
         let d = total_details(&s.total, None, false);
         let get = |k: &str| d.iter().find(|(l, _)| l == k).map(|(_, v)| v.as_str());
         assert_eq!(get("Input tokens"), Some("5,921,000"));
