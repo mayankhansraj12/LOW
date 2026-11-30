@@ -576,11 +576,12 @@ pub fn hunk_label<'a>(context: &str, body: impl IntoIterator<Item = &'a str>, li
     };
     let mut inner = None;
     for l in body {
-        let (mark, code) = l.split_at(l.len().min(1));
-        if let Some(name) = item(code.trim()).filter(|_| matches!(mark, " " | "+" | "-")) {
+        let mut chars = l.chars();
+        let mark = chars.next();
+        if let Some(name) = item(chars.as_str().trim()).filter(|_| matches!(mark, Some(' ' | '+' | '-'))) {
             inner = Some(name);
         }
-        if matches!(mark, "+" | "-") {
+        if matches!(mark, Some('+' | '-')) {
             break;
         }
     }

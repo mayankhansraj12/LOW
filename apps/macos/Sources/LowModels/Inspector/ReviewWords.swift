@@ -1,4 +1,5 @@
 import Foundation
+import LowProtocol
 
 // The Review tab's words (plan-frontier 5.2, ui-spec 6.1.5 and 6.9), the Swift twin of
 // `low_view::app::review`: the one message "Send n comments to LOW" sends, the key of a
@@ -156,5 +157,193 @@ public enum ReviewWords {
             scalars.removeLast()
         }
         return String(scalars)
+    }
+}
+
+// The design pass (plan-design-pass section 1, ui-spec 6.1.5): the summary bar's words, the
+// index rows, the file kinds and the hunk labels, as `low_view::app::review` gives them.
+// `review-message.json` (`summaries_short`, `fractions`) and `review-labels.json` pin them.
+
+/// What a changed file is, for its kind word, its body and its revert.
+public enum FileKind: String, Hashable, Sendable {
+    case modified
+    /// The session made it: plain numbered lines, "Delete…".
+    case created
+    /// The session removed it: folded to "86 lines deleted", "Restore…".
+    case deleted
+    /// Not sent by the engine yet (renames are a created and a deleted file).
+    case renamed
+    /// "Binary file changed".
+    case binary
+
+    /// From the host's summary: deleted before binary before created.
+    public static func of(_ f: ChangedFile) -> FileKind {
+        f.deleted ? .deleted : f.binary ? .binary : f.created ? .created : .modified
+    }
+
+    /// The kind word of an index row and a file header; "" for a modified file.
+    public var word: String {
+        switch self {
+        case .modified: ""
+        case .created: "new"
+        case .deleted: "deleted"
+        case .renamed: "renamed"
+        case .binary: "binary"
+        }
+    }
+
+    /// The first word of the file's value for assistive technology.
+    public var spoken: String {
+        switch self {
+        case .modified: "changed"
+        case .created: "created"
+        case .deleted: "deleted"
+        case .renamed: "renamed"
+        case .binary: "binary, changed"
+        }
+    }
+}
+
+extension ReviewWords {
+    /// The summary bar's words: "2 of 6 kept", "All 6 kept" ("1 of 1 kept" for one); before
+    /// any hunk is counted, the files: "4 files"; "" with neither.
+    public static func summaryShort(kept: Int, hunks: Int?, files: Int) -> String {
+        if let n = hunks, n > 0 {
+            return n > 1 && kept >= n ? "All \(n) kept" : "\(min(kept, n)) of \(n) kept"
+        }
+        return files > 0 ? "\(files) \(files == 1 ? "file" : "files")" : ""
+    }
+
+    /// The short count of the narrowest summary bar and of a file header: "2/6".
+    public static func fraction(kept: Int, hunks: Int) -> String { "\(min(kept, hunks))/\(hunks)" }
+
+    /// The file menu's revert: "Revert this file…", "Delete this file…", "Restore this
+    /// file…".
+    public static func revertLabel(_ f: ChangedFile) -> String {
+        f.deleted ? "Restore this file…" : f.created ? "Delete this file…" : "Revert this file…"
+    }
+
+    /// An index row's name, then its folder with a trailing `/` ("" at the top).
+    public static func indexRow(_ path: String) -> (name: String, folder: String) {
+        var trimmed = Substring(path)
+        while trimmed.hasSuffix("/") { trimmed = trimmed.dropLast() }
+        guard let slash = trimmed.lastIndex(of: "/") else { return (String(trimmed), "") }
+        return (String(trimmed[trimmed.index(after: slash)...]), String(trimmed[...slash]))
+    }
+
+    /// An index row's value: "changed, 21 added, 6 removed, 1 of 3 hunks kept, 1 comment".
+    public static func indexValue(
+        _ kind: FileKind, added: Int, removed: Int, kept: Int, hunks: Int?, comments: Int
+    ) -> String {
+        var s = "\(kind.spoken), \(added) added, \(removed) removed"
+        if let n = hunks, n > 0 { s += ", \(kept) of \(n) \(n == 1 ? "hunk" : "hunks") kept" }
+        if comments > 0 { s += ", \(comments) \(comments == 1 ? "comment" : "comments")" }
+        return s
+    }
+
+    /// A hunk's header label: the header's section as an item's short name, then the
+    /// function the change is in when that is another ("impl Lexer · next"); else "line
+    /// 40". `body` is the hunk's lines with their `+`, `-` or space.
+    public static func hunkLabel<S: Sequence>(context: String, body: S, line: Int) -> String
+    where S.Element == String {
+        let c = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        let section = item(c) ?? trimEnd(String(c.reversed().drop { $0 == "{" }.reversed()))
+        var inner: String?
+        for l in body {
+            let mark = l.unicodeScalars.first
+            let code = String(l.unicodeScalars.dropFirst())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if mark == " " || mark == "+" || mark == "-", let name = item(code) { inner = name }
+            if mark == "+" || mark == "-" { break }
+        }
+        switch (section.isEmpty, inner) {
+        case (true, nil): return "line \(line)"
+        case (true, let f?): return f
+        case (false, let f?) where f != section: return "\(section) · \(f)"
+        default: return section
+        }
+    }
+
+    /// A hunk's value: "Hunk 2 of 3, impl Lexer next, lines 58 to 68, 5 added, 3 removed".
+    public static func hunkValue(
+        _ n: Int, of: Int, label: String, span: String, added: Int, removed: Int
+    ) -> String {
+        let span = span.replacingOccurrences(of: "\u{2013}", with: " to ")
+        let label = label.replacingOccurrences(of: " · ", with: " ")
+        return "Hunk \(n) of \(of), \(label), \(span), \(added) added, \(removed) removed"
+    }
+
+    static let modifiers: Set<String> = [
+        "pub", "export", "default", "async", "static", "unsafe", "const", "extern", "public",
+        "private", "protected", "internal", "open", "final", "override", "abstract",
+    ]
+    static let functions: Set<String> = ["fn", "func", "def", "function"]
+    static let types: Set<String> = [
+        "struct", "enum", "trait", "class", "mod", "interface", "protocol", "extension", "union",
+        "module",
+    ]
+
+    /// The short name of the item a line of code begins (`low_view::app::review`'s `item`).
+    static func item(_ line: String) -> String? {
+        func isWord(_ c: Unicode.Scalar) -> Bool {
+            c.properties.isAlphabetic || c.properties.numericType != nil || c == "_"
+        }
+        func trimStart(_ s: Substring.UnicodeScalarView) -> Substring.UnicodeScalarView {
+            s.drop { $0.properties.isWhitespace }
+        }
+        func name(_ s: Substring.UnicodeScalarView) -> String? {
+            let n = trimStart(s).prefix { isWord($0) || $0 == "$" }
+            return n.isEmpty ? nil : String(String.UnicodeScalarView(n))
+        }
+        var rest = Substring(line).unicodeScalars
+        while true {
+            let word = String(String.UnicodeScalarView(rest.prefix(while: isWord)))
+            var after = rest.dropFirst(word.unicodeScalars.count)
+            let spaced = after.first == " " || after.first == "\t"
+            if modifiers.contains(word) {
+                // `pub(crate)`, `extern "C"`.
+                if after.first == "(" {
+                    let close = after.firstIndex(of: ")")
+                    after = after[(close.map { after.index(after: $0) } ?? after.endIndex)...]
+                }
+                let a = trimStart(after)
+                if a.first == "\"" {
+                    let q = a.dropFirst()
+                    let close = q.firstIndex(of: "\"")
+                    after = q[(close.map { q.index(after: $0) } ?? q.endIndex)...]
+                } else {
+                    after = a
+                }
+                rest = trimStart(after)
+                if rest.isEmpty { return nil }
+                continue
+            }
+            if functions.contains(word), spaced { return name(after) }
+            if types.contains(word), spaced { return name(after).map { "\(word) \($0)" } }
+            if word == "impl", spaced || after.first == "<" {
+                var t = trimStart(after)
+                if t.first == "<" {
+                    var depth = 0
+                    var cut = t.endIndex
+                    for i in t.indices {
+                        if t[i] == "<" { depth += 1 }
+                        if t[i] == ">" {
+                            depth -= 1
+                            if depth == 0 {
+                                cut = t.index(after: i)
+                                break
+                            }
+                        }
+                    }
+                    t = trimStart(t[cut...])
+                }
+                var s = String(String.UnicodeScalarView(t))
+                if let w = s.range(of: " where") { s = String(s[..<w.lowerBound]) }
+                while s.hasSuffix("{") { s.removeLast() }
+                let words = s.split(whereSeparator: { $0.isWhitespace })
+                return words.isEmpty ? nil : "impl " + words.joined(separator: " ")
+            }
+            return nil
+        }
     }
 }
