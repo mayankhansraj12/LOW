@@ -182,7 +182,10 @@ struct WindowHooks: NSViewRepresentable {
             }
             let widths = PaneGrips.widths(in: root)
             if let sidebar = widths.sidebar { model.window.setSidebarWidth(Double(sidebar)) }
-            if let inspector = widths.inspector {
+            // Not while the inspector closes (the window's toggle, or review mode taking the
+            // chat's place): its width passes through the range on the way out, and the
+            // last of those would be saved and come back when it opens again.
+            if let inspector = widths.inspector, inspectorPresented {
                 model.window.setInspectorWidth(Double(inspector))
             }
             // Only a width in the column's range: while the split view first lays out, the
@@ -208,6 +211,14 @@ struct WindowHooks: NSViewRepresentable {
                         self?.model.look
                     })
             }
+        }
+
+        /// The inspector is meant to show: the window has it open and the session on screen
+        /// is not in review mode.
+        private var inspectorPresented: Bool {
+            guard model.window.inspectorOpen else { return false }
+            guard let id = model.selection else { return true }
+            return model.sessions.model(for: id)?.inspector.reviewMode != true
         }
 
         /// Whether the toolbar spans the inspector's column, for the band's room (4.1). It is
