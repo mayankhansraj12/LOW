@@ -288,7 +288,7 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `primary`, `on_primary` | The primary button: paper on ink in dark themes, ink on paper in light ones. |
 | `raised` | The fill of raised surfaces (3.7): the composer, cards, the step being opened. Dark themes lift `surface` a step toward `text`; light ones take paper. |
 | `control` | The fill of a soft secondary button (the approval card's scope and Deny…): no outline at rest; `high-contrast` keeps one. |
-| `ink` | Marks that are data and not live: single-series chart bars, done segments of the plan strip, progress that is not running. `accent` is kept for what is live. |
+| `ink` | Marks that are data and not live: single-series chart bars, done segments of the plan shelf, progress that is not running. `accent` is kept for what is live. |
 
 **Layers** are a base colour at an opacity, drawn over whatever is below. They come from
 `[derive.<profile>.layer]` as `role = [colour, alpha]`:
@@ -990,8 +990,8 @@ One main window. Its content has four regions; the names are used throughout.
 |              |   transcript: one column, at most 760 wide,    |                      |
 |  projects    |   centred, scrolls                             |   content of the     |
 |   sessions   |                                                |   selected tab       |
-|              |   plan strip            28   (when a plan)     |                      |
 |              |   composer              80 .. 278              |                      |
+|              |    (+ its plan shelf 28 when a plan)           |                      |
 |  local model |   chat status line      28                     |                      |
 |  downloads   |                                          8     |                      |
 |  Models      |                                                |                      |
@@ -1076,7 +1076,7 @@ All from `[layout]` and the size tables.
 | Header | 44 [36] high | | | macOS: toolbar, 52. |
 | Transcript column | min(760, chat width − 48) | | 760; 960 with "Wide transcript" on | Centred. Side padding 24; 16 when the chat area is narrower than 560. |
 | Composer | 80 [66] high with one line | | text grows to 10 lines, and never above 40 % of the chat area's height; then it scrolls | Same width as the column. One line: 1 + 12 + 22 + 8 + 28 + 8 + 1. |
-| Plan strip | 28 high | | | Only when the session has to-dos. Inset 12 from the composer's sides. |
+| Plan shelf | 28 high | | | Only when the session has to-dos. The composer's top shelf, as wide as it (5.17). |
 | Chat status line | 28 [24] high | | | Same width as the column. 8 below it. |
 | Settings navigation | 220 | | | Settings content column: 680 at most, padding 32. |
 | Page column (model manager) | 880 at most | | | Centred, padding 24. |
@@ -1123,7 +1123,7 @@ What gives way, in order, as the window narrows: the inspector, then the sidebar
 labels in the header and the composer, then padding. The transcript column and the
 composer are never narrower than 368 (400 − 32).
 
-Short windows: the transcript keeps at least 120 of height. To make room, the plan strip
+Short windows: the transcript keeps at least 120 of height. To make room, the plan shelf
 is hidden first, then the composer's maximum drops to 4 lines.
 
 Inspector narrower than 340: its tabs show their icon only (`diff`, `plan`, `context`,
@@ -1348,8 +1348,9 @@ padding 5, radius `r.pill`, `micro`. Neutral: `selected` layer as fill, `text_mu
 Accent and warning: `accent_soft` or `warning_soft`, `text`. Above 99 it reads "99+".
 
 **Keycap.** Height 18, at least 18 wide, side padding 4, radius `r.xs`, 1 pt `border`,
-fill `background`, `micro` in `text_muted`. On a primary button: no fill, outline and text
-in the button's text colour at 75 % opacity. On macOS a chord is one keycap ("⌘K"); on the
+fill `background`, `micro` in `text_muted`. On a primary button: no fill, the text in the
+button's text colour (`on_primary`) at 0.7 on a 1 pt outline of it at 0.25, so it stays
+legible without a second box. On macOS a chord is one keycap ("⌘K"); on the
 other platforms each key is its own keycap, 2 apart ("Ctrl" "K").
 
 ### 5.9 Status glyphs and the spinner
@@ -1597,9 +1598,9 @@ before the buttons. Section 6.12 lists every empty state and its words.
 Where the user writes. It is the bottom of the chat area, as wide as the transcript column.
 
 ```
-     +- plan strip  28 ------------------------------------------------------+
-     | (o) Update the parser test's expectation              Plan - 3 of 5 > |
-+----+-----------------------------------------------------------------------+----+
++---------------------------------------------------------------------------------+
+| (o) Step 4 of 5 · Update the parser test's expectation          [=][=][=][~][ ] > |  plan shelf 28
++---------------------------------------------------------------------------------+
 | Reply, or type / for commands and @ for files                                   |  text
 |                                                                                 |
 | [+] [Ask v] [bonsai-2.5-27b v] [Effort: medium v]                 [stop] [send] |  controls
@@ -1608,8 +1609,9 @@ Where the user writes. It is the bottom of the chat area, as wide as the transcr
 
 **Box.** A `raised` surface (3.7): radius `r.xl`, fill `raised` with a two-stop gradient of
 3 %, 1 pt `border_subtle`, the `highlight` edge; while its text has focus a 3 pt `glow`
-ring grows in around it (`fast_ms`). Inside, top to bottom: `composer_pad` (12 [8]); the text; 8
-[6]; the control row, `control` high, 8 [6] from the sides and from the bottom.
+ring grows in around it (`fast_ms`). Inside, top to bottom: the plan shelf when there is a
+plan; `composer_pad` (12 [8]); the text; 8 [6]; the control row, `control` high, 8 [6] from
+the sides and from the bottom.
 
 **Text.** `body` type in `text`, side padding 14. One line at rest, growing to 10 lines,
 then scrolling. The placeholder (`text_muted`) says what Enter will do:
@@ -1671,7 +1673,7 @@ the box's top edge, 12 in from each side: track `border`, fill `accent`, value
 `processed / total`. It changes at most 4 times a second.
 
 **Queued messages.** A message sent during a turn waits in the engine. Until the engine
-takes it, it is listed above the plan strip: a row 28 high with radius `r.md`, a 1 pt
+takes it, it is listed above the composer: a row 28 high with radius `r.md`, a 1 pt
 dashed `border` outline, the `clock` glyph in `text_muted`, the message's first line, and
 "Queued" in `small` `text_muted` at the right. Three rows at most, then "2 more queued".
 The row goes away when the message appears in the transcript. Once steering lands (F5),
@@ -1715,12 +1717,20 @@ shadow.
 - Matching: commands by prefix first, then by subsequence; files by the shared fuzzy
   scorer, best 50. File queries wait 80 ms after the last keystroke.
 
-**Plan strip.** Shown when the session has to-dos. Height 28, 12 in from the box's sides,
-attached to its top: 1 pt `border_subtle` on the top and sides, radius `r.md` on the top
-corners, fill `background`, side padding 10. Left: the glyph and text (`small` at weight
-500, `text`) of the step in progress, else of the first pending step, else `check` and
-"All 5 steps done". Right: "Plan · 3 of 5" in `small` `text_muted`, and `chevron_right`.
-The whole strip is a button that opens the inspector on Plan.
+**Plan shelf.** Shown when the session has to-dos: the composer's top shelf, so the dock
+is one object (plan-design-pass 2.3). It is inside the box, as wide as it, under its top
+corners, 28 high, with a 1 pt `border_subtle` hairline under it; it shares the box's fill
+and outline and has none of its own. Left: the glyph of the step in progress (else of the
+first pending step, else `check`), then the step's place in `text_muted` ("Step 4 of 5 ·")
+and its text (`small` at weight 500, `text`); once all are done, "All 5 steps done".
+Right: five progress segments, 10 x 3 and 2 apart, the share done in `ink` and the step in
+progress in `accent` (the one live thing), the rest in `border`, then `chevron_right`.
+Side padding 10 (14 on the Mac, where the glyph lines up with the text). The whole shelf
+is a button named "Plan", its value "Step 4 of 5: {step}. 3 done", that opens the
+inspector on Plan; its hover layer takes the box's top corners. A new step slides in from
+below over `base_ms`; the segments fill on `smooth`. One counting convention: a place
+reads "Step n of m", progress reads "k done"; neither is a bare "3 of 5", and the steps of
+the transcript carry no plan count (5.20).
 
 ### 5.18 Chat status line and context meter
 
@@ -1740,7 +1750,7 @@ One line under the composer, `status_line` high, as wide as the column, side pad
 | Writing | working indicator | Writing | · 0:12 · 12.4 tok/s |
 | Running a tool | working indicator | Running cargo test parser | · 0:03 |
 | Compacting | working indicator | Compacting | · 0:05 |
-| Waiting for approval | `diamond_filled`, `warning` | Waiting for your approval | · 0:42 this turn |
+| Waiting for approval | `diamond_filled`, `warning` | Waiting for your approval | · 4 min |
 | Waiting for an answer | `diamond_dot`, `warning` | Waiting for your answer | |
 | Queued for a local model | `clock`, `text_muted` | Queued for bonsai-2.5-27b | · behind "Fix flaky parser test" · will re-read 18K tok, about 2.5 min |
 
@@ -1749,7 +1759,10 @@ Compacting is shown whatever the phase under it; a loading local model is shown 
 While a turn runs and is not waiting for the user, the left side ends with the keycap Esc
 and "stops". The working indicator (5.9) is the mark at 16, its dot in `accent`; in the
 reduced tier, the stepped `spinner` glyph at 14. Times count from `phase_since`; the label
-changes once a second.
+changes once a second. A wait for the user is said in calm words that change once a minute
+(`low_view::format::waited`): "just now" under a minute, then "4 min", then "1 h 2 min";
+it counts from the phase's start, not the turn's, and nothing is scheduled while it waits,
+so the words are brought up to date by the next frame drawn.
 
 **Right side.** For a local model with known speeds: "input 118 tok/s · output 12.4 tok/s".
 For a metered model: the session's cost, "$0.042", with " +" when some of its requests
@@ -1931,7 +1944,8 @@ beside it. Four levels:
   row of its own. The user's message, a notice, a report and a divider end a step.
 - The last step is live while the turn runs, also between requests; a step is failed when
   its last call failed. A step whose call waits for approval shows the `diamond_filled`
-  glyph in `warning` and no "live", in both apps. `steps.json` holds the cases.
+  glyph in `warning` and draws no meta, in both apps; it is spoken as "waiting", with no
+  plan count. `steps.json` holds the cases.
 - Steps are computed once per change of cells (cached by `generation`). The live step lays
   out at most 3 rows; a folded step is one row of the virtual list.
 
@@ -2018,7 +2032,7 @@ never because the card does (each control reads its own focus, not the inherited
 | 120 +        kinds(&toks), vec![Ident, Comment, [Newline, Ident]]    |  [..] = word marks
 +----------------------------------------------------------------------+
 | [Allow once  Mod+Enter]  [Allow edits in tests/ for this session v] |  the buttons flow
-| [Deny…]                                              Stop turn  Esc  |  onto more rows
+| [Deny…]                                                   Stop turn  |  onto more rows
 +----------------------------------------------------------------------+
    menu:  This pattern: edit(tests/*)                                Mod+Shift+Enter
           Every edit, this session
@@ -2050,7 +2064,7 @@ pops.
   | Allow once | primary, with its keycap legible: `on_primary` at 0.7 on a 1 pt `on_primary` 0.25 outline | `Decision::AllowOnce` |
   | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
   | Deny… | soft secondary | opens the deny form |
-  | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right | `Op::Interrupt` |
+  | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right, with no keycap: Esc is in its tooltip ("Stop turn (Esc)") and its shortcut, since a second keycap beside Allow once's would make two loud things | `Op::Interrupt` |
 
   "Always allow" is not a label or a name any more: every grant names how long it lasts,
   and the session button is named "Allow for this session" in both apps, whatever it
@@ -2313,7 +2327,7 @@ and a progress bar.
 A pill that appears when what is below the view matters (7.6): 28 high, padding 0 12 0 8,
 radius `r.pill`, fill `overlay`, 1 pt `border`, the `highlight` edge, `overlay` shadow; the
 `arrow_down` icon at 14 and a label in `small` at weight 500. It is centred in the chat
-area, 12 above the plan strip or composer. It rises 8 pt, fades and scales from 0.96 on
+area, 12 above the composer. It rises 8 pt, fades and scales from 0.96 on
 `snappy`, and leaves in `fast_ms`.
 
 It shows only when one of these holds:
@@ -2497,7 +2511,7 @@ its last. Blocks are those of 5.19 to 5.21, in the order of the session's cells.
 #### 6.1.4 Dock
 
 Below the transcript, in the same column, bottom-up: 8 of space; the chat status line
-(5.18); the composer (5.17); the plan strip when there are to-dos; queued messages when
+(5.18); the composer (5.17), with its plan shelf when there are to-dos; queued messages when
 there are any. The "Jump to latest" pill floats 12 above the dock.
 
 #### 6.1.5 Inspector
@@ -2840,7 +2854,7 @@ of looking at one session, chosen per session.
 +--------------+------------------------------------------------+----------------------+
 ```
 
-**What it replaces.** The chat area: transcript, queued messages, plan strip, composer,
+**What it replaces.** The chat area: transcript, queued messages, composer and its plan shelf,
 chat status line and the "Jump to latest" pill. The terminal program draws its own
 versions of all of these.
 
@@ -4082,7 +4096,7 @@ terminal program's (6.2).
 - **Tab order** in the workspace follows reading order: sidebar (New session, search, the
   list as one stop, model row, download rows, navigation rows); header (sidebar toggle,
   project, title, view switch, Review chip, inspector toggle, more); transcript (one
-  stop; arrows inside); the buttons of a waiting card; plan strip; composer text; its
+  stop; arrows inside); the buttons of a waiting card; plan shelf; composer text; its
   controls; the context meter; inspector tabs (one stop); the tab's content.
 - Lists, tab bars, segmented controls, menus and radio groups are one Tab stop each, with
   arrow keys inside.
@@ -4294,7 +4308,7 @@ Braces mark the parts that vary.
 | Reasoning row | button, expandable | Reasoning | "{n} words"; expanded or collapsed |
 | Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
-| Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08" or "live, 0:12"; expanded or collapsed |
+| Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08", "live" or "waiting"; expanded or collapsed |
 | Approval card | group | Approval needed: {title} | |
 | Its buttons; the session button names its default scope (5.21), and the items of its menu are named by their labels | button (Allow for this session: a button with a menu when it offers more than one scope) | Allow once; Allow for this session; Deny; Stop turn | the rule, for Allow for this session |
 | Question card | group | LOW asks: {question} | |
@@ -4304,7 +4318,7 @@ Braces mark the parts that vary.
 | Allow everything (6.15): the mode menu's last item and the dialog's button; the header chip that returns to Ask | menu item, button; button | Allow everything; Stop allowing everything | |
 | Send, Stop | button | Send; Stop | disabled when so |
 | A queued message's remove button | button | Take back | |
-| Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
+| Plan shelf | button | Plan | "Step 4 of 5: {step}. 3 done" |
 | Chat status line | status | {its text} | the rest of the line (see below) |
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
 | "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
@@ -4382,7 +4396,7 @@ tab-panel Review
 
 The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
 ("Waiting for your approval", "Writing", "Loading bonsai-2.5-27b"; for an idle session the
-first part, "Last turn 0:42"); what follows in `text_muted` ("0:42 this turn", "12.4
+first part, "Last turn 0:42"); what follows in `text_muted` ("4 min", "12.4
 tok/s") is its value, so the name does not change as the clock ticks.
 
 Every other control is named by its visible label as shown, an ellipsis included and a
@@ -4899,7 +4913,7 @@ is the expected outline, in the format of `low_view::outline`:
   a name are left out and their content takes their place.
 - Order is reading order (7.2): the sidebar (top, list, foot), the header, the chat area
   (the session banner, the transcript with a waiting card inside it, then the dock top
-  down: queued messages, plan strip, composer, its controls, the status line, the context
+  down: queued messages, the composer's plan shelf, its text, its controls, the status line, the context
   meter), the inspector.
 - While a modal dialog or the palette is open, the outline is the dialog alone.
 - A line only one app has starts with `[egui] ` or `[mac] `. Allowed: the pane grips (egui
