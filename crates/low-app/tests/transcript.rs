@@ -418,11 +418,14 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
         "text attached @src/parse.rs (4 of 4 lines)",
         "button Updated the plan, explored 2 files, 1 search = 4 actions",
         "item LOW",
-        "button number rejects a leading zero on purpose = 2 actions",
+        "button Edited src/parse.rs, ran echo 1 failed; exit 101 = 2 actions",
         "item LOW",
     ];
     assert_eq!(got, want, "{got:#?}");
-    let step = h.get_by_role_and_label(Role::Button, "number rejects a leading zero on purpose");
+    let step = h.get_by_role_and_label(
+        Role::Button,
+        "Edited src/parse.rs, ran echo 1 failed; exit 101",
+    );
     assert_eq!(step.accesskit_node().data().is_expanded(), Some(false));
     assert!(
         h.query_by_role_and_label(Role::Button, "edit src/parse.rs")
@@ -433,10 +436,13 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
     h.run_ok();
     let got = outline(&h);
     assert_eq!(
-        h.get_by_role_and_label(Role::Button, "number rejects a leading zero on purpose")
-            .accesskit_node()
-            .data()
-            .is_expanded(),
+        h.get_by_role_and_label(
+            Role::Button,
+            "Edited src/parse.rs, ran echo 1 failed; exit 101"
+        )
+        .accesskit_node()
+        .data()
+        .is_expanded(),
         Some(true),
         "{got:#?}"
     );

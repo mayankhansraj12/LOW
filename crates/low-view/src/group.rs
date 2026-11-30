@@ -266,8 +266,8 @@ pub enum Narration {
     /// above its trace when it says more than the title.
     Note(usize),
     /// Assistant text written before the calls of the same answer: it stays prose, drawn
-    /// as its own row ([`StepRow::Cell`]) just before the step, whose title is its first
-    /// sentence.
+    /// as its own row ([`StepRow::Cell`]) just before the step. The step is titled from
+    /// its calls ([`calls_title`]), so it does not say the prose's first sentence again.
     Text(usize),
 }
 
@@ -551,8 +551,11 @@ struct Gathering {
 /// The transcript as steps (Settings › Tool steps › Steps, the default; ui-spec.md 5.20).
 ///
 /// - A progress note starts a step it titles. Assistant text followed by a tool call in
-///   the same answer stays prose and starts a step titled by its first sentence; other
-///   assistant text (the answer) is prose and ends the step before it.
+///   the same answer stays prose and starts a step titled from its calls; other assistant
+///   text (the answer) is prose and ends the step before it.
+/// - A note that got no call is a row of its own (a note line, never "0 actions"), with
+///   the reasoning it gathered, in cell order; while the session is `busy` the last one
+///   is still a live step, since its calls may be on their way.
 /// - Tool calls join the open step, or start one titled from the calls. A `task` call is
 ///   a step of its own, titled by its description.
 /// - Reasoning followed by calls (or by nothing yet: it streams) joins the open step;
@@ -570,10 +573,18 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
     let mut open: Option<Gathering> = None;
     // Reasoning not yet in a step.
     let mut loose: Vec<usize> = Vec::new();
-    let close = |open: &mut Option<Gathering>, rows: &mut Vec<StepRow>| {
-        if let Some(g) = open.take()
-            && let Some(step) = finish(cells, g, first_pending)
+    let close = |open: &mut Option<Gathering>, rows: &mut Vec<StepRow>, end: bool| {
+        let Some(g) = open.take() else { return };
+        let called = g.cells.iter().any(|&i| cells[i].kind == CellKind::Tool);
+        if let Some(Narration::Note(n)) = g.narration
+            && !called
+            && !(end && busy)
         {
+            let mut alone = g.cells;
+            alone.push(n);
+            alone.sort_unstable();
+            rows.extend(alone.into_iter().map(StepRow::Cell));
+        } else if let Some(step) = finish(cells, g, first_pending) {
             rows.push(StepRow::Step(step));
         }
     };
@@ -583,7 +594,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
     for (i, c) in cells.iter().enumerate() {
         match c.kind {
             CellKind::Note => {
-                close(&mut open, &mut rows);
+                close(&mut open, &mut rows, false);
                 open = Some(Gathering {
                     narration: Some(Narration::Note(i)),
                     cells: std::mem::take(&mut loose),
@@ -591,7 +602,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
                 });
             }
             CellKind::Assistant if narrates(cells, i) => {
-                close(&mut open, &mut rows);
+                close(&mut open, &mut rows, false);
                 rows.push(StepRow::Cell(i));
                 open = Some(Gathering {
                     narration: Some(Narration::Text(i)),
@@ -604,7 +615,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
                 _ => loose.push(i),
             },
             CellKind::Tool if verb_and_argument(&c.title).0 == TASK => {
-                close(&mut open, &mut rows);
+                close(&mut open, &mut rows, false);
                 let mut trace = std::mem::take(&mut loose);
                 trace.push(i);
                 open = Some(Gathering {
@@ -612,7 +623,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
                     cells: trace,
                     task: true,
                 });
-                close(&mut open, &mut rows);
+                close(&mut open, &mut rows, false);
             }
             CellKind::Tool => match open.as_mut() {
                 Some(g) => g.cells.push(i),
@@ -631,13 +642,13 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
             | CellKind::Notice(_)
             | CellKind::Report
             | CellKind::Divider => {
-                close(&mut open, &mut rows);
+                close(&mut open, &mut rows, false);
                 flush(&mut loose, &mut rows);
                 rows.push(StepRow::Cell(i));
             }
         }
     }
-    close(&mut open, &mut rows);
+    close(&mut open, &mut rows, true);
     flush(&mut loose, &mut rows);
     if busy
         && let Some(StepRow::Step(step)) = rows.last_mut()
@@ -660,7 +671,8 @@ fn finish(cells: &[Cell], g: Gathering, first_pending: Option<&Pending>) -> Opti
         return None;
     }
     let title = match g.narration {
-        Some(n) => step_title(&cells[n.cell()].text),
+        Some(Narration::Note(n)) => step_title(&cells[n].text),
+        Some(Narration::Text(_)) => calls_title(cells, &calls),
         None if g.task => {
             let arg = verb_and_argument(&cells[calls[0]].title).1;
             cut_title(if arg.is_empty() { "Sub-agent" } else { arg })
@@ -1360,6 +1372,55 @@ mod tests {
             "steps.json differs (LOW_BLESS=1 cargo test -p low-view steps_json):\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// Design pass, 2.3: a step after the prose that narrates it does not repeat the
+    /// prose's first sentence.
+    #[test]
+    fn text_narrated_steps_are_titled_by_their_calls() {
+        use serde_json::json;
+        let cells: Vec<Cell> = [
+            json!({"kind": "assistant", "text": "The fix works: the newline now comes first."}),
+            json!({"kind": "tool", "title": "edit tests/parser.rs",
+                   "summary": {"ok": true, "detail": "1 line", "elapsed_ms": 40}}),
+            json!({"kind": "tool", "title": "bash cargo test", "label": "Ran the parser tests",
+                   "summary": {"ok": true, "detail": "exit 0", "elapsed_ms": 900}}),
+        ]
+        .iter()
+        .map(case_cell)
+        .collect();
+        let rows = steps(&cells, None, false);
+        let StepRow::Step(step) = &rows[1] else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(step.narration, Some(Narration::Text(0)));
+        assert_eq!(step.title, "Edited tests/parser.rs, ran the parser tests");
+    }
+
+    /// Design pass, bug 4: "Reading how the buffer is filled · 0 actions".
+    #[test]
+    fn a_note_without_calls_is_a_note_row() {
+        use serde_json::json;
+        let cells: Vec<Cell> = [
+            json!({"kind": "note", "text": "Reading how the buffer is filled."}),
+            json!({"kind": "assistant", "text": "It calls next()."}),
+        ]
+        .iter()
+        .map(case_cell)
+        .collect();
+        assert!(matches!(
+            steps(&cells, None, false).as_slice(),
+            [StepRow::Cell(0), StepRow::Cell(1)]
+        ));
+        let live = steps(&cells[..1], None, true);
+        assert!(
+            matches!(live.as_slice(), [StepRow::Step(s)] if s.state == StepState::Live),
+            "{live:?}"
+        );
+        assert!(matches!(
+            steps(&cells[..1], None, false).as_slice(),
+            [StepRow::Cell(0)]
+        ));
     }
 
     #[test]

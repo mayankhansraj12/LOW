@@ -120,7 +120,7 @@
               "text": 6
             },
             "state": "failed",
-            "title": "The lexer's peek() calls next() to fill its buffer, and next() skips a comment…"
+            "title": "Edited src/lexer.rs, ran cargo test parser"
           }
         },
         {
@@ -138,7 +138,7 @@
               "text": 9
             },
             "state": "waiting",
-            "title": "The fix works: the newline now comes before the next identifier"
+            "title": "Edited tests/parser.rs"
           }
         }
       ]
@@ -713,6 +713,80 @@
             },
             "state": "live",
             "title": "Running the tests"
+          }
+        }
+      ]
+    },
+    {
+      "about": "A note that got no call before the answer is a note line, not a step of 0 actions (design pass, bug 4); the reasoning it gathered stays a row, in cell order.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "How is the buffer filled?"
+        },
+        {
+          "kind": "note",
+          "text": "Reading how the buffer is filled before answering."
+        },
+        {
+          "elapsed_ms": 800,
+          "kind": "thinking",
+          "text": "peek() calls next() when the buffer is empty."
+        },
+        {
+          "kind": "assistant",
+          "text": "peek() fills the buffer by calling next()."
+        }
+      ],
+      "name": "a note without calls",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "cell": 1
+        },
+        {
+          "cell": 2
+        },
+        {
+          "cell": 3
+        }
+      ]
+    },
+    {
+      "about": "While the turn runs, the last note is still a live step: its calls may be on their way.",
+      "approval": false,
+      "busy": true,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "How is the buffer filled?"
+        },
+        {
+          "kind": "note",
+          "streaming": true,
+          "text": "Reading how the buffer is filled."
+        }
+      ],
+      "name": "a note without calls yet, while busy",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 0,
+            "cells": [],
+            "elapsed_ms": 0,
+            "meta": "live",
+            "narration": {
+              "note": 1
+            },
+            "state": "live",
+            "title": "Reading how the buffer is filled"
           }
         }
       ]
