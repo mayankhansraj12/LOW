@@ -1420,6 +1420,39 @@ fn a_sent_message_rises_in_and_the_foot_says_how_much_was_cached() {
     );
 }
 
+/// A row's layout is kept between frames with the atlas places of its glyphs: when egui
+/// starts a new glyph atlas (new fonts, a full atlas), the kept rows are laid out again,
+/// or their text draws as pieces of other glyphs (the garbled prose of the captures).
+#[test]
+fn kept_rows_are_laid_out_again_on_a_new_glyph_atlas() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut()
+        .apply(&user(1, "What changed in the Rust 2027 edition?"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 1 });
+    h.state_mut().apply(&answer(
+        2,
+        "Rust 2027 is out. The edition makes `gen` blocks stable.",
+    ));
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats::default(),
+    });
+    h.run_ok();
+    h.step();
+    assert_eq!(h.state().transcript().stats().fresh, 0, "the rows are kept");
+    // Other fonts: egui replaces its atlas at the next pass.
+    h.ctx.set_fonts(egui::FontDefinitions::default());
+    h.step();
+    assert!(
+        h.state().transcript().stats().fresh >= 2,
+        "laid out {} rows after the new atlas",
+        h.state().transcript().stats().fresh
+    );
+    h.step();
+    assert_eq!(h.state().transcript().stats().fresh, 0, "and kept again");
+}
+
 /// Notices and errors take their forms; an error block offers its details.
 #[test]
 fn notices_and_errors_are_drawn_as_5_19_says() {

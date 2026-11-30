@@ -14,7 +14,8 @@
 //! the views use (− × ≈ ≤ ≥ ✓ ● ▾). Decision D10 took it (ui-spec.md 13 question 3);
 //! setting [`BUNDLED_UI`] to `None` goes back to egui's faces.
 
-use egui::{Context, FontData, FontDefinitions, FontFamily, Id};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Context, FontData, FontDefinitions, FontFamily, FontId, Id};
 use std::sync::Arc;
 
 /// The name the bundled interface face is installed under (`[font.egui]` of the tokens).
@@ -64,6 +65,36 @@ pub fn install(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(id, true));
 }
 
+/// Which glyph atlas egui draws text from: a number that moves on whenever egui starts a
+/// new one. A galley holds the atlas places of its glyphs, so one kept across frames
+/// (the transcript's row layouts) must be laid out again when this changes, or it draws
+/// pieces of other glyphs. egui starts a new atlas when the fonts change (the bundled face
+/// installed after the first frame), when the atlas is 80% full, and when the text
+/// options, rasterizers or font providers change.
+///
+/// egui empties its own galley cache at those moments and keeps a galley that was laid out
+/// in the frame before, so a small probe laid out every frame comes back as the same
+/// galley until the atlas is replaced (or the scale changes, which lays out every galley
+/// again anyway). Cheap: the probe is a cache hit. Called by
+/// [`super::end_frame`] each frame, so a view that is not drawn for a while does not see a
+/// false change.
+pub fn atlas_epoch(ctx: &Context) -> u64 {
+    let probe = ctx.fonts_mut(|f| {
+        f.layout_job(LayoutJob::single_section(
+            "low atlas probe".to_owned(),
+            TextFormat::simple(FontId::proportional(11.0), egui::Color32::WHITE),
+        ))
+    });
+    let id = Id::unique("low-font-atlas-epoch").with(ctx.viewport_id());
+    ctx.data_mut(|d| {
+        let seen = d.get_temp_mut_or_insert_with(id, || (Arc::clone(&probe), 0u64));
+        if !Arc::ptr_eq(&seen.0, &probe) {
+            *seen = (probe, seen.1.wrapping_add(1));
+        }
+        seen.1
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +109,31 @@ mod tests {
         assert_eq!(mono.first().map(String::as_str), Some("Hack"));
         assert!(has_weights());
         assert!(!has_tabular_figures());
+    }
+
+    #[test]
+    fn the_atlas_epoch_moves_on_only_with_a_new_atlas() {
+        let ctx = Context::default();
+        let run = |ctx: &Context, f: &mut dyn FnMut(&Context)| {
+            let mut out = ctx.run_ui(Default::default(), |ui| f(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let pass = |ctx: &Context| {
+            let mut e = 0;
+            run(ctx, &mut |c| e = atlas_epoch(c));
+            e
+        };
+        let first = pass(&ctx);
+        assert_eq!(pass(&ctx), first, "a frame with the same atlas");
+        assert_eq!(pass(&ctx), first, "and another");
+        // The bundled face installed after text was laid out: egui starts a new atlas.
+        run(&ctx, &mut |c| {
+            let _ = atlas_epoch(c);
+            install(c);
+        });
+        let after = pass(&ctx);
+        assert_ne!(after, first, "new fonts, new atlas");
+        assert_eq!(pass(&ctx), after, "and it stays");
     }
 
     #[test]

@@ -64,10 +64,14 @@ impl UiCache {
     }
 }
 
-/// End a frame: put the look's visuals back if a view replaced them, and keep the hidden
-/// node that carries announcements in the accessibility tree.
+/// End a frame: put the look's visuals back if a view replaced them, note which glyph atlas
+/// egui draws from, and keep the hidden node that carries announcements in the
+/// accessibility tree.
 pub fn end_frame(ctx: &egui::Context) {
     theme::ensure(ctx);
+    // The probe is laid out every frame, so its galley stays in egui's cache while no
+    // transcript is drawn, and only a new atlas moves the epoch on.
+    fonts::atlas_epoch(ctx);
     a11y::live_region(ctx);
 }
 

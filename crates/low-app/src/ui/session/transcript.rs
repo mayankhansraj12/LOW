@@ -521,6 +521,8 @@ pub struct Transcript {
     generation: u64,
     look: Option<Arc<Look>>,
     look_rev: u64,
+    /// The glyph atlas the layouts were made with ([`crate::ui::fonts::atlas_epoch`]).
+    atlas: Option<u64>,
     /// The waiting card's measured height, by its key.
     pending_h: Option<(u64, f32)>,
     /// The row with keyboard focus (by its first cell), while the transcript has focus.
@@ -609,6 +611,7 @@ impl Transcript {
             generation: 0,
             look: None,
             look_rev: 0,
+            atlas: None,
             pending_h: None,
             focus: None,
             list_id: None,
@@ -691,7 +694,11 @@ impl Transcript {
         self.frame += 1;
         self.stats = FrameStats::default();
         let now = ui.input(|i| i.time);
-        self.sync_look(&look, ctx.pixels_per_point());
+        self.sync_look(
+            &look,
+            ctx.pixels_per_point(),
+            crate::ui::fonts::atlas_epoch(&ctx),
+        );
         let area = ui.available_rect_before_wrap();
         // The scope's id, not the ui's unique one: that one counts the widgets added before
         // it, so opening the inspector beside the chat area would give the scroll area (and
@@ -1021,14 +1028,17 @@ impl Transcript {
         out
     }
 
-    /// The look changed: every layout is out of date (heights stay as estimates).
-    fn sync_look(&mut self, look: &Arc<Look>, ppp: f32) {
+    /// The look changed, or egui started a new glyph atlas: every layout is out of date
+    /// (heights stay as estimates). A kept galley points into the atlas it was laid out
+    /// with, so after a new one it would draw pieces of other glyphs.
+    fn sync_look(&mut self, look: &Arc<Look>, ppp: f32, atlas: u64) {
         let same = self
             .look
             .as_ref()
             .is_some_and(|l| Arc::ptr_eq(l, look) || **l == **look);
-        if !same {
+        if !same || self.atlas != Some(atlas) {
             self.look = Some(look.clone());
+            self.atlas = Some(atlas);
             self.look_rev += 1;
         }
         let ppp_rev = u64::from(ppp.to_bits());
