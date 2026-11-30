@@ -104,6 +104,33 @@ fn version_names_the_program_and_the_workspace_version() {
 }
 
 #[test]
+fn an_unknown_profile_is_refused_with_the_ones_there_are() {
+    let h = Home::new("profile");
+    let dir = h.root.join("config").join("profiles");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("writer.toml"), "name = \"Writer\"\n").unwrap();
+    // A server that is not there: the profile is checked before anything is sent.
+    let o = h.low(&[
+        "--base-url",
+        "http://127.0.0.1:9",
+        "--model",
+        "x",
+        "--profile",
+        "nope",
+        "-p",
+        "hi",
+    ]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains(
+            "there is no profile `nope`; the profiles are code, general, research, writer"
+        ),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
 fn local_catalog_lists_suggested_models_offline() {
     let h = Home::new("cat");
     let out = h.low(&["local", "catalog"]);

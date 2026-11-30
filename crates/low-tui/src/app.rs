@@ -133,6 +133,10 @@ pub struct App {
     /// Each cell's place among the steps, and the state they were found for (its
     /// generation, whether it was busy, how many requests were pending).
     pub places: (Option<(u64, bool, usize)>, Vec<crate::render::Place>),
+    /// The skills the session offers (`/skills`).
+    pub skills: Vec<low_types::SkillInfo>,
+    /// LOW's folders, for `/fork`; `None` in an embedder that did not say.
+    pub paths: Option<low_core::config::Paths>,
 }
 
 impl App {
@@ -188,6 +192,8 @@ impl App {
             allow_all: None,
             intro: None,
             places: (None, Vec::new()),
+            skills: Vec::new(),
+            paths: None,
         }
     }
 
@@ -526,8 +532,24 @@ impl App {
             KeyCode::PageUp => self.scroll_by(-self.page()),
             KeyCode::PageDown => self.scroll_by(self.page()),
             KeyCode::Tab => {
-                // Complete a slash command.
+                // Complete a handle (`#6.3`) or a slash command.
                 let t = self.composer.text();
+                match crate::refs::complete(&t, &self.state.cells) {
+                    crate::refs::Completion::One(text) => {
+                        self.composer.set_text(&text);
+                        return;
+                    }
+                    crate::refs::Completion::Many(list) => {
+                        self.state.note(Level::Info, list);
+                        return;
+                    }
+                    crate::refs::Completion::Nothing => {
+                        self.state
+                            .note(Level::Info, "no turn or tool result has that handle");
+                        return;
+                    }
+                    crate::refs::Completion::None => {}
+                }
                 if t.starts_with('/') && !t.contains(' ') {
                     let c = self.completions(&t);
                     if c.len() == 1 {
@@ -543,6 +565,7 @@ impl App {
 
     fn submit(&mut self, h: &dyn OpSender) {
         if self.composer.is_empty() {
+            self.send_queued_now(h);
             return;
         }
         let text = self.composer.take();
@@ -649,15 +672,11 @@ impl App {
                 }
             }
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
-            // The terminal's lists of skills and its fork are CLI-TUI's (F4-15, F5-09).
-            Some(UiCommand::Skills) => self.state.note(
-                Level::Info,
-                "the skills list is not in the terminal yet; see Settings › Skills in the app",
-            ),
-            Some(UiCommand::Fork) => self.state.note(
-                Level::Info,
-                "forking is not in the terminal yet; `low sessions fork ID` will do it",
-            ),
+            Some(UiCommand::Skills) => {
+                let text = skills_words(&self.skills);
+                self.state.note(Level::Info, text);
+            }
+            Some(UiCommand::Fork) => self.fork(),
             None => {
                 let text = text
                     .strip_prefix('/')
@@ -674,6 +693,86 @@ impl App {
             }
         }
     }
+}
+
+impl App {
+    /// Enter in an empty box while a turn runs: the oldest waiting message goes now, into
+    /// the running turn (`Op::Steer` naming it).
+    fn send_queued_now(&mut self, h: &dyn OpSender) {
+        if !self.state.busy || !self.state.pending.is_empty() {
+            return;
+        }
+        let Some(q) = self.state.queued.first().cloned() else {
+            return;
+        };
+        h.send(Op::Steer {
+            text: q.text,
+            queued: Some(q.id),
+        });
+        self.state
+            .note(Level::Info, "sent now: the running turn reads it next");
+    }
+
+    /// `/fork`: a copy of this session as saved so far, to go on with separately.
+    fn fork(&mut self) {
+        if self.state.busy {
+            self.state.note(
+                Level::Warn,
+                "wait for the current turn to finish (or press Esc) before forking",
+            );
+            return;
+        }
+        let Some(paths) = &self.paths else {
+            self.state.note(
+                Level::Info,
+                "this view cannot fork; use `low sessions fork ID`",
+            );
+            return;
+        };
+        let log = paths
+            .sessions_dir()
+            .join(low_core::engine::project_key(std::path::Path::new(
+                &self.state.session.cwd,
+            )))
+            .join(format!("{}.jsonl", self.state.session.id.0));
+        match low_core::fork::fork_log(&log, None) {
+            Ok(meta) => self.state.note(
+                Level::Info,
+                format!(
+                    "Forked into {}. This session goes on here; open the fork with `low --resume {}`.",
+                    meta.id, meta.id
+                ),
+            ),
+            Err(e) => self
+                .state
+                .note(Level::Warn, format!("cannot fork this session: {e}")),
+        }
+    }
+}
+
+/// `/skills`: each skill with its description and where it is from, or how to add one.
+pub fn skills_words(skills: &[low_types::SkillInfo]) -> String {
+    if skills.is_empty() {
+        return "No skills. A folder with a SKILL.md in <config>/skills adds one (docs/skills.md)."
+            .into();
+    }
+    let mut s = format!(
+        "{} {} (the model loads one when a task matches it):",
+        skills.len(),
+        if skills.len() == 1 { "skill" } else { "skills" }
+    );
+    for k in skills {
+        let from = match k.source {
+            low_types::SkillSource::User => "yours",
+            low_types::SkillSource::Project => "this project's",
+        };
+        s.push_str(&format!("\n  {}", k.name));
+        if !k.description.is_empty() {
+            s.push_str(&format!(" · {}", k.description));
+        }
+        s.push_str(&format!(" · {from}"));
+    }
+    s
 }
 
 /// Which longer grants an approval offers: `a` (its rules, for the session) and `t` (the

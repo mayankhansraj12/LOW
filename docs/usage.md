@@ -107,6 +107,8 @@ chatgpt/gpt-6.2-sol              64   620K    580K     41K      19 min  Plan · 
 local/bonsai-2.5-27b             47   1.9M       0     88K       8 min  Local
 openai/gpt-x                     12   120K       0      4K       2 min  no price
 Total                           412   5.9M    3.7M    185K  1 h 27 min  $2.45 · 12 requests have no price
+96 turns · 63K per turn · $0.026 per turn
+Cache writes: — for 64 requests whose route does not report them.
 12 requests have no price: add a [[prices]] row to config.toml (`low usage prices`).
 Included in your ChatGPT plan: 620K read, 41K written · about $0.548 at API prices
 Local: 1.9M read, 88K written
@@ -115,6 +117,13 @@ Local: 1.9M read, 88K written
 
 "Input" counts every input token (uncached, cached and cache writes); "Cached" is the part
 that was cached; "Output" is output, reasoning included.
+
+A turn is one message of yours and everything the model did for it. LOW counts one each
+time a session's turn number changes as it reads the ledger, so records from before it
+counted turns count too, and the per-turn line divides the range's input and output (and
+its cost, when it has one) by them. A sub-agent's or a compaction's requests start no
+turn. The ChatGPT plan does not say what it wrote to its cache, so its requests show "—"
+for cache writes, not 0.
 
 The cache line is the Usage screen's Cache health card, in the same words
 (`low_view::usage::cache_health`): the share of the range's input that was cached (cached

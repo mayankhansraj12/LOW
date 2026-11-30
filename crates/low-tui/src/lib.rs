@@ -11,6 +11,7 @@ mod composer;
 mod intro;
 mod mark;
 pub mod mouse;
+mod refs;
 mod render;
 mod style;
 
@@ -338,6 +339,8 @@ impl TuiSession {
         let platform = low_view::keymap::Platform::current();
         self.set_keymap(low_view::keymap::Keymap::from_config(platform, &keys).0);
         self.set_commands(low_core::commands::for_folder(paths, cwd));
+        self.app.skills = session_skills(paths, cwd, self.app.state.profile.as_deref());
+        self.app.paths = Some(paths.clone());
     }
 
     /// What keeps Allow everything's confirmation for this session's project.
@@ -368,6 +371,25 @@ impl TuiSession {
         self.app.pal.set_truecolor(truecolor);
         self.app.cache.clear();
     }
+}
+
+/// The skills a session of `profile` in `cwd` offers, as its engine finds them: the
+/// user's, a trusted project's, less `[skills] disabled`, those the profile names.
+fn session_skills(
+    paths: &low_core::config::Paths,
+    cwd: &std::path::Path,
+    profile: Option<&str>,
+) -> Vec<low_types::SkillInfo> {
+    use low_core::skills;
+    let cfg = low_core::config::load_user(paths).unwrap_or_default();
+    let trusted = low_core::project::Projects::load(paths).trusted(cwd);
+    let found = skills::enabled(skills::discover(paths, cwd, trusted), &cfg.skills.disabled);
+    let profile = low_core::profiles::find(paths, profile.unwrap_or(low_core::profiles::DEFAULT))
+        .unwrap_or_default();
+    skills::for_profile(&found, &profile)
+        .into_iter()
+        .map(|s| s.info)
+        .collect()
 }
 
 pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiExit> {
@@ -2062,5 +2084,129 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("Ctrl+T") && s.contains("Shift+Tab"), "{s}");
+    }
+
+    /// A session mid-turn with two messages waiting.
+    fn waiting() -> TuiSession {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.apply(&Event::Queued {
+            messages: vec![
+                low_types::QueuedMessage {
+                    id: low_types::QueueId(4),
+                    text: "keep it short".into(),
+                },
+                low_types::QueuedMessage {
+                    id: low_types::QueueId(5),
+                    text: "and in French".into(),
+                },
+            ],
+        });
+        tui
+    }
+
+    #[test]
+    fn enter_in_an_empty_box_sends_the_oldest_waiting_message_now() {
+        let mut tui = waiting();
+        let mut term = Terminal::new(TestBackend::new(70, 14)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let shown = screen(&term);
+        assert!(
+            shown.contains("queued keep it short +1  Enter: send now"),
+            "{shown}"
+        );
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert_eq!(
+            *sent.0.borrow(),
+            [Op::Steer {
+                text: "keep it short".into(),
+                queued: Some(low_types::QueueId(4)),
+            }]
+        );
+        // With something typed, Enter queues that instead.
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Char('x')), &sent);
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert_eq!(*sent.0.borrow(), [Op::user("x")]);
+        // Idle, an empty Enter sends nothing.
+        let mut idle = TuiSession::new(&snapshot(), options());
+        let sent = Sent::default();
+        idle.on_key(key(KeyCode::Enter), &sent);
+        assert!(sent.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn tab_completes_a_handle_from_the_transcript() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let mut tool = low_view::Cell::new(low_view::CellKind::Tool, "");
+        tool.title = "read src/lib.rs".into();
+        tool.handle = Some(low_types::Handle::call(1, 2));
+        tui.app.state.cells.push(tool);
+        let sent = Sent::default();
+        for c in "look at #1.".chars() {
+            tui.on_key(key(KeyCode::Char(c)), &sent);
+        }
+        tui.on_key(key(KeyCode::Tab), &sent);
+        assert_eq!(tui.draft(), "look at #1.2 ");
+        assert!(sent.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn skills_lists_what_the_session_offers() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let sent = Sent::default();
+        let run = |tui: &mut TuiSession| {
+            for c in "/skills".chars() {
+                tui.on_key(key(KeyCode::Char(c)), &sent);
+            }
+            tui.on_key(key(KeyCode::Enter), &sent);
+            tui.state().cells.last().unwrap().text.clone()
+        };
+        assert!(run(&mut tui).starts_with("No skills. A folder with a SKILL.md"));
+        tui.app.skills = vec![low_types::SkillInfo {
+            name: "release-notes".into(),
+            description: "Write release notes".into(),
+            source: low_types::SkillSource::User,
+            path: "/x".into(),
+        }];
+        assert_eq!(
+            run(&mut tui),
+            "1 skill (the model loads one when a task matches it):\n  release-notes · Write release notes · yours"
+        );
+        assert!(sent.0.borrow().is_empty(), "nothing goes to the engine");
+    }
+
+    #[test]
+    fn the_mode_is_a_calm_chip_and_the_todo_line_ends_with_an_ellipsis() {
+        let mut snap = snapshot();
+        snap.mode = PermissionMode::AcceptEdits;
+        snap.todos = (1..=6)
+            .map(|id| low_types::Todo {
+                id,
+                text: format!("a long step number {id} of the plan"),
+                status: low_types::TodoStatus::Pending,
+            })
+            .collect();
+        let mut tui = TuiSession::new(&snap, options());
+        let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let shown = screen(&term);
+        let header = shown.lines().next().unwrap();
+        assert!(header.ends_with(" ● accept-edits "), "{header}");
+        let buf = term.backend().buffer();
+        let at = header.chars().count() as u16 - 14;
+        assert!(
+            !buf[(at, 0)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED),
+            "no longer a loud reversed badge"
+        );
+        let todo = shown
+            .lines()
+            .find(|l| l.starts_with("  todo "))
+            .unwrap_or_else(|| panic!("{shown}"));
+        assert!(todo.trim_end().ends_with('…'), "{todo}");
+        assert!(todo.chars().count() <= 60);
     }
 }

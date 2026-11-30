@@ -409,6 +409,17 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
         out.push_str(row.trim_end());
         out.push('\n');
     }
+    if let Some(line) = turns_line(&s.total) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    if let Some(n) = s.total.cache_write_unreported {
+        out.push_str(&format!(
+            "Cache writes: {} for {} whose route does not report them.\n",
+            format::UNKNOWN,
+            requests_words(n)
+        ));
+    }
     for b in &s.billing {
         let t = &b.totals;
         match b.billing {
@@ -451,6 +462,34 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
         out.push_str(&format!("{}\n", words::estimate_foot(a)));
     }
     out
+}
+
+/// The turns of `t` and what one cost on average: "12 turns · 4.2K per turn · $0.03 per
+/// turn" (tokens are input and output). `None` without turns.
+fn turns_line(t: &UsageTotals) -> Option<String> {
+    let turns = t.turns?;
+    let tokens = format::per_turn(t.usage.prompt_total() + t.usage.output, Some(turns))?;
+    let mut line = format!(
+        "{} {} · {tokens}",
+        format::count(turns),
+        if turns == 1 { "turn" } else { "turns" }
+    );
+    if let Some(c) = t.cost_usd {
+        line.push_str(&format!(
+            " · {} {}",
+            format::money(c / turns as f64),
+            format::PER_TURN
+        ));
+    }
+    Some(line)
+}
+
+fn requests_words(n: u64) -> String {
+    format!(
+        "{} {}",
+        format::count(n),
+        if n == 1 { "request" } else { "requests" }
+    )
 }
 
 /// The Cache health card's line (`low_view::usage::cache_health`): "93 % of input cached ·

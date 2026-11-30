@@ -281,6 +281,8 @@ struct Sum {
     gen_ms: u64,
     /// Reason → requests, tokens read again, and what reading them again cost.
     misses: BTreeMap<CacheMiss, (u64, u64, Option<f64>)>,
+    turns: u64,
+    cache_write_unreported: u64,
 }
 
 /// What a bucket's cache figures come to at its model's price ([`Pricer`]).
@@ -316,6 +318,8 @@ impl Sum {
         self.ttft_ms += b.ttft_ms;
         self.gen_out += b.gen_out;
         self.gen_ms += b.gen_ms;
+        self.turns += b.turns;
+        self.cache_write_unreported += b.cache_write_unreported;
         for (why, m) in &b.misses {
             let e = self.misses.entry(*why).or_default();
             e.0 += m.requests;
@@ -351,6 +355,8 @@ impl Sum {
         self.ttft_ms += o.ttft_ms;
         self.gen_out += o.gen_out;
         self.gen_ms += o.gen_ms;
+        self.turns += o.turns;
+        self.cache_write_unreported += o.cache_write_unreported;
         for (why, (n, t, c)) in &o.misses {
             let e = self.misses.entry(*why).or_default();
             e.0 += n;
@@ -386,8 +392,8 @@ impl Sum {
         let count = |n: u64| (n > 0).then_some(n);
         let now = self.now.clone().unwrap_or_default();
         UsageTotals {
-            cache_write_unreported: None,
-            turns: None,
+            cache_write_unreported: count(self.cache_write_unreported),
+            turns: count(self.turns),
             requests: self.requests,
             retries: self.retries,
             usage: self.usage.clone(),
@@ -885,9 +891,16 @@ fn scan_fold(
     let dir = store.dir();
     for m in months {
         // Fold per day (and hour) and bucket first, so a row's buckets add up as from the
-        // indexes.
+        // indexes; turns are counted per session within the month, as the indexes do.
         let mut days: BTreeMap<(String, Option<String>), Buckets> = BTreeMap::new();
+        let mut last_turn: HashMap<String, Option<u32>> = HashMap::new();
         let read = scan(&ledger_path(&dir, m), |_, r| {
+            let turned = match &r.session {
+                Some(s) => {
+                    super::rollup::starts_turn(last_turn.entry(s.0.clone()).or_default(), &r)
+                }
+                None => false,
+            };
             if !filter.record(&r) {
                 return;
             }
@@ -933,6 +946,7 @@ fn scan_fold(
             match day.iter_mut().find(|(b, _)| b.holds(&r)) {
                 Some((b, n)) => {
                     b.add(&r);
+                    b.turns += u64::from(turned);
                     if let (Some(n), Some(now)) = (n.as_mut(), now.as_ref()) {
                         n.add(now);
                     }
@@ -940,6 +954,7 @@ fn scan_fold(
                 None => {
                     let mut b = Bucket::of(&r);
                     b.add(&r);
+                    b.turns += u64::from(turned);
                     day.push((b, now));
                 }
             }

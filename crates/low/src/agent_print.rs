@@ -63,6 +63,18 @@ pub fn engine_config(
     headless: bool,
     resume: Option<low_core::session::LoadedSession>,
 ) -> anyhow::Result<EngineConfig> {
+    if let Some(id) = &cli.profile
+        && low_core::profiles::find(paths, id).is_none()
+    {
+        let ids: Vec<String> = low_core::profiles::load(paths)
+            .iter()
+            .map(|p| p.id().to_string())
+            .collect();
+        anyhow::bail!(
+            "there is no profile `{id}`; the profiles are {}",
+            ids.join(", ")
+        );
+    }
     let opts = cli.session_options(std::env::current_dir()?, headless);
     low_core::wiring::engine_config(&opts, cfg, paths, target, resume)
 }

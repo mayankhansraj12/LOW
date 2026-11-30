@@ -878,10 +878,12 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         (rows.len() as u16).clamp(1, 8)
     };
     let todo_rows = if app.state.todos.is_empty() { 0 } else { 1 };
-    let [header, body, todos, activity, composer, status] = Layout::vertical([
+    let queued_rows = if app.state.queued.is_empty() { 0 } else { 1 };
+    let [header, body, todos, queued, activity, composer, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(todo_rows),
+        Constraint::Length(queued_rows),
         Constraint::Length(1),
         Constraint::Length(composer_rows + 2),
         Constraint::Length(1),
@@ -892,6 +894,9 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     draw_transcript(f, app, body);
     if todo_rows > 0 {
         draw_todos(f, app, todos);
+    }
+    if queued_rows > 0 {
+        draw_queued(f, app, queued);
     }
     draw_activity(f, app, activity);
     draw_composer(f, app, composer);
@@ -942,21 +947,45 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         spans.push(s(format!("· effort {r} "), pal.muted()));
     }
     let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let (mode, mode_style) = match st.mode {
-        low_types::PermissionMode::Plan => (format!(" {} ", st.mode), pal.accent()),
-        low_types::PermissionMode::Ask => (format!(" {} ", st.mode), pal.muted()),
-        low_types::PermissionMode::AcceptEdits => (format!(" {} ", st.mode), pal.warning()),
-        low_types::PermissionMode::Auto => (format!(" {} ", st.mode), pal.error()),
-        // The one place where salience is deliberate (plan 3.1.3).
-        low_types::PermissionMode::AllowAll => (
-            " ALLOW ALL ".to_string(),
-            pal.warning().add_modifier(Modifier::BOLD),
-        ),
-    };
-    let pad = (area.width as usize).saturating_sub(used + mode.width());
+    let chip = mode_chip(app);
+    let width: usize = chip.iter().map(|s| s.content.width()).sum();
+    let pad = (area.width as usize).saturating_sub(used + width);
     spans.push(s(" ".repeat(pad), pal.text()));
-    spans.push(s(mode, mode_style.add_modifier(Modifier::REVERSED)));
+    spans.extend(chip);
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The header's mode (ui-spec.md 5.17's calm chip): the mode's name on the surface with a
+/// dot in its state's colour. Allow everything alone stays loud (plan 3.1.3).
+pub fn mode_chip(app: &App) -> Vec<Span<'static>> {
+    use low_types::PermissionMode as M;
+    let pal = &app.pal;
+    let mode = app.state.mode;
+    if mode == M::AllowAll {
+        return vec![s(
+            " ALLOW ALL ",
+            pal.warning()
+                .add_modifier(Modifier::BOLD)
+                .add_modifier(Modifier::REVERSED),
+        )];
+    }
+    let surface = pal.surface();
+    let on = |st: Style| match surface.bg {
+        Some(bg) => st.bg(bg),
+        None => st,
+    };
+    let dot = match mode {
+        M::Plan => pal.accent(),
+        M::Ask => pal.muted(),
+        M::AcceptEdits => pal.warning(),
+        M::Auto | M::AllowAll => pal.error(),
+    };
+    let mark = if app.ascii { "*" } else { "●" };
+    vec![
+        s(" ", on(pal.text())),
+        s(mark, on(dot)),
+        s(format!(" {mode} "), on(pal.text())),
+    ]
 }
 
 /// The words of the label over the window's last row while it does not follow.
@@ -1031,6 +1060,72 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_todos(f: &mut Frame, app: &App, area: Rect) {
+    let spans = fit(todo_spans(app), area.width as usize, &app.pal);
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// `spans` cut to `width` cells: a line that does not fit ends with "…" at the right
+/// instead of being clipped mid-word by the frame.
+pub fn fit(spans: Vec<Span<'static>>, width: usize, pal: &Palette) -> Vec<Span<'static>> {
+    let total: usize = spans.iter().map(|s| s.content.width()).sum();
+    if total <= width {
+        return spans;
+    }
+    let room = width.saturating_sub(1);
+    let mut out = Vec::new();
+    let mut used = 0;
+    for sp in spans {
+        let w = sp.content.width();
+        if used + w <= room {
+            used += w;
+            out.push(sp);
+            continue;
+        }
+        let mut cut = String::new();
+        for ch in sp.content.chars() {
+            let cw = ch.width().unwrap_or(0);
+            if used + cw > room {
+                break;
+            }
+            used += cw;
+            cut.push(ch);
+        }
+        let cut = cut.trim_end().to_string();
+        if !cut.is_empty() {
+            out.push(Span::styled(cut, sp.style));
+        }
+        break;
+    }
+    out.push(s("…", pal.muted()));
+    out
+}
+
+/// The waiting messages, oldest first, and how to send the oldest now.
+fn draw_queued(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let q = &app.state.queued;
+    let Some(first) = q.first() else { return };
+    let text = first.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut spans = vec![s("  queued ", pal.muted())];
+    let hint = if app.composer.is_empty() {
+        format!("  Enter: {}", low_view::format::SEND_NOW.to_lowercase())
+    } else {
+        String::new()
+    };
+    let more = if q.len() > 1 {
+        format!(" +{}", q.len() - 1)
+    } else {
+        String::new()
+    };
+    // The hint and the count keep their place; the message gives way.
+    let room = (area.width as usize).saturating_sub(9 + hint.width() + more.width());
+    spans.extend(fit(vec![s(text, pal.text())], room, pal));
+    spans.push(s(more, pal.muted()));
+    spans.push(s(hint, pal.muted()));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn todo_spans(app: &App) -> Vec<Span<'static>> {
     let pal = &app.pal;
     let mut spans = vec![s("  todo ", pal.muted())];
     for t in &app.state.todos {
@@ -1049,7 +1144,7 @@ fn draw_todos(f: &mut Frame, app: &App, area: Rect) {
             },
         ));
     }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    spans
 }
 
 /// The working light (ui-spec.md 5.9): the mark's bars with the dot gliding along the

@@ -842,6 +842,105 @@ mod usage_store {
     }
 
     #[test]
+    fn turns_are_counted_as_a_session_s_turn_number_changes() {
+        let h = Home::new("turns");
+        let s = h.sink();
+        let at = |turn: u32, r: UsageRecord| UsageRecord {
+            turn: Some(turn),
+            ..r
+        };
+        let one = "20261128-0900-aaaaaa";
+        // Turn 1 in two requests, then turn 2 with a compaction and a sub-agent's request.
+        s.record(&at(1, rec("2026-11-28", one, 1)));
+        s.record(&at(1, rec("2026-11-28", one, 2)));
+        s.record(&at(2, rec("2026-11-28", one, 3)));
+        s.record(&UsageRecord {
+            kind: UsageKind::Compaction,
+            ..at(2, rec("2026-11-28", one, 4))
+        });
+        s.record(&UsageRecord {
+            session: Some(SessionId("20261128-0905-child1".into())),
+            parent: Some(SessionId(one.into())),
+            kind: UsageKind::SubAgent,
+            ..at(2, rec("2026-11-28", "", 1))
+        });
+        // Another session on the plan, whose route does not report cache writes; its turn
+        // continues the next day.
+        let two = "20261128-1000-bbbbbb";
+        let unreported = |day: &str, seq: u32| UsageRecord {
+            usage: Usage {
+                cache_write_reported: Some(false),
+                ..plan(day, two, seq).usage
+            },
+            ..at(1, plan(day, two, seq))
+        };
+        s.record(&unreported("2026-11-28", 1));
+        s.record(&unreported("2026-11-29", 2));
+        // A local benchmark has no session and no turn.
+        s.record(&local("2026-11-29", 0));
+
+        let store = Store::open(&h.paths);
+        let q = week(UsageGroup::Model);
+        let first = store.summary(&q, book(), "2026-11-29").unwrap();
+        assert_eq!(first.total.turns, Some(3));
+        assert_eq!(first.total.cache_write_unreported, Some(2));
+        let by_model = |m: &str| {
+            first
+                .rows
+                .iter()
+                .find(|r| r.key.ends_with(m))
+                .unwrap()
+                .totals
+                .clone()
+        };
+        assert_eq!(by_model("claude-opus-5-5").turns, Some(2));
+        assert_eq!(by_model("gpt-6.2-sol").turns, Some(1));
+        assert_eq!(by_model("claude-opus-5-5").cache_write_unreported, None);
+        // The same from a rebuild, from the saved indexes, and from the ledger itself
+        // (`reprice` reads the records).
+        store.rebuild().unwrap();
+        assert_eq!(store.summary(&q, book(), "2026-11-29").unwrap(), first);
+        let fresh = Store::open(&h.paths)
+            .summary(&q, book(), "2026-11-29")
+            .unwrap();
+        assert_eq!(fresh, first);
+        let repriced = store
+            .summary(
+                &UsageQuery {
+                    reprice: true,
+                    ..q.clone()
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap();
+        assert_eq!(repriced.total.turns, Some(3));
+        assert_eq!(repriced.total.cache_write_unreported, Some(2));
+    }
+
+    #[test]
+    fn an_index_of_the_last_version_is_folded_again_with_turns() {
+        let h = Home::new("version");
+        let s = h.sink();
+        s.record(&rec("2026-11-28", "20261128-0900-aaaaaa", 1));
+        let store = Store::open(&h.paths);
+        let q = week(UsageGroup::Model);
+        store.summary(&q, book(), "2026-11-29").unwrap();
+        // An index written by the previous version, which kept no turns.
+        let idx = h.paths.usage_dir().join("2026-11.idx.json");
+        let text = std::fs::read_to_string(&idx).unwrap();
+        assert!(text.starts_with("{\"v\":3,"), "{text}");
+        let old = text
+            .replacen("{\"v\":3,", "{\"v\":2,", 1)
+            .replace(",\"turns\":1", "");
+        std::fs::write(&idx, old).unwrap();
+        let again = Store::open(&h.paths)
+            .summary(&q, book(), "2026-11-29")
+            .unwrap();
+        assert_eq!(again.total.turns, Some(1));
+    }
+
+    #[test]
     fn two_writers_appending_a_thousand_lines_each_lose_none() {
         let h = Home::new("writers");
         let dir = h.paths.usage_dir();

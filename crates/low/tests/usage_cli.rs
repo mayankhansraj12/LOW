@@ -152,6 +152,12 @@ fn usage_as_a_table_json_and_csv() {
         table.contains("2 requests have no price: add a [[prices]] row"),
         "{table}"
     );
+    // One session's turn 1, in the week: what a turn cost on average.
+    let turns = table
+        .lines()
+        .find(|l| l.starts_with("1 turn · "))
+        .unwrap_or_else(|| panic!("{table}"));
+    assert!(turns.ends_with(" per turn · $0.500 per turn"), "{turns}");
 
     let json = h.ok(&["usage", "--month", "--by", "day", "--format", "json"]);
     let s: UsageSummary = serde_json::from_str(&json).unwrap();

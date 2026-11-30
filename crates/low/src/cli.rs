@@ -47,6 +47,11 @@ pub struct Cli {
     #[arg(long)]
     pub show_thinking: bool,
 
+    /// What the session is for: code (the default), general, research, or one of yours
+    /// in <config>/profiles (docs/profiles.md).
+    #[arg(long, value_name = "ID", global = true)]
+    pub profile: Option<String>,
+
     /// Permission mode: plan, ask, accept-edits, auto or allow-all.
     #[arg(long, value_name = "MODE", global = true)]
     pub mode: Option<low_types::PermissionMode>,
@@ -302,7 +307,7 @@ impl Cli {
         headless: bool,
     ) -> low_core::wiring::SessionOptions {
         low_core::wiring::SessionOptions {
-            profile: None,
+            profile: self.profile.clone(),
             cwd,
             allow: self.allow.clone(),
             mode: self.mode,

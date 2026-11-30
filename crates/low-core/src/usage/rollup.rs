@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 /// The index format; an index of another version is folded again. 2: the cache and speed
-/// sums of plan-frontier 5.3.
-pub(super) const VERSION: u32 = 2;
+/// sums of plan-frontier 5.3. 3: turns and requests with unreported cache writes.
+pub(super) const VERSION: u32 = 3;
 
 /// The parsed indexes a [`Store`] keeps in memory: about a year, so a year's summary
 /// stats each ledger and reads nothing else.
@@ -55,6 +55,20 @@ pub(super) struct SeqMark {
     /// The turns of an older log that were rebuilt from their totals (`approx`), sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approx_turns: Vec<u32>,
+    /// The turn number of its last turn request folded in ([`starts_turn`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn: Option<u32>,
+}
+
+/// Counting turns as records are folded: a session's turn request whose turn number is
+/// not the one before it starts a turn. Older records have their numbers too, so they
+/// count the same way.
+pub(super) fn starts_turn(last: &mut Option<u32>, r: &UsageRecord) -> bool {
+    if r.kind != UsageKind::Turn || r.turn.is_none() || *last == r.turn {
+        return false;
+    }
+    *last = r.turn;
+    true
 }
 
 /// The sums of the records of one day that share a root session, project, provider,
@@ -106,6 +120,12 @@ pub(super) struct Bucket {
     /// The requests that missed the cache ([`UsageRecord::missed_cache`]), by reason.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub misses: BTreeMap<CacheMiss, MissSum>,
+    /// Turns that started among them ([`starts_turn`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turns: u64,
+    /// Requests of routes that do not report cache writes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_unreported: u64,
 }
 
 /// The cache misses of a bucket for one reason.
@@ -141,6 +161,8 @@ impl Bucket {
             gen_out: 0,
             gen_ms: 0,
             misses: BTreeMap::new(),
+            turns: 0,
+            cache_write_unreported: 0,
         }
     }
 
@@ -177,6 +199,9 @@ impl Bucket {
         if r.partial {
             self.partial += n;
         }
+        if r.usage.cache_write_reported == Some(false) {
+            self.cache_write_unreported += n;
+        }
         self.last_ms = self.last_ms.max(r.at_ms);
         self.cache_expect += r.cache_expect;
         if let Some(t) = r.ttft_ms {
@@ -208,7 +233,25 @@ impl MonthIndex {
     /// Fold one record in.
     pub fn fold(&mut self, r: &UsageRecord) {
         self.records += 1;
-        let day = self.days.entry(r.day.clone()).or_default();
+        let mut turned = false;
+        if let Some(s) = &r.session {
+            let mark = match self.seq.get_mut(&s.0) {
+                Some(m) => m,
+                None => self.seq.entry(s.0.clone()).or_default(),
+            };
+            mark.max_seq = mark.max_seq.max(r.seq);
+            turned = starts_turn(&mut mark.last_turn, r);
+            if r.approx
+                && let Some(t) = r.turn
+                && let Err(i) = mark.approx_turns.binary_search(&t)
+            {
+                mark.approx_turns.insert(i, t);
+            }
+        }
+        let day = match self.days.get_mut(&r.day) {
+            Some(d) => d,
+            None => self.days.entry(r.day.clone()).or_default(),
+        };
         let at = match day.iter().position(|b| b.holds(r)) {
             Some(i) => i,
             None => {
@@ -217,15 +260,8 @@ impl MonthIndex {
             }
         };
         day[at].add(r);
-        if let Some(s) = &r.session {
-            let mark = self.seq.entry(s.0.clone()).or_default();
-            mark.max_seq = mark.max_seq.max(r.seq);
-            if r.approx
-                && let Some(t) = r.turn
-                && let Err(i) = mark.approx_turns.binary_search(&t)
-            {
-                mark.approx_turns.insert(i, t);
-            }
+        if turned {
+            day[at].turns += 1;
         }
     }
 

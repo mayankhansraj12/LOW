@@ -116,6 +116,7 @@ fn totals_of(r: &UsageRecord) -> UsageTotals {
         unpriced: count(r.unpriced()),
         approx: count(r.approx),
         partial: count(r.partial),
+        cache_write_unreported: count(r.usage.cache_write_reported == Some(false)),
         ..Default::default()
     }
 }

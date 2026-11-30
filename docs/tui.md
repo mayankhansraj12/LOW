@@ -163,8 +163,26 @@ session's state:
 With `LOW_ASCII=1`, or a locale that does not name UTF-8 (`LC_ALL`, `LC_CTYPE` or `LANG`,
 the first one set), the mark is `=-o low`. With no locale set at all, LOW assumes UTF-8.
 
-The mode chip sits at the right. In Allow everything it reads ` ALLOW ALL `, reversed, in
+The mode chip sits at the right: the mode's name on the surface colour with a dot in its
+state's colour (`●` accent for plan, muted for ask, warning for accept-edits, error for
+auto; `*` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reversed, in
 `warning`, and the message box's border turns `warning` too.
+
+The to-do line under the transcript ends with `…` when its steps do not fit the width.
+
+## Waiting messages, handles, skills and forks
+
+- A message sent while a turn runs waits; the line above the message box shows the oldest
+  (`queued keep it short +1  Enter: send now`). Enter in an empty box sends it now: it
+  joins the running turn, after the step's tool results, instead of waiting for the turn
+  to end.
+- `#` after a space, or `#6` or `#6.`, then Tab completes the handles of the conversation's
+  turns and tool results; several matches are listed, newest first. `# ` at the start of
+  a line still remembers a note.
+- `/skills` lists the skills the session offers ([skills.md](skills.md)).
+- `/fork` copies the session as saved so far into a new one; `low --resume ID` opens it.
+  `low sessions fork ID [--at ITEM]` does the same from the command line.
+- `low --profile research` starts a session of another profile ([profiles.md](profiles.md)).
 
 ## Approvals
 
