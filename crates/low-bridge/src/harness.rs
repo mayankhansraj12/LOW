@@ -156,41 +156,57 @@ async fn refs(ctx: &Arc<Ctx>, q: &RefsQuery) -> Reply {
     })
 }
 
-/// The session's turns (their user cells) and tool calls, in transcript order, as the
-/// session view numbers its cells.
+/// The session's turns (their user cells), the files each attached and the tool calls, in
+/// transcript order, as the session view numbers its cells.
 fn cites(snap: &Snapshot) -> Vec<Cite> {
     let state = AppState::new(snap, false);
-    state
-        .cells
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let handle = c.handle?;
-            let (kind, title) = match c.kind {
-                CellKind::User => (RefKind::Turn, first_line(&c.text)),
-                CellKind::Tool => {
-                    let title = if c.title.trim().is_empty() {
-                        c.label.clone().unwrap_or_default()
-                    } else {
-                        c.title.clone()
-                    };
-                    (RefKind::Call, first_line(&title))
-                }
-                _ => return None,
-            };
-            let text = handle.to_string();
-            Some(Cite {
+    let mut out = Vec::new();
+    for (i, c) in state.cells.iter().enumerate() {
+        out.extend(cite_of(i, c));
+        // A turn's files, `#6.f1`, after the turn (plan-attachments 5.6).
+        for f in &c.files {
+            let text = f.handle.to_string();
+            out.push(Cite {
                 bare: text.trim_start_matches('#').to_string(),
-                words: title.to_lowercase(),
+                words: f.name.to_lowercase(),
                 item: RefItem {
                     handle: text,
-                    kind,
-                    title,
+                    kind: RefKind::File,
+                    title: f.name.clone(),
                     cell: u32::try_from(i).unwrap_or(u32::MAX),
                 },
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    out
+}
+
+/// A turn (its user cell) or a tool call, by its handle.
+fn cite_of(i: usize, c: &low_view::state::Cell) -> Option<Cite> {
+    let handle = c.handle?;
+    let (kind, title) = match c.kind {
+        CellKind::User => (RefKind::Turn, first_line(&c.text)),
+        CellKind::Tool => {
+            let title = if c.title.trim().is_empty() {
+                c.label.clone().unwrap_or_default()
+            } else {
+                c.title.clone()
+            };
+            (RefKind::Call, first_line(&title))
+        }
+        _ => return None,
+    };
+    let text = handle.to_string();
+    Some(Cite {
+        bare: text.trim_start_matches('#').to_string(),
+        words: title.to_lowercase(),
+        item: RefItem {
+            handle: text,
+            kind,
+            title,
+            cell: u32::try_from(i).unwrap_or(u32::MAX),
+        },
+    })
 }
 
 fn first_line(text: &str) -> String {
@@ -217,7 +233,11 @@ fn matching(cites: &[Cite], query: &str, limit: usize) -> Vec<RefItem> {
     if q.is_empty() {
         return pick(Box::new(cites.iter().rev()));
     }
-    if q.chars().all(|c| c.is_ascii_digit() || c == '.') {
+    // A handle's start: `6`, `6.`, `6.3`, `6.f`, `6.f1`.
+    let handle_like = q.starts_with(|c: char| c.is_ascii_digit())
+        && q.chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == 'f');
+    if handle_like {
         let turn = q.trim_end_matches('.');
         let own = |c: &Cite| {
             c.bare == q || c.bare.starts_with(&format!("{turn}.")) && c.bare.starts_with(&q)
@@ -286,6 +306,20 @@ mod tests {
         assert_eq!(handles(&all, "READ", 20), ["#12.1", "#1.1"]);
         assert_eq!(handles(&all, "", 2), ["#12.1", "#12"]);
         assert!(handles(&all, "nothing like it", 20).is_empty());
+    }
+
+    #[test]
+    fn a_turns_files_complete_by_handle_and_by_name() {
+        let all = vec![
+            cite("#1", RefKind::Turn, "Summarise the findings.", 0),
+            cite("#1.f1", RefKind::File, "report.pdf", 0),
+            cite("#1.f2", RefKind::File, "Pasted image", 0),
+            cite("#1.1", RefKind::Call, "read notes.md", 1),
+        ];
+        assert_eq!(handles(&all, "1", 20), ["#1", "#1.f1", "#1.f2", "#1.1"]);
+        assert_eq!(handles(&all, "1.f", 20), ["#1.f1", "#1.f2"]);
+        assert_eq!(handles(&all, "#1.f2", 20), ["#1.f2"]);
+        assert_eq!(handles(&all, "report", 20), ["#1.f1"]);
     }
 
     #[test]

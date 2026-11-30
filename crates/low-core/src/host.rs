@@ -1233,6 +1233,97 @@ impl Host {
         swept
     }
 
+    /// What `model` (`provider/model`) takes of attached files, and its window when LOW
+    /// knows it, for `attach.plan` before a session is open: from the configuration and
+    /// what LOW knows of each provider, with no network and no server started. The session
+    /// learns more once it opens (the provider's model list), and plans again at send.
+    pub fn model_inputs(&self, model: &str) -> (low_types::InputLimits, Option<u32>) {
+        use crate::config::ProviderType;
+        use low_providers::openai_chat::{self, Dialect};
+        use low_providers::responses::{BODY_LIMIT, PLAN_IMAGE_MAX_BYTES, TEXT_ROOM};
+        // Tests and the mock model: their own providers.
+        if let Some(f) = &self.inner.targets {
+            let req = ModelRequest {
+                model: Some(model.to_string()),
+                ..Default::default()
+            };
+            if let Ok(t) = f(&req) {
+                return (t.provider.input_limits(&t.model, None), Some(t.window));
+            }
+        }
+        let Ok(r) = model.parse::<low_types::ModelRef>() else {
+            return (low_types::InputLimits::text_only(), None);
+        };
+        let cfg = self.config();
+        let entry = cfg
+            .providers
+            .get(&r.provider)
+            .and_then(|p| p.models.iter().find(|m| m.id == r.model));
+        // What the configuration says of the model, as the engine applies it.
+        let caps = entry
+            .filter(|e| e.vision.is_some() || e.pdf.is_some())
+            .map(|e| {
+                let vision = e.vision.unwrap_or(false);
+                low_types::Capabilities {
+                    vision,
+                    pdf: e.pdf.unwrap_or(vision),
+                    ..Default::default()
+                }
+            });
+        let mut window = entry.and_then(|e| e.context_window);
+        let limits = match crate::settings::provider_kind(&cfg, &r.provider) {
+            _ if r.provider == "local" => {
+                let local = cfg.local_model(&r.model);
+                let caps = low_types::Capabilities {
+                    vision: local.is_some_and(|m| m.mmproj.is_some()),
+                    ..Default::default()
+                };
+                openai_chat::input_limits(Dialect::LlamaServer, &r.model, Some(&caps))
+            }
+            ProviderType::Anthropic => {
+                let known = low_providers::anthropic::models()
+                    .into_iter()
+                    .find(|m| m.id == r.model);
+                window = window.or(known.as_ref().map(|m| m.context_window));
+                low_providers::anthropic::input_limits(&r.model, caps.as_ref())
+            }
+            ProviderType::Chatgpt => {
+                // The plan route (plan-attachments 4.2): images at 1,568 px and 250 KB,
+                // and a request's body within its limit.
+                let mut l = openai_chat::input_limits(Dialect::OpenAi, &r.model, caps.as_ref());
+                l.route = low_types::Route::ChatgptPlan;
+                l.vision = caps.as_ref().is_none_or(|c| c.vision);
+                l.pdf = l.vision;
+                l.image_edge = 1_568;
+                l.image_max_bytes = PLAN_IMAGE_MAX_BYTES;
+                l.image_tokens = low_types::ImageTokens::Patch {
+                    px: 32,
+                    max_tokens: 3_000,
+                    times_1000: 1_200,
+                };
+                l.pdf_detail = true;
+                l.files_room = Some(BODY_LIMIT.saturating_sub(TEXT_ROOM));
+                l
+            }
+            ProviderType::Openai => {
+                openai_chat::input_limits(Dialect::OpenAi, &r.model, caps.as_ref())
+            }
+            ProviderType::LlamaServer => {
+                openai_chat::input_limits(Dialect::LlamaServer, &r.model, caps.as_ref())
+            }
+            ProviderType::Openrouter => {
+                openai_chat::input_limits(Dialect::OpenRouter, &r.model, caps.as_ref())
+            }
+            ProviderType::Ollama => {
+                openai_chat::input_limits(Dialect::Ollama, &r.model, caps.as_ref())
+            }
+            ProviderType::OpenaiCompatible => {
+                openai_chat::input_limits(Dialect::Generic, &r.model, caps.as_ref())
+            }
+        };
+        (limits, window)
+    }
+
     /// Whether no session is working now.
     fn sessions_idle(&self) -> bool {
         !self
@@ -2269,6 +2360,15 @@ impl Host {
                     format!("cannot delete {}: {e}", model.path.display()),
                 ))
             })?;
+            // Its projector goes with it when LOW downloaded it (it is in the models
+            // folder); one the user keeps elsewhere is theirs.
+            if let Some(p) = model
+                .mmproj
+                .as_ref()
+                .filter(|p| p.starts_with(self.inner.paths.models_dir()))
+            {
+                let _ = std::fs::remove_file(p);
+            }
         }
         Ok(())
     }

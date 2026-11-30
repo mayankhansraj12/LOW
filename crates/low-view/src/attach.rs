@@ -576,6 +576,52 @@ pub fn refused(name: &str, why: &Unreadable) -> String {
     }
 }
 
+/// "Attach again" on a file the store no longer has: `name` when the host still knows it.
+pub fn not_here(name: Option<&str>) -> String {
+    format!(
+        "{} is no longer on this computer.",
+        name.unwrap_or("The file")
+    )
+}
+
+/// A reader gave up on `name` as too large, without saying its pages or pixels.
+pub fn too_large(name: &str) -> String {
+    format!("{name} is too large for LOW to read.")
+}
+
+// ---------------------------------------------------------------------------------------
+// Why a message with files was not sent (the engine's notice, plan 8.2)
+
+/// `name` cannot go to the model as it is: `report.pdf: too long for this chat. The
+/// message was not sent.` `why` is the plan's note or short reason.
+pub fn not_sent(name: &str, why: &str) -> String {
+    format!(
+        "{name}: {}. The message was not sent.",
+        why.trim_end_matches('.')
+    )
+}
+
+/// More files came with the message than a message takes.
+pub fn too_many_not_sent(left_out: u32) -> String {
+    format!("{} The message was not sent.", too_many(left_out))
+}
+
+/// The store no longer has a file the message names; `name` when the client gave one.
+pub fn not_in_store(name: Option<&str>) -> String {
+    format!(
+        "{} is no longer in LOW's store, so the message was not sent. Attach it again.",
+        name.unwrap_or("A file")
+    )
+}
+
+/// The model takes no images, and the message has some.
+pub fn no_images_not_sent(model: &str) -> String {
+    format!(
+        "{model} does not take images, so the message was not sent. Choose a model that \
+         does, or send it without them."
+    )
+}
+
 // ---------------------------------------------------------------------------------------
 // Choices (plan 6.2, 7.4)
 

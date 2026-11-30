@@ -14,6 +14,7 @@ mod mark;
 pub mod mouse;
 mod refs;
 mod render;
+mod store_files;
 mod style;
 
 use crossterm::event::{Event as TermEvent, EventStream};
@@ -31,6 +32,7 @@ pub use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 pub use files::{FileHost, Staging};
 pub use low_view::UiPrefs;
+pub use store_files::{StoreFiles, Wake};
 
 /// Where the interface sends engine operations: an [`EngineHandle`], or any `Fn(Op)` (an
 /// embedder's own sink, or a recorder in tests).

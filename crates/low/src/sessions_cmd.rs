@@ -113,7 +113,7 @@ pub fn export(
     let s = session::load(&find(paths, id)?)?;
     if let Some(dir) = files {
         let store = low_core::attach::Store::open(paths, &cfg.attachments);
-        let copied = copy_files(&s.items, store.root(), dir)?;
+        let copied = copy_files(&s.items, &store, dir)?;
         eprintln!(
             "copied {copied} attached {} to {}",
             if copied == 1 { "file" } else { "files" },
@@ -137,11 +137,11 @@ pub fn export(
 }
 
 /// `--files DIR`: copy every file the session's messages attached into `dir`, named by
-/// turn and number (`6-1-report.pdf`), from the store under `root` (plan-attachments 4.3,
-/// 4.4). A file the store no longer has is said on stderr. Returns how many were copied.
+/// turn and number (`6-1-report.pdf`), from `store` (plan-attachments 4.3, 4.4). A file
+/// the store no longer has is said on stderr. Returns how many were copied.
 pub fn copy_files(
     items: &[low_types::TranscriptItem],
-    root: &std::path::Path,
+    store: &low_core::attach::Store,
     dir: &std::path::Path,
 ) -> anyhow::Result<usize> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -151,10 +151,7 @@ pub fn copy_files(
             let low_types::ContentBlock::File(f) = b else {
                 continue;
             };
-            let src = root
-                .join("blobs")
-                .join(f.blob.shard())
-                .join(f.blob.as_str());
+            let src = store.blob_path(&f.blob);
             if !src.is_file() {
                 eprintln!("{}", low_view::attach::missing_notice(&f.name));
                 continue;
@@ -212,15 +209,19 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("low-export-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let (a, b) = ("ab".repeat(32), "cd".repeat(32));
-        let blobs = tmp.join("files").join("blobs");
-        std::fs::create_dir_all(blobs.join("ab")).unwrap();
-        std::fs::write(blobs.join("ab").join(&a), b"pdf").unwrap();
+        let home = tmp.join("home");
+        let paths =
+            low_core::config::Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let store = low_core::attach::Store::open(&paths, &Default::default());
+        let src = store.blob_path(&BlobId(a.clone()));
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"pdf").unwrap();
         let items = [
             item(6, &[(&a, "report.pdf"), (&b, "gone.pdf")]),
             item(7, &[(&a, "again.pdf")]),
         ];
         let out = tmp.join("out");
-        let n = copy_files(&items, &tmp.join("files"), &out).unwrap();
+        let n = copy_files(&items, &store, &out).unwrap();
         assert_eq!(n, 2, "the missing one is said, not copied");
         assert_eq!(std::fs::read(out.join("6-1-report.pdf")).unwrap(), b"pdf");
         assert!(out.join("7-1-again.pdf").is_file());

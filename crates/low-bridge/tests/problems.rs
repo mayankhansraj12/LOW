@@ -98,6 +98,38 @@ async fn a_local_model_is_removed_unless_a_session_uses_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_models_projector_goes_with_it_only_from_the_models_folder() {
+    let home = Home::new("models-delete-mmproj");
+    let models = home.paths.models_dir();
+    std::fs::create_dir_all(&models).unwrap();
+    let (gemma, proj) = (models.join("gemma.gguf"), models.join("mmproj-gemma.gguf"));
+    std::fs::write(&gemma, "gguf").unwrap();
+    std::fs::write(&proj, "gguf").unwrap();
+    let qwen = home.write("mine/qwen.gguf", "gguf");
+    let own = home.write("mine/mmproj-qwen.gguf", "gguf");
+    let config = format!(
+        "[[local.models]]\nid = \"gemma\"\npath = \"{}\"\nmmproj = \"{}\"\n\n[[local.models]]\nid = \"qwen\"\npath = \"{}\"\nmmproj = \"{}\"\n",
+        gemma.display(),
+        proj.display(),
+        qwen.display(),
+        own.display()
+    );
+    let mut c = start(&home, &config);
+    c.hello().await;
+    c.ok("models.delete", json!({"id": "gemma", "delete_file": true}))
+        .await;
+    assert!(!gemma.exists() && !proj.exists());
+    c.ok("models.delete", json!({"id": "qwen", "delete_file": true}))
+        .await;
+    assert!(!qwen.exists());
+    assert!(
+        own.exists(),
+        "a projector outside the models folder is kept"
+    );
+    c.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_servers_log_is_its_last_lines_and_an_unknown_model_is_bad_params() {
     let home = Home::new("server-log");
     let mut c = start(

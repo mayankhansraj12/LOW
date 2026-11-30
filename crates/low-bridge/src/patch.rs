@@ -244,6 +244,12 @@ fn head_hash(cell: &Cell) -> u64 {
         a.range.hash(&mut h);
         a.lines.hash(&mut h);
     }
+    // Files come with the message; a card's thumbnail or state changes put the cell.
+    if !cell.files.is_empty() {
+        serde_json::to_string(&cell.files)
+            .unwrap_or_default()
+            .hash(&mut h);
+    }
     h.finish()
 }
 

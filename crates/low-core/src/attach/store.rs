@@ -4,7 +4,7 @@
 use super::readers::{LowAttach, Readers};
 use super::{Missing, StageOpts, StoreUsage, StoredMeta, Swept, TextPart};
 use crate::config::{AttachConfig, Paths};
-use low_attach::worker::{Done, Failed, ImageForm, Job};
+use low_attach::worker::{Done, Failed, ImageForm, Job, Refused};
 use low_types::{
     BlobId, FileFacts, FileKind, FilePart, IMAGE_MAX_PIXELS, IMAGE_MAX_SIDE, PDF_MAX_PAGES,
     StageProgress, StagedFile, Unreadable,
@@ -76,8 +76,6 @@ pub struct Store {
     cfg: AttachConfig,
     readers: Arc<dyn Readers>,
     cache: Mutex<FormCache>,
-    /// At most `low_attach::worker::MAX_CHILDREN` reader children at once; more wait.
-    children: tokio::sync::Semaphore,
 }
 
 impl std::fmt::Debug for Store {
@@ -172,17 +170,16 @@ fn tree_bytes(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Why a reader job failed, as the user reads it. The child cannot say how large or how
-/// many pages a file it gave up on was, so "too large" has its own sentence.
-fn failed_words(name: &str, why: Failed) -> String {
-    let why = match why {
-        Failed::Encrypted => Unreadable::Encrypted,
-        Failed::Damaged | Failed::Crashed => Unreadable::Damaged,
-        Failed::TimedOut => Unreadable::TimedOut,
-        Failed::Unsupported => Unreadable::Unknown,
-        Failed::TooLarge => return format!("{name} is too large for LOW to read."),
-    };
-    low_view::attach::refused(name, &why)
+/// Why a reader job failed, as the user reads it (plan 7.9): a file that was too large
+/// names its pages or pixels, from what the reader learnt before it gave up.
+fn failed_words(name: &str, why: &Refused) -> String {
+    match why.unreadable() {
+        // Too large, and the reader could not say by how much.
+        low_types::Unreadable::Damaged if why.why == Failed::TooLarge => {
+            low_view::attach::too_large(name)
+        }
+        u => low_view::attach::refused(name, &u),
+    }
 }
 
 /// The sections of a text form, by their marker lines (plan-attachments 3.3):
@@ -233,7 +230,6 @@ impl Store {
             cfg: cfg.clone(),
             readers,
             cache: Mutex::new(FormCache::default()),
-            children: tokio::sync::Semaphore::new(low_attach::worker::MAX_CHILDREN),
         })
     }
 
@@ -341,13 +337,12 @@ impl Store {
         self.form_path(blob, &FormKey::Thumb)
     }
 
-    /// Run `job` in a reader child, at most `MAX_CHILDREN` at once.
+    /// Run `job` in a reader child: the worker itself runs at most `MAX_CHILDREN` at once.
     async fn run(
         &self,
         job: Job,
         on: &(dyn Fn(StageProgress) + Send + Sync),
-    ) -> Result<Done, Failed> {
-        let _permit = self.children.acquire().await;
+    ) -> Result<Done, Refused> {
         self.readers.run(job, on).await
     }
 
@@ -498,7 +493,10 @@ impl Store {
                         max_cols: SHEET_COLS,
                     },
                 };
-                done = self.run(job, on).await.map_err(|w| failed_words(name, w))?;
+                done = self
+                    .run(job, on)
+                    .await
+                    .map_err(|w| failed_words(name, &w))?;
                 facts = done.facts.clone();
                 if let Some(mt) = &done.media_type {
                     media_type = mt.clone();
@@ -556,6 +554,16 @@ impl Store {
             facts: meta.map_or(facts, |m| m.facts),
             thumb,
         })
+    }
+
+    /// `blob` is in a composer again ("Attach again"): its age starts again, so a sweep
+    /// keeps it while it waits there. False when the store does not have it.
+    pub fn touch(&self, blob: &BlobId) -> bool {
+        std::fs::File::options()
+            .append(true)
+            .open(self.blob_path(blob))
+            .and_then(|f| f.set_modified(SystemTime::now()))
+            .is_ok()
     }
 
     /// The sidecar of `blob`; `None` when the store does not have it.

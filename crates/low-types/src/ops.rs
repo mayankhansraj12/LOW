@@ -435,6 +435,11 @@ pub struct Shown {
     /// Never sent back to the provider.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<crate::WebSource>,
+    /// A user message's attached files: how each went in the request that sent it, in the
+    /// order of its `File` blocks, for its card ("PDF · 12 pages · as text"). Left out by
+    /// older versions; a later model change does not rewrite it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::Sent>,
 }
 
 impl Shown {
@@ -447,6 +452,7 @@ impl Shown {
             && self.steer.is_none()
             && self.images == 0
             && self.sources.is_empty()
+            && self.files.is_empty()
     }
 
     /// The content block at `index` is a progress note.

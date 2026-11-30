@@ -1,64 +1,12 @@
-//! Attached files in `low` (plan-attachments 7.13): the terminal interface's
-//! [`low_tui::FileHost`] over the attached-files store, and `low -p --attach`.
+//! Attached files in `low -p --attach` (plan-attachments 7.13). The terminal interface's
+//! files are [`low_tui::StoreFiles`].
 
 use low_core::attach::{StageOpts, Store};
-use low_tui::{FileHost, Staging};
 use low_types::{
-    FileBlock, FileForm, FileKind, FilePart, FilePlan, FileSend, FileTotal, InputLimits, Level,
-    Room, StagedFile,
+    FileBlock, FileForm, FileKind, FilePart, FilePlan, FileSend, InputLimits, Level, Room,
+    StagedFile,
 };
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-/// The terminal's files: the store stages on the runtime, the readers plan.
-pub struct CliFiles {
-    pub store: Arc<Store>,
-    pub rt: tokio::runtime::Handle,
-}
-
-impl FileHost for CliFiles {
-    fn stage(&self, path: PathBuf, on: Box<dyn Fn(Staging) + Send + Sync>) {
-        let store = self.store.clone();
-        self.rt.spawn(async move {
-            let on: Arc<dyn Fn(Staging) + Send + Sync> = Arc::from(on);
-            let progress = {
-                let on = on.clone();
-                move |p| on(Staging::Progress(p))
-            };
-            let opts = StageOpts {
-                source: Some("cli".into()),
-                ..Default::default()
-            };
-            let done = store.stage(&path, opts, &progress).await;
-            on(Staging::Done(done));
-        });
-    }
-
-    fn plan(&self, file: &FileBlock, limits: &InputLimits, room: &Room) -> FilePlan {
-        low_attach::plan(file, limits, room)
-    }
-
-    fn total(&self, plans: &[FilePlan], room: &Room) -> FileTotal {
-        low_attach::total(plans, room)
-    }
-
-    fn sniff(&self, path: &Path) -> Option<FileKind> {
-        sniff(path)
-    }
-}
-
-/// What `path` is, from its first bytes; `None` when LOW would not attach it.
-pub fn sniff(path: &Path) -> Option<FileKind> {
-    let mut head = Vec::with_capacity(low_attach::SNIFF_BYTES);
-    std::fs::File::open(path)
-        .ok()?
-        .take(low_attach::SNIFF_BYTES as u64)
-        .read_to_end(&mut head)
-        .ok()?;
-    let name = path.file_name()?.to_string_lossy();
-    low_attach::sniff(&head, &name).ok().map(|s| s.kind)
-}
 
 /// `--attach PATH` or `--attach PATH:3-5`: the path, and the pages (or lines) asked for.
 /// A file whose own name ends in `:3-5` is that file.

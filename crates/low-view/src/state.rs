@@ -309,15 +309,19 @@ pub fn typed_text(item: &low_types::TranscriptItem) -> String {
         .unwrap_or_else(|| user_text(&item.message))
 }
 
-/// The cards of the files attached to a user message.
+/// The cards of the files attached to a user message, each saying the form it was sent in
+/// (`Shown::files`). The host fills `thumb` and `state`.
 pub fn file_cards(item: &low_types::TranscriptItem) -> Vec<low_types::FileCard> {
+    let sent = &item.shown.files;
     item.message
         .content
         .iter()
         .filter_map(|b| match b {
-            ContentBlock::File(f) => Some(crate::attach::card(item.turn, f, None)),
+            ContentBlock::File(f) => Some(f),
             _ => None,
         })
+        .enumerate()
+        .map(|(i, f)| crate::attach::card(item.turn, f, sent.get(i)))
         .collect()
 }
 
@@ -1924,6 +1928,69 @@ mod tests {
         s.apply(&Event::ItemCommitted(m));
         assert!(s.cells[1].text.contains("<file path="));
         assert!(s.cells[1].attachments.is_empty());
+    }
+
+    #[test]
+    fn a_files_card_says_the_form_it_was_sent_in() {
+        let file = |n: u32, kind, media_type: &str, facts| low_types::FileBlock {
+            blob: low_types::BlobId(format!("{n}").repeat(64)),
+            name: format!("f{n}"),
+            media_type: media_type.into(),
+            kind,
+            bytes: 1_000,
+            facts,
+            n,
+            form: low_types::FileForm::Auto,
+            part: None,
+            edge: None,
+        };
+        let pdf = file(
+            1,
+            low_types::FileKind::Pdf,
+            "application/pdf",
+            low_types::FileFacts {
+                pages: Some(120),
+                ..Default::default()
+            },
+        );
+        let img = file(
+            2,
+            low_types::FileKind::Image,
+            "image/png",
+            low_types::FileFacts {
+                width: Some(3840),
+                height: Some(2160),
+                ..Default::default()
+            },
+        );
+        let mut m = item(
+            Origin::User,
+            Message {
+                role: Role::User,
+                content: vec![
+                    ContentBlock::File(pdf),
+                    ContentBlock::File(img),
+                    ContentBlock::Text { text: "Sum".into() },
+                ],
+                control: None,
+            },
+        );
+        let facts = |m: &TranscriptItem| -> Vec<String> {
+            file_cards(m).into_iter().map(|c| c.facts).collect()
+        };
+        // An older log says nothing of how they went.
+        assert_eq!(facts(&m), ["PDF · 120 pages", "3840 × 2160"]);
+        m.shown.files = vec![
+            low_types::Sent::Text { part: None },
+            low_types::Sent::Native {
+                width: Some(2576),
+                height: Some(1449),
+            },
+        ];
+        assert_eq!(facts(&m), ["PDF · 120 pages · as text", "2576 × 1449"]);
+        let cards = file_cards(&m);
+        assert_eq!((cards[1].width, cards[1].height), (Some(3840), Some(2160)));
+        assert_eq!(cards[1].handle.to_string(), format!("#{}.f2", m.turn));
     }
 
     #[test]

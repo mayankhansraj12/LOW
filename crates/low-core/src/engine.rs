@@ -3829,13 +3829,7 @@ impl Engine {
         }
         if !images.is_empty() && self.caps.as_ref().is_some_and(|c| !c.vision) {
             let name = self.cfg.model_ref.model.clone();
-            self.notice(
-                Level::Warn,
-                format!(
-                    "{name} does not take images, so the message was not sent. Choose a \
-                     model that does, or send it without them."
-                ),
-            );
+            self.notice(Level::Warn, low_view::attach::no_images_not_sent(&name));
             return;
         }
         let files = match self.plan_files(&files, 0, &mut self.room()) {
@@ -3934,20 +3928,13 @@ impl Engine {
     ) -> Result<Vec<(low_types::FileBlock, u32)>, String> {
         if sends.len() > low_types::FILES_PER_MESSAGE {
             let over = (sends.len() - low_types::FILES_PER_MESSAGE) as u32;
-            return Err(format!(
-                "{} The message was not sent.",
-                low_view::attach::too_many(over)
-            ));
+            return Err(low_view::attach::too_many_not_sent(over));
         }
         let limits = self.inputs();
         let mut out = Vec::with_capacity(sends.len());
         for (i, send) in sends.iter().enumerate() {
             let Some(meta) = self.files.meta(&send.blob) else {
-                let name = send.name.clone().unwrap_or_else(|| "A file".into());
-                return Err(format!(
-                    "{name} is no longer in LOW's store, so the message was not sent. Attach \
-                     it again."
-                ));
+                return Err(low_view::attach::not_in_store(send.name.as_deref()));
             };
             let name = low_view::attach::clean_name(send.name.as_deref().unwrap_or(&meta.name));
             let mut block = low_types::FileBlock {
@@ -3969,8 +3956,7 @@ impl Engine {
                     .clone()
                     .or(plan.short.clone())
                     .unwrap_or_else(|| "it cannot go to this model as it is".into());
-                let why = why.trim_end_matches('.');
-                return Err(format!("{}: {why}. The message was not sent.", block.name));
+                return Err(low_view::attach::not_sent(&block.name, &why));
             }
             crate::attach::pin(&mut block, &plan);
             room.free_tokens = room.free_tokens.saturating_sub(plan.tokens);
@@ -4225,6 +4211,15 @@ impl Engine {
         let files: Vec<(low_types::FileBlock, u32)> =
             files.into_iter().chain(mentioned.files).collect();
         let files_tokens: u32 = files.iter().map(|(_, t)| *t).sum();
+        // How each file goes in this request (as `expand` will decide), for its card.
+        if !files.is_empty() {
+            let (limits, pdf) = (self.inputs(), self.cfg.config.attachments.pdf);
+            let model = &self.cfg.model_ref.model;
+            shown.files = files
+                .iter()
+                .map(|(f, _)| crate::attach::decide(f, &limits, pdf, model))
+                .collect();
+        }
         let mut blocks: Vec<ContentBlock> = files
             .into_iter()
             .map(|(f, _)| ContentBlock::File(f))

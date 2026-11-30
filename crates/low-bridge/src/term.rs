@@ -455,6 +455,8 @@ struct TermView {
     /// A run of text or reasoning deltas not applied yet. The interface parses an answer's
     /// markdown again on every delta, so a run is applied once, before it draws.
     deferred: Option<Event>,
+    /// Woken when a file `/attach` stages has news (`TuiSession::poll_files`).
+    staged: Arc<tokio::sync::Notify>,
 }
 
 impl TermView {
@@ -471,6 +473,17 @@ impl TermView {
             host: ctx.host.clone(),
             cwd: std::path::PathBuf::from(&snap.session.cwd),
         }));
+        // `/attach` and pasted paths stage into the host's store, as the rich view does.
+        let staged = Arc::new(tokio::sync::Notify::new());
+        let wake = staged.clone();
+        tui.set_files(Arc::new(
+            low_tui::StoreFiles::new(
+                ctx.host.files(),
+                tokio::runtime::Handle::current(),
+                "terminal",
+            )
+            .with_wake(Arc::new(move || wake.notify_one())),
+        ));
         let Ok(terminal) = Terminal::new(TestBackend::new(cols, rows));
         Self {
             id: snap.session.id.clone(),
@@ -480,7 +493,14 @@ impl TermView {
             views: ctx.views.clone(),
             screen: Screen::new(defaults),
             deferred: None,
+            staged,
         }
+    }
+
+    /// Take what staging files reported; true when there is something new to draw.
+    fn poll_files(&mut self) -> bool {
+        self.flush();
+        self.tui.poll_files()
     }
 
     fn apply(&mut self, ev: Event) {
@@ -925,6 +945,7 @@ impl ViewTask {
         // The reply to the last input or resize is not queued yet.
         let mut hold: Option<oneshot::Receiver<()>> = None;
         let mut engine_open = true;
+        let staged = self.view.staged.clone();
         loop {
             let shown = started && hold.is_none() && *self.visible.borrow();
             if !shown {
@@ -999,6 +1020,9 @@ impl ViewTask {
                     if changed.is_err() {
                         break;
                     }
+                }
+                () = staged.notified() => {
+                    dirty |= self.view.poll_files();
                 }
                 _ = tokio::time::sleep_until(wake.unwrap_or(now)), if wake.is_some() => {
                     let now = Instant::now();

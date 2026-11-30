@@ -11,7 +11,7 @@
 #![allow(dead_code)]
 
 use low_attach::Sniffed;
-use low_attach::worker::{Done, Failed, Job};
+use low_attach::worker::{Done, Failed, Job, Refused};
 use low_core::attach::{FormKey, Readers, Reading};
 use low_types::{
     FileBlock, FileFacts, FileForm, FileKind, FilePlan, InputLimits, Level, Room, SentAs,
@@ -95,7 +95,7 @@ impl Readers for Fake {
 
     fn run<'a>(&'a self, job: Job, _on: &'a (dyn Fn(StageProgress) + Send + Sync)) -> Reading<'a> {
         self.jobs.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move { perform(job) })
+        Box::pin(async move { perform(job).map_err(Refused::from) })
     }
 
     fn plan(&self, file: &FileBlock, limits: &InputLimits, room: &Room) -> FilePlan {

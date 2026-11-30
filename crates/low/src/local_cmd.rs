@@ -3,7 +3,7 @@
 use crate::cli::LocalCmd;
 use anyhow::bail;
 use low_core::catalog;
-use low_core::config::edit::{self, Added};
+use low_core::config::edit::Added;
 use low_core::config::{Config, Paths};
 use low_core::local::{self, FitOverrides};
 use low_core::models::{self, PullProgress};
@@ -545,7 +545,7 @@ pub async fn pull_model(
         Err(e) => {
             eprintln!(
                 "could not add the model to config.toml ({e}); add this by hand:\n\n{}",
-                edit::local_model_block(&id, &pulled.path, Some(&pulled.source))
+                models::entry_text(&id, &pulled)
             );
             None
         }

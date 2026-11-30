@@ -445,3 +445,90 @@ async fn an_image_goes_to_a_model_that_reads_images() {
     .await;
     c.shutdown().await;
 }
+
+/// Attached files end to end (plan-attachments 10): stage, plan, send to the mock, an
+/// answer that cites the file, the model's `recall` of some of its lines, and a fork that
+/// carries the file with the conversation. Text only: the reader child is `low` itself,
+/// which a test binary is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_is_staged_sent_cited_recalled_and_forked() {
+    let home = Home::new("harness-files");
+    let folder = home.folder("sales");
+    let notes = home.write(
+        "Desktop/notes.md",
+        "# Q3\nnorth grew to 19\nsouth fell to 7\nwest held\n",
+    );
+    let mut c = Client::start(
+        &home,
+        script(
+            r##"{"text": "The south fell (#1.f1:3-3)."}
+{"tools": [{"name": "recall", "input": {"ref": "#1.f1:2-3"}}]}
+{"text": "Recalled."}
+{"echo": true}"##,
+        ),
+    );
+    c.hello().await;
+    let (project, id) = c.new_session(&folder).await;
+    let mut m = c.attach(&id, 200).await;
+    let staged = c
+        .ok(
+            "attach.stage",
+            json!({"files": [{"token": 1, "path": notes}]}),
+        )
+        .await;
+    let blob = staged["files"][0]["file"]["blob"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let files = json!([{"blob": blob, "form": "auto"}]);
+    let plan = c.ok("attach.plan", json!({"id": id, "files": files})).await;
+    assert_eq!(plan["plans"][0]["sent"], "text", "{plan}");
+
+    c.ok(
+        "session.send",
+        json!({"id": id, "text": "What happened in Q3?", "files": files}),
+    )
+    .await;
+    c.follow(&mut m, |m| done(m, 2)).await;
+    assert_eq!(m.state.cells[0].files[0].handle.to_string(), "#1.f1");
+    assert_eq!(
+        refs_of(&m.state.cells[1]),
+        [("#1.f1:3-3".to_string(), "low:#1.f1:3-3".to_string())]
+    );
+
+    // The model reads lines of it again by their handle.
+    c.ok("session.send", json!({"id": id, "text": "Which lines?"}))
+        .await;
+    c.follow(&mut m, |m| done(m, 5)).await;
+    let recalled = c
+        .ok("session.cell_text", json!({"id": id, "index": 3}))
+        .await;
+    let text = recalled["text"].as_str().unwrap();
+    assert!(
+        text.contains("north grew to 19\nsouth fell to 7") && !text.contains("west"),
+        "{recalled}"
+    );
+
+    // A fork keeps the file: the same card, and the same stored bytes.
+    let at = last_answer(&home, &folder, &id);
+    let row = c
+        .ok(
+            "sessions.fork",
+            json!({"project": project, "id": id, "at": at}),
+        )
+        .await;
+    let fork = row["id"].as_str().unwrap().to_string();
+    c.ok(
+        "session.open",
+        json!({"resume": {"project": project, "id": fork}}),
+    )
+    .await;
+    let f = c.attach(&fork, 200).await;
+    assert_eq!(f.state.cells[0].files, m.state.cells[0].files);
+    let usage = c.ok("attach.usage", json!({})).await;
+    assert_eq!(
+        (usage["files"].as_u64(), usage["unused_files"].as_u64()),
+        (Some(1), Some(0))
+    );
+    c.shutdown().await;
+}

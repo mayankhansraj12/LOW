@@ -27,10 +27,12 @@ use crate::wire::{
     self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, LoadingInfo, Notification,
     PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL, Tok,
 };
+use low_core::attach::Store;
 use low_core::engine::EngineHandle;
 use low_types::{
-    ContentBlock, Event, FileChangeSummary, ItemId, Origin, Pending, Pin, PreviewKind,
-    QueuedMessage, RequestId, ServerEvent, ServerStatus, SessionId, Snapshot, Todo, TranscriptItem,
+    BlobId, ContentBlock, Event, FileCard, FileChangeSummary, FileState, ItemId, Origin, Pending,
+    Pin, PreviewKind, QueuedMessage, RequestId, ServerEvent, ServerStatus, SessionId, Snapshot,
+    Todo, TranscriptItem,
 };
 use low_view::AppState;
 use low_view::state as vs;
@@ -96,8 +98,28 @@ fn reasoning(kind: vs::CellKind) -> bool {
     matches!(kind, vs::CellKind::Thinking | vs::CellKind::Note)
 }
 
-/// The wire form of a cell, with version 0 (the caller sets it).
-fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
+/// Fill in what the store says of each card: its thumbnail, or that the file is gone.
+fn fill_cards(cards: &mut [FileCard], store: &Store) {
+    for card in cards {
+        if store.has(&card.blob) {
+            card.thumb = store
+                .thumb_path(&card.blob)
+                .map(|p| p.display().to_string());
+            card.state = None;
+        } else {
+            card.thumb = None;
+            card.state = Some(if store.is_removed(&card.blob) {
+                FileState::Removed
+            } else {
+                FileState::Missing
+            });
+        }
+    }
+}
+
+/// The wire form of a cell, with version 0 (the caller sets it). `files` fills in its
+/// file cards.
+fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) -> Cell {
     let (kind, level) = match c.kind {
         vs::CellKind::User => (CellKind::User, None),
         vs::CellKind::Assistant => (CellKind::Assistant, None),
@@ -141,8 +163,13 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         label: c.label.clone(),
         search: c.search.clone().map(Box::new),
         sources: c.sources.clone().into_boxed_slice(),
-        // The BRIDGE lane fills each card's `thumb` and `state` from the store.
-        files: c.files.clone().into_boxed_slice(),
+        files: {
+            let mut cards = c.files.clone().into_boxed_slice();
+            if let Some(store) = files {
+                fill_cards(&mut cards, store);
+            }
+            cards
+        },
     }
 }
 
@@ -448,12 +475,24 @@ pub(crate) struct SessionView {
     deferred: Option<Event>,
     /// Updates leave out cell patches (the terminal view shows the session).
     cells_paused: bool,
+    /// The attached files' store, for the cards' thumbnails and whether a file is gone.
+    files: Option<Arc<Store>>,
 }
 
 impl SessionView {
     /// The view of a session just attached, and the state the attach reply carries: the
     /// last `window` cells.
+    #[cfg(test)]
     pub fn new(snap: &Snapshot, window: u32) -> (Self, SessionState) {
+        Self::with_files(snap, window, None)
+    }
+
+    /// [`Self::new`], with the store the cards are filled from.
+    pub fn with_files(
+        snap: &Snapshot,
+        window: u32,
+        files: Option<Arc<Store>>,
+    ) -> (Self, SessionState) {
         let mut state = AppState::new(snap, false);
         restore_items(&mut state, snap);
         let n = state.cells.len();
@@ -482,6 +521,7 @@ impl SessionView {
             ask_call: None,
             deferred: None,
             cells_paused: false,
+            files,
             state,
         };
         view.sync_overlay();
@@ -499,7 +539,7 @@ impl SessionView {
                     elapsed(c, ov),
                 ));
             } else {
-                let mut cell = wire_cell(i, c, ov);
+                let mut cell = wire_cell(i, c, ov, view.files.as_deref());
                 cell.version = version;
                 view.sent.push(Sent::held(c.version, &cell, &c.text));
                 cells.push(cell);
@@ -921,16 +961,17 @@ impl SessionView {
             version += 1;
             version
         };
+        let files = self.files.as_deref();
         for i in 0..n {
             let (c, ov) = (&self.state.cells[i], &self.overlay[i]);
             match self.sent.get_mut(i) {
                 Some(s) if !s.stale(c.version, streaming(c, ov), elapsed(c, ov)) => {}
                 Some(s) => {
-                    let mut cell = wire_cell(i, c, ov);
+                    let mut cell = wire_cell(i, c, ov, files);
                     s.sync(c.version, &mut cell, &c.text, &mut next, &mut patches);
                 }
                 None => {
-                    let mut cell = wire_cell(i, c, ov);
+                    let mut cell = wire_cell(i, c, ov, files);
                     let mut s = Sent::unheld(0, 0, false, None);
                     s.put(c.version, &mut cell, &c.text, &mut next, &mut patches);
                     self.sent.push(s);
@@ -952,7 +993,7 @@ impl SessionView {
         let mut out = Vec::with_capacity(end - start);
         for i in start..end {
             let (c, ov) = (&self.state.cells[i], &self.overlay[i]);
-            let mut cell = wire_cell(i, c, ov);
+            let mut cell = wire_cell(i, c, ov, self.files.as_deref());
             let s = &mut self.sent[i];
             if s.stale(c.version, cell.streaming, cell.elapsed_ms) {
                 self.version += 1;
@@ -973,12 +1014,32 @@ impl SessionView {
         self.state.cells.get(index as usize).map(|c| c.text.clone())
     }
 
+    /// The store no longer has `blob` (it was removed): the cells whose cards name it are
+    /// sent again. False when none does.
+    pub fn files_changed(&mut self, blob: &BlobId) -> bool {
+        let mut any = false;
+        for (c, s) in self.state.cells.iter().zip(self.sent.iter_mut()) {
+            if c.files.iter().any(|f| f.blob == *blob) {
+                // `low_view` did not change the cell: what the client holds is stale all
+                // the same.
+                s.av = u64::MAX;
+                any = true;
+            }
+        }
+        any
+    }
+
     #[cfg(test)]
     pub(crate) fn wire_cells(&mut self) -> Vec<Cell> {
         self.flush();
         (0..self.state.cells.len())
             .map(|i| {
-                let mut c = wire_cell(i, &self.state.cells[i], &self.overlay[i]);
+                let mut c = wire_cell(
+                    i,
+                    &self.state.cells[i],
+                    &self.overlay[i],
+                    self.files.as_deref(),
+                );
                 c.version = self.sent.get(i).map_or(0, |s| s.version);
                 c
             })
@@ -1053,6 +1114,8 @@ enum Cmd {
     },
     /// An approval (with whether it was allowed) or a question was answered.
     Answered(RequestId, Option<bool>),
+    /// The store no longer has this file.
+    Files(BlobId),
     Pause(bool),
     Stop,
 }
@@ -1087,9 +1150,10 @@ impl Views {
         window: u32,
         out: Out,
         visible: watch::Receiver<bool>,
+        files: Arc<Store>,
     ) -> Option<(SessionState, impl FnOnce() + Send + 'static)> {
         let (snap, events) = engine.attach().await?;
-        let (view, state) = SessionView::new(&snap, window);
+        let (view, state) = SessionView::with_files(&snap, window, Some(files));
         let id = state.id.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
@@ -1185,6 +1249,14 @@ impl Views {
         }
     }
 
+    /// The store no longer has `blob`: every attached session sends the cards that name
+    /// it again, marked `removed`.
+    pub fn files_changed(&self, blob: &BlobId) {
+        for e in self.map.lock().unwrap().values() {
+            let _ = e.tx.send(Cmd::Files(blob.clone()));
+        }
+    }
+
     /// Hold back a session's cell patches while its terminal view is open (package R3),
     /// still sending its status, pending, todos and changes, and catch the cells up in one
     /// update when released. False when the session is not attached.
@@ -1266,6 +1338,11 @@ impl ViewTask {
                     }
                     Some(Cmd::Answered(r, allowed)) => {
                         if self.view.answered(r, allowed) {
+                            mark(&mut dirty, Some(Urgency::Major));
+                        }
+                    }
+                    Some(Cmd::Files(blob)) => {
+                        if self.view.files_changed(&blob) {
                             mark(&mut dirty, Some(Urgency::Major));
                         }
                     }

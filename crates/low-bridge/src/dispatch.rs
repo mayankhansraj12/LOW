@@ -651,7 +651,13 @@ impl Ctx {
         let visible = self.visible.subscribe();
         match self
             .views
-            .attach(&engine, p.window, self.out.clone(), visible)
+            .attach(
+                &engine,
+                p.window,
+                self.out.clone(),
+                visible,
+                self.host.files(),
+            )
             .await
         {
             Some((mut state, start)) => {

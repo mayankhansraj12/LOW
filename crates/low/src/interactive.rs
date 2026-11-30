@@ -158,10 +158,11 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             plans: plans.clone(),
             mouse: Some(cfg.ui.mouse),
             allow_all: Some(Box::new(allow_all.clone())),
-            files: Some(std::sync::Arc::new(crate::attach_cmd::CliFiles {
-                store: files.clone(),
-                rt: rt.handle().clone(),
-            })),
+            files: Some(std::sync::Arc::new(low_tui::StoreFiles::new(
+                files.clone(),
+                rt.handle().clone(),
+                "cli",
+            ))),
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),

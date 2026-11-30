@@ -743,3 +743,35 @@ async fn allow_everything_is_confirmed_through_the_host() {
     assert_eq!(info["acked"], true);
     c.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_in_the_terminal_view_stages_into_the_hosts_store() {
+    let home = Home::new("term-files");
+    let notes = home.write("Desktop/notes.md", "# Q3\nnorth grew to 19\n");
+    let mut c = Client::start(&home, MockScript::replies([echo()]));
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("proj")).await;
+    let open = c
+        .ok("term.open", json!({"id": id, "cols": 120, "rows": 30}))
+        .await;
+    let mut g = Grid::new(open);
+    paste(&mut c, &id, &format!("/attach {}", notes.display())).await;
+    key(&mut c, &id, json!({"code": "enter", "mods": []})).await;
+    // The tray's line, once the command has left the message box.
+    follow(&mut c, &mut g, |g| {
+        g.shows("notes.md") && !g.shows("/attach ")
+    })
+    .await;
+    assert!(!g.shows("cannot attach"), "{:#?}", g.text());
+    // The tray names the file while it is read; the store has it once it is staged.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let usage = c.ok("attach.usage", json!({})).await;
+        if usage["files"] == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never staged: {usage}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    c.shutdown().await;
+}

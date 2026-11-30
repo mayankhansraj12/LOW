@@ -365,7 +365,6 @@ fn an_attached_file_that_cannot_go_stops_the_run_with_exit_code_2() {
 }
 
 #[test]
-#[ignore = "needs the store (ENG) and the readers (ATTACH); the close turns it on"]
 fn print_sends_one_attached_pdf_to_the_mock() {
     let h = Home::new("attpdf");
     std::fs::write(h.project().join("one-page.pdf"), one_page_pdf()).unwrap();
