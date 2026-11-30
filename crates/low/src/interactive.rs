@@ -338,7 +338,9 @@ pub fn plan_accounts(
 
 /// The paced scripted model of `LOW_MOCK_SCRIPT` (plan 4.1, the real-terminal layer of
 /// T1's repro): every request is answered with the file's text, one line every
-/// `LOW_MOCK_PACE_MS` (40 by default), after a short reasoning block.
+/// `LOW_MOCK_PACE_MS` (40 by default), after a short reasoning block. With
+/// `LOW_MOCK_VISION=1` it reads pictures and PDFs, as Claude does (attached files end to
+/// end without a network).
 pub mod paced {
     use low_providers::mock::{MockProvider, MockReply};
     use low_providers::{
@@ -356,6 +358,8 @@ pub mod paced {
         inner: MockProvider,
         text: String,
         pace: Duration,
+        /// It reads pictures and PDFs (`LOW_MOCK_VISION=1`).
+        vision: bool,
     }
 
     /// The target `LOW_MOCK_SCRIPT` names, if it is set and readable.
@@ -372,10 +376,16 @@ pub mod paced {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(40);
+        let vision = std::env::var("LOW_MOCK_VISION").is_ok_and(|v| v == "1");
         let provider = Paced {
-            inner: MockProvider::new([]),
+            inner: if vision {
+                MockProvider::new([]).with_files()
+            } else {
+                MockProvider::new([])
+            },
             text,
             pace: Duration::from_millis(pace),
+            vision,
         };
         Some(low_core::wiring::Target {
             provider: Arc::new(provider),
@@ -420,7 +430,10 @@ pub mod paced {
             'a: 'b,
             Self: 'b,
         {
-            Box::pin(async move { Ok(vec![ModelInfo::simple("paced", 131_072)]) })
+            let mut m = ModelInfo::simple("paced", 131_072);
+            m.caps.vision = self.vision;
+            m.caps.pdf = self.vision;
+            Box::pin(async move { Ok(vec![m]) })
         }
 
         fn stream<'a, 'b>(
@@ -482,6 +495,7 @@ pub mod paced {
                 inner: MockProvider::new([]),
                 text: "one\ntwo\nthree".into(),
                 pace: Duration::from_millis(1),
+                vision: false,
             };
             for _ in 0..2 {
                 let s = p

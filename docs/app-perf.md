@@ -171,6 +171,39 @@ every case (`workspace`, `terminal`, `models`, `settings`, `usage`, `background`
 others; the limit of both switches is 150 ms. The macOS first frame varies most between
 runs: the first runs after a bundle start a new binary cold.
 
+### Figures at the end of the attachments round
+
+Measured by the lead on 2026-11-30 on the same laptop, with no build running, a
+temporary `LOW_HOME` and `LOW_KEYCHAIN=off`: egui in the `perf` profile (`wgpu` and
+`glow`) and the release build in `dist/low-app` (`wgpu`); macOS, the release bundle on
+its bundled host through `LOW_HOST_BIN` and with `--demo`. One run each. Every run
+reported `ok: true` and `idle_2s` 0 in every case, the two new ones included: `attach` (a
+tray of three files and a message's gallery on screen) and `attach_drop` (a drag enters
+and leaves). The reader children ran in their sandbox (docs/sandbox.md) in every run:
+`low-app` and the bundled `low` read the attached pictures in a child of themselves.
+
+| Figure | Limit | egui perf wgpu | egui perf glow | egui release wgpu | macOS, real host | macOS `--demo` |
+|---|---|---|---|---|---|---|
+| First frame | | 162 ms | 164 ms | 107 ms | 246 ms | 1,058 ms (first launch of the new bundle) |
+| Memory, one session | | 116.9 MB | 127.8 MB | 114.9 MB | 54.7 MB, the host 5.9 MB more | 55.3 MB |
+| `thumb_textures` | at most 24 | 5 | 5 | 5 | — | — |
+| Frame build p95 | | 1.38 ms | 0.84 ms | 1.21 ms | — | — |
+| Launch animation | at most 2,200 ms | 2,033 ms | 2,016 ms | 2,033 ms | 1,905 ms | 1,907 ms |
+| `review_open_ms` | at most 150 | — | — | — | 51 | 64 |
+| `switch_ms`, `switch_back_ms` | at most 150 | — | — | — | 68, 68 | — |
+| Idle wakeups, two seconds | | — | — | — | 55 | 25 |
+
+Sizes of the release builds (arm64, macOS):
+
+| Program | Size |
+|---|---|
+| `low` with the PDF renderer (`pdf-render`, the default) | 14.91 MB |
+| `low` without it (`--no-default-features`) | 12.24 MB |
+| `low-app` (with the renderer) | 21.69 MB |
+| `LOW.app` | 31.9 MB: the app 17.1 MB, the helper `low` 14.8 MB |
+
+The renderer adds 2.67 MB to `low`; before attachments `low` was 9.96 MB.
+
 ## Results
 
 Release build on a MacBook Air (Apple M5, 16 GB, macOS 27), 2026-11-27. Binary: 10.9 MB.

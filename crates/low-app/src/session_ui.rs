@@ -664,21 +664,24 @@ impl SessionUi {
         }
         if !out.now.is_empty() {
             let m = &self.state.meter;
-            out.note = Some(match (room.files_room, room.read_tps) {
-                (Some(of), _) => format!(
+            // As the Mac says it: nothing about bytes when none are counted yet.
+            out.note = match (room.files_room, room.read_tps) {
+                (Some(of), _) => Some(format!(
                     "{} of the {} MB the ChatGPT plan route takes per request.",
                     low_view::attach::mb(m.files_bytes),
                     low_view::attach::room_mb(of)
-                ),
-                (None, Some(_)) if secs > 0.0 => format!(
+                )),
+                (None, Some(_)) if secs > 0.0 => Some(format!(
                     "Reading them again takes about {}.",
                     low_view::format::estimate(f64::from(secs))
-                ),
-                _ => format!(
+                )),
+                (None, Some(_)) => None,
+                _ if m.files_bytes > 0 => Some(format!(
                     "Sent again with every request: {} MB. Cached input makes repeats cheap.",
                     low_view::attach::mb(m.files_bytes)
-                ),
-            });
+                )),
+                _ => None,
+            };
         }
         let any = !out.now.is_empty() || !out.earlier.is_empty();
         self.context_files = (key, any.then_some(out));

@@ -384,6 +384,91 @@ fn print_sends_one_attached_pdf_to_the_mock() {
     assert_eq!(v["result"], "The parser recovers.");
 }
 
+/// A small RGB PNG, written without a compressor (a stored deflate block).
+fn small_png(w: u32, h: u32) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for b in data {
+            c ^= u32::from(*b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend(crc32(&body).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for y in 0..h {
+        raw.push(0);
+        for x in 0..w {
+            raw.extend([(x * 8) as u8, (y * 8) as u8, 128]);
+        }
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for v in &raw {
+        a = (a + u32::from(*v)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let len = raw.len() as u16;
+    let mut z = vec![0x78, 0x01, 0x01];
+    z.extend(len.to_le_bytes());
+    z.extend((!len).to_le_bytes());
+    z.extend_from_slice(&raw);
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::new();
+    ihdr.extend(w.to_be_bytes());
+    ihdr.extend(h.to_be_bytes());
+    ihdr.extend([8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+#[test]
+fn print_sends_a_pdf_and_a_picture_to_a_model_that_reads_them() {
+    let h = Home::new("attboth");
+    std::fs::write(h.project().join("file.pdf"), one_page_pdf()).unwrap();
+    std::fs::write(h.project().join("img.png"), small_png(32, 24)).unwrap();
+    let script = h.root.join("script.txt");
+    std::fs::write(&script, "A report and a gradient.").unwrap();
+    let out = h
+        .command(&[
+            "-p",
+            "describe",
+            "--attach",
+            "file.pdf",
+            "--attach",
+            "img.png",
+            "--output-format",
+            "json",
+        ])
+        .env("LOW_MOCK_SCRIPT", &script)
+        .env("LOW_MOCK_PACE_MS", "0")
+        .env("LOW_MOCK_VISION", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = v["files"].as_array().unwrap();
+    let names: Vec<&str> = files.iter().filter_map(|f| f["name"].as_str()).collect();
+    assert_eq!(names, ["file.pdf", "img.png"], "{v}");
+    assert_eq!(files[1]["kind"], "image");
+    assert!(files.iter().all(|f| f["tokens"].as_u64() > Some(0)), "{v}");
+    assert_eq!(v["result"], "A report and a gradient.");
+}
+
 #[test]
 fn export_copies_the_attached_files_by_turn_and_number() {
     use low_types::{

@@ -90,11 +90,16 @@ fn span(s: &md::Span) -> Span {
             bits |= bit;
         }
     }
+    // A reference (`#6.3`, `#1.f3:p3`) as the host's `md` writes it: the REF bit, its link.
+    let reference = s.reference.as_ref();
+    if reference.is_some() {
+        bits |= wire::style::REF;
+    }
     Span {
         t: s.text.clone(),
         s: bits,
         c: None,
-        href: s.href.clone(),
+        href: reference.map(md::Ref::href).or_else(|| s.href.clone()),
     }
 }
 
