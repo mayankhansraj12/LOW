@@ -105,8 +105,10 @@ struct Cite {
 /// and the composer asks again on every key.
 #[derive(Default)]
 struct RefCache {
-    map: Mutex<HashMap<SessionId, (Stamp, Arc<Vec<Cite>>)>>,
+    map: Mutex<HashMap<SessionId, (Stamp, Cites)>>,
 }
+
+type Cites = Arc<Vec<Cite>>;
 
 /// What the refs were built from: the number of items, the last one, and whether a turn
 /// was running.
