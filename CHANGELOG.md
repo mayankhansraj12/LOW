@@ -408,7 +408,7 @@ All notable changes to LOW are documented here. The format follows
   to shows at its end at once instead of gliding there while its rows are measured (up to
   a second on a long chat). The inspector is one panel across switches, filled in after
   the chat's first frames; before, a switch rebuilt it, and it could stay empty. The
-  self-test's new `switch` case times a switch (`switch_ms`, at most 100 ms) and checks
+  self-test's new `switch` case times a switch (`switch_ms`, at most 150 ms) and checks
   that a switch back re-parses nothing.
 - **Dragging the sidebar's or the inspector's edge did not resize it** in the macOS app,
   and a narrow window could show the inspector the window had put away. Both panes now

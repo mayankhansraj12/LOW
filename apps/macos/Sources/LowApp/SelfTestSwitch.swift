@@ -193,7 +193,7 @@ extension SelfTest {
     /// The name of the biggest session the case saves, whose switches `switch_ms` reports.
     static let switchBiggest = "big"
     /// The most `switch_ms` may be (`low_view::selftest::SWITCH_MAX_MS`).
-    static let switchMaxMs = 100.0
+    static let switchMaxMs = 150.0
 
     /// `engine::project_key`: the folder a project's sessions are saved in.
     static func projectKey(_ path: String) -> String {
