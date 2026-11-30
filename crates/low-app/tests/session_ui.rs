@@ -395,7 +395,7 @@ fn workspace(width: f32) -> Harness<'static, Workspace> {
                     actions: &mut app.actions,
                     server_log: None,
                 };
-                let _ = low_app::ui::frame(ui, &mut app.model, &mut app.cache, Some(on));
+                let _ = low_app::ui::frame(ui, &app.model, &mut app.cache, Some(on));
                 low_app::ui::end_frame(ui.ctx());
             },
             app,
