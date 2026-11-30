@@ -144,7 +144,7 @@ struct ToolCellView: View {
     }
 
     /// The tool's context menu (7.5): Open (Close), Copy command, Copy path or (an MCP
-    /// tool's) Copy name, Copy output.
+    /// tool's) Copy name, Copy output; then the block's reference items.
     static func menu(_ model: TranscriptModel, _ cell: CellModel, _ row: ToolRowInfo)
         -> [MenuEntry]
     {
@@ -162,7 +162,7 @@ struct ToolCellView: View {
                         model.copy(cell.fullText ?? cell.text)
                     }))
         }
-        return entries
+        return BlockMenu.after(entries, model, cell)
     }
 
     /// What copying a row's argument is called: its path, its command, or for an MCP

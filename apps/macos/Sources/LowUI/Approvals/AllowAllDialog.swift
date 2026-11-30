@@ -29,7 +29,7 @@ struct AllowAllDialog: View {
                             .lowFont(.small)
                             .foregroundStyle(look.color(.text))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        LowButton(AllowAllWords.turnOnSandbox, variant: .ghost, size: .small) {
+                        LowButton(AllowAllWords.turnOnSandbox, variant: .secondary, size: .small) {
                             model.cancel()
                             openSettings()
                         }

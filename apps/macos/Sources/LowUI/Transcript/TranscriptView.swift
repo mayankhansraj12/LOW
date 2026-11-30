@@ -764,8 +764,10 @@ struct TranscriptRowView: View {
 
     var body: some View {
         let _ = probe?.made(row.id, in: ObjectIdentifier(model))
+        let focused = model.focus == TranscriptFocus(row: row.id)
         content
-            .focusRing(model.focus == TranscriptFocus(row: row.id), corner: Tokens.Radius.md)
+            .focusRing(focused, corner: Tokens.Radius.md)
+            .modifier(BlockHandle(model: model, row: row, focused: focused))
             .padding(.top, isFirst ? 0 : gap)
             .onAppear {
                 probe?.appeared(row.id, in: ObjectIdentifier(model))

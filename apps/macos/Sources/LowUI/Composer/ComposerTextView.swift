@@ -274,7 +274,12 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         func dropped(_ urls: [URL]) {
-            model.mention(urls.map { $0.hasDirectoryPath ? $0.path + "/" : $0.path })
+            model.drop(urls.map { $0.hasDirectoryPath ? $0.path + "/" : $0.path })
+        }
+
+        /// An image pasted, as PNG or JPEG data: it goes with the message.
+        func pasted(image data: Data) {
+            model.paste(image: data)
         }
     }
 }
@@ -349,6 +354,31 @@ final class ComposerNSTextView: NSTextView {
         let lastTop =
             trailingLine ? layout.extraLineFragmentRect.minY : top(ofCharacter: length - 1)
         return (caretTop <= top(ofCharacter: 0), caretTop >= lastTop)
+    }
+
+    // MARK: Pasted images
+
+    /// A paste with an image and no text on the pasteboard (a screenshot copied) goes to
+    /// the composer as an image (F5-07); text pastes as text.
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        if board.string(forType: .string) == nil, let data = ComposerNSTextView.imageData(board) {
+            coordinator?.pasted(image: data)
+            return
+        }
+        super.paste(sender)
+    }
+
+    /// PNG or JPEG data of the pasteboard's image; a TIFF (what a copied screenshot is) is
+    /// turned into PNG.
+    static func imageData(_ board: NSPasteboard) -> Data? {
+        if let png = board.data(forType: .png) { return png }
+        if let jpeg = board.data(forType: NSPasteboard.PasteboardType("public.jpeg")) {
+            return jpeg
+        }
+        guard let tiff = board.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff)
+        else { return nil }
+        return rep.representation(using: .png, properties: [:])
     }
 
     // MARK: Dropped files

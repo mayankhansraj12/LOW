@@ -18,11 +18,15 @@ public struct ComposerSituation: Hashable, Sendable {
     public var disabled: String?
     /// What is typed.
     public var text: String
+    /// Images wait to go with the message (F5-07): it may be sent without text.
+    public var hasImages: Bool
 
     public init(
         newSession: Bool = false, running: Bool = false, question: Bool = false,
-        planMode: Bool = false, disabled: String? = nil, text: String = ""
+        planMode: Bool = false, disabled: String? = nil, text: String = "",
+        hasImages: Bool = false
     ) {
+        self.hasImages = hasImages
         self.newSession = newSession
         self.running = running
         self.question = question
@@ -78,8 +82,10 @@ public struct ComposerControls: Hashable, Sendable {
                 "Reply, or type / for commands and @ for files"
             }
         let enabled = s.disabled == nil
-        let hasText = !s.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let note = s.text.hasPrefix("# ") && hasText
+        let typed = !s.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let note = s.text.hasPrefix("# ") && typed
+        // An image alone is a message, except as the answer to a question.
+        let hasText = typed || (s.hasImages && !s.question)
         let name = note ? "Remember" : "Send"
         let send: ComposerSendButton? =
             switch (s.running, hasText) {

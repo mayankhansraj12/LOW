@@ -65,8 +65,51 @@ public enum ComposerModes {
         }
     }
 
+    /// The description as the menu shows it (D2-14, bug 21): on two lines at most, broken
+    /// at the space nearest the middle once it is longer than `lineChars`, so it fits the
+    /// 320 pt menu instead of widening it or being cut.
+    public static func aboutLines(_ mode: PermissionMode) -> String {
+        twoLines(about(mode))
+    }
+
+    /// A line of the mode menu's description holds about this many characters at `small`.
+    public static let lineChars = 34
+
+    /// `text` on two lines at most: as it is when short, else broken at the space nearest
+    /// its middle (after a sentence's end when there is one near).
+    public static func twoLines(_ text: String) -> String {
+        guard text.count > lineChars else { return text }
+        let chars = Array(text)
+        let middle = chars.count / 2
+        let spaces = chars.indices.filter { chars[$0] == " " }
+        guard !spaces.isEmpty else { return text }
+        // A sentence's end within a third of the length from the middle wins.
+        let sentence = spaces.filter { $0 > 0 && chars[$0 - 1] == "." }
+            .min { abs($0 - middle) < abs($1 - middle) }
+        let nearest = spaces.min { abs($0 - middle) < abs($1 - middle) }!
+        let cut = sentence.map { abs($0 - middle) <= chars.count / 3 ? $0 : nearest } ?? nearest
+        return String(chars[..<cut]) + "\n" + String(chars[(cut + 1)...])
+    }
+
     /// The menu's last line.
     public static let footnote = "Shift+Tab cycles"
+}
+
+// MARK: - Profiles
+
+/// The words of the new-session state's profile choice (5.17, F5-03).
+public enum ProfileWords {
+    /// The built-in default's id: a status without a profile is this one.
+    public static let code = "code"
+
+    /// A profile's name for its segment: the host's name, else its id with a capital.
+    public static func name(_ profile: ProfileInfo) -> String {
+        if !profile.name.isEmpty { return profile.name }
+        return profile.id.prefix(1).uppercased() + profile.id.dropFirst()
+    }
+
+    /// The choice draws as a segmented control up to this many profiles, else a picker.
+    public static let segmentsAtMost = 4
 }
 
 // MARK: - Reasoning effort

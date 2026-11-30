@@ -225,7 +225,8 @@ public struct MarkdownRenderer {
 
     /// Spans in a step of the type scale and a colour: bold in weight 600 and
     /// `text_strong`, italic, inline code in `code` type and colour on `surface`, links in
-    /// `accent`, strike-through with a line (5.19).
+    /// `accent`, references as neutral chips in `code_small`, strike-through with a line
+    /// (5.19).
     public func inline(
         _ spans: [Span], role: TypeRole, color: ColorRole, italic: Bool = false
     ) -> AttributedString {
@@ -245,7 +246,15 @@ public struct MarkdownRenderer {
             if italic || span.s.contains(.italic) { font = font.italic() }
             part.font = font
             if span.s.contains(.strike) { part.strikethroughStyle = .single }
-            if let href = span.href, let url = URL(string: href) {
+            if span.s.contains(.ref), let href = span.href, let url = URL(string: href) {
+                // A reference chip (F5-06): neutral, in `code_small` on the `control` fill;
+                // a click goes to the block or the file, in the window.
+                part.link = url
+                part.font = look.font(.codeSmall)
+                part.foregroundColor = look.color(.text)
+                part.backgroundColor = look.color(.control)
+                part.underlineStyle = Text.LineStyle?.none
+            } else if let href = span.href, let url = URL(string: href) {
                 part.link = url
                 part.foregroundColor = look.color(.accent)
             } else if span.s.contains(.link) {

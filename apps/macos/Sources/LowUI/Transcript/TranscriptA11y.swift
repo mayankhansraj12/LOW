@@ -17,6 +17,16 @@ public enum TranscriptA11y {
     public static let copyOutput = "Copy output"
     public static let copyPath = "Copy path"
 
+    /// A block's handle in the gutter: "Copy reference #6.3" (8.3).
+    public static func copyReference(_ handle: String) -> String {
+        A11y.copyReferenceTemplate.replacingOccurrences(of: "{handle}", with: handle)
+    }
+
+    /// A reference chip in prose: "#6.3, reference", "src/x.rs:40, reference" (8.3).
+    public static func reference(_ target: String) -> String {
+        A11y.referenceTemplate.replacingOccurrences(of: "{target}", with: target)
+    }
+
     /// The transcript: a list (a log) named "Conversation".
     public static let conversation = A11yDescriptor(.list, A11y.conversation)
 

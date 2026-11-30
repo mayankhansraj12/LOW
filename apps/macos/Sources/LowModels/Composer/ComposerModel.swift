@@ -67,6 +67,16 @@ import Observation
     public private(set) var planAccounts: Set<String> = []
     /// The completion popup, while it is open.
     public private(set) var completion: ComposerCompletion?
+    /// Images to send with the message (F5-07), as chips above the text, oldest first.
+    public private(set) var images: [ComposerImage] = []
+    /// Why an image was not taken ("This image is 6.2 MB; the limit is 5 MB"), for the
+    /// status line until the text changes or a message goes out.
+    public private(set) var imageNote: String?
+    /// The profiles a new session can start as (`profiles.list`), read once while the
+    /// session has no turns; the profile choice shows when there are two or more.
+    public private(set) var profiles: [ProfileInfo] = []
+    /// The configured default profile's id (`[profiles] default`).
+    public private(set) var defaultProfile = "code"
     /// A mode asked for and not yet confirmed by the host, so Shift+Tab pressed twice
     /// quickly moves on twice.
     private var requestedMode: PermissionMode?
@@ -88,6 +98,12 @@ import Observation
     @ObservationIgnored public var onIntent: (@MainActor (ComposerIntent) -> Void)?
     /// Told when the host took a message: the transcript follows the end again.
     @ObservationIgnored public var onSent: (@MainActor () -> Void)?
+    /// Set by the app: another profile chosen in the new-session state (F5-03). The
+    /// profile is fixed when a session opens, so the app starts the session again as it.
+    @ObservationIgnored public var onProfile: (@MainActor (String) -> Void)?
+    /// Where a pasted image is written before it is sent (`<cache>/paste/`); `nil` takes
+    /// the host's cache folder from `hello`.
+    @ObservationIgnored public var pasteFolder: URL?
 
     // MARK: Limits
 
@@ -120,6 +136,9 @@ import Observation
     @ObservationIgnored private var nextQueued = 1
     /// User cells that arrived while a `session.send` was on its way.
     @ObservationIgnored private var arrivedWhileSending: [String]?
+    @ObservationIgnored private var refTask: Task<Void, Never>?
+    @ObservationIgnored private var nextImage = 1
+    @ObservationIgnored private var profilesAsked = false
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -190,7 +209,8 @@ import Observation
     public var situation: ComposerSituation {
         ComposerSituation(
             newSession: !hasTurns, running: busy, question: question != nil,
-            planMode: mode == .plan, disabled: unavailable ?? appUnavailable?(), text: draft)
+            planMode: mode == .plan, disabled: unavailable ?? appUnavailable?(), text: draft,
+            hasImages: !images.isEmpty)
     }
 
     /// The placeholder and buttons of 5.17.
@@ -203,7 +223,7 @@ import Observation
         if dropCount > 0 {
             return dropCount == 1 ? "Drop to mention 1 file" : "Drop to mention \(dropCount) files"
         }
-        return controls.hint
+        return imageNote ?? controls.hint
     }
 
     /// A local model reading the prompt: the line on the box's top edge.
@@ -220,6 +240,7 @@ import Observation
     /// The text or the caret changed in the text view.
     public func edited(_ text: String, caret: Int) {
         if text != draft, let walk, walk.text != text { self.walk = nil }
+        if text != draft, imageNote != nil { imageNote = nil }
         draft = text
         self.caret = min(max(caret, 0), text.utf16.count)
         refreshCompletion()
@@ -315,7 +336,8 @@ import Observation
 
     private var canSubmit: Bool {
         controls.enabled && !sending
-            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || (!images.isEmpty && question == nil))
     }
 
     /// Send the draft, or answer the question that waits with it. The draft is cleared once
@@ -330,16 +352,22 @@ import Observation
             clear(sent)
             return nil
         }
-        let result = try await send(text)
-        remember(text)
-        if result.action != .note && result.action != .unknown { clear(sent) }
+        let attached = images
+        let result = try await send(text, images: attached.map(\.path))
+        if !text.isEmpty { remember(text) }
+        if result.action != .note && result.action != .unknown {
+            clear(sent)
+            let ids = Set(attached.map(\.id))
+            images.removeAll { ids.contains($0.id) }
+            imageNote = nil
+        }
         return result
     }
 
     /// Send a text through `session.send` and carry out what the host hands back. A
     /// message sent during a turn is listed as queued until it appears in the transcript.
     @discardableResult
-    public func send(_ text: String) async throws -> SendResult {
+    public func send(_ text: String, images: [String] = []) async throws -> SendResult {
         if holdsMessage {
             // No session yet: the message waits here, in the box, until one opens.
             held = text
@@ -357,7 +385,10 @@ import Observation
             sending = false
             arrivedWhileSending = nil
         }
-        let result = try await client.send(session, text: text)
+        let result =
+            images.isEmpty
+            ? try await client.send(session, text: text)
+            : try await client.send(session, text: text, images: images)
         lastResult = result
         if result.action == .sent { onSent?() }
         let arrived = arrivedWhileSending ?? []
@@ -554,17 +585,18 @@ import Observation
             let selected = old?.trigger.query == trigger.query ? old?.selected ?? 0 : 0
             completion = ComposerCompletion(
                 trigger: trigger, items: items, selected: min(selected, max(0, items.count - 1)))
-        case .files:
+        case .files, .refs:
+            let fetch = trigger.kind == .files ? fetchFiles : fetchRefs
             if var old {
                 let changed = old.trigger.query != trigger.query
                 old.trigger = trigger
                 if changed { old.isLoading = true }
                 completion = old
-                if changed { fetchFiles(trigger.query) }
+                if changed { fetch(trigger.query) }
             } else {
                 completion = ComposerCompletion(
                     trigger: trigger, items: [], isLoading: true, isVisible: false)
-                fetchFiles(trigger.query)
+                fetch(trigger.query)
             }
         }
     }
@@ -573,6 +605,34 @@ import Observation
         completion = nil
         fileTask?.cancel()
         fileTask = nil
+        refTask?.cancel()
+        refTask = nil
+    }
+
+    /// Turns and tool results asked for at most.
+    public static let refLimit = 20
+
+    /// Ask the host for turns and tool results by handle, `fileDelay` after the last
+    /// keystroke. The popup shows only when something matches: `#` also starts ordinary
+    /// words ("#hashtag"), and those should not open an empty list.
+    private func fetchRefs(_ query: String) {
+        refTask?.cancel()
+        let delay = fileDelay
+        refTask = run(ordered: false) { [self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            let found =
+                (try? await client.completeRefs(
+                    session, query: query, limit: ComposerModel.refLimit)) ?? []
+            guard !Task.isCancelled, var c = completion, c.kind == .refs,
+                c.trigger.query == query
+            else { return }
+            c.items = found.map { ComposerCompletionItem(.ref($0)) }
+            c.selected = 0
+            c.isLoading = false
+            c.isVisible = !found.isEmpty
+            completion = c
+        }
     }
 
     /// Ask the host for files, `fileDelay` after the last keystroke.
@@ -693,6 +753,146 @@ import Observation
         return true
     }
 
+    // MARK: - Images (F5-07)
+
+    /// The model reads images (`Status.vision`); without it nothing offers them.
+    public var vision: Bool { status?.vision == true }
+
+    /// Where a pasted image is written: `pasteFolder`, else `<cache>/paste/` of the host.
+    public var pasteDirectory: URL? {
+        if let pasteFolder { return pasteFolder }
+        guard let cache = env.info.hello?.paths.cache, !cache.isEmpty else { return nil }
+        return URL(fileURLWithPath: cache, isDirectory: true)
+            .appendingPathComponent("paste", isDirectory: true)
+    }
+
+    /// Image files picked or dropped: each PNG or JPEG of at most 5 MB becomes a chip; for
+    /// one that is not, the status line says why. Without vision none is taken. Returns how
+    /// many were taken.
+    @discardableResult
+    public func attach(_ urls: [URL]) -> Int {
+        guard !urls.isEmpty else { return 0 }
+        guard vision else {
+            imageNote = ComposerImages.noVision
+            return 0
+        }
+        var taken = 0
+        var refused: String?
+        for url in urls {
+            switch ComposerImages.check(url) {
+            case .success(let bytes):
+                guard !images.contains(where: { $0.path == url.path }) else { continue }
+                images.append(ComposerImage(id: nextImage, path: url.path, bytes: bytes))
+                nextImage += 1
+                taken += 1
+            case .failure(let refusal):
+                refused = refusal.reason
+            }
+        }
+        imageNote = refused
+        requestFocus()
+        return taken
+    }
+
+    /// An image pasted as PNG or JPEG data: written to the paste folder, then attached.
+    @discardableResult
+    public func paste(image data: Data) -> Bool {
+        guard vision else {
+            imageNote = ComposerImages.noVision
+            return false
+        }
+        guard data.count <= ComposerImages.maxBytes else {
+            imageNote = ComposerImages.tooBig(data.count)
+            return false
+        }
+        guard let kind = ComposerImages.kind(data) else {
+            imageNote = ComposerImages.notAnImage
+            return false
+        }
+        guard let folder = pasteDirectory else {
+            imageNote = ComposerImages.unreadable
+            return false
+        }
+        let files = FileManager.default
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = ComposerImages.pasteName(env.clock.now(), kind: kind) {
+                files.fileExists(atPath: folder.appendingPathComponent($0).path)
+            }
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            return attach([url]) == 1
+        } catch {
+            imageNote = ComposerImages.unreadable
+            return false
+        }
+    }
+
+    /// An image chip's close button.
+    public func removeImage(_ id: Int) {
+        images.removeAll { $0.id == id }
+    }
+
+    /// Files dropped on the box: images go with the message (or, without vision, the
+    /// status line says the model does not read them); other files become mentions.
+    public func drop(_ paths: [String]) {
+        let pictures = paths.filter(ComposerImages.looksLikeImage)
+        let others = paths.filter { !ComposerImages.looksLikeImage($0) }
+        if !pictures.isEmpty { attach(pictures.map { URL(fileURLWithPath: $0) }) }
+        if !others.isEmpty { mention(others) }
+    }
+
+    // MARK: - Steering (F5-05)
+
+    /// "Send now" can steer the running turn: the host's queued rows, while a turn runs.
+    public var canSendNow: Bool { hostQueue && busy }
+
+    /// "Send now" on a queued row: the running turn takes it after the current step's tool
+    /// results (`Op::Steer` with the row's id), and it leaves the queue.
+    public func sendNow(_ id: Int) {
+        guard canSendNow, let row = queued.first(where: { $0.id == id }) else { return }
+        run { [self] in
+            do {
+                try await client.op(session, .steer(text: row.text, queued: id))
+            } catch {
+                lastError = "\(error)"
+            }
+        }
+    }
+
+    /// `queued.send_now`: "Send now" on the oldest queued row.
+    public func sendFirstNow() {
+        if let first = queued.first { sendNow(first.id) }
+    }
+
+    // MARK: - Profiles (F5-03)
+
+    /// The session's profile id (`Status.profile`; `nil` there is `code`).
+    public var profile: String { status?.profile ?? ProfileWords.code }
+
+    /// The new-session state's profile choice: while the session has no turns, and two or
+    /// more profiles can be chosen.
+    public var profileChoice: [ProfileInfo]? {
+        guard !hasTurns, !holdsMessage, profiles.count > 1 else { return nil }
+        return profiles
+    }
+
+    /// Read the profiles once, while the session has no turns.
+    public func loadProfiles() async {
+        guard !hasTurns, !profilesAsked else { return }
+        profilesAsked = true
+        guard let list = try? await client.profiles() else { return }
+        profiles = list.profiles
+        defaultProfile = list.default
+    }
+
+    /// Another profile in the choice: the app starts the session again as it. Fixed once
+    /// the first message is sent.
+    public func chooseProfile(_ id: String) {
+        guard !hasTurns, id != profile else { return }
+        onProfile?(id)
+    }
+
     /// A path relative to the project when it is inside it.
     func relative(_ path: String) -> String {
         guard !cwd.isEmpty else { return path }
@@ -782,10 +982,47 @@ import Observation
         env.urls.open(SignIn.usageURL)
     }
 
-    /// Another model in the model picker: the app moves the session to it.
+    /// Another model in the model picker: the app moves the session to it. It becomes the
+    /// most recent of the picker's recent models.
     public func chooseModel(_ model: String) {
         guard model != self.model else { return }
+        remember(model: model)
         onIntent?(.chooseModel(model))
+    }
+
+    /// Where the picker's recent models are kept: the app's, most recent first.
+    static let recentKey = "low.composer.recentModels"
+    /// Recent models the picker lists first.
+    public static let recentLimit = 5
+
+    /// The models chosen last, most recent first; the session's own model leads.
+    public var recentModels: [String] {
+        let kept = env.defaults.value([String].self, forKey: ComposerModel.recentKey) ?? []
+        let all = (model.isEmpty ? [] : [model]) + kept.filter { $0 != model }
+        return Array(all.prefix(ComposerModel.recentLimit))
+    }
+
+    private func remember(model: String) {
+        var kept = env.defaults.value([String].self, forKey: ComposerModel.recentKey) ?? []
+        kept.removeAll { $0 == model }
+        kept.insert(model, at: 0)
+        env.defaults.setValue(Array(kept.prefix(ComposerModel.recentLimit)), forKey: ComposerModel.recentKey)
+    }
+
+    /// The model picker's rows (plan-frontier 5.4): the recent models first, then the rest,
+    /// narrowed by the filter field.
+    public func pickerRows(filter: String = "") -> [PickerRow] {
+        modelChoices.pickerRows(recents: recentModels, filter: filter)
+    }
+
+    /// What moving to a local model costs, by its id ("Re-reads 18K tokens · about 2.5
+    /// min"), for the picker's rows.
+    public var modelPrices: [String: String] {
+        var out: [String: String] = [:]
+        for section in modelSections {
+            for item in section.items { if let price = item.price { out[item.model] = price } }
+        }
+        return out
     }
 
     /// "Manage models".

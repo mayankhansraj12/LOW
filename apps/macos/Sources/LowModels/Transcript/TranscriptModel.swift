@@ -718,9 +718,88 @@ import Observation
         copy(parts.reversed().joined(separator: "\n\n"))
     }
 
-    /// A link in a message.
+    /// A link in a message. A reference chip's `low:` link stays in the window: a handle
+    /// scrolls to its block, a `path:line` opens the file as a file chip does (F5-06).
     public func open(_ url: URL) {
-        env.urls.open(url)
+        switch TranscriptRef.of(url) {
+        case .handle(let handle)?: request = .reveal(handle: handle)
+        case .file(let path, _)?: openFile(path)
+        case nil: env.urls.open(url)
+        }
+    }
+
+    // MARK: References (F5-06)
+
+    /// The handle of a row: its cell's, or for a group or a step its first tool's, so the
+    /// gutter and "Copy reference" name what the row starts with.
+    public func handle(of row: TranscriptRow) -> String? {
+        switch row {
+        case .cell(let i): return cell(at: i)?.handle
+        case .group(let group): return group.cells.lazy.compactMap { self.cell(at: $0)?.handle }.first
+        case .step(let step):
+            return step.cells.lazy.compactMap { self.cell(at: $0)?.handle }.first
+                ?? step.narration.flatMap { self.cell(at: $0.cell)?.handle }
+        }
+    }
+
+    /// The cell a row's block menu acts on: its own, or a group's or step's last, so "Fork
+    /// from here" takes the whole block.
+    public func cell(of row: TranscriptRow) -> CellModel? {
+        switch row {
+        case .cell(let i): return cell(at: i)
+        case .group(let group): return group.cells.reversed().lazy.compactMap(cell(at:)).first
+        case .step(let step): return step.cells.reversed().lazy.compactMap(cell(at:)).first
+        }
+    }
+
+    /// "Copy reference", or a click on a block's handle: `#6.3` on the clipboard.
+    public func copyReference(_ handle: String) {
+        request = .copyReference(handle)
+    }
+
+    /// "Copy link": `low://session/{id}#6.3`, which opens the window on the block.
+    public func copyLink(_ handle: String) {
+        copy(TranscriptRef.link(session: session, handle: handle))
+    }
+
+    /// "Quote in reply": the handle and the block's first line as a quote in the composer.
+    public func quote(_ cell: CellModel) {
+        request = .quote(text: TranscriptRef.quote(handle: cell.handle, line: firstLine(of: cell)))
+    }
+
+    /// "Fork from here": a new session from this one's log up to and including the block's
+    /// item (all of it when the block has none yet).
+    public func fork(at cell: CellModel) {
+        request = .fork(item: cell.item ?? self.cells.last(where: { $0.item != nil })?.item)
+    }
+
+    /// The block's first line, for a quote: the message's, the reply's, the tool's title.
+    func firstLine(of cell: CellModel) -> String {
+        switch cell.kind {
+        case .user: return cell.userText.lines.first.map(String.init) ?? ""
+        case .assistant: return cell.blocks.first.map(MarkdownText.line) ?? ""
+        case .tool:
+            return cell.label ?? (cell.title.isEmpty ? (cell.summary?.title ?? "") : cell.title)
+        default:
+            return cell.text.split(separator: "\n").first.map(String.init) ?? cell.title
+        }
+    }
+
+    /// The block with a handle (`#6`: the turn's message; `#6.3`: its third call): scroll to
+    /// it and open it. A block before the cells held is found through `complete.refs`.
+    public func reveal(handle text: String) async {
+        guard let handle = Handle(text)?.description else { return }
+        let held = cells.first { $0.handle == handle }
+        var index = held?.index
+        if index == nil {
+            let found = try? await client.completeRefs(session, query: handle, limit: 1)
+            index = found?.first { $0.handle == handle }?.cell
+        }
+        guard let index else { return }
+        await reveal(cell: index)
+        if let cell = cell(at: index), cell.kind == .tool, cell.textLen > 0 {
+            setOpen(cell, true)
+        }
     }
 
     /// The file a chip names, relative to the project unless absolute.

@@ -2,8 +2,8 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The composer (ui-spec 5.17), in the transcript's column: messages waiting for the turn
-/// to end, then the box. The box is one object: the plan shelf on top while the session
+/// The composer (ui-spec 5.17), in the transcript's column: the profile choice while the
+/// session has no turns (F5-03), messages waiting for the turn to end, then the box. The box is one object: the plan shelf on top while the session
 /// has a plan (plan-design-pass 2.3), the text (an `NSTextView`) and the control row: add,
 /// mode, model and effort, then Stop and Send. While a local model reads the prompt a thin
 /// progress line lies on its top edge; the completion popup opens above it.
@@ -19,10 +19,15 @@ public struct ComposerView: View {
         let controls = model.controls
         DockColumn {
             VStack(alignment: .leading, spacing: 0) {
+                if let profiles = model.profileChoice {
+                    ProfileChoice(model: model, profiles: profiles)
+                        .padding(.bottom, Tokens.Space.sp8)
+                }
                 if !model.queued.isEmpty {
                     QueuedRows(
                         rows: model.queued,
-                        takeBack: model.hostQueue ? { [model] in model.unqueue($0) } : nil
+                        takeBack: model.hostQueue ? { [model] in model.unqueue($0) } : nil,
+                        sendNow: model.canSendNow ? { [model] in model.sendNow($0) } : nil
                     )
                     .padding(.bottom, Tokens.Space.sp6)
                 }
@@ -30,6 +35,7 @@ public struct ComposerView: View {
             }
         }
         .task(id: model.model) { await model.loadModels() }
+        .task { await model.loadProfiles() }
     }
 
     /// The Allow everything rail's height: 2 pt.
@@ -48,6 +54,11 @@ public struct ComposerView: View {
         return VStack(alignment: .leading, spacing: 0) {
             if let shelf {
                 PlanStrip(shelf: shelf) { model.openPlan() }
+            }
+            if !model.images.isEmpty {
+                ImageChips(images: model.images) { [model] in model.removeImage($0) }
+                    .padding(.horizontal, gap)
+                    .padding(.top, gap)
             }
             ComposerTextView(
                 model: model, text: model.draft, revision: model.revision,

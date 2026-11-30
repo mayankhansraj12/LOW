@@ -23,8 +23,24 @@ struct AssistantMessageView: View {
             caret: !edge
         )
         .modifier(InkEdge(streaming: cell.streaming && edge))
+        .lowContextMenu(AssistantMessageView.menu(model, cell))
         .accessibility(
             TranscriptA11y.assistant(MarkdownText.plain(cell.blocks)), grouping: .contain)
+    }
+
+    /// Its context menu (7.5): Copy selection, Copy reply, then the block's reference items.
+    static func menu(_ model: TranscriptModel, _ cell: CellModel) -> [MenuEntry] {
+        BlockMenu.after(
+            [
+                .item(
+                    MenuItem("Copy selection") {
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                    }),
+                .item(
+                    MenuItem(TranscriptA11y.copyReply) {
+                        Task { await model.copyReply(endingAt: cell.index) }
+                    }),
+            ], model, cell)
     }
 }
 

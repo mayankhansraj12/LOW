@@ -116,6 +116,16 @@ struct CompletionRow: View {
                         .foregroundStyle(look.color(.textMuted))
                     path(file.path)
                     Spacer(minLength: 0)
+                case .ref(let ref):
+                    // "#6 Fix the flaky parser test", "#6.3 bash cargo test -p parser".
+                    LowIcon(ref.kind == .turn ? .chat : .terminal, size: .small)
+                        .foregroundStyle(look.color(.textMuted))
+                    Text(ref.handle).lowFont(.codeSmall, weight: .medium)
+                        .foregroundStyle(look.color(.text))
+                    Text(ref.title).lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
                 }
             }
             .lineLimit(1)
@@ -153,6 +163,7 @@ struct CompletionRow: View {
         switch item.content {
         case .command(let c): c.name
         case .file(let f): f.path
+        case .ref(let r): r.handle
         }
     }
 
@@ -160,6 +171,7 @@ struct CompletionRow: View {
         switch item.content {
         case .command(let c): [c.args, c.about].filter { !$0.isEmpty }.joined(separator: ", ")
         case .file(let f): f.dir ? "folder" : "file"
+        case .ref(let r): r.title
         }
     }
 
@@ -167,6 +179,7 @@ struct CompletionRow: View {
         switch item.content {
         case .command(let c): c.about
         case .file(let f): f.path
+        case .ref(let r): r.handle + " " + r.title
         }
     }
 }

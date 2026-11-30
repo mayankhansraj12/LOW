@@ -143,6 +143,28 @@ public enum StatusFormat {
         }
     }
 
+    /// What follows "Loading {model}" while a local model loads (5.10,
+    /// `low_view::format::load_line`): " · about 9 s left" against the model's recorded
+    /// load, else the stage and the time so far (" · reading the model · 3 s"), else the
+    /// time so far (" · 1 s").
+    public static func loadDetail(stage: LoadStage?, etaMs: Int?, elapsed: Double) -> String {
+        if let etaMs { return " · about \(estimate(Double(etaMs) / 1000)) left" }
+        let soFar = estimate(max(0, elapsed))
+        guard let stage else { return " · \(soFar)" }
+        return " · \(loadStageWords(stage)) · \(soFar)"
+    }
+
+    /// A load stage in words (`low_view::format::load_stage_words`).
+    public static func loadStageWords(_ stage: LoadStage) -> String {
+        switch stage {
+        case .start, .unknown: "starting the server"
+        case .read: "reading the model"
+        case .weights: "loading the weights"
+        case .setup: "setting up the model"
+        case .warm: "warming up"
+        }
+    }
+
     /// The same estimate in words, for screen readers: `31 seconds`, `2.5 minutes`.
     public static func estimateSpoken(_ secs: Double) -> String {
         func unit(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(one)s" }

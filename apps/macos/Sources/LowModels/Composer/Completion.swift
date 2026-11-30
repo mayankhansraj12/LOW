@@ -2,8 +2,9 @@ import Foundation
 import LowProtocol
 
 // The composer's completion popup (ui-spec 5.17): `/` at the start completes a command,
-// `@` at the start or after a space completes a file. Offsets are UTF-16 offsets into the
-// draft, as the text view reports its caret.
+// `@` at the start or after a space completes a file, `#` at the start or after a space a
+// turn or a tool result by its handle (F5-06). Offsets are UTF-16 offsets into the draft,
+// as the text view reports its caret.
 
 /// What the popup completes.
 public enum ComposerCompletionKind: Hashable, Sendable {
@@ -12,12 +13,15 @@ public enum ComposerCompletionKind: Hashable, Sendable {
     case commands
     /// Files and folders of the project, from `complete.files`.
     case files
+    /// Turns and tool results of the session by their handles, from `complete.refs`.
+    case refs
 
     /// The one disabled item when nothing matches.
     public var emptyText: String {
         switch self {
         case .commands: "No commands match"
         case .files: "No files match"
+        case .refs: "No turns or results match"
         }
     }
 }
@@ -40,8 +44,9 @@ public struct ComposerTrigger: Hashable, Sendable {
     }
 
     /// The word the caret is in, when it is one to complete: `/` at the very start of the
-    /// text (and not `//`, which the host does not read as a command), or `@` at the start
-    /// or after white space. The caret must be after the first character.
+    /// text (and not `//`, which the host does not read as a command), or `@` or `#` at the
+    /// start or after white space. The caret must be after the first character. `# ` with
+    /// a space stays a note for LOW.md: the space ends the word.
     public static func find(in text: String, caret: Int) -> ComposerTrigger? {
         let units = Array(text.utf16)
         let caret = min(max(caret, 0), units.count)
@@ -57,6 +62,10 @@ public struct ComposerTrigger: Hashable, Sendable {
             return ComposerTrigger(kind: .commands, start: start, end: end, query: query)
         case Self.at:
             return ComposerTrigger(kind: .files, start: start, end: end, query: query)
+        case Self.hash:
+            // `##` is a heading, not a handle.
+            if query.hasPrefix("#") { return nil }
+            return ComposerTrigger(kind: .refs, start: start, end: end, query: query)
         default:
             return nil
         }
@@ -64,6 +73,7 @@ public struct ComposerTrigger: Hashable, Sendable {
 
     static let slash = UInt16(UInt8(ascii: "/"))
     static let at = UInt16(UInt8(ascii: "@"))
+    static let hash = UInt16(UInt8(ascii: "#"))
 
     /// Space, tab and line breaks end a word.
     static func isSpace(_ unit: UInt16) -> Bool {
@@ -76,6 +86,7 @@ public struct ComposerCompletionItem: Hashable, Sendable, Identifiable {
     public enum Content: Hashable, Sendable {
         case command(CommandInfo)
         case file(FileItem)
+        case ref(RefItem)
     }
 
     public var content: Content
@@ -89,6 +100,7 @@ public struct ComposerCompletionItem: Hashable, Sendable, Identifiable {
         switch content {
         case .command(let c): c.name
         case .file(let f): "@" + f.path
+        case .ref(let r): r.handle
         }
     }
 

@@ -9,13 +9,13 @@ import Testing
 struct TranscriptTests {
     let id: SessionID = "s1"
 
-    private func state(cells: [Cell], total: Int? = nil, seq: Int = 0) -> SessionState {
+    func state(cells: [Cell], total: Int? = nil, seq: Int = 0) -> SessionState {
         SessionState(
             id: id, seq: seq, cwd: "/p", totalCells: total ?? cells.count, cells: cells,
             status: Status(model: "local/m"))
     }
 
-    private func attached(_ cells: [Cell], host: FakeHost = FakeHost(), total: Int? = nil)
+    func attached(_ cells: [Cell], host: FakeHost = FakeHost(), total: Int? = nil)
         -> SessionModel
     {
         let model = SessionModel(id: id, client: host, env: .testing())

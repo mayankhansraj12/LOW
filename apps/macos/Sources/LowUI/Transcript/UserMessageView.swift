@@ -72,6 +72,10 @@ struct UserMessageView: View {
             }
             .opacity(showButtons ? 1 : 0)
             VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                // The images it carried, before its text (5.17, as the egui bubble).
+                if let images = cell.images, images > 0 {
+                    SentImages(count: images)
+                }
                 Text(UserMessageView.text(UserText.runs(typed, attached: user.paths), look: look))
                     .lowFont(.body)
                     .foregroundStyle(look.color(.text))
@@ -115,11 +119,13 @@ struct UserMessageView: View {
     /// The bubble's padding, 9 x 14 (5.19).
     static let bubblePadding = (top: CGFloat(9), side: CGFloat(14))
 
-    /// Its context menu (7.5): Copy, and Rewind to here when it has a checkpoint.
+    /// Its context menu (7.5): Copy, the block's reference items (Copy reference, Copy
+    /// link, Quote in reply, Fork from here), and Rewind to here when it has a checkpoint.
     private func menu(_ user: UserText) -> [MenuEntry] {
-        var entries: [MenuEntry] = [.item(MenuItem("Copy") { model.copy(user.typed) })]
+        var entries = BlockMenu.after(
+            [.item(MenuItem("Copy") { model.copy(user.typed) })], model, cell)
         if cell.item != nil {
-            entries.append(.item(MenuItem("Rewind to here…") { model.rewind(to: cell) }))
+            entries += [.separator, .item(MenuItem("Rewind to here…") { model.rewind(to: cell) })]
         }
         return entries
     }
@@ -202,5 +208,28 @@ struct RiseIn: ViewModifier {
                 let animation = take() ? look.animation(.base) : nil
                 withAnimation(animation) { risen = true }
             }
+    }
+}
+
+/// The images a sent message carried (5.17, F5-07): the host keeps only how many, so one
+/// chip with the `image` icon says it ("2 images").
+struct SentImages: View {
+    let count: Int
+    @Environment(\.look) private var look
+
+    static func words(_ n: Int) -> String { n == 1 ? "1 image" : "\(n) images" }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp4) {
+            LowIcon(.image, size: .small).foregroundStyle(look.color(.textMuted))
+            Text(SentImages.words(count)).lowFont(.small).foregroundStyle(look.color(.text))
+        }
+        .padding(.horizontal, Tokens.Space.sp6)
+        .frame(height: look.scaled(22))
+        .background(
+            RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                .fill(look.color(.control)))
+        .accessibilityElement(children: .ignore)
+        .accessibility(A11yDescriptor(.image, SentImages.words(count)))
     }
 }

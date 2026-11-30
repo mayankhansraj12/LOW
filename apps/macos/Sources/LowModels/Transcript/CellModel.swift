@@ -32,6 +32,10 @@ import Observation
     /// Tool cells: what a command does in a few words (`bash`'s `description`), the row's
     /// label and the step's title when it is the only command.
     public private(set) var label: String?
+    /// The block's handle (`#6`, `#6.3`), for the gutter and "Copy reference" (F5-06).
+    public private(set) var handle: String?
+    /// User cells: how many images the message carried.
+    public private(set) var images: Int?
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -90,6 +94,8 @@ import Observation
         attachments = cell.attachments
         lines = cell.lines
         label = cell.label
+        handle = cell.handle
+        images = cell.images
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -100,7 +106,8 @@ import Observation
         Cell(
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
-            elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label)
+            elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label,
+            handle: handle, images: images)
     }
 
     /// What the transcript's steps read of the cell (5.20): an assistant message gives only
@@ -156,6 +163,8 @@ import Observation
         set(\.attachments, cell.attachments)
         set(\.lines, cell.lines)
         set(\.label, cell.label)
+        set(\.handle, cell.handle)
+        set(\.images, cell.images)
         if fullText != nil {
             fullText = nil
             fullTextState = .none

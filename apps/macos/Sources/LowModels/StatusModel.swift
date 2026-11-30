@@ -15,8 +15,12 @@ public enum ChatActivity: Hashable, Sendable {
     case fresh
     /// Idle after a turn.
     case done(TurnStats)
-    /// A local model loads; what it needs of the memory budget in MiB, when known.
-    case loading(model: String, needsMib: Int?, budgetMib: Int?)
+    /// A local model loads; what it needs of the memory budget in MiB, when known; the
+    /// stage the host reported and the time left against the model's last recorded load
+    /// (5.10, F4-02), when known.
+    case loading(
+        model: String, needsMib: Int?, budgetMib: Int?, stage: LoadStage? = nil,
+        etaMs: Int? = nil)
     /// A local model reads the prompt.
     case reading(ReadProgressInfo)
     /// A cloud model has the request and has not answered yet.
@@ -47,7 +51,8 @@ public enum ChatActivity: Hashable, Sendable {
     public static func of(_ status: Status, pending: [PendingView]) -> ChatActivity {
         if let loading = status.loading {
             return .loading(
-                model: loading.model, needsMib: loading.neededMb, budgetMib: loading.budgetMb)
+                model: loading.model, needsMib: loading.neededMb, budgetMib: loading.budgetMb,
+                stage: loading.stage, etaMs: loading.etaMs)
         }
         if let server = status.server, !server.ready {
             return .loading(model: server.model, needsMib: nil, budgetMib: nil)
@@ -75,7 +80,9 @@ public enum ChatActivity: Hashable, Sendable {
     public var showsClock: Bool {
         switch self {
         case .waiting, .thinking, .writing, .tool, .approval, .compacting: true
-        case .fresh, .done, .loading, .reading, .question, .queued, .approvalLent: false
+        // A load the host reports stages of counts its time (left, or so far).
+        case .loading(_, _, _, let stage, let eta): stage != nil || eta != nil
+        case .fresh, .done, .reading, .question, .queued, .approvalLent: false
         }
     }
 
@@ -151,9 +158,12 @@ public struct ChatStatusLine: Hashable, Sendable {
             return ChatStatusLine(
                 glyph: nil, text: "", detail: "Last turn " + StatusFormat.turnSummary(stats),
                 stops: false)
-        case .loading(let model, let needs, let budget):
+        case .loading(let model, let needs, let budget, let stage, let eta):
             var detail = ""
-            if let needs, let budget {
+            if stage != nil || eta != nil {
+                // The load sequence's words (`low_view::format::load_line`).
+                detail = StatusFormat.loadDetail(stage: stage, etaMs: eta, elapsed: elapsed)
+            } else if let needs, let budget {
                 detail = " · needs " + StatusFormat.memory(needs, of: budget)
             }
             return ChatStatusLine(

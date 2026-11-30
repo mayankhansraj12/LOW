@@ -68,8 +68,8 @@ public enum AttachState: Equatable, Sendable {
     @ObservationIgnored public var onOpenInspector: (@MainActor (InspectorTab) -> Void)?
     /// Set by the app: "Fork from here" on an item (`nil`: all of the log).
     @ObservationIgnored public var onFork: (@MainActor (ItemID?) -> Void)?
-    /// A block to scroll to and open (`#6.3`), from a link or a reference chip: the
-    /// transcript's view takes it when it can show it (MAC-SESSION).
+    /// A block to scroll to and open (`#6.3`), from a link or a reference chip, until the
+    /// transcript has gone to it: once the session is attached.
     public internal(set) var revealing: String?
     /// Set by the app: a rewound message could not go into the composer, which holds a
     /// draft, so a toast offers it ("Insert the old message", 6.10).
@@ -134,6 +134,7 @@ public enum AttachState: Equatable, Sendable {
         let waiting = early.filter { $0.seq > state.seq }.sorted { $0.seq < $1.seq }
         early = []
         for update in waiting { apply(update) }
+        if revealing != nil { goToRevealing() }
     }
 
     public func apply(_ update: SessionUpdate) {
@@ -215,9 +216,19 @@ public enum AttachState: Equatable, Sendable {
     }
 
     /// A block to scroll to and open, by its handle (`#6.3`); a handle that does not read
-    /// is ignored.
+    /// is ignored. A session not attached yet goes there once its state arrives.
     public func reveal(handle: String) {
         revealing = Handle(handle)?.description
+        if attachState == .attached { goToRevealing() }
+    }
+
+    private func goToRevealing() {
+        guard let handle = revealing else { return }
+        run { [weak self] in
+            guard let self else { return }
+            await self.transcript.reveal(handle: handle)
+            if self.revealing == handle { self.revealing = nil }
+        }
     }
 
     /// Text as a quote for the composer: each line after "> ", then an empty line.
