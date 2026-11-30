@@ -3,9 +3,10 @@
 //! Which panes show at a width is the model's rule ([`low_view::app::Layout::panes`]); this
 //! file only draws them.
 //!
-//! The grip is 6 wide, centred on the line. Over it the pointer becomes the resize arrow
-//! and the line is drawn 2 pt in `accent`; dragging resizes within the pane's limits and a
-//! double click restores its default width.
+//! The grip is 6 wide, centred on the line. Over it the pointer becomes the resize arrow,
+//! and after `grip_dwell_ms` the line is drawn 2 pt in `accent` (at once while dragging or
+//! focused); dragging resizes within the pane's limits, a release within `grip_snap` of the
+//! default width glides to it, and a double click restores it (ui-spec.md 4.4).
 
 use crate::ui::motion::Motion;
 use crate::ui::theme::{self, look};
@@ -57,7 +58,14 @@ pub fn slide(ctx: &Context, pane: Pane, docked: bool, width: f32) -> (f32, f32) 
         .data(|d| d.get_temp::<f32>(id.with("width")))
         .unwrap_or(width);
     let target = if docked { 1.0 } else { 0.0 };
-    let t = Motion::spring(ctx, id, target, Spring::smooth(), Settle::UNIT);
+    // It stops within half a point of its place, as positions do: the last third of a
+    // point is not worth the frames past the settle time.
+    let w = full.max(1.0);
+    let settle = Settle {
+        distance: Settle::POINTS.distance / w,
+        speed: Settle::POINTS.speed / w,
+    };
+    let t = Motion::spring(ctx, id, target, Spring::smooth(), settle);
     (t.clamp(0.0, 1.0), full)
 }
 
@@ -138,6 +146,35 @@ pub fn focus_grip(ctx: &Context, pane: Pane) {
     ctx.memory_mut(|m| m.request_focus(id));
 }
 
+/// Whether a grip under the pointer has waited `grip_dwell_ms` (ui-spec.md 4.4): the line
+/// lights only then, so passing over it does not flash. One wake is asked for when the
+/// pointer arrives; nothing else repaints.
+pub fn dwell(ctx: &Context, id: Id, hovered: bool) -> bool {
+    let key = id.with("dwell-since");
+    if !hovered {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return false;
+    }
+    let now = ctx.input(|i| i.time);
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+    let wait = f64::from(Tokens::get().motion.grip_dwell_ms) / 1000.0;
+    if now - since >= wait {
+        true
+    } else {
+        ctx.request_repaint_after_secs((since + wait - now) as f32);
+        false
+    }
+}
+
+/// The default width a release within `grip_snap` of it glides to.
+pub fn snapped(width: f32, default: f32) -> f32 {
+    if (width - default).abs() <= Tokens::get().layout.grip_snap {
+        default
+    } else {
+        width
+    }
+}
+
 /// The grip on a docked pane's line.
 fn grip(ui: &mut Ui, pane: Pane, rect: Rect, line: f32, width: f32, out: &mut Vec<UiAction>) {
     let look = look(ui);
@@ -203,8 +240,11 @@ fn grip(ui: &mut Ui, pane: Pane, rect: Rect, line: f32, width: f32, out: &mut Ve
             out.push(report((width + by).round()));
         }
     }
-    if resp.hovered() || resp.dragged() || focused {
+    let lit = dwell(ui.ctx(), id, resp.hovered()) || resp.dragged() || focused;
+    if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    }
+    if lit {
         ui.painter().vline(
             line,
             rect.y_range(),
@@ -212,6 +252,9 @@ fn grip(ui: &mut Ui, pane: Pane, rect: Rect, line: f32, width: f32, out: &mut Ve
         );
     }
     if resp.double_clicked() {
+        out.push(report(default));
+    } else if resp.drag_stopped() && snapped(width, default) != width {
+        // Released near the default: there it goes.
         out.push(report(default));
     } else if resp.dragged()
         && let Some(p) = resp.interact_pointer_pos()
@@ -297,5 +340,13 @@ mod tests {
         assert_eq!(drawer_width(Pane::Sidebar, 700.0), 264.0);
         assert_eq!(drawer_width(Pane::Inspector, 600.0), 360.0);
         assert_eq!(drawer_width(Pane::Inspector, 400.0), 344.0);
+    }
+
+    #[test]
+    fn a_release_near_the_default_snaps_to_it() {
+        let snap = Tokens::get().layout.grip_snap;
+        assert_eq!(snapped(360.0 + snap, 360.0), 360.0);
+        assert_eq!(snapped(360.0 - snap, 360.0), 360.0);
+        assert_eq!(snapped(360.0 + snap + 1.0, 360.0), 361.0 + snap);
     }
 }
