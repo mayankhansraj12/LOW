@@ -165,7 +165,61 @@ impl Gallery {
         self.status(ui);
         self.progress(ui);
         self.rows(ui);
+        self.files(ui);
         self.surfaces(ui);
+    }
+
+    /// Attached files (ui-spec.md 5.26): the composer's tile in each state, and the
+    /// transcript's card, ready and gone.
+    fn files(&mut self, ui: &mut Ui) {
+        use low_types::{FileKind, FileState};
+        heading(ui, "Attached files");
+        row(ui, |ui| {
+            let t = FileTile::new(
+                "screenshot.png",
+                "1456 × 819 · 412 KB · ≈ 1.6K tok",
+                FileKind::Image,
+            )
+            .show(ui);
+            self.clicked(&t.tile, "screenshot.png");
+            self.clicked(&t.remove, "Remove screenshot.png");
+            FileTile::new("report.pdf", "PDF · 12 pages · ≈ 41K tok", FileKind::Pdf)
+                .preview(Preview::Hover)
+                .show(ui);
+            FileTile::new(
+                "notes.md",
+                "Markdown · 212 lines · ≈ 2.4K tok",
+                FileKind::Text,
+            )
+            .preview(Preview::Focus)
+            .show(ui);
+        });
+        row(ui, |ui| {
+            FileTile::new("huge.pdf", "", FileKind::Pdf)
+                .state(TileState::Reading {
+                    progress: Some(0.31),
+                })
+                .show(ui);
+            FileTile::new("manual.pdf", "PDF · 212 pages · ≈ 310K tok", FileKind::Pdf)
+                .state(TileState::Choice)
+                .short("too long for this chat")
+                .show(ui);
+            FileTile::new(
+                "quarterly-report-final-v3.pdf",
+                "1456 × 819",
+                FileKind::Image,
+            )
+            .state(TileState::Refused)
+            .short("this model does not read images")
+            .show(ui);
+        });
+        row(ui, |ui| {
+            let r = FileCard::new("report.pdf", "PDF · 12 pages · as text", FileKind::Pdf).show(ui);
+            self.clicked(&r, "report.pdf card");
+            FileCard::new("brief.docx", "Word document", FileKind::Doc)
+                .gone(Some(FileState::Removed))
+                .show(ui);
+        });
     }
 
     fn buttons(&mut self, ui: &mut Ui) {

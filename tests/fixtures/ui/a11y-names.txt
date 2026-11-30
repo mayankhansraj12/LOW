@@ -123,8 +123,6 @@ This computer
 Use your ChatGPT plan
 Remember
 Send now
-Image {file name}
-Attach an image
 Copy reference {handle}
 Copy reference
 Quote in reply
@@ -152,7 +150,6 @@ Where it went
 When you work
 Cache health
 Requests of this session
-Remove image
 Copy link
 Copy reply
 Copy output
@@ -169,3 +166,19 @@ Web search: {query}
 {title}, {domain}
 Sources
 Source {domain}
+Attach files
+Attachments
+{file name}, attachment
+{file name}, image
+Remove {file name}
+Show {n} more images
+Show {n} more files
+{file name} needs a choice
+Preview of {file name}
+Previous
+Next
+Open in the default app
+Close preview
+Files in context
+{file name}
+{file name}, page {n}

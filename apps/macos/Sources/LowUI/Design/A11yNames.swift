@@ -173,9 +173,10 @@ public enum A11y {
     // The general harness (plan-finish F5).
     /// A queued row's button that steers the running turn with it.
     public static let sendNow = "Send now"
-    /// An image chip in the composer or a message.
+    /// An image chip in the composer or a message. Out of 8.3 with attachments; it goes
+    /// when the composer's chips become file tiles (MAC-DOCK).
     public static let imageTemplate = "Image {file name}"
-    /// The composer's add menu entry, with a vision model.
+    /// The composer's add menu entry, with a vision model. Out of 8.3: `attachFiles`.
     public static let attachAnImage = "Attach an image"
     /// A block's handle in the gutter.
     public static let copyReferenceTemplate = "Copy reference {handle}"
@@ -284,7 +285,7 @@ public enum A11y {
     public static let requestsOfThisSession = "Requests of this session"
 
     // The finish round's names (plan-finish C0).
-    /// An image chip's close, in the composer.
+    /// An image chip's close, in the composer. Out of 8.3: `removeFileTemplate`.
     public static let removeImage = "Remove image"
     /// A block's menu item: a link to the block (`low://session/<id>#6.3`).
     public static let copyLink = "Copy link"
@@ -319,6 +320,36 @@ public enum A11y {
     /// One of an answer's sources (a link): "Source lwn.net".
     public static let sourceTemplate = "Source {domain}"
 
+    // Attached files (plan-attachments 7.14; ui-spec 5.26, 6.16).
+    /// The add menu's first item.
+    public static let attachFiles = "Attach files"
+    /// The tray, and a message's files (a group).
+    public static let attachments = "Attachments"
+    /// A file's tile, a sent file's card: "report.pdf, attachment".
+    public static let fileTileTemplate = "{file name}, attachment"
+    /// A sent image in the gallery: "screenshot.png, image".
+    public static let fileImageTemplate = "{file name}, image"
+    /// A tile's close: "Remove report.pdf".
+    public static let removeFileTemplate = "Remove {file name}"
+    /// The gallery's "+2" tile: "Show 2 more images".
+    public static let moreImagesTemplate = "Show {n} more images"
+    /// The cards' "Show 3 more files".
+    public static let moreFilesTemplate = "Show {n} more files"
+    /// A choice row (a group): "manual.pdf needs a choice".
+    public static let needsAChoiceTemplate = "{file name} needs a choice"
+    /// The egui preview sheet (a dialog); listed for parity.
+    public static let previewOfTemplate = "Preview of {file name}"
+    /// The preview sheet's buttons.
+    public static let previous = "Previous"
+    public static let next = "Next"
+    public static let openInTheDefaultApp = "Open in the default app"
+    public static let closePreview = "Close preview"
+    /// The Context tab's files (a list), and each row: its file's name.
+    public static let filesInContext = "Files in context"
+    public static let fileRowTemplate = "{file name}"
+    /// A file reference's popover (a dialog): "report.pdf, page 3".
+    public static let filePageTemplate = "{file name}, page {n}"
+
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
         newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
@@ -339,15 +370,19 @@ public enum A11y {
         search, results, terminalView, backToSessions, general, appearance, providers, permissions,
         mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
         stepperTemplate, localModelsView, library, discover, activity, thisComputer,
-        modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow, imageTemplate,
-        attachAnImage, copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate,
+        modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow,
+        copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate,
         profile, forkFromHere, fork,
         loadingTemplate, spend, tokens, cache,
         speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
-        removeImage, copyLink, copyReply, copyOutput, moreContextActions, filesChangedTemplate,
+        copyLink, copyReply, copyOutput, moreContextActions, filesChangedTemplate,
         addAModel, downloads, closeDetails, contextSize, aboutRowTemplate, addAProvider,
         lookUpOnHuggingFace, webSearchTemplate, webResultTemplate, sources, sourceTemplate,
+        attachFiles, attachments, fileTileTemplate, fileImageTemplate, removeFileTemplate,
+        moreImagesTemplate, moreFilesTemplate, needsAChoiceTemplate, previewOfTemplate, previous,
+        next, openInTheDefaultApp, closePreview, filesInContext, fileRowTemplate,
+        filePageTemplate,
     ]
 
     /// A project row: "api-server, project".
@@ -458,6 +493,26 @@ public enum A11y {
     /// A search result's link: "Announcing Rust 2027, blog.rust-lang.org".
     public static func webResult(_ title: String, domain: String) -> String {
         fill(webResultTemplate, ["title": title, "domain": domain])
+    }
+
+    /// A file's tile or card: "report.pdf, attachment".
+    public static func fileTile(_ name: String) -> String {
+        fill(fileTileTemplate, ["file name": name])
+    }
+
+    /// A sent image in the gallery: "screenshot.png, image".
+    public static func fileImage(_ name: String) -> String {
+        fill(fileImageTemplate, ["file name": name])
+    }
+
+    /// A tile's close: "Remove report.pdf".
+    public static func removeFile(_ name: String) -> String {
+        fill(removeFileTemplate, ["file name": name])
+    }
+
+    /// A choice row: "manual.pdf needs a choice".
+    public static func needsAChoice(_ name: String) -> String {
+        fill(needsAChoiceTemplate, ["file name": name])
     }
 
     /// A source's link under an answer: "Source lwn.net".

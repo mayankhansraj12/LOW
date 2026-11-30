@@ -31,6 +31,7 @@ pub mod sidebar;
 pub mod sidebar_foot;
 pub mod switcher;
 pub mod theme;
+pub mod thumbs;
 pub mod toasts;
 pub mod trust;
 pub mod widgets;

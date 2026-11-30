@@ -4575,8 +4575,6 @@ Braces mark the parts that vary.
 | An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
 | Send, for a `# ` note | button | Remember | |
 | Queued row's Send now | button | Send now | "{first line}" |
-| Image chip | button | Image {file name} | "{size}"; its `close` is "Remove image" |
-| Attach an image | button | Attach an image | |
 | A block's handle | button | Copy reference {handle} | |
 | A block's menu (5.19): its handle, and a quote of it in the composer | menu item | Copy reference; Quote in reply | |
 | Reference chip | link | {target}, reference | "{handle or path:line}" |
@@ -4592,7 +4590,6 @@ Braces mark the parts that vary.
 | Cache health | group | Cache health | its first line, "93 percent of input cached, 6 avoidable misses, $1.14 re-read" |
 | Usage table row | row | {label} | every figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45" |
 | A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
-| An image chip's close | button | Remove image | |
 | A block's menu (5.19): a link to the block, the reply, a tool call's output | menu item | Copy link; Copy reply; Copy output | |
 | The Context tab's menu | button | More context actions | |
 | The Changes tab's notice of files changed since it was read ("1 file", "3 files") | button | {files} changed · Show | |
@@ -4604,6 +4601,17 @@ Braces mark the parts that vary.
 | A Discover model's look-up of its files | button | Look up on Hugging Face | |
 | A web search's row in the transcript, the results it opens to (links) | button, expandable; link | Web search: {query}; {title}, {domain} | "5 results", or "failed, search limit reached"; expanded or collapsed |
 | The pages an answer cited, and each (one per domain) | group; link | Sources; Source {domain} | |
+| The add menu's first item (5.26) | menu item | Attach files | |
+| The tray; a message's files (5.26) | group | Attachments | "3 files, about 45K tokens"; a message's: "3 files" |
+| A file's tile; a sent file's card | button | {file name}, attachment | the facts in words, "PDF, 12 pages, sent as text, about 9.1K tokens"; "reading, page 37 of 120"; "needs a choice: too long for this chat" |
+| A sent image in the gallery | button | {file name}, image | "2 of 5" |
+| A tile's close | button | Remove {file name} | |
+| The gallery's "+2" tile; the cards' "Show 3 more files" | button | Show {n} more images; Show {n} more files | |
+| A choice row (5.26); its buttons are named by their labels, with "to" for a dash ("Send pages 1 to 58") | group | {file name} needs a choice | the sentence |
+| The preview sheet (6.16, egui) | dialog | Preview of {file name} | |
+| The preview sheet's buttons | button | Previous; Next; Open in the default app; Close preview | |
+| The Context tab's files, and each row | list; button | Files in context; {file name} | the row's: "PDF, 12 pages, sent as text, 9.1K tokens" |
+| A file reference's popover | dialog | {file name}, page {n} | |
 
 **The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
 

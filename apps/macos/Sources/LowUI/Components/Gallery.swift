@@ -26,6 +26,7 @@ public struct ComponentGallery: View {
             GalleryProgress()
             GalleryShells()
             GalleryRows()
+            GalleryFiles()
             GalleryDisclosure()
             GalleryNotices()
         }
@@ -652,6 +653,41 @@ struct ComponentGalleryPreviews: PreviewProvider {
                 }
                 .look(Look(theme: name, density: density) ?? Look())
                 .previewDisplayName("\(name), \(density.rawValue)")
+            }
+        }
+    }
+}
+
+/// Attached files (5.26): the composer's tile in each state, and the transcript's card.
+private struct GalleryFiles: View {
+    var body: some View {
+        GallerySection("Attached files (5.26)") {
+            GalleryRow("Tile") {
+                FileTile(
+                    name: "screenshot.png", facts: "1456 × 819 · 412 KB · ≈ 1.6K tok", kind: .image)
+                FileTile(name: "report.pdf", facts: "PDF · 12 pages · ≈ 41K tok", kind: .pdf)
+                    .galleryState(.hover)
+                FileTile(name: "notes.md", facts: "Markdown · 212 lines · ≈ 2.4K tok", kind: .text)
+                    .galleryState(.focused)
+            }
+            GalleryRow("Tile states") {
+                FileTile(name: "huge.pdf", facts: "", kind: .pdf, state: .reading(progress: 0.31))
+                FileTile(
+                    name: "manual.pdf", facts: "PDF · 212 pages · ≈ 310K tok", kind: .pdf,
+                    state: .choice, short: "too long for this chat")
+                FileTile(
+                    name: "quarterly-report-final-v3.png", facts: "1456 × 819", kind: .image,
+                    state: .refused, short: "this model does not read images")
+            }
+            GalleryRow("Card") {
+                FileCardView(
+                    FileCard(
+                        n: 1, handle: "#6.f1", blob: "c3", name: "report.pdf", kind: .pdf,
+                        facts: "PDF · 12 pages · as text"))
+                FileCardView(
+                    FileCard(
+                        n: 2, handle: "#6.f2", blob: "d4", name: "brief.docx", kind: .doc,
+                        facts: "Word document", state: .removed))
             }
         }
     }

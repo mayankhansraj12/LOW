@@ -149,9 +149,10 @@ pub mod names {
     // The general harness (plan-finish F5).
     /// A queued row's button that steers the running turn with it.
     pub const SEND_NOW: &str = "Send now";
-    /// An image chip in the composer or a message.
+    /// An image chip in the composer or a message. Out of 8.3 with attachments; it goes
+    /// when the composer's chips become file tiles (EGUI-DOCK).
     pub const IMAGE: &str = "Image {file name}";
-    /// The composer's add menu entry, with a vision model.
+    /// The composer's add menu entry, with a vision model. Out of 8.3: [`ATTACH_FILES`].
     pub const ATTACH_IMAGE: &str = "Attach an image";
     /// A block's handle in the gutter (a click copies it).
     pub const COPY_REFERENCE: &str = "Copy reference {handle}";
@@ -258,7 +259,7 @@ pub mod names {
     pub const CACHE_HEALTH: &str = "Cache health";
     /// A session's waterfall (an image).
     pub const WATERFALL: &str = "Requests of this session";
-    /// An image chip's close.
+    /// An image chip's close. Out of 8.3: [`REMOVE_FILE`].
     pub const REMOVE_IMAGE: &str = "Remove image";
     /// A block's menu: a link to the block (`low://session/<id>#6.3`).
     pub const COPY_LINK: &str = "Copy link";
@@ -292,9 +293,37 @@ pub mod names {
     pub const SOURCES: &str = low_view::search::A11Y_SOURCES;
     /// One of them, a link.
     pub const SOURCE: &str = low_view::search::A11Y_SOURCE;
+    /// The add menu's first item (5.26).
+    pub const ATTACH_FILES: &str = "Attach files";
+    /// The tray, and a message's files (a group).
+    pub const ATTACHMENTS: &str = low_view::attach::GROUP_NAME;
+    /// A file's tile, a sent file's card.
+    pub const FILE_TILE: &str = "{file name}, attachment";
+    /// A sent image in the gallery.
+    pub const FILE_IMAGE: &str = "{file name}, image";
+    /// A tile's close.
+    pub const REMOVE_FILE: &str = "Remove {file name}";
+    /// The gallery's "+2" tile.
+    pub const MORE_IMAGES: &str = "Show {n} more images";
+    /// The cards' "Show 3 more files".
+    pub const MORE_FILES: &str = "Show {n} more files";
+    /// A choice row (a group).
+    pub const NEEDS_A_CHOICE: &str = "{file name} needs a choice";
+    /// The preview sheet (a dialog).
+    pub const PREVIEW_OF: &str = "Preview of {file name}";
+    /// The preview sheet's buttons.
+    pub const PREVIOUS: &str = "Previous";
+    pub const NEXT: &str = "Next";
+    pub const OPEN_IN_DEFAULT_APP: &str = "Open in the default app";
+    pub const CLOSE_PREVIEW: &str = "Close preview";
+    /// The Context tab's files (a list), and each row.
+    pub const FILES_IN_CONTEXT: &str = "Files in context";
+    pub const FILE_ROW: &str = "{file name}";
+    /// A file reference's popover (a dialog).
+    pub const FILE_PAGE: &str = "{file name}, page {n}";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 171] = [
+    pub const ALL: [&str; 184] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -420,8 +449,6 @@ pub mod names {
         USE_CHATGPT_PLAN,
         REMEMBER,
         SEND_NOW,
-        IMAGE,
-        ATTACH_IMAGE,
         COPY_REFERENCE,
         COPY_REFERENCE_ITEM,
         QUOTE_IN_REPLY,
@@ -449,7 +476,6 @@ pub mod names {
         WHEN_YOU_WORK,
         CACHE_HEALTH,
         WATERFALL,
-        REMOVE_IMAGE,
         COPY_LINK,
         COPY_REPLY,
         COPY_OUTPUT,
@@ -466,6 +492,22 @@ pub mod names {
         WEB_RESULT,
         SOURCES,
         SOURCE,
+        ATTACH_FILES,
+        ATTACHMENTS,
+        FILE_TILE,
+        FILE_IMAGE,
+        REMOVE_FILE,
+        MORE_IMAGES,
+        MORE_FILES,
+        NEEDS_A_CHOICE,
+        PREVIEW_OF,
+        PREVIOUS,
+        NEXT,
+        OPEN_IN_DEFAULT_APP,
+        CLOSE_PREVIEW,
+        FILES_IN_CONTEXT,
+        FILE_ROW,
+        FILE_PAGE,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is
