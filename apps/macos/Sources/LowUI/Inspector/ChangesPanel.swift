@@ -3,307 +3,240 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The Review tab (plan-frontier 5.2, ui-spec 6.1.5 and 6.9; kept identifier
-/// `ChangesPanel`). One scroll of files and their hunks, where everything acts:
+/// The Review tab (plan-design-pass section 1, ui-spec 6.1.5 and 6.9; kept identifier
+/// `ChangesPanel`). At 360 pt it is for triage; review mode is for reading.
 ///
-/// - The summary ("2 of 5 hunks kept · 1 comment") is a button that goes to the next hunk
-///   not kept; "Keep all" and "Revert all…" stand beside it.
-/// - Each file's header stays at the top while its section scrolls: the chevron folds the
-///   section, the path opens the file at its first change (`[app] editor`, else the
-///   system's default application), the counts filter the lines to added or removed ones,
-///   "Keep file" keeps every hunk, and the last button reverts (or deletes) the file after
-///   asking.
-/// - Each hunk (`InspectorDiffView`) has its bar with Keep and Revert, its lines to select
-///   and comment on, and its comments.
-/// - With drafted comments, the foot sends them as one message (Cmd+Enter).
+/// - The summary bar (`ReviewSummaryBar`): the review track and its words, one button that
+///   goes to the next hunk to review (N); "Keep all" from 420; the view menu.
+/// - One scroll: the file index (`ReviewIndex`, two files or more), then each file's
+///   section, its header pinned while it scrolls (`ReviewFileHeader`), its hunks
+///   (`ReviewHunkView`) drawn row by row in a Canvas (`ReviewLinesCanvas`), wrapped for
+///   the width with a hanging indent and shared indentation trimmed below 480.
+/// - The send bar (`ReviewSendBar`), only while there are drafts.
 ///
-/// Keys, with focus in the tab: N and P the next and previous hunk, Shift+N and Shift+P
-/// the file, A keep (Shift+A the file), X revert, C comment, O open, Esc leaves review mode.
-/// A file's diff is asked for when its section nears the view.
+/// The scroll is lazy: a file's section, and its diff (asked for as it nears the view),
+/// are made only when they come near the screen. Keys are `ReviewKeys`'.
 struct ChangesPanel: View {
     let model: InspectorModel
-    /// The tab's width: below 420 the diff has one number column; in review mode from 900
-    /// the sides stand side by side.
+    /// The width of the pane the diff is drawn in.
     let width: CGFloat
-    /// The tab is in review mode's window-wide sheet.
+    /// In review mode, in place of the chat: its header band and rail replace the summary
+    /// bar and the index.
     var isReviewMode = false
     /// Where the single-file revert popover is anchored.
-    @State private var anchor: RevertAnchor?
-    /// Files whose long diff the user asked to see whole.
-    @State private var showAll: Set<String> = []
+    @State private var anchor: String?
+    @State private var shortcutsShown = false
+    @State private var viewport: CGFloat = 600
     @FocusState private var focused: Bool
+    @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.look) private var look
-
-    enum RevertAnchor: Hashable {
-        case file(String)
-    }
 
     static let emptyTitle = "No changes yet"
     static let emptyText = "Files this session edits appear here."
-    static let revertAll = "Revert all\u{2026}"
+    static let emptyBusy = "LOW is working. Edits appear as they are made."
     static let diffFailed = "Could not load the diff."
     static let tryAgain = "Try again"
-    static let keys = "N P hunks \u{00b7} A keep \u{00b7} C comment \u{00b7} O open"
-    /// Side by side from this width, in review mode.
-    static let sideBySideFrom: CGFloat = 900
+    static let binary = "Binary file changed"
+
+    private var access: ReviewPrefsAccess { ReviewPrefsAccess(window: window, model: model) }
+
+    private var geometry: ReviewGeometry {
+        ReviewGeometry(width: width, prefs: access.prefs, reviewMode: isReviewMode)
+    }
+
+    private var keys: ReviewKeys {
+        ReviewKeys(
+            model: model, access: access, onFiles: { model.showFileList() },
+            onShortcuts: { shortcutsShown = true })
+    }
 
     var body: some View {
         if model.changes.isEmpty {
-            EmptyState(ChangesPanel.emptyTitle, message: ChangesPanel.emptyText, icon: .diff)
+            VStack(spacing: Tokens.Space.sp8) {
+                EmptyState(ChangesPanel.emptyTitle, message: ChangesPanel.emptyText, icon: .diff)
+                if model.busy {
+                    Text(ChangesPanel.emptyBusy)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.quiet))
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                summary
+                if !isReviewMode {
+                    ReviewSummaryBar(
+                        model: model, width: width, access: access,
+                        onNext: {
+                            model.nextHunkToReview()
+                            focused = true
+                        },
+                        onShortcuts: { shortcutsShown = true })
+                }
                 sections
-                if !model.drafts.isEmpty {
-                    foot.transition(.move(edge: .bottom).combined(with: .opacity))
+                if model.sendCount > 0 {
+                    ReviewSendBar(model: model, width: width, panelFocused: focused)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(look.animation(.base), value: model.drafts.isEmpty)
+            .animation(look.animation(.base), value: model.sendCount > 0)
+            .overlay(alignment: .topTrailing) {
+                Color.clear.frame(width: 1, height: 1)
+                    .padding(.top, isReviewMode ? 0 : look.size.reviewSummary)
+                    .padding(.trailing, Tokens.Space.sp16)
+                    .lowPopover(isPresented: $shortcutsShown) { ReviewShortcuts() }
+                    .accessibilityHidden(true)
+            }
             .lowSheet(isPresented: revertAllShown) { RevertAllDialog(model: model) }
         }
-    }
-
-    // MARK: Summary
-
-    /// The summary's descriptor (8.3): a button "Next hunk to review", its value the line.
-    static func summaryDescriptor(_ model: InspectorModel) -> A11yDescriptor {
-        A11yDescriptor(.button, A11y.nextHunkToReview, value: model.reviewSummary)
-    }
-
-    private var summary: some View {
-        HStack(spacing: Tokens.Space.sp6) {
-            Button {
-                model.nextHunkToReview()
-                focused = true
-            } label: {
-                Interactive { state in
-                    HStack(spacing: Tokens.Space.sp6) {
-                        ReviewProgress(model: model)
-                        Text(model.reviewSummary)
-                            .lowFont(.small, weight: .medium, tabular: true)
-                            .foregroundStyle(look.color(state.isHovered ? .textStrong : .text))
-                            // Narrow, the line wraps rather than losing its comments.
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .contentTransition(.numericText())
-                        LowIcon(.arrowDown, size: .mini)
-                            .foregroundStyle(look.color(.textMuted))
-                            .opacity(state.isHovered || state.isFocused ? 1 : 0)
-                            .offset(y: state.isPressed && !look.reducesMotion ? 2 : 0)
-                    }
-                    .padding(.horizontal, Tokens.Space.sp6)
-                    .frame(minHeight: look.scaled(26))
-                    .paint(
-                        RowLook.appearance(state: state, highContrast: look.palette.highContrast),
-                        corner: Tokens.Radius.sm
-                    )
-                    .focusRing(state.isFocused, corner: Tokens.Radius.sm)
-                    .pressScale(state.isPressed)
-                    .animation(look.animation(.fast), value: model.reviewSummary)
-                }
-            }
-            .pressReporting()
-            .focusEffectDisabled()
-            .help("\(A11y.nextHunkToReview) (N)")
-            .accessibility(ChangesPanel.summaryDescriptor(model))
-            Spacer(minLength: Tokens.Space.sp4)
-            KeepButton(isKept: model.allKept, name: A11y.keepAll, words: ("Keep all", "All kept")) {
-                model.toggleKeepAll()
-            }
-            Button {
-                model.askRevertAll()
-            } label: {
-                Text(ChangesPanel.revertAll)
-            }
-            .lowButtonStyle(.ghost, size: .small)
-            .accessibilityLabel(Text(A11y.revertAll))
-        }
-        .padding(.leading, Tokens.Space.sp6)
-        .padding(.trailing, Tokens.Space.sp8)
-        .frame(minHeight: look.scaled(40))
-        .overlay(alignment: .bottom) { CardDivider() }
     }
 
     // MARK: Sections
 
     private var sections: some View {
-        ScrollViewReader { proxy in
+        let geometry = geometry
+        return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    if !isReviewMode && model.changes.count >= 2 {
+                        ReviewIndex(model: model, width: width, onRevert: askRevert)
+                            .id(ReviewScroll.index)
+                    }
                     ForEach(model.changes) { file in
                         Section {
-                            body(of: file)
+                            Color.clear.frame(height: 0).id(ReviewScroll.id(file: file.path))
+                            body(of: file, geometry: geometry)
                         } header: {
-                            FileHeader(
-                                model: model, file: file,
-                                onRevert: {
-                                    anchor = .file(file.path)
-                                    model.askRevert(file.path)
-                                }
+                            ReviewFileHeader(
+                                model: model, file: file, width: width,
+                                onRevert: { askRevert(file) }
                             )
-                            .lowPopover(isPresented: revertShown(.file(file.path))) {
+                            .lowPopover(isPresented: revertShown(file.path)) {
                                 RevertPopover(model: model)
                             }
-                            .id(ReviewScroll.id(file: file.path))
                         }
+                    }
+                    if model.reviewDone {
+                        ReviewAllKept(count: model.reviewTotals.hunks ?? 0)
                     }
                 }
                 .padding(.bottom, Tokens.Space.sp24)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .onChange(of: model.scrollRequest) { _, request in
                 guard let request else { return }
+                // Clear of the pinned file header: a zero-high anchor at this fraction of
+                // the view lands just under it.
+                let below = request.target == .index ? 0 : look.size.reviewFile
+                let at = UnitPoint(x: 0, y: min(below / max(viewport, 1), 0.5))
                 withAnimation(look.moveAnimation(.base)) {
-                    proxy.scrollTo(request.id, anchor: .top)
+                    proxy.scrollTo(request.id, anchor: at)
                 }
             }
         }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
-        .onKeyPress(phases: .down) { press in key(press) }
-        .onExitCommand {
-            if model.reviewMode { model.setReviewMode(false) }
-        }
+        .onKeyPress(phases: .down) { press in keys.handle(press) }
+        .onExitCommand { keys.escape() }
         .simultaneousGesture(TapGesture().onEnded { if model.composing == nil { focused = true } })
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private func body(of file: ChangedFile) -> some View {
+    @ViewBuilder private func body(of file: ChangedFile, geometry: ReviewGeometry) -> some View {
         if !model.folded.contains(file.path) {
-            Group {
-                switch model.diffs[file.path] ?? .none {
-                case .none, .loading:
-                    Skeleton(lines: 3)
-                        .padding(Tokens.Space.sp12)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .onAppear { model.needDiff(file.path) }
-                case .failed(let reason):
-                    HStack(spacing: Tokens.Space.sp8) {
-                        Text(ChangesPanel.diffFailed)
-                            .lowFont(.small)
-                            .foregroundStyle(look.color(.textMuted))
-                            .help(reason)
-                        LowButton(ChangesPanel.tryAgain, size: .small) {
-                            model.retryDiff(file.path)
+            switch FileKind.of(file) {
+            case .binary:
+                ReviewMessageRow(
+                    text: ChangesPanel.binary,
+                    action: ("Open", { Task { await model.open(file.path) } }))
+            case .deleted where !model.expanded.contains(file.path):
+                ReviewMessageRow(
+                    text: "\(InspectorWords.count(file.removed)) "
+                        + "\(file.removed == 1 ? "line" : "lines") deleted",
+                    action: (
+                        "Show",
+                        {
+                            model.toggleExpanded(file.path)
+                            model.needDiff(file.path)
                         }
-                    }
-                    .padding(Tokens.Space.sp12)
-                case .loaded:
-                    if let diff = model.files[file.path] {
-                        hunks(diff, file: file)
-                    }
-                }
+                    ))
+            default:
+                loaded(file, geometry: geometry)
             }
-            .transition(.opacity)
         }
     }
 
-    @ViewBuilder private func hunks(_ diff: ReviewFile, file: ChangedFile) -> some View {
+    @ViewBuilder private func loaded(_ file: ChangedFile, geometry: ReviewGeometry) -> some View {
+        switch model.diffs[file.path] ?? .none {
+        case .none, .loading:
+            ReviewSkeleton().onAppear { model.needDiff(file.path) }
+        case .failed(let reason):
+            ReviewMessageRow(
+                text: ChangesPanel.diffFailed, icon: .alert, iconRole: .warningQuiet,
+                action: (ChangesPanel.tryAgain, { model.retryDiff(file.path) }), details: reason)
+        case .loaded:
+            if let diff = model.files[file.path] {
+                hunks(diff, file: file, geometry: geometry)
+            }
+        }
+    }
+
+    @ViewBuilder private func hunks(
+        _ diff: ReviewFile, file: ChangedFile, geometry: ReviewGeometry
+    ) -> some View {
+        let kind = FileKind.of(file)
         if diff.isBinary {
-            Text(InspectorDiffView.binary)
-                .lowFont(.small)
-                .foregroundStyle(look.color(.textMuted))
-                .padding(Tokens.Space.sp12)
+            ReviewMessageRow(
+                text: ChangesPanel.binary,
+                action: ("Open", { Task { await model.open(file.path) } }))
+        } else if let bytes = diff.tooLarge {
+            ReviewMessageRow(
+                text: "Too large to show (\(StatusFormat.bytes(bytes)))",
+                action: ("Open in the editor", { Task { await model.open(file.path) } }))
         } else if diff.hunks.isEmpty {
-            Text("No lines changed")
-                .lowFont(.small)
-                .foregroundStyle(look.color(.textMuted))
-                .padding(Tokens.Space.sp12)
+            ReviewMessageRow(text: "No lines changed")
         } else {
-            let all = showAll.contains(file.path)
-            let shown = diff.shown(showAll: all)
-            ForEach(shown) { hunk in
-                InspectorDiffView(
-                    model: model, path: file.path, hunk: hunk, width: width,
-                    sideBySide: isReviewMode && width >= ChangesPanel.sideBySideFrom
-                )
-                .id(ReviewScroll.id(hunk: HunkMark(path: file.path, key: hunk.key)))
+            let digits = ReviewLayout.digits(diff.largestLine)
+            let header = kind != .created && kind != .deleted
+            let shown = header ? diff.shown(showAll: model.expanded.contains(file.path)) : diff.hunks
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, hunk in
+                Color.clear.frame(height: 0)
+                    .id(ReviewScroll.id(hunk: HunkMark(path: file.path, key: hunk.key)))
+                ReviewHunkView(
+                    model: model, path: file.path, hunk: hunk, geometry: geometry,
+                    digits: digits, place: (i + 1, diff.hunks.count), first: i == 0,
+                    header: header,
+                    tone: kind == .created ? .plain : kind == .deleted ? .muted : .diff,
+                    limit: kind == .created ? Tokens.Limits.reviewNewFileLines : nil)
             }
             if shown.count < diff.hunks.count {
-                LowButton(
-                    "Show all \(InspectorWords.count(diff.lineCount)) lines", variant: .ghost,
-                    size: .small
-                ) { showAll.insert(file.path) }
-                .padding(Tokens.Space.sp8)
+                ReviewMessageRow(
+                    text: "",
+                    action: (
+                        "Show all \(InspectorWords.count(diff.lineCount)) lines",
+                        { model.toggleExpanded(file.path) }
+                    ))
             }
         }
-    }
-
-    // MARK: Foot
-
-    private var foot: some View {
-        HStack(spacing: Tokens.Space.sp8) {
-            LowButton(
-                ReviewWords.sendLabel(model.drafts.count), variant: .primary, size: .small,
-                icon: .chat
-            ) {
-                Task { await model.sendComments() }
-            }
-            // Cmd+Enter while the tab has focus; the composer keeps its own.
-            .keyboardShortcut(focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
-            .accessibilityLabel(Text(A11y.sendComments))
-            .help("\(A11y.sendComments) (\u{2318}\u{21a9})")
-            Spacer(minLength: Tokens.Space.sp8)
-            Text(ChangesPanel.keys)
-                .lowFont(.micro)
-                .foregroundStyle(look.color(.quiet))
-                .lineLimit(1)
-                .truncationMode(.head)
-                .layoutPriority(-1)
-        }
-        .padding(.horizontal, Tokens.Space.sp12)
-        .frame(height: look.scaled(44))
-        .background(look.color(.surface))
-        .overlay(alignment: .top) { CardDivider() }
-    }
-
-    // MARK: Keys
-
-    private func key(_ press: KeyPress) -> KeyPress.Result {
-        guard model.composing == nil else { return .ignored }
-        let shift = press.modifiers.contains(.shift)
-        guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty else { return .ignored }
-        switch press.characters.lowercased() {
-        case "n": shift ? model.moveFile(forward: true) : model.moveHunk(forward: true)
-        case "p": shift ? model.moveFile(forward: false) : model.moveHunk(forward: false)
-        case "a":
-            if shift, let path = model.selectedPath {
-                model.toggleKeepFile(path)
-            } else if let (path, hunk) = model.focused {
-                model.toggleKeep(path, hunk)
-            } else {
-                return .ignored
-            }
-        case "x":
-            guard let (path, hunk) = model.focused else { return .ignored }
-            Task { await model.revertHunk(path, hunk) }
-        case "c":
-            model.commentOnSelection()
-        case "o":
-            guard let path = model.selectedPath else { return .ignored }
-            let line =
-                model.lineSelection.flatMap { s in
-                    model.files[s.path]?.hunk(key: s.key)?.rows.first { s.rows.contains($0.id) }?
-                        .new
-                } ?? model.focused?.hunk.newStart
-            Task { await model.open(path, line: line) }
-        default:
-            return .ignored
-        }
-        return .handled
     }
 
     // MARK: Asking first
 
-    private func revertShown(_ at: RevertAnchor) -> Binding<Bool> {
+    private func askRevert(_ file: ChangedFile) {
+        anchor = file.path
+        model.askRevert(file.path)
+    }
+
+    private func revertShown(_ path: String) -> Binding<Bool> {
         Binding(
             get: {
-                guard anchor == at, case .file = model.revertScope else { return false }
+                guard anchor == path, case .file = model.revertScope else { return false }
                 return true
             },
             set: { shown in
-                guard !shown, anchor == at else { return }
+                guard !shown, anchor == path else { return }
                 anchor = nil
                 if case .file = model.revertScope { model.cancelRevert() }
             })
@@ -321,251 +254,21 @@ struct ChangesPanel: View {
     }
 }
 
-/// The summary's ring: the share of loaded hunks kept, drawn as an arc that grows on the
-/// smooth spring; a check when all are.
-struct ReviewProgress: View {
-    let model: InspectorModel
+/// The end of the scroll when every hunk is kept (1.10): `check` and "All 6 hunks kept.".
+struct ReviewAllKept: View {
+    let count: Int
     @Environment(\.look) private var look
 
     var body: some View {
-        let hunks = model.loadedHunks
-        let kept = hunks.filter { model.isKept($0.path, $0.hunk) }.count
-        let share = hunks.isEmpty ? 0 : Double(kept) / Double(hunks.count)
-        let side = look.scaled(14)
-        ZStack {
-            Circle().stroke(look.color(.border), lineWidth: 1.5)
-            Circle()
-                .trim(from: 0, to: share)
-                .stroke(
-                    look.color(share >= 1 ? .success : .accent),
-                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-            if share >= 1 {
-                LowGlyph(.check)
-                    .foregroundStyle(look.color(.success))
-                    .scaleEffect(0.7)
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .frame(width: side, height: side)
-        .animation(look.spring(.smooth), value: share)
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - The file header
-
-/// A file's header in the Review tab, pinned while its section scrolls: the chevron, the
-/// kind mark and the path (a button that opens the file), the counts (toggles that filter
-/// the lines), "Keep file" and the revert (or, for a file the session created, delete)
-/// button. Hovered, it lifts; clicked anywhere else, its section folds.
-struct FileHeader: View {
-    let model: InspectorModel
-    let file: ChangedFile
-    let onRevert: () -> Void
-    @State private var isHovered = false
-    @Environment(\.look) private var look
-
-    /// The header's group (8.3), named by the path.
-    static func descriptor(_ file: ChangedFile, kept: Bool) -> A11yDescriptor {
-        var value = [
-            file.created ? "created" : "changed", "\(file.added) added",
-            "\(file.removed) removed",
-        ]
-        if kept { value.append("kept") }
-        return A11yDescriptor(.group, file.path, value: value.joined(separator: ", "))
-    }
-
-    /// The counts as toggles (8.3): "Added lines", "Removed lines"; a zero count is left
-    /// out unless both are.
-    static func filters(_ file: ChangedFile) -> [(ReviewFilter, String, String, ColorRole)] {
-        FileRow.counts(added: file.added, removed: file.removed).map { text, role in
-            role == .diffAdd
-                ? (.added, text, A11y.addedLines, .diffAdd)
-                : (.removed, text, A11y.removedLines, .diffDel)
-        }
-    }
-
-    /// The last button's name: "Delete this file" for a file the session created, else
-    /// "Revert this file".
-    static func revertName(_ file: ChangedFile) -> String {
-        file.created ? A11y.deleteThisFile : A11y.revertThisFile
-    }
-
-    var body: some View {
-        let folded = model.folded.contains(file.path)
-        let selected = model.selectedPath == file.path
         HStack(spacing: Tokens.Space.sp6) {
-            Button {
-                model.toggleFolded(file.path)
-            } label: {
-                LowIcon(.chevronRight, size: .mini)
-                    .rotationEffect(.degrees(folded ? 0 : 90))
-                    .animation(look.animation(.fast), value: folded)
-                    .foregroundStyle(look.color(isHovered ? .text : .textMuted))
-                    .frame(width: look.scaled(16), height: look.scaled(24))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
-            KindMark(created: file.created)
-            PathButton(path: file.path) {
-                model.select(file.path)
-                Task { await model.open(file.path) }
-            }
-            .layoutPriority(-1)
-            Spacer(minLength: Tokens.Space.sp4)
-                .contentShape(Rectangle())
-                .onTapGesture { model.toggleFolded(file.path) }
-            HStack(spacing: Tokens.Space.sp2) {
-                ForEach(FileHeader.filters(file), id: \.0) { filter, text, name, role in
-                    CountToggle(
-                        text: text, name: name, role: role,
-                        isOn: model.filter(of: file.path) == filter,
-                        quiet: !(isHovered || selected)
-                    ) {
-                        model.toggleFilter(file.path, filter)
-                    }
-                }
-            }
-            KeepButton(
-                isKept: model.isFileKept(file.path), name: A11y.keepFile, keycap: "\u{21e7}A"
-            ) {
-                model.toggleKeepFile(file.path)
-            }
-            if model.queuedReverts.contains(file.path) {
-                Text(QueuedFileRow.words)
-                    .lowFont(.small)
-                    .foregroundStyle(look.color(.textMuted))
-            } else {
-                IconButton(
-                    file.created ? .trash : .undo, name: FileHeader.revertName(file), size: .small,
-                    action: onRevert)
-            }
+            LowGlyph(.check).foregroundStyle(look.color(.successQuiet))
+            Text("All \(count) \(count == 1 ? "hunk" : "hunks") kept.")
+                .lowFont(.small)
+                .foregroundStyle(look.color(.textMuted))
         }
-        .padding(.leading, Tokens.Space.sp4)
-        .padding(.trailing, Tokens.Space.sp6)
-        .frame(height: look.scaled(36))
-        .background {
-            ZStack {
-                look.color(.background)
-                if isHovered { look.layer(.hover) }
-            }
-            .animation(look.animation(.micro), value: isHovered)
-        }
-        .overlay(alignment: .leading) {
-            if selected {
-                Rectangle().fill(look.color(.accent)).frame(width: 2)
-                    .accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment: .bottom) { CardDivider() }
-        .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Open the file") { Task { await model.open(file.path) } }
-            Button("Copy path") { model.copyPath(file.path) }
-            if model.onComment != nil {
-                Button("Mention in the message") { model.onComment?("@" + file.path) }
-            }
-            Divider()
-            Button(model.isFileKept(file.path) ? "Unkeep file" : "Keep file") {
-                model.toggleKeepFile(file.path)
-            }
-            Button(
-                file.created ? "Delete this file\u{2026}" : "Revert this file\u{2026}",
-                action: onRevert)
-        }
-        .accessibility(
-            FileHeader.descriptor(file, kept: model.isFileKept(file.path)), grouping: .contain)
-    }
-}
-
-/// The path in a file header: folders in `text_muted`, the name in `text`; hovered, it is
-/// underlined and the `external` icon shows. Named "Open {path}".
-struct PathButton: View {
-    let path: String
-    let action: () -> Void
-    @State private var isHovered = false
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button(action: action) {
-            Interactive { state in
-                HStack(spacing: Tokens.Space.sp4) {
-                    let parts = FileRow.split(path)
-                    (Text(parts.folders).foregroundStyle(look.color(.textMuted))
-                        + Text(parts.name).foregroundStyle(
-                            look.color(state.isHovered ? .accent : .text)))
-                        .lowFont(.codeSmall, weight: .medium)
-                        .underline(state.isHovered, color: look.color(.accent))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    LowIcon(.external, size: .mini)
-                        .foregroundStyle(look.color(.accent))
-                        .opacity(state.isHovered ? 1 : 0)
-                }
-                .padding(.horizontal, Tokens.Space.sp2)
-                .frame(height: look.scaled(24))
-                .contentShape(Rectangle())
-                .focusRing(state.isFocused, corner: Tokens.Radius.sm)
-                .animation(look.animation(.micro), value: state.isHovered)
-            }
-        }
-        .pressReporting()
-        .focusEffectDisabled()
-        .activatesOnEnter(action)
-        .help("Open \(path) at its first change")
-        .accessibilityLabel(Text(A11y.openPath(path)))
-    }
-}
-
-/// A count in a file header ("+18", "−4") that filters its lines: quiet at rest, full
-/// colour on hover and while on, when it sits on the `selected` layer.
-struct CountToggle: View {
-    let text: String
-    let name: String
-    let role: ColorRole
-    let isOn: Bool
-    let quiet: Bool
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button(action: action) {
-            Interactive { state in
-                Text(text)
-                    .lowFont(.codeSmall, weight: .medium, tabular: true)
-                    .foregroundStyle(
-                        look.color(
-                            isOn || state.isHovered || !quiet
-                                ? role : role == .diffAdd ? .diffAddQuiet : .diffDelQuiet)
-                    )
-                    .padding(.horizontal, Tokens.Space.sp4)
-                    .frame(height: look.scaled(22))
-                    .background {
-                        let shape = RoundedRectangle(
-                            cornerRadius: Tokens.Radius.sm, style: .continuous)
-                        ZStack {
-                            if isOn { shape.fill(look.layer(.selected)) }
-                            if state.isPressed {
-                                shape.fill(look.layer(.pressed))
-                            } else if state.isHovered {
-                                shape.fill(look.layer(.hover))
-                            }
-                        }
-                    }
-                    .focusRing(state.isFocused, corner: Tokens.Radius.sm)
-                    .pressScale(state.isPressed)
-                    .animation(look.animation(.micro), value: state)
-            }
-        }
-        .pressReporting()
-        .focusEffectDisabled()
-        .help(isOn ? "Show all lines" : "Show only the \(name.lowercased())")
-        .accessibilityLabel(Text(name))
-        .accessibilityAddTraits(
-            isOn ? [.isButton, .isToggle, .isSelected] : [.isButton, .isToggle])
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Tokens.Space.sp16)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -608,50 +311,6 @@ struct PathText: View {
             .lowFont(.codeSmall)
             .lineLimit(1)
             .truncationMode(.middle)
-    }
-}
-
-/// A file whose revert waits for the running turn (6.9): its row reads "revert queued"
-/// in place of its counts until the turn ends.
-struct QueuedFileRow: View {
-    let file: ChangedFile
-    let isSelected: Bool
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    static let words = "revert queued"
-
-    /// The file row's descriptor, with the queued revert added to its value.
-    static func descriptor(_ file: ChangedFile, isSelected: Bool) -> A11yDescriptor {
-        var d = FileRow.descriptor(
-            path: file.path, change: file.created ? .created : .changed, added: file.added,
-            removed: file.removed, isReviewed: false, isSelected: isSelected)
-        d.value += ", \(words)"
-        return d
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Interactive(isSelected: isSelected) { state in
-                HStack(spacing: Tokens.Space.sp8) {
-                    KindMark(created: file.created)
-                    PathText(path: file.path).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(QueuedFileRow.words)
-                        .lowFont(.small)
-                        .foregroundStyle(look.color(.textMuted))
-                }
-                .padding(.leading, Tokens.Space.sp12)
-                .padding(.trailing, Tokens.Space.sp8)
-                .frame(height: look.scaled(32))
-                .contentShape(Rectangle())
-                .rowChrome(state)
-            }
-        }
-        .pressReporting()
-        .focusEffectDisabled()
-        .activatesOnEnter(action)
-        .help(file.path)
-        .accessibility(QueuedFileRow.descriptor(file, isSelected: isSelected))
     }
 }
 

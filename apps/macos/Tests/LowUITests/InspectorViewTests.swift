@@ -213,7 +213,7 @@ struct InspectorViewTests {
         #expect(DiffRows(long, showAll: true).rows.count == 450)
     }
 
-    @Test("the diff view's columns, rows, hunks and spoken lines")
+    @Test("the diff rows, hunks, labels and spoken lines")
     func diffView() async throws {
         let rows = DiffRows(InspectorViewTests.lines)
         #expect(
@@ -222,39 +222,137 @@ struct InspectorViewTests {
             ])
         #expect(rows.rows.last?.text == "No newline at end of file")
         #expect(rows.hunks == [0, 6])
-        #expect(InspectorDiffView.gutterWidth(oneColumn: true) == 52)
-        #expect(InspectorDiffView.gutterWidth(oneColumn: false) == 80)
-        let d = InspectorDiffView.descriptor(path: "src/lexer.rs", rows: rows)
-        #expect(d.role == .textArea && d.name == "Diff of src/lexer.rs")
-        #expect(d.value.contains("removed:             let tok = self.next()?;"))
-        #expect(d.value.contains("added:             let tok = self.scan()?;"))
-        let headers = InspectorDiffView.hunkHeaders(rows.rows)
-        #expect(headers[4] == "@@ -40,8 +40,10 @@ impl Lexer {")
-        #expect(headers[8] == "@@ -71,6 +71,21 @@ impl Lexer {")
-        let binary = DiffRows([DiffLine(.meta, "Binary files a/x.png and b/x.png differ")])
-        #expect(binary.isBinary && binary.rows.isEmpty)
-        #expect(
-            InspectorDiffView.descriptor(path: "x.png", rows: binary).value == "Binary file changed"
-        )
         let file = ReviewFile(Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines))
         #expect(
             file.hunks.map(\.label) == ["impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} scan"])
         #expect(file.hunks.map(\.range) == ["40\u{2013}45", "71\u{2013}74"])
+        #expect(file.largestLine == 74 && file.tooLarge == nil)
+        let d = ReviewLinesCanvas.descriptor(path: "src/lexer.rs", rows: file.hunks[0].rows)
+        #expect(d.role == .textArea && d.name == "Diff of src/lexer.rs")
+        #expect(d.value.contains("line 43, removed:             let tok = self.next()?;"))
+        #expect(d.value.contains("line 43, added:             let tok = self.scan()?;"))
         #expect(
-            InspectorDiffView.descriptor(file.hunks[0], kept: true, queued: false)
+            ReviewHunkView.descriptor(file.hunks[0], place: (1, 2), kept: true, queued: false)
                 == A11yDescriptor(
                     .group, "Hunk at line 40",
-                    value: "impl Lexer \u{00b7} peek, lines 40\u{2013}45, kept"))
-        let pairs = SideBySide.pairs(file.hunks[0].rows)
-        #expect(pairs.map { [$0.left?.kind, $0.right?.kind] }.count == 4)
-        #expect(pairs[2].left?.kind == .removed && pairs[2].right?.kind == .added)
+                    value: "Hunk 1 of 2, impl Lexer peek, lines 40 to 45, 1 added, 1 removed, kept"
+                ))
+        let pairs = SplitPairs.pairs(file.hunks[0].rows)
+        #expect(pairs.count == 4)
+        #expect(pairs[2] == SplitPairs.Pair(left: 2, right: 3))
         let (_, model) = try await inspector(state(changes: [lexer]))
         for width in [300.0, 360, 419, 420, 640, 960] {
-            let hunk = InspectorDiffView(
-                model: model.inspector, path: "src/lexer.rs", hunk: file.hunks[0], width: width,
-                sideBySide: width > 900)
+            let geometry = ReviewGeometry(
+                width: width, prefs: ReviewPrefs(), reviewMode: width > 900)
+            let hunk = ReviewHunkView(
+                model: model.inspector, path: "src/lexer.rs", hunk: file.hunks[0],
+                geometry: geometry, digits: 2, place: (1, 2))
             #expect(renders(hunk, width: width, height: 300), "\(width)")
         }
+    }
+
+    /// The wireframe's long line and a minified one, at the inspector's widths: every drawn
+    /// row fits its code column, and the columns are the plan's.
+    @Test("no row is wider than its column at 300, 360, 480 and 640")
+    func noRowIsWiderThanItsColumnAt300_360_480_640() async throws {
+        let long = [
+            DiffLine(.hunk, "@@ -58,10 +58,11 @@ impl Lexer {"),
+            DiffLine(.ctx, "        if let Some(tok) = self.buf.pop_front() {", o: 559, n: 559),
+            DiffLine(.del, "        self.skip_trivia();", o: 562),
+            DiffLine(
+                .add,
+                "        // scan() skips trivia once, so a comment that ends a chunk is not skipped a second time.",
+                n: 562),
+            DiffLine(.add, "\tlet x = " + String(repeating: "a.b(c,d);", count: 60), n: 563),
+            DiffLine(.add, "        let \u{7c97}\u{4f53} = \"\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\";", n: 564),
+        ]
+        let file = ReviewFile(Diff(path: "src/lexer.rs", lines: long))
+        let hunk = try #require(file.hunks.first)
+        let look = Look()
+        let digits = ReviewLayout.digits(file.largestLine)
+        #expect(digits == 3)
+        for (width, want) in [(300.0, 34), (360, 42), (480, 59), (640, 77)] {
+            let geometry = ReviewGeometry(width: width, prefs: ReviewPrefs())
+            let metrics = DiffMetrics(look: look, digits: digits, numbers: geometry.numbers)
+            let cols = metrics.cols(width, scale: look.textScale)
+            #expect(cols == want, "\(width)")
+            #expect(
+                cols
+                    == ReviewLayout.codeColumns(
+                        width: width, digits: digits, numbers: geometry.numbers.columns))
+            let trim = geometry.prefs.trimColumns(at: width, lines: hunk.rows.map(\.text))
+            #expect(trim == (width < 480 ? 4 : 0), "\(width)")
+            let layout = DiffLayout(rows: hunk.rows, cols: cols, trim: trim, wrap: true)
+            for v in layout.visual {
+                let text = DiffLayout.slice(layout.rows[v.line].text, v.start, v.end)
+                let drawn = v.indent + DiffWrap.width(text) + (v.cut ? 1 : 0)
+                #expect(drawn <= cols, "\(width): \(text)")
+            }
+            // The code column ends 8 pt or more before the edge.
+            #expect(metrics.codeX + CGFloat(cols) * metrics.advance <= width - 8 + 0.5)
+            // A minified line stops at six rows, the last cut.
+            let minified = layout.visual.filter { $0.line == 3 }
+            #expect(minified.count == Tokens.Limits.wrapMaxRows && minified.last?.cut == true)
+        }
+        // Wrapping off: one row a line, the widest line the code column's scroll width.
+        let off = DiffLayout(rows: hunk.rows, cols: 42, trim: 0, wrap: false)
+        #expect(off.visual.count == hunk.rows.count && off.widest > 42)
+    }
+
+    @Test("Esc keeps a comment's text as a draft; an empty field just closes; Cancel drops")
+    func escKeepsACommentsText() async throws {
+        let (_, model) = try await inspector(state(changes: [lexer]))
+        let inspector = model.inspector
+        inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
+        inspector.setCommentText("use peek_token here")
+        #expect(renders(InspectorView(model: inspector)))
+        inspector.escapeComment()
+        #expect(inspector.composing == nil)
+        #expect(inspector.drafts.map(\.text) == ["use peek_token here"])
+        // Opened again with its words, emptied, Esc: closed, the draft as it was.
+        inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
+        #expect(inspector.composingText == "use peek_token here")
+        inspector.setCommentText("")
+        inspector.escapeComment()
+        #expect(inspector.drafts.map(\.text) == ["use peek_token here"])
+        // Cancel drops what was typed.
+        inspector.beginComment("src/lexer.rs", line: 45, code: "}")
+        inspector.setCommentText("not this")
+        inspector.discardComment()
+        #expect(inspector.drafts.count == 1 && inspector.composing == nil)
+        #expect(inspector.sendCount == 1)
+    }
+
+    @Test("in review mode's split view a one-sided hunk is one column")
+    func oneSidedHunksAreOneColumnInSplit() async throws {
+        let created = ReviewFile(
+            Diff(
+                path: "tests/lexer_peek.rs",
+                lines: [
+                    DiffLine(.hunk, "@@ -0,0 +1,2 @@"), DiffLine(.add, "use parsekit::Lexer;", n: 1),
+                    DiffLine(.add, "", n: 2),
+                ]))
+        let mixed = ReviewFile(Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines))
+        let wide = ReviewGeometry(width: 1040, prefs: ReviewPrefs(), reviewMode: true)
+        #expect(wide.split)
+        #expect(!ReviewGeometry(width: 1040, prefs: ReviewPrefs()).split)
+        #expect(!ReviewGeometry(width: 860, prefs: ReviewPrefs(), reviewMode: true).split)
+        #expect(
+            ReviewGeometry(width: 600, prefs: ReviewPrefs(split: .split), reviewMode: true).split)
+        let onlyAdded = try #require(created.hunks.first).rows
+        let onlyRemoved = onlyAdded.map { r in
+            DiffRow(id: r.id, kind: .removed, old: r.new, text: r.text)
+        }
+        #expect(!ReviewHunkView.drawsSplit(onlyAdded, geometry: wide, tone: .diff))
+        #expect(!ReviewHunkView.drawsSplit(onlyRemoved, geometry: wide, tone: .diff))
+        #expect(!ReviewHunkView.drawsSplit(onlyAdded, geometry: wide, tone: .plain))
+        #expect(ReviewHunkView.drawsSplit(mixed.hunks[0].rows, geometry: wide, tone: .diff))
+        // Pairs: a removed line beside the added one after it; a lone added line alone.
+        let pairs = SplitPairs.pairs(mixed.hunks[1].rows)
+        #expect(pairs.allSatisfy { $0.left == nil || mixed.hunks[1].rows[$0.left!].kind != .added })
+        let (_, model) = try await inspector(state(changes: [lexer, peek]))
+        #expect(renders(ReviewModeView(model: model.inspector), width: 1300, height: 640))
+        _ = hosted(ReviewModeView(model: model.inspector), width: 1300, height: 640)
     }
 
     // MARK: Asking first
@@ -325,11 +423,6 @@ struct InspectorViewTests {
         )
 
         #expect(
-            QueuedFileRow.descriptor(peek, isSelected: false)
-                == A11yDescriptor(
-                    .row, "tests/lexer_peek.rs",
-                    value: "created, 24 added, 0 removed, revert queued"))
-        #expect(
             todos.map { TodoRow.descriptor($0) } == [
                 A11yDescriptor(.button, "Read", value: "done"),
                 A11yDescriptor(.button, "Fix", value: "in progress"),
@@ -339,11 +432,16 @@ struct InspectorViewTests {
             TodoRow.descriptor(todos[0], facts: "0:41 \u{00b7} 6")
                 == A11yDescriptor(.button, "Read", value: "done, 0:41 \u{00b7} 6"))
         #expect(
-            ChangesPanel.summaryDescriptor(model.inspector)
-                == A11yDescriptor(.button, "Next hunk to review", value: "No hunks kept"))
-        #expect(FileHeader.revertName(peek) == "Delete this file")
-        #expect(FileHeader.filters(peek).map(\.2) == ["Added lines"])
-        #expect(FileHeader.filters(lexer).map(\.2) == ["Added lines", "Removed lines"])
+            ReviewTrackButton.descriptor(model.inspector)
+                == A11yDescriptor(.button, "Next hunk to review", value: "0 of 2 kept"))
+        #expect(
+            ReviewIndexRow.descriptor(model.inspector, peek)
+                == A11yDescriptor(
+                    .row, "tests/lexer_peek.rs",
+                    value: "created, 24 added, 0 removed"))
+        #expect(ReviewWords.revertLabel(peek) == "Delete this file\u{2026}")
+        #expect(ReviewFileHeader.revertWord(peek) == "Delete\u{2026}")
+        #expect(ReviewIndexRow.glyph(model.inspector, lexer) == .todoPending)
         #expect(TodoRow.style(.inProgress).glyph == .todoProgress)
         #expect(TodoRow.style(.done).textRole == .textMuted)
         #expect(ContextBar.fill(.warning) == .meterWarn)
@@ -379,6 +477,55 @@ struct InspectorViewTests {
             #expect(renders(InspectorView(model: inspector), look: look), "\(name)")
         }
         _ = hosted(InspectorView(model: inspector), width: 300)
+    }
+
+    /// The Review tab with 78 changed files, every diff loaded, laid out and drawn in a
+    /// window: the scroll makes only what is near the screen, so it stays well under the
+    /// 300 to 400 ms of the first design. `LOW_PERF=print` prints the times.
+    @Test("78 changed files are laid out and drawn without building every row")
+    func manyFiles() async throws {
+        let files = (0..<78).map { i in
+            ChangedFile(path: "src/mod\(i)/file\(i).rs", added: 18, removed: 4, hunks: 2)
+        }
+        let (_, model) = try await inspector(state(changes: files))
+        for file in files { model.inspector.needDiff(file.path) }
+        await model.inspector.settle()
+        #expect(model.inspector.files.count == 78)
+        #expect(model.inspector.reviewShort == "0 of 156 kept")
+        let clock = ContinuousClock()
+        var host: NSView?
+        let first = clock.measure {
+            host = hosted(InspectorView(model: model.inspector), width: 360, height: 860)
+            if let host, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+            }
+        }
+        let again = clock.measure {
+            model.inspector.toggleKeep("src/mod0/file0.rs", model.inspector.files["src/mod0/file0.rs"]!.hunks[0])
+            host?.layoutSubtreeIfNeeded()
+            if let host, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+            }
+        }
+        let warm = clock.measure {
+            let other = hosted(InspectorView(model: model.inspector), width: 360, height: 860)
+            if let rep = other.bitmapImageRepForCachingDisplay(in: other.bounds) {
+                other.cacheDisplay(in: other.bounds, to: rep)
+            }
+        }
+        let tab = clock.measure {
+            model.inspector.show(.plan)
+            host?.layoutSubtreeIfNeeded()
+            model.inspector.show(.changes)
+            host?.layoutSubtreeIfNeeded()
+            if let host, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+            }
+        }
+        if ProcessInfo.processInfo.environment["LOW_PERF"] == "print" {
+            print("PERF review 78 files: first \(first), keep \(again), warm \(warm), tab \(tab)")
+        }
+        #expect(first < .milliseconds(1500))
     }
 
     /// With `LOW_INSPECTOR_OUT` set to a folder, writes each tab and dialog there as PNG,
@@ -434,6 +581,15 @@ struct InspectorViewTests {
             .write(to: folder.appendingPathComponent("inspector-changes-light.png"))
         try png(ReviewModeView(model: model.inspector), 1100, 700)?
             .write(to: folder.appendingPathComponent("review-mode.png"))
+        model.inspector.expandAll()
+        try png(ReviewModeView(model: model.inspector), 1400, 700)?
+            .write(to: folder.appendingPathComponent("review-mode-split.png"))
+        model.inspector.beginComment("src/lexer.rs", line: 74, code: "self.skip_trivia();")
+        model.inspector.setCommentText("Why here?")
+        try png(ReviewModeView(model: model.inspector), 1400, 700)?
+            .write(to: folder.appendingPathComponent("review-mode-split-editor.png"))
+        try png(InspectorView(model: model.inspector), 300, 640)?
+            .write(to: folder.appendingPathComponent("inspector-changes-300.png"))
     }
 
     private func png(_ view: some View, _ width: CGFloat, _ height: CGFloat) -> Data? {

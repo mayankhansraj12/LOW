@@ -369,34 +369,52 @@ public enum ParityOutline {
         return out
     }
 
-    /// The Review tab (plan-frontier 5.2), in the panel's reading order: the summary's
-    /// buttons, then each file's group (its header's buttons, then a group per hunk with
-    /// its bar's buttons and, while it is open, its lines), then "Send comments to LOW"
-    /// with drafts. The bar's buttons are in the tree though drawn on hover and focus; a
-    /// line's comment button only for the line with the pointer, so not here.
+    /// The Review tab (plan-design-pass 1.17, `outline-review.txt`), in the panel's reading
+    /// order: the summary's button and the view menu; the file index with two files or
+    /// more; each file's group (its name's button and "File actions", then a group per hunk
+    /// with Keep and Revert and, while it is open, its lines; a new or deleted file's lines
+    /// have no hunk of their own); then the send bar with drafts. A line's comment button
+    /// shows only for the line under the pointer, so it is not here.
     @MainActor static func review(_ model: InspectorModel) -> [Line] {
         guard !model.changes.isEmpty else { return [] }
         var out = [
             Line(depth: 1, role: "button", name: A11y.nextHunkToReview),
-            Line(depth: 1, role: "button", name: A11y.keepAll),
-            Line(depth: 1, role: "button", name: A11y.revertAll),
+            Line(depth: 1, role: "menu-button", name: A11y.reviewOptions),
         ]
+        if model.changes.count >= 2 {
+            out.append(Line(depth: 1, role: "list", name: A11y.files))
+            for file in ReviewIndex.shown(model) {
+                out.append(Line(depth: 2, role: "row", name: file.path))
+            }
+            if model.changes.count > Tokens.Limits.reviewIndexFiles {
+                let all = model.expanded.contains(ReviewIndex.allFiles)
+                out.append(
+                    Line(
+                        depth: 2, role: "button",
+                        name: all ? "Show fewer files" : "Show all \(model.changes.count) files"))
+            }
+        }
         for file in model.changes {
             out.append(Line(depth: 1, role: "group", name: file.path))
             out.append(Line(depth: 2, role: "button", name: A11y.openPath(file.path)))
-            for (_, _, name, _) in FileHeader.filters(file) {
-                out.append(Line(depth: 2, role: "toggle", name: name))
-            }
-            out.append(Line(depth: 2, role: "button", name: A11y.keepFile))
-            if !model.queuedReverts.contains(file.path) {
-                out.append(Line(depth: 2, role: "button", name: FileHeader.revertName(file)))
-            }
+            out.append(Line(depth: 2, role: "menu-button", name: A11y.fileActions))
             guard !model.folded.contains(file.path) else { continue }
+            let kind = FileKind.of(file)
+            if kind == .binary { continue }
+            if kind == .deleted, !model.expanded.contains(file.path) { continue }
             if case .failed = model.diffs[file.path] {
                 out.append(Line(depth: 2, role: "button", name: ChangesPanel.tryAgain))
             }
-            guard let diff = model.files[file.path] else { continue }
-            for hunk in diff.shown(showAll: false) {
+            guard let diff = model.files[file.path], !diff.isBinary, diff.tooLarge == nil else {
+                continue
+            }
+            if kind == .created || kind == .deleted {
+                if !diff.hunks.isEmpty {
+                    out.append(Line(depth: 2, role: "text-area", name: A11y.diff(file.path)))
+                }
+                continue
+            }
+            for hunk in diff.shown(showAll: model.expanded.contains(file.path)) {
                 out.append(Line(depth: 2, role: "group", name: A11y.hunk(hunk.newStart)))
                 out.append(Line(depth: 3, role: "button", name: A11y.keepHunk))
                 out.append(Line(depth: 3, role: "button", name: A11y.revertHunk))
@@ -405,8 +423,11 @@ public enum ParityOutline {
                 }
             }
         }
-        if !model.drafts.isEmpty {
+        if model.sendCount > 0 {
             out.append(Line(depth: 1, role: "button", name: A11y.sendComments))
+            if !model.drafts.isEmpty {
+                out.append(Line(depth: 1, role: "button", name: A11y.drafts))
+            }
         }
         return out
     }

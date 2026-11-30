@@ -89,10 +89,7 @@ struct OutlineTests {
     }
 
     /// The workspace screen's Review tab panel is `outline-review.txt` (wave D1).
-    /// REVIEW-MAC enables it with its redone Review tab and `ParityOutline.review`.
-    @Test(
-        "the Review tab of the workspace screen is outline-review.txt's tab panel",
-        .disabled("REVIEW-MAC: the redone Review tab (plan-design-pass 1.17)"))
+    @Test("the Review tab of the workspace screen is outline-review.txt's tab panel")
     func review() async throws {
         let app = try await Self.screen("workspace")
         let have = ParityOutline.lines("workspace", model: app, now: Date(timeIntervalSince1970: 0))
