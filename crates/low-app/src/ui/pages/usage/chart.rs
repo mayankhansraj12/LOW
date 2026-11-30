@@ -1,7 +1,9 @@
-//! The chart card (ui-spec.md 6.13, plan-frontier 5.3): the metric (Cost, Tokens, Cache,
-//! Requests) and the stacking (None, Model, Project, Kind); with a stacking, a legend
-//! that also filters; then the bars, the max label at top right and the first and last
-//! dates below. Hover shows a crosshair and a tooltip with every series at that bar, in
+//! The chart card (ui-spec.md 6.13, plan-frontier 5.3, D2-06): its title names the metric
+//! the tiles chose ("Cost by day"; the tiles are the one selector), and the stacking (None,
+//! Model, Project, Kind); with a stacking, a legend of the series above zero that also
+//! filters, and a footnote of those left out; then the bars, `clamp(slot × 0.6, 6, 40)`
+//! wide, over three gridlines (0, half, max) in `border_subtle` labelled in `micro`
+//! `text_disabled`, and a date under every bar up to 14 bars, every nth beyond. Hover shows a crosshair and a tooltip with every series at that bar, in
 //! exact figures (the light theme's lighter slots are below 3:1, so the tooltip and the
 //! table carry every number). A drag selects a range, Esc undoes it; a click narrows.
 
@@ -67,19 +69,12 @@ pub(super) fn show(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>) {
     card(ui, 16.0, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.horizontal(|ui| {
-            let current = ChartMetric::ALL
-                .iter()
-                .position(|m| *m == u.metric)
-                .unwrap_or(0);
-            let mut i = current;
-            ui.add(Segmented::new(
-                names::CHART,
-                &mut i,
-                ChartMetric::ALL.iter().map(|m| m.label()),
-            ));
-            if i != current {
-                out.push(usage(UsageAction::Metric(ChartMetric::ALL[i])));
-            }
+            // The title, painted: the chart's image carries its name for assistive
+            // technology.
+            let title = words::chart_title(u.metric, unit);
+            let g = look.layout(ui.ctx(), title, Type::UiStrong, c.text_strong, Fit::Extend);
+            let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+            ui.painter().galley(r.min, g, c.text_strong);
             crate::ui::widgets::trailing(ui, "usage-stack", |ui| {
                 ui.horizontal(|ui| {
                     text(ui, "Stack by", Type::Small, c.text_muted);
@@ -99,31 +94,61 @@ pub(super) fn show(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>) {
                 });
             });
         });
-        // The legend (stacked: it filters) or the parts' key, then the max label.
+        // The legend (stacked: the series above zero, and it filters) or the parts' key.
+        let shown = words::legend(&s.series_groups, u.metric, now);
         ui.horizontal(|ui| {
             if stacked {
-                legend(ui, u, &stack, &ink, out);
+                legend(ui, u, &stack, &shown.shown, &ink, out);
             } else {
                 parts_key(ui, u.metric, &ink);
             }
-            // The top of the scale, worked out once for the geometry's key.
-            let mem = ui.scope_id().with("usage-chart-max");
-            let k = key(u);
-            let max = match ui.ctx().data(|d| d.get_temp::<(u64, f64)>(mem)) {
-                Some((at, max)) if at == k => max,
-                _ => {
-                    let max = words::bars(&series, u.metric, now, st, 1.0, 1.0).max;
-                    ui.ctx().data_mut(|d| d.insert_temp(mem, (k, max)));
-                    max
-                }
-            };
-            if max > 0.0 {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let max = format!("{} max", words::chart_value(max, u.metric));
-                    numbers(ui, &max, Type::Small, c.text_muted);
-                });
-            }
         });
+        if stacked
+            && let Some(foot) = words::stack_noun(u.query.series_by)
+                .and_then(|noun| words::legend_foot(&shown, u.metric, noun))
+        {
+            let w = ui.available_width();
+            crate::ui::inspector::text(ui, &foot, Type::Small, c.text_muted, Fit::Wrap(w));
+        }
+        // The top of the scale and the bars' columns, worked out once for the geometry's
+        // key and the width.
+        let w = ui.available_width();
+        let mem = ui.scope_id().with("usage-chart-geometry");
+        let k = (key(u), w.to_bits());
+        let (max, slots) = match ui
+            .ctx()
+            .data(|d| d.get_temp::<((u64, u32), (f64, Vec<(f32, f32)>))>(mem))
+        {
+            Some((at, v)) if at == k => v,
+            _ => {
+                let b = words::bars(&series, u.metric, now, st, w, BARS_H);
+                let v = (b.max, b.slots);
+                ui.ctx().data_mut(|d| d.insert_temp(mem, (k, v.clone())));
+                v
+            }
+        };
+        // Three gridlines under the bars: 0, half and the max.
+        let area = egui::Rect::from_min_size(ui.cursor().min, vec2(w, BARS_H));
+        if max > 0.0 && ui.is_rect_visible(area) {
+            let stroke = egui::Stroke::new(look.tokens().stroke.hairline, c.border_subtle);
+            for g in words::gridlines(max, u.metric) {
+                let y = (area.bottom() - g.at * area.height()).round() - 0.5;
+                ui.painter().hline(area.x_range(), y, stroke);
+                let gl = look.layout_numbers(
+                    ui.ctx(),
+                    g.label,
+                    Type::Micro,
+                    c.text_disabled,
+                    Fit::Extend,
+                );
+                let at = if g.at >= 1.0 {
+                    pos2(area.right() - gl.size().x, y + 1.0)
+                } else {
+                    pos2(area.right() - gl.size().x, y - gl.size().y - 1.0)
+                };
+                ui.painter().galley(at, gl, c.text_disabled);
+            }
+        }
         let name = words::chart_name(s, u.metric, now);
         let metric = u.metric;
         let r = BarChart::new(&name, key(u))
@@ -152,25 +177,25 @@ pub(super) fn show(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>) {
             let resp = r.response.clone();
             resp.on_hover_ui_at_pointer(|ui| tip(ui, p, unit, metric, now, st, &ink));
         }
-        if let (Some(first), Some(last)) = (series.first(), series.last()) {
-            ui.horizontal(|ui| {
-                numbers(
-                    ui,
-                    &words::bucket_label(&first.key, unit),
+        // A date under every bar up to 14 bars, every nth beyond ("Mon 23").
+        if !series.is_empty() {
+            let h = look.line(Type::Micro);
+            let (row, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let step = words::date_step(series.len()).max(1);
+            for (i, p) in series.iter().enumerate().step_by(step) {
+                let Some((x, sw)) = slots.get(i) else { break };
+                let g = look.layout_numbers(
+                    ui.ctx(),
+                    words::bar_date(&p.key, unit),
                     Type::Micro,
                     c.text_muted,
+                    Fit::Extend,
                 );
-                if series.len() > 1 {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        numbers(
-                            ui,
-                            &words::bucket_label(&last.key, unit),
-                            Type::Micro,
-                            c.text_muted,
-                        );
-                    });
-                }
-            });
+                let cx = row.left() + x + sw / 2.0;
+                let gx = (cx - g.size().x / 2.0)
+                    .clamp(row.left(), (row.right() - g.size().x).max(row.left()));
+                ui.painter().galley(pos2(gx, row.top()), g, c.text_muted);
+            }
         }
     });
 }
@@ -229,8 +254,16 @@ fn parts_key(ui: &mut Ui, metric: ChartMetric, ink: &ChartInk) {
     }
 }
 
-/// The legend: one toggle a group, pressed while shown; a click shows or hides it.
-fn legend(ui: &mut Ui, u: &UsageModel, stack: &Stack, ink: &ChartInk, out: &mut Vec<UiAction>) {
+/// The legend: one toggle a group above zero in the metric (`listed`), pressed while shown;
+/// a click shows or hides it.
+fn legend(
+    ui: &mut Ui,
+    u: &UsageModel,
+    stack: &Stack,
+    listed: &[usize],
+    ink: &ChartInk,
+    out: &mut Vec<UiAction>,
+) {
     let look = look(ui);
     let c = look.colors();
     ui.scope_builder(
@@ -241,6 +274,9 @@ fn legend(ui: &mut Ui, u: &UsageModel, stack: &Stack, ink: &ChartInk, out: &mut 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 for (i, g) in stack.groups.iter().enumerate() {
+                    if !listed.contains(&i) {
+                        continue;
+                    }
                     let shown = !u.hidden.contains(&g.key);
                     let label = if g.key == low_types::OTHER_GROUP {
                         "Other"

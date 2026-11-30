@@ -201,6 +201,12 @@ pub enum PlanEdit {
     Remove {
         at: usize,
     },
+    /// A pending row dragged to another place: it is taken out at `from` and put at `to`
+    /// (a place in the list without it).
+    Move {
+        from: usize,
+        to: usize,
+    },
     /// A new pending item at the end (id 0: the engine numbers it).
     Add {
         text: String,
@@ -235,6 +241,11 @@ pub fn apply(todos: &[Todo], edit: &PlanEdit) -> Option<Vec<Todo>> {
             out.remove(*at);
         }
         PlanEdit::Remove { .. } => return None,
+        PlanEdit::Move { from, to } if *from < n && *to < n && from != to => {
+            let item = out.remove(*from);
+            out.insert(*to, item);
+        }
+        PlanEdit::Move { .. } => return None,
         PlanEdit::Add { text } => {
             let text = text.trim();
             if text.is_empty() {
@@ -265,6 +276,16 @@ mod tests {
 
     fn texts(todos: &[Todo]) -> Vec<&str> {
         todos.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_drag_moves_a_row_to_its_new_place() {
+        let todos = plan();
+        let moved = apply(&todos, &PlanEdit::Move { from: 0, to: 2 }).unwrap();
+        assert_eq!(texts(&moved)[2], todos[0].text);
+        assert_eq!(moved.len(), todos.len());
+        assert_eq!(apply(&todos, &PlanEdit::Move { from: 1, to: 1 }), None);
+        assert_eq!(apply(&todos, &PlanEdit::Move { from: 0, to: 9 }), None);
     }
 
     #[test]

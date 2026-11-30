@@ -2,13 +2,15 @@
 //! user may change.
 //!
 //! ```text
-//! | Plan                                        3 of 5 done |
-//! | [##############################..................]      |  the progress bar
-//! |  (check) Read the lexer and the failing test  0:41 · 6 > |  a click: the transcript there
-//! |  (half)  Fix the token order in src/lexer.rs   live · 2 > |
-//! |  (ring)  Run the parser tests                     [...] |  Edit, Skip, Move up, Move down, Remove
-//! |  + Add a step…                                           |
-//! | [Ask LOW to revise the plan…]                            |
+//! | Step 4 of 5                                       3 done |
+//! | ====================------                               |  done in ink, live in accent
+//! | v  Reproduce the failure                     0:41 · 6  > |  a click opens what it did
+//! | |    Explored 2 files, 1 search                          |  its rows go to the transcript
+//! | @  Update the parser test's expectation      live · 0:18 |  the live step, its last 3 rows
+//! | |    edit  tests/parser.rs                               |
+//! | o  Run the whole suite                          ::  [...] |  pending: handle and menu
+//! |    + Add a step…                                         |
+//! | [Ask LOW to revise the plan…]                            |  pinned at the foot
 //! ```
 //!
 //! Each row's time and action count come from `low_view::app::plan::rows`. An edit makes
@@ -23,8 +25,8 @@ use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{
-    Button, IconButton, Keys, Menu, MenuEntry, MenuItem, ProgressBar, TextField, focus_ring,
-    painter, scroll, tooltip,
+    Button, IconButton, Keys, Menu, MenuEntry, MenuItem, TextField, focus_ring, painter, scroll,
+    tooltip,
 };
 use egui::{
     Align, Id, Key, Layout, Modifiers, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2,
@@ -69,6 +71,10 @@ pub struct PlanUi {
     sent: Option<(Vec<Todo>, Vec<Todo>)>,
     /// The rows, by the transcript's generation and the list shown.
     rows: Option<(u64, Vec<Todo>, Vec<PlanRow>)>,
+    /// Done rows opened on what they did, by their key.
+    open: std::collections::HashSet<String>,
+    /// A pending row being dragged by its handle: its place, and its glyph's line.
+    drag: Option<(usize, f32)>,
 }
 
 #[derive(Debug, Default)]
@@ -114,7 +120,9 @@ impl PlanUi {
     }
 }
 
-/// The Plan tab.
+/// The Plan tab: the head, the rows and "+ Add a step…" scroll; "Ask LOW to revise the
+/// plan…" is pinned at the foot (plan-design-pass D2-16), with the plan card's buttons
+/// above it in plan mode.
 pub(super) fn show(
     ui: &mut Ui,
     input: &InspectorInput<'_>,
@@ -148,22 +156,53 @@ pub(super) fn show(
     let rows = st.rows.as_ref().map(|r| r.2.clone()).unwrap_or_default();
     let (done, total) = model::progress(&list);
     let plan_mode = state.mode == PermissionMode::Plan;
-    scroll::show(ui, scroll::vertical("inspector-plan"), |ui| {
-        let look = look(ui);
-        let t = look.tokens();
-        let c = look.colors();
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let pad = t.space.sp12;
+    // The list's node comes before the foot's, so it is read first (7.2).
+    let mut body = ui.new_child(
+        UiBuilder::new()
+            .id_salt("plan-body")
+            .max_rect(ui.available_rect_before_wrap()),
+    );
+    egui::Panel::bottom("inspector-plan-foot")
+        .frame(egui::Frame::NONE)
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            let r = ui.max_rect();
+            ui.painter().hline(
+                r.x_range(),
+                r.top() + t.stroke.hairline / 2.0,
+                egui::Stroke::new(t.stroke.hairline, c.border_subtle),
+            );
+            padded(ui, pad, |ui| {
+                ui.spacing_mut().item_spacing.y = t.space.sp8;
+                let w = ui.available_width();
+                if plan_mode {
+                    text(ui, PLAN_MODE, Type::Small, c.text_muted, Fit::Wrap(w));
+                    approve(ui, state, out);
+                }
+                let revise = ui.add(
+                    Button::new("Ask LOW to revise the plan\u{2026}")
+                        .icon(Icon::Chat)
+                        .full_width(),
+                );
+                ui.ctx()
+                    .accesskit_node_builder(revise.id, |n| n.set_label(names::REVISE_PLAN));
+                if revise.clicked() {
+                    out.push(InspectorAction::Mention(REVISE.into()));
+                }
+            });
+        });
+    let rest = ui.available_rect_before_wrap();
+    ui.allocate_rect(rest, Sense::hover());
+    let mut area = body.new_child(UiBuilder::new().max_rect(rest));
+    scroll::show(&mut area, scroll::vertical("inspector-plan"), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let pad = t.space.sp12;
         padded(ui, pad, |ui| {
             ui.spacing_mut().item_spacing.y = t.space.sp8;
-            ui.horizontal(|ui| {
-                heading(ui, names::PLAN, Type::UiStrong, c.text_strong);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let f = look.numbers_format(Type::Small, c.text_muted);
-                    super::text_in(ui, &summary(done, total), f, Fit::Extend);
-                });
-            });
-            ui.add(ProgressBar::new(names::PLAN, done as f32 / total as f32));
+            head(ui, &list, done, total);
         });
         ui.scope_builder(
             UiBuilder::new()
@@ -178,24 +217,70 @@ pub(super) fn show(
             if st.waiting(state) && state.busy {
                 text(ui, EDIT_WAITS, Type::Small, c.text_muted, Fit::Wrap(w));
             }
-            if plan_mode {
-                text(ui, PLAN_MODE, Type::Small, c.text_muted, Fit::Wrap(w));
-                approve(ui, state, out);
-            }
-            ui.add_space(t.space.sp4);
-            let revise = ui.add(
-                Button::new("Ask LOW to revise the plan\u{2026}")
-                    .icon(Icon::Chat)
-                    .full_width(),
-            );
-            ui.ctx()
-                .accesskit_node_builder(revise.id, |n| n.set_label(names::REVISE_PLAN));
-            if revise.clicked() {
-                out.push(InspectorAction::Mention(REVISE.into()));
-            }
         });
     });
 }
+
+/// "Step 4 of 5" and "3 done", then a 4 pt bar: done in `ink`, the live step in `accent`
+/// (ui-spec.md 6.1.5, one counting convention).
+fn head(ui: &mut Ui, list: &[Todo], done: usize, total: usize) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let place = crate::ui::session::plan_strip::summary(list)
+        .and_then(|s| s.place())
+        .unwrap_or_else(|| format!("All {total} steps done"));
+    ui.horizontal(|ui| {
+        let h = heading(ui, &place, Type::UiStrong, c.text_strong);
+        // The heading is the tab's: "Plan", with where it is as its value.
+        let value = format!("{place}, {}", done_words(done));
+        ui.ctx().accesskit_node_builder(h.id, |n| {
+            n.set_label(names::PLAN);
+            n.set_value(value);
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let f = look.numbers_format(Type::Small, c.text_muted);
+            super::text_in(ui, &done_words(done), f, Fit::Extend);
+        });
+    });
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BAR_H), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = painter(ui);
+        let r = theme::corner(BAR_H / 2.0);
+        p.rect_filled(rect, r, c.border);
+        let n = total.max(1) as f32;
+        let done_w = rect.width() * done as f32 / n;
+        if done_w > 0.0 {
+            p.rect_filled(Rect::from_min_size(rect.min, vec2(done_w, BAR_H)), r, c.ink);
+        }
+        if list.iter().any(|t| t.status == TodoStatus::InProgress) {
+            let live = Rect::from_min_size(
+                pos2(rect.left() + done_w + 1.0, rect.top()),
+                vec2((rect.width() / n - 1.0).max(2.0), BAR_H),
+            );
+            p.rect_filled(live, r, c.accent);
+        }
+    }
+    let pct = 100.0 * done as f64 / total.max(1) as f64;
+    resp.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, names::PLAN));
+    ui.ctx().accesskit_node_builder(resp.id, |n| {
+        n.set_numeric_value(pct);
+        n.set_min_numeric_value(0.0);
+        n.set_max_numeric_value(100.0);
+    });
+    let _ = t;
+}
+
+/// "3 done".
+pub fn done_words(done: usize) -> String {
+    format!("{done} done")
+}
+
+/// The plan's bar is 4 high.
+const BAR_H: f32 = 4.0;
+/// A line of a step's activity.
+const ACT_H: f32 = 20.0;
 
 /// `add` inset by `pad` on every side.
 fn padded(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui)) {
@@ -314,7 +399,7 @@ fn keys_of(ui: &mut Ui, id: Id) -> (bool, bool) {
 }
 
 /// The rows, each where its place in the list puts it; a row that moves glides there on
-/// the `smooth` spring.
+/// the `smooth` spring. A 1 pt rail in `border_subtle` joins the glyphs' centres.
 fn list_rows(
     ui: &mut Ui,
     state: &AppState,
@@ -323,17 +408,31 @@ fn list_rows(
     out: &mut Vec<InspectorAction>,
 ) {
     let ctx = ui.ctx().clone();
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
     let w = ui.available_width();
-    let heights: Vec<f32> = rows
+    let heights: Vec<(f32, f32)> = rows
         .iter()
         .enumerate()
-        .map(|(k, r)| row_height(ui, r, w, st.editing.as_ref().is_some_and(|e| e.at == k)))
+        .map(|(k, r)| {
+            let editing = st.editing.as_ref().is_some_and(|e| e.at == k);
+            let title = row_height(ui, r, w, editing);
+            let acts = if editing {
+                0.0
+            } else {
+                activity_lines(st, r, &state.cells).len() as f32 * ACT_H
+            };
+            (title, acts)
+        })
         .collect();
-    let total: f32 = heights.iter().sum();
+    let total: f32 = heights.iter().map(|(a, b)| a + b).sum();
     let (area, _) = ui.allocate_exact_size(vec2(w, total), Sense::hover());
     let mut y = 0.0;
     let n = rows.len();
     let base = ui.scope_id();
+    let mut glyphs = Vec::with_capacity(n);
+    let mut rects = Vec::with_capacity(n);
     for (k, r) in rows.iter().enumerate() {
         let key = if r.id != 0 {
             base.with(("row", r.id))
@@ -341,15 +440,98 @@ fn list_rows(
             base.with(("row-text", r.text.as_str()))
         };
         let at = Motion::spring(&ctx, key.with("y"), y, Spring::smooth(), Settle::POINTS);
-        let rect = Rect::from_min_size(pos2(area.left(), area.top() + at), vec2(w, heights[k]));
-        y += heights[k];
+        let (th, ah) = heights[k];
+        let rect = Rect::from_min_size(pos2(area.left(), area.top() + at), vec2(w, th + ah));
+        y += th + ah;
+        let line = look.line(Type::Ui);
+        glyphs.push(pos2(
+            rect.left() + t.space.sp12 + t.size.fixed.status_glyph / 2.0,
+            rect.top() + 5.0 + line / 2.0,
+        ));
+        rects.push(rect);
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
                 .id_salt(key)
                 .layout(Layout::top_down(Align::Min)),
         );
-        row(&mut child, state, st, r, k, n, rect, out);
+        row(&mut child, state, st, r, k, n, rect, th, out);
+    }
+    // The rail, under the glyphs' gaps.
+    let half = t.size.fixed.status_glyph / 2.0 + 2.0;
+    let rail = egui::Stroke::new(t.stroke.hairline, c.border_subtle);
+    for pair in glyphs.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if b.y - a.y > 2.0 * half {
+            ui.painter().vline(a.x, (a.y + half)..=(b.y - half), rail);
+        }
+    }
+    // A pending row dragged by its handle: a line where it would go; on release, it moves
+    // there (`PlanEdit::Move`).
+    if let Some((from, _)) = st.drag {
+        let to = ctx
+            .pointer_interact_pos()
+            .map(|p| drop_place(&rects, p.y))
+            .unwrap_or(from);
+        let y = if to > from {
+            rects[to].bottom()
+        } else {
+            rects[to].top()
+        };
+        ui.painter()
+            .hline(area.x_range(), y, egui::Stroke::new(2.0, c.accent));
+        if !ctx.input(|i| i.pointer.any_down()) {
+            st.drag = None;
+            if to != from {
+                st.send(state, PlanEdit::Move { from, to }, out);
+            }
+        }
+    }
+}
+
+/// The place a row dropped at `y` takes: the row whose rect holds it, the last below them.
+fn drop_place(rects: &[Rect], y: f32) -> usize {
+    rects
+        .iter()
+        .position(|r| y < r.bottom())
+        .unwrap_or(rects.len().saturating_sub(1))
+}
+
+/// The lines under a row: a done step's activity when opened, else its one-line summary;
+/// the live step's last three trace rows; none for a pending one.
+fn activity_lines(st: &PlanUi, r: &PlanRow, cells: &[low_view::Cell]) -> Vec<Activity> {
+    match r.status {
+        TodoStatus::Pending => Vec::new(),
+        TodoStatus::InProgress => model::live_rows(r, cells)
+            .into_iter()
+            .map(Activity::Call)
+            .collect(),
+        TodoStatus::Done if st.open.contains(&row_key(r)) => model::activity(r, cells)
+            .into_iter()
+            .map(Activity::Call)
+            .collect(),
+        TodoStatus::Done => model::activity_summary(r, cells)
+            .map(Activity::Summary)
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// A line under a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Activity {
+    /// "Explored 2 files, 1 search".
+    Summary(String),
+    /// "edit  tests/parser.rs": a click scrolls the transcript there.
+    Call(model::ActivityRow),
+}
+
+/// What keeps a row's open state across edits of the list.
+fn row_key(r: &PlanRow) -> String {
+    if r.id != 0 {
+        r.id.to_string()
+    } else {
+        r.text.clone()
     }
 }
 
@@ -372,8 +554,8 @@ fn row_height(ui: &Ui, r: &PlanRow, w: f32, editing: bool) -> f32 {
     (g.size().y + 2.0 * 5.0).max(look.size.row)
 }
 
-/// The glyph's size, where the text starts, and the room at the right (meta, chevron and
-/// the actions button).
+/// The glyph's size, where the text starts, and the room at the right (meta, chevron and,
+/// on a pending row, the handle and the actions button).
 fn row_metrics(ui: &Ui, r: &PlanRow) -> (f32, f32, f32) {
     let look = look(ui);
     let t = look.tokens();
@@ -382,13 +564,20 @@ fn row_metrics(ui: &Ui, r: &PlanRow) -> (f32, f32, f32) {
     let meta_w = model::meta(r).map_or(0.0, |m| {
         look.numbers_width(ui.ctx(), &m, Type::Small) + t.space.sp8
     });
-    let right = meta_w + t.size.fixed.icon_sm + t.space.sp4 + 24.0 + t.space.sp8;
+    let tools = if r.status == TodoStatus::Pending {
+        2.0 * 24.0 + t.space.sp4
+    } else {
+        0.0
+    };
+    let right = meta_w + t.size.fixed.icon_sm + t.space.sp4 + tools + t.space.sp8;
     (size, text_x, right)
 }
 
-/// One to-do (5.24): a button that scrolls the transcript to where its steps ran, with its
-/// glyph, its words and, at the right, its time and actions and the "Step actions" menu.
-/// Double-click or F2 edits it; Alt+Up and Alt+Down move it.
+/// One to-do (5.24): its glyph, its words and, at the right, its time and actions. A done
+/// step opens what it did (its activity rows, each a way to its place in the transcript);
+/// the live one goes to its step and shows its last three rows. A pending one carries a
+/// drag handle and the "Step actions" menu, quiet at rest; double-click or F2 edits it, and
+/// Alt+Up and Alt+Down move it.
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut Ui,
@@ -398,6 +587,7 @@ fn row(
     k: usize,
     n: usize,
     rect: Rect,
+    title_h: f32,
     out: &mut Vec<InspectorAction>,
 ) {
     let look = look(ui);
@@ -406,6 +596,7 @@ fn row(
     let ctx = ui.ctx().clone();
     let (size, text_x, right_w) = row_metrics(ui, r);
     let (px, py) = (t.space.sp12, 5.0);
+    let pending = r.status == TodoStatus::Pending;
     // Being edited: a field in place of the words.
     if st.editing.as_ref().is_some_and(|e| e.at == k)
         && let Some(mut f) = st.editing.take()
@@ -436,7 +627,8 @@ fn row(
         }
         return;
     }
-    let resp = ui.interact(rect, ui.scope_id().with("row"), Sense::click());
+    let title = Rect::from_min_size(rect.min, vec2(rect.width(), title_h));
+    let resp = ui.interact(title, ui.scope_id().with("row"), Sense::click());
     let press = Motion::press(
         &ctx,
         resp.id,
@@ -450,20 +642,16 @@ fn row(
         TodoStatus::InProgress => (Glyph::TodoProgress, c.accent, Type::UiMedium, c.text_strong),
         TodoStatus::Done => (Glyph::Check, c.success, Type::Ui, c.text_muted),
     };
+    let open = st.open.contains(&row_key(r));
+    let line = look.line(Type::Ui);
     if ui.is_rect_visible(rect) {
         let p = painter(ui);
-        if r.status == TodoStatus::InProgress {
-            p.rect_filled(rect, 0.0, c.accent_soft);
-            let rail = Rect::from_min_size(rect.min, vec2(t.stroke.focus, rect.height()));
-            p.rect_filled(rail, 0.0, c.accent);
-        }
         if press.hover > 0.0 {
-            p.rect_filled(rect, 0.0, c.hover.gamma_multiply(press.hover));
+            p.rect_filled(title, 0.0, c.hover.gamma_multiply(press.hover));
         }
         if press.press > 0.0 {
-            p.rect_filled(rect, 0.0, c.pressed.gamma_multiply(press.press));
+            p.rect_filled(title, 0.0, c.pressed.gamma_multiply(press.press));
         }
-        let line = look.line(Type::Ui);
         icons::paint(
             &p,
             glyph,
@@ -474,13 +662,20 @@ fn row(
         let room = (rect.width() - text_x - right_w - px).max(40.0);
         let g = look.layout(ui.ctx(), r.text.as_str(), ty, color, Fit::Wrap(room));
         p.galley(pos2(rect.left() + text_x, rect.top() + py), g, color);
-        // At the right: the time and actions, then the chevron that says where a click goes.
-        let mut x = rect.right() - t.space.sp8 - 24.0 - t.space.sp4;
+        // At the right: the time and actions, then the chevron that says what a click does.
+        let mut x = rect.right() - t.space.sp8;
+        if pending {
+            x -= 2.0 * 24.0 + t.space.sp4;
+        }
         let y = rect.top() + py + line / 2.0;
         if r.cell.is_some() {
             let s = t.size.fixed.icon_sm;
             let chevron = motion::mix(c.text_disabled, c.text_muted, lit);
-            icons::paint(&p, Icon::ChevronRight, pos2(x - s / 2.0, y), s, chevron);
+            let icon = match (r.status, open) {
+                (TodoStatus::Done, true) => Icon::ChevronDown,
+                _ => Icon::ChevronRight,
+            };
+            icons::paint(&p, icon, pos2(x - s / 2.0, y), s, chevron);
             x -= s + t.space.sp4;
         }
         if let Some(m) = model::meta(r) {
@@ -493,7 +688,7 @@ fn row(
             p.galley(pos2(x - g.size().x, y - g.size().y / 2.0), g, tone);
         }
         if resp.has_focus() && theme::focus_visible(&ctx) {
-            focus_ring(&p, rect.shrink(2.0), t.radius.sm, &look);
+            focus_ring(&p, title.shrink(2.0), t.radius.sm, &look);
         }
     }
     let (label, value) = (r.text.clone(), model::spoken(r));
@@ -503,19 +698,83 @@ fn row(
         ..WidgetInfo::new(Role::Button)
     });
     if resp.hovered() {
-        let tip = if r.cell.is_some() {
-            "Show where this step ran"
-        } else {
-            "Double-click to edit"
+        let tip = match r.status {
+            TodoStatus::Done if r.cell.is_some() => "Show what this step did",
+            _ if r.cell.is_some() => "Show where this step ran",
+            _ => "Double-click to edit",
         };
         tooltip::show(&resp, tip, None);
     }
-    if resp.double_clicked() {
+    if resp.double_clicked() && pending {
         edit(st, k, r);
-    } else if resp.clicked()
-        && let Some(cell) = r.cell
-    {
-        out.push(InspectorAction::Reveal(cell));
+    } else if resp.clicked() {
+        match r.status {
+            TodoStatus::Done if r.cell.is_some() => {
+                if !st.open.remove(&row_key(r)) {
+                    st.open.insert(row_key(r));
+                }
+            }
+            _ => {
+                if let Some(cell) = r.cell {
+                    out.push(InspectorAction::Reveal(cell));
+                }
+            }
+        }
+    }
+    // What the step did, indented under its title.
+    let mut y = rect.top() + title_h;
+    for (j, a) in activity_lines(st, r, &state.cells).into_iter().enumerate() {
+        let line_r = Rect::from_min_size(
+            pos2(rect.left() + text_x, y),
+            vec2(rect.width() - text_x - px, ACT_H),
+        );
+        y += ACT_H;
+        match a {
+            Activity::Summary(s) => {
+                let g = look.layout(
+                    ui.ctx(),
+                    &s,
+                    Type::Small,
+                    c.text_muted,
+                    Fit::Truncate(line_r.width()),
+                );
+                ui.painter().galley(
+                    pos2(line_r.left(), line_r.center().y - g.size().y / 2.0),
+                    g,
+                    c.text_muted,
+                );
+            }
+            Activity::Call(call) => {
+                let hit = ui.interact(line_r, ui.scope_id().with(("act", j)), Sense::click());
+                if hit.hovered() {
+                    ui.painter()
+                        .rect_filled(line_r, theme::corner(t.radius.xs), c.hover);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&call.verb, 0.0, look.format(Type::CodeSmall, c.text_muted));
+                job.append("  ", 0.0, look.format(Type::Small, c.text_muted));
+                job.append(&call.argument, 0.0, look.format(Type::Small, c.text_muted));
+                job.wrap = egui::text::TextWrapping::truncate_at_width(line_r.width());
+                let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+                ui.painter().galley(
+                    pos2(
+                        line_r.left() + t.space.sp4,
+                        line_r.center().y - g.size().y / 2.0,
+                    ),
+                    g,
+                    c.text_muted,
+                );
+                let name = format!("{} {}", call.verb, call.argument);
+                hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                if hit.clicked() {
+                    out.push(InspectorAction::Reveal(call.cell));
+                }
+            }
+        }
+    }
+    if !pending {
+        return;
     }
     // Keys on the focused row: F2 edits, Alt+Up and Alt+Down move it.
     if resp.has_focus() {
@@ -536,12 +795,40 @@ fn row(
             st.send(state, PlanEdit::MoveDown { at: k }, out);
         }
     }
-    // "Step actions": quiet until the row is under the pointer or focused.
-    let b = Rect::from_min_size(
+    // The drag handle, then "Step actions": quiet at rest (`text_disabled`), `text` under
+    // the pointer; nothing is hover-only.
+    let cy = rect.top() + py + line / 2.0;
+    let grip = Rect::from_min_size(
         pos2(
-            rect.right() - t.space.sp8 - 24.0,
-            rect.top() + py + look.line(Type::Ui) / 2.0 - 12.0,
+            rect.right() - t.space.sp8 - 2.0 * 24.0 - t.space.sp4,
+            cy - 12.0,
         ),
+        vec2(24.0, 24.0),
+    );
+    let handle = ui.interact(grip, ui.scope_id().with("grip"), Sense::drag());
+    if handle.hovered() || handle.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    if handle.drag_started() {
+        st.drag = Some((k, cy));
+    }
+    let grip_ink = if handle.hovered() || st.drag.is_some_and(|(f, _)| f == k) {
+        c.text
+    } else {
+        motion::mix(c.text_disabled, c.text_muted, lit)
+    };
+    // Two columns of three dots.
+    for col in [-2.5f32, 2.5] {
+        for row_y in [-4.0f32, 0.0, 4.0] {
+            ui.painter().circle_filled(
+                pos2(grip.center().x + col, grip.center().y + row_y),
+                1.2,
+                grip_ink,
+            );
+        }
+    }
+    let b = Rect::from_min_size(
+        pos2(rect.right() - t.space.sp8 - 24.0, cy - 12.0),
         vec2(24.0, 24.0),
     );
     let mut slot = ui.new_child(UiBuilder::new().max_rect(b));
@@ -551,11 +838,7 @@ fn row(
             .small()
             .menu(),
     );
-    let skip = if r.status == TodoStatus::Done {
-        MenuItem::new("Skip").disabled("Done already")
-    } else {
-        MenuItem::new("Skip").description("Mark it done without doing it")
-    };
+    let skip = MenuItem::new("Skip").description("Mark it done without doing it");
     let up = MenuItem::new("Move up").keys(Keys::words(&["Alt", "Up"]));
     let down = MenuItem::new("Move down").keys(Keys::words(&["Alt", "Down"]));
     let entries = [

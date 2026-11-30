@@ -1,9 +1,11 @@
-//! The tiles (ui-spec.md 6.13, plan-frontier 5.3): Spend, Tokens, Cache, Speed and Work,
-//! each a value in `title`, a note in `small` `text_muted` and a sparkline of the range's
-//! series; a click sets the chart's metric (the metric's tile is drawn pressed), and
-//! Speed's lists the speeds by who pays; the hover lists the exact figures. Under them,
-//! one line per class that has usage: Local, the plan (with "See your limits"), and the
-//! requests without a price (with "Add a price…").
+//! The tiles (ui-spec.md 6.13, plan-frontier 5.3, D2-06): Spend, Tokens, Cache, Speed and
+//! Work, each a value in `metric`, a note in `small` `text_muted` on exactly two lines and a
+//! sparkline of the range's series when it has three distinct values; the tiles are the one
+//! metric selector: a click sets the chart's metric and the chosen tile has a 2 pt `accent`
+//! underline (no outlines, 3.3 rule 7). Speed's lists the speeds by who pays; the hover
+//! lists the exact figures. Under them, one strip titled "Not in the total" with a line per
+//! class that has usage: Local, the plan (with "See your limits"), and the requests without
+//! a price (with "Add a price…").
 //!
 //! Each tile is a button named by its label, its value the rest ("Spend", "$2.45, ChatGPT
 //! plan: about $0.548 at API prices"); each class line a text node named by its name.
@@ -14,19 +16,19 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::pages::models::text;
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{self, Button, Popover};
-use egui::{
-    CursorIcon, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
-};
+use egui::{CursorIcon, Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use low_types::UsageSummary;
 use low_view::app::UiAction;
 use low_view::app::usage::{UsageAction, UsageModel};
 use low_view::usage::{self as words, ClassKind};
 use std::sync::Arc;
 
-/// A tile: padding 12, label 16, value 28, note 16, then the sparkline 20.
+/// A tile: padding 12, label 16, value 28, two note lines of 16, then the sparkline 20.
 const TILE_PAD: f32 = 12.0;
 const SPARK_H: f32 = 20.0;
-const TILE_H: f32 = TILE_PAD * 2.0 + 16.0 + 28.0 + 16.0 + 6.0 + SPARK_H;
+const TILE_H: f32 = TILE_PAD * 2.0 + 16.0 + 28.0 + 2.0 * 16.0 + 6.0 + SPARK_H;
+/// The strip's title.
+pub const NOT_IN_TOTAL: &str = "Not in the total";
 /// A class line.
 const LINE_H: f32 = 24.0;
 /// "See your limits".
@@ -85,21 +87,21 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
         });
         let on = lit == Some(i);
         let p = ui.painter();
-        let fill = if on || resp.hovered() {
-            c.raised
-        } else {
-            c.surface
-        };
-        p.rect_filled(r, theme::corner(t.radius.md), fill);
-        p.rect_stroke(
-            r,
-            theme::corner(t.radius.md),
-            Stroke::new(
-                t.stroke.hairline,
-                if on { c.border_strong } else { c.border_subtle },
-            ),
-            StrokeKind::Inside,
-        );
+        p.rect_filled(r, theme::corner(t.radius.md), c.surface);
+        if resp.hovered() {
+            p.rect_filled(r, theme::corner(t.radius.md), c.hover);
+        }
+        // The chosen tile: a 2 pt `accent` underline, not an outline.
+        if on {
+            let line = Rect::from_min_max(
+                pos2(
+                    r.left() + t.radius.md,
+                    r.bottom() - widgets::stat_tile::UNDERLINE,
+                ),
+                pos2(r.right() - t.radius.md, r.bottom()),
+            );
+            p.rect_filled(line, theme::corner(1.0), c.accent);
+        }
         let x = r.left() + TILE_PAD;
         let mut y = r.top() + TILE_PAD;
         let label_ink = if on { c.text } else { c.text_muted };
@@ -112,30 +114,43 @@ fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>)
         );
         p.galley(pos2(x, y), g, label_ink);
         y += 16.0;
-        let g = look.layout(
+        // `metric` when it fits the tile, else a step down, so a value is not cut.
+        let ty = [Type::Metric, Type::Title, Type::Subheading]
+            .into_iter()
+            .find(|ty| look.numbers_width(ui.ctx(), &tile.value, *ty) <= inner_w)
+            .unwrap_or(Type::Subheading);
+        let g = look.layout_numbers(
             ui.ctx(),
             tile.value.as_str(),
-            Type::Title,
+            ty,
             c.text_strong,
             Fit::Truncate(inner_w),
         );
         p.galley(pos2(x, y), g, c.text_strong);
         y += 28.0;
-        if !tile.note.is_empty() {
-            let g = look.layout(
-                ui.ctx(),
-                tile.note.as_str(),
-                Type::Small,
-                c.text_muted,
-                Fit::Truncate(inner_w),
-            );
-            p.galley(pos2(x, y), g, c.text_muted);
+        // The note, on exactly two lines (the model gives both), so tiles line up.
+        for note in [&tile.note, &tile.note2] {
+            if !note.is_empty() {
+                let g = look.layout(
+                    ui.ctx(),
+                    note.as_str(),
+                    Type::Small,
+                    c.text_muted,
+                    Fit::Truncate(inner_w),
+                );
+                p.galley(pos2(x, y), g, c.text_muted);
+            }
+            y += 16.0;
         }
-        y += 16.0 + 6.0;
-        let ink = if on { c.accent } else { c.text_muted };
-        for run in lines.get(i).into_iter().flatten() {
-            let pts: Vec<egui::Pos2> = run.iter().map(|(px, py)| pos2(x + px, y + py)).collect();
-            p.add(egui::Shape::line(pts, Stroke::new(1.5, ink)));
+        y += 6.0;
+        // No sparkline for a series of fewer than three distinct values (a flat line).
+        if words::spark_shown(&tile.spark) {
+            let ink = if on { c.accent } else { c.text_muted };
+            for run in lines.get(i).into_iter().flatten() {
+                let pts: Vec<egui::Pos2> =
+                    run.iter().map(|(px, py)| pos2(x + px, y + py)).collect();
+                p.add(egui::Shape::line(pts, Stroke::new(1.5, ink)));
+            }
         }
         if widgets::state(ui, &resp, true, None).ring {
             widgets::focus_ring(ui.painter(), r, t.radius.md, &look);
@@ -200,9 +215,47 @@ pub(super) fn card_ui(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut V
     let c = look.colors();
     let t = look.tokens();
     tiles(ui, u, s, out);
-    // The class lines; "See your limits" goes where the plan's line leaves room for it,
-    // after the rest, so it is read last.
-    for line in words::class_lines(s) {
+    let lines = words::class_lines(s);
+    if lines.is_empty() {
+        return;
+    }
+    // One strip, "Not in the total", with the class lines; "See your limits" goes where the
+    // plan's line leaves room for it, after the rest, so it is read last.
+    ui.add_space(t.space.sp8);
+    ui.scope_builder(
+        UiBuilder::new()
+            .accessibility_role(Role::Group)
+            .accessibility_label(NOT_IN_TOTAL),
+        |ui| {
+            super::card(ui, t.space.sp12, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let g = look.layout(
+                    ui.ctx(),
+                    NOT_IN_TOTAL,
+                    Type::SmallStrong,
+                    c.text,
+                    Fit::Extend,
+                );
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+                ui.painter().galley(pos2(r.left(), r.top()), g, c.text);
+                class_lines(ui, s, lines, out);
+            });
+        },
+    );
+}
+
+/// The lines of the "Not in the total" strip.
+fn class_lines(
+    ui: &mut Ui,
+    s: &UsageSummary,
+    lines: Vec<words::ClassLine>,
+    out: &mut Vec<UiAction>,
+) {
+    let look = look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    for line in lines {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE_H), Sense::hover());
         let resp = ui.interact(
             r,

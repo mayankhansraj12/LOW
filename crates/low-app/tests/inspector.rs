@@ -1267,8 +1267,11 @@ fn the_context_tab_numbers_equal_the_meter_fixture() {
     snap.meter = fixture_meter();
     let mut h = harness_of(snap, InspectorTab::Context);
     h.run();
+    assert!(
+        !label_containing(&h, "epoch"),
+        "no epoch before a compaction"
+    );
     for label in [
-        "epoch 0",
         "6.1K of 32.8K tokens · 19 %",
         "Warns at 70 % · compacts at 90 %",
     ] {
@@ -1311,11 +1314,16 @@ fn the_context_tab_numbers_equal_the_meter_fixture() {
             command: Command::Compact
         }]
     );
-    click(&mut h, Role::Button, "Clear\u{2026}");
+    // The rest are in the `more` menu; "Clear…" asks first there too.
+    let more = low_app::ui::inspector::context::MORE;
+    click(&mut h, Role::Button, more);
+    click(&mut h, Role::MenuItem, "Clear\u{2026}");
     assert!(label_containing(&h, "Start fresh in this session?"));
     click(&mut h, Role::Button, "Clear");
-    click(&mut h, Role::Button, "Reload memory files");
-    click(&mut h, Role::Button, "Full report");
+    click(&mut h, Role::Button, more);
+    click(&mut h, Role::MenuItem, "Reload memory files");
+    click(&mut h, Role::Button, more);
+    click(&mut h, Role::MenuItem, "Full report");
     let commands: Vec<Command> = ops(&h)
         .into_iter()
         .filter_map(|op| match op {
@@ -1418,7 +1426,7 @@ fn the_plan_tab_follows_todos() {
     snap.mode = PermissionMode::Plan;
     let mut h = harness_of(snap, InspectorTab::Plan);
     h.run();
-    assert!(has_label(&h, "2 of 5 done"));
+    assert!(has_label(&h, "2 done"));
     let progress = h
         .query_by_role_and_label(Role::ProgressIndicator, names::PLAN)
         .unwrap();
@@ -1430,10 +1438,11 @@ fn the_plan_tab_follows_todos() {
     );
     assert_eq!(items[0].1.as_deref(), Some("done"));
     assert_eq!(items[4].1.as_deref(), Some("pending"));
+    // Only pending rows have the menu (and a drag handle).
     assert_eq!(
         h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
             .count(),
-        5
+        2
     );
     assert!(has_label(
         &h,
@@ -1458,9 +1467,9 @@ fn the_plan_tab_follows_todos() {
 fn an_edited_todo_sends_edit_todos() {
     let mut h = harness_of(plan_snapshot(), InspectorTab::Plan);
     h.run();
-    // Edit, from the row's "Step actions".
+    // Edit, from the row's "Step actions" (pending rows only: the 4th is the first).
     h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
-        .nth(3)
+        .next()
         .unwrap()
         .click();
     h.run();
@@ -1491,7 +1500,7 @@ fn an_edited_todo_sends_edit_todos() {
     );
     // Move down, Skip and Remove, from the menu.
     h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
-        .nth(3)
+        .next()
         .unwrap()
         .click();
     h.run();
@@ -1499,7 +1508,7 @@ fn an_edited_todo_sends_edit_todos() {
     let moved = edits(&h).pop().unwrap();
     assert_eq!((moved[3].0, moved[4].0), (5, 4));
     h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
-        .nth(4)
+        .nth(1)
         .unwrap()
         .click();
     h.run();
@@ -1511,7 +1520,9 @@ fn an_edited_todo_sends_edit_todos() {
         .click();
     h.run();
     click(&mut h, Role::MenuItem, "Remove");
-    assert_eq!(edits(&h).pop().unwrap().len(), 4);
+    let left = edits(&h).pop().unwrap();
+    assert_eq!(left.len(), 4);
+    assert!(left.iter().all(|t| t.0 != 5), "the pending row went");
     // The engine's list comes back: it is the one shown.
     h.state_mut().state.todos = vec![Todo {
         id: 9,
@@ -1598,6 +1609,81 @@ fn a_row_that_ran_scrolls_the_transcript_to_its_step() {
     assert_eq!(rows[2].1.as_deref(), Some("in progress, 0:02, 1 action"));
     click(&mut h, Role::Button, "Update the test");
     assert!(h.state().out.contains(&InspectorAction::Reveal(1)));
+    // The live step shows its last rows; each goes to its place in the transcript.
+    click(&mut h, Role::Button, "read tests/parser.rs");
+    assert!(h.state().out.contains(&InspectorAction::Reveal(1)));
+}
+
+/// A done step opens what it did: its calls as rows, each a way to the transcript.
+#[test]
+fn a_done_step_lists_its_steps() {
+    let mut h = harness_of(plan_snapshot(), InspectorTab::Plan);
+    let todo = |call: &str, list: &str| {
+        [
+            Event::ToolStarted {
+                call: call.into(),
+                name: "todo".into(),
+                title: "todo (5 items)".into(),
+                label: None,
+            },
+            Event::ToolOutput {
+                call: call.into(),
+                chunk: list.into(),
+            },
+            Event::ToolFinished {
+                call: call.into(),
+                summary: low_types::ToolSummary {
+                    ok: true,
+                    title: "todo (5 items)".into(),
+                    ..Default::default()
+                },
+            },
+        ]
+    };
+    let mut events = todo("t1", "[x] Read the lexer\n[x] Fix peek\n[~] Update the test\n[ ] Run the tests\n[ ] Write the changelog").to_vec();
+    for (call, title) in [
+        ("c1", "read tests/parser.rs"),
+        ("c2", "edit tests/parser.rs"),
+    ] {
+        events.push(Event::ToolStarted {
+            call: call.into(),
+            name: title.split(' ').next().unwrap().into(),
+            title: title.into(),
+            label: None,
+        });
+        events.push(Event::ToolFinished {
+            call: call.into(),
+            summary: low_types::ToolSummary {
+                ok: true,
+                title: title.into(),
+                elapsed_ms: 1200,
+                ..Default::default()
+            },
+        });
+    }
+    events.extend(todo("t2", "[x] Read the lexer\n[x] Fix peek\n[x] Update the test\n[~] Run the tests\n[ ] Write the changelog"));
+    for ev in &events {
+        h.state_mut().state.apply(ev);
+    }
+    h.state_mut().state.todos[2].status = TodoStatus::Done;
+    h.state_mut().state.todos[3].status = TodoStatus::InProgress;
+    h.run();
+    assert!(
+        h.query_by_label("edit tests/parser.rs").is_none(),
+        "folded at rest: its summary line"
+    );
+    click(&mut h, Role::Button, "Update the test");
+    assert!(h.query_by_label("read tests/parser.rs").is_some());
+    click(&mut h, Role::Button, "edit tests/parser.rs");
+    assert!(h.state().out.contains(&InspectorAction::Reveal(2)));
+    // A pending row moves with Alt+Down: the new list goes out.
+    let row = h.get_by_role_and_label(Role::Button, "Write the changelog");
+    row.focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, Key::ArrowUp);
+    h.run();
+    let moved = edits(&h).pop().expect("an edit");
+    assert_eq!(moved[3].1, "Write the changelog");
 }
 
 #[test]
@@ -1629,11 +1715,19 @@ fn the_model_tab_describes_the_model_and_the_session() {
     ] {
         assert!(has_label(&h, label), "{label}");
     }
+    // The 2 x 2 tiles (D2-09), each a group read as "{value}, {note}".
     for (label, value) in [
         ("Turns", "1"),
         ("Requests", "1"),
-        ("Input tokens", "4.7K · 0 cached"),
-        ("Output tokens", "998"),
+        ("Input", "4.7K, 0 cached"),
+        ("Output", "998"),
+    ] {
+        let tile = h
+            .query_by_role_and_label(Role::Group, label)
+            .unwrap_or_else(|| panic!("{label}"));
+        assert_eq!(tile.value().as_deref(), Some(value), "{label}");
+    }
+    for (label, value) in [
         ("Time reading", "11.4 s"),
         ("Time writing", "21.4 s"),
         ("Started", "2026-11-27 09:15"),
@@ -1641,6 +1735,9 @@ fn the_model_tab_describes_the_model_and_the_session() {
     ] {
         assert_eq!(value_of(&h, label).as_deref(), Some(value), "{label}");
     }
+    // No server is known and the overview has none running: the state is "—".
+    assert!(has_label(&h, "—"));
+    assert!(!has_label(&h, "Stopped"));
     click(&mut h, Role::Button, "Copy session id");
     click(&mut h, Role::Button, "Copy resume command");
     click(&mut h, Role::Button, "Open the model manager");
@@ -1949,4 +2046,52 @@ fn model_repaint_delay(h: &Harness<'_, ModelFx>) -> Duration {
         .get(&egui::ViewportId::ROOT)
         .map(|v| v.repaint_delay)
         .unwrap_or(Duration::MAX)
+}
+
+/// Changes that arrive while the Review list is scrolled away wait behind a pill at the
+/// panel's bottom (plan-design-pass D2-18); "Show" goes back to the top.
+#[test]
+fn changes_arriving_while_scrolled_away_wait_behind_a_pill() {
+    use low_app::ui::inspector::changes::{changed_since, pill_words};
+    let base = vec![("a.rs".to_string(), 1)];
+    assert_eq!(changed_since(&base, &base), 0);
+    assert_eq!(
+        changed_since(&base, &[("a.rs".into(), 2), ("b.rs".into(), 1)]),
+        2
+    );
+    assert_eq!(pill_words(1), "1 file changed · Show");
+    assert_eq!(pill_words(3), "3 files changed · Show");
+
+    let mut h = harness_sized(
+        snapshot(vec![lexer(), peek()]),
+        InspectorTab::Review,
+        0.25,
+        vec2(400.0, 260.0),
+    );
+    h.run();
+    apply(&mut h, lexer_diff());
+    apply(&mut h, diff_of("tests/lexer_peek.rs"));
+    assert!(h.query_by_label("1 file changed · Show").is_none());
+    // Scroll away from the top.
+    h.hover_at(egui::pos2(200.0, 180.0));
+    for _ in 0..6 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        });
+        h.step();
+    }
+    h.run();
+    h.state_mut()
+        .state
+        .changes
+        .push(file("README.md", false, 2, 0));
+    h.run();
+    let pill = h.get_by_label("1 file changed · Show");
+    pill.click();
+    h.run();
+    assert!(h.query_by_label("1 file changed · Show").is_none());
 }

@@ -1415,6 +1415,22 @@ fn unit_word(unit: SeriesUnit) -> &'static str {
 
 /// The chart's accessible name: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25
 /// Nov"; "Tokens per week, 23 to 29 Nov. No usage" when every bucket is empty.
+/// The chart card's title, which names the metric (D2-06: the tiles choose it): "Cost by
+/// day", "Tokens by hour".
+pub fn chart_title(metric: ChartMetric, unit: SeriesUnit) -> String {
+    format!("{} by {}", metric.label(), unit_word(unit))
+}
+
+/// The noun of a stacking for the legend's footnote ("model"); `None` unstacked.
+pub fn stack_noun(by: Option<low_types::SeriesBy>) -> Option<&'static str> {
+    use low_types::SeriesBy;
+    by.map(|b| match b {
+        SeriesBy::Model => "model",
+        SeriesBy::Project => "project",
+        SeriesBy::Kind => "kind",
+    })
+}
+
 pub fn chart_name(s: &UsageSummary, metric: ChartMetric, now: bool) -> String {
     let (series, unit) = chart_series(s);
     let mut name = format!(
@@ -2571,6 +2587,20 @@ pub fn waterfall_spoken(records: &[UsageRecord]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chart_title_names_the_metric_the_tiles_chose() {
+        assert_eq!(
+            chart_title(ChartMetric::Cost, SeriesUnit::Day),
+            "Cost by day"
+        );
+        assert_eq!(
+            chart_title(ChartMetric::Tokens, SeriesUnit::Hour),
+            "Tokens by hour"
+        );
+        assert_eq!(stack_noun(Some(low_types::SeriesBy::Model)), Some("model"));
+        assert_eq!(stack_noun(None), None);
+    }
     use low_types::{UsageGroup, UsagePage};
     use serde_json::Value;
 

@@ -26,7 +26,6 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
     };
     let look = look(ui);
     let c = look.colors();
-    let ink = bars::chart_ink(&look);
     let spoken = h.spoken();
     let group = ui.scope_builder(
         egui::UiBuilder::new()
@@ -55,7 +54,7 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
                             (room * *v as f32 / total as f32).round().max(1.0)
                         };
                         let seg = Rect::from_min_size(pos2(x, r.top()), vec2(w, 8.0));
-                        ui.painter().rect_filled(seg, 4.0, ink.of(p.ink()));
+                        ui.painter().rect_filled(seg, 4.0, health_ink(&look, *p));
                         x += w + 2.0;
                     }
                 }
@@ -63,7 +62,7 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for (p, v) in parts {
                         let (sr, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
-                        bars::swatch(ui, sr.center(), ink.of(p.ink()));
+                        bars::swatch(ui, sr.center(), health_ink(&look, p));
                         text(ui, p.label(), Type::Small, c.text_muted);
                         text(ui, &format::count(v), Type::Small, c.text);
                         ui.add_space(8.0);
@@ -104,6 +103,19 @@ pub(super) fn show(ui: &mut Ui, s: &UsageSummary) {
     let id = group.response.id;
     ui.ctx()
         .accesskit_node_builder(id, |n| n.set_value(spoken.clone()));
+}
+
+/// Cache health's colours (D2-06): cached in `accent`, uncached input in `ink`, cache
+/// writes a step down the ink ramp, avoidable misses in `warning`; never the saturated
+/// series slot that made uncached the loudest thing on the page.
+fn health_ink(look: &crate::ui::theme::Look, p: BarPart) -> egui::Color32 {
+    let c = look.colors();
+    match p {
+        BarPart::Cached => c.accent,
+        BarPart::Missed => c.warning,
+        BarPart::CacheWrite => look.ink_ramp(2),
+        _ => c.ink,
+    }
 }
 
 /// "What is this?": docs/caching.md, in three paragraphs.

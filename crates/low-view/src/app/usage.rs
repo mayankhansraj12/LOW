@@ -37,24 +37,36 @@ pub enum Column {
     Cached,
     /// Output tokens.
     Written,
+    /// Tokens read and written each turn (L-07, `UsageTotals.turns`).
+    PerTurn,
     Time,
     Cost,
 }
 
 impl Column {
-    pub const ALL: [Column; 7] = [
+    pub const ALL: [Column; 8] = [
         Column::Name,
         Column::Requests,
         Column::Read,
         Column::Cached,
         Column::Written,
+        Column::PerTurn,
         Column::Time,
         Column::Cost,
     ];
 
     pub fn label(self) -> &'static str {
-        let i = Column::ALL.iter().position(|c| *c == self).unwrap_or(0);
-        crate::usage::TABLE_COLUMNS[i]
+        let t = &crate::usage::TABLE_COLUMNS;
+        match self {
+            Column::Name => t[0],
+            Column::Requests => t[1],
+            Column::Read => t[2],
+            Column::Cached => t[3],
+            Column::Written => t[4],
+            Column::PerTurn => crate::usage::PER_TURN_COLUMN,
+            Column::Time => t[5],
+            Column::Cost => t[6],
+        }
     }
 }
 
@@ -254,6 +266,10 @@ fn sort_value(r: &UsageRow, c: Column, now: bool) -> f64 {
                 t.usage.cache_read as f64 / p as f64
             }
         }
+        Column::PerTurn => match t.turns.filter(|n| *n > 0) {
+            Some(n) => (t.usage.prompt_total() + t.usage.output) as f64 / n as f64,
+            None => -1.0,
+        },
         Column::Time => t.wall_ms as f64,
         Column::Cost => {
             let c = if now {

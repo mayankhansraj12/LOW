@@ -2,16 +2,19 @@
 //! costs.
 //!
 //! ```text
-//! Context                                         epoch 2
-//! [==========|                             :       :     ]     bar 8 high
-//! 18.2K of 64K tokens · 28 %
+//! Context                                 Compacted 2 times
+//! 18.2K of 64K tokens · 28 %                                       the total in `metric`
+//! [####|###|##|#                       :       :     ]     one stacked meter, 8 high
 //! Warns at 70 % · compacts at 90 %
-//! Tool results          9.1K  ============
+//! #  Tool results                          9.1K   50 %     a swatch of the ink ramp
 //! Cached on the server            17.9K
 //! Pins
 //!  1  Always run cargo fmt before finishing        [x]
-//! [Compact…]  [Clear…]  [Reload memory files]  [Full report]
-//! ```
+//! [Compact…]  [...]                                        Clear…, Reload memory files,
+//! ```                                                      Full report
+//!
+//! (plan-design-pass 2.3, D2-08: "epoch 0" is not shown; one soft button and a `more`
+//! menu.)
 //!
 //! The numbers come from the session's context meter through [`ContextFacts`], whose
 //! words are the macOS app's (`ContextFacts.swift`), so both apps say the same.
@@ -19,7 +22,7 @@
 use super::{InspectorAction, InspectorInput, fact, heading, text};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{self, Fit, Type, look};
-use crate::ui::widgets::{Button, IconButton, Popover, scroll};
+use crate::ui::widgets::{Button, IconButton, Menu, MenuEntry, Popover, scroll};
 use egui::{Align, Layout, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use low_types::{Categories, Command, ContextMeter, Op, Pin};
 use low_view::format::{self, MeterState};
@@ -31,7 +34,6 @@ pub const CLEAR_PROMPT: &str = "Start fresh in this session? The conversation le
 
 /// The bar is 8 high (6.1.5) and its category bars 4.
 const BAR_H: f32 = 8.0;
-const CATEGORY_BAR_H: f32 = 4.0;
 
 /// One category of what fills the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +49,7 @@ pub struct Category {
 /// The numbers and words of the Context tab, from a context meter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextFacts {
-    /// "epoch 2".
+    /// "Compacted 2 times"; empty before the first compaction.
     pub epoch: String,
     pub state: MeterState,
     /// `used / window`, 0 to 1, and the marks at `warn_at` and `compact_at` when known.
@@ -154,7 +156,7 @@ impl ContextFacts {
             _ => {}
         }
         ContextFacts {
-            epoch: format!("epoch {}", m.epoch),
+            epoch: compacted(m.epoch),
             state,
             fill: frac(m.used).unwrap_or(0.0),
             warn_mark: frac(m.warn_at).filter(|_| m.warn_at > 0),
@@ -166,6 +168,15 @@ impl ContextFacts {
             spoken,
             reread,
         }
+    }
+}
+
+/// "Compacted 2 times", "Compacted once"; nothing before the first (no "epoch 0").
+pub fn compacted(epoch: u32) -> String {
+    match epoch {
+        0 => String::new(),
+        1 => "Compacted once".to_string(),
+        n => format!("Compacted {n} times"),
     }
 }
 
@@ -205,17 +216,18 @@ pub(super) fn show(ui: &mut Ui, input: &InspectorInput<'_>, out: &mut Vec<Inspec
                 ui.set_width((ui.available_width() - pad).max(0.0));
                 ui.spacing_mut().item_spacing.y = t.space.sp6;
                 let w = ui.available_width();
-                // The heading, and the epoch at its right.
+                // The heading, and the compactions at its right.
                 ui.horizontal(|ui| {
                     heading(ui, "Context", Type::UiStrong, c.text_strong);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let f = look.numbers_format(Type::Small, c.text_muted);
-                        super::text_in(ui, &facts.epoch, f, Fit::Extend);
-                    });
+                    if !facts.epoch.is_empty() {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let f = look.numbers_format(Type::Small, c.text_muted);
+                            super::text_in(ui, &facts.epoch, f, Fit::Extend);
+                        });
+                    }
                 });
+                total(ui, &state.meter, &facts);
                 bar(ui, &facts);
-                let f = look.numbers_format(Type::Small, c.text);
-                super::text_in(ui, &facts.usage, f, Fit::Truncate(w));
                 if let Some(marks) = &facts.marks {
                     let f = look.numbers_format(Type::Small, c.text_muted);
                     super::text_in(ui, marks, f, Fit::Truncate(w));
@@ -237,9 +249,38 @@ pub(super) fn show(ui: &mut Ui, input: &InspectorInput<'_>, out: &mut Vec<Inspec
     });
 }
 
-/// The context meter at full width (6.1.5): 8 high, track `border` (an outline in the
-/// high-contrast profile), the fill in `meter_ok`, `meter_warn` or `meter_crit`, and 1 pt
-/// marks in `text_disabled` at `warn_at` and `compact_at`.
+/// The total in `metric` ("18.2K"), then " of 64K tokens · 28 %" in `small`; read as one
+/// label, the usage line.
+fn total(ui: &mut Ui, m: &ContextMeter, facts: &ContextFacts) {
+    let look = look(ui);
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let used = format::tokens(m.used);
+    let rest = facts
+        .usage
+        .strip_prefix(used.as_str())
+        .unwrap_or(&facts.usage)
+        .to_string();
+    let big = look.layout_numbers(&ctx, used, Type::Metric, c.text_strong, Fit::Extend);
+    let small = look.layout_numbers(&ctx, rest, Type::Small, c.text_muted, Fit::Extend);
+    let h = big.size().y;
+    let w = big.size().x + small.size().x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.galley(rect.min, big.clone(), c.text_strong);
+        // On the metric's baseline, near enough: the bottoms of the two lines.
+        let y = rect.bottom() - small.size().y - 3.0;
+        p.galley(pos2(rect.left() + big.size().x, y), small, c.text_muted);
+    }
+    let label = facts.usage.clone();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
+}
+
+/// The context meter at full width (6.1.5, D2-08): one stacked meter 8 high, track
+/// `border` (an outline in the high-contrast profile), the categories as segments in the
+/// ink ramp, largest first, 1 pt apart, and 1 pt marks in `text_disabled` at `warn_at` and
+/// `compact_at`. Over the warning mark the fill is `meter_warn` or `meter_crit`.
 fn bar(ui: &mut Ui, facts: &ContextFacts) {
     let look = look(ui);
     let t = look.tokens();
@@ -259,14 +300,36 @@ fn bar(ui: &mut Ui, facts: &ContextFacts) {
         } else {
             p.rect_filled(rect, r, c.border);
         }
-        let fill = match facts.state {
-            MeterState::Ok => c.meter_ok,
-            MeterState::Warning => c.meter_warn,
-            MeterState::Critical => c.meter_crit,
-        };
         let fw = (facts.fill * w).round();
-        if fw > 0.0 {
-            p.rect_filled(Rect::from_min_size(rect.min, vec2(fw, BAR_H)), r, fill);
+        let known: u32 = facts.categories.iter().map(|k| k.tokens).sum();
+        match facts.state {
+            MeterState::Ok if known > 0 => {
+                // Each category its share of the fill, no segment under 2 pt.
+                let mut x = rect.left();
+                for (i, k) in facts.categories.iter().enumerate() {
+                    let sw = (fw * k.tokens as f32 / known as f32).max(2.0);
+                    let sw = sw.min(rect.left() + fw - x);
+                    if sw <= 0.0 {
+                        break;
+                    }
+                    p.rect_filled(
+                        Rect::from_min_size(pos2(x, rect.top()), vec2(sw, BAR_H)),
+                        r,
+                        look.ink_ramp(i),
+                    );
+                    x += sw + 1.0;
+                }
+            }
+            state => {
+                let fill = match state {
+                    MeterState::Ok => c.meter_ok,
+                    MeterState::Warning => c.meter_warn,
+                    MeterState::Critical => c.meter_crit,
+                };
+                if fw > 0.0 {
+                    p.rect_filled(Rect::from_min_size(rect.min, vec2(fw, BAR_H)), r, fill);
+                }
+            }
         }
         for m in [facts.warn_mark, facts.compact_mark].into_iter().flatten() {
             let x = (rect.left() + (m * w).round()).min(rect.right() - t.stroke.hairline);
@@ -285,8 +348,8 @@ fn bar(ui: &mut Ui, facts: &ContextFacts) {
     });
 }
 
-/// The categories, largest first: the name in `small`, the tokens tabular, and a bar 4
-/// high in `border_strong` whose length is its share of the largest (5.18).
+/// The categories, largest first (D2-08): an 8 x 8 swatch (radius 2) in the ink ramp, the
+/// name in `small`, then at the right the tokens and the share of what is used, tabular.
 fn categories(ui: &mut Ui, categories: &[Category]) {
     let look = look(ui);
     let t = look.tokens();
@@ -294,32 +357,38 @@ fn categories(ui: &mut Ui, categories: &[Category]) {
     let ctx = ui.ctx().clone();
     let w = ui.available_width();
     let gap = t.space.sp8;
-    let name_w = categories
+    let used: u32 = categories.iter().map(|k| k.tokens).sum();
+    let shares: Vec<String> = categories
         .iter()
-        .map(|k| look.text_width(&ctx, k.name, Type::Small))
-        .fold(0.0, f32::max);
-    let value_w = categories
+        .map(|k| format::percent(f64::from(k.tokens), f64::from(used.max(1))))
+        .collect();
+    let share_w = shares
         .iter()
-        .map(|k| look.numbers_width(&ctx, &k.value, Type::Small))
+        .map(|s| look.numbers_width(&ctx, s, Type::Small))
         .fold(0.0, f32::max);
-    let bar_x = name_w + gap + value_w + gap;
-    let bar_w = (w - bar_x).max(0.0);
     let h = look.line(Type::Small);
-    for k in categories {
+    for (i, k) in categories.iter().enumerate() {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         if ui.is_rect_visible(rect) {
             let p = ui.painter();
-            let n = look.layout(&ctx, k.name, Type::Small, c.text, Fit::Extend);
-            p.galley(rect.min, n, c.text);
-            let v = look.layout_numbers(&ctx, k.value.as_str(), Type::Small, c.text, Fit::Extend);
-            let vx = rect.left() + name_w + gap + value_w - v.size().x;
-            p.galley(pos2(vx, rect.top()), v, c.text);
-            let bw = (k.share * bar_w).round().max(1.0);
-            let b = Rect::from_min_size(
-                pos2(rect.left() + bar_x, rect.center().y - CATEGORY_BAR_H / 2.0),
-                vec2(bw, CATEGORY_BAR_H),
+            let sw = Rect::from_center_size(
+                pos2(rect.left() + SWATCH / 2.0, rect.center().y),
+                vec2(SWATCH, SWATCH),
             );
-            p.rect_filled(b, theme::corner(2.0), c.border_strong);
+            p.rect_filled(sw, theme::corner(2.0), look.ink_ramp(i));
+            let n = look.layout(&ctx, k.name, Type::Small, c.text, Fit::Extend);
+            p.galley(pos2(rect.left() + SWATCH + gap, rect.top()), n, c.text);
+            let s = look.layout_numbers(
+                &ctx,
+                shares[i].as_str(),
+                Type::Small,
+                c.text_muted,
+                Fit::Extend,
+            );
+            p.galley(pos2(rect.right() - s.size().x, rect.top()), s, c.text_muted);
+            let v = look.layout_numbers(&ctx, k.value.as_str(), Type::Small, c.text, Fit::Extend);
+            let vx = rect.right() - share_w - gap - v.size().x;
+            p.galley(pos2(vx, rect.top()), v, c.text);
         }
         let (name, value) = (k.name, k.value.clone());
         resp.widget_info(|| WidgetInfo {
@@ -329,6 +398,9 @@ fn categories(ui: &mut Ui, categories: &[Category]) {
         });
     }
 }
+
+/// A category's swatch.
+const SWATCH: f32 = 8.0;
 
 /// The pinned notes: each with its number and a small `close` button, "Unpin", which sends
 /// `Command::Unpin`. Without pins the section is left out.
@@ -366,8 +438,9 @@ fn pins(ui: &mut Ui, pins: &[Pin], out: &mut Vec<InspectorAction>) {
     }
 }
 
-/// "Compact…" and "Clear…" ask first in a popover; "Reload memory files" and "Full report"
-/// send their commands. While a turn runs they wait for it, which their tooltips say.
+/// One soft button, "Compact…", which asks first in a popover, and a `more` menu: "Clear…"
+/// (which asks first too), "Reload memory files" and "Full report" (D2-08). While a turn
+/// runs they wait for it, which the tooltip says.
 fn commands(ui: &mut Ui, facts: &ContextFacts, busy: bool, out: &mut Vec<InspectorAction>) {
     let t = look(ui).tokens();
     let tip = |b: Button<'static>| if busy { b.tooltip(WAITS_FOR_TURN) } else { b };
@@ -384,7 +457,21 @@ fn commands(ui: &mut Ui, facts: &ContextFacts, busy: bool, out: &mut Vec<Inspect
             }
             Popover::close(ui.ctx(), compact.id);
         }
-        let clear = ui.add(tip(Button::new("Clear\u{2026}").small()));
+        let more = ui.add(IconButton::new(Icon::More, MORE).small().menu());
+        let entries = [
+            MenuEntry::item("Clear\u{2026}"),
+            MenuEntry::item("Reload memory files"),
+            MenuEntry::item("Full report"),
+        ];
+        // "Clear…" asks in a popover at the menu's button; its anchor is never clicked, so
+        // only the menu opens it.
+        let clear = ui.interact(more.rect, more.id.with("clear"), Sense::hover());
+        match Menu::new(&entries).name(MORE).show(ui, &more) {
+            Some(0) => Popover::open(ui.ctx(), clear.id),
+            Some(1) => out.push(command(Command::MemoryReload)),
+            Some(2) => out.push(command(Command::ContextReport)),
+            _ => {}
+        }
         if let Some(yes) = Popover::new(&clear, "Clear")
             .show(ui, |ui| ask(ui, CLEAR_PROMPT, "Clear", true))
             .flatten()
@@ -394,17 +481,11 @@ fn commands(ui: &mut Ui, facts: &ContextFacts, busy: bool, out: &mut Vec<Inspect
             }
             Popover::close(ui.ctx(), clear.id);
         }
-        if ui
-            .add(tip(Button::new("Reload memory files").small()))
-            .clicked()
-        {
-            out.push(command(Command::MemoryReload));
-        }
-        if ui.add(tip(Button::new("Full report").small())).clicked() {
-            out.push(command(Command::ContextReport));
-        }
     });
 }
+
+/// The name of the Context tab's `more` button.
+pub const MORE: &str = "More context actions";
 
 fn command(command: Command) -> InspectorAction {
     InspectorAction::Op(Op::Command { command })
@@ -498,7 +579,9 @@ mod tests {
     #[test]
     fn the_facts_follow_section_6_1_5() {
         let f = ContextFacts::of(&meter(18_200), true);
-        assert_eq!(f.epoch, "epoch 2");
+        assert_eq!(f.epoch, "Compacted 2 times");
+        assert_eq!(compacted(0), "");
+        assert_eq!(compacted(1), "Compacted once");
         assert_eq!(f.usage, "18.2K of 64K tokens · 28 %");
         assert_eq!(f.marks.as_deref(), Some("Warns at 70 % · compacts at 90 %"));
         let cats: Vec<String> = f

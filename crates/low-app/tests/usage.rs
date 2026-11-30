@@ -312,7 +312,7 @@ impl Page {
 
 fn harness(model: AppModel) -> Harness<'static, Page> {
     let mut h = Harness::builder()
-        .with_size(vec2(1180.0, 1400.0))
+        .with_size(vec2(1180.0, 1700.0))
         .with_max_steps(12)
         .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
         .build_ui_state(|ui, p: &mut Page| p.show(ui), Page::new(model));
@@ -635,7 +635,7 @@ fn the_tiles_read_their_value_and_note_and_set_the_chart() {
     );
     assert_eq!(
         value_of(&h, Role::Button, "Cache").as_deref(),
-        Some("62 percent cached, saved $13.95")
+        Some("62 percent cached, saved $13.95, writes 61K")
     );
     assert_eq!(
         value_of(&h, Role::Button, "Speed").as_deref(),
@@ -1150,9 +1150,11 @@ fn the_status_line_and_the_inspector_say_who_pays() {
             .find(|(k, _)| *k == l)
             .map(|(_, v)| v.clone())
     };
-    assert_eq!(row("Input tokens").as_deref(), Some("49.8K · 48K cached"));
+    let tile = |l: &str| f.tiles.iter().find(|t| t.label == l).cloned().unwrap();
+    assert_eq!(tile("Input").value.as_deref(), Some("49.8K"));
+    assert_eq!(tile("Input").note, "48K cached");
     assert_eq!(row("Cache writes").as_deref(), Some("900"));
-    assert_eq!(row("Output tokens").as_deref(), Some("412"));
+    assert_eq!(tile("Output").value.as_deref(), Some("412"));
     assert_eq!(row("Reasoning tokens").as_deref(), Some("120"));
 }
 
@@ -1269,4 +1271,34 @@ fn the_page_says_what_usage_format_json_says() {
     let session = records("records").session.unwrap();
     let totals = low_view::usage::session_totals(&session.totals, session.billing);
     assert!(has_value(&h, &totals), "{totals}");
+}
+
+/// D2-06's rules on the page's own data: bars are `clamp(slot × 0.6, 6, 40)` wide, and the
+/// legend lists only the series above zero in the metric.
+#[test]
+fn bars_are_6_to_40_wide_and_the_legend_lists_only_series_above_zero() {
+    use low_view::usage::{ChartMetric, bars, chart_series, legend};
+    let s = summary("by_model");
+    let (series, _) = chart_series(&s);
+    for width in [120.0, 880.0, 4000.0] {
+        let b = bars(&series, ChartMetric::Cost, false, None, width, 120.0);
+        let slot = width / series.len().max(1) as f32;
+        for r in &b.rects {
+            if slot >= 10.0 {
+                assert!((6.0..=40.0).contains(&r.w), "a bar {} wide in {width}", r.w);
+            } else {
+                assert!(r.w <= slot, "a bar wider than its slot");
+            }
+        }
+    }
+    let l = legend(&s.series_groups, ChartMetric::Cost, false);
+    for &i in &l.shown {
+        let g = &s.series_groups[i];
+        assert!(
+            g.totals.cost_usd.unwrap_or(0.0) > 0.0 || g.totals.api_equiv_usd.unwrap_or(0.0) > 0.0,
+            "{} is listed with nothing in the metric",
+            g.label
+        );
+    }
+    assert_eq!(l.shown.len() + l.left_out.len(), s.series_groups.len());
 }

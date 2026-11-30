@@ -10,6 +10,7 @@
 use super::{card, usage};
 use crate::ui::pages::models::{text, wrapped};
 use crate::ui::theme::{Fit, Type, look};
+use crate::ui::widgets::bars::{StackedBar, StackedPart};
 use crate::ui::widgets::{Button, Skeleton};
 use egui::{Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use low_types::{ProjectId, UsageRecord, UsageRow};
@@ -27,8 +28,12 @@ const ROW_H: f32 = 32.0;
 /// The widths of the request columns (`low_view::usage::REQUEST_COLUMNS`, in order). The
 /// model takes what is left.
 const COL_W: [f32; 12] = [
-    44.0, 76.0, 0.0, 68.0, 100.0, 60.0, 64.0, 52.0, 68.0, 64.0, 52.0, 60.0,
+    44.0, 84.0, 0.0, 68.0, 100.0, 60.0, 64.0, 52.0, 68.0, 64.0, 52.0, 60.0,
 ];
+/// The model column is at least this wide (D2-06), shown without its vendor prefix.
+const MODEL_MIN_W: f32 = 120.0;
+/// A row's stacked bar of its tokens: 120 wide (`STACK_ROW_W`), at the row's right.
+const ROW_BAR_W: f32 = crate::ui::widgets::bars::STACK_ROW_W;
 /// The waterfall's bars.
 const WATERFALL_H: f32 = 72.0;
 
@@ -87,7 +92,8 @@ pub(super) fn show(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                     id: id.clone(),
                 });
             }
-            if ui.add(Button::new(COPY_RESUME).small().ghost()).clicked() {
+            // The same shape as "Open session" (D2-06).
+            if ui.add(Button::new(COPY_RESUME).small()).clicked() {
                 out.push(UiAction::CopyResumeCommand(id.clone()));
             }
         });
@@ -149,7 +155,7 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
                 })
                 .collect();
             let fixed: f32 = shown.iter().map(|(_, w)| w).sum();
-            let model_w = (w - fixed - 24.0).max(60.0);
+            let model_w = (w - fixed - 24.0 - ROW_BAR_W - 8.0).max(MODEL_MIN_W);
             let lay = |r: Rect| -> Vec<(&str, Rect)> {
                 let mut x = r.left() + 12.0;
                 shown
@@ -186,9 +192,34 @@ fn requests(ui: &mut Ui, model: &AppModel, records: &[UsageRecord], _out: &mut V
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
+                // The request's tokens as one 120 pt stacked bar inside its row: cached,
+                // uncached input, cache writes and output, no segment under 2 pt.
+                let u = &r.usage;
+                let parts = [
+                    StackedPart::new("Cached", u.cache_read as f64, ""),
+                    StackedPart::new("Input", u.input as f64, ""),
+                    StackedPart::new("Cache writes", u.cache_write as f64, ""),
+                    StackedPart::new("Output", u.output as f64, ""),
+                ];
+                let bar = Rect::from_min_size(
+                    pos2(rect.right() - 12.0 - ROW_BAR_W, rect.top()),
+                    vec2(ROW_BAR_W, rect.height()),
+                );
+                ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(bar)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                )
+                .add(StackedBar::new(&parts).row());
                 for (n, cr) in lay(rect) {
                     let Some(&(_, v)) = cells.iter().find(|(k, _)| *k == n) else {
                         continue;
+                    };
+                    // The model without its vendor prefix ("claude-opus-5-5").
+                    let v = if n == "Model" {
+                        v.split_once('/').map_or(v, |(_, m)| m)
+                    } else {
+                        v
                     };
                     let (ty, ink) = match n {
                         "Kind" | "Cost" | "Speed" | "First token" | "Took" => {

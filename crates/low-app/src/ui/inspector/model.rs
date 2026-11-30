@@ -15,11 +15,11 @@
 use super::{InspectorAction, InspectorInput, fact, heading, text};
 use crate::ui::a11y::names;
 use crate::ui::icons::{Glyph, Icon};
-use crate::ui::theme::{Fit, Type, look};
+use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{
-    Button, Card, Chip, Disclosure, FitBar, IconButton, MemoryParts, Popover, scroll,
+    Button, Card, Chip, Disclosure, FitBar, IconButton, MemoryParts, Popover, StatTile, scroll,
 };
-use egui::{Align, Layout, Ui, vec2};
+use egui::{Align, Layout, Rect, Sense, Ui, pos2, vec2};
 use low_types::{ReasoningLevel, ServerStatus};
 use low_view::AppState;
 use low_view::app::usage::UsageAction;
@@ -161,8 +161,25 @@ pub struct ModelFacts {
     /// "No price for this model" (`low_view::usage::session_cost`); `None` for a local model
     /// of a host that does not say.
     pub cost: Option<String>,
-    /// The "This session" card.
+    /// The "This session" card's 2 x 2 tiles (D2-09): turns, requests, input with its
+    /// cached share, output; `None` is not known ("—"), never 0.
+    pub tiles: Vec<Tile>,
+    /// Where the time went: reading, writing and tools, in milliseconds, with their words;
+    /// `None` before the first turn.
+    pub times: Option<[(&'static str, f64, String); 3]>,
+    /// The card's other facts: the cost, the price, when it started and its folder.
     pub session: Vec<(&'static str, String)>,
+}
+
+/// A stat tile of the "This session" card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub label: &'static str,
+    pub value: Option<String>,
+    /// Under the value: "1.8K cached" for input.
+    pub note: String,
+    /// The input's cached share, 0 to 1: a 4 pt bar under its value.
+    pub share: Option<f32>,
 }
 
 impl ModelFacts {
@@ -214,16 +231,57 @@ impl ModelFacts {
             (context, Vec::new())
         };
         let ms = |v: f64| v.max(0.0).round() as u64;
-        let mut session = vec![
-            ("Turns", format::count(s.turns)),
-            ("Requests", format::count(s.requests)),
+        // Before the first turn nothing is known: "—", never a row of zeros (bug 14).
+        let known = s.turns > 0 || s.requests > 0;
+        let u = &s.usage;
+        let input = u.prompt_total();
+        let tiles = vec![
+            Tile {
+                label: "Turns",
+                value: known.then(|| format::count(s.turns)),
+                note: String::new(),
+                share: None,
+            },
+            Tile {
+                label: "Requests",
+                value: known.then(|| format::count(s.requests)),
+                note: String::new(),
+                share: None,
+            },
+            Tile {
+                label: "Input",
+                value: known.then(|| format::tokens(input)),
+                note: if known {
+                    format!("{} cached", format::tokens(u.cache_read))
+                } else {
+                    String::new()
+                },
+                share: (known && input > 0)
+                    .then(|| (u.cache_read as f32 / input as f32).clamp(0.0, 1.0)),
+            },
+            Tile {
+                label: "Output",
+                value: known.then(|| format::tokens(u.output)),
+                note: String::new(),
+                share: None,
+            },
         ];
-        session.extend(format::token_facts(&s.usage));
-        session.extend([
-            ("Time reading", format::took(ms(s.read_ms))),
-            ("Time writing", format::took(ms(s.gen_ms))),
-            ("Time in tools", format::took(s.tool_ms)),
-        ]);
+        let times = known.then(|| {
+            [
+                ("Time reading", s.read_ms, format::took(ms(s.read_ms))),
+                ("Time writing", s.gen_ms, format::took(ms(s.gen_ms))),
+                ("Time in tools", s.tool_ms as f64, format::took(s.tool_ms)),
+            ]
+        });
+        let mut session = Vec::new();
+        if u.cache_write > 0 {
+            session.push(("Cache writes", format::tokens(u.cache_write)));
+        } else if known && u.cache_write_reported == Some(false) {
+            session.push(("Cache writes", format::UNKNOWN.to_string()));
+        }
+        if let Some(r) = u.reasoning.filter(|r| *r > 0) {
+            session.push(("Reasoning tokens", format::tokens(r)));
+        }
         if let Some(c) = &cost {
             session.push(("Cost", c.clone()));
         }
@@ -243,6 +301,8 @@ impl ModelFacts {
             detail,
             speeds,
             cost,
+            tiles,
+            times,
             session,
         }
     }
@@ -311,11 +371,13 @@ fn model_card(
             if !facts.provider.is_empty() {
                 ui.add(Chip::new(facts.provider.as_str()).quiet());
             }
-            if input.local
-                && let Some(sv) = input.server
-            {
+            if input.local {
+                let shown = shown_state(input.server.map(|s| s.state), input.memory.is_some());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(state_chip(sv.state));
+                    match shown {
+                        Some(st) => ui.add(state_chip(st)),
+                        None => ui.add(Chip::new(format::UNKNOWN).quiet()),
+                    };
                 });
             }
         });
@@ -384,6 +446,12 @@ fn model_card(
     });
 }
 
+/// A local model's state as the tab says it: the server's, else the model overview's (a
+/// running server there is Ready), else not known ("—", never "Stopped"; bug 14).
+pub fn shown_state(server: Option<ServerState>, overview_runs: bool) -> Option<ServerState> {
+    server.or(overview_runs.then_some(ServerState::Ready))
+}
+
 /// A local model's state as a chip, as the model manager draws its states (6.5).
 fn state_chip(s: ServerState) -> Chip<'static> {
     let chip = Chip::new(s.word());
@@ -436,6 +504,40 @@ fn session_card(ui: &mut Ui, state: &AppState, facts: &ModelFacts, out: &mut Vec
     Card::new().padded().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = t.space.sp6;
         heading(ui, "This session", Type::SmallStrong, c.text_muted);
+        // Four stat tiles, two by two.
+        let gap = t.space.sp8;
+        let w = ((ui.available_width() - gap) / 2.0).floor();
+        for pair in facts.tiles.chunks(2) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for tile in pair {
+                    let resp = ui.add(
+                        StatTile::new(tile.label, tile.value.as_deref())
+                            .note(tile.note.as_str(), "")
+                            .width(w),
+                    );
+                    if let Some(share) = tile.share {
+                        // The cached share: a 4 pt bar in the note's second line.
+                        let r = resp.rect.shrink(t.space.sp12);
+                        let bar = Rect::from_min_size(
+                            pos2(r.left(), r.bottom() - 6.0),
+                            vec2(r.width(), 4.0),
+                        );
+                        let p = ui.painter();
+                        p.rect_filled(bar, theme::corner(2.0), c.border);
+                        p.rect_filled(
+                            Rect::from_min_size(bar.min, vec2(bar.width() * share, 4.0)),
+                            theme::corner(2.0),
+                            c.ink,
+                        );
+                    }
+                }
+            });
+        }
+        if let Some(times) = &facts.times {
+            ui.add_space(t.space.sp4);
+            time_bar(ui, times);
+        }
         for (label, value) in &facts.session {
             fact(ui, label, value);
         }
@@ -458,6 +560,7 @@ fn session_card(ui: &mut Ui, state: &AppState, facts: &ModelFacts, out: &mut Vec
                 });
             },
         );
+        // Both actions are ghost buttons of the same shape (D2-09).
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = t.space.sp8;
             if ui
@@ -478,6 +581,65 @@ fn session_card(ui: &mut Ui, state: &AppState, facts: &ModelFacts, out: &mut Vec
         });
     });
 }
+
+/// Where the time went (D2-09): one 6 pt bar split into reading, writing and tools in the
+/// ink ramp, then a legend row each (a swatch, the words and the time).
+fn time_bar(ui: &mut Ui, times: &[(&'static str, f64, String); 3]) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    let total: f64 = times.iter().map(|(_, ms, _)| ms.max(0.0)).sum();
+    let (rect, _) = ui.allocate_exact_size(vec2(w, TIME_BAR_H), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let r = theme::corner(TIME_BAR_H / 2.0);
+        p.rect_filled(rect, r, c.border);
+        if total > 0.0 {
+            let mut x = rect.left();
+            for (i, (_, ms, _)) in times.iter().enumerate() {
+                let sw = (rect.width() as f64 * ms.max(0.0) / total) as f32;
+                if sw <= 0.0 {
+                    continue;
+                }
+                let sw = sw.max(2.0).min(rect.right() - x);
+                p.rect_filled(
+                    Rect::from_min_size(pos2(x, rect.top()), vec2(sw, TIME_BAR_H)),
+                    r,
+                    look.ink_ramp(i),
+                );
+                x += sw + 1.0;
+            }
+        }
+    }
+    let h = look.line(Type::Small);
+    for (i, (label, _, words)) in times.iter().enumerate() {
+        let (row, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if ui.is_rect_visible(row) {
+            let p = ui.painter();
+            let sw = Rect::from_center_size(pos2(row.left() + 4.0, row.center().y), vec2(8.0, 8.0));
+            p.rect_filled(sw, theme::corner(2.0), look.ink_ramp(i));
+            let n = look.layout(&ctx, *label, Type::Small, c.text_muted, Fit::Extend);
+            p.galley(
+                pos2(row.left() + 8.0 + t.space.sp8, row.top()),
+                n,
+                c.text_muted,
+            );
+            let v = look.layout_numbers(&ctx, words.as_str(), Type::Small, c.text, Fit::Extend);
+            p.galley(pos2(row.right() - v.size().x, row.top()), v, c.text);
+        }
+        let (label, value) = (*label, words.clone());
+        resp.widget_info(|| egui::WidgetInfo {
+            label: Some(label.to_string()),
+            current_text_value: Some(value.clone()),
+            ..egui::WidgetInfo::new(egui::Role::ListItem)
+        });
+    }
+}
+
+/// The time bar is 6 high.
+const TIME_BAR_H: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {
@@ -517,6 +679,13 @@ mod tests {
             Some("1 other session is waiting for this model")
         );
         assert_eq!(effort(None), "Effort: default");
+        // A state nobody reports reads "—", never "Stopped".
+        assert_eq!(shown_state(None, false), None);
+        assert_eq!(shown_state(None, true), Some(ServerState::Ready));
+        assert_eq!(
+            shown_state(Some(ServerState::Loading), true),
+            Some(ServerState::Loading)
+        );
         assert_eq!(effort(Some(ReasoningLevel::XHigh)), "Effort: extra high");
     }
 }

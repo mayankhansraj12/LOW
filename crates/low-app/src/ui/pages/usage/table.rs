@@ -25,11 +25,22 @@ const COST_W: f32 = 120.0;
 /// The chip of a row with approximate records.
 pub const APPROXIMATE: &str = "Approximate";
 
-/// Which columns fit `width` (Name always does).
-fn columns(width: f32, reprice: bool) -> Vec<Column> {
+/// Which columns fit `width` (Name always does). A column with no value in any row is
+/// left out (D2-06): "Per turn" without turns, Time without any. Narrow windows drop Per
+/// turn first, then Time, then Requests.
+fn columns(width: f32, reprice: bool, rows: &[&UsageRow]) -> Vec<Column> {
     let cost_w = if reprice { COST_W + 60.0 } else { COST_W };
-    let full = 200.0 + 5.0 * NUM_W + cost_w + 2.0 * PAD;
+    let mut full = 200.0 + 5.0 * NUM_W + cost_w + 2.0 * PAD;
     let mut cols = Column::ALL.to_vec();
+    let turns = rows.iter().any(|r| r.totals.turns.is_some_and(|n| n > 0));
+    if !turns || width < full + NUM_W {
+        cols.retain(|c| *c != Column::PerTurn);
+    } else {
+        full += NUM_W;
+    }
+    if rows.iter().all(|r| r.totals.wall_ms == 0) && !rows.is_empty() {
+        cols.retain(|c| *c != Column::Time);
+    }
     if width < full {
         cols.retain(|c| *c != Column::Time);
     }
@@ -77,9 +88,10 @@ pub(super) fn show(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
     }
     let reprice = u.query.reprice;
     let w = ui.available_width();
-    let cols = columns(w, reprice);
-    let merged = merged(w, reprice);
     let rows = u.rows();
+    let refs: Vec<&UsageRow> = rows.iter().map(|r| &**r).collect();
+    let cols = columns(w, reprice, &refs);
+    let merged = merged(w, reprice);
     widgets_table(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         header(ui, &cols, reprice, merged, u.sort, out);
@@ -204,16 +216,19 @@ fn header(
 
 /// A row's cells as words, by column (`low_view::usage::row_cells`).
 fn cells(r: &UsageRow, reprice: bool, merged: bool) -> Vec<(Column, String, Option<String>)> {
-    words::row_cells(&r.totals, r.billing, reprice, merged)
-        .into_iter()
-        .filter_map(|c| {
-            let col = match c.column {
-                words::TOKENS_COLUMN => Column::Read,
-                l => *Column::ALL.iter().find(|x| x.label() == l)?,
-            };
-            Some((col, c.text, c.recorded))
-        })
-        .collect()
+    let mut out: Vec<(Column, String, Option<String>)> =
+        words::row_cells(&r.totals, r.billing, reprice, merged)
+            .into_iter()
+            .filter_map(|c| {
+                let col = match c.column {
+                    words::TOKENS_COLUMN => Column::Read,
+                    l => *Column::ALL.iter().find(|x| x.label() == l)?,
+                };
+                Some((col, c.text, c.recorded))
+            })
+            .collect();
+    out.push((Column::PerTurn, words::per_turn_cell(&r.totals), None));
+    out
 }
 
 #[allow(clippy::too_many_arguments)]

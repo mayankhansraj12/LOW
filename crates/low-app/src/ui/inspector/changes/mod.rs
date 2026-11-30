@@ -363,6 +363,11 @@ pub struct ChangesUi {
     /// Review mode's file rail: its width when dragged, hidden by F.
     rail_w: Option<f32>,
     rail_hidden: bool,
+    /// The changed files as last seen at the top of the list, `(path, edits)`: what
+    /// arrives while the reader is scrolled away is counted against it (the changes pill).
+    pill_base: Option<Vec<(String, u32)>>,
+    /// "Show" on the changes pill: back to the top on the next frame.
+    to_top: bool,
     /// "Discard all…" in the drafts popover asked once.
     discard_asked: bool,
     /// The keys' popover is open (?).
@@ -1077,27 +1082,110 @@ pub(super) fn show(
             .layout(Layout::top_down(Align::Min)),
     );
     body.set_clip_rect(pane.intersect(clip));
-    crate::ui::widgets::scroll::show(
-        &mut body,
-        crate::ui::widgets::scroll::vertical("inspector-review"),
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let view = ui.clip_rect();
-            if !rail && files.len() >= 2 {
-                index::list(ui, st, &mut cx);
-            }
-            for f in files {
-                ui.push_id(f.path.as_str(), |ui| {
-                    section::section(ui, st, &mut cx, f, view)
-                });
-            }
-            section::all_kept(ui, st, &cx);
-            ui.add_space(look.tokens().space.sp24);
-        },
-    );
+    let mut scroll_area = crate::ui::widgets::scroll::vertical("inspector-review");
+    if std::mem::take(&mut st.to_top) {
+        scroll_area = scroll_area.vertical_scroll_offset(0.0);
+    }
+    let offset = crate::ui::widgets::scroll::show(&mut body, scroll_area, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let view = ui.clip_rect();
+        let offset = view.top() - ui.max_rect().top();
+        if !rail && files.len() >= 2 {
+            index::list(ui, st, &mut cx);
+        }
+        for f in files {
+            ui.push_id(f.path.as_str(), |ui| {
+                section::section(ui, st, &mut cx, f, view)
+            });
+        }
+        section::all_kept(ui, st, &cx);
+        ui.add_space(look.tokens().space.sp24);
+        offset
+    });
+    // Changes that arrive while the reader is scrolled away wait behind a pill at the
+    // panel's bottom: nothing moves under the reader (6.1.5).
+    let seen: Vec<(String, u32)> = files.iter().map(|f| (f.path.clone(), f.edits)).collect();
+    let away = offset > PILL_AWAY;
+    if !away || st.pill_base.is_none() {
+        st.pill_base = Some(seen.clone());
+    }
+    let changed = st
+        .pill_base
+        .as_ref()
+        .map_or(0, |base| changed_since(base, &seen));
+    if changed > 0 && changes_pill(ui, pane, changed) {
+        st.pill_base = Some(seen);
+        st.to_top = true;
+        ui.ctx().request_repaint();
+    }
     if send {
         bands::send_bar(ui, st, &mut cx);
     }
+}
+
+/// Scrolled this far from the top, the reader is away: changes wait behind the pill.
+const PILL_AWAY: f32 = 24.0;
+
+/// How many of the files now are new or changed since `base` (`(path, edits)`).
+pub fn changed_since(base: &[(String, u32)], now: &[(String, u32)]) -> usize {
+    now.iter()
+        .filter(|(p, e)| !base.iter().any(|(bp, be)| bp == p && be == e))
+        .count()
+}
+
+/// "1 file changed · Show", "3 files changed · Show".
+pub fn pill_words(n: usize) -> String {
+    if n == 1 {
+        "1 file changed · Show".to_string()
+    } else {
+        format!("{n} files changed · Show")
+    }
+}
+
+/// The changes pill: the "Jump to latest" pill's look (5.25), centred 12 above the pane's
+/// bottom. Returns whether it was clicked.
+fn changes_pill(ui: &mut Ui, pane: Rect, n: usize) -> bool {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let words = pill_words(n);
+    let g = look.layout(ui.ctx(), &words, Type::Small, c.text, Fit::Extend);
+    let size = vec2(g.size().x + 2.0 * t.space.sp12, 28.0);
+    let rect = Rect::from_center_size(
+        pos2(pane.center().x, pane.bottom() - 12.0 - size.y / 2.0),
+        size,
+    );
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with("low-changes-pill"),
+        egui::Sense::click(),
+    );
+    let p = ui.painter();
+    let r = crate::ui::theme::corner(t.radius.pill);
+    p.add(
+        look.shadow(crate::ui::theme::Elevation::Overlay)
+            .as_shape(rect, r),
+    );
+    p.rect(
+        rect,
+        r,
+        c.overlay,
+        egui::Stroke::new(t.stroke.hairline, c.border),
+        egui::StrokeKind::Inside,
+    );
+    if resp.hovered() {
+        p.rect_filled(rect, r, c.hover);
+    }
+    p.galley(
+        pos2(
+            rect.left() + t.space.sp12,
+            rect.center().y - g.size().y / 2.0,
+        ),
+        g,
+        c.text,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &words));
+    resp.clicked()
 }
 
 // ---------------------------------------------------------------------------------------
