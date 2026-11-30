@@ -99,12 +99,14 @@ struct WorkspaceDetail: View {
                 case .session(let id):
                     if let session = model.sessions.model(for: id) {
                         SessionBannerView(model: model, session: id)
-                        SessionScreen(model: session)
+                        SessionScreen(model: session, inspector: false)
                             .id(id)
                             .onChange(of: Activity(session), initial: true) { _, now in
                                 model.window.noteActivity(
                                     session: id, changes: now.changes, plan: now.plan)
                             }
+                            // Outside the screen's identity: one inspector for every session.
+                            .modifier(SessionInspector(session: session))
                     }
                 case .problem(let id, _):
                     SessionBannerView(model: model, session: id)
