@@ -137,13 +137,6 @@ fn glyph_color(look: &Look, status: TodoStatus) -> Color32 {
     }
 }
 
-/// `ink` (plan-design-pass 2.2): `text` 45 % of the way to `background`, for marks that are
-/// data and not live. Not a colour role yet.
-fn ink(look: &Look) -> Color32 {
-    let c = look.colors();
-    motion::mix(c.text, c.background, 0.45)
-}
-
 /// Draw the shelf's contents in the space it is given (the composer's width, `HEIGHT`
 /// high); `None` without to-dos. `radius` is the composer's: the hover layer takes its top
 /// corners. A click on it should open the inspector on Plan.
@@ -224,7 +217,7 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo], radius: f32) -> Option<Response> 
                     let f = Rect::from_min_size(r.min, vec2(SEGMENT_W * fill, SEGMENT_H));
                     // A segment past the share done holds the live step.
                     let live = s.status == TodoStatus::InProgress && i as f32 + 1.0 > done_share;
-                    let tone = if live { c.accent } else { ink(&look) };
+                    let tone = if live { c.accent } else { c.ink };
                     p.rect_filled(f, radius, tone);
                 }
             }

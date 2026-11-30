@@ -1193,9 +1193,9 @@ impl Transcript {
         if k == 0 {
             0.0
         } else if self.rows[k].user {
-            turn_gap(look)
+            look.size.turn_gap
         } else if self.rows[k].rail_above {
-            STEP_GAP
+            look.size.step_gap
         } else {
             look.size.block_gap
         }
@@ -2200,19 +2200,6 @@ struct PaintPlan<'a> {
     col_left: f32,
     id: Id,
     focused: bool,
-}
-
-/// The space between two steps that follow one another (plan-design-pass 2.2 `step_gap`;
-/// not in `tokens.toml` yet).
-const STEP_GAP: f32 = 2.0;
-
-/// The space above a user message (plan-design-pass 2.2: `turn_gap` 32, 20 when compact;
-/// `tokens.toml` still says 24 and 16).
-fn turn_gap(look: &Look) -> f32 {
-    match look.density {
-        low_view::Density::Comfortable => 32.0,
-        low_view::Density::Compact => 20.0,
-    }
 }
 
 /// The space kept above a block scrolled to the top of the view.

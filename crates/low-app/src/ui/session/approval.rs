@@ -681,12 +681,6 @@ fn paint_secondary(
     c.text
 }
 
-/// `control` (plan-design-pass 2.2): `surface` 7 % of the way to `text`, the fill of a
-/// soft secondary button. Not a colour role yet.
-fn control(c: &theme::Colors32) -> Color32 {
-    crate::ui::motion::mix(c.surface, c.text, 0.07)
-}
-
 /// The soft secondary look (ui-spec.md 5.21: the scope button and Deny…): the `control`
 /// fill with the hover and pressed layers and no outline; high contrast keeps one.
 fn paint_soft(
@@ -708,7 +702,7 @@ fn paint_soft(
         );
         return c.text_disabled;
     }
-    p.rect_filled(rect, r, control(&c));
+    p.rect_filled(rect, r, c.control);
     if st.pressed {
         p.rect_filled(rect, r, c.pressed);
     } else if st.hovered {
