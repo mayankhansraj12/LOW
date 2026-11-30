@@ -21,6 +21,7 @@ import SwiftUI
 //
 // Nothing is read from or written to the user's settings: the window state lives in
 // memory and the host is FakeHost. `DIR/index.txt` lists what was written.
+// `LOW_SCREENS_ONLY=<part of a name>` captures only the shots whose names contain it.
 
 @MainActor
 enum Screens {
@@ -33,6 +34,8 @@ enum Screens {
         var size: CGSize
         /// Also write the whole tall render cut into tiles of this height, in points.
         var tile: CGFloat?
+        /// The header band's fill, for a main window (the theme's `background`).
+        var band: NSColor? = nil
         /// Put the screen up; returns the view to draw and whether it has the window's
         /// chrome (the main window) or is a panel on its own.
         var make: () async throws -> (AnyView, Bool)
@@ -53,7 +56,8 @@ enum Screens {
         }
         var written: [String] = []
         var failed = 0
-        for shot in shots() {
+        let only = ProcessInfo.processInfo.environment["LOW_SCREENS_ONLY"]
+        for shot in shots() where only.map({ shot.name.contains($0) }) ?? true {
             do {
                 let names = try await capture(shot, into: dir)
                 written += names
@@ -80,7 +84,7 @@ enum Screens {
         ) {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(
-                Shot(name: name, size: size, tile: tile) {
+                Shot(name: name, size: size, tile: tile, band: band(theme)) {
                     let app = try await workspace(theme: theme)
                     try await set(app)
                     app.windowResized(to: Double(size.width))
@@ -148,7 +152,10 @@ enum Screens {
         }
         // 5. Usage.
         out.append(
-            Shot(name: "mac-usage-overview", size: CGSize(width: 1280, height: 900)) {
+            Shot(
+                name: "mac-usage-overview", size: CGSize(width: 1280, height: 900),
+                band: band("low-dark")
+            ) {
                 let app = try await usage()
                 return (AnyView(RootView(model: app)), true)
             })
@@ -158,10 +165,10 @@ enum Screens {
             ("mac-models-downloads", .downloads), ("mac-models-discover", .catalog),
             ("mac-light-models-installed", .installed),
         ] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(
-                Shot(name: name, size: window) {
-                    let app = try await screen(
-                        "models", theme: name.hasPrefix("mac-light-") ? "low-light" : "low-dark")
+                Shot(name: name, size: window, band: band(theme)) {
+                    let app = try await screen("models", theme: theme)
                     app.openModels(on: tab)
                     try? await app.models.load()
                     app.windowResized(to: 1280)
@@ -194,7 +201,7 @@ enum Screens {
             })
         // 9. The terminal view.
         out.append(
-            Shot(name: "mac-terminal", size: window) {
+            Shot(name: "mac-terminal", size: window, band: band("low-dark")) {
                 let app = try await screen("terminal", theme: "low-dark")
                 if let id = app.selection { app.setView(.terminal, for: id) }
                 app.windowResized(to: 1280)
@@ -202,16 +209,19 @@ enum Screens {
             })
         // 10. The palette.
         out.append(
-            Shot(name: "mac-palette", size: window) {
+            Shot(name: "mac-palette", size: window, band: band("low-dark")) {
                 let app = try await screen("palette", theme: "low-dark")
                 app.openPalette { _ in }
                 app.windowResized(to: 1280)
                 return (AnyView(RootView(model: app)), true)
             })
         // 11. Narrow and wide windows.
+        // A window opened at 800 by a user the inspector has already opened for once:
+        // one pane, the sidebar (4.4). Closing the inspector marks its auto-open as done,
+        // so the session's changes do not open it again.
         main("mac-workspace-narrow-800", CGSize(width: 800, height: 760)) {
+            $0.window.setInspector(false)
             $0.window.setSidebar(true)
-            $0.window.setInspector(true)
         }
         main("mac-workspace-narrow-800-nosidebar", CGSize(width: 800, height: 760)) {
             $0.window.setSidebar(false)
@@ -222,6 +232,14 @@ enum Screens {
             $0.window.setInspector(true)
         }
         return out
+    }
+
+    /// A built-in theme's `background`, the header band's fill.
+    static func band(_ theme: String) -> NSColor {
+        let c = (Palette.builtin[theme] ?? .lowDark).base.background
+        return NSColor(
+            srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255,
+            alpha: 1)
     }
 
     // MARK: Screens
@@ -331,6 +349,7 @@ enum Screens {
             window.contentView?.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
         }
+        if chrome, let band = shot.band { paintBand(band, in: window) }
         let frame =
             chrome ? (window.contentView?.superview ?? window.contentView) : window.contentView
         guard let frame, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
@@ -362,12 +381,65 @@ enum Screens {
         return names
     }
 
+    /// The header band as the app's scene draws it (4.1, `HeaderBand`): `.toolbarBackground`
+    /// does not reach a window that is not a SwiftUI scene, so the solid `background` fill
+    /// is laid under the toolbar's items here, from the sidebar's edge to the window's right
+    /// edge (the sidebar keeps its own fill up to the top).
+    static func paintBand(_ color: NSColor, in window: NSWindow) {
+        guard let titlebar = window.standardWindowButton(.closeButton)?.superview,
+            let root = window.contentView
+        else { return }
+        var left: CGFloat = 0
+        if let outer = splitViews(in: root).first, outer.arrangedSubviews.count > 1,
+            let sidebar = outer.arrangedSubviews.first, !sidebar.isHidden,
+            sidebar.frame.width >= 1, !outer.isSubviewCollapsed(sidebar)
+        {
+            left = sidebar.convert(sidebar.bounds, to: nil).maxX + outer.dividerThickness
+        }
+        let band = Band(
+            frame: NSRect(
+                x: left, y: 0, width: max(0, titlebar.bounds.width - left),
+                height: titlebar.bounds.height))
+        band.color = color
+        let toolbar = titlebar.subviews.first {
+            String(describing: type(of: $0)).contains("Toolbar")
+        }
+        titlebar.addSubview(band, positioned: .below, relativeTo: toolbar)
+    }
+
+    /// A solid fill drawn in `draw(_:)`, which `cacheDisplay` renders (a layer's colour it
+    /// does not).
+    final class Band: NSView {
+        var color: NSColor = .clear
+
+        override func draw(_ dirtyRect: NSRect) {
+            color.setFill()
+            bounds.fill()
+        }
+    }
+
+    /// The vertical split views under `view`, outermost first.
+    static func splitViews(in view: NSView) -> [NSSplitView] {
+        var out: [NSSplitView] = []
+        if let split = view as? NSSplitView, split.isVertical { out.append(split) }
+        for sub in view.subviews { out += splitViews(in: sub) }
+        return out
+    }
+
+    /// A window as tall as its shot asks: a titled window is otherwise kept within the
+    /// screen's height, so a 1300 pt shot came out as tall as the screen.
+    final class ScreenWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
+    }
+
     static func makeWindow(_ view: AnyView, size: CGSize, chrome: Bool) -> NSWindow {
         let style: NSWindow.StyleMask =
             chrome
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             : [.borderless]
-        let window = NSWindow(
+        let window = ScreenWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
