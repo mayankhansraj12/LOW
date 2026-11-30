@@ -84,7 +84,9 @@ struct InspectorTests {
         await host.settle()
         try await model.approvals.decide(1, .allowOnce)
         await host.settle()
-        #expect(inspector.changes == [ChangedFile(path: "src/parse.rs", added: 1, removed: 3)])
+        #expect(
+            inspector.changes == [ChangedFile(path: "src/parse.rs", added: 1, removed: 3, hunks: 1)]
+        )
         #expect(inspector.changesBadge == "1" && inspector.changesBadgeValue == "1 file")
         #expect(inspector.changesSummary == "1 file changed")
         #expect(inspector.totals == (1, 3))

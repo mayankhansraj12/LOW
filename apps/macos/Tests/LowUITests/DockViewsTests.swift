@@ -328,10 +328,10 @@ struct DockViewsTests {
         #expect(taken == [9])
     }
 
-    @Test("the diff view uses one number column below 420, and shows 200 of more than 400 lines")
+    @Test("the diff view uses one number column below 560, and shows 200 of more than 400 lines")
     func diffRules() {
-        #expect(DiffView.usesOneColumn(width: 419))
-        #expect(!DiffView.usesOneColumn(width: 420))
+        #expect(DiffView.usesOneColumn(width: 559))
+        #expect(!DiffView.usesOneColumn(width: 560))
         let rows = (0..<401).map { DiffRow(id: $0, kind: .context, old: $0, new: $0, text: "") }
         #expect(DiffView.shown(rows, showAll: false).count == 200)
         #expect(DiffView.shown(rows, showAll: true).count == 401)
