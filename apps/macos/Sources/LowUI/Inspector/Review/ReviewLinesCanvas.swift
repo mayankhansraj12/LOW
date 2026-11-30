@@ -20,7 +20,8 @@ import SwiftUI
     static let capacity = 600
 
     static func layout(
-        path: String, hunk: String, rows: [DiffRow], cols: Int, trim: Int, wrap: Bool
+        path: String, hunk: String, rows: [DiffRow], cols: Int, trim: Int, wrap: Bool,
+        marks: [Int: [Range<Int>]]? = nil
     ) -> DiffLayout {
         let key = Key(
             path: path, hunk: hunk, firstRow: rows.first?.id ?? -1, count: rows.count, cols: cols,
@@ -28,7 +29,8 @@ import SwiftUI
         if let known = store[key], known.rows == rows { return known }
         if store.count >= capacity { store.removeAll(keepingCapacity: true) }
         let made = DiffLayout(
-            rows: rows, cols: cols, trim: trim, wrap: wrap, language: DiffSyntax.language(path))
+            rows: rows, cols: cols, trim: trim, wrap: wrap, language: DiffSyntax.language(path),
+            marks: marks)
         store[key] = made
         return made
     }
@@ -112,7 +114,7 @@ struct ReviewUnifiedLines: View {
         let cols = metrics.cols(geometry.width, scale: look.textScale)
         let layout = DiffLayoutCache.layout(
             path: path, hunk: hunk.key, rows: rows, cols: cols, trim: trim,
-            wrap: geometry.prefs.wrap)
+            wrap: geometry.prefs.wrap, marks: hunk.marks)
         let anchors = ReviewAnchors(model: model, path: path, hunk: hunk, rows: rows)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(anchors.segments(rows.count), id: \.lowerBound) { lines in
@@ -320,7 +322,8 @@ struct ReviewSplitLines: View {
         let right = DiffMetrics(look: look, digits: digits, numbers: .new)
         let cols = left.cols(half, scale: look.textScale)
         let layout = DiffLayoutCache.layout(
-            path: path, hunk: hunk.key, rows: rows, cols: cols, trim: 0, wrap: geometry.prefs.wrap)
+            path: path, hunk: hunk.key, rows: rows, cols: cols, trim: 0, wrap: geometry.prefs.wrap,
+            marks: hunk.marks)
         let pairs = SplitPairs.pairs(rows)
         let anchors = ReviewAnchors(model: model, path: path, hunk: hunk, rows: rows)
         let cuts = ReviewSplitLines.cuts(anchors, pairs: pairs)

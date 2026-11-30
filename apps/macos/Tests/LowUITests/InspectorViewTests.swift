@@ -251,6 +251,71 @@ struct InspectorViewTests {
         }
     }
 
+    /// D2-17: a row's colours are the host's runs when it sent them (`DiffLine.c`), else
+    /// the lexer's for a known language, else none.
+    @Test("the host's syntax classes colour the rows; the lexer fills in where it sent none")
+    func hostClasses() {
+        let runs = [DiffRun(2, .keyword), DiffRun(1), DiffRun(4, .type), DiffRun(10, .comment)]
+        #expect(
+            DiffSyntax.tokens(runs: runs, length: 7)
+                == [
+                    DiffSyntax.Token(range: 0..<2, cls: .keyword),
+                    DiffSyntax.Token(range: 3..<7, cls: .type),
+                ])
+        let rows = [
+            DiffRow(id: 0, kind: .context, old: 1, new: 1, text: "fn Lexer", classes: runs),
+            DiffRow(id: 1, kind: .added, new: 2, text: "let x = 1;"),
+        ]
+        // Rust: the host's for the first row, the lexer's for the second.
+        let rust = DiffSyntax.classes(rows, language: DiffSyntax.language("a.rs"))
+        #expect(rust?[0].first == DiffSyntax.Token(range: 0..<2, cls: .keyword))
+        #expect(rust?[1].first?.cls == .keyword)
+        // An unknown language: the host's only.
+        let plain = DiffSyntax.classes(rows, language: nil)
+        #expect(plain?[0].count == 3 && plain?[1] == [])
+        #expect(DiffSyntax.classes([rows[1]], language: nil) == nil)
+        // The layout takes them, and paired lines' marks given by id.
+        let layout = DiffLayout(
+            rows: rows, cols: 40, trim: 0, wrap: true, language: nil, marks: [1: [0..<3]])
+        #expect(layout.classes?[0].count == 3)
+        #expect(layout.marks == [1: [0..<3]])
+        #expect(DiffSyntax.of(.unknown) == nil && DiffSyntax.of(.func) == .func)
+    }
+
+    /// The Plan, Context and Model tabs of D2: the Plan tab's steps with their activity,
+    /// the Context tab's stacked meter and the Model tab's tiles, in every palette.
+    @Test("the D2 tabs render: plan steps with activity, the stacked meter, the stat grid")
+    func d2Tabs() async throws {
+        let todos = [
+            Todo(id: 1, text: "Reproduce the failure", status: .done),
+            Todo(id: 2, text: "Find the cause", status: .inProgress),
+            Todo(id: 3, text: "Run the whole suite", status: .pending),
+        ]
+        let (_, model) = try await inspector(state(todos: todos), tab: .plan)
+        model.apply(
+            SessionUpdate(
+                id: id, seq: 1,
+                cells: [
+                    .put(
+                        Cell(
+                            index: 7, version: 1, kind: .tool, title: "read src/lexer.rs", text: "")
+                    ),
+                    .put(Cell(index: 8, version: 1, kind: .tool, title: "grep peek", text: "")),
+                ]))
+        #expect(model.inspector.liveRows(model.inspector.todos[1]).count == 2)
+        for name in Palette.builtinNames {
+            let look = try #require(Look(theme: name))
+            for tab in [InspectorTab.plan, .context, .model] {
+                model.inspector.show(tab)
+                #expect(
+                    renders(InspectorView(model: model.inspector), look: look), "\(tab) \(name)")
+            }
+        }
+        #expect(ReviewChangesPill.descriptor(2).name == "2 files changed \u{00b7} Show")
+        #expect(renders(ReviewChangedSinceRow(), width: 360, height: 24))
+        #expect(renders(ReviewChangesPill(count: 1) {}, width: 360, height: 40))
+    }
+
     /// The wireframe's long line and a minified one, at the inspector's widths: every drawn
     /// row fits its code column, and the columns are the plan's.
     @Test("no row is wider than its column at 300, 360, 480 and 640")
@@ -448,7 +513,7 @@ struct InspectorViewTests {
         #expect(ReviewIndexRow.glyph(model.inspector, lexer) == .todoPending)
         #expect(TodoRow.style(.inProgress).glyph == .todoProgress)
         #expect(TodoRow.style(.done).textRole == .textMuted)
-        #expect(ContextBar.fill(.warning) == .meterWarn)
+        #expect(ContextBar.text(.warning) == .meterWarn && ContextBar.text(.ok) == .text)
         #expect(ModelPanel.stateChip("Ready").variant == .ok)
         #expect(ModelPanel.stateChip("Loading").glyph == .halfRing)
     }
@@ -531,6 +596,27 @@ struct InspectorViewTests {
             print("PERF review 78 files: first \(first), keep \(again), warm \(warm), tab \(tab)")
         }
         #expect(first < .milliseconds(1500))
+    }
+
+    /// The self-test's `review_open_ms` (L-05): Review opened cold on 30 files and on 78,
+    /// to its first frame. `LOW_PERF=print` prints them; the limit (150 ms) is judged by
+    /// the self-test on a quiet machine, so this only checks that it measures.
+    @Test("the review open probe measures the first frame of 30 and 78 changed files")
+    func reviewOpenProbe() async throws {
+        let lines = ReviewOpenProbe.lines()
+        #expect(lines.filter { $0.k == .hunk }.count == 2)
+        #expect(lines.filter { $0.k != .meta && $0.k != .hunk }.allSatisfy { $0.c != nil })
+        let cold = await ReviewOpenProbe.measureBoth()
+        let thirty = await ReviewOpenProbe.measureBoth()
+        let many = await ReviewOpenProbe.measureBoth(files: 78)
+        if ProcessInfo.processInfo.environment["LOW_PERF"] == "print" {
+            for (name, m) in [("30 cold", cold), ("30", thirty), ("78", many)] {
+                print("PERF review_open_ms \(name): first \(Int(m.first)), loaded \(Int(m.loaded))")
+            }
+        }
+        for m in [cold, thirty, many] {
+            #expect(m.first > 0 && m.first <= m.loaded && m.loaded < 5000)
+        }
     }
 
     /// With `LOW_INSPECTOR_OUT` set to a folder, writes each tab and dialog there as PNG,

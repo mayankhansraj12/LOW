@@ -35,7 +35,7 @@ struct DiffNumberingTests {
         for lines in diffs {
             let numbered = DiffNumbering.rows(lines)
             // Without the host's numbers, the headers give the same.
-            let bare = lines.map { DiffLine($0.k, $0.t) }
+            let bare = lines.map { DiffLine($0.k, $0.t, c: $0.c) }
             #expect(DiffNumbering.rows(bare) == numbered)
             // And they are the host's.
             let body = lines.filter { [.ctx, .add, .del].contains($0.k) }
@@ -178,5 +178,27 @@ struct DiffNumberingTests {
             }
             #expect(inspector == shared)
         }
+    }
+
+    @Test("the host's syntax classes ride on the rows; hunk headers and notes have none")
+    func classesRide() {
+        let runs = [DiffRun(3, .keyword), DiffRun(1), DiffRun(3, .func)]
+        let rows = DiffNumbering.rows([
+            DiffLine(.hunk, "@@ -1,1 +1,1 @@"), DiffLine(.del, "let x", o: 1, c: runs),
+            DiffLine(.add, "let y", n: 1), DiffLine(.meta, "\\ No newline at end of file"),
+        ])
+        #expect(rows.map(\.classes) == [nil, runs, nil, nil])
+        // The hunk keeps them, and word marks are worked out with it, by row id.
+        let file = ReviewFile(
+            Diff(
+                path: "a.rs",
+                lines: [
+                    DiffLine(.hunk, "@@ -1,1 +1,1 @@"), DiffLine(.del, "let x = 1;", o: 1, c: runs),
+                    DiffLine(.add, "let x = 2;", n: 1),
+                ]))
+        let hunk = file.hunks[0]
+        #expect(hunk.rows[0].classes == runs)
+        #expect(hunk.marks == DiffWords.paired(hunk.rows))
+        #expect(hunk.marks[hunk.rows[0].id] != nil && hunk.marks[hunk.rows[1].id] != nil)
     }
 }

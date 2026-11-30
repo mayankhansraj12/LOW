@@ -52,7 +52,11 @@ struct ReviewSummaryBar: View {
             Spacer(minLength: Tokens.Space.sp4)
             if cls.wide {
                 LowButton(A11y.keepAll, variant: .ghost, size: .small) { model.toggleKeepAll() }
-                    .help(model.reviewDone ? "Unkeep every hunk" : "Keep every hunk")
+                    .disabled(!model.connected)
+                    .help(
+                        !model.connected
+                            ? ReviewWords.disconnected
+                            : model.reviewDone ? "Unkeep every hunk" : "Keep every hunk")
             }
             ReviewOptionsMenu(model: model, access: access, onShortcuts: onShortcuts)
         }
@@ -224,7 +228,10 @@ struct ReviewOptionsMenu: View {
         func key(_ c: Character) -> MenuTrailing { .chord(KeyChord(.character(c))) }
         return [
             .item(
-                MenuItem(model.reviewDone ? "Unkeep all" : A11y.keepAll, id: "keep-all") {
+                MenuItem(
+                    model.reviewDone ? "Unkeep all" : A11y.keepAll, isEnabled: model.connected,
+                    reason: model.connected ? nil : ReviewWords.disconnected, id: "keep-all"
+                ) {
                     model.toggleKeepAll()
                 }),
             .separator,
@@ -251,7 +258,10 @@ struct ReviewOptionsMenu: View {
             .item(MenuItem(A11y.keyboardShortcuts, trailing: key("?"), action: onShortcuts)),
             .separator,
             .item(
-                MenuItem("\(A11y.revertAll)\u{2026}", isDestructive: true) {
+                MenuItem(
+                    "\(A11y.revertAll)\u{2026}", isEnabled: model.connected,
+                    reason: model.connected ? nil : ReviewWords.disconnected, isDestructive: true
+                ) {
                     model.askRevertAll()
                 }),
         ]

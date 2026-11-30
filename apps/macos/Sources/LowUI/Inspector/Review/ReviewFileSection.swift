@@ -95,12 +95,15 @@ struct ReviewFileHeader: View {
                     model.isFileKept(file.path) ? "Kept" : A11y.keepFile, variant: .ghost,
                     size: .small
                 ) { model.toggleKeepFile(file.path) }
-                .help("\(A11y.keepFile) (\u{21e7}A)")
+                .disabled(!model.connected)
+                .help(model.connected ? "\(A11y.keepFile) (\u{21e7}A)" : ReviewWords.disconnected)
                 if !model.queuedReverts.contains(file.path) {
                     LowButton(ReviewFileHeader.revertWord(file), variant: .ghost, size: .small) {
                         onRevert()
                     }
-                    .help(ReviewWords.revertLabel(file))
+                    .disabled(!model.connected)
+                    .help(
+                        model.connected ? ReviewWords.revertLabel(file) : ReviewWords.disconnected)
                 }
             }
             IconButton(

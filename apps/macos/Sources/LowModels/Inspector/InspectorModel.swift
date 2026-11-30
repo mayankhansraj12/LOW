@@ -103,6 +103,16 @@ public enum DiffLoad: Equatable, Sendable {
     /// The host answers: while it does not, Keep, Revert and Send are disabled with the
     /// reason (D2-18). The app keeps it in step with its connection to the host.
     public var connected = true
+    /// Files whose diff on screen changed again since the user opened it: their section
+    /// starts with "Changed since you opened it. Showing the new diff." for
+    /// `changedSinceSeconds`, on a one-shot timer (D2-18).
+    public internal(set) var changedSince: Set<String> = []
+    /// Files that changed while the reader was scrolled away from the top, in the order
+    /// they changed: the changes pill, "1 file changed · Show" (D2-18). Nothing moves under
+    /// the reader.
+    public internal(set) var unseenChanges: [String] = []
+    /// The Review tab's scroll is away from its top (the view says so).
+    public private(set) var scrolledAway = false
 
     // MARK: Plan
 
@@ -149,6 +159,9 @@ public enum DiffLoad: Equatable, Sendable {
     /// overview, for the Model tab's memory bar, KV cache type and queue (6.1.5, D8).
     /// Without it, or without a running server, the tab has none of them.
     @ObservationIgnored public var runningServer: (@MainActor (String) -> RunningServer?)?
+    /// Whether the app has the model overview, so a local model it does not list as
+    /// running is known to be stopped (bug 14). Without it the Model tab says "—".
+    @ObservationIgnored public var overviewKnown: (@MainActor () -> Bool)?
     /// The Model tab came on screen for a local model: ask for the overview again. Server
     /// events keep it fresh after that; nothing asks on a timer.
     @ObservationIgnored public var onShowLocalModel: (@MainActor () async -> Void)?
@@ -167,6 +180,10 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored let client: any LowClient
     @ObservationIgnored let env: AppEnvironment
     @ObservationIgnored private var diffTasks: [String: Task<Void, Never>] = [:]
+    /// Files whose diff on screen is being asked for again because the file changed.
+    @ObservationIgnored private var reloading: Set<String> = []
+    /// The one-shot timers that take "Changed since you opened it" away.
+    @ObservationIgnored private var changedSinceTimers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var diffTokens: [String: Int] = [:]
     @ObservationIgnored var work: [Task<Void, Never>] = []
     /// Files whose hunks are kept as soon as their diff arrives ("Keep file", "Keep all"
@@ -181,6 +198,9 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored var composerWantsFocus = false
     /// The provider whose key was asked about.
     @ObservationIgnored private var keyAsked: String?
+
+    /// How long "Changed since you opened it" stays (ui-spec 6.1.5's states: 4 s).
+    public static let changedSinceSeconds = 4
 
     /// Where the tab is kept, for every session of the window.
     public static let tabKey = "low.inspector.tab"
@@ -214,7 +234,9 @@ public enum DiffLoad: Equatable, Sendable {
     /// The Model tab's facts.
     public var modelFacts: ModelFacts? {
         status.map {
-            ModelFacts(status: $0, session: session, cwd: cwd, running: runningServer(of: $0))
+            ModelFacts(
+                status: $0, session: session, cwd: cwd, running: runningServer(of: $0),
+                overviewKnown: overviewKnown?() ?? false)
         }
     }
 
@@ -460,13 +482,14 @@ public enum DiffLoad: Equatable, Sendable {
 
     /// Ask before reverting one file (its row's or the header's `undo`).
     public func askRevert(_ path: String) {
+        guard connected else { return }
         guard let file = changes.first(where: { $0.path == path }) else { return }
         revertScope = .file(file)
     }
 
     /// "Revert all…": ask before reverting every file.
     public func askRevertAll() {
-        guard !changes.isEmpty else { return }
+        guard connected, !changes.isEmpty else { return }
         revertScope = .all(changes)
     }
 
@@ -602,6 +625,7 @@ public enum DiffLoad: Equatable, Sendable {
             lastToolCell, state.cells.filter { $0.kind == .tool }.map(\.index).max() ?? -1)
         status = state.status
         pins = state.pins
+        rebuildPlan(state)
         queuedReverts = []
         follow(state.changes)
         // An answer the host sent while the session was attaching again is lost: ask again.
@@ -639,8 +663,20 @@ public enum DiffLoad: Equatable, Sendable {
     /// the selection.
     private func follow(_ new: [ChangedFile]) {
         let before = Dictionary(changes.map { ($0.path, $0) }) { first, _ in first }
+        let hadList = !changes.isEmpty
         changes = new
         let rows = Dictionary(new.map { ($0.path, $0) }) { first, _ in first }
+        // While the reader is scrolled away, what changed waits behind the pill.
+        if hadList, scrolledAway, isShown, tab == .changes {
+            let moved = new.map(\.path).filter { rows[$0] != before[$0] }
+            let unseen =
+                unseenChanges.filter { rows[$0] != nil }
+                + moved.filter { !unseenChanges.contains($0) }
+            if unseen != unseenChanges { unseenChanges = unseen }
+        } else if unseenChanges.contains(where: { rows[$0] == nil }) {
+            unseenChanges = unseenChanges.filter { rows[$0] != nil }
+        }
+        for path in changedSince where rows[path] == nil { clearChangedSince(path) }
 
         let marks = kept.filter { rows[$0.path] != nil }
         if marks != kept {
@@ -655,6 +691,7 @@ public enum DiffLoad: Equatable, Sendable {
                 files[path] = nil
                 diffTokens[path, default: 0] += 1
             } else if rows[path] != before[path] {
+                if diffs[path]?.isLoaded == true { reloading.insert(path) }
                 loadDiff(path, keepShown: true)
             }
         }
@@ -678,22 +715,34 @@ public enum DiffLoad: Equatable, Sendable {
         if !(keepShown && diffs[path]?.isLoaded == true) { diffs[path] = .loading }
         diffTasks[path] = Task { [weak self, client, session] in
             let result: DiffLoad
+            var file: ReviewFile?
             do {
-                result = .loaded(try await client.diff(session, path: path))
+                let diff = try await client.diff(session, path: path)
+                // Hunks, keys, labels and word marks are worked out off the main thread
+                // (L-05), so a big change set does not hold up the tab's frames.
+                file = await Task.detached(priority: .userInitiated) { ReviewFile(diff) }.value
+                result = .loaded(diff)
             } catch {
                 result = .failed("\(error)")
             }
             guard let self, self.diffTokens[path] == token else { return }
-            self.took(result, for: path)
+            self.took(result, file: file, for: path)
         }
     }
 
-    /// A diff arrived: its hunks are parsed once, the kept marks of hunks it no longer has
+    /// A diff arrived: its hunks were parsed once, the kept marks of hunks it no longer has
     /// go, and a waiting "Keep file" is carried out.
-    private func took(_ result: DiffLoad, for path: String) {
+    private func took(_ result: DiffLoad, file parsed: ReviewFile?, for path: String) {
         guard changes.contains(where: { $0.path == path }) else { return }
+        let shown = files[path]
+        let reloaded = reloading.remove(path) != nil
         if case .loaded(let diff) = result {
-            let file = ReviewFile(diff)
+            let file = parsed ?? ReviewFile(diff)
+            if reloaded, let shown, shown.hunks.map(\.key) != file.hunks.map(\.key),
+                isShown, tab == .changes
+            {
+                markChangedSince(path)
+            }
             files[path] = file
             let keys = Set(file.hunks.map(\.key))
             let marks = kept.filter { $0.path != path || keys.contains($0.key) }
@@ -712,6 +761,45 @@ public enum DiffLoad: Equatable, Sendable {
             files[path] = nil
         }
         diffs[path] = result
+    }
+
+    /// "Changed since you opened it" at the top of a file's section, taken away after
+    /// `changedSinceSeconds` by a one-shot timer; a later change starts it again.
+    private func markChangedSince(_ path: String) {
+        changedSince.insert(path)
+        changedSinceTimers[path]?.cancel()
+        let ticker = env.ticker
+        let due = ticker.now() + .seconds(InspectorModel.changedSinceSeconds)
+        changedSinceTimers[path] = Task { [weak self] in
+            await ticker.sleep(until: due)
+            guard !Task.isCancelled, let self else { return }
+            self.changedSinceTimers[path] = nil
+            self.changedSince.remove(path)
+        }
+    }
+
+    private func clearChangedSince(_ path: String) {
+        changedSinceTimers.removeValue(forKey: path)?.cancel()
+        changedSince.remove(path)
+    }
+
+    /// The Review tab's scroll left its top, or came back: back at the top, the pill goes,
+    /// since what changed is in view.
+    public func reviewScrolled(away: Bool) {
+        if scrolledAway != away { scrolledAway = away }
+        if !away, !unseenChanges.isEmpty { unseenChanges = [] }
+    }
+
+    /// The changes pill's "Show": the first file that changed is scrolled to, and the pill
+    /// goes.
+    public func showUnseenChanges() {
+        guard let first = unseenChanges.first(where: { p in changes.contains { $0.path == p } })
+        else {
+            unseenChanges = []
+            return
+        }
+        unseenChanges = []
+        select(first)
     }
 
     /// Ask once per provider where a cloud model's key comes from.

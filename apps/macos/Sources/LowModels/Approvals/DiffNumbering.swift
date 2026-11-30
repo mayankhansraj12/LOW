@@ -28,13 +28,21 @@ public struct DiffRow: Hashable, Sendable, Identifiable {
     public var new: Int?
     /// The line without its marker; a hunk header whole; the note without its `\`.
     public var text: String
+    /// The host's syntax classes for the text (`DiffLine.c`): runs over its UTF-8 bytes,
+    /// covering the whole line. `nil` when the host did not class it (an unknown language,
+    /// low-memory mode, an approval preview), so the view lexes it itself.
+    public var classes: [DiffRun]?
 
-    public init(id: Int, kind: DiffRowKind, old: Int? = nil, new: Int? = nil, text: String) {
+    public init(
+        id: Int, kind: DiffRowKind, old: Int? = nil, new: Int? = nil, text: String,
+        classes: [DiffRun]? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.old = old
         self.new = new
         self.text = text
+        self.classes = classes
     }
 
     /// The number of the one-column form: the new number, or the old one on removed lines.
@@ -82,8 +90,11 @@ public enum DiffNumbering {
         var rows: [DiffRow] = []
         var old = 0
         var new = 0
-        func add(_ kind: DiffRowKind, _ o: Int?, _ n: Int?, _ text: String) {
-            rows.append(DiffRow(id: rows.count, kind: kind, old: o, new: n, text: text))
+        func add(
+            _ kind: DiffRowKind, _ o: Int?, _ n: Int?, _ text: String, _ c: [DiffRun]? = nil
+        ) {
+            rows.append(
+                DiffRow(id: rows.count, kind: kind, old: o, new: n, text: text, classes: c))
         }
         for line in lines {
             switch line.k {
@@ -96,16 +107,16 @@ public enum DiffNumbering {
             case .ctx:
                 let o = line.o ?? old
                 let n = line.n ?? new
-                add(.context, o, n, line.t)
+                add(.context, o, n, line.t, line.c)
                 old = o + 1
                 new = n + 1
             case .del:
                 let o = line.o ?? old
-                add(.removed, o, nil, line.t)
+                add(.removed, o, nil, line.t, line.c)
                 old = o + 1
             case .add:
                 let n = line.n ?? new
-                add(.added, nil, n, line.t)
+                add(.added, nil, n, line.t, line.c)
                 new = n + 1
             case .meta:
                 if line.t.hasPrefix("\\") {

@@ -108,6 +108,8 @@ public struct ReviewModeView: View {
             LowButton(
                 model.reviewDone ? "Unkeep all" : A11y.keepAll, variant: .ghost, size: .small
             ) { model.toggleKeepAll() }
+            .disabled(!model.connected)
+            .help(model.connected ? "" : ReviewWords.disconnected)
             ReviewOptionsMenu(model: model, access: access) { shortcutsShown = true }
                 .lowPopover(isPresented: $shortcutsShown) { ReviewShortcuts() }
         }

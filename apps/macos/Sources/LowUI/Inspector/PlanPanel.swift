@@ -24,6 +24,8 @@ struct PlanPanel: View {
     @State private var editing: Int?
     @State private var adding = false
     @State private var dragging: Int?
+    /// The steps that ran whose activity rows are open.
+    @State private var opened: Set<String> = []
     @Environment(\.look) private var look
 
     static let emptyTitle = "No plan yet"
@@ -108,22 +110,27 @@ struct PlanPanel: View {
         .disabled(approvals.answering != nil && !loading)
     }
 
+    /// The head (D2-07): the step's place, "Step 4 of 5", and "3 done"; under them a
+    /// 4 pt bar, what is done in ink and the live step in accent. 40 high, padded 12.
     private var head: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+        let words = model.planHead
+        return VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(A11y.plan)
+                Text(words.place)
                     .lowFont(.uiStrong)
                     .foregroundStyle(look.color(.textStrong))
+                    .lineLimit(1)
+                    .accessibilityLabel(Text(A11y.plan))
+                    .accessibilityValue(Text(words.place))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Tokens.Space.sp8)
-                Text(model.planCount)
+                Text(words.progress)
                     .lowFont(.small, tabular: true)
                     .foregroundStyle(look.color(.textMuted))
                     .contentTransition(.numericText())
-                    .animation(look.animation(.fast), value: model.planCount)
+                    .animation(look.animation(.fast), value: words.progress)
             }
-            ProgressBar(A11y.plan, value: model.planProgress)
-                .animation(look.spring(.smooth), value: model.planProgress)
+            PlanBar(shares: model.planShares, value: model.planProgress)
         }
         .padding(.horizontal, Tokens.Space.sp12)
         .padding(.top, Tokens.Space.sp12)
@@ -143,28 +150,7 @@ struct PlanPanel: View {
                             editing = nil
                         }
                     } else {
-                        TodoRow(
-                            todo: todo, facts: model.facts(todo),
-                            rail: TodoRow.Rail(
-                                above: at > 0, below: at + 1 < model.todos.count,
-                                aboveDone: at > 0 && model.todos[at - 1].status == .done),
-                            jumps: model.cell(of: todo) != nil,
-                            menu: menu(at, todo),
-                            isDropTarget: dragging != nil && dragging != at
-                        ) {
-                            if model.cell(of: todo) != nil {
-                                model.showStep(todo)
-                            } else {
-                                editing = at
-                            }
-                        }
-                        .onDrag {
-                            dragging = at
-                            return NSItemProvider(object: String(at) as NSString)
-                        }
-                        .onDrop(of: [UTType.text], isTargeted: nil) { providers in
-                            drop(providers, at: at)
-                        }
+                        row(at, todo)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .leading)))
@@ -172,6 +158,56 @@ struct PlanPanel: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(A11y.plan))
+    }
+
+    /// One step: a done or live step is a button that opens what it did; a pending step
+    /// has its drag handle and menu, quiet at rest, and edits on Enter or a double click.
+    @ViewBuilder private func row(_ at: Int, _ todo: Todo) -> some View {
+        let pending = todo.status != .done && todo.status != .inProgress
+        let steps = model.stepRows(todo)
+        let isOpen = opened.contains(todo.rowID)
+        let activity: [PlanStepRow] =
+            todo.status == .inProgress ? model.liveRows(todo) : isOpen ? steps : []
+        let rail = TodoRow.Rail(
+            above: at > 0, below: at + 1 < model.todos.count,
+            aboveDone: at > 0 && model.todos[at - 1].status == .done)
+        let todoRow = TodoRow(
+            todo: todo, facts: model.facts(todo), rail: rail,
+            summary: todo.status == .done ? model.stepSummary(todo) : nil,
+            activity: activity, opens: !pending && !steps.isEmpty, isOpen: isOpen,
+            menu: pending ? menu(at, todo) : [],
+            contextMenu: menu(at, todo),
+            isDropTarget: dragging != nil && dragging != at,
+            onStep: model.showsCells ? { model.showCell($0) } : nil,
+            onMove: pending
+                ? { up in
+                    Task { await model.editPlan(up ? .moveUp(at: at) : .moveDown(at: at)) }
+                } : nil,
+            onEdit: { editing = at }
+        ) {
+            if !pending, !steps.isEmpty {
+                if opened.remove(todo.rowID) == nil { opened.insert(todo.rowID) }
+            } else if model.cell(of: todo) != nil {
+                model.showStep(todo)
+            } else {
+                editing = at
+            }
+        }
+        if pending {
+            todoRow
+                .onDrag {
+                    dragging = at
+                    return NSItemProvider(object: String(at) as NSString)
+                }
+                .onDrop(of: [UTType.text], isTargeted: nil) { providers in
+                    drop(providers, at: at)
+                }
+        } else {
+            todoRow
+                .onDrop(of: [UTType.text], isTargeted: nil) { providers in
+                    drop(providers, at: at)
+                }
+        }
     }
 
     /// A dragged row dropped on the row at `at`: it takes that place.
@@ -234,14 +270,16 @@ extension Todo {
     var rowID: String { id != 0 ? "id:\(id)" : "new:\(text)" }
 }
 
-/// One to-do (5.24): at least `row` high, padding 5 x 12; a glyph 12, level with the first
-/// line, then 8, then the text in `ui`, the facts ("0:41 · 6", "live · 2") at the right in
-/// `small` `quiet`. Pending: `todo_pending` in `text_muted`; in progress: `todo_progress`
-/// in `accent`, the text at weight 500; done: `check` in `success`, the text in
-/// `text_muted`. The row is a button; its "Step actions" menu shows on hover and focus.
+/// One to-do (5.24, D2-07): at least `row` high, padding 5 x 12; a glyph 12, level with
+/// the first line, then 8, then the text in `ui`, the facts ("0:41 · 6", "live · 2") at
+/// the right in `small` `quiet`. Pending: `todo_pending` in `text_muted`, with its drag
+/// handle and "Step actions" menu quiet at rest; in progress: `todo_progress` in `accent`,
+/// the text at weight 500, and its last three calls under it; done: `check` in `success`,
+/// the text in `text_muted`, its summary under it ("Explored 2 files, 1 search"), and a
+/// click opens its calls. A 1 pt rail joins the glyphs' centres.
 struct TodoRow: View {
     /// The thread that joins the glyphs into one line from the first step to the last:
-    /// `success_quiet` between finished steps, `border_subtle` ahead.
+    /// `success_quiet` between finished steps, `border` ahead.
     struct Rail: Hashable {
         var above = false
         var below = false
@@ -251,10 +289,24 @@ struct TodoRow: View {
     let todo: Todo
     var facts = ""
     var rail = Rail()
-    /// A click scrolls the transcript (the chevron shows on hover), else it edits.
-    var jumps = false
+    /// The one line under a step that ran.
+    var summary: String?
+    /// The calls listed under the row: the live step's last three, or a done step's, open.
+    var activity: [PlanStepRow] = []
+    /// A click opens and folds the step's calls (a chevron at the right).
+    var opens = false
+    var isOpen = false
+    /// The pending step's hover menu, drawn quiet at rest.
     var menu: [MenuEntry] = []
+    /// The right-click menu, for every step.
+    var contextMenu: [MenuEntry] = []
     var isDropTarget = false
+    /// A click on a call's row: the transcript scrolls there.
+    var onStep: ((Int) -> Void)?
+    /// Option-Up and Option-Down move a pending step.
+    var onMove: ((Bool) -> Void)?
+    /// Enter and a double click edit a pending step.
+    var onEdit: (() -> Void)?
     var action: () -> Void = {}
     @State private var isHovered = false
     @FocusState private var focus: RowPart?
@@ -284,11 +336,14 @@ struct TodoRow: View {
             .button, A11y.todo(todo.text), value: facts.isEmpty ? word : "\(word), \(facts)")
     }
 
-    /// The rail's two segments, above and below the glyph.
+    private var isPending: Bool { todo.status != .done && todo.status != .inProgress }
+
+    /// The rail's segments: above the glyph, and from below it to the row's foot (through
+    /// its summary and calls).
     private var thread: some View {
         let glyph = look.scaled(12)
         let center = 5 + look.lineHeight(.ui) / 2
-        let gap = glyph / 2 + 3
+        let gap = glyph / 2 + 2
         let done = todo.status == .done
         return VStack(spacing: 0) {
             Rectangle()
@@ -309,80 +364,227 @@ struct TodoRow: View {
 
     var body: some View {
         let style = TodoRow.style(todo.status)
-        let showMenu = (isHovered || focus != nil) && !menu.isEmpty
-        ZStack(alignment: .trailing) {
-            Button(action: action) {
-                Interactive { state in
-                    HStack(alignment: .top, spacing: Tokens.Space.sp8) {
-                        LowGlyph(style.glyph)
-                            .foregroundStyle(look.color(style.glyphRole))
-                            .frame(height: look.lineHeight(.ui))
-                            .scaleEffect(todo.status == .done && !look.reducesMotion ? 1 : 0.96)
-                            .animation(look.spring(.snappy), value: todo.status)
-                        Text(todo.text)
-                            .lowFont(.ui, weight: style.weight)
-                            .foregroundStyle(look.color(state.isHovered ? .text : style.textRole))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Group {
-                            if !facts.isEmpty {
-                                Text(facts)
-                                    .lowFont(.small, tabular: true)
-                                    .foregroundStyle(look.color(.quiet))
-                            }
-                            if jumps {
-                                LowIcon(.chevronRight, size: .mini)
-                                    .foregroundStyle(look.color(.textMuted))
-                                    .opacity(state.isHovered ? 1 : 0.5)
-                            }
-                        }
-                        .frame(height: look.lineHeight(.ui))
-                        .opacity(showMenu ? 0 : 1)
-                    }
-                    .padding(.vertical, 5)
-                    .padding(.leading, Tokens.Space.sp12)
-                    .padding(.trailing, Tokens.Space.sp8)
-                    .frame(minHeight: look.size.row, alignment: .leading)
-                    .background(alignment: .topLeading) { thread }
-                    .background {
-                        // The step in progress glows faintly, with an `accent` rail.
-                        if todo.status == .inProgress {
-                            RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
-                                .fill(look.layer(.accentSoft))
-                                .overlay(alignment: .leading) {
-                                    Rectangle().fill(look.color(.accent)).frame(width: 2)
+        let hot = isHovered || focus != nil
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .trailing) {
+                Button(action: action) {
+                    Interactive { state in
+                        HStack(alignment: .top, spacing: Tokens.Space.sp8) {
+                            LowGlyph(style.glyph)
+                                .foregroundStyle(look.color(style.glyphRole))
+                                .frame(height: look.lineHeight(.ui))
+                                .scaleEffect(
+                                    todo.status == .done && !look.reducesMotion ? 1 : 0.96
+                                )
+                                .animation(look.spring(.snappy), value: todo.status)
+                            Text(todo.text)
+                                .lowFont(.ui, weight: style.weight)
+                                .foregroundStyle(
+                                    look.color(state.isHovered ? .text : style.textRole)
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: Tokens.Space.sp6) {
+                                if !facts.isEmpty {
+                                    Text(facts)
+                                        .lowFont(.small, tabular: true)
+                                        .foregroundStyle(look.color(.quiet))
                                 }
-                                .transition(.opacity)
+                                if opens {
+                                    LowIcon(.chevronRight, size: .mini)
+                                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                                        .animation(look.animation(.fast), value: isOpen)
+                                        .foregroundStyle(
+                                            look.color(state.isHovered ? .text : .textMuted))
+                                }
+                            }
+                            .frame(height: look.lineHeight(.ui))
+                            if isPending {
+                                // Room for the handle and the menu, drawn over it.
+                                Color.clear.frame(width: look.scaled(44), height: 1)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        .padding(.leading, Tokens.Space.sp12)
+                        .padding(.trailing, Tokens.Space.sp8)
+                        .frame(minHeight: look.size.row, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .rowChrome(state)
+                        .scaleEffect(state.isPressed && !look.reducesMotion ? 0.99 : 1)
+                        .animation(look.spring(.snappy), value: state.isPressed)
+                    }
+                }
+                .pressReporting()
+                .focusEffectDisabled()
+                .focused($focus, equals: .row)
+                .activatesOnEnter(isPending ? (onEdit ?? action) : action)
+                .onKeyPress(keys: [.upArrow, .downArrow], phases: .down) { press in
+                    guard let onMove, press.modifiers.contains(.option) else { return .ignored }
+                    onMove(press.key == .upArrow)
+                    return .handled
+                }
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded { if isPending { onEdit?() } }
+                )
+                .help(
+                    isPending
+                        ? "Click to edit"
+                        : opens ? (isOpen ? "Fold what it did" : "Show what it did") : ""
+                )
+                .accessibility(TodoRow.descriptor(todo, facts: facts))
+                if isPending {
+                    HStack(spacing: Tokens.Space.sp2) {
+                        DragGrip()
+                            .foregroundStyle(look.color(hot ? .textMuted : .quiet))
+                            .help("Drag to move, or \u{2325}\u{2191} and \u{2325}\u{2193}")
+                            .accessibilityHidden(true)
+                        if !menu.isEmpty {
+                            IconButton(.more, name: A11y.stepActions, size: .small, menu: menu)
+                                .focused($focus, equals: .action)
+                                .opacity(hot ? 1 : 0.6)
+                                .animation(look.animation(.micro), value: hot)
                         }
                     }
-                    .contentShape(Rectangle())
-                    .rowChrome(state)
-                    .scaleEffect(state.isPressed && !look.reducesMotion ? 0.99 : 1)
-                    .animation(look.spring(.snappy), value: state.isPressed)
+                    .padding(.trailing, Tokens.Space.sp6)
                 }
             }
-            .pressReporting()
-            .focusEffectDisabled()
-            .focused($focus, equals: .row)
-            .activatesOnEnter(action)
-            .help(jumps ? "Show in the conversation" : "Click to edit")
-            .accessibility(TodoRow.descriptor(todo, facts: facts))
-            if !menu.isEmpty {
-                IconButton(.more, name: A11y.stepActions, size: .small, menu: menu)
-                    .focused($focus, equals: .action)
-                    .padding(.trailing, Tokens.Space.sp6)
-                    .opacity(showMenu ? 1 : 0)
-                    .allowsHitTesting(showMenu)
-                    .animation(look.animation(.micro), value: showMenu)
+            if let summary, !(isOpen && opens) {
+                Text(summary)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, TodoRow.textX(look))
+                    .padding(.trailing, Tokens.Space.sp12)
+                    .padding(.bottom, Tokens.Space.sp4)
+                    .accessibilityHidden(true)
+            }
+            ForEach(activity) { step in
+                PlanStepLine(step: step, action: onStep.map { show in { show(step.cell) } })
             }
         }
+        .background(alignment: .topLeading) { thread }
+        .background {
+            // The step in progress glows faintly, with an `accent` rail.
+            if todo.status == .inProgress {
+                RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                    .fill(look.layer(.accentSoft))
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(look.color(.accent)).frame(width: 2)
+                    }
+                    .transition(.opacity)
+            }
+        }
+        .animation(look.animation(.base), value: isOpen)
         .overlay(alignment: .top) {
             if isDropTarget && isHovered {
                 Rectangle().fill(look.color(.accent)).frame(height: 2)
             }
         }
         .onHover { isHovered = $0 }
-        .lowContextMenu(menu)
+        .lowContextMenu(contextMenu)
+    }
+
+    /// Where a row's text starts: the padding, the glyph and the gap.
+    static func textX(_ look: Look) -> CGFloat {
+        Tokens.Space.sp12 + look.scaled(12) + Tokens.Space.sp8
+    }
+}
+
+/// One call of a step, under its row: the verb in `code_small` `text_muted`, the argument
+/// in `small` `text_muted`, cut in the middle. A click scrolls the transcript there.
+struct PlanStepLine: View {
+    let step: PlanStepRow
+    let action: (() -> Void)?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button {
+            action?()
+        } label: {
+            Interactive { state in
+                HStack(spacing: Tokens.Space.sp8) {
+                    Text(step.verb)
+                        .lowFont(.codeSmall)
+                        .foregroundStyle(look.color(state.isHovered ? .text : .textMuted))
+                        .fixedSize()
+                    Text(step.argument)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(state.isHovered ? .text : .textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, TodoRow.textX(look))
+                .padding(.trailing, Tokens.Space.sp12)
+                .frame(minHeight: look.scaled(22))
+                .contentShape(Rectangle())
+                .background {
+                    if state.isHovered && action != nil {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                            .fill(look.layer(.hover))
+                    }
+                }
+                .focusRing(state.isFocused, corner: Tokens.Radius.sm, inside: true)
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .disabled(action == nil)
+        .help(action == nil ? "" : "Show in the conversation")
+        .accessibilityLabel(Text("\(step.verb) \(step.argument)"))
+    }
+}
+
+/// The drag handle of a pending step: two columns of three dots, 12 pt.
+struct DragGrip: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let side = look.scaled(12)
+        Canvas { ctx, size in
+            let r: CGFloat = 1
+            for col in 0..<2 {
+                for row in 0..<3 {
+                    let x = size.width / 2 + (col == 0 ? -2.5 : 2.5)
+                    let y = size.height / 2 + CGFloat(row - 1) * 3.5
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)),
+                        with: .foreground)
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .frame(width: look.scaled(16), height: look.scaled(24))
+    }
+}
+
+/// The Plan tab's bar (D2-07): 4 high, what is done in ink, the step in progress in accent
+/// after it, the rest the track.
+struct PlanBar: View {
+    let shares: (done: Double, live: Double)
+    /// The done share, for assistive technology.
+    let value: Double
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let height = look.fixed.progress
+        GeometryReader { geo in
+            let w = geo.size.width
+            let done = (CGFloat(shares.done) * w).rounded()
+            let live = shares.live > 0 ? max(2, (CGFloat(shares.live) * w).rounded()) : 0
+            ZStack(alignment: .leading) {
+                Rectangle().fill(look.color(.border))
+                Rectangle().fill(look.color(.ink)).frame(width: done)
+                Rectangle().fill(look.color(.accent)).frame(width: live)
+                    .offset(x: done + (done > 0 && live > 0 ? 1 : 0))
+            }
+        }
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
+        .animation(look.spring(.smooth), value: shares.done)
+        .accessibilityElement(children: .ignore)
+        .accessibility(ProgressBar.descriptor(A11y.plan, value: value))
     }
 }
 

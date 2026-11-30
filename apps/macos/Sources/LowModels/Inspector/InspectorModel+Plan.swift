@@ -30,6 +30,54 @@ extension InspectorModel {
         onShowCell?(cell)
     }
 
+    /// The transcript can be scrolled to a step's calls.
+    public var showsCells: Bool { onShowCell != nil }
+
+    /// A click on one of a step's activity rows: the transcript scrolls to that call.
+    public func showCell(_ cell: Int) {
+        onShowCell?(cell)
+    }
+
+    /// What a step did, a row a call (D2-07): all of them for a step that ran, opened.
+    public func stepRows(_ todo: Todo) -> [PlanStepRow] {
+        todo.id == 0 ? [] : PlanEdits.rows(planActivity[todo.id])
+    }
+
+    /// The live step's last three calls.
+    public func liveRows(_ todo: Todo) -> [PlanStepRow] {
+        todo.id == 0 ? [] : PlanEdits.liveRows(planActivity[todo.id])
+    }
+
+    /// A step's one line under its title, "Explored 2 files, 1 search".
+    public func stepSummary(_ todo: Todo) -> String? {
+        todo.id == 0 ? nil : PlanEdits.summary(planActivity[todo.id])
+    }
+
+    /// The head of the tab (D2-07): the step's place, "Step 4 of 5" (or "All 5 steps
+    /// done"), and the progress, "3 done".
+    public var planHead: (place: String, progress: String) {
+        guard let shelf = PlanShelf.of(todos) else { return ("", "") }
+        return (shelf.place.isEmpty ? shelf.text : shelf.place, shelf.progress)
+    }
+
+    /// The share of the plan done, and of the step in progress, for the head's bar: done
+    /// in ink, the live step in accent.
+    public var planShares: (done: Double, live: Double) {
+        guard !todos.isEmpty else { return (0, 0) }
+        let n = Double(todos.count)
+        let live = todos.contains { $0.status == .inProgress } ? 1.0 : 0
+        return (Double(doneCount) / n, live / n)
+    }
+
+    /// A session shown again: what the transcript says each step did, for the steps this
+    /// window did not see run.
+    func rebuildPlan(_ state: SessionState) {
+        let found = PlanEdits.activity(state.todos, cells: state.cells)
+        for (id, activity) in found where planActivity[id] == nil {
+            planActivity[id] = activity
+        }
+    }
+
     /// Whether an edit would change anything (the step menu greys out what would not).
     public func canEdit(_ edit: PlanEdit) -> Bool {
         PlanEdits.apply(todos, edit) != nil
@@ -72,7 +120,25 @@ extension InspectorModel {
             var activity = planActivity[live] ?? PlanActivity(started: env.clock.now())
             activity.actions += calls.count
             if activity.cell == nil { activity.cell = calls.first }
+            for case .put(let cell) in update.cells
+            where cell.kind == .tool && calls.contains(cell.index) {
+                activity.calls.append(PlanCall(cell))
+            }
             planActivity[live] = activity
+        }
+        // A call's title can come after its first put (it streams): keep the latest.
+        for case .put(let cell) in update.cells
+        where cell.kind == .tool && !calls.contains(cell.index) {
+            for (id, var activity) in planActivity {
+                guard let at = activity.calls.firstIndex(where: { $0.cell == cell.index })
+                else { continue }
+                let call = PlanCall(cell)
+                if activity.calls[at] != call {
+                    activity.calls[at] = call
+                    planActivity[id] = activity
+                }
+                break
+            }
         }
         guard let next = update.todos else { return }
         let now = env.clock.now()

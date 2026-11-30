@@ -2,9 +2,12 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The Context tab (ui-spec 6.1.5): what fills the model's window and what reading it
-/// costs. The meter at full width with its two marks, the categories largest first, the
-/// facts, the pins, and the commands: "Compact…" and "Clear…" ask first in a popover.
+/// The Context tab (ui-spec 6.1.5, D2-08): what fills the model's window and what reading
+/// it costs. The total in `metric`, then one stacked meter, 8 high, its categories'
+/// segments in the ink ramp with the two marks; each category a row of a swatch, a label,
+/// a value and a share; the facts; the pins; one soft "Compact…" and a `more` menu with
+/// Clear…, Reload memory files and Full report. "Compact…" and "Clear…" ask first in a
+/// popover.
 struct ContextPanel: View {
     let model: InspectorModel
     @Environment(\.look) private var look
@@ -16,6 +19,8 @@ struct ContextPanel: View {
     static let clear = "Clear\u{2026}"
     static let reload = "Reload memory files"
     static let report = "Full report"
+    /// The `more` menu's name.
+    static let more = "More context actions"
 
     var body: some View {
         if let facts = model.contextFacts {
@@ -43,14 +48,23 @@ struct ContextPanel: View {
                     .foregroundStyle(look.color(.textStrong))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Tokens.Space.sp8)
-                Text(facts.epoch)
+                if let compacted = facts.compacted {
+                    Text(compacted)
+                        .lowFont(.small, tabular: true)
+                        .foregroundStyle(look.color(.textMuted))
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp6) {
+                Text(facts.total)
+                    .lowFont(.metric)
+                    .foregroundStyle(look.color(ContextBar.text(facts.level)))
+                Text(facts.totalOf)
                     .lowFont(.small, tabular: true)
                     .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
             }
+            .accessibilityElement(children: .combine)
             ContextBar(facts: facts)
-            Text(facts.usage)
-                .lowFont(.small, tabular: true)
-                .foregroundStyle(look.color(.text))
             if let marks = facts.marks {
                 Text(marks)
                     .lowFont(.small, tabular: true)
@@ -59,29 +73,32 @@ struct ContextPanel: View {
         }
     }
 
+    /// A row a category: an 8 x 8 swatch in its segment's colour, the label, the value and
+    /// its share of what is used.
     private func categories(_ facts: ContextFacts) -> some View {
         Grid(alignment: .leading, horizontalSpacing: Tokens.Space.sp8, verticalSpacing: 6) {
-            ForEach(facts.categories) { category in
+            ForEach(Array(facts.categories.enumerated()), id: \.element.id) { i, category in
                 GridRow {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(ContextBar.ink(i, look))
+                        .frame(width: StackedBar.swatch, height: StackedBar.swatch)
                     Text(category.name)
                         .lowFont(.small)
-                        .foregroundStyle(look.color(.text))
+                        .foregroundStyle(look.color(.textMuted))
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(category.value)
                         .lowFont(.small, tabular: true)
                         .foregroundStyle(look.color(.text))
                         .gridColumnAlignment(.trailing)
-                    FillLayout(fraction: category.share) {
-                        Color.clear
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(look.color(.borderStrong))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 4)
+                    Text(category.percent)
+                        .lowFont(.small, tabular: true)
+                        .foregroundStyle(look.color(.textMuted))
+                        .gridColumnAlignment(.trailing)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(category.name))
-                .accessibilityValue(Text(category.value))
+                .accessibilityValue(Text("\(category.value), \(category.percent)"))
             }
         }
     }
@@ -113,25 +130,37 @@ struct ContextPanel: View {
         }
     }
 
+    /// One soft "Compact…", and the rest in a `more` menu. While a turn runs the commands
+    /// wait for it to end; the tooltips say so.
     private var commands: some View {
-        // While a turn runs the commands wait for it to end; the tooltips say so.
         let waits = model.busy ? InspectorModel.waitsForTurn : ""
-        return FlowLayout(spacing: Tokens.Space.sp8, lineSpacing: Tokens.Space.sp8) {
-            LowButton(ContextPanel.compact, size: .small) { model.ask(.compact) }
-                .help(waits)
-                .lowPopover(isPresented: prompt(.compact)) { ContextPrompt(model: model) }
-            LowButton(ContextPanel.clear, size: .small) { model.ask(.clear) }
+        return HStack(spacing: Tokens.Space.sp8) {
+            LowButton(ContextPanel.compact, variant: .secondary, size: .small) {
+                model.ask(.compact)
+            }
+            .help(waits)
+            .lowPopover(isPresented: prompt(.compact)) { ContextPrompt(model: model) }
+            IconButton(.more, name: ContextPanel.more, size: .small, menu: menu(waits))
                 .help(waits)
                 .lowPopover(isPresented: prompt(.clear)) { ContextPrompt(model: model) }
-            LowButton(ContextPanel.reload, size: .small) {
-                Task { await model.reloadMemory() }
-            }
-            .help(waits)
-            LowButton(ContextPanel.report, size: .small) {
-                Task { await model.fullReport() }
-            }
-            .help(waits)
+            Spacer(minLength: 0)
         }
+    }
+
+    private func menu(_ waits: String) -> [MenuEntry] {
+        let reason = waits.isEmpty ? nil : waits
+        return [
+            .item(MenuItem(ContextPanel.clear, reason: reason) { model.ask(.clear) }),
+            .separator,
+            .item(
+                MenuItem(ContextPanel.reload, reason: reason) {
+                    Task { await model.reloadMemory() }
+                }),
+            .item(
+                MenuItem(ContextPanel.report, reason: reason) {
+                    Task { await model.fullReport() }
+                }),
+        ]
     }
 
     private func prompt(_ command: ContextCommand) -> Binding<Bool> {
@@ -143,27 +172,60 @@ struct ContextPanel: View {
     }
 }
 
-/// The context meter at full width (6.1.5): 8 high, radius 4, track `border`, the fill up
-/// to `used / window` in `meter_ok`, `meter_warn` or `meter_crit`, and 1 pt marks in
-/// `text_disabled` at `warn_at` and `compact_at`.
+/// The context meter at full width (6.1.5, D2-08): one stacked meter, 8 high, radius 4,
+/// its categories' segments (largest first) in the ink ramp over the `border` track, 1 pt
+/// apart, up to `used / window`; 1 pt marks in `text_disabled` at `warn_at` and
+/// `compact_at`.
 struct ContextBar: View {
     let facts: ContextFacts
     @Environment(\.look) private var look
 
-    static func fill(_ level: ContextFacts.Level) -> ColorRole {
+    /// The total's colour by the meter's level: a warning shows in the figure, not in the
+    /// bar, whose colours are the categories'.
+    static func text(_ level: ContextFacts.Level) -> ColorRole {
         switch level {
-        case .ok: .meterOk
+        case .ok: .text
         case .warning: .meterWarn
         case .critical: .meterCrit
         }
     }
 
+    /// The colour of the `i`th category: `text` at the ink ramp's `i`th alpha (3.3).
+    @MainActor static func ink(_ i: Int, _ look: Look) -> Color {
+        let ramp = Tokens.inkRamp
+        return look.color(.text).opacity(ramp[min(i, ramp.count - 1)])
+    }
+
+    /// The categories as the bar's parts, with the window as the whole.
+    static func parts(_ facts: ContextFacts) -> [StackedPart] {
+        facts.categories.map { StackedPart($0.name, value: Double($0.tokens), shown: $0.value) }
+    }
+
     var body: some View {
         let marks = [facts.warnMark, facts.compactMark].compactMap { $0 }
-        ZStack {
-            FillLayout(fraction: facts.fill) {
-                Track(highContrast: look.palette.highContrast, corner: 4)
-                Rectangle().fill(look.color(ContextBar.fill(facts.level)))
+        let parts = ContextBar.parts(facts)
+        let categorized = parts.reduce(0) { $0 + $1.value }
+        // What the categories do not cover of what is used is one more, quiet, part.
+        let rest = max(0, Double(facts.usedTokens) - categorized)
+        let all = parts + [StackedPart("", value: rest, shown: "")]
+        let window = Double(max(facts.windowTokens, facts.usedTokens, 1))
+        ZStack(alignment: .leading) {
+            Track(highContrast: look.palette.highContrast, corner: 4)
+            GeometryReader { geo in
+                let widths = StackedBar.segmentWidths(all, total: window, width: geo.size.width)
+                HStack(spacing: StackedBar.gap) {
+                    ForEach(Array(widths.enumerated()), id: \.offset) { i, w in
+                        if w > 0 {
+                            Rectangle()
+                                .fill(
+                                    i < parts.count
+                                        ? ContextBar.ink(i, look) : look.color(.borderStrong)
+                                )
+                                .frame(width: w)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
             }
             MarkLayout(fractions: marks) {
                 ForEach(Array(marks.enumerated()), id: \.offset) { _, _ in
@@ -172,7 +234,7 @@ struct ContextBar: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .frame(height: 8)
+        .frame(height: look.fixed.stackedBar)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(A11y.context))
         .accessibilityValue(Text(facts.spoken))

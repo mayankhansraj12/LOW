@@ -347,3 +347,19 @@ extension ReviewWords {
         }
     }
 }
+
+extension ReviewWords {
+    /// The row at the top of a file whose shown diff changed (D2-18), gone after
+    /// `InspectorModel.changedSinceSeconds`.
+    public static let changedSince = "Changed since you opened it. Showing the new diff."
+
+    /// The changes pill at the panel's foot while the reader is scrolled away (D2-18):
+    /// "1 file changed · Show".
+    public static func changesPill(_ files: Int) -> String {
+        "\(files) \(files == 1 ? "file" : "files") changed \u{00b7} Show"
+    }
+
+    /// Why Keep, Revert and Send are disabled while the engine is not connected: their
+    /// tooltips say it (D2-18).
+    public static let disconnected = "Not connected to the engine. LOW reconnects on its own."
+}

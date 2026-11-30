@@ -4,6 +4,29 @@ import LowProtocol
 /// What the Model tab shows (ui-spec 6.1.5): the model the session runs on, and the
 /// session's totals.
 public struct ModelFacts: Equatable, Sendable {
+    /// A stat tile of "This session" (5.10, D2-09): its value `nil` when not known ("—").
+    public struct Tile: Equatable, Sendable, Identifiable {
+        public var label: String
+        public var value: String?
+        /// The line under the value: "48K cached".
+        public var note: String
+        /// The Input tile's cached share, 0 to 1, for its 4 pt bar.
+        public var share: Double?
+        public var id: String { label }
+    }
+
+    /// A part of the time bar: reading, writing or tools.
+    public struct TimePart: Equatable, Sendable, Identifiable {
+        public var label: String
+        public var ms: Int
+        /// "3.2 s".
+        public var shown: String
+        public var id: String { label }
+    }
+
+    /// What an unknown fact reads (`low_view::format::UNKNOWN`): never 0, never "Stopped".
+    public static let unknown = "\u{2014}"
+
     /// The model's name without its provider: "granite-4.2-3b".
     public var name: String
     /// The provider, for the quiet chip: "local", "anthropic".
@@ -13,7 +36,8 @@ public struct ModelFacts: Equatable, Sendable {
     /// The model runs on this computer.
     public var isLocal: Bool
     /// A local model's state chip: "Ready", "Loading", or "Stopped" while it has no
-    /// server (it loads when a message needs it).
+    /// server (it loads when a message needs it). Without a server, the app's model
+    /// overview says whether it runs; when neither knows, "—" (bug 14).
     public var state: String?
     /// A local model: "port 41231 · 32.8K context", then "· q8_0 KV cache" when its
     /// running server says. A cloud model: the window LOW uses, "200K context".
@@ -30,14 +54,28 @@ public struct ModelFacts: Equatable, Sendable {
     public var cost: String?
     /// The "This session" card: turns, requests, tokens, time, cost and folder.
     public var session: [ContextFacts.Fact]
+    /// "This session" as the tab draws it (D2-09): a 2 x 2 grid of turns, requests, input
+    /// (with the cached share) and output.
+    public var tiles: [Tile]
+    /// The time bar: reading, writing and tools; empty while none was spent.
+    public var time: [TimePart]
+    /// The rows after the grid and the time bar: cache writes and reasoning when there
+    /// are any, cost, price and folder.
+    public var details: [ContextFacts.Fact]
     /// The session's id, shown in the mono font with a copy button.
     public var sessionID: String
     /// What "Copy resume command" copies.
     public var resumeCommand: String
 
-    /// - Parameter running: the session's local model's server in the model overview
-    ///   (`models.overview`, 11.4 D8), when it runs: its memory, KV cache type and queue.
-    public init(status: Status, session id: SessionID, cwd: String, running: RunningServer? = nil) {
+    /// - Parameters:
+    ///   - running: the session's local model's server in the model overview
+    ///     (`models.overview`, 11.4 D8), when it runs: its memory, KV cache type and queue.
+    ///   - overviewKnown: whether the app has the model overview, so a local model with no
+    ///     server and none running there is known to be stopped; else its state is "—".
+    public init(
+        status: Status, session id: SessionID, cwd: String, running: RunningServer? = nil,
+        overviewKnown: Bool = true
+    ) {
         typealias W = InspectorWords
         let ref = ModelRef(status.model)
         name = ref?.model ?? status.model
@@ -46,9 +84,8 @@ public struct ModelFacts: Equatable, Sendable {
         isLocal = ModelFacts.isLocal(status)
         let stats = status.stats
         if isLocal {
-            state =
-                status.loading != nil
-                ? "Loading" : status.server.map { $0.ready ? "Ready" : "Loading" } ?? "Stopped"
+            state = ModelFacts.localState(
+                status, running: running != nil, overviewKnown: overviewKnown)
             let kv = running?.memory?.kv ?? ""
             detail = status.server.map {
                 "port \($0.port) · \(W.tokens($0.ctx)) context"
@@ -92,9 +129,51 @@ public struct ModelFacts: Equatable, Sendable {
         }
         if !cwd.isEmpty { rows.append(ContextFacts.Fact("Folder", cwd)) }
         session = rows
+
+        let u = stats.usage
+        let input = u.input + u.cacheRead + u.cacheWrite
+        func known(_ n: Int, _ words: (Int) -> String) -> String? { n > 0 ? words(n) : nil }
+        tiles = [
+            Tile(label: "Turns", value: known(stats.turns, W.count), note: "", share: nil),
+            Tile(label: "Requests", value: known(stats.requests, W.count), note: "", share: nil),
+            Tile(
+                label: "Input", value: known(input, W.tokens),
+                note: u.cacheRead > 0 ? "\(W.tokens(u.cacheRead)) cached" : "",
+                share: input > 0 ? Double(u.cacheRead) / Double(input) : nil),
+            Tile(label: "Output", value: known(u.output, W.tokens), note: "", share: nil),
+        ]
+        let parts = [
+            ("Reading", ModelFacts.ms(stats.readMs)), ("Writing", ModelFacts.ms(stats.genMs)),
+            ("Tools", max(0, stats.toolMs)),
+        ]
+        time =
+            parts.allSatisfy({ $0.1 == 0 })
+            ? [] : parts.map { TimePart(label: $0.0, ms: $0.1, shown: W.took(ms: $0.1)) }
+        var details = StatusFormat.tokenFacts(stats.usage).dropFirst(2).map {
+            ContextFacts.Fact($0.label, $0.value)
+        }
+        if let words { details.append(ContextFacts.Fact("Cost", words)) }
+        if let price = status.price, status.billing == .metered {
+            details.append(ContextFacts.Fact("Price", UsageWords.price(price)))
+        }
+        if !cwd.isEmpty { details.append(ContextFacts.Fact("Folder", cwd)) }
+        self.details = details
         sessionID = id.rawValue
         resumeCommand = ModelFacts.resumeCommand(id)
     }
+
+    /// A local model's state: "Loading" while it loads, "Ready" with a ready server, and
+    /// without one the app's overview: "Ready" when it runs there, "Stopped" when the
+    /// overview is known and it does not, else "—".
+    public static func localState(_ status: Status, running: Bool, overviewKnown: Bool) -> String {
+        if status.loading != nil { return "Loading" }
+        if let server = status.server { return server.ready ? "Ready" : "Loading" }
+        if running { return "Ready" }
+        return overviewKnown ? "Stopped" : unknown
+    }
+
+    /// The tiles' value as drawn: "—" when not known.
+    public static func shown(_ value: String?) -> String { value ?? unknown }
 
     /// "1 other session is waiting for this model", "2 other sessions are waiting for this
     /// model"; `nil` for none.

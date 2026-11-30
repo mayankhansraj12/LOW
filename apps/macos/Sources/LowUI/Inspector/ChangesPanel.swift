@@ -40,6 +40,8 @@ struct ChangesPanel: View {
     static let diffFailed = "Could not load the diff."
     static let tryAgain = "Try again"
     static let binary = "Binary file changed"
+    /// How far the scroll goes from its top before changes wait behind the pill.
+    static let awayAfter: CGFloat = 8
 
     private var access: ReviewPrefsAccess { ReviewPrefsAccess(window: window, model: model) }
 
@@ -124,8 +126,25 @@ struct ChangesPanel: View {
                     }
                 }
                 .padding(.bottom, Tokens.Space.sp24)
+                .onGeometryChange(for: Bool.self) {
+                    $0.frame(in: .scrollView).minY < -ChangesPanel.awayAfter
+                } action: { away in
+                    model.reviewScrolled(away: away)
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .bottom) {
+                if model.scrolledAway, !model.unseenChanges.isEmpty {
+                    ReviewChangesPill(count: model.unseenChanges.count) {
+                        model.showUnseenChanges()
+                    }
+                    .padding(.bottom, Tokens.Space.sp12)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(
+                look.animation(.base), value: model.scrolledAway && !model.unseenChanges.isEmpty
+            )
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
             } action: {
@@ -152,6 +171,10 @@ struct ChangesPanel: View {
 
     @ViewBuilder private func body(of file: ChangedFile, geometry: ReviewGeometry) -> some View {
         if !model.folded.contains(file.path) {
+            if model.changedSince.contains(file.path) {
+                ReviewChangedSinceRow()
+                    .transition(.opacity)
+            }
             switch FileKind.of(file) {
             case .binary:
                 ReviewMessageRow(
@@ -277,6 +300,74 @@ struct ChangesPanel: View {
             set: { shown in
                 if !shown, case .all = model.revertScope { model.cancelRevert() }
             })
+    }
+}
+
+/// "Changed since you opened it. Showing the new diff." (D2-18): a 24 pt row at the top of
+/// a file's section whose diff on screen changed again, gone after 4 s.
+struct ReviewChangedSinceRow: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp6) {
+            LowIcon(.refresh, size: .mini).foregroundStyle(look.color(.textMuted))
+            Text(ReviewWords.changedSince)
+                .lowFont(.small)
+                .foregroundStyle(look.color(.textMuted))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, look.scaled(24))
+        .padding(.trailing, Tokens.Space.sp8)
+        .frame(height: look.scaled(24))
+        .background(look.layer(.hover))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+/// The changes pill (D2-18), the "Jump to latest" pill's shape at the panel's foot:
+/// "1 file changed · Show", while the reader is scrolled away. A click scrolls to the file.
+struct ReviewChangesPill: View {
+    let count: Int
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                HStack(spacing: Tokens.Space.sp6) {
+                    LowIcon(.arrowDown, size: .small)
+                    LowGlyph(.dot).foregroundStyle(look.color(.accent))
+                    Text(ReviewWords.changesPill(count))
+                        .lowFont(.small, weight: .medium)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(look.color(.text))
+                .padding(.leading, Tokens.Space.sp8)
+                .padding(.trailing, Tokens.Space.sp12)
+                .frame(height: look.scaled(28))
+                .background {
+                    if state.isPressed {
+                        Capsule().fill(look.layer(.pressed))
+                    } else if state.isHovered {
+                        Capsule().fill(look.layer(.hover))
+                    }
+                }
+                .floatingSurface(.overlay, corner: Tokens.Radius.pill)
+                .focusRing(state.isFocused, corner: Tokens.Radius.pill)
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .activatesOnEnter(action)
+        .accessibility(ReviewChangesPill.descriptor(count))
+    }
+
+    /// A button named by its words (8.3).
+    static func descriptor(_ count: Int) -> A11yDescriptor {
+        A11yDescriptor(.button, ReviewWords.changesPill(count))
     }
 }
 

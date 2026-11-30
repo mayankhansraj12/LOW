@@ -184,6 +184,7 @@ extension InspectorModel {
 
     /// A on a hunk, or its bar's Keep: kept, and folded to one line; again: not kept.
     public func toggleKeep(_ path: String, _ hunk: ReviewHunk) {
+        guard connected else { return }
         let mark = HunkMark(path: path, key: hunk.key)
         if kept.contains(mark) {
             kept.remove(mark)
@@ -199,6 +200,7 @@ extension InspectorModel {
     /// "Keep file" (Shift+A): every hunk of the file kept; again when all are: none. A
     /// file whose diff has not come keeps all its hunks once it does.
     public func toggleKeepFile(_ path: String) {
+        guard connected else { return }
         guard let file = files[path] else {
             keepWhenLoaded.insert(path)
             needDiff(path)
@@ -216,6 +218,7 @@ extension InspectorModel {
 
     /// "Keep all": every hunk of every file kept; again when all are: none.
     public func toggleKeepAll() {
+        guard connected else { return }
         if allKept {
             kept = []
         } else {
@@ -255,6 +258,7 @@ extension InspectorModel {
     /// file has changed since. During a turn it waits for the turn's end ("revert
     /// queued").
     public func revertHunk(_ path: String, _ hunk: ReviewHunk) async {
+        guard connected else { return }
         guard let file = files[path], file.hunks.contains(where: { $0.key == hunk.key })
         else { return }
         let mark = HunkMark(path: path, key: hunk.key)
@@ -387,6 +391,7 @@ extension InspectorModel {
     /// "Send n comments to LOW" (Cmd+Enter): one message, which the engine queues during a
     /// turn. The drafts go once the host took it.
     public func sendComments() async {
+        guard connected else { return }
         if composing != nil { saveComment() }
         let text = commentMessage
         guard !text.isEmpty else { return }

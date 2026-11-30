@@ -21,7 +21,7 @@ public enum PlanEdit: Hashable, Sendable {
     case add(text: String)
 }
 
-/// One row's facts beside its text: "0:41 · 6", "live · 2".
+/// One row's facts beside its text: "0:41 · 6", "live · 2", and what its steps did.
 public struct PlanActivity: Hashable, Sendable {
     /// When it went in progress, while it is.
     public var started: Date?
@@ -31,16 +31,125 @@ public struct PlanActivity: Hashable, Sendable {
     public var actions: Int
     /// The transcript cell of its first call.
     public var cell: Int?
+    /// Its tool calls, in order: what a click on the row lists (D2-07).
+    public var calls: [PlanCall]
 
-    public init(started: Date? = nil, elapsedMs: Int? = nil, actions: Int = 0, cell: Int? = nil) {
+    public init(
+        started: Date? = nil, elapsedMs: Int? = nil, actions: Int = 0, cell: Int? = nil,
+        calls: [PlanCall] = []
+    ) {
         self.started = started
         self.elapsedMs = elapsedMs
         self.actions = actions
         self.cell = cell
+        self.calls = calls
     }
 }
 
+/// A tool call of a plan step, as the Plan tab lists it: its transcript cell and its title.
+public struct PlanCall: Hashable, Sendable {
+    public var cell: Int
+    /// The tool's title (`edit tests/parser.rs`).
+    public var title: String
+    /// A command's label (`bash`'s `description`).
+    public var label: String?
+
+    public init(cell: Int, title: String, label: String? = nil) {
+        self.cell = cell
+        self.title = title
+        self.label = label
+    }
+
+    /// The call of a tool cell.
+    public init(_ cell: Cell) {
+        self.init(
+            cell: cell.index, title: cell.title.isEmpty ? (cell.summary?.title ?? "") : cell.title,
+            label: cell.label)
+    }
+}
+
+/// One line of what a step did, under its row ("edit  tests/parser.rs"), the twin of
+/// `low_view::app::plan::ActivityRow`: a click scrolls the transcript there.
+public struct PlanStepRow: Hashable, Sendable, Identifiable {
+    /// The tool's verb, in `code_small` ("edit", "read", "bash").
+    public var verb: String
+    /// What it acted on ("tests/parser.rs").
+    public var argument: String
+    /// The transcript cell.
+    public var cell: Int
+
+    public var id: Int { cell }
+}
+
 public enum PlanEdits {
+    /// The live step shows its last this many trace rows (`low_view::app::plan::LIVE_ROWS`).
+    public static let liveRows = 3
+
+    /// A step's activity as rows (`low_view::app::plan::activity`): each of its tool calls,
+    /// in order.
+    public static func rows(_ activity: PlanActivity?) -> [PlanStepRow] {
+        (activity?.calls ?? []).map { call in
+            let (verb, argument) = ToolStep.verbAndArgument(call.title)
+            return PlanStepRow(verb: verb, argument: argument, cell: call.cell)
+        }
+    }
+
+    /// The live step's last `liveRows` rows (`live_rows`).
+    public static func liveRows(_ activity: PlanActivity?) -> [PlanStepRow] {
+        Array(rows(activity).suffix(liveRows))
+    }
+
+    /// A step's one-line summary under its title ("Explored 2 files, 1 search"), from its
+    /// calls as a step's title is (`activity_summary`); `nil` before it has any.
+    public static func summary(_ activity: PlanActivity?) -> String? {
+        guard let calls = activity?.calls, !calls.isEmpty else { return nil }
+        let cells = calls.map { StepCell(kind: .tool, title: $0.title, label: $0.label) }
+        return TranscriptSteps.callsTitle(cells, calls: Array(cells.indices))
+    }
+
+    /// What the transcript says each to-do did, by its id (`low_view::app::plan::rows`), for
+    /// a session shown again: each `todo` call's output marks the item it put in progress
+    /// (`[~] text`), and the tool calls and reasoning after it, up to the next `todo` call,
+    /// are that item's. Times are the calls' and the reasoning's own.
+    public static func activity(_ todos: [Todo], cells: [Cell]) -> [Int: PlanActivity] {
+        var out: [Int: PlanActivity] = [:]
+        var current: Int?
+        for c in cells {
+            let ms: Int
+            switch c.kind {
+            case .tool where ToolStep.verbAndArgument(c.title).verb == "todo":
+                current = inProgress(c.text).flatMap { text in
+                    todos.first { $0.text == text && $0.id != 0 }?.id
+                }
+                continue
+            case .tool: ms = c.summary?.elapsedMs ?? 0
+            case .thinking: ms = c.elapsedMs ?? 0
+            default: continue
+            }
+            guard let id = current else { continue }
+            var a = out[id] ?? PlanActivity()
+            if c.kind == .tool {
+                a.actions += 1
+                a.calls.append(PlanCall(c))
+            }
+            a.elapsedMs = (a.elapsedMs ?? 0) + ms
+            if a.cell == nil { a.cell = c.index }
+            out[id] = a
+        }
+        return out
+    }
+
+    /// The item a `todo` call's output puts in progress: its `[~] text` line.
+    public static func inProgress(_ output: String) -> String? {
+        for line in output.split(separator: "\n") {
+            let t = line.drop { $0 == " " || $0 == "\t" }
+            if t.hasPrefix("[~] ") {
+                return t.dropFirst(4).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
     /// "3 of 5": the items done, and all of them.
     public static func progress(_ todos: [Todo]) -> (done: Int, total: Int) {
         (todos.filter { $0.status == .done }.count, todos.count)

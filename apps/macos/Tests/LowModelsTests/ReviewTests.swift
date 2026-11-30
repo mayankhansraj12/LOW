@@ -522,6 +522,184 @@ struct ReviewTests {
         inspector.showStep(inspector.todos[0])
         #expect(shown == [4])
         #expect(PlanEdits.facts(nil, status: .pending) == "")
+        // What the step did, a row a call, and its one line (D2-07).
+        #expect(
+            inspector.stepRows(inspector.todos[0]).map { "\($0.verb)|\($0.argument)|\($0.cell)" }
+                == ["read||4", "read||5"])
+        #expect(inspector.stepSummary(inspector.todos[0]) != nil)
+        #expect(inspector.planHead.place == "Step 2 of 2")
+        #expect(inspector.planHead.progress == "1 done")
+        #expect(inspector.planShares.done == 0.5)
+        #expect(inspector.planShares.live == 0.5)
+    }
+
+    @Test("a step lists its calls, the live one its last three, with a summary of them")
+    func planSteps() async throws {
+        let host = scripted()
+        let todos = [Todo(id: 1, text: "Find the cause", status: .pending)]
+        let model = try await session(host, todos: todos)
+        let inspector = model.inspector
+        model.apply(
+            SessionUpdate(
+                id: id, seq: 1, todos: [Todo(id: 1, text: "Find the cause", status: .inProgress)]))
+        let titles = [
+            "read src/lexer.rs:1-80", "grep peek", "read src/token.rs", "edit src/lexer.rs",
+        ]
+        model.apply(
+            SessionUpdate(
+                id: id, seq: 2,
+                cells: titles.enumerated().map { i, t in
+                    .put(Cell(index: 10 + i, version: 1, kind: .tool, title: t, text: ""))
+                }))
+        let live = inspector.liveRows(inspector.todos[0])
+        #expect(live.map(\.cell) == [11, 12, 13])
+        #expect(live.map(\.verb) == ["grep", "read", "edit"])
+        #expect(inspector.stepRows(inspector.todos[0]).count == 4)
+        #expect(inspector.stepSummary(inspector.todos[0])?.hasPrefix("Explored 2 files") == true)
+        // A title that streams in later is kept.
+        model.apply(
+            SessionUpdate(
+                id: id, seq: 3,
+                cells: [
+                    .put(Cell(index: 13, version: 2, kind: .tool, title: "edit src/x.rs", text: ""))
+                ]))
+        #expect(inspector.stepRows(inspector.todos[0]).last?.argument == "src/x.rs")
+        // A click on a call scrolls the transcript there.
+        var shown: [Int] = []
+        inspector.onShowCell = { shown.append($0) }
+        #expect(inspector.showsCells)
+        inspector.showCell(12)
+        #expect(shown == [12])
+    }
+
+    @Test("a session shown again finds what each step did from its todo calls")
+    func planFromTheTranscript() {
+        let todos = [
+            Todo(id: 1, text: "Reproduce the failure", status: .done),
+            Todo(id: 2, text: "Find the cause", status: .inProgress),
+        ]
+        var reading = Cell(index: 3, version: 1, kind: .thinking, title: "", text: "")
+        reading.elapsedMs = 1500
+        var grep = Cell(index: 2, version: 1, kind: .tool, title: "grep peek", text: "")
+        grep.summary = ToolSummary(ok: true, title: "grep peek", tokens: 0, elapsedMs: 2000)
+        let cells = [
+            Cell(index: 0, version: 1, kind: .user, title: "", text: "Fix it"),
+            Cell(
+                index: 1, version: 1, kind: .tool, title: "todo",
+                text: "[~] Reproduce the failure\n[ ] Find the cause"),
+            grep, reading,
+            Cell(
+                index: 4, version: 1, kind: .tool, title: "todo",
+                text: "[x] Reproduce the failure\n[~] Find the cause"),
+            Cell(index: 5, version: 1, kind: .tool, title: "read src/lexer.rs", text: ""),
+        ]
+        let found = PlanEdits.activity(todos, cells: cells)
+        #expect(found[1]?.actions == 1)
+        #expect(found[1]?.elapsedMs == 3500)
+        #expect(found[1]?.cell == 2)
+        #expect(found[1]?.calls.map(\.title) == ["grep peek"])
+        #expect(found[2]?.calls.map(\.cell) == [5])
+        #expect(PlanEdits.facts(found[1], status: .done) == "0:03 \u{00b7} 1")
+        #expect(PlanEdits.inProgress("  [~] Find it  ") == "Find it")
+        #expect(PlanEdits.inProgress("[ ] nothing") == nil)
+    }
+
+    // MARK: D2-18
+
+    @Test("a shown diff that changes says so for 4 s on a one-shot timer, then goes")
+    func changedSince() async throws {
+        let host = scripted()
+        let ticker = ManualTicker()
+        let model = try await session(host, env: .testing(ticker: ticker))
+        let inspector = model.inspector
+        inspector.show(.changes)
+        await inspector.settle()
+        #expect(inspector.files["src/lexer.rs"] != nil)
+        #expect(inspector.changedSince.isEmpty)
+        // The file changes again: its new diff differs from the one on screen.
+        host.on(RPC.SessionDiff.self) { q in
+            var diff = ReviewTests.lexerDiff
+            diff.lines.append(DiffLine(.add, "        // more", n: 65))
+            return Diff(path: q.path, lines: diff.lines, rev: "aa")
+        }
+        let changed = ChangedFile(path: "src/lexer.rs", added: 5, removed: 1, edits: 3)
+        model.apply(SessionUpdate(id: id, seq: 1, changes: [changed, peek]))
+        await inspector.settle()
+        #expect(inspector.changedSince == ["src/lexer.rs"])
+        // One timer, and nothing else waits on it.
+        for _ in 0..<50 where ticker.sleeping == 0 { await Task.yield() }
+        #expect(ticker.sleeping == 1)
+        ticker.advance(by: .seconds(3))
+        await Task.yield()
+        #expect(inspector.changedSince == ["src/lexer.rs"])
+        ticker.advance(by: .seconds(1))
+        for _ in 0..<50 where !inspector.changedSince.isEmpty { await Task.yield() }
+        #expect(inspector.changedSince.isEmpty)
+        #expect(ticker.sleeping == 0)
+        #expect(ReviewWords.changedSince == "Changed since you opened it. Showing the new diff.")
+    }
+
+    @Test("changes that arrive while the reader is scrolled away wait behind the pill")
+    func changesPill() async throws {
+        let host = scripted()
+        let model = try await session(host)
+        let inspector = model.inspector
+        inspector.show(.changes)
+        await inspector.settle()
+        // At the top, a change is in view: no pill.
+        let more = ChangedFile(path: "src/token.rs", added: 2, removed: 0, edits: 1)
+        model.apply(SessionUpdate(id: id, seq: 1, changes: [lexer, peek, more]))
+        #expect(inspector.unseenChanges.isEmpty)
+        inspector.reviewScrolled(away: true)
+        let more2 = ChangedFile(path: "src/token.rs", added: 3, removed: 0, edits: 2)
+        let other = ChangedFile(path: "README.md", added: 1, removed: 0, edits: 1)
+        model.apply(SessionUpdate(id: id, seq: 2, changes: [lexer, peek, more2, other]))
+        #expect(inspector.unseenChanges == ["src/token.rs", "README.md"])
+        #expect(ReviewWords.changesPill(2) == "2 files changed \u{00b7} Show")
+        #expect(ReviewWords.changesPill(1) == "1 file changed \u{00b7} Show")
+        // "Show" goes to the first, and the pill goes.
+        inspector.showUnseenChanges()
+        #expect(inspector.unseenChanges.isEmpty)
+        #expect(inspector.selectedPath == "src/token.rs")
+        #expect(inspector.scrollRequest?.target == .file("src/token.rs"))
+        // Back at the top, what waited is in view.
+        model.apply(SessionUpdate(id: id, seq: 3, changes: [lexer, peek, more2]))
+        #expect(inspector.unseenChanges.isEmpty)
+        let more3 = ChangedFile(path: "src/token.rs", added: 4, removed: 0, edits: 3)
+        model.apply(SessionUpdate(id: id, seq: 4, changes: [lexer, peek, more3]))
+        #expect(inspector.unseenChanges == ["src/token.rs"])
+        inspector.reviewScrolled(away: false)
+        #expect(inspector.unseenChanges.isEmpty)
+    }
+
+    @Test("while the engine is not connected Keep, Revert and Send do nothing")
+    func disconnected() async throws {
+        let host = scripted()
+        let model = try await session(host)
+        let inspector = model.inspector
+        inspector.show(.changes)
+        await inspector.settle()
+        let hunk = try #require(inspector.files["src/lexer.rs"]?.hunks.first)
+        inspector.connected = false
+        inspector.toggleKeep("src/lexer.rs", hunk)
+        inspector.toggleKeepFile("src/lexer.rs")
+        inspector.toggleKeepAll()
+        #expect(inspector.kept.isEmpty)
+        await inspector.revertHunk("src/lexer.rs", hunk)
+        inspector.askRevert("src/lexer.rs")
+        inspector.askRevertAll()
+        #expect(inspector.revert == nil)
+        inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
+        inspector.setCommentText("why?")
+        inspector.saveComment()
+        await inspector.sendComments()
+        #expect(try ops(host).isEmpty)
+        #expect(host.params(of: "session.send").isEmpty)
+        #expect(inspector.drafts.count == 1)
+        #expect(!ReviewWords.disconnected.isEmpty)
+        inspector.connected = true
+        inspector.toggleKeep("src/lexer.rs", hunk)
+        #expect(inspector.kept.count == 1)
     }
 }
 

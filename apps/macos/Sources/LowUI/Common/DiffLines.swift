@@ -1,5 +1,6 @@
 import AppKit
 import LowModels
+import LowProtocol
 import SwiftUI
 
 // The code rows of a diff laid out for a width and drawn in one Canvas (ui-spec 5.23,
@@ -44,7 +45,8 @@ struct DiffLayout: Equatable {
     let firstOf: [Int]
     /// The changed words of paired lines, by line index (UTF-8 ranges).
     let marks: [Int: [Range<Int>]]
-    /// Each line's syntax classes, when the language is known.
+    /// Each line's syntax classes: the host's (`DiffRow.classes`), else the lexer's when
+    /// the language is known; `nil` when neither colours any line.
     let classes: [[DiffSyntax.Token]]?
     /// The widest row, in columns (wrapping off: the code column's scroll width).
     let widest: Int
@@ -61,10 +63,11 @@ struct DiffLayout: Equatable {
     ///   - wrap: lines wrap; else each is one row.
     ///   - language: the syntax of the code (`DiffSyntax.language(path)`), if known.
     ///   - wordMarks: mark the changed words of paired lines.
+    ///   - marks: those marks already worked out, by row id (`ReviewHunk.marks`).
     init(
         rows: [DiffRow], cols: Int, trim: Int, wrap: Bool,
         maxRows: Int = Tokens.Limits.wrapMaxRows, language: DiffSyntax.Language? = nil,
-        wordMarks: Bool = true
+        wordMarks: Bool = true, marks known: [Int: [Range<Int>]]? = nil
     ) {
         self.rows = rows
         self.cols = max(cols, 1)
@@ -94,8 +97,18 @@ struct DiffLayout: Equatable {
         self.visual = visual
         self.firstOf = firstOf
         self.widest = widest
-        self.marks = wordMarks ? DiffLayout.wordMarks(rows) : [:]
-        self.classes = language.map { lang in rows.map { DiffSyntax.tokens($0.text, lang) } }
+        if !wordMarks {
+            self.marks = [:]
+        } else if let known {
+            var marks: [Int: [Range<Int>]] = [:]
+            for (i, row) in rows.enumerated() {
+                if let m = known[row.id] { marks[i] = m }
+            }
+            self.marks = marks
+        } else {
+            self.marks = DiffLayout.wordMarks(rows)
+        }
+        self.classes = DiffSyntax.classes(rows, language: language)
     }
 
     /// The text of UTF-8 bytes `start..<end` of a line.
@@ -110,26 +123,10 @@ struct DiffLayout: Equatable {
     /// of removed lines followed at once by as many added ones, at most
     /// `word_marks_max_lines` long (1.7).
     static func wordMarks(_ rows: [DiffRow]) -> [Int: [Range<Int>]] {
+        let byID = DiffWords.paired(rows)
         var out: [Int: [Range<Int>]] = [:]
-        var i = 0
-        while i < rows.count {
-            guard rows[i].kind == .removed else {
-                i += 1
-                continue
-            }
-            var j = i
-            while j < rows.count, rows[j].kind == .removed { j += 1 }
-            var k = j
-            while k < rows.count, rows[k].kind == .added { k += 1 }
-            let n = j - i
-            if n == k - j, n <= Tokens.Limits.wordMarksMaxLines {
-                for p in 0..<n {
-                    let (old, new) = DiffWords.marks(old: rows[i + p].text, new: rows[j + p].text)
-                    if !old.isEmpty { out[i + p] = old }
-                    if !new.isEmpty { out[j + p] = new }
-                }
-            }
-            i = max(k, i + 1)
+        for (i, row) in rows.enumerated() {
+            if let m = byID[row.id] { out[i] = m }
         }
         return out
     }
@@ -594,6 +591,52 @@ enum DiffSyntax {
         ], slashComments: false, hashComments: true)
     static let config = Language(
         keywords: ["true", "false", "null"], slashComments: false, hashComments: true)
+
+    /// The class of a host token (`low_view::highlight`); `nil` for plain text.
+    static func of(_ tok: Tok?) -> Class? {
+        switch tok {
+        case .keyword: .keyword
+        case .string: .string
+        case .comment: .comment
+        case .number: .number
+        case .type: .type
+        case .func: .func
+        case .punct: .punct
+        case .unknown, nil: nil
+        }
+    }
+
+    /// A line's tokens from the host's runs over its UTF-8 bytes (`DiffLine.c`): plain runs
+    /// left out, runs past the line's end cut to it.
+    static func tokens(runs: [DiffRun], length: Int) -> [Token] {
+        var out: [Token] = []
+        var at = 0
+        for run in runs where run.len > 0 {
+            guard at < length else { break }
+            let end = min(at + run.len, length)
+            if let cls = of(run.tok) {
+                if let last = out.last, last.cls == cls, last.range.upperBound == at {
+                    out[out.count - 1].range = last.range.lowerBound..<end
+                } else {
+                    out.append(Token(range: at..<end, cls: cls))
+                }
+            }
+            at = end
+        }
+        return out
+    }
+
+    /// The rows' classes (D2-17): each row's from the host when it sent them, else lexed
+    /// when the language is known; `nil` when no row has any.
+    static func classes(_ rows: [DiffRow], language: Language?) -> [[Token]]? {
+        guard language != nil || rows.contains(where: { $0.classes != nil }) else { return nil }
+        return rows.map { row in
+            if let runs = row.classes {
+                return tokens(runs: runs, length: row.text.utf8.count)
+            }
+            return language.map { tokens(row.text, $0) } ?? []
+        }
+    }
 
     /// The language of a path, by its extension; nil for one it does not know.
     static func language(_ path: String) -> Language? {

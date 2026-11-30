@@ -22,13 +22,15 @@ struct ReviewSendBar: View {
             LowButton(ReviewWords.sendLabel(n), variant: .primary, size: .small) {
                 Task { await model.sendComments() }
             }
-            .disabled(n == 0)
+            .disabled(n == 0 || !model.connected)
             .keyboardShortcut(
                 panelFocused && model.composing == nil
                     ? KeyboardShortcut(.return, modifiers: .command) : nil
             )
             .accessibilityLabel(Text(A11y.sendComments))
-            .help("\(A11y.sendComments) (\u{2318}\u{21a9})")
+            .help(
+                model.connected
+                    ? "\(A11y.sendComments) (\u{2318}\u{21a9})" : ReviewWords.disconnected)
             Spacer(minLength: Tokens.Space.sp8)
             if model.busy && width < CGFloat(ReviewMeasure.keepAllFrom) {
                 ViewThatFits(in: .horizontal) {

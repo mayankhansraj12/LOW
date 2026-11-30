@@ -616,6 +616,25 @@ struct InspectorTests {
         #expect(unknown.level == .ok && unknown.marks == nil && unknown.warnMark == nil)
     }
 
+    @Test("the Context tab's head: the total, Compacted n times, and each category's share")
+    func contextHead() {
+        var m = ContextMeter()
+        m.window = 64_000
+        m.used = 18_200
+        m.by.toolResults = 9_100
+        m.by.assistant = 3_900
+        m.by.system = 5_200
+        let facts = ContextFacts(meter: m, local: false)
+        #expect(facts.compacted == nil)
+        #expect(facts.total == "18.2K" && facts.totalOf == "of 64K tokens \u{00b7} 28 %")
+        #expect(facts.categories.map(\.percent) == ["50 %", "29 %", "21 %"])
+        #expect(facts.usedTokens == 18_200 && facts.windowTokens == 64_000)
+        m.epoch = 1
+        #expect(ContextFacts(meter: m, local: false).compacted == "Compacted 1 time")
+        m.epoch = 2
+        #expect(ContextFacts(meter: m, local: false).compacted == "Compacted 2 times")
+    }
+
     @Test("Compact, Clear, Reload memory files, Full report and Unpin send their commands")
     func contextCommands() async throws {
         let host = scripted()
@@ -668,6 +687,64 @@ struct InspectorTests {
             ])
         #expect(facts.sessionID == "20261127-0915-k3f9aq")
         #expect(facts.resumeCommand == "low --resume 20261127-0915-k3f9aq")
+        // "This session" as a 2 x 2 grid, a time bar and the rest (D2-09).
+        #expect(
+            facts.tiles.map { "\($0.label): \(ModelFacts.shown($0.value))" } == [
+                "Turns: 1", "Requests: 1", "Input: 4.7K", "Output: 998",
+            ])
+        #expect(facts.tiles[2].share == 0 && facts.tiles[2].note == "")
+        #expect(
+            facts.time.map { "\($0.label) \($0.shown)" } == [
+                "Reading 11.4 s", "Writing 21.4 s", "Tools 0.0 s",
+            ])
+        #expect(
+            facts.details.map { "\($0.label): \($0.value)" } == [
+                "Cost: Local", "Folder: /Users/demo/code/parsekit",
+            ])
+    }
+
+    @Test("what the Model tab does not know reads a dash, never 0 and never Stopped")
+    func modelUnknowns() async throws {
+        // A session that has not run: every tile is "—" and there is no time bar.
+        let fresh = ModelFacts(
+            status: Status(model: "anthropic/claude-opus-5-5"), session: "s", cwd: "")
+        #expect(
+            fresh.tiles.map { ModelFacts.shown($0.value) } == Array(repeating: "\u{2014}", count: 4)
+        )
+        #expect(fresh.tiles.allSatisfy { $0.share == nil })
+        #expect(fresh.time.isEmpty)
+        // A cached share of the input.
+        var status = Status(model: "anthropic/claude-opus-5-5")
+        status.stats.turns = 3
+        status.stats.usage.input = 1200
+        status.stats.usage.cacheRead = 48_000
+        status.stats.usage.output = 900
+        let cached = ModelFacts(status: status, session: "s", cwd: "")
+        #expect(cached.tiles[2].value == "49.2K" && cached.tiles[2].note == "48K cached")
+        #expect(abs((cached.tiles[2].share ?? 0) - 48_000.0 / 49_200.0) < 1e-9)
+        #expect(cached.tiles[1].value == nil)
+        // A local model with no server: the overview says whether it runs; neither: "—".
+        let local = Status(model: "local/granite-4.2-3b")
+        #expect(
+            ModelFacts(status: local, session: "s", cwd: "", overviewKnown: false).state
+                == "\u{2014}")
+        #expect(
+            ModelFacts(status: local, session: "s", cwd: "", overviewKnown: true).state == "Stopped"
+        )
+        let running = RunningServer(
+            model: "granite-4.2-3b", pid: 7, port: 51234, ctx: 65_536, started: 0, owned: true)
+        #expect(
+            ModelFacts(status: local, session: "s", cwd: "", running: running, overviewKnown: false)
+                .state == "Ready")
+        // The inspector asks the app; without the overview it says "—".
+        let host = scripted()
+        let model = try await session(
+            host, SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: local))
+        #expect(model.inspector.modelFacts?.state == "\u{2014}")
+        model.inspector.overviewKnown = { true }
+        #expect(model.inspector.modelFacts?.state == "Stopped")
+        model.inspector.runningServer = { _ in running }
+        #expect(model.inspector.modelFacts?.state == "Ready")
     }
 
     @Test("a running server's memory, KV cache type and queue reach the Model tab's facts")

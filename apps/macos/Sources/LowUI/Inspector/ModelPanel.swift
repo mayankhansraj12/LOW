@@ -82,9 +82,15 @@ struct ModelPanel: View {
                         Chip(facts.provider, variant: .quiet)
                     }
                     Spacer(minLength: 0)
-                    if let state = facts.state {
+                    if let state = facts.state, state != ModelFacts.unknown {
                         let chip = ModelPanel.stateChip(state)
                         Chip(state, variant: chip.variant, mark: .glyph(chip.glyph))
+                    } else if facts.state != nil {
+                        // Neither the session nor the overview knows (bug 14).
+                        Text(ModelFacts.unknown)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.textMuted))
+                            .help("Not known yet")
                     }
                 }
                 if let effort = facts.effort { muted(effort) }
@@ -101,7 +107,9 @@ struct ModelPanel: View {
                 if model.onOpenModels != nil || canStop {
                     HStack(spacing: Tokens.Space.sp8) {
                         if let open = model.onOpenModels {
-                            LowButton(ModelPanel.openModels, size: .small) { open() }
+                            LowButton(ModelPanel.openModels, variant: .secondary, size: .small) {
+                                open()
+                            }
                         }
                         if canStop {
                             LowButton(A11y.stopModel, variant: .ghost, size: .small) {
@@ -148,36 +156,129 @@ struct ModelPanel: View {
         }
     }
 
+    /// "This session" (D2-09): a 2 x 2 grid of stat tiles (turns, requests, input with
+    /// its cached share as a 4 pt bar, output), one 6 pt time bar split into reading,
+    /// writing and tools with its legend, the other facts, the session's id, and two ghost
+    /// buttons of one shape.
     private func sessionCard(_ facts: ModelFacts) -> some View {
-        Card(padded: true) {
-            VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
-                title(ModelPanel.sessionCard)
-                ForEach(facts.session) { FactRow(fact: $0) }
-                HStack(spacing: Tokens.Space.sp8) {
-                    Text(ModelPanel.sessionID)
-                        .lowFont(.small)
-                        .foregroundStyle(look.color(.textMuted))
-                    Spacer(minLength: Tokens.Space.sp8)
-                    Text(facts.sessionID)
-                        .lowFont(.codeSmall)
-                        .foregroundStyle(look.color(.text))
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-                    IconButton(.copy, name: ModelPanel.copySessionID, size: .small) {
-                        model.copySessionID()
-                    }
-                }
-                HStack(spacing: Tokens.Space.sp8) {
-                    LowButton(ModelPanel.copyResume, variant: .ghost, size: .small) {
-                        model.copyResumeCommand()
-                    }
-                    if let openUsage {
-                        LowButton(ModelPanel.openInUsage, variant: .ghost, size: .small) {
-                            openUsage("session")
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            title(ModelPanel.sessionCard)
+            Grid(horizontalSpacing: Tokens.Space.sp8, verticalSpacing: Tokens.Space.sp8) {
+                ForEach(0..<2, id: \.self) { r in
+                    GridRow {
+                        ForEach(facts.tiles[(r * 2)..<min(r * 2 + 2, facts.tiles.count)]) {
+                            tile in
+                            ModelStatTile(tile: tile)
                         }
                     }
                 }
             }
+            if !facts.time.isEmpty { ModelTimeBar(parts: facts.time) }
+            VStack(spacing: Tokens.Space.sp4) {
+                if facts.time.isEmpty {
+                    FactRow(fact: ContextFacts.Fact("Time", ModelFacts.unknown))
+                }
+                ForEach(facts.details) { FactRow(fact: $0) }
+            }
+            HStack(spacing: Tokens.Space.sp8) {
+                Text(ModelPanel.sessionID)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                Spacer(minLength: Tokens.Space.sp8)
+                Text(facts.sessionID)
+                    .lowFont(.codeSmall)
+                    .foregroundStyle(look.color(.text))
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                IconButton(.copy, name: ModelPanel.copySessionID, size: .small) {
+                    model.copySessionID()
+                }
+            }
+            HStack(spacing: Tokens.Space.sp8) {
+                LowButton(ModelPanel.copyResume, variant: .ghost, size: .small) {
+                    model.copyResumeCommand()
+                }
+                if let openUsage {
+                    LowButton(ModelPanel.openInUsage, variant: .ghost, size: .small) {
+                        openUsage("session")
+                    }
+                }
+            }
         }
+        .padding(.horizontal, Tokens.Space.sp4)
+    }
+}
+
+/// A stat tile of "This session" (5.10): `StatTile`'s look, with the Input tile's cached
+/// share as a 4 pt bar under its note. An unknown value is "—".
+struct ModelStatTile: View {
+    let tile: ModelFacts.Tile
+    @Environment(\.look) private var look
+
+    var body: some View {
+        StatTile(tile.label, value: tile.value, note: [tile.note, ""])
+            .overlay(alignment: .bottomLeading) {
+                if let share = tile.share {
+                    let height = look.fixed.progress
+                    FillLayout(fraction: share) {
+                        Track(highContrast: look.palette.highContrast, corner: height / 2)
+                        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+                            .fill(look.color(.ink))
+                    }
+                    .frame(height: height)
+                    .padding(.horizontal, Tokens.Space.sp12)
+                    .padding(.bottom, Tokens.Space.sp12 + (look.lineHeight(.small) - height) / 2)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+/// The time bar (D2-09): one 6 pt bar split into reading, writing and tools in the ink
+/// ramp, 1 pt apart, and a legend of each with its swatch and time.
+struct ModelTimeBar: View {
+    let parts: [ModelFacts.TimePart]
+    @Environment(\.look) private var look
+
+    /// The bar's height.
+    static let height: CGFloat = 6
+
+    var body: some View {
+        let stacked = parts.map { StackedPart($0.label, value: Double($0.ms), shown: $0.shown) }
+        VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+            GeometryReader { geo in
+                let widths = StackedBar.segmentWidths(stacked, width: geo.size.width)
+                HStack(spacing: StackedBar.gap) {
+                    ForEach(Array(widths.enumerated()), id: \.offset) { i, w in
+                        if w > 0 {
+                            Rectangle().fill(ContextBar.ink(i, look)).frame(width: w)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .background(look.color(.border))
+            }
+            .frame(height: ModelTimeBar.height)
+            .clipShape(RoundedRectangle(cornerRadius: ModelTimeBar.height / 2, style: .continuous))
+            FlowLayout(spacing: Tokens.Space.sp12, lineSpacing: Tokens.Space.sp4) {
+                ForEach(Array(parts.enumerated()), id: \.element.id) { i, part in
+                    HStack(spacing: Tokens.Space.sp4) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(ContextBar.ink(i, look))
+                            .frame(width: StackedBar.swatch, height: StackedBar.swatch)
+                        Text(part.label)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.textMuted))
+                        Text(part.shown)
+                            .lowFont(.small, tabular: true)
+                            .foregroundStyle(look.color(.text))
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Time"))
+        .accessibilityValue(
+            Text(parts.map { "\($0.label) \($0.shown)" }.joined(separator: ", ")))
     }
 }

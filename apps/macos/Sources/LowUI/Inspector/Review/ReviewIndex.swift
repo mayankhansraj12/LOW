@@ -224,7 +224,9 @@ struct ReviewFileMenu: View {
             .item(
                 MenuItem(
                     model.isFileKept(file.path) ? "Unkeep file" : A11y.keepFile,
-                    trailing: .chord(KeyChord(.character("a"), .shift))
+                    trailing: .chord(KeyChord(.character("a"), .shift)),
+                    isEnabled: model.connected,
+                    reason: model.connected ? nil : ReviewWords.disconnected
                 ) { model.toggleKeepFile(file.path) }),
             .separator,
             .item(
@@ -244,7 +246,10 @@ struct ReviewFileMenu: View {
             out += [
                 .separator,
                 .item(
-                    MenuItem(ReviewWords.revertLabel(file), isDestructive: true, action: onRevert)),
+                    MenuItem(
+                        ReviewWords.revertLabel(file), isEnabled: model.connected,
+                        reason: model.connected ? nil : ReviewWords.disconnected,
+                        isDestructive: true, action: onRevert)),
             ]
         }
         return out

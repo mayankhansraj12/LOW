@@ -8,6 +8,37 @@ import Foundation
 public enum DiffWords {
     /// The most tokens a pair of lines may have, multiplied, to be compared.
     public static let maxCells = 65_536
+    /// The longest run of removed lines, followed by as many added ones, whose words are
+    /// marked (`[limits] word_marks_max_lines`; a UI test keeps it equal to the token).
+    public static let maxLines = 8
+
+    /// The changed words of each removed line and the added line paired with it, by the
+    /// rows' ids: in a run of removed lines followed at once by as many added ones, at most
+    /// `maxLines` long (plan-design-pass 1.7).
+    public static func paired(_ rows: [DiffRow]) -> [Int: [Range<Int>]] {
+        var out: [Int: [Range<Int>]] = [:]
+        var i = 0
+        while i < rows.count {
+            guard rows[i].kind == .removed else {
+                i += 1
+                continue
+            }
+            var j = i
+            while j < rows.count, rows[j].kind == .removed { j += 1 }
+            var k = j
+            while k < rows.count, rows[k].kind == .added { k += 1 }
+            let n = j - i
+            if n == k - j, n <= maxLines {
+                for p in 0..<n {
+                    let (old, new) = marks(old: rows[i + p].text, new: rows[j + p].text)
+                    if !old.isEmpty { out[rows[i + p].id] = old }
+                    if !new.isEmpty { out[rows[j + p].id] = new }
+                }
+            }
+            i = max(k, i + 1)
+        }
+        return out
+    }
 
     /// A line's tokens: runs of `[A-Za-z0-9_]`, runs of white space, and every other
     /// character alone. UTF-8 byte ranges.

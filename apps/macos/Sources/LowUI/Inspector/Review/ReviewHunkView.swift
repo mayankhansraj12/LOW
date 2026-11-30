@@ -141,13 +141,17 @@ struct ReviewHunkHeader: View {
     private func keep(kept: Bool, title: String?) -> some View {
         HunkIconButton(
             icon: .check, name: A11y.keepHunk, key: "A", hot: hot, on: kept, title: title,
-            action: { model.toggleKeep(path, hunk) })
+            action: { model.toggleKeep(path, hunk) }
+        )
+        .disabled(!model.connected)
     }
 
     private func revert(title: String?) -> some View {
         HunkIconButton(
             icon: .undo, name: A11y.revertHunk, key: "X", hot: hot, danger: true, title: title,
-            action: { Task { await model.revertHunk(path, hunk) } })
+            action: { Task { await model.revertHunk(path, hunk) } }
+        )
+        .disabled(!model.connected)
     }
 
     var body: some View {
@@ -262,14 +266,18 @@ struct HunkIconButton: View {
     var title: String?
     let action: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
             Interactive { state in
                 let role: ColorRole =
-                    on
-                    ? .success
-                    : danger && state.isHovered ? .error : (hot || state.isHovered ? .text : .quiet)
+                    !state.isEnabled
+                    ? .textDisabled
+                    : on
+                        ? .success
+                        : danger && state.isHovered
+                            ? .error : (hot || state.isHovered ? .text : .quiet)
                 let side = look.scaled(24)
                 return HStack(spacing: Tokens.Space.sp4) {
                     LowIcon(icon, size: icon == .check ? .mini : .small)
@@ -300,7 +308,7 @@ struct HunkIconButton: View {
         .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
-        .help("\(name) (\(key))")
+        .help(isEnabled ? "\(name) (\(key))" : ReviewWords.disconnected)
         .accessibilityLabel(Text(name))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
@@ -325,11 +333,13 @@ struct ReviewHunkFoot: View {
             LowButton("Revert", variant: .ghost, size: .small) {
                 Task { await model.revertHunk(path, hunk) }
             }
-            .help("\(A11y.revertHunk) (X)")
+            .disabled(!model.connected)
+            .help(model.connected ? "\(A11y.revertHunk) (X)" : ReviewWords.disconnected)
             LowButton(kept ? "Kept" : "Keep", variant: .ghost, size: .small) {
                 model.toggleKeep(path, hunk)
             }
-            .help("\(A11y.keepHunk) (A)")
+            .disabled(!model.connected)
+            .help(model.connected ? "\(A11y.keepHunk) (A)" : ReviewWords.disconnected)
         }
         .padding(.horizontal, Tokens.Space.sp8)
         .frame(height: look.scaled(28))

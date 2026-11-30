@@ -23,4 +23,10 @@ struct ReviewMeasureTests {
         #expect(ReviewMeasure.trackW == Double(l.reviewTrackW))
         #expect(ReviewMeasure.trackWWide == Double(l.reviewTrackWWide))
     }
+
+    @Test("the word marks' and the plan's live rows' limits are the tokens'")
+    func limits() {
+        #expect(DiffWords.maxLines == Tokens.Limits.wordMarksMaxLines)
+        #expect(PlanEdits.liveRows == TranscriptSteps.liveRows)
+    }
 }

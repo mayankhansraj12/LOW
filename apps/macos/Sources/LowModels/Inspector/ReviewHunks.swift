@@ -23,6 +23,9 @@ public struct ReviewHunk: Hashable, Sendable, Identifiable {
     public var rows: [DiffRow]
     public var added: Int
     public var removed: Int
+    /// The changed words of its paired lines, by row id (`DiffWords.paired`), worked out
+    /// with the hunk, off the main thread.
+    public var marks: [Int: [Range<Int>]]
 
     public var id: Int { index }
 
@@ -135,7 +138,7 @@ public struct ReviewFile: Hashable, Sendable {
             newEnd: news.last ?? newStart, oldStart: oldStart, oldEnd: olds.last ?? oldStart,
             label: label(header: header, rows: rows, line: newStart), rows: rows,
             added: rows.filter { $0.kind == .added }.count,
-            removed: rows.filter { $0.kind == .removed }.count)
+            removed: rows.filter { $0.kind == .removed }.count, marks: DiffWords.paired(rows))
     }
 
     /// The header's label (`low_view::app::review::hunk_label`): the section the header
