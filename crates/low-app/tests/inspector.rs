@@ -2,7 +2,8 @@
 //! ui-spec.md 12.4; plan-frontier 5.2): the Review tab follows `changes` and asks for each
 //! file's diff as its section nears the view; a hunk keeps and reverts (`revert_hunks` with
 //! the `rev` it was shown), lines take comments and the comments go as one message, the
-//! fixture's; a file revert asks first, "Revert all" sends one per file; the Plan tab edits
+//! fixture's; rows wrap at every width and never run past their column, review mode has its
+//! file rail and its split view; a file revert asks first, "Revert all" sends one per file; the Plan tab edits
 //! the plan (`edit_todos`); the rewind dialog previews, rewinds with the chosen flags and is
 //! disabled during a turn; the Context tab's numbers equal the meter fixture.
 //! Run with `cargo test -p low-app --no-default-features`. Nothing here touches files or
@@ -93,6 +94,16 @@ fn harness_of(snap: Snapshot, tab: InspectorTab) -> Harness<'static, Fx> {
 
 /// [`harness_of`], drawing a frame every `dt` seconds.
 fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'static, Fx> {
+    harness_sized(snap, tab, dt, vec2(400.0, 900.0))
+}
+
+/// [`harness_stepping`] in a region of `size`.
+fn harness_sized(
+    snap: Snapshot,
+    tab: InspectorTab,
+    dt: f32,
+    size: egui::Vec2,
+) -> Harness<'static, Fx> {
     let fx = Fx {
         state: AppState::new(&snap, false),
         tab,
@@ -102,7 +113,7 @@ fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'stat
         effects: Vec::new(),
     };
     Harness::builder()
-        .with_size(vec2(400.0, 900.0))
+        .with_size(size)
         .with_max_steps(24)
         .with_step_dt(dt)
         .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
@@ -111,6 +122,7 @@ fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'stat
                 let mut input = InspectorInput::new(&f.state, f.tab);
                 input.review = f.model.review.of(&f.state.session.id);
                 input.review_mode = f.model.review.mode;
+                input.prefs = f.model.review.prefs;
                 let mut out = Vec::new();
                 inspector(ui, &input, &mut f.ui, &mut out);
                 rewind::show(ui.ctx(), &f.state, &mut f.ui.rewind, &mut out);
@@ -212,6 +224,26 @@ fn click(h: &mut Harness<'_, Fx>, role: Role, label: &str) {
     h.query_all_by_role_and_label(role, label)
         .next()
         .unwrap_or_else(|| panic!("no {role:?} {label:?}"))
+        .click();
+    h.run();
+}
+
+/// Choose `item` from the menu of the `k`th button named `menu` ("File actions", "Review
+/// options").
+fn choose(h: &mut Harness<'_, Fx>, menu: &str, k: usize, item: &str) {
+    h.query_all_by_role_and_label(Role::Button, menu)
+        .nth(k)
+        .unwrap_or_else(|| panic!("no menu button {menu:?} #{k}"))
+        .click();
+    h.run();
+    h.query_all_by_label(item)
+        .find(|n| {
+            matches!(
+                n.accesskit_node().role(),
+                Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio
+            )
+        })
+        .unwrap_or_else(|| panic!("no menu item {item:?}"))
         .click();
     h.run();
 }
@@ -331,10 +363,21 @@ fn the_review_tab_follows_changes() {
         ]
     );
     assert!(has_label(&h, "Open src/lexer.rs"));
+    // The file index lists both, name first.
+    let index: Vec<String> = rows(&h).into_iter().map(|r| r.0).collect();
+    assert_eq!(index, ["src/lexer.rs", "tests/lexer_peek.rs"]);
+    // A created file's menu deletes it.
+    h.query_all_by_role_and_label(Role::Button, names::FILE_ACTIONS)
+        .nth(1)
+        .unwrap()
+        .click();
+    h.run();
     assert!(
-        has_label(&h, names::DELETE_FILE),
+        has_label(&h, "Delete this file\u{2026}"),
         "a created file is deleted"
     );
+    h.key_press(Key::Escape);
+    h.run();
     let tab = |h: &Harness<'_, Fx>| {
         h.query_all_by_role_and_label(Role::Tab, names::REVIEW)
             .next()
@@ -533,7 +576,7 @@ fn keeping_folds_a_hunk_and_the_marks_follow_its_text() {
         .unwrap();
     assert_eq!(next.value().as_deref(), Some("1 of 2 hunks kept"));
     // Keep file keeps the rest.
-    click(&mut h, Role::Button, names::KEEP_FILE);
+    choose(&mut h, names::FILE_ACTIONS, 0, names::KEEP_FILE);
     assert_eq!(
         sections(&h)[0].1.as_deref(),
         Some("changed, 18 added, 4 removed, 2 of 2 hunks kept")
@@ -606,8 +649,15 @@ fn line_comments_go_as_one_message_the_fixture_s() {
             want["text"].as_str().unwrap()
         )
     );
-    // The comment shows under its line, and the foot offers to send it.
-    assert!(has_label(&h, names::DISCARD_COMMENT));
+    // The comment shows under its line as a note, and the send bar offers to send it.
+    assert!(has_label(&h, names::EDIT_COMMENT) && has_label(&h, names::DELETE_COMMENT));
+    let note = h
+        .query_by_role_and_label(Role::Button, names::COMMENT)
+        .expect("the saved comment");
+    assert_eq!(
+        note.value().as_deref(),
+        Some("use peek_token here; scan() consumes whitespace")
+    );
     let send = h
         .query_by_role_and_label(Role::Button, names::SEND_COMMENTS)
         .expect("Send comments to LOW");
@@ -697,22 +747,15 @@ fn the_path_opens_the_file_and_the_counts_filter_the_lines() {
             .join("\n")
     };
     assert!(lines(&h).contains("    /// Look at the next token."));
-    let added = h
-        .query_by_role_and_label(Role::Button, names::ADDED_LINES)
-        .unwrap();
-    assert_eq!(
-        added.accesskit_node().toggled(),
-        Some(egui::accesskit::Toggled::False)
-    );
-    added.click();
-    h.run();
+    // The file menu's radios filter the lines.
+    choose(&mut h, names::FILE_ACTIONS, 0, "Only added lines");
     let only = lines(&h);
     assert!(
         only.lines().all(|l| l.starts_with("added: ")),
         "only the added lines: {only}"
     );
     assert_eq!(only.lines().count(), 4);
-    click(&mut h, Role::Button, names::ADDED_LINES);
+    choose(&mut h, names::FILE_ACTIONS, 0, names::ALL_LINES);
     assert!(lines(&h).contains("removed: "));
 }
 
@@ -734,7 +777,7 @@ fn label_containing(h: &Harness<'_, Fx>, part: &str) -> bool {
 fn a_revert_sends_revert_file_only_after_the_user_confirms() {
     let mut h = harness(vec![lexer(), peek()]);
     h.run();
-    click(&mut h, Role::Button, names::REVERT_FILE);
+    choose(&mut h, names::FILE_ACTIONS, 0, "Revert this file\u{2026}");
     assert!(label_containing(
         &h,
         "Revert src/lexer.rs? It goes back to its content before this session. LOW tells the model."
@@ -744,7 +787,7 @@ fn a_revert_sends_revert_file_only_after_the_user_confirms() {
     assert!(!label_containing(&h, "Revert src/lexer.rs?"));
     assert!(reverts(&h).is_empty());
 
-    click(&mut h, Role::Button, names::REVERT_FILE);
+    choose(&mut h, names::FILE_ACTIONS, 0, "Revert this file\u{2026}");
     click(&mut h, Role::Button, "Revert");
     assert_eq!(reverts(&h), ["src/lexer.rs"]);
     assert!(
@@ -765,7 +808,7 @@ fn a_revert_sends_revert_file_only_after_the_user_confirms() {
     );
 
     // A file the session created is deleted.
-    click(&mut h, Role::Button, names::DELETE_FILE);
+    choose(&mut h, names::FILE_ACTIONS, 0, "Delete this file\u{2026}");
     assert!(label_containing(
         &h,
         "Delete tests/lexer_peek.rs? This session created it."
@@ -779,7 +822,7 @@ fn during_a_turn_a_revert_waits_and_the_header_says_so() {
     let mut h = harness(vec![lexer(), peek()]);
     h.state_mut().state.busy = true;
     h.run();
-    click(&mut h, Role::Button, names::REVERT_FILE);
+    choose(&mut h, names::FILE_ACTIONS, 0, "Revert this file\u{2026}");
     assert!(label_containing(
         &h,
         "LOW tells the model. It is reverted when the current turn ends."
@@ -788,7 +831,7 @@ fn during_a_turn_a_revert_waits_and_the_header_says_so() {
     assert_eq!(reverts(&h), ["src/lexer.rs"]);
     assert!(has_label(&h, "revert queued"));
     // Asking for all of them now sends only the one not queued yet.
-    click(&mut h, Role::Button, names::REVERT_ALL);
+    choose(&mut h, names::REVIEW_OPTIONS, 0, "Revert all\u{2026}");
     click(&mut h, Role::Button, "Revert 2 files");
     assert_eq!(reverts(&h), ["src/lexer.rs", "tests/lexer_peek.rs"]);
     // The turn ends, the reverts land, the sections go.
@@ -801,7 +844,7 @@ fn during_a_turn_a_revert_waits_and_the_header_says_so() {
 fn revert_all_asks_in_a_dialog_then_sends_one_revert_file_per_file() {
     let mut h = harness(vec![lexer(), peek()]);
     h.run();
-    click(&mut h, Role::Button, names::REVERT_ALL);
+    choose(&mut h, names::REVIEW_OPTIONS, 0, "Revert all\u{2026}");
     assert!(
         h.query_by_role_and_label(Role::Dialog, "Revert 2 files?")
             .is_some()
@@ -821,7 +864,7 @@ fn revert_all_asks_in_a_dialog_then_sends_one_revert_file_per_file() {
     );
     assert!(reverts(&h).is_empty());
 
-    click(&mut h, Role::Button, names::REVERT_ALL);
+    choose(&mut h, names::REVIEW_OPTIONS, 0, "Revert all\u{2026}");
     click(&mut h, Role::Button, "Revert 2 files");
     assert_eq!(reverts(&h), ["src/lexer.rs", "tests/lexer_peek.rs"]);
     assert!(
@@ -867,6 +910,191 @@ fn review_mode_is_a_toggle_in_the_tab_bar() {
         toggle.accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True)
     );
+}
+
+/// A Review tab `w` wide showing src/lexer.rs with the fixture's diff: two hunks, the
+/// second with a line too long for the panel (plan-design-pass 1.2).
+fn long_lines(w: f32, mode: bool) -> Harness<'static, Fx> {
+    let snap = snapshot(vec![file("src/lexer.rs", false, 5, 4), peek()]);
+    // The harness's ui is inset 8 on each side: the tab is `w` wide.
+    let mut h = harness_sized(snap, InspectorTab::Review, 0.25, vec2(w + 16.0, 1400.0));
+    if mode {
+        let fx = reduce(
+            &mut h.state_mut().model,
+            AppAction::Ui(UiAction::Review(ReviewAction::Mode(true))),
+        );
+        h.state_mut().effects.extend(fx);
+    }
+    h.run();
+    apply(
+        &mut h,
+        Event::Diff {
+            path: "src/lexer.rs".into(),
+            unified: low_view::fixtures::LEXER_DIFF.into(),
+            rev: REV.into(),
+        },
+    );
+    h.run();
+    h
+}
+
+/// Plan-design-pass 1.7: at 300, 360, 480 and 640 every row of code fits its column; the
+/// long line wraps (continuation rows) where it does not fit, and at 640 the panel has two
+/// number columns' width and still wraps nothing past its edge.
+#[test]
+fn review_rows_wrap_and_never_clip() {
+    for w in [300.0, 360.0, 480.0, 640.0] {
+        let h = long_lines(w, false);
+        let stats = h.state().ui.changes.stats().clone();
+        assert!(stats.rows > 20, "{w}: rows drawn {stats:?}");
+        assert!(
+            stats.overflow <= 0.5,
+            "{w}: a row runs {} past its column",
+            stats.overflow
+        );
+        if w < 640.0 {
+            assert!(stats.continued > 0, "{w}: the long line wraps");
+        }
+        // The lines are as wide as the panel: nothing is drawn past it.
+        let view = h
+            .query_all_by_role_and_label(Role::MultilineTextInput, "Diff of src/lexer.rs")
+            .next()
+            .unwrap()
+            .rect();
+        assert!(view.width() <= w + 0.5, "{w}: {}", view.width());
+    }
+    // With wrapping off a line is one row and scrolls sideways under a veil.
+    let mut h = long_lines(360.0, false);
+    let mut prefs = h.state().model.review.prefs;
+    prefs.wrap = false;
+    let _ = reduce(
+        &mut h.state_mut().model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Prefs(prefs))),
+    );
+    h.run();
+    assert_eq!(h.state().ui.changes.stats().continued, 0, "one row a line");
+}
+
+/// Plan-design-pass 1.13: review mode shows the file list as a rail beside the diff from a
+/// 720 wide area, and above it (in the scroll) when narrower.
+#[test]
+fn review_mode_has_a_rail_from_720() {
+    let files_and_diff = |h: &Harness<'_, Fx>| {
+        assert!(
+            h.query_by_role_and_label(Role::List, names::FILES)
+                .is_some()
+        );
+        // The list's place is its rows'.
+        let files = h
+            .query_all_by_role_and_label(Role::Row, "src/lexer.rs")
+            .next()
+            .expect("the file list's row")
+            .rect();
+        let diff = h
+            .query_all_by_role_and_label(Role::MultilineTextInput, "Diff of src/lexer.rs")
+            .next()
+            .expect("the diff")
+            .rect();
+        (files, diff)
+    };
+    let h = long_lines(720.0, true);
+    let (files, diff) = files_and_diff(&h);
+    assert!(
+        files.right() <= diff.left() + 0.5,
+        "a rail beside the diff: {files:?} {diff:?}"
+    );
+    let rail = low_view::tokens::Tokens::get().layout.review_rail;
+    assert!((files.right() - 8.0 - rail).abs() <= 1.0, "{files:?}");
+    let h = long_lines(719.0, true);
+    let (files, diff) = files_and_diff(&h);
+    assert!(
+        files.bottom() <= diff.top() + 0.5 && files.left() < diff.right(),
+        "the list above the diff: {files:?} {diff:?}"
+    );
+    // The band leaves review mode.
+    assert!(has_label(&h, names::BACK_TO_CHAT));
+}
+
+/// Plan-design-pass 1.13: side by side, a mixed hunk has two columns and a one-sided hunk
+/// (only additions) one, full width.
+#[test]
+fn one_sided_hunks_are_one_column_in_split() {
+    let snap = snapshot(vec![lexer()]);
+    let mut h = harness_sized(snap, InspectorTab::Review, 0.25, vec2(1300.0, 900.0));
+    let _ = reduce(
+        &mut h.state_mut().model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Mode(true))),
+    );
+    h.run();
+    apply(&mut h, lexer_diff());
+    h.run();
+    let keys: Vec<String> = hunks(LEXER).into_iter().map(|h| h.key).collect();
+    let columns = |h: &Harness<'_, Fx>| -> Vec<u8> {
+        let stats = h.state().ui.changes.stats();
+        keys.iter()
+            .map(|k| {
+                stats
+                    .hunks
+                    .iter()
+                    .find(|(p, key, _)| p == "src/lexer.rs" && key == k)
+                    .map_or(0, |x| x.2)
+            })
+            .collect()
+    };
+    assert_eq!(columns(&h), [2, 1], "mixed, then only additions");
+    // "Unified" puts both in one column, and is remembered.
+    click(&mut h, Role::RadioButton, names::UNIFIED);
+    h.run();
+    assert_eq!(columns(&h), [1, 1]);
+    assert_eq!(
+        h.state().model.review.prefs.split,
+        low_view::app::review::Split::Unified
+    );
+}
+
+/// Ui-spec.md 7.1: Esc in a comment field that holds text keeps it as a draft and closes
+/// the field; Esc in an empty one only closes it.
+#[test]
+fn esc_keeps_a_comment_s_text() {
+    let mut h = harness(vec![lexer()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    let at = row_at(&h, "src/lexer.rs", 4);
+    h.hover_at(at);
+    h.run();
+    click(&mut h, Role::Button, "Comment on line 43");
+    let field = h
+        .query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+        .expect("the comment field");
+    field.type_text("keep me");
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+            .is_none(),
+        "the field closed"
+    );
+    let session = h.state().state.session.id.clone();
+    let drafts = &h.state().model.review.of(&session).expect("a draft").drafts;
+    assert_eq!(drafts.len(), 1);
+    assert_eq!((drafts[0].line, drafts[0].text.as_str()), (43, "keep me"));
+    // An empty field: Esc closes it and keeps nothing.
+    let at = row_at(&h, "src/lexer.rs", 3);
+    h.hover_at(at);
+    h.run();
+    click(&mut h, Role::Button, "Comment on line 43");
+    assert!(
+        h.query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+            .is_some()
+    );
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+            .is_none()
+    );
+    assert_eq!(h.state().model.review.of(&session).unwrap().drafts.len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------

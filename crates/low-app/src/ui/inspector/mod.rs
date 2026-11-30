@@ -38,7 +38,7 @@ use egui::{
 };
 use low_types::{ItemId, Op, TodoStatus};
 use low_view::AppState;
-use low_view::app::review::{ReviewAction, SessionReview};
+use low_view::app::review::{ReviewAction, ReviewPrefs, SessionReview};
 use low_view::app::{ModelsAction, UiAction};
 use low_view::motion::Curve;
 
@@ -124,8 +124,11 @@ pub struct InspectorInput<'a> {
     /// What the user noted in the Review tab (`AppModel::review` of the session): kept
     /// hunks and comment drafts. `None`: nothing yet.
     pub review: Option<&'a SessionReview>,
-    /// Review mode is on (`ReviewState::mode`): the tab bar's toggle shows it pressed.
+    /// Review mode is on (`ReviewState::mode`): the tab bar's toggle shows it pressed, and
+    /// the Review tab draws its own header band in the tab bar's place.
     pub review_mode: bool,
+    /// The Review tab's view prefs (`ReviewState::prefs`): wrap, trim, split.
+    pub prefs: ReviewPrefs,
 }
 
 impl<'a> InspectorInput<'a> {
@@ -144,6 +147,7 @@ impl<'a> InspectorInput<'a> {
             sessions: 0,
             review: None,
             review_mode: false,
+            prefs: ReviewPrefs::default(),
         }
     }
 }
@@ -235,7 +239,12 @@ pub fn inspector(
     }
     st.last_pass = Some(pass);
     st.follow(input.state, out);
-    let tab = tab_bar(ui, input, out);
+    // Review mode: the Review tab's own band stands where the tab bar was (6.1.5).
+    let tab = if input.review_mode && input.tab == InspectorTab::Review {
+        InspectorTab::Review
+    } else {
+        tab_bar(ui, input, out)
+    };
     // The Model tab comes on screen for a local model: its memory is read from the
     // overview once, then follows server events.
     let model_tab = tab == InspectorTab::Model;
@@ -320,7 +329,7 @@ fn tab_bar(
         out.push(InspectorAction::Tab(tab));
     }
     // Review mode, at the bar's right while Review is shown: the tab takes the chat
-    // area's width (6.1.5); Esc returns.
+    // area's width (6.1.5); E enters, Esc returns.
     if tab == InspectorTab::Review {
         let t = look(ui).tokens();
         let size = t.size.fixed.hit_min;
@@ -334,9 +343,9 @@ fn tab_bar(
         let mut slot = ui.new_child(UiBuilder::new().max_rect(at));
         let on = input.review_mode;
         let resp = slot.add(
-            IconButton::new(Icon::Inspector, names::REVIEW_MODE)
+            IconButton::new(Icon::Expand, names::REVIEW_MODE)
                 .toggled(on)
-                .shortcut(Keys::words(&["Esc"])),
+                .shortcut(Keys::words(&["E"])),
         );
         if resp.clicked() {
             out.push(InspectorAction::Ui(UiAction::Review(ReviewAction::Mode(

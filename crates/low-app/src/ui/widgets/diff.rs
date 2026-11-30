@@ -1,31 +1,32 @@
 //! The diff view (ui-spec.md 5.23): one component for the approval preview, edit tool cards
-//! and the Changes tab, in `code_small` with old and new line numbers and `+` and `−`
-//! markers. Built by the composer, status and approvals package (E4), which owns this file;
-//! the inspector uses it read-only. Lines and their numbers come from
-//! `low_view::format::diff_lines`.
+//! and the Review tab, in `code_small` with old and new line numbers and `+` and `−`
+//! markers. Lines and their numbers come from `low_view::format::diff_lines`.
 //!
 //! - Each line is 18 high. Two number columns, each 32 wide with its number right-aligned 6
-//!   before the next column, in `text_disabled`; below 420 wide, one column of 36 with the
+//!   before the next column, in `text_disabled`; below 560 wide, one column of 36 with the
 //!   new number, or the old one on removed lines. Then a marker column 16 wide and the code.
 //! - Added and removed lines are filled across the whole width; a hunk header is 24 high on
 //!   the `hover` layer, cut with an ellipsis. File headers are left out.
-//! - Lines do not wrap: the code column scrolls sideways as one while numbers and markers
-//!   stay. A selection copies the code only.
+//! - [`DiffView`] lines do not wrap: the code column scrolls sideways as one while numbers
+//!   and markers stay, and a veil to the row's fill shows where a line goes on. A selection
+//!   copies the code only.
 //! - More than 400 lines: the first 200 and "Show all n lines". A binary file and one larger
 //!   than 1 MB say so instead.
 //! - Keys with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
 //!   Left and Right sideways, N and P jump to the next and previous hunk.
 //!
-//! In the Review tab a hunk's lines are a [`HunkLines`]: the same rows, each of which acts
-//! (5.23 "In Review"). The row under the pointer lights up and offers the gutter's comment
-//! button; a click selects a row, a drag or Shift and a click several; the code is coloured
-//! by the language of the file's extension.
+//! In the Review tab a hunk's lines are a [`ReviewLines`] over a [`Grid`] (plan-design-pass
+//! 1.7): each line wraps at the shared column (`low_view::format::wrap_code`) with a hanging
+//! indent and the wrap mark in the number column, after the hunk's shared indentation is
+//! trimmed; or, with wrapping off, scrolls sideways under a veil. Paired removed and added
+//! lines get word marks, code its syntax colour. The line under the pointer offers the
+//! gutter's comment button; a click selects a line, a drag or Shift and a click several.
 
 use super::button::Button;
 use super::chip::Keys;
 use super::{focus_ring, painter};
 use crate::ui::a11y::names;
-use crate::ui::icons::{self, Icon};
+use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::motion::Motion;
 use crate::ui::session::code::{self, Class};
 use crate::ui::theme::{self, Fit, Look, Type, layout_format, look};
@@ -34,7 +35,8 @@ use egui::{
     Align, AsIdSalt, EventFilter, Id, IdSalt, Key, Label, Layout, Margin, Modifiers, Painter, Rect,
     Response, Role, ScrollArea, Sense, Ui, UiBuilder, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
-use low_view::format::{self, DiffKind, DiffLine};
+use low_view::app::review;
+use low_view::format::{self, DiffKind, DiffLine, WrapRow};
 use low_view::tokens::Tokens;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -553,15 +555,27 @@ fn draw_line(
                     ),
                     g.size(),
                 );
+                let goes_on = at.right() > row.right() + 0.5;
                 // A label, so a selection across lines copies the code alone.
                 code_ui.put(at, Label::new(g).selectable(true));
+                if goes_on {
+                    let base = opaque_fill(look, l.kind, false);
+                    veil(
+                        p,
+                        row.right() - review::CODE_PAD_RIGHT,
+                        row.top(),
+                        row.height(),
+                        base,
+                        p.clip_rect(),
+                    );
+                }
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------
-// The Review tab's hunks
+// The Review tab's hunks (plan-design-pass 1.7, 1.13)
 
 /// The syntax classes of one line: byte ranges of its text and their class.
 pub type LineClasses = Vec<(Range<usize>, Class)>;
@@ -577,43 +591,13 @@ pub fn classes_of(path: &str, lines: &[DiffLine<'_>]) -> Option<Vec<LineClasses>
     code::classes(ext, &texts)
 }
 
-/// How a pointer chose rows of a [`HunkLines`].
+/// How a pointer chose rows of a hunk's lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
     /// A click, or the start of a drag: this row alone.
     Start(usize),
     /// Shift and a click, or a drag over it: from the selection's first row to this one.
     Extend(usize),
-}
-
-/// What a [`HunkLines`] did this frame.
-pub struct HunkOutput {
-    /// The lines as one read-only text area, "Diff of {path}".
-    pub response: Response,
-    /// The row under the pointer.
-    pub hovered: Option<usize>,
-    pub pick: Option<Pick>,
-    /// The gutter's comment button was used, on this row.
-    pub comment: Option<usize>,
-    /// Where the gaps opened, in the order given.
-    pub gaps: Vec<Rect>,
-    /// The rows, on screen (all of them, drawn or not).
-    pub rows: Vec<Rect>,
-}
-
-/// The lines of one hunk, as the Review tab draws them: the rows of the diff view, the
-/// pointer and the selection lighting them, and the gutter's comment button. `lines` are
-/// the rows shown (a filter may leave some out), without the hunk header.
-pub struct HunkLines<'a> {
-    lines: &'a [DiffLine<'a>],
-    path: &'a str,
-    id: Id,
-    gaps: &'a [(usize, f32)],
-    selected: Option<(usize, usize)>,
-    classes: Option<&'a [LineClasses]>,
-    commentable: bool,
-    numbers_from: f32,
-    side_by_side: bool,
 }
 
 /// One row of a side-by-side hunk: the line on the old side and the line on the new side
@@ -661,166 +645,397 @@ pub fn side_rows(lines: &[DiffLine<'_>]) -> Vec<SideRow> {
     rows
 }
 
-impl<'a> HunkLines<'a> {
-    pub fn new(lines: &'a [DiffLine<'a>], path: &'a str, id: Id) -> Self {
+/// A hunk shows one kind of change only (a new file, only additions, only removals): side by
+/// side it is drawn as one full-width column (plan-design-pass 1.13).
+pub fn one_sided(lines: &[DiffLine<'_>]) -> bool {
+    let added = lines.iter().any(|l| l.kind == DiffKind::Added);
+    let removed = lines.iter().any(|l| l.kind == DiffKind::Removed);
+    !(added && removed)
+}
+
+/// The word marks of a hunk's lines (plan-design-pass 1.7): in a run where removed and
+/// added lines pair one to one, at most `word_marks_max_lines` long, the changed words of
+/// each pair, as byte ranges of each line's text. Empty for the other lines.
+pub fn word_marks_of(lines: &[DiffLine<'_>]) -> Vec<Vec<Range<usize>>> {
+    let max = Tokens::get().limits.word_marks_max_lines;
+    let mut out = vec![Vec::new(); lines.len()];
+    let mut k = 0;
+    while k < lines.len() {
+        if lines[k].kind != DiffKind::Removed {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < lines.len() && lines[k].kind == DiffKind::Removed {
+            k += 1;
+        }
+        let mid = k;
+        while k < lines.len() && lines[k].kind == DiffKind::Added {
+            k += 1;
+        }
+        let (removed, added) = (mid - start, k - mid);
+        if removed == added && removed <= max {
+            for i in 0..removed {
+                let (old, new) = format::word_marks(lines[start + i].text, lines[mid + i].text);
+                out[start + i] = old;
+                out[mid + i] = new;
+            }
+        }
+    }
+    out
+}
+
+/// How a hunk's lines are laid out (plan-design-pass 1.7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineLayout {
+    /// Line-number columns: 1, or old and new from `diff_one_number_below`.
+    pub numbers: u8,
+    /// The digits of the largest line number the file's diff shows.
+    pub digits: u32,
+    /// Long lines wrap with a hanging indent; off, each line is one row and the code column
+    /// scrolls sideways under a veil.
+    pub wrap: bool,
+    /// Columns of shared indentation left out of every line.
+    pub trim: u16,
+    /// Old and new side by side (review mode); a one-sided hunk stays one column.
+    pub split: bool,
+    /// A new file's lines: no tints and no markers.
+    pub plain: bool,
+    /// A deleted file's lines: plain, in `text_muted`.
+    pub muted: bool,
+}
+
+impl Default for LineLayout {
+    fn default() -> Self {
+        Self {
+            numbers: 1,
+            digits: 3,
+            wrap: true,
+            trim: 0,
+            split: false,
+            plain: false,
+            muted: false,
+        }
+    }
+}
+
+/// A band of a hunk's grid: one line across the width, or side by side an old and a new
+/// line (either may be missing). As tall as its taller side's visual rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Band {
+    pub old: Option<usize>,
+    pub new: Option<usize>,
+    pub rows: usize,
+}
+
+/// Which part of a band a line is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cell {
+    Full,
+    Old,
+    New,
+}
+
+/// A hunk's lines as visual rows at a width: the shared wrap of `low_view::format`, so both
+/// apps break each line at the same column.
+#[derive(Clone, Debug)]
+pub struct Grid {
+    pub layout: LineLayout,
+    /// Side by side, after the one-sided rule.
+    pub split: bool,
+    pub width: f32,
+    pub bands: Vec<Band>,
+    /// Each line's visual rows.
+    pub wraps: Vec<Vec<WrapRow>>,
+    /// Each line's band.
+    pub band_of: Vec<usize>,
+    /// The code columns of the full width, or of the old and the new side.
+    pub cols: [u16; 2],
+    line_h: f32,
+    advance: f32,
+}
+
+/// The code font's advance, measured.
+pub fn code_advance(ctx: &egui::Context, look: &Look) -> f32 {
+    look.text_width(ctx, "0", Type::CodeSmall).max(1.0)
+}
+
+impl Grid {
+    /// The grid of `lines` (a hunk's, without its header) `width` wide.
+    pub fn new(
+        lines: &[DiffLine<'_>],
+        width: f32,
+        layout: LineLayout,
+        line_h: f32,
+        advance: f32,
+    ) -> Grid {
+        let split = layout.split && !one_sided(lines);
+        let mut g = Grid {
+            layout,
+            split,
+            width,
+            bands: Vec::new(),
+            wraps: vec![Vec::new(); lines.len()],
+            band_of: vec![0; lines.len()],
+            cols: [1, 1],
+            line_h,
+            advance,
+        };
+        let half = g.half();
+        g.cols = if split {
+            [g.code_of(half, 1).1, g.code_of(width - half, 1).1]
+        } else {
+            let c = g.code_of(width, layout.numbers).1;
+            [c, c]
+        };
+        let max_rows = Tokens::get().limits.wrap_max_rows.clamp(1, 255) as u8;
+        for (k, l) in lines.iter().enumerate() {
+            let cols = match (split, l.kind) {
+                (false, _) => g.cols[0],
+                (true, DiffKind::Removed) => g.cols[0],
+                (true, DiffKind::Added) => g.cols[1],
+                (true, _) => g.cols[0].min(g.cols[1]),
+            };
+            g.wraps[k] = if !is_code(l.kind) {
+                vec![WrapRow {
+                    start: 0,
+                    end: l.text.len(),
+                    indent: 0,
+                    cut: false,
+                }]
+            } else if layout.wrap {
+                format::wrap_code(l.text, cols, layout.trim, max_rows)
+            } else {
+                // One row, after the trim.
+                let mut r = format::wrap_code(l.text, u16::MAX, layout.trim, 1);
+                r.truncate(1);
+                r
+            };
+            if g.wraps[k].is_empty() {
+                g.wraps[k].push(WrapRow::default());
+            }
+        }
+        let pairs: Vec<SideRow> = if split {
+            side_rows(lines)
+        } else {
+            (0..lines.len()).map(|k| (Some(k), Some(k))).collect()
+        };
+        for (b, (old, new)) in pairs.into_iter().enumerate() {
+            let rows = [old, new]
+                .into_iter()
+                .flatten()
+                .map(|k| g.wraps[k].len())
+                .max()
+                .unwrap_or(1);
+            for k in [old, new].into_iter().flatten() {
+                g.band_of[k] = b;
+            }
+            g.bands.push(Band { old, new, rows });
+        }
+        g
+    }
+
+    fn half(&self) -> f32 {
+        (self.width / 2.0).floor()
+    }
+
+    /// The code column's x (from the cell's left) and its columns, in a cell `w` wide with
+    /// `n` number columns: the shared count (`code_cols`), never more than fits.
+    fn code_of(&self, w: f32, n: u8) -> (f32, u16) {
+        let num = review::number_col_w(self.layout.digits);
+        let x = f32::from(n) * num + review::MARKER_W;
+        let fits = ((w - x - review::CODE_PAD_RIGHT) / self.advance).floor();
+        let shared = f32::from(review::code_cols(w, self.layout.digits, n));
+        (x, shared.min(fits).max(1.0) as u16)
+    }
+
+    /// The number columns of a cell.
+    fn numbers_in(&self, cell: Cell) -> u8 {
+        if cell == Cell::Full && !self.split {
+            self.layout.numbers
+        } else {
+            1
+        }
+    }
+
+    /// How tall the lines are with gaps of these heights under some of them.
+    pub fn height(&self, gaps: impl IntoIterator<Item = f32>) -> f32 {
+        self.rows() as f32 * self.line_h + gaps.into_iter().sum::<f32>()
+    }
+
+    /// The visual rows.
+    pub fn rows(&self) -> usize {
+        self.bands.iter().map(|b| b.rows).sum()
+    }
+
+    /// The number of columns drawn: 2 side by side, else 1.
+    pub fn columns(&self) -> u8 {
+        if self.split { 2 } else { 1 }
+    }
+
+    /// Where line `k` is drawn in its band.
+    fn cell_of(&self, k: usize) -> Cell {
+        if !self.split {
+            return Cell::Full;
+        }
+        let b = self.bands[self.band_of[k]];
+        match (b.old == Some(k), b.new == Some(k)) {
+            (true, true) => Cell::Full,
+            (false, true) => Cell::New,
+            _ => Cell::Old,
+        }
+    }
+
+    /// A cell's x range in a band starting at `left`.
+    fn cell_x(&self, left: f32, cell: Cell) -> (f32, f32) {
+        let half = self.half();
+        match cell {
+            Cell::Full => (left, self.width),
+            Cell::Old => (left, half),
+            Cell::New => (left + half, self.width - half),
+        }
+    }
+}
+
+/// What a [`ReviewLines`] drew, for its owner's checks: visual rows, of which continuation
+/// rows, and how far the widest wrapped text ran past its code column (0 when none did).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Drawn {
+    pub rows: usize,
+    pub continued: usize,
+    pub overflow: f32,
+}
+
+/// What a [`ReviewLines`] did this frame.
+pub struct ReviewOutput {
+    /// The lines as one read-only text area, "Diff of {path}".
+    pub response: Response,
+    /// The line under the pointer.
+    pub hovered: Option<usize>,
+    pub pick: Option<Pick>,
+    /// The gutter's comment button was used, on this line.
+    pub comment: Option<usize>,
+    /// Where the gaps opened, in the order given.
+    pub gaps: Vec<Rect>,
+    /// Each line's first row, on screen (drawn or not).
+    pub rows: Vec<Rect>,
+    pub drawn: Drawn,
+}
+
+/// The lines of one hunk as the Review tab draws them: visual rows of a [`Grid`], numbers
+/// in one or two columns, `+` and `−` markers, tints across the width, word marks and
+/// syntax colour; the line under the pointer offers the gutter's comment button; a click
+/// selects a line, a drag or Shift and a click several. `lines` are the lines shown (a
+/// filter may leave some out), without the hunk header.
+pub struct ReviewLines<'a> {
+    lines: &'a [DiffLine<'a>],
+    grid: &'a Grid,
+    path: &'a str,
+    id: Id,
+    gaps: &'a [(usize, f32, bool)],
+    selected: Option<(usize, usize)>,
+    classes: Option<&'a [LineClasses]>,
+    marks: Option<&'a [Vec<Range<usize>>]>,
+    commentable: bool,
+}
+
+impl<'a> ReviewLines<'a> {
+    pub fn new(lines: &'a [DiffLine<'a>], grid: &'a Grid, path: &'a str, id: Id) -> Self {
         Self {
             lines,
+            grid,
             path,
             id,
             gaps: &[],
             selected: None,
             classes: None,
+            marks: None,
             commentable: true,
-            numbers_from: 0.0,
-            side_by_side: false,
         }
     }
 
-    /// Old and new side by side (review mode at 900 pt and wider, plan-frontier 5.2): each
-    /// side has one number column, removed lines pair with the added lines after them.
-    pub fn side_by_side(mut self, on: bool) -> Self {
-        self.side_by_side = on;
-        self
-    }
-
-    /// Room under rows for what the caller draws there: `(row, height)`, in row order.
-    pub fn gaps(mut self, gaps: &'a [(usize, f32)]) -> Self {
+    /// Room under lines for what the caller draws there: `(line, height, old side)`, in
+    /// line order. Side by side a gap takes its side's half.
+    pub fn gaps(mut self, gaps: &'a [(usize, f32, bool)]) -> Self {
         self.gaps = gaps;
         self
     }
 
-    /// The rows selected, first and last (inclusive, either order).
+    /// The lines selected, first and last (inclusive, either order).
     pub fn selected(mut self, selected: Option<(usize, usize)>) -> Self {
         self.selected = selected.map(|(a, b)| (a.min(b), a.max(b)));
         self
     }
 
-    /// The rows' syntax classes ([`classes_of`]), one entry a row.
+    /// The lines' syntax classes ([`classes_of`]), one entry a line.
     pub fn classes(mut self, classes: Option<&'a [LineClasses]>) -> Self {
         self.classes = classes;
         self
     }
 
-    /// Whether rows offer the comment button (not while the hunk is being reverted).
+    /// The lines' word marks ([`word_marks_of`]), one entry a line.
+    pub fn marks(mut self, marks: Option<&'a [Vec<Range<usize>>]>) -> Self {
+        self.marks = marks;
+        self
+    }
+
+    /// Whether lines offer the comment button (not while the hunk is being reverted).
     pub fn commentable(mut self, on: bool) -> Self {
         self.commentable = on;
         self
     }
 
-    /// Where the number columns start, from the left edge (room for a rail).
-    pub fn inset(mut self, x: f32) -> Self {
-        self.numbers_from = x;
-        self
-    }
-
-    /// The height the lines take with their gaps.
-    pub fn height(lines: usize, gaps: &[(usize, f32)], look: &Look) -> f32 {
-        lines as f32 * look.line(Type::CodeSmall) + gaps.iter().map(|g| g.1).sum::<f32>()
-    }
-
-    /// The height of `lines` with their gaps, side by side when `side_by_side`.
-    pub fn height_of(
-        lines: &[DiffLine<'_>],
-        gaps: &[(usize, f32)],
-        side_by_side: bool,
-        look: &Look,
-    ) -> f32 {
-        let rows = if side_by_side {
-            side_rows(lines).len()
-        } else {
-            lines.len()
-        };
-        Self::height(rows, gaps, look)
-    }
-
-    pub fn show(self, ui: &mut Ui) -> HunkOutput {
+    pub fn show(self, ui: &mut Ui) -> ReviewOutput {
         let look = look(ui);
         let t = look.tokens();
         let c = look.colors();
         let ctx = ui.ctx().clone();
-        let line_h = look.line(Type::CodeSmall);
-        let w = ui.available_width();
-        let split = self.side_by_side;
-        // The rows drawn: one a line, or side by side the pairs of `side_rows`.
-        let shown: Vec<SideRow> = if split {
-            side_rows(self.lines)
-        } else {
-            (0..self.lines.len()).map(|k| (Some(k), Some(k))).collect()
-        };
-        // Each line's row.
-        let mut row_of = vec![0; self.lines.len()];
-        for (r, (a, b)) in shown.iter().enumerate() {
-            for k in [a, b].into_iter().flatten() {
-                row_of[*k] = r;
-            }
-        }
-        // Each row's top, and the gaps after rows (a gap after a line opens after its row).
-        let mut tops = Vec::with_capacity(shown.len() + 1);
-        let mut gap_tops = vec![(0.0, 0.0); self.gaps.len()];
+        let g = self.grid;
+        let line_h = g.line_h;
+        let w = g.width;
+        // Each band's top, and the gaps after bands.
+        let mut tops = Vec::with_capacity(g.bands.len() + 1);
+        let mut gap_tops = vec![(0.0, 0.0, false); self.gaps.len()];
         let mut y = 0.0;
-        for r in 0..shown.len() {
+        for (b, band) in g.bands.iter().enumerate() {
             tops.push(y);
-            y += line_h;
-            for (i, (k, h)) in self.gaps.iter().enumerate() {
-                if row_of.get(*k).copied().unwrap_or(*k) == r {
-                    gap_tops[i] = (y, *h);
+            y += band.rows as f32 * line_h;
+            for (i, (k, h, old)) in self.gaps.iter().enumerate() {
+                if g.band_of.get(*k).copied() == Some(b) {
+                    gap_tops[i] = (y, *h, *old);
                     y += *h;
                 }
             }
         }
         let total = y;
+        tops.push(total);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, total), Sense::click_and_drag());
-        let half = (w / 2.0).floor();
-        // A side's rect in row `r`: the whole width, or the old (left) or new (right) half.
-        let cell = |r: usize, side: Option<bool>| {
-            let top = rect.top() + tops[r];
-            match side {
-                None => Rect::from_min_size(pos2(rect.left(), top), vec2(w, line_h)),
-                Some(false) => Rect::from_min_size(pos2(rect.left(), top), vec2(half, line_h)),
-                Some(true) => {
-                    Rect::from_min_size(pos2(rect.left() + half, top), vec2(w - half, line_h))
-                }
-            }
+        let band_rect = |b: usize, cell: Cell| {
+            let (x, cw) = g.cell_x(rect.left(), cell);
+            Rect::from_min_size(
+                pos2(x, rect.top() + tops[b]),
+                vec2(cw, g.bands[b].rows as f32 * line_h),
+            )
         };
-        // Where line `k` is drawn: its side of its row, or the whole row.
-        let side_of = |k: usize| -> Option<bool> {
-            if !split {
-                return None;
-            }
-            let (a, b) = shown[row_of[k]];
-            match (a == Some(k), b == Some(k)) {
-                (true, true) => None,
-                (false, true) => Some(true),
-                _ => Some(false),
-            }
+        let first_row = |k: usize| {
+            let r = band_rect(g.band_of[k], g.cell_of(k));
+            Rect::from_min_size(r.min, vec2(r.width(), line_h))
         };
-        let row_rect = |k: usize| cell(row_of[k], side_of(k));
-        let rows: Vec<Rect> = (0..self.lines.len()).map(row_rect).collect();
+        let rows: Vec<Rect> = (0..self.lines.len()).map(first_row).collect();
+        let half = g.half();
         let line_at = |p: egui::Pos2| -> Option<usize> {
             let rel = p.y - rect.top();
-            let r = tops.partition_point(|&top| top <= rel).checked_sub(1)?;
-            if rel >= tops[r] + line_h {
+            let b = tops.partition_point(|&top| top <= rel).checked_sub(1)?;
+            let band = g.bands.get(b)?;
+            if rel >= tops[b] + band.rows as f32 * line_h {
                 return None;
             }
-            let (a, b) = shown[r];
-            if split && p.x >= rect.left() + half {
-                b.or(a)
+            if g.split && p.x >= rect.left() + half {
+                band.new.or(band.old)
             } else {
-                a.or(b)
+                band.old.or(band.new)
             }
         };
-        // Side by side each side has one number column.
-        let one_column = split || format::diff_one_column(w);
-        let gutter = self.numbers_from
-            + if one_column {
-                ONE_NUMBER_W
-            } else {
-                2.0 * NUMBER_W
-            };
-        let code_x = gutter + MARKER_W;
-        let side_w = if split { w - half } else { w };
-        let code_w = (side_w - code_x).max(0.0);
-        // The pointer: the line under it, also while it is over the comment button.
         let pointer = ui
             .rect_contains_pointer(rect)
             .then(|| ctx.pointer_hover_pos())
@@ -843,91 +1058,110 @@ impl<'a> HunkLines<'a> {
         {
             pick = Some(Pick::Extend(k));
         }
-        // Sideways: a sideways swipe, or Shift and the wheel, over the lines.
+        // With wrapping off the code column scrolls sideways: a sideways swipe, Shift and
+        // the wheel, or Left and Right by four characters with the focus in the lines.
         let state_id = self.id.with("low-hunk-sideways");
         let mut sideways: f32 = ctx.data(|d| d.get_temp(state_id)).unwrap_or(0.0);
-        let char_w = look.text_width(&ctx, "0", Type::CodeSmall);
-        let widest = self
-            .lines
-            .iter()
-            .filter(|l| is_code(l.kind))
-            .map(|l| display(l.text).chars().count())
-            .max()
-            .unwrap_or(0) as f32
-            * char_w;
-        let max_sideways = (widest - code_w).max(0.0);
-        if max_sideways > 0.0 && pointer.is_some() {
-            let dx = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
-            sideways -= dx;
+        let adv = g.advance;
+        let code_w = |cell: Cell| {
+            let (_, cw) = g.cell_x(0.0, cell);
+            let (x, _) = g.code_of(cw, g.numbers_in(cell));
+            (cw - x - review::CODE_PAD_RIGHT).max(0.0)
+        };
+        let mut max_sideways = 0.0_f32;
+        if !g.layout.wrap {
+            for (k, l) in self.lines.iter().enumerate() {
+                if !is_code(l.kind) {
+                    continue;
+                }
+                let r = g.wraps[k][0];
+                let wide = f32::from(format::text_width(&l.text[r.start..r.end])) * adv;
+                max_sideways = max_sideways.max(wide - code_w(g.cell_of(k)));
+            }
+            if max_sideways > 0.0 {
+                if pointer.is_some() {
+                    let dx = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
+                    sideways -= dx;
+                }
+                if resp.has_focus() {
+                    let (left, right) = ui.input_mut(|i| {
+                        (
+                            i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                            i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                        )
+                    });
+                    let step = SIDEWAYS_CHARS * adv;
+                    sideways += step * (f32::from(u8::from(right)) - f32::from(u8::from(left)));
+                }
+            }
         }
-        sideways = sideways.clamp(0.0, max_sideways);
+        sideways = sideways.clamp(0.0, max_sideways.max(0.0));
         ctx.data_mut(|d| d.insert_temp(state_id, sideways));
 
+        let mut drawn = Drawn::default();
         let clip = ui.clip_rect();
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
-            let cols = Columns {
-                code_x,
-                sideways,
-                one_column,
-            };
             let first = tops
-                .partition_point(|&top| rect.top() + top + line_h < clip.top())
-                .min(shown.len());
+                .partition_point(|&top| rect.top() + top < clip.top())
+                .saturating_sub(1)
+                .min(g.bands.len());
             let last = tops
                 .partition_point(|&top| rect.top() + top < clip.bottom())
-                .min(shown.len());
-            let paint = |k: usize, at: Rect, number: Option<u32>| {
-                let l = &self.lines[k];
-                let selected = self.selected.is_some_and(|(a, b)| (a..=b).contains(&k));
-                let lit = Motion::fade(
-                    &ctx,
-                    self.id.with(("low-row-lit", k)),
-                    hovered == Some(k),
-                    t.motion.micro_ms,
-                );
-                let numbers = split.then_some([number, None]);
-                paint_row(
-                    &p,
-                    &look,
-                    l,
-                    at,
-                    &cols,
-                    self.numbers_from,
-                    lit,
-                    selected,
-                    numbers,
-                );
-                let code_clip = Rect::from_min_max(pos2(at.left() + code_x, clip.top()), clip.max)
-                    .intersect(clip)
-                    .intersect(Rect::from_x_y_ranges(at.x_range(), clip.y_range()));
-                let classes = self.classes.and_then(|c| c.get(k));
-                paint_code(&p.with_clip_rect(code_clip), &look, l, at, &cols, classes);
+                .min(g.bands.len());
+            let paint = Paint {
+                p: &p,
+                look: &look,
+                grid: g,
+                clip,
+                sideways,
             };
-            for (r, &(a, b)) in shown.iter().enumerate().take(last).skip(first) {
-                if !split {
-                    if let Some(k) = a {
-                        paint(k, cell(r, None), None);
-                    }
-                    continue;
-                }
-                // The old side numbers by the old file, the new side by the new one.
-                if let Some(k) = a {
-                    paint(
-                        k,
-                        cell(r, Some(false)),
-                        self.lines[k].old.or(self.lines[k].new),
+            for b in first..last {
+                let band = g.bands[b];
+                let cells: Vec<(Option<usize>, Cell)> = if !g.split {
+                    vec![(band.old, Cell::Full)]
+                } else {
+                    vec![(band.old, Cell::Old), (band.new, Cell::New)]
+                };
+                for (line, cell) in cells {
+                    let at = band_rect(b, cell);
+                    let Some(k) = line else {
+                        // A side with no line in a mixed hunk.
+                        p.rect_filled(at, 0.0, c.surface.gamma_multiply(0.5));
+                        continue;
+                    };
+                    let l = &self.lines[k];
+                    let selected = self.selected.is_some_and(|(a, z)| (a..=z).contains(&k));
+                    let lit = Motion::fade(
+                        &ctx,
+                        self.id.with(("low-row-lit", k)),
+                        hovered == Some(k),
+                        t.motion.micro_ms,
                     );
-                }
-                if let Some(k) = b {
-                    paint(
-                        k,
-                        cell(r, Some(true)),
-                        self.lines[k].new.or(self.lines[k].old),
+                    let number = match cell {
+                        Cell::Old => l.old.or(l.new),
+                        Cell::New => l.new.or(l.old),
+                        Cell::Full => l.number(),
+                    };
+                    let d = paint.line(
+                        l,
+                        at,
+                        cell,
+                        &g.wraps[k],
+                        LineLook {
+                            lit,
+                            selected,
+                            number,
+                            classes: self.classes.and_then(|c| c.get(k)),
+                            marks: self.marks.and_then(|m| m.get(k)),
+                        },
                     );
+                    drawn.rows += d.rows;
+                    drawn.continued += d.continued;
+                    drawn.overflow = drawn.overflow.max(d.overflow);
                 }
             }
-            if split {
+            if g.split {
                 // The line between the sides.
                 let x = rect.left() + half - 0.5;
                 p.vline(
@@ -939,23 +1173,10 @@ impl<'a> HunkLines<'a> {
             if resp.has_focus() && theme::focus_visible(&ctx) {
                 focus_ring(&p, rect, 0.0, &look);
             }
-            // A sideways thumb while the pointer is over code wider than its column.
-            if max_sideways > 0.0 && pointer.is_some() {
-                let bar = t.size.fixed.scrollbar;
-                let thumb_w = (code_w * code_w / widest).max(2.0 * bar);
-                let left = if split {
-                    rect.left() + half
-                } else {
-                    rect.left()
-                };
-                let x = left + code_x + (code_w - thumb_w) * (sideways / max_sideways);
-                let thumb = Rect::from_min_size(pos2(x, rect.bottom() - bar), vec2(thumb_w, bar));
-                p.rect_filled(thumb, theme::corner(bar / 2.0), c.border_strong);
-            }
         }
         name_view(ui, &resp, self.path, spoken(self.lines));
-        // The gutter's comment button: on the row under the pointer, or, with the focus in
-        // the lines, on the last row selected.
+        // The gutter's comment button: on the line under the pointer, or, with the focus in
+        // the lines, on the last line selected.
         let mut comment = None;
         let at = hovered.or_else(|| {
             resp.has_focus()
@@ -966,10 +1187,12 @@ impl<'a> HunkLines<'a> {
             && let Some(k) = at.filter(|k| is_code(self.lines[*k].kind))
             && let Some(n) = self.lines[k].number()
         {
-            let row = row_rect(k);
-            let size = MARKER_W;
+            let row = first_row(k);
+            let cell = g.cell_of(k);
+            let (code_x, _) = g.code_of(row.width(), g.numbers_in(cell));
+            let size = 16.0;
             let b = Rect::from_center_size(
-                pos2(row.left() + code_x - MARKER_W / 2.0, row.center().y),
+                pos2(row.left() + code_x - review::MARKER_W / 2.0, row.center().y),
                 vec2(size, size),
             );
             let bid = self.id.with(("low-comment-on", k));
@@ -978,9 +1201,9 @@ impl<'a> HunkLines<'a> {
             if ui.is_rect_visible(b) {
                 let p = painter(ui);
                 let r = press.rect(b);
-                let fill = crate::ui::motion::mix(c.accent, c.accent_hover, press.hover);
+                let fill = crate::ui::motion::mix(c.accent_soft, c.accent, press.hover * 0.35);
                 p.circle_filled(r.center(), r.width() / 2.0, fill);
-                icons::paint(&p, Icon::Plus, r.center(), 12.0 * press.scale, c.on_accent);
+                icons::paint(&p, Icon::Plus, r.center(), 12.0 * press.scale, c.accent);
                 if br.has_focus() && theme::focus_visible(&ctx) {
                     focus_ring(&p, r, size / 2.0, &look);
                 }
@@ -997,11 +1220,17 @@ impl<'a> HunkLines<'a> {
                 comment = Some(k);
             }
         }
-        HunkOutput {
+        ReviewOutput {
             gaps: gap_tops
                 .iter()
-                .map(|(top, h)| {
-                    Rect::from_min_size(pos2(rect.left(), rect.top() + top), vec2(w, *h))
+                .map(|(top, h, old)| {
+                    let cell = match (g.split, old) {
+                        (false, _) => Cell::Full,
+                        (true, true) => Cell::Old,
+                        (true, false) => Cell::New,
+                    };
+                    let (x, cw) = g.cell_x(rect.left(), cell);
+                    Rect::from_min_size(pos2(x, rect.top() + top), vec2(cw, *h))
                 })
                 .collect(),
             response: resp,
@@ -1009,101 +1238,179 @@ impl<'a> HunkLines<'a> {
             pick,
             comment,
             rows,
+            drawn,
         }
     }
 }
 
-/// A row's fill, the pointer's light, the selection and its rail, the numbers and the
-/// marker; the code is [`paint_code`]'s.
-#[allow(clippy::too_many_arguments)]
-fn paint_row(
-    p: &Painter,
-    look: &Look,
-    l: &DiffLine<'_>,
-    row: Rect,
-    cols: &Columns,
-    numbers_from: f32,
+/// How one line is lit and coloured.
+struct LineLook<'a> {
     lit: f32,
     selected: bool,
-    shown_numbers: Option<[Option<u32>; 2]>,
-) {
-    let t = look.tokens();
-    let c = look.colors();
-    let ctx = p.ctx();
-    let y = row.center().y;
-    match l.kind {
-        DiffKind::Added => {
-            p.rect_filled(row, 0.0, c.diff_add_bg);
-        }
-        DiffKind::Removed => {
-            p.rect_filled(row, 0.0, c.diff_del_bg);
-        }
-        _ => {}
-    }
-    if selected {
-        p.rect_filled(row, 0.0, c.selection);
-        let rail = Rect::from_min_size(row.min, vec2(t.stroke.focus, row.height()));
-        p.rect_filled(rail, 0.0, c.accent);
-    } else if lit > 0.0 {
-        p.rect_filled(row, 0.0, c.hover.gamma_multiply(lit));
-    }
-    if l.kind == DiffKind::NoNewline {
-        let mut f = look.format(Type::CodeSmall, c.text_muted);
-        f.italics = true;
-        let room = Fit::Truncate((row.width() - cols.code_x).max(0.0));
-        let g = layout_format(ctx, l.text.to_string(), f, room);
-        p.galley(
-            pos2(row.left() + cols.code_x, y - g.size().y / 2.0),
-            g,
-            c.text_muted,
-        );
-        return;
-    }
-    let col_w = if cols.one_column {
-        ONE_NUMBER_W
-    } else {
-        NUMBER_W
-    };
-    let ink = if selected || lit > 0.5 {
-        c.text_muted
-    } else {
-        c.text_disabled
-    };
-    let nums = shown_numbers.unwrap_or_else(|| numbers(l, cols.one_column));
-    for (i, n) in nums.iter().enumerate() {
-        let Some(n) = n else { continue };
-        let g = look.layout_numbers(ctx, n.to_string(), Type::CodeSmall, ink, Fit::Extend);
-        let right = row.left() + numbers_from + col_w * (i as f32 + 1.0) - t.space.sp6;
-        p.galley(pos2(right - g.size().x, y - g.size().y / 2.0), g, ink);
-    }
-    if let Some(m) = marker(l.kind) {
-        let color = if l.kind == DiffKind::Added {
-            c.diff_add
-        } else {
-            c.diff_del
+    number: Option<u32>,
+    classes: Option<&'a LineClasses>,
+    marks: Option<&'a Vec<Range<usize>>>,
+}
+
+/// What draws a hunk's lines.
+struct Paint<'a> {
+    p: &'a Painter,
+    look: &'a Look,
+    grid: &'a Grid,
+    clip: Rect,
+    sideways: f32,
+}
+
+impl Paint<'_> {
+    /// One line in its cell `at` (as tall as its band): its tint, selection, numbers or the
+    /// continuation mark, marker, word marks and code, row by row.
+    fn line(
+        &self,
+        l: &DiffLine<'_>,
+        at: Rect,
+        cell: Cell,
+        wraps: &[WrapRow],
+        lk: LineLook<'_>,
+    ) -> Drawn {
+        let look = self.look;
+        let t = look.tokens();
+        let c = look.colors();
+        let ctx = self.p.ctx();
+        let g = self.grid;
+        let lay = g.layout;
+        let line_h = g.line_h;
+        let adv = g.advance;
+        let plain = lay.plain || lay.muted;
+        let fill = match (plain, l.kind) {
+            (false, DiffKind::Added) => Some(c.diff_add_bg),
+            (false, DiffKind::Removed) => Some(c.diff_del_bg),
+            _ => None,
         };
-        let g = look.layout(ctx, m, Type::CodeSmall, color, Fit::Extend);
-        let x = row.left() + cols.code_x - MARKER_W / 2.0;
-        p.galley(pos2(x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
+        if let Some(fill) = fill {
+            self.p.rect_filled(at, 0.0, fill);
+        }
+        if lk.selected {
+            self.p.rect_filled(at, 0.0, c.selected);
+            let rail = Rect::from_min_size(at.min, vec2(t.stroke.focus, at.height()));
+            self.p.rect_filled(rail, 0.0, c.accent);
+        }
+        let mut drawn = Drawn::default();
+        let numbers = g.numbers_in(cell);
+        let (code_x, _) = g.code_of(at.width(), numbers);
+        let num_w = review::number_col_w(lay.digits);
+        let code_left = at.left() + code_x;
+        let code_right = at.right() - review::CODE_PAD_RIGHT;
+        let ink = if lk.selected || lk.lit > 0.5 {
+            c.text_muted
+        } else {
+            c.text_disabled
+        };
+        if l.kind == DiffKind::NoNewline {
+            let mut f = look.format(Type::CodeSmall, c.text_muted);
+            f.italics = true;
+            let room = Fit::Truncate((code_right - code_left).max(0.0));
+            let gal = layout_format(ctx, l.text.to_string(), f, room);
+            let y = at.top() + line_h / 2.0;
+            self.p
+                .galley(pos2(code_left, y - gal.size().y / 2.0), gal, c.text_muted);
+            drawn.rows = 1;
+            return drawn;
+        }
+        let code_ink = if lay.muted { c.text_muted } else { c.code };
+        let code_clip =
+            Rect::from_min_max(pos2(code_left, at.top()), pos2(at.right(), at.bottom()))
+                .intersect(self.clip);
+        let pc = self.p.with_clip_rect(code_clip);
+        for (j, r) in wraps.iter().enumerate() {
+            let top = at.top() + j as f32 * line_h;
+            if top > self.clip.bottom() || top + line_h < self.clip.top() {
+                continue;
+            }
+            drawn.rows += 1;
+            let y = top + line_h / 2.0;
+            if j == 0 {
+                let nums: [Option<u32>; 2] = if numbers == 2 {
+                    [l.old, l.new]
+                } else {
+                    [lk.number, None]
+                };
+                for (i, n) in nums.iter().enumerate() {
+                    let Some(n) = n else { continue };
+                    let gal =
+                        look.layout_numbers(ctx, n.to_string(), Type::CodeSmall, ink, Fit::Extend);
+                    let right = at.left() + num_w * (i as f32 + 1.0) - t.space.sp6;
+                    self.p
+                        .galley(pos2(right - gal.size().x, y - gal.size().y / 2.0), gal, ink);
+                }
+                if !plain && let Some(m) = marker(l.kind) {
+                    let color = if l.kind == DiffKind::Added {
+                        c.diff_add
+                    } else {
+                        c.diff_del
+                    };
+                    let gal = look.layout(ctx, m, Type::CodeSmall, color, Fit::Extend);
+                    let x = code_left - review::MARKER_W / 2.0;
+                    self.p.galley(
+                        pos2(x - gal.size().x / 2.0, y - gal.size().y / 2.0),
+                        gal,
+                        color,
+                    );
+                }
+            } else {
+                // A continuation row: the wrap mark where the number would be.
+                drawn.continued += 1;
+                let s = 10.0;
+                let x = at.left() + num_w * f32::from(numbers) - t.space.sp6 - s / 2.0;
+                icons::paint(self.p, Glyph::Wrap, pos2(x, y), s, c.text_disabled);
+            }
+            let text_x = code_left + f32::from(r.indent) * adv - self.sideways;
+            // Word marks under the text.
+            if let Some(marks) = lk.marks {
+                let mark_fill = if l.kind == DiffKind::Added {
+                    theme::layer(look.palette.diff_add_word)
+                } else {
+                    theme::layer(look.palette.diff_del_word)
+                };
+                for m in marks {
+                    let (a, b) = (m.start.max(r.start), m.end.min(r.end));
+                    if a >= b || !l.text.is_char_boundary(a) || !l.text.is_char_boundary(b) {
+                        continue;
+                    }
+                    let x0 = text_x + f32::from(format::text_width(&l.text[r.start..a])) * adv;
+                    let x1 = x0 + f32::from(format::text_width(&l.text[a..b])) * adv;
+                    let mr = Rect::from_min_max(pos2(x0, top + 1.0), pos2(x1, top + line_h - 1.0));
+                    pc.rect_filled(mr, theme::corner(3.0), mark_fill);
+                }
+            }
+            if r.end > r.start || r.cut {
+                let gal = code_galley(look, ctx, l.text, r, lk.classes, code_ink);
+                let text_w = gal.size().x;
+                pc.galley(pos2(text_x, y - gal.size().y / 2.0), gal, code_ink);
+                let right = text_x + text_w;
+                if lay.wrap {
+                    drawn.overflow = drawn.overflow.max(right - code_right);
+                } else if right > code_right + 0.5 {
+                    // A veil to the row's fill where the line goes on.
+                    let base = opaque_fill(look, l.kind, plain);
+                    veil(self.p, code_right, top, line_h, base, self.clip);
+                }
+            }
+        }
+        drawn
     }
 }
 
-/// A row's code, coloured by its syntax classes when it has them.
-fn paint_code(
-    p: &Painter,
+/// A row's code from `r` of `text`, coloured by its syntax classes, with "…" when cut.
+fn code_galley(
     look: &Look,
-    l: &DiffLine<'_>,
-    row: Rect,
-    cols: &Columns,
+    ctx: &egui::Context,
+    text: &str,
+    r: &WrapRow,
     classes: Option<&LineClasses>,
-) {
-    if !is_code(l.kind) || l.text.is_empty() {
-        return;
-    }
-    let c = look.colors();
-    let base = look.format(Type::CodeSmall, c.code);
+    ink: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let base = look.format(Type::CodeSmall, ink);
     let mut job = LayoutJob::default();
-    let mut at = 0;
     let push = |job: &mut LayoutJob, s: &str, color| {
         if s.is_empty() {
             return;
@@ -1112,19 +1419,54 @@ fn paint_code(
         f.color = color;
         job.append(&display(s), 0.0, f);
     };
-    for (r, class) in classes.into_iter().flatten() {
-        let (start, end) = (r.start.min(l.text.len()), r.end.min(l.text.len()));
-        if start < at || !l.text.is_char_boundary(start) || !l.text.is_char_boundary(end) {
+    let mut at = r.start;
+    for (range, class) in classes.into_iter().flatten() {
+        let (start, end) = (range.start.max(r.start), range.end.min(r.end));
+        if start >= end
+            || start < at
+            || !text.is_char_boundary(start)
+            || !text.is_char_boundary(end)
+        {
             continue;
         }
-        push(&mut job, &l.text[at..start], c.code);
-        push(&mut job, &l.text[start..end], code::color(*class, look));
+        push(&mut job, &text[at..start], ink);
+        push(&mut job, &text[start..end], code::color(*class, look));
         at = end;
     }
-    push(&mut job, &l.text[at..], c.code);
-    let g = p.ctx().fonts_mut(|f| f.layout_job(job));
-    let y = row.center().y - g.size().y / 2.0;
-    p.galley(pos2(row.left() + cols.code_x - cols.sideways, y), g, c.code);
+    if at < r.end && text.is_char_boundary(at) && text.is_char_boundary(r.end) {
+        push(&mut job, &text[at..r.end], ink);
+    }
+    if r.cut {
+        push(&mut job, "\u{2026}", look.colors().text_muted);
+    }
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+/// A row's fill as one opaque colour, for the veil.
+fn opaque_fill(look: &Look, kind: DiffKind, plain: bool) -> egui::Color32 {
+    let p = &look.palette;
+    let below = p.base.background;
+    match (plain, kind) {
+        (false, DiffKind::Added) => theme::over(p.diff_add_bg, below),
+        (false, DiffKind::Removed) => theme::over(p.diff_del_bg, below),
+        _ => theme::color(below),
+    }
+}
+
+/// The veil over a line that goes on past the right edge `x`: 16 wide, from clear to the
+/// row's fill.
+fn veil(p: &Painter, x: f32, top: f32, h: f32, fill: egui::Color32, clip: Rect) {
+    const W: f32 = 16.0;
+    const STEPS: usize = 8;
+    let p = p.with_clip_rect(clip);
+    let step = W / STEPS as f32;
+    for i in 0..STEPS {
+        let a = (i + 1) as f32 / STEPS as f32;
+        let r = Rect::from_min_size(pos2(x - W + i as f32 * step, top), vec2(step, h));
+        p.rect_filled(r, 0.0, fill.gamma_multiply(a));
+    }
+    let r = Rect::from_min_size(pos2(x, top), vec2(review::CODE_PAD_RIGHT, h));
+    p.rect_filled(r, 0.0, fill);
 }
 
 /// A view that shows a sentence instead of lines.
