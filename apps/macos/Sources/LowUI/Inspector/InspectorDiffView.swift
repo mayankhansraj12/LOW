@@ -141,7 +141,7 @@ struct InspectorDiffView: View {
                     .focusRing(state.isFocused, corner: Tokens.Radius.sm, inside: true)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .focused($barFocused)
             .help(hunk.header)
@@ -405,7 +405,7 @@ struct DiffMarker: View {
                             .animation(look.spring(.snappy), value: state.isHovered)
                     }
                 }
-                .buttonStyle(PressReporting())
+                .pressReporting()
                 .focusEffectDisabled()
                 .help(A11y.commentOnLine(line))
                 .accessibilityLabel(Text(A11y.commentOnLine(line)))
@@ -741,7 +741,7 @@ struct KeepButton: View {
                 .animation(look.spring(.snappy), value: isKept)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .help(keycap.map { "\(name) (\($0))" } ?? name)
@@ -801,7 +801,7 @@ struct SmallAction: View {
                 .pressScale(state.isPressed)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .help(keycap.map { "\(name) (\($0))" } ?? name)

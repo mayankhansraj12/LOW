@@ -72,7 +72,7 @@ struct SendStopButtons: View {
                     .focusRing(state.isFocused, corner: Tokens.Radius.sm)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(LowButton.descriptor(name, isEnabled: kind != .send(enabled: false)))

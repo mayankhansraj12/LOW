@@ -127,7 +127,7 @@ struct LocalModelRow: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(ModelsOutline.localModel(local))
@@ -176,7 +176,7 @@ struct FootDownloadRow: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(ModelsOutline.footDownload(download))
@@ -207,7 +207,7 @@ struct FootTextRow: View {
                     .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(A11yDescriptor(.button, text))

@@ -361,7 +361,7 @@ struct TodoRow: View {
                     .animation(look.spring(.snappy), value: state.isPressed)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter(action)
@@ -477,7 +477,7 @@ struct AddStepButton: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibilityLabel(Text(A11y.addAStep))

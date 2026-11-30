@@ -103,7 +103,7 @@ private struct SuggestionRow: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(A11yDescriptor(.button, suggestion.text))

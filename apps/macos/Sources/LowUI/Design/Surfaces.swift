@@ -301,11 +301,42 @@ private struct ControlPressedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ControlFocusedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+/// Tracks the focus of the button it is applied to and hands it to the button's label, as
+/// `PressReporting` hands down the press. The label must not read `\.isFocused`: it is
+/// true in every view inside a focused focusable ancestor (a card, the transcript), which
+/// lit every button of a focused card (design pass, bug 9).
+struct OwnFocus: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .environment(\.controlFocused, focused)
+    }
+}
+
+extension View {
+    /// The button style of LOW's controls, with the button's own focus for its label.
+    func pressReporting() -> some View {
+        buttonStyle(PressReporting()).modifier(OwnFocus())
+    }
+}
+
 extension EnvironmentValues {
     /// The pointer is down on the button around this view.
     var controlPressed: Bool {
         get { self[ControlPressedKey.self] }
         set { self[ControlPressedKey.self] = newValue }
+    }
+
+    /// The button around this view has the focus itself (`OwnFocus`).
+    var controlFocused: Bool {
+        get { self[ControlFocusedKey.self] }
+        set { self[ControlFocusedKey.self] = newValue }
     }
 }
 
@@ -317,7 +348,7 @@ struct Interactive<Content: View>: View {
     var isError = false
     let content: (ControlState) -> Content
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.controlFocused) private var isFocused
     @Environment(\.controlPressed) private var isPressed
     @Environment(\.previewInteraction) private var forced
     @State private var isHovered = false
@@ -327,12 +358,18 @@ struct Interactive<Content: View>: View {
             .onHover { isHovered = $0 }
     }
 
+    /// A control draws its focus ring for its own focus only, never a focused ancestor's.
+    static func showsFocus(own: Bool, forced: Bool, enabled: Bool) -> Bool {
+        enabled && (own || forced)
+    }
+
     private var state: ControlState {
         let live = isEnabled && !isLoading
         return ControlState(
             isHovered: live && (isHovered || forced.contains(.hover)),
             isPressed: live && (isPressed || forced.contains(.pressed)),
-            isFocused: isEnabled && (isFocused || forced.contains(.focused)),
+            isFocused: Self.showsFocus(
+                own: isFocused, forced: forced.contains(.focused), enabled: isEnabled),
             isEnabled: isEnabled, isSelected: isSelected, isLoading: isLoading,
             isError: isError)
     }

@@ -68,7 +68,7 @@ struct PlanStrip: View {
                 .focusRing(state.isFocused, corner: Tokens.Radius.md)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .help(strip.text)

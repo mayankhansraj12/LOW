@@ -102,7 +102,7 @@ struct ChangesPanel: View {
                     .animation(look.animation(.fast), value: model.reviewSummary)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .help("\(A11y.nextHunkToReview) (N)")
             .accessibility(ChangesPanel.summaryDescriptor(model))
@@ -512,7 +512,7 @@ struct PathButton: View {
                 .animation(look.animation(.micro), value: state.isHovered)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .help("Open \(path) at its first change")
@@ -560,7 +560,7 @@ struct CountToggle: View {
                     .animation(look.animation(.micro), value: state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .help(isOn ? "Show all lines" : "Show only the \(name.lowercased())")
         .accessibilityLabel(Text(name))
@@ -647,7 +647,7 @@ struct QueuedFileRow: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .help(file.path)

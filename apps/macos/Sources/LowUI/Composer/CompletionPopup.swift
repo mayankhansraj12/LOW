@@ -129,7 +129,7 @@ struct CompletionRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .onHover(perform: onHover)
         .help(helpText)

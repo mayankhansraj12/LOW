@@ -278,7 +278,7 @@ struct PaletteRow: View {
         Button(action: action) {
             Interactive(isSelected: isCurrent) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .accessibility(PaletteRow.descriptor(item, isCurrent: isCurrent, keymap: keymap))
     }

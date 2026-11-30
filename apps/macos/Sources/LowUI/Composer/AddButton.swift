@@ -33,7 +33,7 @@ struct AddButton: View {
                     .focusRing(state.isFocused, corner: Tokens.Radius.sm)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter { isOpen = true }
         .background {

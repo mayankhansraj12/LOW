@@ -54,7 +54,7 @@ public struct RadioCard: View {
         Button(action: action) {
             Interactive(isSelected: isSelected) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(RadioCard.descriptor(title, detail: detail, isSelected: isSelected))

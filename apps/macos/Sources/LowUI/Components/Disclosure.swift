@@ -65,7 +65,7 @@ public struct Disclosure<Label: View, Content: View>: View {
                     .rowChrome(state)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .activatesOnEnter { set(!isExpanded) }
             .onKeyPress(.rightArrow) {

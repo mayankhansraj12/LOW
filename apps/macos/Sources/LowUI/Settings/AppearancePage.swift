@@ -110,7 +110,7 @@ struct ThemeCard: View {
         Button(action: action) {
             Interactive(isSelected: isSelected) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .disabled(theme == nil, reason: error)

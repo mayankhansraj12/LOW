@@ -61,7 +61,7 @@ public struct LowToggle: View {
                     height: look.scaled(18), look: look)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter { isOn.toggle() }
         .accessibilityRepresentation {
@@ -151,7 +151,7 @@ public struct Checkbox: View {
                     height: look.scaled(16), look: look)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter { isOn.toggle() }
         // Assistive technology sees a checkbox (8.3); the mixed state has no checkbox of

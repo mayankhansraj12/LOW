@@ -182,7 +182,7 @@ public struct LowPicker: View {
         } label: {
             Interactive(isSelected: isOpen) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .onKeyPress(keys: [.return, .downArrow]) { _ in
             isOpen = true
@@ -538,7 +538,7 @@ struct MenuRow: View {
         } label: {
             Interactive(isSelected: isHighlighted) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter { item.action() }
         .disabled(!item.isEnabled)

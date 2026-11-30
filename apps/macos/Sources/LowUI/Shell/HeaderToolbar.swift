@@ -137,7 +137,7 @@ struct ProjectCrumb: View {
                     .focusRing(state.isFocused, corner: Tokens.Radius.xs)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .background {
             if menuOpen {

@@ -64,7 +64,7 @@ struct ContextMeterView: View {
                     .focusRing(state.isFocused, corner: Tokens.Radius.xs)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .activatesOnEnter { isOpen = true }
             .help(meter.label)

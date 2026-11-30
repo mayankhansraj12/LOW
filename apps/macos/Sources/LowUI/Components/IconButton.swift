@@ -114,7 +114,7 @@ public struct IconButton: View {
         Button(action: activate) {
             Interactive(isSelected: menuOpen) { state in content(state) }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(activate)
         .background {

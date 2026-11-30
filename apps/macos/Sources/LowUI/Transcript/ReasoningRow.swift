@@ -41,7 +41,7 @@ struct TranscriptDisclosureRow<Label: View>: View {
                     .padding(.horizontal, -Self.reach)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(animated)
         .accessibility(descriptor)

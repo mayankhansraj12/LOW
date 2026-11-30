@@ -154,7 +154,7 @@ public struct SessionListRow: View {
                     content(compact: compact, hidesTime: showMore).rowChrome(state)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter(action)
@@ -325,7 +325,7 @@ public struct ProjectListRow: View {
                     content(hovering: hovering).rowChrome(state)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter { isOpen.toggle() }
@@ -419,7 +419,7 @@ public struct ShowMoreRow: View {
                     .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(ShowMoreRow.descriptor(count))
@@ -486,7 +486,7 @@ public struct NavRow: View {
                 .rowChrome(state)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(NavRow.descriptor(label, isSelected: isSelected))
@@ -590,7 +590,7 @@ public struct FileRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter(action)
@@ -768,7 +768,7 @@ public struct ListRow<Content: View>: View {
                     row.contentShape(Rectangle()).rowChrome(state)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .activatesOnEnter(action)
         } else {

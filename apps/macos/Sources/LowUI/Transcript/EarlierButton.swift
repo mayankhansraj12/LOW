@@ -87,7 +87,7 @@ struct JumpPillButton: View {
                 .focusRing(state.isFocused, corner: Tokens.Radius.pill)
             }
         }
-        .buttonStyle(PressReporting())
+        .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
         .accessibility(TranscriptA11y.pill(pill))
