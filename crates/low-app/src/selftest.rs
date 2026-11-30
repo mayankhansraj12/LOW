@@ -696,6 +696,8 @@ impl Driver {
             // Without the launch case: no launch animation, nothing left live.
             launch_ms: Some(self.screens.launch_ms.map_or(0.0, round1)),
             launch_live: Some(self.screens.launch_live.unwrap_or(0)),
+            // Measured by `tests/switch.rs`, not by the self-test's window.
+            switch_ms: None,
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };

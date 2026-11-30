@@ -28,6 +28,11 @@ pub const LAUNCH_MAX_MS: f64 = 2200.0;
 /// is read (`[motion] spinner_fps_reading`). Frames the working indicator draws between
 /// them are not counted.
 pub const READ_MAX_PER_SEC: f64 = 4.0;
+/// The longest a switch to another saved session may take, from the click to the frame
+/// that draws its transcript at its end, in milliseconds: the macOS self-test's `switch`
+/// case measures it on its biggest session (the median of its switches), and the egui
+/// app's `tests/switch.rs` the slowest.
+pub const SWITCH_MAX_MS: f64 = 100.0;
 
 /// A screen the self-test holds still and counts what is drawn on (ui-spec.md 10.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -159,6 +164,10 @@ pub struct Report {
     /// Animations still live once it ended (`Motion::live()`); 0 to pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_live: Option<u32>,
+    /// From a click in the sessions list to the frame that draws the biggest saved session
+    /// at its end, in milliseconds; at most [`SWITCH_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_ms: Option<f64>,
     /// The cases that ran, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<CaseReport>,
@@ -214,6 +223,13 @@ impl Report {
             && n > 0
         {
             out.push(format!("{n} animations still live after the launch"));
+        }
+        if let Some(ms) = self.switch_ms
+            && ms > SWITCH_MAX_MS
+        {
+            out.push(format!(
+                "a switch to the biggest session took {ms:.0} ms (at most {SWITCH_MAX_MS})"
+            ));
         }
         out
     }
@@ -289,6 +305,7 @@ mod tests {
         r.low_memory_shadows = Some(2);
         r.launch_ms = Some(2300.0);
         r.launch_live = Some(1);
+        r.switch_ms = Some(140.0);
         r.settle();
         assert!(!r.ok);
         assert_eq!(
@@ -301,6 +318,7 @@ mod tests {
                 "2 shadows drawn in low-memory mode",
                 "the launch took 2300 ms (at most 2200)",
                 "1 animations still live after the launch",
+                "a switch to the biggest session took 140 ms (at most 100)",
             ]
         );
     }
