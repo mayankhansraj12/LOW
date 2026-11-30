@@ -1,3 +1,4 @@
+import AppKit
 import LowModels
 import LowProtocol
 import SwiftUI
@@ -17,6 +18,8 @@ public enum AppCommand: Hashable, Sendable {
     case sidebar
     case inspector
     case changes
+    /// View › Reset Pane Widths (4.4): the double click on a divider, as a menu item.
+    case resetPaneWidths
     case richView
     case terminalView
     case zoomIn
@@ -114,6 +117,7 @@ public enum AppMenu {
                     AppMenuItem(.sidebar, "Sidebar", action: .sidebar, isToggle: true),
                     AppMenuItem(.inspector, "Inspector", action: .inspector, isToggle: true),
                     AppMenuItem(.changes, "Review", action: .changes),
+                    AppMenuItem(.resetPaneWidths, "Reset Pane Widths"),
                 ],
                 [
                     AppMenuItem(.richView, "Rich View", isToggle: true),
@@ -222,7 +226,7 @@ public enum AppMenu {
         let view = model.selection.flatMap { model.sessions.model(for: $0) }?.viewMode
         switch command {
         case .sidebar: return model.window.sidebarOpen
-        case .inspector: return model.window.inspectorOpen
+        case .inspector: return HeaderControls.inspectorShown(model)
         case .richView: return view == .rich
         case .terminalView: return view == .terminal
         case .compactDensity: return model.display.compact
@@ -254,9 +258,15 @@ public enum AppMenu {
         case .sidebar:
             model.toggleSidebar()
         case .inspector:
-            model.toggleInspector()
+            // In review mode: back to the chat (plan 1.13).
+            HeaderControls.toggleInspector(model)
         case .changes:
             model.toggleChanges()
+        case .resetPaneWidths:
+            let window = NSApp.keyWindow ?? NSApp.mainWindow
+            if let root = window?.contentView {
+                PaneGrips.resetAll(in: root, animated: !model.look.reducesMotion)
+            }
         case .richView:
             if let selected { model.setView(.rich, for: selected) }
         case .terminalView:

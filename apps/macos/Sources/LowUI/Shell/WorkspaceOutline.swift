@@ -3,13 +3,15 @@ import LowProtocol
 import SwiftUI
 
 /// The workspace as a screen reader meets it (8.3), one element a line, in reading order
-/// (7.2): the app's banner, the sidebar (top, list, foot), the header, the session's banner
-/// and the chat area. Each line is the element's role, name, value and state, from the same
-/// descriptors the views give their elements. The tests compare it with the outline they
-/// expect for a fixture (12.4).
+/// (7.2): the app's banner, the sidebar (top, list, foot), the header band, the session's
+/// banner and the chat area; or, on a page, the band and the page. Each line is the
+/// element's role, name, value and state, from the same descriptors the views give their
+/// elements. The tests compare it with the outline they expect for a fixture (12.4).
 enum WorkspaceOutline {
     /// The line that stands for the session screen, whose parts have outlines of their own.
     static let sessionScreen = "session screen"
+    /// The line that stands for the Usage page, whose outline is `UsageOutline`'s.
+    static let usagePage = "usage page"
 
     @MainActor static func lines(_ model: AppModel, keymap: Keymap) -> [String] {
         var out: [A11yDescriptor] = []
@@ -21,7 +23,12 @@ enum WorkspaceOutline {
                 model.models, canStartSession: true, sidebar: model.window.sidebarOpen)
             return out.map(\.description)
         }
+        // The band: the sidebar toggle, then the session's header.
         out += HeaderContent.descriptors(model, keymap: keymap)
+        if model.route == .usage {
+            // The page's title, range and "Export…" are on the band too; its outline has them.
+            return out.map(\.description) + [usagePage]
+        }
         switch model.chatArea {
         case .session(let id), .problem(let id, _):
             if let banner = model.sessionBanner(for: id) {

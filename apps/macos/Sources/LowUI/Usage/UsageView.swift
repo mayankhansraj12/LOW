@@ -16,11 +16,12 @@ extension EnvironmentValues {
     }
 }
 
-/// The Usage screen, the `usage` route (ui-spec 6.13): a page head `header` high with the
-/// sidebar toggle, "Usage", the range and "Export…", then a column of at most 880: the
-/// import banner, the tiles, the chart, Where it went (and When you work for Year and
-/// All), Cache health, the filters, the table and the foot; or a session's drill-down in
-/// place. Esc closes the drill-down, then undoes a narrowing, then leaves the page through
+/// The Usage screen, the `usage` route (ui-spec 6.13): a column of at most 880 with the
+/// import banner, the tiles, the chart, Where it went (and When you work for Year and All),
+/// Cache health, the filters, the table and the foot; or a session's drill-down in place.
+/// Its head is the window's toolbar (D13): the shell's sidebar toggle, "Usage"
+/// (`PageTitle`), and at the trailing edge the range and "Export…" (`UsageHeadControls`).
+/// Esc closes the drill-down, then undoes a narrowing, then leaves the page through
 /// `onExit`.
 ///
 /// Cheap by rule: no timers, no implicit animation; each chart is one `Canvas` whose
@@ -30,14 +31,10 @@ struct UsageView: View {
     let model: UsageModel
     let onExit: () -> Void
     @Environment(\.look) private var look
-    @Environment(WindowModel.self) private var window: WindowModel?
 
     var body: some View {
         @Bindable var model = model
-        VStack(spacing: 0) {
-            UsageHead(model: model, sidebar: sidebar)
-            content
-        }
+        content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(look.color(.background))
         .accessibilityElement(children: .contain)
@@ -53,10 +50,6 @@ struct UsageView: View {
         }
         .lowSheet(isPresented: $model.pricesOpen) { UsagePricesSheet(model: model) }
         .transaction { if !$0[UsageGrowKey.self] { $0.animation = nil } }
-    }
-
-    private var sidebar: Binding<Bool>? {
-        window.map { w in Binding(get: { w.sidebarOpen }, set: { w.setSidebar($0) }) }
     }
 
     @ViewBuilder private var content: some View {
@@ -123,8 +116,9 @@ struct UsageWaiting: View {
     }
 }
 
-/// The page head, `header` high: the sidebar toggle, "Usage" in `subheading`, and the
-/// range at the right.
+/// The page's head on its own, `header` high: the sidebar toggle when given, "Usage" in
+/// `subheading`, and the range and "Export…" at the right. In the window the toolbar holds
+/// these parts instead (`HeaderLead`, `HeaderTrail`).
 struct UsageHead: View {
     let model: UsageModel
     var sidebar: Binding<Bool>?
@@ -132,14 +126,23 @@ struct UsageHead: View {
 
     var body: some View {
         HStack(spacing: Tokens.Space.sp12) {
-            if let sidebar {
-                IconButton(.sidebar, name: A11y.sidebar, isOn: sidebar, shortcut: .sidebar)
-            }
-            Text(UsageWords.title)
-                .lowFont(.subheading)
-                .foregroundStyle(look.color(.textStrong))
-                .accessibilityAddTraits(.isHeader)
+            if let sidebar { SidebarToggle(isOn: sidebar) }
+            PageTitle(text: UsageWords.title)
             Spacer(minLength: Tokens.Space.sp12)
+            UsageHeadControls(model: model)
+        }
+        .padding(.horizontal, Tokens.Space.sp16)
+        .frame(height: look.size.header)
+        .overlay(alignment: .bottom) { CardDivider() }
+    }
+}
+
+/// The range and "Export…": the trailing part of the page's head.
+struct UsageHeadControls: View {
+    let model: UsageModel
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp8) {
             Segmented(
                 UsageOutline.range,
                 selection: Binding(
@@ -149,9 +152,6 @@ struct UsageHead: View {
                 LowButton(UsageWords.export, size: .small) { UsageExport.run(model) }
             }
         }
-        .padding(.horizontal, Tokens.Space.sp16)
-        .frame(height: look.size.header)
-        .overlay(alignment: .bottom) { CardDivider() }
     }
 }
 

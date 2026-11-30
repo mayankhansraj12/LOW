@@ -5,7 +5,8 @@ import SwiftUI
 /// The model manager, the `models` route (ui-spec 6.5): a page head `header` high with
 /// "Local models" and the view switch with its counts, then a column of at most 880 with 24
 /// padding and 16 between blocks: the machine card, then Installed, Catalog, Downloads or
-/// Running. (Package S7.)
+/// Running. (Package S7.) In the window the head is the toolbar (D13, `head: false`): the
+/// shell's sidebar toggle, the title and the view switch (`ModelsHeadControls`).
 ///
 /// Esc leaves the page through `onExit`, and a finished download's "Start a session" goes
 /// to `onStartSession` with the model it added; without them the key does nothing and the
@@ -16,21 +17,24 @@ public struct ModelsView: View {
     let sidebar: Binding<Bool>?
     let onExit: (() -> Void)?
     let onStartSession: ((String) -> Void)?
+    /// It draws its own head; the window's toolbar holds it instead.
+    let head: Bool
     @Environment(\.look) private var look
 
     public init(
-        model: ModelsModel, sidebar: Binding<Bool>? = nil, onExit: (() -> Void)? = nil,
-        onStartSession: ((String) -> Void)? = nil
+        model: ModelsModel, sidebar: Binding<Bool>? = nil, head: Bool = true,
+        onExit: (() -> Void)? = nil, onStartSession: ((String) -> Void)? = nil
     ) {
         self.model = model
         self.sidebar = sidebar
+        self.head = head
         self.onExit = onExit
         self.onStartSession = onStartSession
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            ModelsHead(model: model, sidebar: sidebar)
+            if head { ModelsHead(model: model, sidebar: sidebar) }
             ScrollView {
                 ModelsColumn(model: model, onStartSession: onStartSession)
                     .padding(Tokens.Space.sp24)
@@ -45,29 +49,33 @@ public struct ModelsView: View {
 /// The page head, `header` high: the sidebar toggle when the shell gives its state,
 /// "Local models" in `subheading`, and at the right the view switch with the views' counts.
 struct ModelsHead: View {
-    @Bindable var model: ModelsModel
+    let model: ModelsModel
     var sidebar: Binding<Bool>?
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: Tokens.Space.sp12) {
-            if let sidebar {
-                IconButton(.sidebar, name: A11y.sidebar, isOn: sidebar, shortcut: .sidebar)
-            }
-            Text(ModelsWords.title)
-                .lowFont(.subheading)
-                .foregroundStyle(look.color(.textStrong))
-                .accessibility(ModelsOutline.title)
+            if let sidebar { SidebarToggle(isOn: sidebar) }
+            PageTitle(text: ModelsWords.title)
             Spacer(minLength: Tokens.Space.sp12)
-            Segmented(
-                A11y.localModelsView, selection: $model.tab,
-                segments: ModelsModel.Tab.allCases.map { tab in
-                    Segment(tab, tab.label, count: model.count(tab))
-                })
+            ModelsHeadControls(model: model)
         }
         .padding(.horizontal, Tokens.Space.sp16)
         .frame(height: look.size.header)
         .overlay(alignment: .bottom) { CardDivider() }
+    }
+}
+
+/// The view switch with the views' counts: the trailing part of the page's head.
+struct ModelsHeadControls: View {
+    @Bindable var model: ModelsModel
+
+    var body: some View {
+        Segmented(
+            A11y.localModelsView, selection: $model.tab,
+            segments: ModelsModel.Tab.allCases.map { tab in
+                Segment(tab, tab.label, count: model.count(tab))
+            })
     }
 }
 

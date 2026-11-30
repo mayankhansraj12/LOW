@@ -2,11 +2,14 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-// The header (6.1.2) as the window's unified toolbar (9.2): the system's sidebar toggle,
-// then project › title, and at the right the Allow everything chip (while the session is in
-// that mode; a click returns it to Ask), the view switch, the changes chip, the inspector
-// toggle and More. With no session selected it holds only the sidebar toggle and the word
-// LOW; on the model manager's page, only the sidebar toggle.
+// The header (4.1, 6.1.2) as the window's unified toolbar (9.2): one solid band in
+// `background` with one bottom hairline, the same over every column and on every route.
+// LOW's own sidebar toggle leads (the system's is removed, so there is one on every route),
+// then project › title; at the chat column's trailing edge the Allow everything chip (while
+// the session is in that mode; a click returns it to Ask), the view switch, the Review chip,
+// the inspector toggle and More. With no session it holds the toggle and the word LOW; on a
+// page (Usage, Models) the toggle, the page's title, and the page's controls at the trailing
+// edge, in place of a head of its own (D13).
 
 /// The toolbar of the main window.
 struct WorkspaceToolbar: ToolbarContent {
@@ -14,17 +17,167 @@ struct WorkspaceToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HeaderCrumb(model: model)
+            HeaderLead(model: model)
         }
-        ToolbarItem(placement: .automatic) {
-            HeaderControls(model: model)
+        // The primary-action end: the trailing edge of the chat column, not after the title.
+        ToolbarItem(placement: .primaryAction) {
+            HeaderTrail(model: model)
         }
+    }
+}
+
+extension View {
+    /// The window's toolbar as one solid band (4.1): the items, the system's sidebar toggle
+    /// removed, a visible `background` fill, and from macOS 26 no glass behind the items
+    /// and a hard top scroll edge, so the transcript never shows under them. `panes` gives
+    /// the inspector's drawn width, kept clear at the band's end.
+    func headerBand(_ model: AppModel, look: Look, panes: PaneMetrics) -> some View {
+        modifier(HeaderBand(model: model, look: look, panes: panes))
+    }
+}
+
+private struct HeaderBand: ViewModifier {
+    let model: AppModel
+    let look: Look
+    let panes: PaneMetrics
+
+    func body(content: Content) -> some View {
+        let band =
+            content
+            .toolbarBackground(look.color(.background), for: .windowToolbar)
+            .toolbarBackground(.visible, for: .windowToolbar)
+        if #available(macOS 26, *) {
+            band
+                .toolbar { GlasslessToolbar(model: model, inspector: panes.bandRoom) }
+                .scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            band.toolbar { WorkspaceToolbar(model: model) }
+        }
+    }
+}
+
+/// The toolbar from macOS 26: the same items with no glass behind them, and a flexible
+/// space between them, which puts the controls at the column's trailing edge (the system
+/// otherwise sets them right after the crumb). While the inspector shows and the toolbar
+/// lays items out over it too, a clear item as wide as the inspector ends the band, so the
+/// controls stay at the chat column's trailing edge rather than over the inspector.
+@available(macOS 26, *)
+private struct GlasslessToolbar: ToolbarContent {
+    let model: AppModel
+    /// The room to keep for the inspector: its drawn width, or 0.
+    let inspector: CGFloat
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            HeaderLead(model: model)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible)
+        ToolbarItem(placement: .primaryAction) {
+            HeaderTrail(model: model)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        if inspector > 0 {
+            ToolbarItem(placement: .primaryAction) {
+                InspectorRoom(width: inspector)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+    }
+}
+
+/// The room the inspector's column takes at the band's end: nothing drawn, no hits. The
+/// toolbar ends 8 before the window's edge, so the controls end 8 before the inspector's
+/// divider, as they end 8 before the window's edge without it (6.1.2's side padding).
+struct InspectorRoom: View {
+    let width: CGFloat
+
+    var body: some View {
+        Color.clear
+            .frame(width: width, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The band's leading part: the sidebar toggle, then the crumb or the page's title.
+struct HeaderLead: View {
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            SidebarToggle(
+                isOn: Binding(
+                    get: { model.window.sidebarOpen }, set: { model.window.setSidebar($0) }))
+            switch model.route {
+            case .usage: PageTitle(text: UsageWords.title)
+            case .models: PageTitle(text: ModelsWords.title)
+            default: HeaderCrumb(model: model)
+            }
+        }
+    }
+}
+
+/// The band's trailing part: the session's controls, or the page's.
+struct HeaderTrail: View {
+    let model: AppModel
+
+    var body: some View {
+        switch model.route {
+        case .usage: UsageHeadControls(model: model.usage)
+        case .models: ModelsHeadControls(model: model.models)
+        default: HeaderControls(model: model)
+        }
+    }
+}
+
+/// LOW's sidebar toggle (6.1.2): pressed while the sidebar is open. The band has the only
+/// one in the window; a page's own head (drawn alone, outside the window) has another.
+struct SidebarToggle: View {
+    let isOn: Binding<Bool>
+    @Environment(\.sidebarToggles) private var count
+
+    var body: some View {
+        IconButton(.sidebar, name: A11y.sidebar, isOn: isOn, shortcut: .sidebar)
+            .onAppear { count?.onScreen += 1 }
+            .onDisappear { count?.onScreen -= 1 }
+    }
+}
+
+/// How many sidebar toggles a window has on screen: what a test gives the window to count
+/// them on every route.
+@MainActor final class SidebarToggleCount {
+    var onScreen = 0
+}
+
+private struct SidebarTogglesKey: EnvironmentKey {
+    static let defaultValue: SidebarToggleCount? = nil
+}
+
+extension EnvironmentValues {
+    var sidebarToggles: SidebarToggleCount? {
+        get { self[SidebarTogglesKey.self] }
+        set { self[SidebarTogglesKey.self] = newValue }
+    }
+}
+
+/// A page's title on the band, in `subheading`.
+struct PageTitle: View {
+    let text: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Text(text)
+            .lowFont(.subheading)
+            .foregroundStyle(look.color(.textStrong))
+            .lineLimit(1)
+            .accessibility(A11yDescriptor(.heading, text))
     }
 }
 
 /// What the header says about the session on screen, for the views and the outline.
 enum HeaderContent: Equatable {
-    /// The model manager's page replaces the header.
+    /// A page (Usage, Models): the band holds the page's title and controls instead.
     case none
     /// No session: the word LOW.
     case app
@@ -78,7 +231,7 @@ enum HeaderContent: Equatable {
             if view != nil {
                 out.append(
                     IconButton.descriptor(
-                        name: A11y.inspector, isOn: model.window.inspectorOpen,
+                        name: A11y.inspector, isOn: HeaderControls.inspectorShown(model),
                         shortcut: keymap.chord(.inspector)))
                 out.append(IconButton.descriptor(name: A11y.moreActions, hasMenu: true))
             }
@@ -100,7 +253,6 @@ struct HeaderCrumb: View {
             Text(HeaderContent.word)
                 .lowFont(.uiStrong)
                 .foregroundStyle(look.color(.textStrong))
-                .padding(.horizontal, Tokens.Space.sp8)
         case .session(let header, _, _):
             HStack(spacing: Tokens.Space.sp6) {
                 if let name = header.projectName, let project = header.project {
@@ -110,7 +262,6 @@ struct HeaderCrumb: View {
                 }
                 SessionTitle(header: header, model: model)
             }
-            .padding(.horizontal, Tokens.Space.sp8)
         }
     }
 }
@@ -220,7 +371,7 @@ struct SessionTitle: View {
     }
 }
 
-/// The view switch, the changes chip, the inspector toggle and More: 8 after the switch,
+/// The view switch, the Review chip, the inspector toggle and More: 8 after the switch,
 /// 4 between the controls at the right.
 struct HeaderControls: View {
     let model: AppModel
@@ -256,12 +407,36 @@ struct HeaderControls: View {
                 IconButton(
                     .inspector, name: A11y.inspector,
                     isOn: Binding(
-                        get: { model.window.inspectorOpen },
-                        set: { open in paned { model.window.setInspector(open) } }),
+                        get: { HeaderControls.inspectorShown(model) },
+                        set: { _ in paned { HeaderControls.toggleInspector(model) } }),
                     shortcut: .inspector)
                 IconButton(.more, name: A11y.moreActions, menu: moreMenu(session.id))
             }
-            .padding(.horizontal, Tokens.Space.sp8)
+        }
+    }
+
+    /// The session on screen is in review mode (4.5), where the inspector's pane is closed.
+    @MainActor static func reviewing(_ model: AppModel) -> InspectorModel? {
+        guard model.route == .workspace,
+            let session = model.selection.flatMap({ model.sessions.model(for: $0) }),
+            session.viewMode == .rich, session.inspector.reviewMode
+        else { return nil }
+        return session.inspector
+    }
+
+    /// The toggle's pressed look: the inspector is on screen.
+    @MainActor static func inspectorShown(_ model: AppModel) -> Bool {
+        model.window.inspectorOpen && reviewing(model) == nil
+    }
+
+    /// The toggle, ⌥⌘B and View › Inspector: in review mode they leave it, giving the chat
+    /// back with the inspector as the window had it (plan 1.13); otherwise they open or
+    /// close the inspector.
+    @MainActor static func toggleInspector(_ model: AppModel) {
+        if let review = reviewing(model) {
+            review.setReviewMode(false)
+        } else {
+            model.toggleInspector()
         }
     }
 
@@ -294,8 +469,9 @@ struct AllowAllChip: View {
     }
 }
 
-/// The changes chip (6.1.2): `+18` in `diff_add` and `−4` in `diff_del`, `code_small` at
-/// weight 500, in a ghost button `control` high. It opens the inspector on Changes and
+/// The Review chip (6.1.2): "Review 4", the number of changed files, in `small` at weight
+/// 500, neutral, in a ghost button `control` high. No coloured counts in the chrome: they are
+/// in its tooltip ("4 files, 50 added, 8 removed"). It opens the inspector on Review and
 /// closes it when it is already there (⇧⌘D).
 struct ChangesChip: View {
     struct Totals: Equatable {
@@ -307,6 +483,7 @@ struct ChangesChip: View {
     let totals: Totals
     let action: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.keymap) private var keymap
 
     /// The session's changed files added up; nil when there are none (the chip hides).
     static func totals(_ changes: [ChangedFile]) -> Totals? {
@@ -316,26 +493,30 @@ struct ChangesChip: View {
             removed: changes.map(\.removed).reduce(0, +))
     }
 
+    /// What the chip reads: "Review 4".
+    static func label(_ totals: Totals) -> String {
+        "\(A11y.review) \(totals.files)"
+    }
+
+    /// The counts in words: "2 files, 42 added, 4 removed".
+    static func counts(_ totals: Totals) -> String {
+        let files = totals.files == 1 ? "1 file" : "\(totals.files) files"
+        return "\(files), \(totals.added) added, \(totals.removed) removed"
+    }
+
     /// Role, name and value (8.3): "2 files, 42 added, 4 removed".
     static func descriptor(_ totals: Totals) -> A11yDescriptor {
-        let files = totals.files == 1 ? "1 file" : "\(totals.files) files"
-        return A11yDescriptor(
-            .button, A11y.review,
-            value: "\(files), \(totals.added) added, \(totals.removed) removed")
+        A11yDescriptor(.button, A11y.review, value: counts(totals))
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Tokens.Space.sp6) {
-                ForEach(FileRow.counts(added: totals.added, removed: totals.removed), id: \.0) {
-                    text, role in
-                    Text(text).foregroundStyle(look.color(role))
-                }
-            }
-            .lowFont(.codeSmall, weight: .medium)
+            Text(ChangesChip.label(totals))
+                .lowFont(.small, weight: .medium, tabular: true)
+                .lineLimit(1)
         }
         .lowButtonStyle(.ghost)
-        .lowHelp(A11y.review, shortcut: .changes)
+        .help(IconButton.tooltip(ChangesChip.counts(totals), shortcut: keymap.chord(.changes)))
         .accessibility(ChangesChip.descriptor(totals))
     }
 }

@@ -11,6 +11,8 @@ import SwiftUI
 /// and the confirmation dialogs sit over all of it.
 public struct WorkspaceView: View {
     let model: AppModel
+    /// The panes' drawn widths, which the header band reads.
+    @State private var panes = PaneMetrics()
     @Environment(\.look) private var look
     @Environment(\.openSettings) private var openSettings
 
@@ -26,6 +28,8 @@ public struct WorkspaceView: View {
                 set: { window.setSidebar($0 != .detailOnly) })
         ) {
             SidebarView(model: model)
+                // LOW's own toggle leads the header on every route; the system's goes (4.1).
+                .toolbar(removing: .sidebarToggle)
                 // Before the column's width, which must be the outermost modifier for the
                 // split view to read it: wrapped, the column falls back to a fixed width.
                 .onGeometryChange(for: Double.self) {
@@ -37,7 +41,7 @@ public struct WorkspaceView: View {
                     min: PaneRule.sidebarMin, ideal: window.sidebarWidth, max: PaneRule.sidebarMax
                 )
         } detail: {
-            WorkspaceDetail(model: model)
+            WorkspaceDetail(model: model, panes: panes)
         }
         .overlay { ToastsOverlay(model: model) }
         // Over the toasts (4.3); its keys are taken before any view's, the terminal's too.
@@ -69,7 +73,9 @@ public struct WorkspaceView: View {
         } action: {
             model.windowResized(to: $0)
         }
-        .background { WindowHooks(model: model, grow: window.growRequest) }
+        .background {
+            WindowHooks(model: model, grow: window.growRequest, route: model.route, panes: panes)
+        }
         .environment(window)
         .environment(\.openUsage) { [model] in model.openUsage($0) }
     }
@@ -79,6 +85,7 @@ public struct WorkspaceView: View {
 /// banner and the session screen, or what the chat area shows without a session.
 struct WorkspaceDetail: View {
     let model: AppModel
+    let panes: PaneMetrics
     @Environment(\.look) private var look
 
     var body: some View {
@@ -88,13 +95,10 @@ struct WorkspaceDetail: View {
             if model.route == .usage {
                 UsageView(model: model.usage, onExit: { model.back() })
             } else if model.route == .models {
-                // Its head holds the sidebar toggle; Esc goes back to the sessions; "Start
-                // a session" after a download starts one with that model.
+                // Its head is the window's toolbar; Esc goes back to the sessions; "Start a
+                // session" after a download starts one with that model.
                 ModelsView(
-                    model: model.models,
-                    sidebar: Binding(
-                        get: { model.window.sidebarOpen }, set: { model.window.setSidebar($0) }),
-                    onExit: { model.back() },
+                    model: model.models, head: false, onExit: { model.back() },
                     onStartSession: { name in Task { await model.newSession(model: name) } })
             } else {
                 switch model.chatArea {
@@ -124,9 +128,11 @@ struct WorkspaceDetail: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The band's one bottom hairline, from the sidebar's edge to the window's (4.1).
+        .overlay(alignment: .top) { CardDivider() }
         .background(look.color(.background))
-        .toolbar { WorkspaceToolbar(model: model) }
-        .toolbarBackground(look.color(.background), for: .windowToolbar)
+        // One solid band on every route (4.1), its items from the route.
+        .headerBand(model, look: look, panes: panes)
     }
 
     /// What makes the inspector open by itself once (4.4).
