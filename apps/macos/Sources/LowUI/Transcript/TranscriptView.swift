@@ -63,6 +63,11 @@ public struct TranscriptView: View {
     var followGlides = 0
     /// Counts jumps, so a fallback finds out whether its jump is still the one running.
     var jumpSerial = 0
+    /// `TranscriptModel.arrivals` when the view appeared: until content arrives, the
+    /// content grows only as the stack lays out rows it had estimated, and the view keeps
+    /// to the end at once rather than gliding (a session just shown starts still, at its
+    /// end).
+    var arrivalsAtStart: Int?
 
     static let maxPasses = 3
 
@@ -253,6 +258,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// Page Up and Down scroll it.
     @FocusState private var focused: Bool
     @Environment(WindowModel.self) private var window: WindowModel?
+    @Environment(\.transcriptProbe) private var probe
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -327,7 +333,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             }
             // A new scroll view starts at its end (`defaultScrollAnchor`); macOS 14 has no
             // way to put back where an earlier one was, so it follows from there.
-            .onAppear { if !model.follow.following { model.jumpToLatest() } }
+            .onAppear {
+                tracker.arrivalsAtStart = model.arrivals
+                if !model.follow.following { model.jumpToLatest() }
+            }
         }
     }
 
@@ -343,6 +352,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// else at once. A jump's glide ends at the end, or when the passes run out.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
+        probe?.measured(sample, in: ObjectIdentifier(model))
         model.sampled(sample)
         if tracker.jumping {
             // A jump is over once the view is at the end, whenever its completion comes.
@@ -356,7 +366,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
         } else if model.follow.following, !model.follow.gliding, let glider,
-            tracker.followGlides < ScrollTracker.maxPasses
+            tracker.followGlides < ScrollTracker.maxPasses,
+            model.arrivals != tracker.arrivalsAtStart
         {
             follow(sample, glider, proxy)
         } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
@@ -662,15 +673,16 @@ struct TranscriptRowView: View {
     @Environment(\.transcriptProbe) private var probe
 
     var body: some View {
+        let _ = probe?.made(row.id, in: ObjectIdentifier(model))
         content
             .focusRing(model.focus == TranscriptFocus(row: row.id), corner: Tokens.Radius.md)
             .padding(.top, isFirst ? 0 : gap)
             .onAppear {
-                probe?.appeared(row.id)
+                probe?.appeared(row.id, in: ObjectIdentifier(model))
                 model.rowAppeared(row.firstIndex)
             }
             .onDisappear {
-                probe?.disappeared(row.id)
+                probe?.disappeared(row.id, in: ObjectIdentifier(model))
                 model.rowDisappeared(row.firstIndex)
             }
     }
