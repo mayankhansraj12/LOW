@@ -606,7 +606,14 @@ pub fn engine_config(
             config.permissions.allow.push(rule.clone());
         }
     }
-    let mode = opts.mode.unwrap_or(config.permissions.default_mode);
+    // A profile's default mode (Research: plan, General: ask) comes before config.toml's;
+    // a mode asked for on the command line or by the app wins over both.
+    let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
+    let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
+    let mode = opts
+        .mode
+        .or(profile.info.default_mode)
+        .unwrap_or(config.permissions.default_mode);
     let auto_basis =
         crate::sandbox::auto_basis(&config, paths, opts.auto_allowed || opts.allow_all);
     if mode == PermissionMode::Auto && !auto_basis.allowed() {
@@ -631,8 +638,6 @@ pub fn engine_config(
         .label
         .parse()
         .unwrap_or_else(|_| ModelRef::new("local", target.model.clone()));
-    let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
-    let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
     let skills = crate::skills::enabled(
         crate::skills::discover(paths, &opts.cwd, trusted),
         &config.skills.disabled,
@@ -789,6 +794,31 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("low auth login chatgpt-work"), "{e}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_profile_s_default_mode_comes_before_the_config_s_and_after_the_flag() {
+        let home = std::env::temp_dir().join(format!("low-wiring-profile-{}", fastrand::u32(..)));
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::from_env(
+            |k| (k == "LOW_HOME").then(|| home.join("low")),
+            Some(home.clone()),
+        );
+        let cfg = Config::default();
+        let research = SessionOptions {
+            profile: Some("research".into()),
+            ..SessionOptions::new(dir.clone())
+        };
+        let ec = engine_config(&research, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Plan, "research starts in plan");
+        let asked = SessionOptions {
+            mode: Some(PermissionMode::AcceptEdits),
+            ..research
+        };
+        let ec = engine_config(&asked, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AcceptEdits, "the flag wins");
         let _ = std::fs::remove_dir_all(&home);
     }
 
