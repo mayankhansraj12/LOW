@@ -264,7 +264,10 @@ struct InspectorViewTests {
                 "        // scan() skips trivia once, so a comment that ends a chunk is not skipped a second time.",
                 n: 562),
             DiffLine(.add, "\tlet x = " + String(repeating: "a.b(c,d);", count: 60), n: 563),
-            DiffLine(.add, "        let \u{7c97}\u{4f53} = \"\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\";", n: 564),
+            DiffLine(
+                .add,
+                "        let \u{7c97}\u{4f53} = \"\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\u{5e83}\u{6587}\u{5b57}\u{5e45}\";",
+                n: 564),
         ]
         let file = ReviewFile(Diff(path: "src/lexer.rs", lines: long))
         let hunk = try #require(file.hunks.first)
@@ -329,7 +332,8 @@ struct InspectorViewTests {
             Diff(
                 path: "tests/lexer_peek.rs",
                 lines: [
-                    DiffLine(.hunk, "@@ -0,0 +1,2 @@"), DiffLine(.add, "use parsekit::Lexer;", n: 1),
+                    DiffLine(.hunk, "@@ -0,0 +1,2 @@"),
+                    DiffLine(.add, "use parsekit::Lexer;", n: 1),
                     DiffLine(.add, "", n: 2),
                 ]))
         let mixed = ReviewFile(Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines))
@@ -501,7 +505,8 @@ struct InspectorViewTests {
             }
         }
         let again = clock.measure {
-            model.inspector.toggleKeep("src/mod0/file0.rs", model.inspector.files["src/mod0/file0.rs"]!.hunks[0])
+            model.inspector.toggleKeep(
+                "src/mod0/file0.rs", model.inspector.files["src/mod0/file0.rs"]!.hunks[0])
             host?.layoutSubtreeIfNeeded()
             if let host, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                 host.cacheDisplay(in: host.bounds, to: rep)

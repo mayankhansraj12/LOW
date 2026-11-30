@@ -25,7 +25,8 @@ struct ReviewSendBar: View {
             .disabled(n == 0)
             .keyboardShortcut(
                 panelFocused && model.composing == nil
-                    ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                    ? KeyboardShortcut(.return, modifiers: .command) : nil
+            )
             .accessibilityLabel(Text(A11y.sendComments))
             .help("\(A11y.sendComments) (\u{2318}\u{21a9})")
             Spacer(minLength: Tokens.Space.sp8)

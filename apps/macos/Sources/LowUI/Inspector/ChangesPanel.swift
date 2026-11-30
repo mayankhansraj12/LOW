@@ -126,7 +126,11 @@ struct ChangesPanel: View {
                 .padding(.bottom, Tokens.Space.sp24)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                viewport = $0
+            }
             .onChange(of: model.scrollRequest) { _, request in
                 guard let request else { return }
                 let at = ChangesPanel.anchor(
@@ -202,7 +206,8 @@ struct ChangesPanel: View {
         } else {
             let digits = ReviewLayout.digits(diff.largestLine)
             let header = kind != .created && kind != .deleted
-            let shown = header ? diff.shown(showAll: model.expanded.contains(file.path)) : diff.hunks
+            let shown =
+                header ? diff.shown(showAll: model.expanded.contains(file.path)) : diff.hunks
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, hunk in
                 let id = ReviewScroll.id(hunk: HunkMark(path: file.path, key: hunk.key))
                 ReviewHunkView(
@@ -212,7 +217,9 @@ struct ChangesPanel: View {
                     tone: kind == .created ? .plain : kind == .deleted ? .muted : .diff,
                     limit: kind == .created ? Tokens.Limits.reviewNewFileLines : nil
                 )
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [heights] in
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { [heights] in
                     heights.of[id] = $0
                 }
                 .id(id)

@@ -87,7 +87,8 @@ struct DiffLayout: Equatable {
                         first: n == 0, cut: part.cut))
             }
             if !wrap, let part = parts.first {
-                widest = max(widest, DiffWrap.width(DiffLayout.slice(row.text, part.start, part.end)))
+                widest = max(
+                    widest, DiffWrap.width(DiffLayout.slice(row.text, part.start, part.end)))
             }
         }
         self.visual = visual
@@ -680,7 +681,10 @@ enum DiffSyntax {
             }
             if c >= 48 && c <= 57 {
                 var j = i + 1
-                while j < b.count, isWord(b[j]) || (b[j] == 46 && j + 1 < b.count && b[j + 1] >= 48 && b[j + 1] <= 57) {
+                while j < b.count,
+                    isWord(b[j])
+                        || (b[j] == 46 && j + 1 < b.count && b[j + 1] >= 48 && b[j + 1] <= 57)
+                {
                     j += 1
                 }
                 add(i, j, .number)

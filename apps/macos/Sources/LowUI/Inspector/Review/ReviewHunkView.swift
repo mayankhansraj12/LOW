@@ -78,9 +78,12 @@ struct ReviewHunkView: View {
                 if let limit, hunk.rows.count > limit, !model.expanded.contains(path) {
                     ReviewMessageRow(
                         text: "",
-                        action: ("Show all \(InspectorWords.count(hunk.rows.count)) lines", {
-                            model.toggleExpanded(path)
-                        }))
+                        action: (
+                            "Show all \(InspectorWords.count(hunk.rows.count)) lines",
+                            {
+                                model.toggleExpanded(path)
+                            }
+                        ))
                 } else if header, rows.count > Tokens.Limits.reviewFootRows {
                     ReviewHunkFoot(model: model, path: path, hunk: hunk, kept: kept)
                 }
@@ -160,7 +163,9 @@ struct ReviewHunkHeader: View {
                             .lowFont(.codeSmall, weight: .medium)
                             .foregroundStyle(
                                 look.color(
-                                    kept ? .textDisabled : (hot || state.isHovered ? .text : .textMuted))
+                                    kept
+                                        ? .textDisabled
+                                        : (hot || state.isHovered ? .text : .textMuted))
                             )
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -182,7 +187,9 @@ struct ReviewHunkHeader: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity, minHeight: look.size.reviewHunk, alignment: .leading)
+                    .frame(
+                        maxWidth: .infinity, minHeight: look.size.reviewHunk, alignment: .leading
+                    )
                     .contentShape(Rectangle())
                     .focusRing(state.isFocused, corner: Tokens.Radius.sm, inside: true)
                 }
@@ -260,7 +267,8 @@ struct HunkIconButton: View {
         Button(action: action) {
             Interactive { state in
                 let role: ColorRole =
-                    on ? .success
+                    on
+                    ? .success
                     : danger && state.isHovered ? .error : (hot || state.isHovered ? .text : .quiet)
                 let side = look.scaled(24)
                 return HStack(spacing: Tokens.Space.sp4) {
@@ -271,22 +279,22 @@ struct HunkIconButton: View {
                 .scaleEffect(on && !look.reducesMotion ? 1.0 : 0.96)
                 .padding(.horizontal, title == nil ? 0 : Tokens.Space.sp6)
                 .frame(minWidth: side, minHeight: side, maxHeight: side)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
-                        ZStack {
-                            if on { shape.fill(look.layer(.successSoft)) }
-                            if state.isPressed {
-                                shape.fill(look.layer(danger ? .errorSoft : .pressed))
-                            } else if state.isHovered {
-                                shape.fill(look.layer(danger ? .errorSoft : .hover))
-                            }
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                    ZStack {
+                        if on { shape.fill(look.layer(.successSoft)) }
+                        if state.isPressed {
+                            shape.fill(look.layer(danger ? .errorSoft : .pressed))
+                        } else if state.isHovered {
+                            shape.fill(look.layer(danger ? .errorSoft : .hover))
                         }
                     }
-                    .contentShape(Rectangle())
-                    .focusRing(state.isFocused, corner: Tokens.Radius.sm)
-                    .pressScale(state.isPressed)
-                    .animation(look.animation(.micro), value: state)
-                    .animation(look.spring(.snappy), value: on)
+                }
+                .contentShape(Rectangle())
+                .focusRing(state.isFocused, corner: Tokens.Radius.sm)
+                .pressScale(state.isPressed)
+                .animation(look.animation(.micro), value: state)
+                .animation(look.spring(.snappy), value: on)
             }
         }
         .pressReporting()

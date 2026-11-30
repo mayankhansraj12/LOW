@@ -248,7 +248,8 @@ struct ReviewTests {
     func totalsComeFromTheSummary() async throws {
         let files = [
             ChangedFile(path: "src/lexer.rs", added: 18, removed: 4, edits: 1, hunks: 2),
-            ChangedFile(path: "tests/lexer_peek.rs", created: true, added: 24, removed: 0, hunks: 1),
+            ChangedFile(
+                path: "tests/lexer_peek.rs", created: true, added: 24, removed: 0, hunks: 1),
             ChangedFile(path: "src/old_tokens.rs", added: 0, removed: 86, hunks: 1, deleted: true),
             ChangedFile(path: "assets/logo.png", added: 0, removed: 0, hunks: 0, binary: true),
         ]

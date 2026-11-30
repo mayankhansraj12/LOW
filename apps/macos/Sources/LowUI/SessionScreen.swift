@@ -43,7 +43,9 @@ public struct SessionScreen: View {
             if case .approval = $0 { true } else { false }
         }) {
             JumpPillButton(pill: .approval) { model.inspector.setReviewMode(false) }
-                .padding(.bottom, SessionScreen.pillLift(sendBar: model.inspector.sendCount > 0, look))
+                .padding(
+                    .bottom, SessionScreen.pillLift(sendBar: model.inspector.sendCount > 0, look)
+                )
                 .animation(look.animation(.base), value: model.inspector.sendCount > 0)
         }
     }

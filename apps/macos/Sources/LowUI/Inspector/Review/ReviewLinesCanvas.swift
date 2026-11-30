@@ -287,7 +287,8 @@ struct CommentDot: View {
                     .frame(width: side, height: side)
                     .background(
                         Circle().fill(
-                            state.isPressed ? look.color(.accent) : look.layer(.accentSoft)))
+                            state.isPressed ? look.color(.accent) : look.layer(.accentSoft))
+                    )
                     .scaleEffect(state.isHovered && !look.reducesMotion ? 1.1 : 1)
                     .animation(look.spring(.snappy), value: state.isHovered)
             }

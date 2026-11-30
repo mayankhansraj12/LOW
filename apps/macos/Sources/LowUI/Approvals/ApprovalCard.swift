@@ -323,7 +323,8 @@ struct SessionScopeButton: View {
             A11yDescriptor(
                 entries.count > 1 ? .menuButton : .button,
                 A11y.allowForSession,
-                value: scopes.rules.joined(separator: ", "), state: busy ? .disabled : []))
+                value: scopes.rules.joined(separator: ", "), state: busy ? .disabled : [])
+        )
         // Cut in its middle when the row is narrow, never under 160 (5.21).
         .layoutValue(key: ActionMinWidth.self, value: SessionScopeButton.minWidth)
     }
@@ -440,7 +441,8 @@ struct StopTurnButton: View {
                 Text(A11y.stopTurn).lineLimit(1)
             }
             .foregroundStyle(
-                look.color(!isEnabled ? .textDisabled : hovering && !isLoading ? .error : .textMuted))
+                look.color(
+                    !isEnabled ? .textDisabled : hovering && !isLoading ? .error : .textMuted))
         }
         .lowButtonStyle(.ghost)
         .onHover { hovering = $0 }

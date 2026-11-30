@@ -58,7 +58,11 @@ public struct ReviewModeView: View {
             .animation(look.animation(.base), value: showsRail)
         }
         .background(look.color(.background))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
         .onChange(of: model.scrollRequest) { _, request in
             if request?.target == .index { railHidden.toggle() }
         }
@@ -98,7 +102,8 @@ public struct ReviewModeView: View {
                 segments: [
                     Segment(ReviewSplit.unified, A11y.unified),
                     Segment(ReviewSplit.split, A11y.split),
-                ])
+                ]
+            )
             .fixedSize()
             LowButton(
                 model.reviewDone ? "Unkeep all" : A11y.keepAll, variant: .ghost, size: .small
@@ -126,7 +131,8 @@ struct ReviewRail: View {
         var order: [String] = []
         var by: [String: [ChangedFile]] = [:]
         for file in files {
-            let top = file.path.split(separator: "/").count > 1
+            let top =
+                file.path.split(separator: "/").count > 1
                 ? String(file.path.split(separator: "/")[0]) + "/" : ""
             if by[top] == nil { order.append(top) }
             by[top, default: []].append(file)
@@ -204,7 +210,8 @@ struct RailGrip: View {
                     .onChanged { drag in
                         let from = start ?? width
                         if start == nil { start = width }
-                        width = min(max(from + drag.translation.width, range.lowerBound), range.upperBound)
+                        width = min(
+                            max(from + drag.translation.width, range.lowerBound), range.upperBound)
                     }
                     .onEnded { _ in
                         start = nil

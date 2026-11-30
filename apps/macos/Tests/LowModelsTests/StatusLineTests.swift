@@ -162,7 +162,9 @@ struct StatusLineTests {
         let tool = Int(now.timeIntervalSince1970 * 1000) - 12_000
         model.apply(
             Kit.update(
-                1, status: Status(busy: true, phase: .tool, phaseLabel: "bash ls", phaseSinceMs: tool,
+                1,
+                status: Status(
+                    busy: true, phase: .tool, phaseLabel: "bash ls", phaseSinceMs: tool,
                     model: "local/m"), pending: []))
         #expect(model.line()?.spoken == "Running ls · 0:12")
         #expect(model.tickSeconds == 1)

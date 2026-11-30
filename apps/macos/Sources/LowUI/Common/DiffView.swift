@@ -205,7 +205,9 @@ struct DiffViewLines: View {
                                 ForEach(Array(segment.lines.enumerated()), id: \.element.id) {
                                     i, row in
                                     Color.clear
-                                        .frame(height: CGFloat(layout.rowCount(of: i)) * metrics.row)
+                                        .frame(
+                                            height: CGFloat(layout.rowCount(of: i)) * metrics.row
+                                        )
                                         .id(row.id)
                                 }
                             }
@@ -215,6 +217,10 @@ struct DiffViewLines: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
     }
 }

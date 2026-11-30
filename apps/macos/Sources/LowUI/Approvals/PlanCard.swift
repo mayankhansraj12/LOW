@@ -46,7 +46,8 @@ struct PlanCard: View {
                         "Approve and allow edits", .allowSession, variant: .primary,
                         keycap: .allowOnce)
                     button("Approve, ask before each edit", .allowOnce)
-                        .help("Approve, ask before each edit (\(keymap.chord(.allowAlways).display))")
+                        .help(
+                            "Approve, ask before each edit (\(keymap.chord(.allowAlways).display))")
                     button("Keep planning…", .openDeny) { model.openDenyForm() }
                 }
                 .padding(.horizontal, Tokens.Space.sp12)

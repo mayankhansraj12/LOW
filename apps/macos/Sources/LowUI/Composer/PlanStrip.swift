@@ -78,7 +78,8 @@ struct PlanStrip: View {
     /// "Step 4 of 5 · " in `text_muted`, then the step's text in `text`.
     private var words: some View {
         let place = shelf.place.isEmpty ? Text("") : Text(shelf.place + " · ")
-        return (place.foregroundStyle(look.color(.textMuted))
+        return
+            (place.foregroundStyle(look.color(.textMuted))
             + Text(shelf.text).foregroundStyle(look.color(.text)))
             .lowFont(.small, weight: .medium)
             .lineLimit(1)

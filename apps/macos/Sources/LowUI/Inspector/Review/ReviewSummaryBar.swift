@@ -83,7 +83,9 @@ struct ReviewTrackButton: View {
     /// The words at a width: the summary, or "2/6" in the narrowest class.
     @MainActor static func words(_ model: InspectorModel, _ cls: ReviewWidth) -> String {
         let t = model.reviewTotals
-        if !cls.words, let n = t.hunks, n > 0 { return ReviewWords.fraction(kept: t.kept, hunks: n) }
+        if !cls.words, let n = t.hunks, n > 0 {
+            return ReviewWords.fraction(kept: t.kept, hunks: n)
+        }
         return model.reviewShort
     }
 
@@ -215,7 +217,8 @@ struct ReviewOptionsMenu: View {
     let onShortcuts: @MainActor () -> Void
 
     @MainActor static func entries(
-        _ model: InspectorModel, _ access: ReviewPrefsAccess, onShortcuts: @escaping @MainActor () -> Void
+        _ model: InspectorModel, _ access: ReviewPrefsAccess,
+        onShortcuts: @escaping @MainActor () -> Void
     ) -> [MenuEntry] {
         let prefs = access.prefs
         func key(_ c: Character) -> MenuTrailing { .chord(KeyChord(.character(c))) }
