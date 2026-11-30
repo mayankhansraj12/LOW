@@ -143,7 +143,9 @@ impl Tracked {
                 self.job.done = self.job.done.max(done);
                 let now = Instant::now();
                 self.rate.add(now, self.job.done);
-                self.job.note = Some(match self.rate.per_second() {
+                // The host's rate where it measured one, so the note and `rate` agree.
+                let per_second = rate.map(|r| r as f64).or(self.rate.per_second());
+                self.job.note = Some(match per_second {
                     Some(r) => format!("{note}, {}", speed(r)),
                     None => note,
                 });

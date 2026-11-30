@@ -21,6 +21,11 @@
 //!   catalog's file table and "Add from Hugging Face…" show it; `io` when the network or
 //!   the repository fails, with the words of the error.
 //! - `server.log` sends the last lines of a model's server log, at most 500.
+//! - `models.plan` answers the memory a local model would take with a given context and
+//!   KV type ([`low_core::models::plan_for`]): it reads only the model's header and runs
+//!   no program (llama-server's device list is used only when one is kept). `bad_params`
+//!   for a model config.toml does not have or a KV type that does not exist; `io` when
+//!   the header cannot be read.
 
 use crate::dispatch::{Ctx, Reply};
 use crate::wire::{ErrorKind, ModelAdded, ModelRowList, Request, ServerLog};
@@ -71,6 +76,27 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
             Ok(plan) => Reply::ok(&low_core::models::repo_files(&plan)),
             Err(e) => Reply::error(ErrorKind::Io, format!("{e:#}")),
         },
+        R::ModelsPlan(p) => {
+            let devices = ctx.state::<low_core::models::Devices>();
+            let host = &ctx.host;
+            match low_core::models::plan_for(
+                &host.config(),
+                host.paths(),
+                host.machine().as_ref(),
+                Some(&devices),
+                &p.model,
+                p.ctx,
+                p.kv.as_deref(),
+            )
+            .await
+            {
+                Ok(plan) => Reply::ok(&plan),
+                Err(low_core::models::PlanError::Invalid(words)) => {
+                    Reply::error(ErrorKind::BadParams, words)
+                }
+                Err(e) => Reply::error(ErrorKind::Io, e.to_string()),
+            }
+        }
         R::ServerLog(p) => {
             if ctx.host.config().local_model(&p.model).is_none() {
                 return Some(Reply::error(

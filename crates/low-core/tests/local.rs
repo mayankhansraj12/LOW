@@ -138,6 +138,17 @@ impl Starter for Fake {
             needed_mib: 2949,
             free_mib: 5461,
         });
+        // As a real start reports them: the breakdown, then the stage reached.
+        progress.parts(low_types::LoadParts {
+            weights_mib: 1940,
+            kv_mib: 576,
+            compute_mib: 433,
+        });
+        progress.event(ServerEvent::Stage {
+            stage: low_types::LoadStage::Weights,
+            progress: Some(0.4),
+            eta_ms: Some(3_000),
+        });
         let load = *self.load.lock().unwrap();
         tokio::select! {
             _ = tokio::time::sleep(load) => {}
@@ -682,5 +693,30 @@ async fn the_overview_says_who_uses_a_running_server() {
     assert_eq!(running.sessions, std::slice::from_ref(&s.id));
     assert_eq!(running.holder, None, "no turn now");
     assert_eq!(running.memory.as_ref().map(|m| m.budget_mib), Some(4437));
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_load_s_stage_share_time_left_and_parts_reach_the_apps() {
+    let mut r = rig("stages", "", quick()).await;
+    *r.fake.load.lock().unwrap() = Duration::from_secs(30);
+    r.host.run_local("tiny").await.unwrap();
+    r.wait_for(|e| {
+        matches!(
+            e,
+            AppEvent::Server {
+                state: LocalState::Loading {
+                    stage: Some(low_types::LoadStage::Weights),
+                    progress: Some(p),
+                    eta_ms: Some(3_000),
+                    parts: Some(low_types::LoadParts { weights_mib: 1940, kv_mib: 576, compute_mib: 433 }),
+                    ..
+                },
+                ..
+            } if (*p - 0.4).abs() < 1e-6
+        )
+    })
+    .await;
+    assert!(r.host.stop_local("tiny").await.unwrap());
     r.host.shutdown().await;
 }

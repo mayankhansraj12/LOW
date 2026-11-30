@@ -60,6 +60,23 @@ pub trait LoadProgress: Send + Sync {
     fn event(&self, event: ServerEvent);
     /// The memory the start planned, by part, against the budget it planned with.
     fn plan(&self, plan: MemoryPlan);
+    /// What the model takes, by part, as the server's memory breakdown says.
+    fn parts(&self, parts: low_types::LoadParts) {
+        let _ = parts;
+    }
+}
+
+/// A start's [`LoadProgress`] as `low_local`'s [`low_local::server::LoadWatch`].
+struct Watch<'a>(&'a dyn LoadProgress);
+
+impl low_local::server::LoadWatch for Watch<'_> {
+    fn event(&self, event: ServerEvent) {
+        self.0.event(event)
+    }
+
+    fn parts(&self, parts: low_types::LoadParts) {
+        self.0.parts(parts)
+    }
 }
 
 /// What actually starts and stops servers: [`ManagerStarter`] (llama-server, through
@@ -115,9 +132,14 @@ impl Starter for ManagerStarter {
         let resolved = local::resolve_model(cfg, model)?;
         let prepared = local::prepare(cfg, resolved, &local::FitOverrides::default()).await?;
         progress.plan(crate::models::memory(&prepared.plan));
-        let on = |e| progress.event(e);
-        let (rec, started) =
-            local::start_cancellable(&self.paths, &prepared, cfg.local.port, &on, cancel).await?;
+        let (rec, started) = local::start_watched(
+            &self.paths,
+            &prepared,
+            cfg.local.port,
+            &Watch(progress),
+            cancel,
+        )
+        .await?;
         Ok(local::target_of(cfg, rec, started, Some(&prepared.shape)))
     }
 
@@ -284,6 +306,16 @@ impl LoadProgress for HubProgress {
             ServerEvent::Exited { code } => *self.exit.lock().unwrap() = code,
             // The hub says these itself, once its state says so.
             ServerEvent::Loading { .. } | ServerEvent::Ready { .. } => {}
+        }
+    }
+
+    fn parts(&self, parts: low_types::LoadParts) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.update(&self.model, self.generation, |e| {
+                if let LocalState::Loading { parts: p, .. } = &mut e.state {
+                    *p = Some(parts);
+                }
+            });
         }
     }
 

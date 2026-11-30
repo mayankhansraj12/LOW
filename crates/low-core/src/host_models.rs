@@ -142,9 +142,57 @@ fn named(cfg: &Config, provider: &str) -> Vec<ListedModel> {
         .collect()
 }
 
-/// One group's rows: `listed` in order, without repeats.
+/// A price per million tokens as the picker says it: `$4`, `$2.50`, `$0.10`.
+fn dollars(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("${v:.0}")
+    } else {
+        format!("${v:.2}")
+    }
+}
+
+/// The picker's hint for a row (F4-05): the API price, input then output per million
+/// tokens ("$4 / $20"); "Plan" for a ChatGPT plan; "Local · 118 tok/s" for a local model,
+/// with its measured reading speed when known. A server or an unpriced model has none.
+fn hint(
+    book: &crate::pricing::PriceBook,
+    cfg: &Config,
+    source: ModelRowSource,
+    provider: &str,
+    model: &str,
+    read_tps: Option<f32>,
+) -> Option<String> {
+    match source {
+        ModelRowSource::ChatgptPlan => Some("Plan".into()),
+        ModelRowSource::Local => Some(match read_tps {
+            Some(t) if t > 0.0 => format!("Local · {t:.0} tok/s"),
+            _ => "Local".into(),
+        }),
+        ModelRowSource::ApiKey => {
+            let kind = crate::settings::provider_kind(cfg, provider);
+            let r = book.rate(provider, kind, model, None)?;
+            Some(format!("{} / {}", dollars(r.input), dollars(r.output)))
+        }
+        _ => None,
+    }
+}
+
+/// Whether config.toml hides `model` of `provider` from the pickers (`[providers.<id>]
+/// hide`). The default model stays, so the picker can always show what is in use.
+fn hidden(cfg: &Config, provider: &str, model: &str) -> bool {
+    let default = cfg.default_model.as_deref() == Some(&format!("{provider}/{model}"));
+    !default
+        && cfg
+            .providers
+            .get(provider)
+            .is_some_and(|pc| pc.hide.iter().any(|h| h == model))
+}
+
+/// One group's rows: `listed` in order, without repeats or hidden models.
 fn push_group(
     out: &mut Vec<ModelRow>,
+    cfg: &Config,
+    book: &crate::pricing::PriceBook,
     provider: &str,
     group: &str,
     source: ModelRowSource,
@@ -152,11 +200,11 @@ fn push_group(
 ) {
     let mut seen = BTreeSet::new();
     for m in listed {
-        if !seen.insert(m.id.clone()) {
+        if !seen.insert(m.id.clone()) || hidden(cfg, provider, &m.id) {
             continue;
         }
         out.push(ModelRow {
-            hint: None,
+            hint: hint(book, cfg, source, provider, &m.id, None),
             id: format!("{provider}/{}", m.id),
             name: m.name.filter(|n| !n.is_empty()).unwrap_or(m.id),
             provider: provider.to_string(),
@@ -209,10 +257,18 @@ pub fn rows_with(
 /// `read_tps` from config; [`rows_with`] adds their `state` and `fit`.
 pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec<ModelRow> {
     let mut out = Vec::new();
+    let (book, _) = crate::pricing::PriceBook::for_config(cfg);
     if !cfg.providers.contains_key("local") {
         for m in &cfg.local.models {
             out.push(ModelRow {
-                hint: None,
+                hint: hint(
+                    &book,
+                    cfg,
+                    ModelRowSource::Local,
+                    "local",
+                    &m.id,
+                    m.read_tps,
+                ),
                 id: format!("local/{}", m.id),
                 name: m.id.clone(),
                 provider: "local".into(),
@@ -232,6 +288,8 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
         let listed = p.models.iter().cloned().chain(named(cfg, &p.slot));
         push_group(
             &mut out,
+            cfg,
+            &book,
             &p.slot,
             &group,
             ModelRowSource::ChatgptPlan,
@@ -253,6 +311,8 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
         let listed = table.into_iter().chain(named(cfg, &id));
         push_group(
             &mut out,
+            cfg,
+            &book,
             &id,
             &group_of(&id, kind),
             ModelRowSource::ApiKey,
@@ -262,6 +322,8 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
     for (id, kind) in servers {
         push_group(
             &mut out,
+            cfg,
+            &book,
             &id,
             &group_of(&id, kind),
             ModelRowSource::Server,
@@ -908,6 +970,62 @@ type = "chatgpt"
             && r.group == "Anthropic"
             && r.source == ModelRowSource::ApiKey
             && r.id.starts_with("anthropic/")));
+    }
+
+    #[test]
+    fn rows_carry_a_hint_and_leave_out_hidden_models() {
+        let cfg: Config = toml::from_str(
+            r#"
+default_model = "anthropic/claude-sonnet-5-5"
+
+[[local.models]]
+id = "fast"
+path = "/m/fast.gguf"
+read_tps = 118.4
+
+[[local.models]]
+id = "new"
+path = "/m/new.gguf"
+
+[providers.anthropic]
+type = "anthropic"
+hide = ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+[providers.chatgpt]
+type = "chatgpt"
+hide = ["gpt-6.1-sol"]
+"#,
+        )
+        .unwrap();
+        let plans = [PlanModels {
+            slot: "chatgpt".into(),
+            label: None,
+            models: vec![listed("gpt-6.2-sol", None), listed("gpt-6.1-sol", None)],
+        }];
+        let rows = rows(&cfg, &plans, &["anthropic".to_string()].into());
+        let hint = |id: &str| {
+            rows.iter()
+                .find(|r| r.id == id)
+                .unwrap_or_else(|| panic!("{id} in {rows:?}"))
+                .hint
+                .clone()
+        };
+        assert_eq!(hint("local/fast").as_deref(), Some("Local · 118 tok/s"));
+        assert_eq!(hint("local/new").as_deref(), Some("Local"));
+        assert_eq!(hint("chatgpt/gpt-6.2-sol").as_deref(), Some("Plan"));
+        assert_eq!(
+            hint("anthropic/claude-opus-5-5").as_deref(),
+            Some("$4 / $20")
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert!(!ids.contains(&"chatgpt/gpt-6.1-sol"), "{ids:?}");
+        assert!(!ids.contains(&"anthropic/claude-haiku-5-5"), "{ids:?}");
+        assert!(
+            ids.contains(&"anthropic/claude-sonnet-5-5"),
+            "the default model stays: {ids:?}"
+        );
+        assert_eq!(dollars(0.1), "$0.10");
+        assert_eq!(dollars(2.5), "$2.50");
     }
 
     #[test]

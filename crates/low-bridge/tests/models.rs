@@ -1,9 +1,11 @@
 //! `models.list`, `models.run` and `models.stop`, and a local session that opens without
 //! starting its model's server and loads it on its first message, through the real host
 //! with a mock model whose "server" takes `load_ms` to load (the hub's mock starter; no
-//! llama-server runs). The `models.jsonl` fixture is replayed against it.
+//! llama-server runs). The `models.jsonl` fixture is replayed against it. `models.plan`
+//! answers a fit plan for a context size from the model's header alone.
 
 mod common;
+mod fake_hub;
 
 use common::{Client, Got, Home, PATIENCE};
 use low_bridge::mock::{MockModel, MockReply, MockServer};
@@ -400,5 +402,55 @@ async fn the_models_fixture_replays() {
         out
     };
     assert_eq!(squash(&sent_states), squash(&recorded_states));
+    c.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn models_plan_answers_the_memory_for_a_context_from_the_header() {
+    let home = Home::new("models-plan");
+    let file = home.folder("models").join("tiny.gguf");
+    std::fs::write(&file, fake_hub::model("Tiny", 8192, 400_000)).unwrap();
+    let config = home.paths.config_file();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n",
+            file.display()
+        ),
+    )
+    .unwrap();
+    let mut host = HostConfig::new(home.paths.clone());
+    host.key_store = Some(Arc::new(MemoryKeyStore::new()));
+    host.machine = Some(Machine {
+        free_mib: 5461,
+        about: "test".into(),
+    });
+    let mut c = Client::start_cfg(BridgeConfig { host, mock: None }, 1 << 20);
+    c.hello().await;
+    let small = c
+        .ok("models.plan", json!({"model": "local/tiny", "ctx": 2048}))
+        .await;
+    let large = c
+        .ok(
+            "models.plan",
+            json!({"model": "tiny", "ctx": 8192, "kv": "q8_0"}),
+        )
+        .await;
+    assert_eq!(small["ctx"], 2048, "{small}");
+    assert_eq!(large["ctx"], 8192, "{large}");
+    assert_eq!(large["kv"], "q8_0");
+    assert_eq!(small["weights_mib"], large["weights_mib"]);
+    assert_eq!(small["budget_mib"], 5461 - 1024, "{small}");
+    for k in ["weights_mib", "kv_mib", "compute_mib"] {
+        assert!(small[k].is_u64(), "{k}: {small}");
+    }
+    let (kind, message) = c.fails("models.plan", json!({"model": "nonesuch"})).await;
+    assert_eq!(kind, "bad_params");
+    assert!(message.contains("nonesuch"), "{message}");
+    let (kind, _) = c
+        .fails("models.plan", json!({"model": "tiny", "kv": "q3"}))
+        .await;
+    assert_eq!(kind, "bad_params");
     c.shutdown().await;
 }

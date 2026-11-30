@@ -103,6 +103,29 @@ total fits the GPU budget, which is the free GPU memory reported by llama-server
 While llama-server loads, LOW watches its log. If the server's own projection exceeds the
 budget, LOW stops it before it starts swapping.
 
+The model manager's context control asks for a plan as you move it (`models.plan`): the
+same sizing for the context and KV cache type you pick, from the model's header alone, so
+it runs no program and loads nothing.
+
+### Watching a model load
+
+llama-server prints no progress while it loads, only where each stage begins. LOW reads
+those lines and shows the stage: Start (the process), Read (`loaded meta data`), Load
+(`loading model tensors`, then device setup after `offloaded N/N layers`) and Warm
+(`warming up the model`), until `model loaded`.
+
+How long each stage took is kept in `~/.local/state/low/models.toml`, by model and server
+settings. The next load of the same model shows a bar against that record and the time
+left: "Loading bonsai-2.5-27b · about 9 s left". The bar never runs ahead of a stage whose
+line has not come yet, and stops at 90 % until the server answers. The first load of a
+model, or one with new settings, shows the stage and the seconds so far instead: there is
+no false percentage.
+
+A newer llama-server reports the weights' own progress on `/models/sse`. LOW tries it once
+per llama-server build and remembers the answer in the same file; where it works, that
+fraction places the bar while the weights load. Build 12232 does not report it, and LOW
+goes on without it.
+
 ### Thinking and sampling
 
 LOW reads the chat template for tool-call support and thinking controls
@@ -138,6 +161,21 @@ A session you are not looking at that stays idle for 10 minutes (3 in low-memory
 has its engine shut down; it resumes from its log as soon as you look at it again, with
 nothing re-read when the server's cache still holds it. In low-memory mode a server LOW
 started also stops after 5 idle minutes instead of 15 (`[local] idle_minutes`).
+
+### In the model picker
+
+Each local model's row says "Local", with its reading speed once measured ("Local · 118
+tok/s"). A cloud model's row gives its price per million tokens in and out ("$4 / $20"),
+and a ChatGPT plan model says "Plan". To keep a provider's models out of the pickers:
+
+```toml
+[providers.anthropic]
+type = "anthropic"
+hide = ["claude-haiku-5-5"]
+```
+
+The default model is always listed. A download shows its rate, averaged over the last few
+seconds.
 
 ### Measuring a model
 

@@ -4,6 +4,11 @@
 # the llama.cpp project), is not gated, has a permissive license, and ships a chat template
 # with tool calls. `low local pull <id>` reads the model's header and picks the file that
 # fits the machine; `smallest_gb` (the smallest quantised file) only filters the menu.
+#
+# `tags` are the Discover page's filter chips: `coding` for the models LOW suggests for
+# agentic coding (tool calls with reasoning). `small` is added for any model whose smallest
+# file is at most 4 GB. `vision` is left out until LOW downloads a model's projector file.
+# `ctx` is the context LOW suggests starting with, in tokens; the fit plan may lower it.
 
 [[model]]
 id = "granite-4.2-3b"
@@ -12,6 +17,8 @@ name = "IBM Granite 4.2 3B"
 about = "dense 3B, thinking on request"
 license = "Apache-2.0"
 smallest_gb = 1.5
+tags = []
+ctx = 32768
 
 [[model]]
 id = "bonsai-2-9b"
@@ -20,6 +27,8 @@ name = "PrismML Ternary Bonsai 2 9B"
 about = "9B with ternary weights, hybrid attention"
 license = "Apache-2.0"
 smallest_gb = 2.0
+tags = []
+ctx = 32768
 
 [[model]]
 id = "qwen3.5-4b"
@@ -28,6 +37,8 @@ name = "Qwen3.5 4B"
 about = "4B, hybrid attention"
 license = "Apache-2.0"
 smallest_gb = 3.0
+tags = []
+ctx = 32768
 
 [[model]]
 id = "granite-4.2-8b"
@@ -36,6 +47,8 @@ name = "IBM Granite 4.2 8B"
 about = "dense 8B, thinking on request"
 license = "Apache-2.0"
 smallest_gb = 3.4
+tags = ["coding"]
+ctx = 32768
 
 [[model]]
 id = "gemma-4-e4b"
@@ -44,6 +57,8 @@ name = "Gemma 4 E4B"
 about = "4B-class, sliding-window attention"
 license = "Apache-2.0"
 smallest_gb = 4.6
+tags = []
+ctx = 65536
 
 [[model]]
 id = "ministral-3-8b"
@@ -52,6 +67,8 @@ name = "Ministral 3 8B Instruct"
 about = "dense 8B"
 license = "Apache-2.0"
 smallest_gb = 5.2
+tags = ["coding"]
+ctx = 65536
 
 [[model]]
 id = "bonsai-2.5-27b"
@@ -60,6 +77,8 @@ name = "PrismML Ternary Bonsai 2.5 27B"
 about = "27B with ternary weights, hybrid attention, reasoning levels"
 license = "Apache-2.0"
 smallest_gb = 6.0
+tags = ["coding"]
+ctx = 65536
 
 [[model]]
 id = "gemma-4-12b"
@@ -68,6 +87,8 @@ name = "Gemma 4 12B"
 about = "12B, sliding-window attention"
 license = "Apache-2.0"
 smallest_gb = 7.2
+tags = []
+ctx = 65536
 
 [[model]]
 id = "gpt-oss-20b"
@@ -76,6 +97,8 @@ name = "gpt-oss 20B"
 about = "21B mixture of experts (3.6B active), reasoning levels"
 license = "Apache-2.0"
 smallest_gb = 12.1
+tags = ["coding"]
+ctx = 65536
 
 [[model]]
 id = "gemma-4-26b-a4b"
@@ -84,6 +107,8 @@ name = "Gemma 4 26B A4B"
 about = "26B mixture of experts (4B active)"
 license = "Apache-2.0"
 smallest_gb = 14.6
+tags = []
+ctx = 65536
 
 [[model]]
 id = "qwen3.8-27b"
@@ -92,6 +117,8 @@ name = "Qwen3.8 27B"
 about = "dense 27B, hybrid attention, reasoning levels"
 license = "Apache-2.0"
 smallest_gb = 19.4
+tags = ["coding"]
+ctx = 65536
 
 [[model]]
 id = "qwen3.6-35b-a3b"
@@ -100,6 +127,8 @@ name = "Qwen3.6 35B A3B"
 about = "35B mixture of experts (3B active), hybrid attention"
 license = "Apache-2.0"
 smallest_gb = 20.5
+tags = ["coding"]
+ctx = 65536
 
 [[model]]
 id = "gpt-oss-120b"
@@ -108,3 +137,5 @@ name = "gpt-oss 120B"
 about = "117B mixture of experts (5.1B active), reasoning levels"
 license = "Apache-2.0"
 smallest_gb = 63.4
+tags = ["coding"]
+ctx = 65536

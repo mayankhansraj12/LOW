@@ -8,6 +8,7 @@ pub mod fit;
 pub mod gguf;
 pub mod hf;
 pub mod hw;
+pub mod load;
 pub mod logparse;
 pub mod server;
 pub mod shape;

@@ -101,6 +101,17 @@ pub async fn overview(
 }
 
 impl Devices {
+    /// The devices llama-server listed, when a recent run is kept; never runs it.
+    pub fn cached_gpus(&self) -> Option<Vec<Gpu>> {
+        self.seen
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|(at, _)| at.elapsed() < DEVICES_TTL)
+            .map(|(_, p)| p.gpus.clone())
+            .find(|g| !g.is_empty())
+    }
+
     /// The devices and version llama-server reports, asked at most every [`DEVICES_TTL`].
     async fn of(&self, bin: &Path) -> Probed {
         if let Some((at, probed)) = self.seen.lock().unwrap().get(bin)
@@ -198,6 +209,87 @@ pub fn memory(p: &FitPlan) -> MemoryPlan {
         ctx: p.n_ctx,
         kv: p.ctk.as_str().to_string(),
     }
+}
+
+/// Why a memory plan for a context size could not be made (`models.plan`).
+#[derive(Debug, thiserror::Error)]
+pub enum PlanError {
+    /// The request names no local model, or a KV type llama-server does not have.
+    #[error("{0}")]
+    Invalid(String),
+    /// The model's header cannot be read.
+    #[error("cannot read the header of {0}")]
+    Unreadable(String),
+    #[error("could not look at this machine")]
+    Machine,
+}
+
+/// The memory `model` (a configured id, `local/<id>`, or a `.gguf` path) would take with a
+/// context of `ctx` tokens and a KV cache of type `kv` (both left out: the model's
+/// configured ones), planned as a start would plan it (F4-04). It reads only the model's
+/// header (once per file version, see [`shape`]) and runs no program: the budget is
+/// `machine`'s, else this machine's free GPU memory, with llama-server's device list when
+/// `devices` has one cached.
+pub async fn plan_for(
+    cfg: &Config,
+    paths: &Paths,
+    machine: Option<&Machine>,
+    devices: Option<&Devices>,
+    model: &str,
+    ctx: Option<u32>,
+    kv: Option<&str>,
+) -> Result<MemoryPlan, PlanError> {
+    let id = model.strip_prefix("local/").unwrap_or(model);
+    let resolved = local::resolve_model(cfg, id).map_err(|e| PlanError::Invalid(e.to_string()))?;
+    let kv = match kv {
+        Some(k) => Some(KvType::parse(k).ok_or_else(|| {
+            PlanError::Invalid(format!("`{k}` is not a KV cache type (f16, q8_0, q4_0)"))
+        })?),
+        None => None,
+    };
+    if ctx == Some(0) {
+        return Err(PlanError::Invalid(
+            "the context must be at least one token".into(),
+        ));
+    }
+    let free_mib = match machine {
+        Some(m) => m.free_mib,
+        None => {
+            let hw = tokio::task::spawn_blocking(low_local::hw::probe)
+                .await
+                .map_err(|_| PlanError::Machine)?;
+            let gpus = devices.and_then(|d| d.cached_gpus());
+            let hw = match gpus {
+                Some(g) => low_local::hw::with_devices(hw, g),
+                None => hw,
+            };
+            hw.gpu_free_mib()
+                .unwrap_or(hw.ram_available / low_local::MIB)
+        }
+    };
+    let (p, path) = (paths.clone(), resolved.path.clone());
+    let shape = tokio::task::spawn_blocking(move || shape(&p, &path))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| PlanError::Unreadable(resolved.path.display().to_string()))?;
+    let mut prefs = match &resolved.config {
+        Some(m) => self::prefs(cfg, m),
+        None => FitPrefs {
+            want_ctx: None,
+            kv: None,
+            read_tps: None,
+            headroom_mib: cfg.local.gpu_headroom_mib,
+            flash_attn: true,
+        },
+    };
+    if ctx.is_some() {
+        prefs.want_ctx = ctx;
+    }
+    if kv.is_some() {
+        prefs.kv = kv;
+    }
+    Ok(memory(&fit::plan(&shape, free_mib, &prefs)))
 }
 
 /// The configured local models, each planned against `free_mib` from its own header (read
@@ -449,8 +541,8 @@ fn catalog_entries(
     catalog::models()
         .iter()
         .map(|m| CatalogEntry {
-            ctx: None,
-            tags: Vec::new(),
+            ctx: m.ctx,
+            tags: m.tags(),
             id: m.id.clone(),
             name: m.name.clone(),
             about: m.about.clone(),
@@ -501,6 +593,50 @@ pub fn repo_files(plan: &PullPlan) -> RepoFiles {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_plan_for_a_context_reads_only_the_header() {
+        let home = std::env::temp_dir().join(format!("low-plan-for-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let file = home.join("tiny.gguf");
+        std::fs::write(&file, crate::testserver::model_bytes(0)).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let cfg: Config = toml::from_str(&format!(
+            "[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n",
+            file.display()
+        ))
+        .unwrap();
+        let machine = Machine {
+            free_mib: 8_000,
+            about: "a test machine".into(),
+        };
+        let plan = |ctx, kv| plan_for(&cfg, &paths, Some(&machine), None, "local/tiny", ctx, kv);
+        let small = plan(Some(1024), None).await.unwrap();
+        let large = plan(Some(4096), None).await.unwrap();
+        assert_eq!((small.ctx, large.ctx), (1024, 4096));
+        assert!(large.kv_mib > small.kv_mib, "{small:?} {large:?}");
+        assert_eq!(small.weights_mib, large.weights_mib);
+        assert_eq!(small.budget_mib, 8_000 - cfg.local.gpu_headroom_mib);
+        let q8 = plan(Some(4096), Some("q8_0")).await.unwrap();
+        assert_eq!(q8.kv, "q8_0");
+        assert!(q8.kv_mib <= large.kv_mib);
+        assert!(matches!(
+            plan(None, Some("q3")).await,
+            Err(PlanError::Invalid(_))
+        ));
+        assert!(matches!(
+            plan_for(&cfg, &paths, Some(&machine), None, "nonesuch", None, None).await,
+            Err(PlanError::Invalid(_))
+        ));
+        std::fs::write(&file, b"not a model").unwrap();
+        assert!(matches!(
+            plan(Some(1024), None).await,
+            Err(PlanError::Unreadable(_))
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn catalog_fits_follow_the_setup_guess() {
         let m = |gb: f64| CatalogModel {
@@ -510,6 +646,8 @@ mod tests {
             about: String::new(),
             license: String::new(),
             smallest_gb: gb,
+            tags: Vec::new(),
+            ctx: None,
         };
         // An 8 GB Mac: 5461 MiB for the GPU, 1024 of it kept free.
         let (free, budget) = (5461, 4437);

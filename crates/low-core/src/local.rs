@@ -4,7 +4,8 @@ use crate::config::{Config, LocalModel, Paths, SamplingProfiles, ThinkingProfile
 use low_local::binary::{self, BinaryProbe};
 use low_local::fit::{self, FitPlan, FitPrefs, Verdict};
 use low_local::gguf;
-use low_local::server::{ServerManager, ServerRecord, ServerSpec};
+use low_local::load::{LoadBook, LoadTimes};
+use low_local::server::{LoadWatch, ServerManager, ServerRecord, ServerSpec};
 use low_local::shape::{KvType, ModelShape};
 use low_types::{ReasoningLevel, ServerEvent};
 use std::path::{Path, PathBuf};
@@ -234,6 +235,108 @@ pub struct LocalTarget {
 
 pub fn manager(paths: &Paths) -> ServerManager {
     ServerManager::new(paths.servers_dir(), paths.logs_dir())
+        .with_book(std::sync::Arc::new(LoadFile::new(paths)))
+}
+
+/// What LOW learnt about loading models (F4-02), in `<state>/models.toml`: the last load
+/// of each model with each server configuration (a spec hash), stage by stage, and whether
+/// each llama-server build reports load progress on `/models/sse`.
+///
+/// ```toml
+/// [loads.bonsai-2-5-27b.a1b2c3d4e5f60718]
+/// total_ms = 13648
+/// stages_ms = [174, 56, 5042, 7636, 740]
+///
+/// [sse]
+/// "12232 (f70247610)" = false
+/// ```
+///
+/// A file that does not parse starts over; each change replaces it whole.
+#[derive(Clone, Debug)]
+pub struct LoadFile {
+    path: PathBuf,
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct LoadData {
+    #[serde(default)]
+    loads: std::collections::BTreeMap<String, std::collections::BTreeMap<String, LoadTimes>>,
+    #[serde(default)]
+    sse: std::collections::BTreeMap<String, bool>,
+}
+
+impl LoadFile {
+    pub fn new(paths: &Paths) -> Self {
+        Self {
+            path: paths.state.join("models.toml"),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read(&self) -> LoadData {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn change(&self, f: impl FnOnce(&mut LoadData)) {
+        let mut data = self.read();
+        f(&mut data);
+        let write = || -> std::io::Result<()> {
+            let text = toml::to_string(&data).map_err(std::io::Error::other)?;
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let tmp = self
+                .path
+                .with_extension(format!("toml.{}.tmp", std::process::id()));
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        if let Err(e) = write() {
+            tracing::warn!(path = %self.path.display(), "cannot keep load times: {e}");
+        }
+    }
+}
+
+impl LoadBook for LoadFile {
+    fn last(&self, model: &str, settings: &str) -> Option<LoadTimes> {
+        self.read().loads.get(model)?.get(settings).copied()
+    }
+
+    fn record(&self, model: &str, settings: &str, times: LoadTimes) {
+        self.change(|d| {
+            d.loads
+                .entry(model.to_string())
+                .or_default()
+                .insert(settings.to_string(), times);
+        });
+    }
+
+    fn sse(&self, build: &str) -> Option<bool> {
+        self.read().sse.get(build).copied()
+    }
+
+    fn set_sse(&self, build: &str, works: bool) {
+        if self.sse(build) != Some(works) {
+            self.change(|d| {
+                d.sse.insert(build.to_string(), works);
+            });
+        }
+    }
+}
+
+/// The build string of a probed llama-server, `12232 (f70247610)`, for what it reports.
+pub fn build_of(probe: &BinaryProbe) -> Option<String> {
+    match (probe.build, probe.commit.as_deref()) {
+        (Some(b), Some(c)) => Some(format!("{b} ({c})")),
+        (Some(b), None) => Some(b.to_string()),
+        (None, _) => probe.version.clone(),
+    }
 }
 
 /// Start (or adopt) the server for a prepared model.
@@ -254,6 +357,23 @@ pub async fn start_cancellable(
     prepared: &Prepared,
     port: Option<u16>,
     on_event: &(dyn Fn(ServerEvent) + Send + Sync),
+    cancel: &low_providers::CancellationToken,
+) -> Result<(ServerRecord, bool), LocalSetupError> {
+    struct Events<'a>(&'a (dyn Fn(ServerEvent) + Send + Sync));
+    impl LoadWatch for Events<'_> {
+        fn event(&self, event: ServerEvent) {
+            (self.0)(event)
+        }
+    }
+    start_watched(paths, prepared, port, &Events(on_event), cancel).await
+}
+
+/// [`start_cancellable`], reporting the server's memory breakdown to `watch` too.
+pub async fn start_watched(
+    paths: &Paths,
+    prepared: &Prepared,
+    port: Option<u16>,
+    watch: &dyn LoadWatch,
     cancel: &low_providers::CancellationToken,
 ) -> Result<(ServerRecord, bool), LocalSetupError> {
     if prepared.plan.verdict == Verdict::NoFit {
@@ -277,11 +397,9 @@ pub async fn start_cancellable(
         args,
         port,
         budget_mib: Some(prepared.plan.budget_mib),
+        build: build_of(&prepared.probe),
     };
-    match manager(paths)
-        .ensure_cancellable(&spec, on_event, cancel)
-        .await
-    {
+    match manager(paths).ensure_watched(&spec, watch, cancel).await {
         Err(low_local::LocalError::Other(m)) if m == low_local::server::CANCELLED => {
             Err(LocalSetupError::Cancelled)
         }
@@ -424,6 +542,34 @@ mod tests {
             n_ctx: Some(32768),
         };
         assert_eq!(provisional_window(&cfg, &paths, "m", Some(&rec)), 32768);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn load_times_and_builds_are_kept_in_models_toml() {
+        let home = std::env::temp_dir().join(format!("low-local-loads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let book = LoadFile::new(&paths);
+        assert_eq!(book.last("bonsai-2.5-27b", "a1b2"), None);
+        let t = LoadTimes {
+            total_ms: 13_648,
+            stages_ms: [174, 56, 5_042, 7_636, 740],
+        };
+        book.record("bonsai-2.5-27b", "a1b2", t);
+        book.set_sse("12232 (f70247610)", false);
+        // Another value over the same file, as the next process has.
+        let again = LoadFile::new(&paths);
+        assert_eq!(again.last("bonsai-2.5-27b", "a1b2"), Some(t));
+        assert_eq!(again.last("bonsai-2.5-27b", "other"), None);
+        assert_eq!(again.sse("12232 (f70247610)"), Some(false));
+        assert_eq!(again.sse("13000"), None);
+        let text = std::fs::read_to_string(again.path()).unwrap();
+        assert!(text.contains("total_ms = 13648"), "{text}");
+        // A broken file starts over.
+        std::fs::write(again.path(), "[loads\n").unwrap();
+        assert_eq!(again.last("bonsai-2.5-27b", "a1b2"), None);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -13,9 +13,28 @@ pub struct CatalogModel {
     pub license: String,
     /// Smallest quantised file, in GB (10^9 bytes).
     pub smallest_gb: f64,
+    /// Filter tags from the file (`coding`); see [`CatalogModel::tags`] for all of them.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The context LOW suggests starting with, in tokens.
+    #[serde(default)]
+    pub ctx: Option<u32>,
 }
 
+/// A model whose smallest file is at most this many GB is `small`.
+pub const SMALL_GB: f64 = 4.0;
+
 impl CatalogModel {
+    /// The Discover page's filter tags: the file's, and `small` for a small model.
+    pub fn tags(&self) -> Vec<String> {
+        let mut t = Vec::new();
+        if self.smallest_gb <= SMALL_GB {
+            t.push("small".to_string());
+        }
+        t.extend(self.tags.iter().filter(|x| *x != "small").cloned());
+        t
+    }
+
     /// A quick guess before reading the model header: the smallest file plus room for a
     /// modest context fits in `budget_mib`.
     pub fn likely_fits(&self, budget_mib: u64) -> bool {
@@ -67,6 +86,15 @@ mod tests {
             "prism-ml/Ternary-Bonsai-2.5-27B-GGUF"
         );
         assert!(find("bonsai-2.5-27b").unwrap().likely_fits(12_123));
+        // Tags and a suggested context on every entry; `small` from the size alone.
+        for x in m {
+            assert!(x.ctx.is_some_and(|c| c >= 8192), "{}", x.id);
+            for t in x.tags() {
+                assert!(["small", "coding", "vision"].contains(&t.as_str()), "{t}");
+            }
+        }
+        assert_eq!(find("granite-4.2-3b").unwrap().tags(), ["small"]);
+        assert_eq!(find("bonsai-2.5-27b").unwrap().tags(), ["coding"]);
         assert!(!find("gpt-oss-120b").unwrap().likely_fits(12_123));
     }
 }

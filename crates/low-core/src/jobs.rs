@@ -46,6 +46,9 @@ pub struct JobEnv {
 /// Progress events are at least this far apart (the last one of a job is always sent).
 pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
+/// A download's rate is the bytes over about this long (F4-03).
+pub const RATE_WINDOW: Duration = Duration::from_secs(4);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Record {
     id: JobId,
@@ -138,6 +141,8 @@ struct Meter {
     reported: u64,
     last: Option<Instant>,
     final_sent: bool,
+    /// Bytes done over time, for the rate: the last [`RATE_WINDOW`], and one older.
+    samples: std::collections::VecDeque<(Instant, u64)>,
 }
 
 impl Meter {
@@ -150,6 +155,22 @@ impl Meter {
             reported: 0,
             last: None,
             final_sent: false,
+            samples: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// Bytes a second over the last samples; known once a second was measured.
+    fn rate(&self) -> Option<u64> {
+        let (t0, d0) = *self.samples.front()?;
+        let (t1, d1) = *self.samples.back()?;
+        let secs = t1.duration_since(t0).as_secs_f64();
+        (secs >= 1.0 && d1 > d0).then(|| ((d1 - d0) as f64 / secs).round() as u64)
+    }
+
+    fn sample(&mut self, now: Instant, done: u64) {
+        self.samples.push_back((now, done));
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= RATE_WINDOW {
+            self.samples.pop_front();
         }
     }
 
@@ -160,6 +181,7 @@ impl Meter {
             done
         }
         .max(self.reported);
+        self.sample(now, done);
         let last_one = self.total > 0 && done == self.total;
         let due = self
             .last
@@ -170,7 +192,7 @@ impl Meter {
             self.last = Some(now);
             self.reported = done;
             return Some(JobEvent::Progress {
-                rate: None,
+                rate: self.rate(),
                 done,
                 total: self.total,
                 note: self.label.clone(),
@@ -878,6 +900,33 @@ mod tests {
             m.update(PullProgress::Checking { bytes: 2_000_000 }, t0),
             Some(JobEvent::Log { line }) if line.contains("2 MB")
         ));
+    }
+
+    #[test]
+    fn the_rate_is_smoothed_over_the_last_seconds() {
+        let t0 = Instant::now();
+        let mut m = Meter::new(1_000_000_000);
+        let rate_at = |m: &mut Meter, at: u64, done: u64| match m.progress(done, t0 + ms(at)) {
+            Some(JobEvent::Progress { rate, .. }) => Some(rate),
+            _ => None,
+        };
+        assert_eq!(rate_at(&mut m, 0, 0), Some(None), "not known at first");
+        assert_eq!(
+            rate_at(&mut m, 500, 10_000_000),
+            Some(None),
+            "half a second"
+        );
+        // 20 MB/s, with a stall in the middle: the rate is the average, not the last step.
+        assert_eq!(rate_at(&mut m, 1_000, 20_000_000), Some(Some(20_000_000)));
+        assert_eq!(rate_at(&mut m, 1_500, 20_000_000), None, "nothing moved");
+        assert_eq!(rate_at(&mut m, 2_000, 40_000_000), Some(Some(20_000_000)));
+        // Old samples leave the window: a faster link shows within a few seconds.
+        for i in 1..=10u64 {
+            m.progress(40_000_000 + i * 25_000_000, t0 + ms(2_000 + i * 500));
+        }
+        let r = m.rate().unwrap();
+        assert!((45_000_000..=50_000_000).contains(&r), "{r}");
+        assert!(m.samples.len() <= 10, "{}", m.samples.len());
     }
 
     fn start_host(
