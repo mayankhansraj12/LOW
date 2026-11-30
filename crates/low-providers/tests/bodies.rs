@@ -319,3 +319,136 @@ fn the_last_body_of_each_builder_is_its_fixture() {
         );
     }
 }
+
+/// The web search blocks an assistant step brought back, as `origin`'s adapter keeps them.
+fn searched(origin: ProviderKind) -> Vec<ContentBlock> {
+    let raw = |v: Value| ContentBlock::Opaque {
+        origin,
+        raw: v.to_string(),
+    };
+    match origin {
+        ProviderKind::Anthropic => vec![
+            raw(
+                json!({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+                "input": {"query": "rust parser crates"}}),
+            ),
+            raw(
+                json!({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+                "content": [{"type": "web_search_result", "url": "https://example.com/a",
+                    "title": "A", "encrypted_content": "enc-a", "page_age": null}]}),
+            ),
+            ContentBlock::Text {
+                text: "The usual choices are nom and winnow.".into(),
+            },
+        ],
+        _ => vec![
+            raw(
+                json!({"type": "web_search_call", "id": "ws_1", "status": "completed",
+                "action": {"type": "search", "query": "rust parser crates"}}),
+            ),
+            ContentBlock::Text {
+                text: "The usual choices are nom and winnow.".into(),
+            },
+        ],
+    }
+}
+
+/// [`session`] with web search offered, and a step that used it.
+fn searching(model: &str, origin: ProviderKind) -> Vec<ChatRequest> {
+    let mut out = session(model, origin);
+    let mut next = out.last().unwrap().clone();
+    let mut msgs = next.messages.to_vec();
+    msgs.push(Message::new(Role::Assistant, searched(origin)));
+    msgs.push(Message::user_text("Use winnow."));
+    next.messages = Arc::from(msgs);
+    out.push(next);
+    for r in &mut out {
+        r.server_tools = Arc::from([low_providers::ServerTool::WebSearch { max_uses: Some(5) }]);
+    }
+    out
+}
+
+#[test]
+fn web_search_sits_after_lows_tools_and_its_blocks_replay_unchanged() {
+    type Build = fn(&ChatRequest) -> Value;
+    let cases: [(&str, ProviderKind, Build, &str); 2] = [
+        (
+            "claude-opus-5-5",
+            ProviderKind::Anthropic,
+            |r| anthropic::build_body(r, true),
+            "messages",
+        ),
+        (
+            "gpt-6.2-sol",
+            ProviderKind::OpenAiResponses,
+            |r| responses::build_body(r, &responses::BodyOptions::default()),
+            "input",
+        ),
+    ];
+    for (model, origin, build, key) in cases {
+        let reqs = searching(model, origin);
+        let bodies: Vec<Value> = reqs.iter().map(|r| unmarked(&build(r))).collect();
+        for b in &bodies {
+            let tools = b["tools"].as_array().unwrap();
+            let last = tools.last().unwrap();
+            match origin {
+                ProviderKind::Anthropic => {
+                    assert_eq!(
+                        *last,
+                        json!({"type": "web_search_20260209", "name": "web_search", "max_uses": 5})
+                    );
+                    assert_eq!(tools.len(), 4, "LOW's three tools, then the search");
+                    assert!(
+                        !b.to_string().contains("code_execution"),
+                        "never declared beside it"
+                    );
+                }
+                _ => {
+                    assert_eq!(*last, json!({"type": "web_search"}));
+                    assert_eq!(tools[0]["type"], "namespace");
+                }
+            }
+        }
+        // Each request opens the next, the effort change aside (a control item here).
+        for pair in bodies.windows(2) {
+            let rest = |v: &Value| {
+                let mut v = v.as_object().unwrap().clone();
+                v.remove(key);
+                v
+            };
+            assert_eq!(rest(&pair[0]), rest(&pair[1]), "{model}");
+            let (a, c) = (
+                pair[0][key].as_array().unwrap(),
+                pair[1][key].as_array().unwrap(),
+            );
+            assert_eq!(a[..], c[..a.len()], "{model}");
+        }
+        // The search blocks go back exactly as they came.
+        let last = bodies.last().unwrap().to_string();
+        for b in searched(origin) {
+            if let ContentBlock::Opaque { raw, .. } = b {
+                assert!(last.contains(&raw), "{model}: {raw} replayed unchanged");
+            }
+        }
+    }
+}
+
+#[test]
+fn without_web_search_the_tools_are_as_before() {
+    for b in builders() {
+        let body = (b.build)(b.requests.last().unwrap());
+        assert!(
+            !body.to_string().contains("web_search"),
+            "{}: no search offered",
+            b.name
+        );
+    }
+    // The basic version on a model without dynamic filtering.
+    let mut r = session("claude-haiku-5-5", ProviderKind::Anthropic).remove(0);
+    r.server_tools = Arc::from([low_providers::ServerTool::WebSearch { max_uses: None }]);
+    let body = anthropic::build_body(&r, false);
+    assert_eq!(
+        *body["tools"].as_array().unwrap().last().unwrap(),
+        json!({"type": "web_search_20250305", "name": "web_search"})
+    );
+}

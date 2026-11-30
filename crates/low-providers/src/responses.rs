@@ -21,7 +21,23 @@
 //!   `developer` message too, never a `system` item;
 //! - no `previous_response_id`: the whole history is sent each time, and reasoning is
 //!   replayed from its encrypted content;
-//! - function tools sit inside a namespace; no hosted tool is ever sent.
+//! - function tools sit inside a namespace. A hosted tool is sent only when the request
+//!   asks for one ([`ChatRequest::server_tools`]: web search as the built-in
+//!   `{"type": "web_search"}`, after the namespace), which the engine never does on the
+//!   plan route. Its `web_search_call` items come back as [`ContentBlock::Opaque`] and
+//!   replay as they came.
+//!
+//! Body size (L-01): the plan route refuses an uncompressed body over about 1 MiB and
+//! decodes zstd. So on [`OpenAiResponses::plan_route`] a JSON body over [`COMPRESS_OVER`]
+//! goes out zstd-compressed with `content-encoding: zstd` (a standard HTTP header, not
+//! another client's); a smaller one is sent byte for byte as before. If the route refuses
+//! the encoding, that is remembered and the body is sent plain, once. A body still over
+//! [`BODY_LIMIT`] is [`ProviderError::BodyTooLarge`] without a request, as is an HTTP 413.
+//! `[providers.<id>] body_encoding = "none"` ([`BodyEncoding::None`]) never compresses.
+//!
+//! Refusals (L-02): an optional field the route refused is remembered in the
+//! [`crate::Refusals`] store by provider id, model and field, so a later process (or a new
+//! provider value over the same store) leaves it out from the first request.
 //!
 //! Caching: the route caches a request's prefix on its own, so the body is a pure
 //! function of the request (sorted keys, system prompt and tools fixed for an epoch,
@@ -94,6 +110,39 @@ const OPT_CACHE_OPTIONS: &str = "prompt_cache_options";
 const OPT_BREAKPOINT: &str = "prompt_cache_breakpoint";
 const OPT_CONFIG_UPDATE: &str = "configuration_update";
 
+/// Every optional field, for reading the refusals store.
+const OPTIONAL_FIELDS: [&str; 6] = [
+    OPT_INCLUDE,
+    OPT_SUMMARY,
+    OPT_CACHE_KEY,
+    OPT_CACHE_OPTIONS,
+    OPT_BREAKPOINT,
+    OPT_CONFIG_UPDATE,
+];
+
+/// A JSON body larger than this goes out zstd-compressed on the plan route.
+pub const COMPRESS_OVER: usize = 768 * 1024;
+
+/// The largest body the plan route takes, as sent (about 1 MiB uncompressed).
+pub const BODY_LIMIT: u64 = 1024 * 1024;
+
+/// The refusals-store field for a refused `content-encoding: zstd`, remembered for the
+/// whole route ([`ROUTE_WIDE`]), not per model.
+pub const FIELD_ENCODING: &str = "content-encoding";
+
+/// The model key of a refusal that holds for every model of the route.
+pub const ROUTE_WIDE: &str = "*";
+
+/// Whether request bodies may be compressed (`[providers.<id>] body_encoding`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BodyEncoding {
+    /// zstd for a body over [`COMPRESS_OVER`] on the plan route.
+    #[default]
+    Auto,
+    /// Always plain JSON.
+    None,
+}
+
 /// The most explicit breakpoints a request carries: four cache writes per request, and
 /// one kept free as the guide's implicit mode would.
 pub const MAX_BREAKPOINTS: usize = 3;
@@ -142,8 +191,18 @@ pub struct OpenAiResponses {
     http: reqwest::Client,
     /// Optional fields the route said it does not support; left out from then on.
     dropped: Mutex<BTreeSet<&'static str>>,
-    /// Where refusals are remembered across processes (PROV, L-02); nothing by default.
+    /// Per model, the optional fields the refusals store remembers (read once a model).
+    remembered: Mutex<BTreeMap<String, BTreeSet<&'static str>>>,
+    /// Where refusals are remembered across processes (L-02); nothing by default.
     refusals: Arc<dyn crate::Refusals>,
+    /// Bodies over this many bytes go out zstd-compressed: the plan route's
+    /// [`COMPRESS_OVER`], `None` elsewhere or with [`BodyEncoding::None`].
+    compress_over: Option<usize>,
+    /// The largest body sent: the plan route's [`BODY_LIMIT`].
+    limit: Option<u64>,
+    /// The route refused compressed bodies (this run, or remembered); `None` until the
+    /// store was read.
+    encoding_refused: Mutex<Option<bool>>,
 }
 
 impl OpenAiResponses {
@@ -155,8 +214,22 @@ impl OpenAiResponses {
             auth,
             http: crate::http::client(Duration::from_secs(10)),
             dropped: Mutex::new(BTreeSet::new()),
+            remembered: Mutex::new(BTreeMap::new()),
             refusals: Arc::new(crate::NoRefusals),
+            compress_over: None,
+            limit: None,
+            encoding_refused: Mutex::new(None),
         }
+    }
+
+    /// Whether bodies over [`COMPRESS_OVER`] are compressed on the plan route
+    /// (`[providers.<id>] body_encoding`). Elsewhere this changes nothing.
+    pub fn with_body_encoding(mut self, encoding: BodyEncoding) -> Self {
+        self.compress_over = match encoding {
+            BodyEncoding::Auto if self.limit.is_some() => Some(COMPRESS_OVER),
+            _ => None,
+        };
+        self
     }
 
     /// Remember refused fields in `store` (per provider id, model and field) from now on.
@@ -177,8 +250,13 @@ impl OpenAiResponses {
     /// request. The route caches on its own (implicit mode, `prompt_cache_key`); an effort
     /// change replaces the top-level effort, which the engine warns re-reads the
     /// conversation once.
+    ///
+    /// Bodies over [`COMPRESS_OVER`] go out zstd-compressed, and none over [`BODY_LIMIT`]
+    /// is sent ([`BodyEncoding`]).
     pub fn plan_route(id: impl Into<String>, base_url: &str, auth: Arc<dyn TokenSource>) -> Self {
-        let p = Self::new(id, base_url, auth);
+        let mut p = Self::new(id, base_url, auth);
+        p.limit = Some(BODY_LIMIT);
+        p.compress_over = Some(COMPRESS_OVER);
         for field in [OPT_CACHE_OPTIONS, OPT_BREAKPOINT, OPT_CONFIG_UPDATE] {
             p.drop_field(field);
         }
@@ -195,8 +273,28 @@ impl OpenAiResponses {
             .contains(field)
     }
 
-    fn options(&self) -> BodyOptions {
-        let dropped = self.dropped.lock().unwrap_or_else(|e| e.into_inner());
+    /// The optional fields the refusals store remembers for `model`, read once.
+    fn remembered(&self, model: &str) -> BTreeSet<&'static str> {
+        let mut map = self.remembered.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(model.to_string())
+            .or_insert_with(|| {
+                self.refusals
+                    .load(&self.id, model)
+                    .iter()
+                    .filter_map(|f| OPTIONAL_FIELDS.iter().find(|o| **o == f.as_str()))
+                    .copied()
+                    .collect()
+            })
+            .clone()
+    }
+
+    fn options(&self, model: &str) -> BodyOptions {
+        let mut dropped = self
+            .dropped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        dropped.extend(self.remembered(model));
         BodyOptions {
             encrypted_reasoning: !dropped.contains(OPT_INCLUDE),
             reasoning_summary: !dropped.contains(OPT_SUMMARY),
@@ -213,6 +311,54 @@ impl OpenAiResponses {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(field)
+    }
+
+    /// `model`'s request refused `field`: leave it out from now on, and remember it in the
+    /// store. `false` when it already was left out.
+    fn refuse_field(&self, model: &str, field: &'static str) -> bool {
+        let fresh = self.drop_field(field);
+        if fresh {
+            self.refusals.remember(&self.id, model, field);
+        }
+        fresh
+    }
+
+    /// Whether the route refused compressed bodies, this run or as remembered.
+    fn encoding_refused(&self) -> bool {
+        let mut known = self
+            .encoding_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *known.get_or_insert_with(|| {
+            self.refusals
+                .load(&self.id, ROUTE_WIDE)
+                .iter()
+                .any(|f| f == FIELD_ENCODING)
+        })
+    }
+
+    /// The route refused `content-encoding: zstd`: send plain from now on, and remember it.
+    /// `false` when that was already known.
+    fn refuse_encoding(&self) -> bool {
+        if self.encoding_refused() {
+            return false;
+        }
+        *self
+            .encoding_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(true);
+        self.refusals.remember(&self.id, ROUTE_WIDE, FIELD_ENCODING);
+        true
+    }
+
+    /// The bytes to send for `json` and whether they are zstd-compressed.
+    fn encode(&self, json: Vec<u8>) -> (Vec<u8>, bool) {
+        match self.compress_over {
+            Some(over) if json.len() > over && !self.encoding_refused() => {
+                (crate::body::zstd(&json), true)
+            }
+            _ => (json, false),
+        }
     }
 
     async fn send(
@@ -323,8 +469,9 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
     }
     input.extend(input_items(req, opts));
     body.insert("input".into(), Value::Array(input));
+    let mut tools: Vec<Value> = Vec::new();
     if !req.tools.is_empty() {
-        let tools: Vec<Value> = req
+        let fns: Vec<Value> = req
             .tools
             .iter()
             .map(|t| {
@@ -332,11 +479,17 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
                     "parameters": t.input_schema, "strict": false})
             })
             .collect();
-        body.insert(
-            "tools".into(),
-            json!([{"type": "namespace", "name": NAMESPACE,
-                "description": NAMESPACE_DESCRIPTION, "tools": tools}]),
-        );
+        tools.push(json!({"type": "namespace", "name": NAMESPACE,
+            "description": NAMESPACE_DESCRIPTION, "tools": fns}));
+    }
+    // The route's own tools after LOW's namespace: the same place in every request.
+    for t in req.server_tools.iter() {
+        match t {
+            crate::ServerTool::WebSearch { .. } => tools.push(json!({"type": "web_search"})),
+        }
+    }
+    if !tools.is_empty() {
+        body.insert("tools".into(), Value::Array(tools));
     }
     // The epoch's effort, or, when control messages are not rendered, the latest change
     // among them in its place (which rewrites the prefix: the route's cache key holds it).
@@ -398,6 +551,12 @@ fn replayable_reasoning(raw: &str, opts: &BodyOptions) -> Option<Value> {
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty());
     ok.then_some(v)
+}
+
+/// A hosted tool's call this adapter saved (`web_search_call`), to send back as it came.
+fn replayable_call(raw: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    (v.get("type").and_then(Value::as_str) == Some("web_search_call")).then_some(v)
 }
 
 /// Where an input item may take a breakpoint.
@@ -635,6 +794,14 @@ fn message_items(m: &Message, items: &mut Items) {
                             Slot::None,
                         );
                     }
+                    ContentBlock::Opaque {
+                        origin: ProviderKind::OpenAiResponses,
+                        raw,
+                    } if replayable_call(raw).is_some() => {
+                        if let Some(item) = replayable_call(raw) {
+                            items.push(item, Slot::None);
+                        }
+                    }
                     ContentBlock::Thinking {
                         signature: Some(raw),
                         origin: ProviderKind::OpenAiResponses,
@@ -762,7 +929,11 @@ impl ResponsesStream {
         let writes = n("/input_tokens_details/cache_write_tokens").unwrap_or(0);
         let long = n("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens");
         self.usage = Usage {
-            cache_write_reported: None,
+            // The plan route leaves the count out: a 0 there is "unknown" (L-03).
+            cache_write_reported: Some(
+                u.pointer("/input_tokens_details/cache_write_tokens")
+                    .is_some(),
+            ),
             input: input.saturating_sub(cached).saturating_sub(writes),
             cache_read: cached,
             cache_write: writes,
@@ -939,7 +1110,17 @@ impl ResponsesStream {
                     },
                 });
             }
-            // Items LOW never asks for (hosted tools): nothing to show or send back.
+            // The built-in web search: nothing to show, sent back as it came.
+            "web_search_call" => {
+                out.push(StreamEvent::BlockStop {
+                    index,
+                    block: ContentBlock::Opaque {
+                        origin: ProviderKind::OpenAiResponses,
+                        raw: item.to_string(),
+                    },
+                });
+            }
+            // Items LOW never asks for (other hosted tools): nothing to show or send back.
             _ => {}
         }
     }
@@ -1252,6 +1433,27 @@ fn optional_field(param: &str, body: &Value) -> Option<&'static str> {
     }
 }
 
+/// Whether an error answer to a compressed body refuses the encoding: 415, or a 400 that
+/// names it.
+fn refuses_encoding(status: u16, body: &str) -> bool {
+    if status == 415 {
+        return true;
+    }
+    if status != 400 {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    [
+        "content-encoding",
+        "content encoding",
+        "zstd",
+        "decompress",
+        "compressed",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+}
+
 /// What leaving `field` out changes, for the notice that says it was refused.
 fn dropped_meaning(field: &str) -> &'static str {
     match field {
@@ -1494,20 +1696,37 @@ impl Provider for OpenAiResponses {
         let mut notes = Vec::new();
         let sent_at = Instant::now();
         let resp = loop {
-            let body = build_body(&req, &self.options());
+            let body = build_body(&req, &self.options(&req.model));
+            let json =
+                serde_json::to_vec(&body).map_err(|e| ProviderError::Other(e.to_string()))?;
+            let plain = json.len();
+            let (bytes, zstd) = self.encode(json);
+            let sent = bytes.len() as u64;
+            if let Some(limit) = self.limit
+                && sent > limit
+            {
+                tracing::debug!(provider = %self.id, plain, sent, zstd, limit, "request body too large");
+                return Err(ProviderError::BodyTooLarge { bytes: sent, limit });
+            }
+            if zstd {
+                tracing::debug!(provider = %self.id, plain, sent, "request body sent zstd-compressed");
+            }
             let mut rb = self
                 .http
                 .post(&url)
                 .bearer_auth(token.expose())
                 .header("content-type", "application/json")
                 .header("accept", "text/event-stream");
+            if zstd {
+                rb = rb.header("content-encoding", "zstd");
+            }
             // The plan route routes a request to a cache by its session headers, not the
             // body's `prompt_cache_key`: without them each request may reach a machine with
             // nothing cached. LOW's own per-session key, never another client's identity.
             for (name, value) in session_headers(&req) {
                 rb = rb.header(name, value);
             }
-            let rb = rb.json(&body);
+            let rb = rb.body(bytes);
             let resp = self.send(rb, &url, &cancel).await?;
             let status = resp.status().as_u16();
             if resp.status().is_success() {
@@ -1519,10 +1738,31 @@ impl Provider for OpenAiResponses {
                 continue;
             }
             let (status, text, retry, id) = error_of(resp).await;
+            if status == 413 {
+                return Err(ProviderError::BodyTooLarge {
+                    bytes: sent,
+                    limit: self.limit.unwrap_or(BODY_LIMIT),
+                });
+            }
+            if zstd && refuses_encoding(status, &text) && self.refuse_encoding() {
+                tracing::warn!(
+                    provider = %self.id,
+                    status,
+                    request_id = id.as_deref().unwrap_or(""),
+                    "the ChatGPT plan route refused a compressed body; sending it plain"
+                );
+                notes.push(ProviderNote {
+                    text: "The ChatGPT plan route does not take compressed requests; LOW sends \
+                           them plain from now on, so a very long conversation may need \
+                           compacting sooner."
+                        .into(),
+                });
+                continue;
+            }
             if status == 400
                 && let Some(param) = unsupported_param(&text)
                 && let Some(field) = optional_field(&param, &body)
-                && self.drop_field(field)
+                && self.refuse_field(&req.model, field)
             {
                 // A refused field changes every later body: the notice and the log keep
                 // that visible, so a prefix change is never silent.

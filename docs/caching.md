@@ -102,6 +102,52 @@ it). The plan route also reports no cache writes, and LOW sends it no cache opti
 `prompt_cache_options`, explicit breakpoints or `configuration_update` items, which plan
 models refuse. It caches on its own (implicit mode, `prompt_cache_key`).
 
+The plan route's usage leaves `cache_write_tokens` out, so its records say the writes are
+unreported (`cache_write_reported = false`) and the apps show "—" for them, not 0.
+
+## Web search
+
+Where web search is on (`[tools] web_search`, the profile and the model allow it), the
+provider's own search tool goes after LOW's tools, at the same place in every request of
+the epoch, so it costs one change of the tool list at an epoch's start and none after:
+
+| Route | Tool |
+|---|---|
+| Anthropic | `{"type": "web_search_20260209", "name": "web_search"}`; `web_search_20250305` on models without dynamic filtering (Haiku 5.5). Code execution is never declared beside it |
+| OpenAI Responses | the built-in `{"type": "web_search"}` |
+
+The search's blocks (`server_tool_use` and `web_search_tool_result` on Anthropic,
+`web_search_call` items on Responses) are kept as they came and sent back byte for byte,
+so a conversation that searched stays a prefix of the next request. A search that fails
+answers HTTP 200 with an error inside its result; LOW passes it on and says "Web search
+failed (max_uses_exceeded)." A turn the server paused (`pause_turn`) is sent again as it
+stands, with no extra message. Local models and the ChatGPT plan route are never offered
+it.
+
+## Large requests on the ChatGPT plan
+
+The plan route refuses an uncompressed body over about 1 MiB, and one long session can
+pass that (1.4 MB is a real one). So a body over 768 KiB goes out zstd-compressed with
+`content-encoding: zstd`; it decodes to the same bytes, so caching is unaffected. Bodies
+under 768 KiB are sent exactly as before. If the route ever refuses the encoding, LOW
+says so once, remembers it, and sends plain from then on. A body still over 1 MiB as sent
+is not sent at all: the engine compacts the conversation, as for a context overflow (an
+HTTP 413 is treated the same way).
+
+```toml
+[providers.chatgpt]
+body_encoding = "none"   # never compress (the default is "auto")
+```
+
+## Refusals kept
+
+When a route refuses an optional field (`include`, `reasoning.summary`,
+`prompt_cache_key`, the cache options, `configuration_update`, Anthropic's progress
+notes or per-message effort, the compressed body), LOW leaves it out from then on, with
+one notice. It also writes it to `<state>/refusals.toml`, by provider, model and field,
+so the next session and the next process start without it and spend no failed request.
+The file carries LOW's version: after an update every field is asked for once more.
+
 ## The standing check
 
 `crates/low-core/tests/cache_prefix.rs` runs one scripted session through tool loops

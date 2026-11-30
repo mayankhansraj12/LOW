@@ -17,7 +17,17 @@
 //!   five-minute one, so a longer tail lifts the stable lifetime to match;
 //! - history is append-only; thinking blocks (with signatures) and `fallback` blocks are
 //!   replayed unchanged, and blocks the API does not want back are dropped at assembly;
-//! - check `stop_reason == "refusal"` before using content (partial output is discarded).
+//! - check `stop_reason == "refusal"` before using content (partial output is discarded);
+//! - web search ([`crate::ServerTool::WebSearch`]) is the server tool
+//!   `{"type": "web_search_20260209", "name": "web_search"}` ([`web_search_type`]: the basic
+//!   `web_search_20250305` on models without dynamic filtering), after LOW's own tools, so
+//!   it sits at the same place in every request. Code execution is never declared beside
+//!   it (the dynamic filtering runs its own). Its `server_tool_use` and
+//!   `web_search_tool_result` blocks come back as [`ContentBlock::Opaque`] and replay
+//!   unchanged; a turn the server paused (`pause_turn`) is sent again as it stands;
+//! - a beta feature a model refused is remembered in the [`crate::Refusals`] store (by
+//!   provider id, model and field: [`FIELD_UPDATES`], [`FIELD_MESSAGE_EFFORT`]), so a later
+//!   process does not ask again until LOW's version changes.
 
 use crate::http::{self, Secret};
 use crate::sse::SseParser;
@@ -71,6 +81,29 @@ pub const MESSAGE_EFFORT_MODELS: [&str; 8] = [
     "claude-haiku-5-5",
 ];
 
+/// The models that take the web search tool with dynamic filtering
+/// (`web_search_20260209`); others take the basic `web_search_20250305`.
+pub const WEB_SEARCH_FILTERING_MODELS: [&str; 13] = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-fable-5",
+    "claude-mythos-5",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-opus-4-7",
+    "claude-opus-4-6",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5",
+];
+
+/// The refusals-store field for `thinking.display: "updates"`.
+pub const FIELD_UPDATES: &str = "thinking.display.updates";
+/// The refusals-store field for an effort change in a `role: "system"` message.
+pub const FIELD_MESSAGE_EFFORT: &str = "messages.output_config";
+
 /// Whether `model` is one of `ids`, or one of them with a date suffix
 /// (`claude-opus-5-5-20261001`).
 fn listed(ids: &[&str], model: &str) -> bool {
@@ -93,10 +126,37 @@ pub fn per_message_effort(model: &str) -> bool {
     listed(&MESSAGE_EFFORT_MODELS, model)
 }
 
+/// The web search tool's `type` for `model`: the version with dynamic filtering where the
+/// model takes it, else the basic one. Sonnet 4.6 takes the filtering version too.
+pub fn web_search_type(model: &str) -> &'static str {
+    if listed(&WEB_SEARCH_FILTERING_MODELS, model) || listed(&["claude-sonnet-4-6"], model) {
+        "web_search_20260209"
+    } else {
+        "web_search_20250305"
+    }
+}
+
+/// The server tools of a request as Anthropic tool definitions, in a fixed order. No
+/// `eager_input_streaming`: it is not a field of server tools.
+pub fn server_tools_json(req: &ChatRequest) -> Vec<Value> {
+    req.server_tools
+        .iter()
+        .map(|t| match t {
+            crate::ServerTool::WebSearch { max_uses } => {
+                let mut v = json!({"type": web_search_type(&req.model), "name": "web_search"});
+                if let Some(n) = max_uses {
+                    v["max_uses"] = json!(n);
+                }
+                v
+            }
+        })
+        .collect()
+}
+
 /// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
     let caps = |levels: &[ReasoningLevel]| Capabilities {
-        web_search: false,
+        web_search: true,
         tools: true,
         parallel_tools: true,
         vision: true,
@@ -197,8 +257,17 @@ pub struct Anthropic {
     fallbacks: bool,
     /// Per model, the beta features it refused this run.
     options: Mutex<BTreeMap<String, BodyOptions>>,
-    /// Where refusals are remembered across processes (PROV, L-02); nothing by default.
+    /// Where refusals are remembered across processes (L-02); nothing by default.
     refusals: Arc<dyn crate::Refusals>,
+}
+
+/// A model's options as the refusals store remembers them.
+fn remembered(fields: &[String]) -> BodyOptions {
+    let has = |f: &str| fields.iter().any(|x| x == f);
+    BodyOptions {
+        updates: !has(FIELD_UPDATES),
+        message_effort: !has(FIELD_MESSAGE_EFFORT),
+    }
 }
 
 impl Anthropic {
@@ -234,21 +303,38 @@ impl Anthropic {
         &self.refusals
     }
 
-    /// The beta features still on for `model`.
+    /// The beta features still on for `model`: what this run learnt, else what the
+    /// refusals store remembers (read once per model).
     pub fn options(&self, model: &str) -> BodyOptions {
-        let map = self.options.lock().unwrap_or_else(|e| e.into_inner());
-        map.get(model).copied().unwrap_or_default()
+        let mut map = self.options.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(o) = map.get(model) {
+            return *o;
+        }
+        let o = remembered(&self.refusals.load(&self.id, model));
+        map.insert(model.to_string(), o);
+        o
     }
 
-    /// Turn `what` off for `model`. `false` when it already was.
+    /// Turn `what` off for `model`, and remember it. `false` when it already was.
     fn refuse(&self, model: &str, what: Refused) -> bool {
-        let mut map = self.options.lock().unwrap_or_else(|e| e.into_inner());
-        let o = map.entry(model.to_string()).or_default();
-        let flag = match what {
-            Refused::Updates => &mut o.updates,
-            Refused::MessageEffort => &mut o.message_effort,
+        let _ = self.options(model);
+        let was = {
+            let mut map = self.options.lock().unwrap_or_else(|e| e.into_inner());
+            let o = map.entry(model.to_string()).or_default();
+            let flag = match what {
+                Refused::Updates => &mut o.updates,
+                Refused::MessageEffort => &mut o.message_effort,
+            };
+            std::mem::replace(flag, false)
         };
-        std::mem::replace(flag, false)
+        if was {
+            let field = match what {
+                Refused::Updates => FIELD_UPDATES,
+                Refused::MessageEffort => FIELD_MESSAGE_EFFORT,
+            };
+            self.refusals.remember(&self.id, model, field);
+        }
+        was
     }
 
     fn request(&self, path: &str, betas: &[&str]) -> reqwest::RequestBuilder {
@@ -460,12 +546,14 @@ pub fn build_body_with(req: &ChatRequest, fallbacks: bool, opts: &BodyOptions) -
         "messages".into(),
         Value::Array(messages_json(req, controls)),
     );
-    if !req.tools.is_empty() {
-        let tools: Vec<Value> = req
+    if !req.tools.is_empty() || !req.server_tools.is_empty() {
+        let mut tools: Vec<Value> = req
             .tools
             .iter()
             .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.input_schema, "eager_input_streaming": true}))
             .collect();
+        // The provider's own tools after LOW's: the same place in every request.
+        tools.extend(server_tools_json(req));
         body.insert("tools".into(), Value::Array(tools));
     }
     body.insert(
@@ -559,8 +647,15 @@ enum Acc {
         name: String,
         json: String,
     },
-    /// Blocks LOW does not interpret (redacted_thinking, fallback, server tools): kept as JSON.
+    /// Blocks LOW does not interpret (redacted_thinking, fallback, server tool results):
+    /// kept as JSON.
     Opaque(Value),
+    /// A server tool's call (`server_tool_use`): kept as JSON like [`Acc::Opaque`], with
+    /// its input streamed as `input_json_delta`s.
+    Server {
+        block: Value,
+        json: String,
+    },
 }
 
 /// Turns Messages API SSE events into normalised [`StreamEvent`]s.
@@ -721,7 +816,16 @@ impl AnthropicStream {
                             json: String::new(),
                         }
                     }
-                    _ => Acc::Opaque(cb),
+                    "server_tool_use" => Acc::Server {
+                        block: cb,
+                        json: String::new(),
+                    },
+                    _ => {
+                        if let Some(note) = server_tool_error(&cb) {
+                            self.notes.push(note);
+                        }
+                        Acc::Opaque(cb)
+                    }
                 };
                 self.blocks.push((index, acc));
             }
@@ -754,6 +858,9 @@ impl AnthropicStream {
                         let piece = s("partial_json");
                         json.push_str(&piece);
                         out.push(StreamEvent::ToolInputDelta { index, json: piece });
+                    }
+                    ("input_json_delta", Some(Acc::Server { json, .. })) => {
+                        json.push_str(&s("partial_json"))
                     }
                     _ => {}
                 }
@@ -871,9 +978,27 @@ impl AnthropicStream {
                             raw: None,
                         }
                     }
+                    Acc::Server { .. } if before_boundary => continue,
+                    Acc::Server { mut block, json } => {
+                        // The input as it streamed, else as the start event carried it.
+                        if !json.trim().is_empty()
+                            && let Ok(input) = serde_json::from_str::<Value>(&json)
+                        {
+                            block["input"] = input;
+                        }
+                        ContentBlock::Opaque {
+                            origin: ProviderKind::Anthropic,
+                            raw: block.to_string(),
+                        }
+                    }
                     Acc::Opaque(v) => {
                         let t = v.get("type").and_then(Value::as_str).unwrap_or("");
-                        if before_boundary && matches!(t, "redacted_thinking" | "server_tool_use") {
+                        if before_boundary
+                            && matches!(
+                                t,
+                                "redacted_thinking" | "server_tool_use" | "web_search_tool_result"
+                            )
+                        {
                             continue;
                         }
                         ContentBlock::Opaque {
@@ -902,6 +1027,24 @@ impl AnthropicStream {
             notes,
         });
     }
+}
+
+/// A note for a server tool's result that is an error: the API answers HTTP 200 with an
+/// error object as the result's `content` (a success is a list).
+fn server_tool_error(block: &Value) -> Option<ProviderNote> {
+    let ty = block.get("type").and_then(Value::as_str)?;
+    if !ty.ends_with("_tool_result") {
+        return None;
+    }
+    let content = block.get("content")?;
+    let code = content.get("error_code").and_then(Value::as_str)?;
+    let what = match ty {
+        "web_search_tool_result" => "Web search",
+        _ => "A server tool",
+    };
+    Some(ProviderNote {
+        text: format!("{what} failed ({code})."),
+    })
 }
 
 #[async_trait]

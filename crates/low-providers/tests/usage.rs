@@ -141,7 +141,8 @@ mod usage {
         assert_eq!(
             u,
             Usage {
-                cache_write_reported: None,
+                // The count is there: reported (L-03).
+                cache_write_reported: Some(true),
                 input: 1000,
                 cache_read: 4000,
                 cache_write: 7000,

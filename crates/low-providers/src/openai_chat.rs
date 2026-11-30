@@ -329,8 +329,9 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     } else if !req.system.is_empty() {
         messages.push(json!({"role": "system", "content": &*req.system}));
     }
+    let result_images = matches!(dialect, Dialect::OpenAi | Dialect::OpenRouter);
     for m in req.messages.iter() {
-        convert_message(m, req.echo_reasoning, &mut messages);
+        convert_message(m, req.echo_reasoning, result_images, &mut messages);
     }
     let level = latest_effort(&req.messages).or(req.reasoning.level);
 
@@ -430,7 +431,10 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     Value::Object(body)
 }
 
-fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
+/// `result_images`: a tool result's images follow the tool messages as a user message
+/// (a `tool` message takes only text). Only where the server is known to take images; a
+/// local or unknown server gets the text alone, as before.
+fn convert_message(m: &Message, echo_reasoning: bool, result_images: bool, out: &mut Vec<Value>) {
     if m.is_control() {
         return;
     }
@@ -439,6 +443,7 @@ fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
         Role::User => {
             let mut texts: Vec<&str> = Vec::new();
             let mut images: Vec<(&str, &str)> = Vec::new();
+            let mut from_results: Vec<Value> = Vec::new();
             for b in &m.content {
                 match b {
                     ContentBlock::ToolResult {
@@ -453,11 +458,21 @@ fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
                         out.push(
                             json!({"role": "tool", "tool_call_id": tool_use_id, "content": text}),
                         );
+                        for p in content {
+                            if result_images
+                                && let low_types::ResultPart::Image { media_type, data } = p
+                            {
+                                from_results.push(image_url_part(media_type, data));
+                            }
+                        }
                     }
                     ContentBlock::Text { text } => texts.push(text),
                     ContentBlock::Image { media_type, data } => images.push((media_type, data)),
                     _ => {}
                 }
+            }
+            if !from_results.is_empty() {
+                out.push(json!({"role": "user", "content": from_results}));
             }
             if images.is_empty() {
                 if !texts.is_empty() {
@@ -469,8 +484,7 @@ fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
                     .map(|t| json!({"type": "text", "text": t}))
                     .collect();
                 for (mt, data) in images {
-                    parts.push(json!({"type": "image_url",
-                        "image_url": {"url": format!("data:{mt};base64,{data}")}}));
+                    parts.push(image_url_part(mt, data));
                 }
                 out.push(json!({"role": "user", "content": parts}));
             }
@@ -510,6 +524,11 @@ fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
             out.push(Value::Object(obj));
         }
     }
+}
+
+/// An image as a Chat Completions content part (a `data:` URL).
+fn image_url_part(media_type: &str, data: &str) -> Value {
+    json!({"type": "image_url", "image_url": {"url": format!("data:{media_type};base64,{data}")}})
 }
 
 enum Acc {
@@ -841,6 +860,71 @@ fn parse_timings(t: &Value) -> Timings {
     }
 }
 
+/// The models a `GET /models` answer lists, with what each can take: a llama-server's
+/// window and vision from its `/props` (`default_generation_settings.n_ctx`,
+/// `modalities.vision`), OpenRouter's from each entry (`context_length`,
+/// `architecture.input_modalities`), OpenAI's vision from the model id ([`openai_vision`]).
+/// No route here offers a web search server tool.
+pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<ModelInfo> {
+    let n_ctx = props
+        .and_then(|p| p.pointer("/default_generation_settings/n_ctx"))
+        .and_then(Value::as_u64)
+        .map(|n| n.min(u32::MAX as u64) as u32);
+    let props_vision = props
+        .and_then(|p| p.pointer("/modalities/vision"))
+        .and_then(Value::as_bool);
+    v.get("data")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let id = m.get("id").and_then(Value::as_str)?;
+                    let ctx = n_ctx
+                        .or_else(|| {
+                            m.get("context_length")
+                                .and_then(Value::as_u64)
+                                .map(|c| c.min(u32::MAX as u64) as u32)
+                        })
+                        .unwrap_or(8192);
+                    let mut info = ModelInfo::simple(id, ctx);
+                    let listed = m
+                        .pointer("/architecture/input_modalities")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().any(|x| x.as_str() == Some("image")));
+                    info.caps.vision = match dialect {
+                        Dialect::LlamaServer => props_vision.unwrap_or(false),
+                        Dialect::OpenAi => openai_vision(id),
+                        _ => listed.unwrap_or(false),
+                    };
+                    Some(info)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether an OpenAI model id takes image input: GPT-4o, GPT-4.1 and later GPT models, and
+/// the o3 and o4 reasoning models, less the audio, speech, embedding and image-making ones.
+pub fn openai_vision(id: &str) -> bool {
+    let id = id.strip_prefix("openai/").unwrap_or(id);
+    const NOT: [&str; 7] = [
+        "audio",
+        "realtime",
+        "tts",
+        "transcribe",
+        "embedding",
+        "image",
+        "search",
+    ];
+    if NOT.iter().any(|w| id.contains(w)) {
+        return false;
+    }
+    if id.starts_with("gpt-4o") || id.starts_with("o3") || id.starts_with("o4") {
+        return true;
+    }
+    crate::responses::gpt_version(id).is_some_and(|v| v >= (4, 1))
+}
+
 #[async_trait]
 impl Provider for OpenAiCompat {
     fn id(&self) -> &str {
@@ -853,31 +937,12 @@ impl Provider for OpenAiCompat {
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let v = self.get_json(&format!("{}/models", self.base_url)).await?;
-        let n_ctx = if self.dialect == Dialect::LlamaServer {
-            self.server_info().await.ok().and_then(|i| i.n_ctx)
+        let props = if self.dialect == Dialect::LlamaServer {
+            self.get_json(&format!("{}/props", self.root())).await.ok()
         } else {
             None
         };
-        let models = v
-            .get("data")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| {
-                        let id = m.get("id").and_then(Value::as_str)?;
-                        let ctx = n_ctx
-                            .or_else(|| {
-                                m.get("context_length")
-                                    .and_then(Value::as_u64)
-                                    .map(|c| c.min(u32::MAX as u64) as u32)
-                            })
-                            .unwrap_or(8192);
-                        Some(ModelInfo::simple(id, ctx))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(models)
+        Ok(parse_models(&v, self.dialect, props.as_ref()))
     }
 
     async fn stream(

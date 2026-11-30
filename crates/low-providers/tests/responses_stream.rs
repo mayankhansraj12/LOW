@@ -654,3 +654,72 @@ fn parse_models_keeps_listed_models_in_server_order() {
     assert!(m.iter().all(|m| !m.caps.sampling));
     assert!(parse_models(&json!({"data": []})).is_empty());
 }
+
+#[test]
+fn a_web_search_call_is_kept_opaque_with_its_id_and_replays_as_it_came() {
+    use low_providers::ChatRequest;
+    use low_providers::responses::{BodyOptions, build_body};
+    use low_types::{Message, Role};
+    let item = json!({"type": "web_search_call", "id": "ws_1", "status": "completed",
+        "action": {"type": "search", "query": "winnow"}});
+    let mut st = ResponsesStream::new("gpt-6.2-sol");
+    let mut out = Vec::new();
+    for e in [
+        json!({"type": "response.created", "response": {"model": "gpt-6.2-sol"}}),
+        json!({"type": "response.web_search_call.searching", "output_index": 0}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": item}),
+        json!({"type": "response.output_item.done", "output_index": 1, "item":
+            {"type": "message", "role": "assistant",
+             "content": [{"type": "output_text", "text": "Use winnow.",
+                          "annotations": [{"type": "url_citation", "url": "https://example.com"}]}]}}),
+        json!({"type": "response.completed", "response": {"usage": {"input_tokens": 9, "output_tokens": 2}}}),
+    ] {
+        st.on_event(&e, &mut out).unwrap();
+    }
+    let blocks: Vec<ContentBlock> = stops(&out).into_iter().map(|(_, b)| b.clone()).collect();
+    let ContentBlock::Opaque { origin, raw } = &blocks[0] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(*origin, ProviderKind::OpenAiResponses);
+    assert_eq!(serde_json::from_str::<Value>(raw).unwrap(), item);
+    assert!(matches!(&blocks[1], ContentBlock::Text { text } if text == "Use winnow."));
+    // Sent back as it came, without echoing reasoning.
+    let req = ChatRequest::simple(
+        "gpt-6.2-sol",
+        vec![
+            Message::user_text("Which parser crate?"),
+            Message::new(Role::Assistant, blocks),
+            Message::user_text("Thanks."),
+        ],
+    );
+    let body = build_body(&req, &BodyOptions::default());
+    assert_eq!(body["input"][1], item);
+}
+
+#[test]
+fn the_plan_route_s_usage_says_whether_cache_writes_were_reported() {
+    let usage = |u: Value| {
+        let mut st = ResponsesStream::new("m");
+        let mut out = Vec::new();
+        st.on_event(
+            &json!({"type": "response.completed", "response": {"usage": u}}),
+            &mut out,
+        )
+        .unwrap();
+        match out.pop() {
+            Some(StreamEvent::Finished { usage, .. }) => usage,
+            other => panic!("{other:?}"),
+        }
+    };
+    let absent = usage(json!({"input_tokens": 100, "input_tokens_details": {"cached_tokens": 50}}));
+    assert_eq!(
+        (absent.cache_write, absent.cache_write_reported),
+        (0, Some(false))
+    );
+    let present = usage(json!({"input_tokens": 100,
+        "input_tokens_details": {"cached_tokens": 50, "cache_write_tokens": 20}}));
+    assert_eq!(
+        (present.cache_write, present.cache_write_reported),
+        (20, Some(true))
+    );
+}

@@ -87,3 +87,58 @@ async fn streams_a_claude_reply_with_the_right_headers() {
     assert!(req.contains("\"fallbacks\":\"default\""));
     assert!(!req.contains("\"temperature\""));
 }
+
+#[test]
+fn a_web_search_keeps_its_streamed_input_and_its_result_for_replay() {
+    use low_providers::anthropic::AnthropicStream;
+    use low_types::{ContentBlock, ProviderKind, StreamEvent};
+    use serde_json::{Value, json};
+    let mut st = AnthropicStream::new("claude-opus-5-5");
+    let mut out = Vec::new();
+    for e in [
+        json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block":
+            {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 0, "delta":
+            {"type": "input_json_delta", "partial_json": "{\"query\": \"rust "}}),
+        json!({"type": "content_block_delta", "index": 0, "delta":
+            {"type": "input_json_delta", "partial_json": "parsers\"}"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block":
+            {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+             "content": [{"type": "web_search_result", "url": "https://example.com", "title": "E", "encrypted_content": "enc"}]}}),
+        json!({"type": "content_block_start", "index": 2, "content_block":
+            {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_2",
+             "content": {"type": "web_search_tool_result_error", "error_code": "max_uses_exceeded"}}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "pause_turn"}, "usage": {"output_tokens": 3}}),
+    ] {
+        st.on_event(&e, &mut out).unwrap();
+    }
+    st.finish(&mut out);
+    let raws: Vec<Value> = out
+        .iter()
+        .filter_map(|e| match e {
+            StreamEvent::BlockStop {
+                block:
+                    ContentBlock::Opaque {
+                        origin: ProviderKind::Anthropic,
+                        raw,
+                    },
+                ..
+            } => Some(serde_json::from_str(raw).unwrap()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(raws.len(), 3);
+    assert_eq!(raws[0]["type"], "server_tool_use");
+    assert_eq!(raws[0]["input"], json!({"query": "rust parsers"}));
+    assert_eq!(raws[1]["content"][0]["url"], "https://example.com");
+    match out.last().unwrap() {
+        StreamEvent::Finished { stop, notes, .. } => {
+            assert_eq!(*stop, StopReason::PauseTurn);
+            assert_eq!(notes.len(), 1);
+            assert_eq!(notes[0].text, "Web search failed (max_uses_exceeded).");
+        }
+        other => panic!("{other:?}"),
+    }
+}
