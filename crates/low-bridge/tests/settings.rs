@@ -553,8 +553,13 @@ async fn models_overview_describes_the_machine_the_models_and_the_servers() {
         .map(|e| e["smallest_gb"].as_f64().unwrap())
         .collect();
     assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
+    // The catalog's tags and context size are the local models' own (their tests pin them).
+    let mut first = catalog[0].clone();
+    for k in ["tags", "ctx"] {
+        first.as_object_mut().unwrap().remove(k);
+    }
     assert_eq!(
-        catalog[0],
+        first,
         json!({
             "id": "granite-4.2-3b", "name": "IBM Granite 4.2 3B", "about": "dense 3B, thinking on request",
             "license": "Apache-2.0", "repo": "ibm-granite/granite-4.2-3b-GGUF", "smallest_gb": 1.5,
@@ -564,6 +569,19 @@ async fn models_overview_describes_the_machine_the_models_and_the_servers() {
     let _ = child.kill();
     let _ = child.wait();
     c.shutdown().await;
+}
+
+/// The keys in the environment that `keys.jsonl` shows: an OpenAI key there, and no
+/// Anthropic or OpenRouter key, whatever the machine running the tests has.
+fn key_env() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: done once, before the host that reads them starts; no other test here reads
+    // these variables.
+    ONCE.call_once(|| unsafe {
+        std::env::set_var("OPENAI_API_KEY", "test-env-key-not-real");
+        std::env::remove_var("ANTHROPIC_API_KEY");
+        std::env::remove_var("OPENROUTER_API_KEY");
+    });
 }
 
 /// The requests of `keys.jsonl`, with the answers it records.
@@ -601,8 +619,22 @@ warn_pct = 60\n";
 async fn keymap_set_and_settings_unset_answer_as_keys_jsonl_and_keep_comments() {
     let home = Home::new("keymap-set");
     home.write("home/config/config.toml", WITH_KEYS);
+    // What `keys.status` (request 10) shows: an Anthropic key in the keychain, an OpenAI
+    // key in the environment, and the last check of each.
+    key_env();
+    for (provider, ok, latency, at) in [
+        ("anthropic", true, Some(420), 1_795_860_000_000),
+        ("openai", false, None, 1_795_773_600_000),
+    ] {
+        low_core::provider_state::record_check_at(&home.paths, provider, ok, latency, at).unwrap();
+    }
     let mut c = host(&home);
     c.hello().await;
+    c.ok(
+        "keys.set",
+        json!({"provider": "anthropic", "key": "sk-ant-not-real"}),
+    )
+    .await;
     let keymap = |hello: &Value, action: &str| {
         hello["keymap"]
             .as_array()

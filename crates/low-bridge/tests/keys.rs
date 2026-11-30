@@ -288,3 +288,59 @@ async fn keys_status_says_where_each_key_comes_from() {
     }
     c.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keys_status_says_when_each_key_was_last_checked() {
+    let _ = logs();
+    let home = Home::new("keys-checked");
+    let hub = FakeHub::start();
+    home.write(
+        "home/config/config.toml",
+        &format!(
+            "[providers.lab]\ntype = \"openai-compatible\"\nbase_url = \"{}/v1\"\napi_key_env = \"LOW_TEST_CHECKED_KEY_UNSET\"\n",
+            hub.url
+        ),
+    );
+    // A check from an earlier run, recorded at a known time.
+    low_core::provider_state::record_check_at(&home.paths, "anthropic", true, Some(420), 1_795_000)
+        .unwrap();
+    let store = Arc::new(MemoryKeyStore::new());
+    let mut c = host(&home, &hub, store);
+    c.hello().await;
+    let of = |status: &Value, p: &str| {
+        status["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["provider"] == p)
+            .cloned()
+            .unwrap()
+    };
+    let status = c.ok("keys.status", json!({})).await;
+    assert_eq!(
+        of(&status, "anthropic")["checked"],
+        json!({"at_ms": 1_795_000, "ok": true, "latency_ms": 420})
+    );
+    assert!(of(&status, "lab").get("checked").is_none(), "{status}");
+
+    // A check run now is listed with how it went: the fake server refuses the key.
+    c.ok(
+        "keys.set",
+        json!({"provider": "lab", "key": "lab-key-not-real"}),
+    )
+    .await;
+    let started = c
+        .ok(
+            "jobs.start",
+            json!({"spec": {"kind": "validate_key", "provider": "lab"}}),
+        )
+        .await;
+    let job = finished(&mut c, &started["job"]["id"]).await;
+    let status = c.ok("keys.status", json!({})).await;
+    let checked = &of(&status, "lab")["checked"];
+    assert_eq!(job["result"]["check"], "rejected", "{job}");
+    assert_eq!(checked["ok"], false, "{status}");
+    assert!(checked["latency_ms"].is_u64(), "{checked}");
+    assert!(checked["at_ms"].as_i64().unwrap() > 1_795_000, "{checked}");
+    c.shutdown().await;
+}

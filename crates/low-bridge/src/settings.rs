@@ -16,7 +16,7 @@ mod overview;
 
 use crate::dispatch::{Ctx, Reply, wire_theme};
 use crate::wire::{
-    self, ConfigReloaded, ErrorKind, KeyList, KeyParams, KeySet, KeySource, KeyStatus,
+    self, ConfigReloaded, ErrorKind, KeyChecked, KeyList, KeyParams, KeySet, KeySource, KeyStatus,
     KeymapSetParams, PrefsParams, Request, RpcError, RuleCheck, SettingSet, Settings, ThemeList,
 };
 use low_core::config::{ConfigError, Paths, ProviderType};
@@ -375,7 +375,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                 KeyOrigin::Missing => (KeySource::Missing, None),
             };
             KeyStatus {
-                checked: None,
+                checked: checked(ctx, &s.provider),
                 provider: s.provider,
                 source,
                 env,
@@ -393,7 +393,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                         None => (KeySource::Missing, None),
                     };
                     KeyStatus {
-                        checked: None,
+                        checked: checked(ctx, &provider),
                         provider,
                         source,
                         env,
@@ -404,6 +404,15 @@ fn keys_status(ctx: &Ctx) -> Reply {
         )
         .collect();
     Reply::ok(&KeyList { keys })
+}
+
+/// The last check of `provider`'s key or sign-in (`<state>/providers.toml`).
+fn checked(ctx: &Ctx, provider: &str) -> Option<KeyChecked> {
+    low_core::provider_state::last_check(ctx.host.paths(), provider).map(|c| KeyChecked {
+        at_ms: c.at_ms,
+        ok: c.ok,
+        latency_ms: c.latency_ms,
+    })
 }
 
 /// A provider that signs in instead of taking a key: `keys.set` and `keys.remove` refuse it.
