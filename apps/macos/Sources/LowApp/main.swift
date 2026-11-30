@@ -15,6 +15,10 @@ import LowProtocol
 //
 // More flags: --fixture NAME|PATH (default chat_basic), --pace-ms N (default 30), and
 // --case NAME with --self-test (the cases of ui-spec 10.5; low_view::selftest names them).
+//
+//   LowApp --screens DIR        draw the design review's captures into DIR and exit
+//                               (`Screens.swift`): FakeHost and the screens fixtures, off
+//                               screen, nothing of the user's read or written
 
 struct LaunchOptions: Sendable {
     var demo = false
@@ -24,13 +28,15 @@ struct LaunchOptions: Sendable {
     /// `--case`: the screens of ui-spec 10.5 to hold still and count host updates on, by
     /// the names `low_view::selftest::Case` gives them, in that order, each once.
     var selfTestCases: [String] = []
+    /// `--screens DIR`: write the captures there instead of opening the app.
+    var screens: String?
     var help = false
     var problem: String?
 
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
     static let selfTestCaseNames = [
         "workspace", "terminal", "models", "settings", "usage", "background", "settle",
-        "launch", "switch",
+        "review", "launch", "switch",
     ]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
@@ -64,6 +70,12 @@ struct LaunchOptions: Sendable {
                 o.selfTestCases = selfTestCaseNames.filter {
                     o.selfTestCases.contains($0) || wanted.contains($0)
                 }
+            case "--screens":
+                guard let value = args.next(), !value.hasPrefix("-") else {
+                    o.problem = "--screens needs a folder"
+                    break
+                }
+                o.screens = value
             case "-h", "--help": o.help = true
             // Arguments the system adds when it launches an app.
             case _ where arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") || arg.hasPrefix("-psn"):
@@ -76,6 +88,7 @@ struct LaunchOptions: Sendable {
 
     static let usage = """
         usage: LowApp [--demo [--fixture NAME|PATH] [--pace-ms N]] [--self-test [--case NAME]]
+               LowApp --screens DIR
 
           --demo        run on a recorded conversation (tests/fixtures/bridge), without the host
           --self-test   open the window, run a scripted session, print timings and memory as JSON
@@ -83,9 +96,11 @@ struct LaunchOptions: Sendable {
                         with a mock model)
           --fixture     the fixture to replay: a name such as chat_basic, or a .jsonl path
           --pace-ms     milliseconds between replayed notifications (default 30)
+          --screens     draw the design review's captures of every screen into DIR (DIR/full
+                        at full size, DIR scaled to 900 px) and exit
           --case        with --self-test: also hold a screen still and count host updates
-                        (workspace, terminal, models, settings, background, switch, or all;
-                        repeatable)
+                        (workspace, terminal, models, settings, usage, background, settle,
+                        review, launch, switch, or all; repeatable)
         """
 }
 
@@ -137,6 +152,13 @@ if let problem = options.problem {
     exit(2)
 }
 Launch.options = options
+if let screens = options.screens {
+    // No window of the app's own and no Dock icon: the captures' windows are off screen.
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let dir = URL(fileURLWithPath: screens, isDirectory: true)
+    Task { @MainActor in exit(await Screens.run(into: dir)) }
+    NSApplication.shared.run()
+}
 // The values of our flags (`--case all`) are not documents: AppKit would otherwise ask to
 // open a file named `all` and the window would never come up.
 UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])

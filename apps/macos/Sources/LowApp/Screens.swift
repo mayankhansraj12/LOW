@@ -1,0 +1,420 @@
+import AppKit
+import Foundation
+import LowClient
+import LowModels
+import LowProtocol
+import LowUI
+import SwiftUI
+
+// `LowApp --screens DIR`: the design review's captures of the Mac app (D14), as
+// `research/screens/` was first made, under the same names, so each design round compares
+// like with like.
+//
+// Each screen is the app on FakeHost replaying `tests/fixtures/ui/screens/<screen>.jsonl`
+// (and `usage-summary.json` for Usage), set up as the user would, in a real titled window
+// with the unified toolbar and no title, placed far off screen. It is drawn with
+// `cacheDisplay` of the window's frame view at the screen's scale (2x on Retina) and
+// written twice: `DIR/full/<name>.png` at full size, and `DIR/<name>.png` scaled to 900
+// px on its long side. A tall screen (`-full`) is also cut into tiles of its window's
+// height, `DIR/<name>-full-1.png` and on, each scaled the same way: each tile is its own
+// part of the image (the first harness repeated the first).
+//
+// Nothing is read from or written to the user's settings: the window state lives in
+// memory and the host is FakeHost. `DIR/index.txt` lists what was written.
+
+@MainActor
+enum Screens {
+    /// The longest side of the scaled copies, in pixels.
+    static let scaledSide: CGFloat = 900
+
+    /// One capture.
+    struct Shot {
+        var name: String
+        var size: CGSize
+        /// Also write the whole tall render cut into tiles of this height, in points.
+        var tile: CGFloat?
+        /// Put the screen up; returns the view to draw and whether it has the window's
+        /// chrome (the main window) or is a panel on its own.
+        var make: () async throws -> (AnyView, Bool)
+    }
+
+    static var ui: URL {
+        Fixture.directory.deletingLastPathComponent().appendingPathComponent("ui")
+    }
+
+    /// Write every capture into `dir`; the exit code.
+    static func run(into dir: URL) async -> Int32 {
+        let full = dir.appendingPathComponent("full", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: full, withIntermediateDirectories: true)
+        } catch {
+            FileHandle.standardError.write(Data("LowApp: cannot write to \(dir.path)\n".utf8))
+            return 2
+        }
+        var written: [String] = []
+        var failed = 0
+        for shot in shots() {
+            do {
+                let names = try await capture(shot, into: dir)
+                written += names
+                print("wrote \(names.joined(separator: ", "))")
+            } catch {
+                failed += 1
+                FileHandle.standardError.write(Data("LowApp: \(shot.name): \(error)\n".utf8))
+            }
+        }
+        let index = written.joined(separator: "\n") + "\n"
+        try? index.write(
+            to: dir.appendingPathComponent("index.txt"), atomically: true, encoding: .utf8)
+        return failed == 0 ? 0 : 1
+    }
+
+    // MARK: The set
+
+    static func shots() -> [Shot] {
+        let window = CGSize(width: 1280, height: 860)
+        var out: [Shot] = []
+        func main(
+            _ name: String, _ size: CGSize = window, tile: CGFloat? = nil,
+            _ set: @escaping (AppModel) async throws -> Void
+        ) {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: size, tile: tile) {
+                    let app = try await workspace(theme: theme)
+                    try await set(app)
+                    app.windowResized(to: Double(size.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
+        func panel(
+            _ name: String, _ size: CGSize, tile: CGFloat? = nil,
+            _ set: @escaping (AppModel, InspectorModel) async throws -> Void
+        ) {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: size, tile: tile) {
+                    let app = try await workspace(theme: theme)
+                    let inspector = try inspector(of: app)
+                    try await set(app, inspector)
+                    let view = InspectorView(model: inspector)
+                        .lowRoot(app.look).environment(\.keymap, app.keymap)
+                        .preferredColorScheme(app.look.palette.dark ? .dark : .light)
+                    return (AnyView(view), false)
+                })
+        }
+
+        // 1. The workspace with the long chat.
+        main("mac-workspace-chat") { $0.window.setInspector(false) }
+        main("mac-workspace-chat-tall", CGSize(width: 1280, height: 1300)) {
+            $0.window.setInspector(false)
+        }
+        main("mac-light-workspace-chat") { $0.window.setInspector(false) }
+        // 2. Review in the window, and the tab alone.
+        main("mac-workspace-review-1280") { try await review($0) }
+        main("mac-light-workspace-review-1280") { try await review($0) }
+        panel("mac-review-default", CGSize(width: 360, height: 860)) { try await review($0, $1) }
+        panel("mac-review-default-full", CGSize(width: 360, height: 2300), tile: 860) {
+            try await review($0, $1)
+        }
+        panel("mac-review-wide", CGSize(width: 640, height: 860)) { try await review($0, $1) }
+        panel("mac-review-wide-full", CGSize(width: 640, height: 1900), tile: 860) {
+            try await review($0, $1)
+        }
+        panel("mac-light-review-default", CGSize(width: 360, height: 860)) {
+            try await review($0, $1)
+        }
+        main("mac-review-mode", CGSize(width: 1280, height: 860)) { app in
+            try await review(app)
+            try inspector(of: app).setReviewMode(true)
+        }
+        main("mac-review-mode-full", CGSize(width: 1280, height: 1500), tile: 860) { app in
+            try await review(app)
+            try inspector(of: app).setReviewMode(true)
+        }
+        // 3 and 4. Plan, Model and Context.
+        for (name, tab) in [
+            ("mac-plan-tab", InspectorTab.plan), ("mac-model-tab", .model),
+            ("mac-context-tab", .context),
+        ] {
+            panel(name, CGSize(width: 360, height: 860)) { _, inspector in
+                inspector.show(tab)
+                await inspector.settle()
+            }
+        }
+        main("mac-workspace-plan-1280") { app in
+            app.window.setInspector(true)
+            try inspector(of: app).show(.plan)
+        }
+        // 5. Usage.
+        out.append(
+            Shot(name: "mac-usage-overview", size: CGSize(width: 1280, height: 900)) {
+                let app = try await usage()
+                return (AnyView(RootView(model: app)), true)
+            })
+        // 6. The model manager.
+        for (name, tab) in [
+            ("mac-models-installed", ModelsModel.Tab.installed),
+            ("mac-models-downloads", .downloads), ("mac-models-discover", .catalog),
+            ("mac-light-models-installed", .installed),
+        ] {
+            out.append(
+                Shot(name: name, size: window) {
+                    let app = try await screen(
+                        "models", theme: name.hasPrefix("mac-light-") ? "low-light" : "low-dark")
+                    app.openModels(on: tab)
+                    try? await app.models.load()
+                    app.windowResized(to: 1280)
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
+        // 7. Settings.
+        for (name, section) in [
+            ("mac-settings-general", SettingsSection.general),
+            ("mac-settings-providers", .providers), ("mac-settings-permissions", .permissions),
+            ("mac-light-settings-general", .general),
+        ] {
+            out.append(
+                Shot(name: name, size: CGSize(width: 900, height: 640)) {
+                    let app = try await screen(
+                        "settings-providers",
+                        theme: name.hasPrefix("mac-light-") ? "low-light" : "low-dark")
+                    app.settings.open(section)
+                    await app.settings.load()
+                    return (
+                        AnyView(SettingsRoot(model: app).environment(\.keymap, app.keymap)), false
+                    )
+                })
+        }
+        // 8. Onboarding.
+        out.append(
+            Shot(name: "mac-onboarding-welcome", size: CGSize(width: 1200, height: 800)) {
+                let app = try await screen("onboarding", theme: "low-dark")
+                return (AnyView(RootView(model: app)), true)
+            })
+        // 9. The terminal view.
+        out.append(
+            Shot(name: "mac-terminal", size: window) {
+                let app = try await screen("terminal", theme: "low-dark")
+                if let id = app.selection { app.setView(.terminal, for: id) }
+                app.windowResized(to: 1280)
+                return (AnyView(RootView(model: app)), true)
+            })
+        // 10. The palette.
+        out.append(
+            Shot(name: "mac-palette", size: window) {
+                let app = try await screen("palette", theme: "low-dark")
+                app.openPalette { _ in }
+                app.windowResized(to: 1280)
+                return (AnyView(RootView(model: app)), true)
+            })
+        // 11. Narrow and wide windows.
+        main("mac-workspace-narrow-800", CGSize(width: 800, height: 760)) {
+            $0.window.setSidebar(true)
+            $0.window.setInspector(true)
+        }
+        main("mac-workspace-narrow-800-nosidebar", CGSize(width: 800, height: 760)) {
+            $0.window.setSidebar(false)
+            $0.window.setInspector(true)
+        }
+        main("mac-workspace-wide-1600", CGSize(width: 1600, height: 960)) {
+            $0.window.setSidebar(true)
+            $0.window.setInspector(true)
+        }
+        return out
+    }
+
+    // MARK: Screens
+
+    /// The app after a screen's replay, on the theme given, its session selected.
+    static func screen(_ name: String, theme: String) async throws -> AppModel {
+        let fixture = try Fixture(
+            contentsOf: ui.appendingPathComponent("screens/\(name).jsonl"))
+        let host = FakeHost()
+        FixturePlayer.install(fixture, on: host)
+        var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: 1_795_773_600))
+        env.defaults = MemoryDefaults()
+        let app = AppModel(client: host, env: env)
+        await app.start()
+        await host.settle()
+        set(theme, on: app)
+        let attached = fixture.lines.first { $0.method == "session.attach" }?
+            .message["params"]?["id"]?.stringValue
+        if let attached {
+            await app.select(SessionID(attached))
+            await host.settle()
+        }
+        return app
+    }
+
+    /// The workspace screen with the inspector open on Review and the first diff loaded.
+    static func workspace(theme: String) async throws -> AppModel {
+        let app = try await screen("workspace", theme: theme)
+        app.window.setSidebar(true)
+        app.window.setInspector(true)
+        let inspector = try inspector(of: app)
+        inspector.show(.changes)
+        inspector.appeared()
+        for _ in 0..<200 {
+            if case .loaded = inspector.diff { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return app
+    }
+
+    /// The Usage page on the week by model, with the model manager's sidebar.
+    static func usage() async throws -> AppModel {
+        let app = try await screen("models", theme: "low-dark")
+        let host = try require(app.client as? FakeHost, "the fake host")
+        let url = ui.appendingPathComponent("usage-summary.json")
+        let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+        host.reply(
+            RPC.UsageSummary.self,
+            with: try require(all["by_model"], "by_model").decode(UsageSummary.self))
+        app.openUsage("week")
+        await app.usage.settled()
+        await host.settle()
+        app.windowResized(to: 1280)
+        return app
+    }
+
+    /// The selected session's inspector.
+    static func inspector(of app: AppModel) throws -> InspectorModel {
+        let id = try require(app.selection, "a session on screen")
+        return try require(app.sessions.model(for: id)?.inspector, "its inspector")
+    }
+
+    /// The Review tab as the captures show it: the first hunk kept, a comment saved on the
+    /// long line and another being written.
+    static func review(_ app: AppModel, _ given: InspectorModel? = nil) async throws {
+        let inspector = try given ?? inspector(of: app)
+        app.window.setInspector(true)
+        inspector.show(.changes)
+        if let lexer = inspector.files["src/lexer.rs"] {
+            if let first = lexer.hunks.first { inspector.toggleKeep("src/lexer.rs", first) }
+            inspector.beginComment(
+                "src/lexer.rs", line: 62,
+                code: "        // scan() skips trivia once, so a comment that ends a chunk")
+            inspector.setCommentText(
+                "Can skip_trivia stay out of next() entirely? scan() already calls it.")
+            inspector.saveComment()
+            inspector.beginComment(
+                "src/lexer.rs", line: 63, code: "        let tok = self.scan()?;")
+            inspector.setCommentText("Keep the ? here")
+        }
+        await inspector.settle()
+    }
+
+    static func set(_ theme: String, on app: AppModel) {
+        guard theme != app.env.info.theme.name else { return }
+        app.env.info.theme = Theme(
+            name: theme, dark: theme != "low-light", colors: Theme.lowDark.colors)
+    }
+
+    struct Missing: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    static func require<T>(_ value: T?, _ what: String) throws -> T {
+        guard let value else { throw Missing(description: "no \(what)") }
+        return value
+    }
+
+    // MARK: Drawing
+
+    /// Put a shot's window up, let it settle, draw it and write its files; their names.
+    static func capture(_ shot: Shot, into dir: URL) async throws -> [String] {
+        let (view, chrome) = try await shot.make()
+        let window = makeWindow(view, size: shot.size, chrome: chrome)
+        defer { window.close() }
+        for _ in 0..<40 {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let frame =
+            chrome ? (window.contentView?.superview ?? window.contentView) : window.contentView
+        guard let frame, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            throw Missing(description: "nothing drawn")
+        }
+        frame.cacheDisplay(in: frame.bounds, to: rep)
+        var names: [String] = []
+        let fullName = shot.name + ".png"
+        try png(rep).write(to: dir.appendingPathComponent("full").appendingPathComponent(fullName))
+        names.append("full/" + fullName)
+        if let tile = shot.tile {
+            let scale = CGFloat(rep.pixelsHigh) / shot.size.height
+            let step = Int((tile * scale).rounded())
+            var top = 0
+            var n = 1
+            while top < rep.pixelsHigh {
+                let h = min(step, rep.pixelsHigh - top)
+                guard let part = crop(rep, y: top, height: h) else { break }
+                let name = "\(shot.name)-\(n).png"
+                try png(scaled(part)).write(to: dir.appendingPathComponent(name))
+                names.append(name)
+                top += step
+                n += 1
+            }
+        } else {
+            try png(scaled(rep)).write(to: dir.appendingPathComponent(fullName))
+            names.append(fullName)
+        }
+        return names
+    }
+
+    static func makeWindow(_ view: AnyView, size: CGSize, chrome: Bool) -> NSWindow {
+        let style: NSWindow.StyleMask =
+            chrome
+            ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            : [.borderless]
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view)
+        if chrome {
+            // As the app's scene sets it: the unified toolbar without the title.
+            host.sceneBridgingOptions = [.toolbars]
+            window.toolbar = NSToolbar(identifier: "screens")
+            window.toolbarStyle = .unified
+            window.titleVisibility = .hidden
+        }
+        window.contentView = host
+        window.setContentSize(size)
+        // Far off screen: drawn, never seen.
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderFront(nil)
+        return window
+    }
+
+    static func png(_ rep: NSBitmapImageRep) throws -> Data {
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            throw Missing(description: "no PNG")
+        }
+        return data
+    }
+
+    /// Rows `y..<y + height` of an image, from its top.
+    static func crop(_ rep: NSBitmapImageRep, y: Int, height: Int) -> NSBitmapImageRep? {
+        guard let image = rep.cgImage,
+            let part = image.cropping(to: CGRect(x: 0, y: y, width: rep.pixelsWide, height: height))
+        else { return nil }
+        return NSBitmapImageRep(cgImage: part)
+    }
+
+    /// The image with its long side at `scaledSide` pixels (never larger than it was).
+    static func scaled(_ rep: NSBitmapImageRep) -> NSBitmapImageRep {
+        let (w, h) = (CGFloat(rep.pixelsWide), CGFloat(rep.pixelsHigh))
+        let k = min(1, scaledSide / max(w, h))
+        let (sw, sh) = (Int((w * k).rounded()), Int((h * k).rounded()))
+        guard k < 1, let image = rep.cgImage,
+            let ctx = CGContext(
+                data: nil, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return rep }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sw, height: sh))
+        return ctx.makeImage().map(NSBitmapImageRep.init(cgImage:)) ?? rep
+    }
+}
