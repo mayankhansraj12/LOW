@@ -371,6 +371,7 @@ mod tests {
         Cell {
             search: None,
             sources: Box::default(),
+            files: Box::default(),
             handle: None,
             images: 0,
             steered: false,

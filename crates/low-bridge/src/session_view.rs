@@ -141,6 +141,8 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         label: c.label.clone(),
         search: c.search.clone().map(Box::new),
         sources: c.sources.clone().into_boxed_slice(),
+        // The BRIDGE lane fills each card's `thumb` and `state` from the store.
+        files: c.files.clone().into_boxed_slice(),
     }
 }
 
@@ -816,6 +818,8 @@ impl SessionView {
             modes: s.modes.clone(),
             billing: s.billing,
             price: s.price.clone(),
+            pdf: s.inputs.as_ref().map(|i| i.pdf),
+            inputs: s.inputs.clone().map(Box::new),
         }
     }
 
@@ -1023,6 +1027,8 @@ fn placeholder_status() -> Status {
         modes: Vec::new(),
         billing: None,
         price: None,
+        pdf: None,
+        inputs: None,
     }
 }
 

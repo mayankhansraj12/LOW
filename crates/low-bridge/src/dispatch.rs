@@ -24,6 +24,7 @@
 //! | `permissions` | frontier S1 | `permissions.allow_all_info`, `permissions.ack_allow_all`, `permissions.forget_acks` |
 //! | `update` | W5 HOOKS | `app.check_updates` |
 //! | `diagnostics` | W5.5 | `app.diagnostics` |
+//! | `attach` | attachments BRIDGE | `attach.stage`, `attach.again`, `attach.plan`, `attach.preview`, `attach.text`, `attach.page`, `attach.remove`, `attach.usage`, `attach.sweep` |
 //!
 //! Returning `None` means "not implemented": the client gets `unsupported`. Otherwise the
 //! [`Reply`] carries the result or the error; [`Reply::then`] runs right after the reply
@@ -54,8 +55,8 @@ use crate::wire::{
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
 use crate::{
-    BridgeConfig, changes, diagnostics, harness, jobs, local_ops, mcp, permissions, sandbox,
-    settings, term, update, usage,
+    BridgeConfig, attach, changes, diagnostics, harness, jobs, local_ops, mcp, permissions,
+    sandbox, settings, term, update, usage,
 };
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
@@ -704,7 +705,7 @@ impl Ctx {
         let Some(engine) = self.host.engine(&p.id) else {
             return unknown_session(&p.id);
         };
-        if p.text.trim().is_empty() && p.images.is_empty() {
+        if p.text.trim().is_empty() && p.images.is_empty() && p.files.is_empty() {
             return Reply::err(RpcError::bad_params("session.send: nothing to send"));
         }
         // Images come as files on this computer; a bad one refuses the whole message, with
@@ -716,9 +717,11 @@ impl Ctx {
                 Err(why) => return Reply::err(RpcError::bad_params(why)),
             }
         }
-        if !images.is_empty() {
+        // Files are staged already: the engine plans them again with authority and refuses
+        // the message with a notice when one cannot go.
+        if !images.is_empty() || !p.files.is_empty() {
             engine.send(Op::UserMessage {
-                files: Vec::new(),
+                files: p.files.clone(),
                 text: p.text.clone(),
                 images,
             });
@@ -1006,6 +1009,15 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::UsageExport(_)
         | R::UsagePrices(_)
         | R::UsageUpdatePrices(_) => routed(usage::handle(ctx, &req).await, &req),
+        R::AttachStage(_)
+        | R::AttachAgain(_)
+        | R::AttachPlan(_)
+        | R::AttachPreview(_)
+        | R::AttachText(_)
+        | R::AttachPage(_)
+        | R::AttachRemove(_)
+        | R::AttachUsage(_)
+        | R::AttachSweep(_) => routed(attach::handle(ctx, &req).await, &req),
     }
 }
 

@@ -27,6 +27,7 @@
 
 pub mod wire;
 
+mod attach;
 mod changes;
 mod diagnostics;
 mod dispatch;

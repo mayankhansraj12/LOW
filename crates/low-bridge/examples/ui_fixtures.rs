@@ -25,6 +25,10 @@
 //! - search (`search.jsonl`, not a mockup screen): the workspace screen with
 //!   `low_view::fixtures::search_session()` attached instead, a turn that searched the
 //!   web, for the captures of the search step.
+//! - attach (`attach.jsonl`, `Screen::Attach`, paused until its outline is proved): the
+//!   workspace screen with `low_view::fixtures::attach_session()` attached, a message with
+//!   two images and a PDF, then the tray the app stages and plans: `attach.stage` of a
+//!   pasted image and a long PDF, and `attach.plan` of both (`fixtures::attach_tray`).
 //!
 //! What the user does on a screen is not a message, and each app does it itself after the
 //! replay: open the inspector on Changes (all three session screens), switch to the
@@ -179,6 +183,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         attachments: c.attachments.clone(),
         lines: None,
         label: c.label.clone(),
+        files: c.files.clone().into_boxed_slice(),
     }
 }
 
@@ -297,6 +302,8 @@ fn attached(s: &AppState) -> SessionState {
             modes: Vec::new(),
             billing: None,
             price: None,
+            pdf: s.inputs.as_ref().map(|i| i.pdf),
+            inputs: s.inputs.clone().map(Box::new),
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),
@@ -477,6 +484,45 @@ fn lines_of(screen: Screen, session: Option<AppState>) -> Vec<Value> {
             );
         }
     }
+    if screen == Screen::Attach {
+        let tray = fixtures::attach_tray();
+        let paths = [
+            json!({"token": 1, "path": format!("{}/Library/Caches/low/paste/paste-20261127-0931.png", fixtures::HOME),
+                   "name": "Pasted image", "temp": true}),
+            json!({"token": 2, "path": format!("{}/Documents/manual.pdf", fixtures::HOME)}),
+        ];
+        let staged: Vec<Value> = tray
+            .iter()
+            .enumerate()
+            .map(|(i, (f, _))| json!({"token": i + 1, "file": value(f)}))
+            .collect();
+        ask(
+            &mut out,
+            "attach.stage",
+            json!({"files": paths}),
+            json!({"files": staged}),
+        );
+        let sends: Vec<Value> = tray
+            .iter()
+            .map(|(f, _)| value(&low_types::FileSend::auto(f.blob.clone())))
+            .collect();
+        let plans: Vec<low_types::FilePlan> = tray.iter().map(|(_, p)| p.clone()).collect();
+        let total = low_types::FileTotal {
+            files: 2,
+            tokens: plans.iter().map(|p| p.tokens).sum(),
+            bytes: plans.iter().map(|p| p.bytes).sum(),
+            secs: None,
+            cost_usd: None,
+            line: low_view::attach::choose_line("manual.pdf"),
+            fits: false,
+        };
+        ask(
+            &mut out,
+            "attach.plan",
+            json!({"id": fixtures::ACTIVE, "files": sends}),
+            json!({"plans": value(&plans), "total": value(&total)}),
+        );
+    }
     if screen == Screen::SettingsProviders {
         let file = format!("{}/.config/low/config.toml", fixtures::HOME);
         ask(
@@ -523,6 +569,9 @@ fn text(screen: Screen) -> String {
     text_of(lines(screen))
 }
 
+/// `screens/attach.jsonl`: the attach screen (`Screen::Attach`).
+pub const ATTACH: &str = "attach";
+
 /// `screens/search.jsonl`: the workspace screen with the search step's session.
 fn search_text() -> String {
     text_of(lines_of(
@@ -564,6 +613,9 @@ fn files(dir: &Path) -> Vec<(PathBuf, String)> {
         .zip(Screen::ALL.map(text))
         .collect();
     out.push((dir.join(format!("{SEARCH}.jsonl")), search_text()));
+    if !Screen::ALL.contains(&Screen::Attach) {
+        out.push((dir.join(format!("{ATTACH}.jsonl")), text(Screen::Attach)));
+    }
     out
 }
 

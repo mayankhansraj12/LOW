@@ -181,7 +181,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `session.detach` | `{id}` | `{}` | R1 |
 | `session.cells` | `{id, before, limit}` | `{cells}` | R1 |
 | `session.cell_text` | `{id, index}` | `{text}` | R1 |
-| `session.send` | `{id, text, images?}` | `{action, arg?}` | R1 (`images`: finish seam) |
+| `session.send` | `{id, text, images?, files?}` | `{action, arg?}` | R1 (`images`: finish seam; `files`: attachments) |
 | `session.op` | `{id, op}` | `{}` | R1 |
 | `session.seen` | `{id}` | `{}` | R1 (R4 adds `Host::mark_seen`) |
 | `session.diff` | `{id, path}` | `{path, lines}` | R4 |
@@ -234,6 +234,15 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (STORE) |
 | `usage.prices` | `{}` | `{version, currency, as_of?, updated?, prices, problems, can_update}` | Usage (seam) |
 | `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}` | Usage (STORE; `not_configured` without a prices address) |
+| `attach.stage` (120 s) | `{files: [{token, path, name?, temp?}]}` | `{files: [{token, file?, refused?}]}` | attachments BRIDGE |
+| `attach.again` | `{blob}` | `StagedFile` | attachments BRIDGE |
+| `attach.plan` | `{id?, model?, files: [FileSend]}` | `{plans: [FilePlan], total: FileTotal}` | attachments BRIDGE |
+| `attach.preview` | `{blob, name}` | `{path}` | attachments BRIDGE |
+| `attach.text` | `{blob, pages?, lines?}` | `{text, from, to, of}` | attachments BRIDGE |
+| `attach.page` | `{blob, page, edge}` | `{path}` | attachments BRIDGE (`unsupported` without the renderer) |
+| `attach.remove` | `{blob}` | `{}` | attachments BRIDGE |
+| `attach.usage` | `{}` | `{files, bytes, unused_files, unused_bytes}` | attachments BRIDGE |
+| `attach.sweep` | `{}` | `{removed, bytes}` | attachments BRIDGE |
 
 | Notification | Params | Sent |
 |---|---|---|
@@ -242,6 +251,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `term.frame` | `TermFrame` | Changed rows of an open terminal view, at most 25 a second. |
 | `job.event` | `Job` | The whole job, each time it changes; progress at most 4 a second. |
 | `host.external` | `ExternalRequest` | Another LOW process asked the app to open something or come to the front (W2 LAUNCH). |
+| `attach.progress` | `{token, phase, done?, total?}` | How far `attach.stage` has got with one file; at most 4 a second a file, none for a file done within 300 ms. |
 
 ## 7. Methods
 
@@ -875,7 +885,64 @@ The Usage screen asks again when it opens, on a change of range, filter or group
 refresh, when a `usage_import` job ends, and when a session's status leaves `running`
 while it is shown (at most every 5 s). There is no notification of its own.
 
+### 7.8 Attached files
+
+Any supported file can go with a message (plan-attachments): an image, a PDF, text or code,
+a Word document, a spreadsheet, slides. The app and the host are on one computer, so a file
+crosses the pipe as a **path**, never as bytes: `attach.stage` copies it into the host's
+store (`<state>/files/`, keyed by the SHA-256 of what is stored), reads it once, and answers
+its `blob`; from then on the user's own file is never read again. A pasted image has no
+path: the app writes it to `<cache>/paste/` and stages that path with `temp: true`, and the
+host moves it into the store. `session.send` then names the files by `blob`
+(`FileSend`). `attach.jsonl` is the reference conversation.
+
+The host writes every word the apps show of a file (`facts`, `note`, `short`, an offer's
+`label`, the total's `line`), from `low_view::attach`, so the two apps and the terminal
+cannot drift. Sizes in those words are in units of 1,024.
+
+**`attach.stage`** (120 s) `{files: [{token, path, name?, temp?}]}` →
+`{files: [{token, file?, refused?}]}`. Not tied to a session. `token` is the client's own
+number for a file, so `attach.progress` can be matched before a hash exists. One file's
+refusal does not fail the others: each entry has either `file` (a `StagedFile`) or
+`refused` (the sentence for the status line: "clip.mp4 is a video. LOW does not read audio
+or video."). The reply comes when all are done.
+
+```json
+{"id":1,"method":"attach.stage","params":{"files":[{"token":1,"path":"/Users/demo/Desktop/report.pdf"},{"token":2,"path":"/Users/demo/Library/Caches/low/paste/paste-20261130-101512.png","name":"Pasted image","temp":true},{"token":3,"path":"/Users/demo/Movies/clip.mp4"}]}}
+{"method":"attach.progress","params":{"token":1,"phase":"reading","done":37,"total":120}}
+{"id":1,"result":{"files":[{"token":1,"file":{"blob":"9f2c…","name":"report.pdf","media_type":"application/pdf","kind":"pdf","bytes":1843200,"facts":{"pages":120,"text_layer":true,"text_bytes":318800}}},{"token":2,"file":{…,"thumb":"/Users/demo/.local/state/low/files/forms/41/41aa…/thumb.jpg"}},{"token":3,"refused":"clip.mp4 is a video. LOW does not read audio or video."}]}}
+```
+
+**`attach.plan`** `{id?, model?, files: [FileSend]}` → `{plans: [FilePlan], total:
+FileTotal}`: how each file would go to the session's model (`id`), or to `model`
+(`provider/model`) before a session is open, and what the tray costs in all. It reads
+nothing and is quick: the app calls it after staging, after a choice, and when the
+session's model changes. A plan at `level` `warn` waits for a choice (Send waits with it);
+`error` cannot go as it is. `offers` are the choice row's buttons: each with the `FileSend`
+it would send, or none for `model` (open the model picker) and `remove`.
+
+**`session.send`** with `files` sends them before the text, in the tray's order. The
+engine plans again, with authority: if a file can no longer go as planned (the model
+changed in between), nothing is sent and a notice says why. A message with files never
+steers a running turn.
+
+**`attach.text`** `{blob, pages?, lines?}` → `{text, from, to, of}`: what the model was
+given of those pages or lines (at most 64 KB), for a reference's popover (`#6.f1:p3`).
+**`attach.preview`** `{blob, name}` → `{path}`: a link to the stored copy under `name` in
+`<cache>/preview/`, for Quick Look and "Open". **`attach.page`** `{blob, page, edge}` →
+`{path}`: a PDF page drawn within `edge` px; `unsupported` from a host built without the
+renderer. **`attach.again`** `{blob}` → `StagedFile` ("Attach again"); `bad_params` when
+the store no longer has it. **`attach.remove`** `{blob}` → `{}` ("Remove from LOW…"): the
+store's copy and its forms go; the cards that show it get `state: "removed"` in the next
+update, and the model reads `(removed)` in its place. **`attach.usage`** → `{files, bytes,
+unused_files, unused_bytes}` and **`attach.sweep`** → `{removed, bytes}`: Settings ›
+General › Attached files.
+
 ## 8. Notifications
+
+**`attach.progress`** `{token, phase, done?, total?}`: `phase` is `reading` or
+`converting`; `done` and `total` count pages. At most four a second a file, and none for a
+file done within 300 ms.
 
 **`app.event`** carries the engine's `AppEvent` (section 13):
 
@@ -1008,6 +1075,7 @@ Rules:
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 | `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
 | `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
+| `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"), `thumb` a 512 px JPEG for an image, `state` `missing` or `removed` once the store no longer has it. A message of files alone has a cell with `text` `""`. Left out when there are none. |
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 
 What `text` holds:
@@ -1135,6 +1203,8 @@ Sent whole whenever any part changes.
 | `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
 | `profile` | string? | The session's profile (`code`, `general`, `research`, or the user's own); left out by an engine that does not say. |
 | `vision` | bool? | The model reads images; left out when not known (offer none). |
+| `pdf` | bool? | The model reads a PDF itself; left out when not known. |
+| `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
 
 The leaf types are the engine's (section 13).
 
@@ -1631,8 +1701,8 @@ Structs (optional fields marked `?`):
 | `Todo` | `id`? (the item's own number in the session, from 1, kept while its text is kept; left out when 0: an item the user adds with `edit_todos`, or an older engine), `text`, `status` |
 | `Attachment` | `path` (as mentioned, relative to the project), `range`? (`[first, last]` line attached, when not the whole file), `lines` (how many were attached) |
 | `ToolSummary` | `ok`, `title` (e.g. `read src/lib.rs:1-150`), `detail`? (e.g. `212 lines, 60 shown`), `tokens` (added to the context), `elapsed_ms`, `spilled`? (where the full output was saved when capped), `allowed_by_mode`? (Allow everything let the call through where the default mode would have asked; the row says "allowed by mode" quietly; left out when false), `by_user`? (the user's own `!command`: a failure of it opens its card; left out when false) (`tool_flags.jsonl`) |
-| `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch` |
-| `Categories` | `system`, `tools`, `memory`, `pins`, `user`, `assistant`, `thinking`, `tool_results`, `images` |
+| `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch`, `files_bytes`? (what the epoch's attached files add to each request, before base64; left out when 0) |
+| `Categories` | `system`, `tools`, `memory`, `pins`, `user`, `assistant`, `thinking`, `tool_results`, `images`, `files`? (attached files, "Attached files"; left out when 0) |
 | `SessionStats` | `turns`, `requests`, `usage`, `read_ms` (float), `gen_ms` (float), `tool_ms`, `cost_usd` (float), `unpriced`? (metered requests without a price, left out when 0), `last_read_tps`? (float), `last_gen_tps`? (float) |
 | `TurnStats` | `usage`, `timings`?, `read_ms` (float), `gen_ms` (float), `wall_ms`, `tool_ms`, `requests`, `cost_usd`? (float), `unpriced`?, `cached_pct`? (the share of the turn's prompt read from the provider's cache, whole percent rounded down, for the turn's foot "97 % cached"; left out when no prompt was counted) |
 | `Usage` | `input` (read fresh: neither from a cache nor written to one), `cache_read`, `cache_write` (written to the provider's cache), `output`, `reasoning`? (the part of `output` spent reasoning), `cache_write_long`? (the part of `cache_write` written with the longer lifetime: Anthropic's hour, OpenAI's 12 hours) |
@@ -1657,6 +1727,32 @@ Finish-round additions (all optional, so older peers read them unchanged):
 | `CatalogEntry` | `tags` (left out when empty), `ctx?` |
 | `Usage` | `cache_write_reported?`: `false` when the route does not report cache writes, so a `cache_write` of 0 is unknown ("—") |
 | `UsageTotals` | `turns?`, `cache_write_unreported?` |
+
+Attachment additions (plan-attachments 4, 8; all optional):
+
+| Type | Fields |
+|---|---|
+| `Op` | `user_message` gains `files: [FileSend]` (left out when none) |
+| `ContentBlock` | `{"type":"file", …FileBlock}`: a file by reference, as a session log and a snapshot hold it. (`media`, its bytes, exists in a request only and never reaches a client.) |
+| `FileBlock` | `blob`, `name`, `media_type`, `kind`, `bytes`, `facts`, `n` (its place among the message's files, from 1: the handle's `f<n>`), `form`? (left out when `auto`), `part`?, `edge`? |
+| `FileKind` | `image`, `pdf`, `text`, `sheet`, `doc`, `slides` |
+| `FileFacts` | `width`?, `height`? (an image's, of the stored copy), `pages`? (a PDF's pages, a deck's slides), `lines`?, `sheets`?, `rows`? (a spreadsheet's longest sheet, before the 1,000-row cut), `text_layer`? (a PDF), `animated`? (left out when false), `text_bytes`? |
+| `FileForm` | `auto` (LOW picks per model), `native`, `text`, `pages` (a PDF's pages as images) |
+| `FilePart` | `pages`? `[first, last]`, `lines`? `[first, last]`, from 1 |
+| `FileSend` | `blob`, `name`?, `form` (`auto` when left out), `part`?, `edge`? (an image's long edge, below the route's) |
+| `StagedFile` | `blob`, `name`, `media_type`, `kind`, `bytes`, `facts`, `thumb`? (a path to a JPEG of at most 512 px) |
+| `FilePlan` | `sent` (`native`, `text`, `pages`, `none`), `tokens`, `bytes` (each request carries, before base64), `secs`? (float: a local model's reading time), `width`?, `height`? (as sent), `part`? (what is sent, when not all), `facts` (the tile's line), `level` (`info`, `warn`, `error`), `note`? (the tooltip, or the choice row's sentence), `short`? (the tile's short reason), `offers` |
+| `Offer` | `id` (`original`, `text`, `pages`, `head`, `tail`, `smaller`, `model`, `remove`), `label`, `send`? (`FileSend`) |
+| `FileTotal` | `files`, `tokens`, `bytes`, `secs`? (float), `cost_usd`? (float), `line` (the status line's words), `fits` |
+| `FileCard` | section 9.2 |
+| `InputLimits` | `route` (`anthropic`, `open_ai`, `chatgpt_plan`, `compatible`, `llama_server`, `other`), `vision`, `pdf`, `image_types`, `image_edge`, `image_max_bytes`, `image_tokens` (`{"rule":"patch","px","max_tokens","times_1000"}`, `{"rule":"tiles","base","tile"}` or `{"rule":"flat","tokens"}`), `max_images`, `pdf_max_pages`, `pdf_max_bytes`, `pdf_page_tokens`, `pdf_detail`, `files_room`? (bytes of files one request may carry: the ChatGPT plan route's) |
+| `Snapshot`, `ModelChanged` | `inputs`? (`InputLimits`) |
+| `Capabilities` | `pdf`? (left out when false) |
+| `CacheMiss` | gains `files`: an attached file was removed or is missing |
+| `Handle` | `#6.f1` (file 1 of turn 6), `#6.f1:p3-5` (its pages), `#6.f1:120-140` (lines of its text); `RefItem.kind` gains `file` |
+
+An older LOW that reads a session log with a `file` block skips that line, by the loader's
+rule for lines it cannot read: the conversation opens without that message.
 
 ## 14. Fixtures
 
@@ -1708,6 +1804,7 @@ may come out of order (`errors.jsonl` shows it).
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
 | `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |
+| `attach.jsonl` | Attached files (plan-attachments 8): `attach.stage` of three files with one refusal and `attach.progress`, `attach.plan`, a choice and a second plan, `session.send` with `files`, the update with a user cell's `files`, a status with `pdf` and `inputs` and a meter with `files` and `files_bytes`, `attach.text`, `attach.preview`, `attach.page`, `complete.refs` with file handles, `attach.usage`, `attach.remove` and the update that marks the card `removed`, `attach.again` refused, `attach.sweep`. Written by hand; the BRIDGE lane's `crates/low-bridge/tests/attach.rs` replays it |
 | `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, a cache expectation met and one missed, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
 Who reads them:
@@ -1757,6 +1854,7 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | `!command` | `Op` `command` `{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"ls","add_to_context":true}}}}` | The composer's `!` (S4). The engine has `Command::RunShell` and the host passes it through `session.op` like any `Op`; the Swift `Command` has it as `runShell`. |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
 | Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 22 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`, `quiet`, `error_quiet`, `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary`, `on_primary`, `raised`, and from D1 `control` and `ink`), the 16 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, from D1 `diff_add_word`, `diff_del_word` and `note_bg`, then `scrim`, `shadow`, `highlight`, `glow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). The Swift `Theme` decodes it as `ThemePalette` and falls back to a built-in palette without it; a palette without the D1 roles and layers gets them from the built-in profile's rules. Not in the fixtures yet; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
+| A sandboxed Mac app | `attach.stage` with the file's bytes, or a security-scoped bookmark, in place of `path` | Files cross the pipe as paths because the app and the host share one computer and one user (section 7.8). Should the Mac app ever be sandboxed, `attach.stage` is the one method that changes. |
 | Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
 | The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host (R3), after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
 | Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host (R3); a client that does not know the bit draws the text plain. |
@@ -1785,7 +1883,8 @@ ready?}`, what the status bar shows), `open_delay_ms` (`session.open` takes this
 saved session shows `starting` meanwhile), `load_ms` (the model loads this long before its
 first answer, as a local server starting would, with `loading` meanwhile), `vision`
 (`true` or `false`: the mock provider lists the model with that capability, so its
-sessions' `vision` says whether they read images; unset, it stays unknown) and `error`
+sessions' `vision` says whether they read images; unset, it stays unknown), `pdf` (the same
+for reading a PDF itself) and `error`
 (`session.open` fails with it, as `open_failed`). A session that names no model gets `default_model` from config.toml, then
 the first model listed, then `mock/demo`.
 
@@ -1832,6 +1931,7 @@ The JSON is the contract; the type names differ a little per language.
 | ids | `SessionId`, `ProjectId`, `ItemId`, `RequestId` (from `low-types`), `JobId` | `SessionID`, `ProjectID`, `ItemID`, `RequestID`, `JobID` |
 | `SessionMeta` + `status` | `SessionRow { meta: SessionMeta, status }` (flattened) | `SessionRow` |
 | a cell, its patches | `Cell`, `CellPatch` | `Cell`, `CellPatch` (`CellModel` in LowModels is the observable copy) |
+| attached files | `StageParams`, `StageFile`, `Staged`, `StageOutcome`, `BlobParams`, `AttachPlanParams`, `AttachPlanned`, `PreviewParams`, `PathResult`, `TextParams`, `AttachTextPart`, `PageParams`, `AttachUsage`, `AttachSwept`, `AttachProgress`; `FileSend`, `StagedFile`, `FilePlan`, `Offer`, `FileTotal`, `FileCard`, `FileKind`, `InputLimits`, `Route` (from `low_types`) | the same names, but `AttachKind` (LowModels has a `FileKind` of the Review tab's) and `InputRoute`; `OfferID` |
 
 In Swift every string enum has an `unknown` case and every tagged union an `unknown`
 variant, for values from a newer host. `HostEvent` (in `LowClient.swift`) wraps the

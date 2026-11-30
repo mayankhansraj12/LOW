@@ -22,8 +22,8 @@
 //! host's local models hub, with `loading` meanwhile, when the host's starter is
 //! [`MockScript::starter`]), `vision` (a model that sets it, `true` or `false`, is listed
 //! by the mock provider with that capability, so its sessions say whether they read
-//! images; others are not listed and say nothing) and `error` (`session.open` fails with
-//! it). A session that names no model gets
+//! images; others are not listed and say nothing), `pdf` (with `vision`: the model reads a
+//! PDF itself) and `error` (`session.open` fails with it). A session that names no model gets
 //! `default_model` from config.toml, else the first model listed, else `mock/demo`; a model
 //! that is not listed opens with the defaults.
 //!
@@ -112,6 +112,9 @@ pub struct MockModel {
     /// that capability. Unset, it is not listed and its sessions' `vision` is unknown.
     #[serde(default)]
     pub vision: Option<bool>,
+    /// The model reads a PDF itself; listed with `vision` (plan-attachments 6.1).
+    #[serde(default)]
+    pub pdf: bool,
 }
 
 /// The local server a model pretends to run on.
@@ -539,6 +542,7 @@ fn listed(models: &[MockModel]) -> Vec<ModelInfo> {
                 .map_or(m.model.as_str(), |(_, id)| id);
             let mut info = ModelInfo::simple(id, m.window.unwrap_or(32_768));
             info.caps.vision = vision;
+            info.caps.pdf = m.pdf;
             Some(info)
         })
         .collect()

@@ -23,6 +23,9 @@ use low_types::{
     ToolSummary, TurnStats, UpdateInfo, UsageExportParams, UsageExported, UsageImportResult,
     UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
 };
+use low_types::{
+    BlobId, FileCard, FilePlan, FileSend, FileTotal, InputLimits, StagePhase, StagedFile,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -448,6 +451,27 @@ methods! {
     /// Fetch LOW's latest price table: one request, only when asked. `not_configured`
     /// while LOW has no prices address.
     "usage.update_prices" => UsageUpdatePrices(Empty) -> PricesUpdated;
+
+    /// Copy files into the attached-files store and read them (up to 120 s), each with
+    /// either its `file` or why it was `refused`. Not tied to a session.
+    "attach.stage" => AttachStage(StageParams) -> Staged;
+    /// A stored file again ("Attach again"); `bad_params` when the store no longer has it.
+    "attach.again" => AttachAgain(BlobParams) -> StagedFile;
+    /// How each file would go to a session's model, and what the tray costs. Reads
+    /// nothing.
+    "attach.plan" => AttachPlan(AttachPlanParams) -> AttachPlanned;
+    /// A path to a stored file under its own name, for Quick Look and "Open".
+    "attach.preview" => AttachPreview(PreviewParams) -> PathResult;
+    /// Some of a stored file's text, at most 64 KB.
+    "attach.text" => AttachText(TextParams) -> AttachTextPart;
+    /// A PDF page drawn within `edge` px; `unsupported` without the renderer.
+    "attach.page" => AttachPage(PageParams) -> PathResult;
+    /// Delete a stored file ("Remove from LOW…"); the cards that show it become `removed`.
+    "attach.remove" => AttachRemove(BlobParams) -> Empty;
+    /// What the store holds, and how much of it no chat uses.
+    "attach.usage" => AttachUsage(Empty) -> AttachUsage;
+    /// Remove the stored files no chat uses.
+    "attach.sweep" => AttachSweep(Empty) -> AttachSwept;
 }
 
 /// `{}`: a method without params, or with nothing to return.
@@ -480,6 +504,10 @@ pub enum Notification {
     /// (`low app`, `/app`), through the app's socket.
     #[serde(rename = "host.external")]
     HostExternal(ExternalRequest),
+    /// How far `attach.stage` has got with one file: at most four a second a file, none
+    /// for a file done within 300 ms.
+    #[serde(rename = "attach.progress")]
+    AttachProgress(AttachProgress),
 }
 
 /// Every notification method of protocol 1.
@@ -489,6 +517,7 @@ pub const NOTIFICATIONS: &[&str] = &[
     "term.frame",
     "job.event",
     "host.external",
+    "attach.progress",
 ];
 
 impl Notification {
@@ -747,6 +776,8 @@ pub struct RefItem {
 pub enum RefKind {
     Turn,
     Call,
+    /// An attached file, `#6.f1`; `title` is its name.
+    File,
 }
 
 /// `models.plan`: `ctx` and `kv` left out are the model's configured ones.
@@ -830,6 +861,11 @@ pub struct SendParams {
     /// when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageRef>,
+    /// Files staged with `attach.stage`, in the tray's order, each in the form the user
+    /// chose. The engine plans them again with authority: if one can no longer go as
+    /// planned, nothing is sent and a notice says why. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileSend>,
 }
 
 /// An image file for `session.send`. A pasted image is written to `<cache>/paste/` first.
@@ -1048,6 +1084,10 @@ pub struct Cell {
     /// (A boxed slice, not a `Vec`: it keeps `CellPatch::Put` small.)
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     pub sources: Box<[low_types::WebSource]>,
+    /// User cells: the files attached to the message, in order, for the group above its
+    /// bubble (`images` counts only old inline images). Left out when there are none.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub files: Box<[FileCard]>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -1073,6 +1113,9 @@ pub enum CellKind {
 pub const TOOL_TEXT_TAIL: usize = 4096;
 
 /// A change to one cell. Every patch carries the cell's new `version`.
+// A patch is built and sent at once, never stored in bulk; a user cell's `files` put `Put`
+// just over the lint's line.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CellPatch {
@@ -1253,6 +1296,13 @@ pub struct Status {
     /// Whether the model reads images; left out when not known (offer none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Whether the model reads a PDF itself; left out when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<bool>,
+    /// What the model takes of attached files (section 13), for planning a tray without
+    /// asking; left out by a host that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Box<InputLimits>>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -2081,4 +2131,137 @@ mod tests {
         assert_eq!(v, json!({"id": "s", "paste": "hi"}));
         assert_eq!(serde_json::from_value::<TermInputParams>(v).unwrap(), p);
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Attached files (plan-attachments 8)
+// ---------------------------------------------------------------------------------------
+
+/// `attach.stage`: files on this computer to copy into the store.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageParams {
+    pub files: Vec<StageFile>,
+}
+
+/// One file to stage. `token` is the client's own number for it, so `attach.progress`
+/// can be matched before a hash exists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageFile {
+    pub token: u32,
+    pub path: std::path::PathBuf,
+    /// The name to show, when not the file's own ("Pasted image").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The app's own temporary copy (a paste in `<cache>/paste/`): the host moves it into
+    /// the store and removes it. Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub temp: bool,
+}
+
+/// `attach.stage`'s answer: one entry a file, in the order asked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Staged {
+    pub files: Vec<StageOutcome>,
+}
+
+/// A staged file, or the sentence that says why it was not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StageOutcome {
+    pub token: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<StagedFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// A stored file, by its hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobParams {
+    pub blob: BlobId,
+}
+
+/// `attach.plan`: by an open session (`id`), or by a model (`provider/model`) before one is
+/// open.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachPlanParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub files: Vec<FileSend>,
+}
+
+/// `attach.plan`'s answer: each file's plan in the order asked, and the tray's total.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachPlanned {
+    pub plans: Vec<FilePlan>,
+    pub total: FileTotal,
+}
+
+/// `attach.preview`: the stored file and the name to give its link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewParams {
+    pub blob: BlobId,
+    pub name: String,
+}
+
+/// A file the host made for the client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathResult {
+    pub path: std::path::PathBuf,
+}
+
+/// `attach.text`: pages or lines, from 1, both ends included; neither is the start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextParams {
+    pub blob: BlobId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<[u32; 2]>,
+}
+
+/// Lines or pages `from` to `to` of `of`, at most 64 KB of text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachTextPart {
+    pub text: String,
+    pub from: u32,
+    pub to: u32,
+    pub of: u32,
+}
+
+/// `attach.page`: a PDF page, from 1, drawn within `edge` px.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageParams {
+    pub blob: BlobId,
+    pub page: u32,
+    pub edge: u32,
+}
+
+/// `attach.usage`'s answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachUsage {
+    pub files: u32,
+    pub bytes: u64,
+    /// Files no chat uses, which a sweep would remove.
+    pub unused_files: u32,
+    pub unused_bytes: u64,
+}
+
+/// `attach.sweep`'s answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachSwept {
+    pub removed: u32,
+    pub bytes: u64,
+}
+
+/// `attach.progress`: `done` and `total` count pages, where there are any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachProgress {
+    pub token: u32,
+    pub phase: StagePhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
 }
