@@ -35,14 +35,23 @@ public struct SessionScreen: View {
     /// Review mode is on: the Review tab has the chat's place.
     var reviewing: Bool { model.viewMode == .rich && model.inspector.reviewMode }
 
-    /// A card waits while the chat is hidden: the pill returns to it.
+    /// A card waits while the chat is hidden: the pill returns to it. It floats 12 above
+    /// the bottom, or above the Review send bar while there are drafts (1.8), so the two
+    /// never cover each other.
     @ViewBuilder private var approvalPill: some View {
         if model.approvals.pending.contains(where: {
             if case .approval = $0 { true } else { false }
         }) {
             JumpPillButton(pill: .approval) { model.inspector.setReviewMode(false) }
-                .padding(.bottom, Tokens.Space.sp12)
+                .padding(.bottom, SessionScreen.pillLift(sendBar: model.inspector.sendCount > 0, look))
+                .animation(look.animation(.base), value: model.inspector.sendCount > 0)
         }
+    }
+
+    /// How far the approval pill floats above review mode's bottom edge: 12, plus the send
+    /// bar's height while it shows.
+    static func pillLift(sendBar: Bool, _ look: Look) -> CGFloat {
+        Tokens.Space.sp12 + (sendBar ? look.size.reviewSend : 0)
     }
 
     public var body: some View {

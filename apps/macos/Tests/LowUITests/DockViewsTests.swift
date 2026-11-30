@@ -107,6 +107,13 @@ struct DockViewsTests {
         #expect(all(ApprovalKeyMonitor.MonitorView.self, in: host).isEmpty)
     }
 
+    @Test("in review mode the approval pill floats above the send bar while there are drafts")
+    func pillAboveTheSendBar() {
+        let look = Look()
+        #expect(SessionScreen.pillLift(sendBar: false, look) == 12)
+        #expect(SessionScreen.pillLift(sendBar: true, look) == 12 + look.size.reviewSend)
+    }
+
     private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         let own: [T] = (view as? T).map { [$0] } ?? []
         return own + view.subviews.flatMap { all(type, in: $0) }
