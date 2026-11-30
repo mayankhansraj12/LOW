@@ -509,7 +509,9 @@ struct ShellViewTests {
         #expect(ChangesChip.label(totals) == "Review 4")
         #expect(ChangesChip.counts(totals) == "4 files, 50 added, 8 removed")
         #expect(ChangesChip.descriptor(totals).description.hasPrefix("button | Review"))
-        #expect(ChangesChip.counts(.init(files: 1, added: 2, removed: 0)) == "1 file, 2 added, 0 removed")
+        #expect(
+            ChangesChip.counts(.init(files: 1, added: 2, removed: 0))
+                == "1 file, 2 added, 0 removed")
     }
 }
 

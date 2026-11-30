@@ -35,21 +35,21 @@ struct UsageView: View {
     var body: some View {
         @Bindable var model = model
         content
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(look.color(.background))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(A11y.usage)
-        .onAppear { model.appeared() }
-        .onDisappear { model.disappeared() }
-        .onExitCommand {
-            if model.session != nil {
-                model.closeDrillDown()
-            } else if !model.undoNarrow() {
-                onExit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(look.color(.background))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(A11y.usage)
+            .onAppear { model.appeared() }
+            .onDisappear { model.disappeared() }
+            .onExitCommand {
+                if model.session != nil {
+                    model.closeDrillDown()
+                } else if !model.undoNarrow() {
+                    onExit()
+                }
             }
-        }
-        .lowSheet(isPresented: $model.pricesOpen) { UsagePricesSheet(model: model) }
-        .transaction { if !$0[UsageGrowKey.self] { $0.animation = nil } }
+            .lowSheet(isPresented: $model.pricesOpen) { UsagePricesSheet(model: model) }
+            .transaction { if !$0[UsageGrowKey.self] { $0.animation = nil } }
     }
 
     @ViewBuilder private var content: some View {
