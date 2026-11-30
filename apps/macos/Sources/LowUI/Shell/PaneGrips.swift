@@ -96,6 +96,19 @@ import Observation
         return last > left + 1
     }
 
+    /// Turn off AppKit's autosave of the split views under `root`: the window model saves
+    /// the panes' widths (4.4), and a second record made the sidebar open at an older width.
+    static func forgetAutosave(in root: NSView) {
+        for view in splitViews(in: root) where view.autosaveName != nil {
+            view.autosaveName = nil
+        }
+    }
+
+    /// Whether a pane drawn `drawn` wide is off the `saved` width by a point or more.
+    nonisolated static func differs(drawn: CGFloat, saved: CGFloat) -> Bool {
+        abs(drawn - saved) >= 1
+    }
+
     /// The vertical split views under `view`, outermost first.
     static func splitViews(in view: NSView) -> [NSSplitView] {
         var out: [NSSplitView] = []

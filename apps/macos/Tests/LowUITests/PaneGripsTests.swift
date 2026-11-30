@@ -143,6 +143,23 @@ struct PaneGripsTests {
         #expect(abs(sidebar.viewController.view.frame.width - 333) < 1)
     }
 
+    @Test("AppKit's autosave of the split views stays off: the window model saves the widths")
+    func noAutosave() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let outer = try #require(PaneGrips.splitViews(in: root).first)
+        // As the scene names it in the app.
+        outer.autosaveName = "main, SidebarNavigationSplitView"
+        let divider = try #require(PaneGrips.dividers(in: root).first { $0.side == .sidebar })
+        PaneGrips.place(divider, width: 300)
+        PaneWindow.spin(window) { outer.autosaveName == nil }
+        #expect(PaneGrips.splitViews(in: root).allSatisfy { $0.autosaveName == nil })
+        #expect(!PaneGrips.differs(drawn: 263.6, saved: 264))
+        #expect(PaneGrips.differs(drawn: 240, saved: 264))
+    }
+
     @Test("a window that opens at 800 shows one pane from its first frame")
     func opensNarrowWithOnePane() async throws {
         let app = await PaneWindow.app()

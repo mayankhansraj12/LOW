@@ -65,6 +65,8 @@ struct WindowHooks: NSViewRepresentable {
         private var lastRoute: Route?
         /// The double click on a divider (4.4), on the window's outermost split view.
         private var dividerClicks: PaneGrips.DoubleClick?
+        /// The sidebar has been put at the window model's saved width once.
+        private var sidebarPlaced = false
 
         init(model: AppModel, panes: PaneMetrics?) {
             self.model = model
@@ -76,6 +78,7 @@ struct WindowHooks: NSViewRepresentable {
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers = []
             dividerClicks = nil
+            sidebarPlaced = false
             self.window = window
             guard let window else { return }
             window.tabbingMode = .disallowed
@@ -163,6 +166,20 @@ struct WindowHooks: NSViewRepresentable {
         /// outermost split view once it exists.
         private func splitViewsChanged(_ root: NSView) {
             PaneGrips.name(in: root)
+            // The window model's saved width is the one source (4.4): AppKit's own autosave
+            // of the split view (the scene names it) would bring back an older width, so it
+            // is turned off and the sidebar is put at the model's width the first time.
+            PaneGrips.forgetAutosave(in: root)
+            if !sidebarPlaced,
+                let sidebar = PaneGrips.dividers(in: root).first(where: { $0.side == .sidebar })
+            {
+                sidebarPlaced = true
+                let saved = CGFloat(model.window.sidebarWidth)
+                if PaneGrips.differs(drawn: sidebar.pane.frame.width, saved: saved) {
+                    PaneGrips.place(sidebar, width: saved)
+                    return
+                }
+            }
             let widths = PaneGrips.widths(in: root)
             if let sidebar = widths.sidebar { model.window.setSidebarWidth(Double(sidebar)) }
             if let inspector = widths.inspector {
