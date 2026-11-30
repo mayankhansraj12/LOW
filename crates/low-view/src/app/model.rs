@@ -408,6 +408,7 @@ impl AppModel {
         self.low_memory_told = saved.low_memory_told;
         self.layout.sidebar = saved.sidebar;
         self.layout.inspector = saved.inspector;
+        self.review.prefs = saved.review;
         self.collapsed.extend(saved.collapsed.iter().cloned());
         self.recent = saved.recent.iter().take(RECENT_KEPT).cloned().collect();
         for r in &saved.open {
@@ -452,6 +453,7 @@ impl AppModel {
             low_memory_told: self.low_memory_told,
             sidebar: self.layout.sidebar,
             inspector: self.layout.inspector,
+            review: self.review.prefs,
             views: self
                 .open
                 .iter()

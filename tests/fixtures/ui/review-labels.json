@@ -1,0 +1,365 @@
+{
+  "about": "The Review tab's labels and layout (ui-spec.md 6.1.5, plan-design-pass 1.4 to 1.7 and 1.12): low_view::app::review::{hunk_label, index_row, FileKind, revert_label, ReviewWidth, code_cols} and LowModels/Inspector/ReviewWords.swift and ReviewLayout.swift both match it. `labels`: hunk_label(context, body, line), the body lines with their +, - or space. `index_rows`: a path's name and folder. `kinds`: a summary's created, deleted and binary, its kind word and its revert. `widths`: the class of a panel width (xs, s, m, l), its review track's widest, whether it trims, shows the file header's buttons, and its code columns with 3-digit numbers. `code_cols`: code_cols(width, digits, numbers). `review_mode`: whether an area shows the rail and a pane splits under auto. Outputs are written by low_view's review_labels_json test (LOW_BLESS=1).",
+  "code_cols": [
+    {
+      "cols": 34,
+      "digits": 3,
+      "numbers": 1,
+      "width": 300
+    },
+    {
+      "cols": 42,
+      "digits": 3,
+      "numbers": 1,
+      "width": 360
+    },
+    {
+      "cols": 59,
+      "digits": 3,
+      "numbers": 1,
+      "width": 480
+    },
+    {
+      "cols": 77,
+      "digits": 3,
+      "numbers": 2,
+      "width": 640
+    },
+    {
+      "cols": 95,
+      "digits": 3,
+      "numbers": 2,
+      "width": 776
+    },
+    {
+      "cols": 64,
+      "digits": 3,
+      "numbers": 1,
+      "width": 520
+    },
+    {
+      "cols": 43,
+      "digits": 1,
+      "numbers": 1,
+      "width": 360
+    },
+    {
+      "cols": 41,
+      "digits": 4,
+      "numbers": 1,
+      "width": 360
+    },
+    {
+      "cols": 40,
+      "digits": 5,
+      "numbers": 1,
+      "width": 360
+    }
+  ],
+  "index_rows": [
+    {
+      "folder": "src/",
+      "name": "lexer.rs",
+      "path": "src/lexer.rs"
+    },
+    {
+      "folder": "",
+      "name": "lexer.rs",
+      "path": "lexer.rs"
+    },
+    {
+      "folder": "tests/lexer/",
+      "name": "peek.rs",
+      "path": "tests/lexer/peek.rs"
+    },
+    {
+      "folder": "/Users/demo/",
+      "name": "notes.md",
+      "path": "/Users/demo/notes.md"
+    },
+    {
+      "folder": "crates/low-view/src/app/",
+      "name": "review.rs",
+      "path": "crates/low-view/src/app/review.rs"
+    }
+  ],
+  "kinds": [
+    {
+      "binary": false,
+      "created": false,
+      "deleted": false,
+      "revert": "Revert this file…",
+      "word": ""
+    },
+    {
+      "binary": false,
+      "created": true,
+      "deleted": false,
+      "revert": "Delete this file…",
+      "word": "new"
+    },
+    {
+      "binary": false,
+      "created": false,
+      "deleted": true,
+      "revert": "Restore this file…",
+      "word": "deleted"
+    },
+    {
+      "binary": true,
+      "created": false,
+      "deleted": false,
+      "revert": "Revert this file…",
+      "word": "binary"
+    },
+    {
+      "binary": true,
+      "created": true,
+      "deleted": false,
+      "revert": "Delete this file…",
+      "word": "binary"
+    },
+    {
+      "binary": true,
+      "created": false,
+      "deleted": true,
+      "revert": "Restore this file…",
+      "word": "deleted"
+    }
+  ],
+  "labels": [
+    {
+      "body": [
+        "     }",
+        " ",
+        "     pub fn next(&mut self) -> Option<Token> {",
+        "         if let Some(tok) = self.buf.pop_front() {",
+        "-        self.skip_trivia();",
+        "+        let tok = self.scan()?;"
+      ],
+      "context": "impl Lexer {",
+      "label": "impl Lexer · next",
+      "line": 58,
+      "name": "the section and the function the change is in"
+    },
+    {
+      "body": [
+        "     if self.buf.is_empty() {",
+        "-        let tok = self.next()?;",
+        "+        let tok = self.scan()?;"
+      ],
+      "context": "pub fn peek(&mut self) -> Option<&Token> {",
+      "label": "peek",
+      "line": 40,
+      "name": "a section that is a function"
+    },
+    {
+      "body": [
+        " fn main() {",
+        "+    run();"
+      ],
+      "context": "",
+      "label": "main",
+      "line": 1,
+      "name": "no section: the function in the lines"
+    },
+    {
+      "body": [
+        "-a",
+        "+b"
+      ],
+      "context": "",
+      "label": "line 40",
+      "line": 40,
+      "name": "nothing names an item"
+    },
+    {
+      "body": [
+        "   it('peeks', () => {",
+        "-    expect(1).toBe(1);",
+        "+    expect(2).toBe(2);"
+      ],
+      "context": "describe('lexer', () => {",
+      "label": "describe('lexer', () =>",
+      "line": 12,
+      "name": "a section that names no item"
+    },
+    {
+      "body": [
+        "     buf: VecDeque<Token>,",
+        "+    last: Option<Kind>,"
+      ],
+      "context": "pub(crate) struct Lexer<'a> {",
+      "label": "struct Lexer",
+      "line": 9,
+      "name": "modifiers are left out"
+    },
+    {
+      "body": [
+        "     fn fmt(&self, f: &mut Formatter) -> fmt::Result {",
+        "-        write!(f, \"{}\", self.0)",
+        "+        write!(f, \"<{}>\", self.0)"
+      ],
+      "context": "impl<'a, T: Display> fmt::Display for Wrapper<'a, T> where T: Clone {",
+      "label": "impl fmt::Display for Wrapper<'a, T> · fmt",
+      "line": 30,
+      "name": "impl with generics and a trait"
+    },
+    {
+      "body": [
+        "     }",
+        "+    pub fn scan(&mut self) -> Option<Token> {",
+        "+        None",
+        "+    }"
+      ],
+      "context": "impl Lexer {",
+      "label": "impl Lexer · scan",
+      "line": 80,
+      "name": "a function the change adds"
+    },
+    {
+      "body": [
+        "     def parse(self):",
+        "-        return None",
+        "+        return self.expr()"
+      ],
+      "context": "class Parser:",
+      "label": "class Parser · parse",
+      "line": 14,
+      "name": "Python"
+    },
+    {
+      "body": [
+        "     public func keep(_ hunk: Hunk) {",
+        "-        kept.insert(hunk.key)",
+        "+        kept.formUnion([hunk.key])"
+      ],
+      "context": "final class InspectorModel {",
+      "label": "class InspectorModel · keep",
+      "line": 61,
+      "name": "Swift"
+    }
+  ],
+  "review_mode": [
+    {
+      "rail": false,
+      "split": false,
+      "width": 600
+    },
+    {
+      "rail": false,
+      "split": false,
+      "width": 719
+    },
+    {
+      "rail": true,
+      "split": false,
+      "width": 720
+    },
+    {
+      "rail": true,
+      "split": false,
+      "width": 879
+    },
+    {
+      "rail": true,
+      "split": true,
+      "width": 880
+    },
+    {
+      "rail": true,
+      "split": true,
+      "width": 1040
+    }
+  ],
+  "widths": [
+    {
+      "class": "xs",
+      "code_cols": 34,
+      "file_actions": false,
+      "track_max": 72.0,
+      "trims": true,
+      "width": 300
+    },
+    {
+      "class": "xs",
+      "code_cols": 39,
+      "file_actions": false,
+      "track_max": 72.0,
+      "trims": true,
+      "width": 339
+    },
+    {
+      "class": "s",
+      "code_cols": 39,
+      "file_actions": false,
+      "track_max": 96.0,
+      "trims": true,
+      "width": 340
+    },
+    {
+      "class": "s",
+      "code_cols": 42,
+      "file_actions": false,
+      "track_max": 96.0,
+      "trims": true,
+      "width": 360
+    },
+    {
+      "class": "s",
+      "code_cols": 50,
+      "file_actions": false,
+      "track_max": 96.0,
+      "trims": true,
+      "width": 419
+    },
+    {
+      "class": "m",
+      "code_cols": 50,
+      "file_actions": false,
+      "track_max": 144.0,
+      "trims": true,
+      "width": 420
+    },
+    {
+      "class": "m",
+      "code_cols": 59,
+      "file_actions": false,
+      "track_max": 144.0,
+      "trims": true,
+      "width": 479
+    },
+    {
+      "class": "m",
+      "code_cols": 59,
+      "file_actions": true,
+      "track_max": 144.0,
+      "trims": false,
+      "width": 480
+    },
+    {
+      "class": "m",
+      "code_cols": 70,
+      "file_actions": true,
+      "track_max": 144.0,
+      "trims": false,
+      "width": 559
+    },
+    {
+      "class": "l",
+      "code_cols": 65,
+      "file_actions": true,
+      "track_max": 144.0,
+      "trims": false,
+      "width": 560
+    },
+    {
+      "class": "l",
+      "code_cols": 77,
+      "file_actions": true,
+      "track_max": 144.0,
+      "trims": false,
+      "width": 640
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 //! the sessions that were open and how each was shown (ui-spec.md 4.6), and the rules of
 //! which side panes are shown at a width (4.5).
 
+use super::review::ReviewPrefs;
 use crate::group::{self, Pane, PaneShown, Panes, Toolkit, WidthClass};
 use crate::tokens::Tokens;
 use low_types::{ProjectId, SessionId};
@@ -253,6 +254,9 @@ pub struct SavedState {
     pub low_memory_told: bool,
     pub sidebar: SidebarState,
     pub inspector: InspectorState,
+    /// The Review tab's view prefs: wrapping, trimming, review mode's layout.
+    #[serde(skip_serializing_if = "ReviewPrefs::is_default")]
+    pub review: ReviewPrefs,
     /// How each open session was shown, when not in the rich view.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<SessionId, ViewMode>,
@@ -274,6 +278,7 @@ impl Default for SavedState {
             low_memory_told: false,
             sidebar: SidebarState::default(),
             inspector: InspectorState::default(),
+            review: ReviewPrefs::default(),
             views: BTreeMap::new(),
             kept: BTreeMap::new(),
             open: Vec::new(),
@@ -327,6 +332,11 @@ mod tests {
                 visible: true,
                 tab: InspectorTab::Plan,
                 auto: false,
+            },
+            review: ReviewPrefs {
+                wrap: false,
+                trim: true,
+                split: crate::app::review::Split::Unified,
             },
             views: [(SessionId("s2".into()), ViewMode::Terminal)].into(),
             kept: [(

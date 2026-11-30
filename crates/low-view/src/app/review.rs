@@ -11,7 +11,9 @@
 
 use super::action::Effect;
 use super::model::AppModel;
+use crate::tokens::Tokens;
 use low_types::SessionId;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -313,6 +315,441 @@ pub fn file_value(created: bool, added: u32, removed: u32, kept: usize, hunks: u
     s
 }
 
+// ---------------------------------------------------------------------------------------
+// The design pass (plan-design-pass section 1, ui-spec.md 6.1.5): the words, classes and
+// labels both apps draw the panel from. `tests/fixtures/ui/review-message.json`
+// (`summaries_short`, `fractions`, `index_rows`, `widths`, `code_cols`) and
+// `review-labels.json` pin them; `LowModels/Inspector/ReviewWords.swift` and
+// `ReviewLayout.swift` are the ports.
+
+/// The summary bar's words (6.1.5): "2 of 6 kept", "0 of 6 kept", "All 6 kept" ("1 of 1
+/// kept" for one); before
+/// any hunk is counted (`hunks` is `None`, or 0 with files listed), the files: "4 files",
+/// "1 file"; "" with neither. The drafted comments are the send bar's, not these.
+pub fn summary_short(kept: usize, hunks: Option<usize>, files: usize) -> String {
+    match hunks {
+        Some(n) if n > 1 && kept >= n => format!("All {n} kept"),
+        Some(n) if n > 0 => format!("{} of {n} kept", kept.min(n)),
+        _ if files > 0 => format!("{files} {}", plural(files, "file", "files")),
+        _ => String::new(),
+    }
+}
+
+/// The short count of the narrowest summary bar and of a file header: "2/6".
+pub fn fraction(kept: usize, hunks: usize) -> String {
+    format!("{}/{hunks}", kept.min(hunks))
+}
+
+/// The Review tab's width classes (6.1.5): what each band shows comes from these, so both
+/// apps change at the same widths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReviewWidth {
+    /// 300–339: icons only in the tab bar, "2/6" in the summary, no folders.
+    Xs,
+    /// 340–419, the default 360.
+    S,
+    /// 420–559: "Keep all", the weight bar, hunk labels on hover.
+    M,
+    /// From 560: two number columns.
+    L,
+}
+
+impl ReviewWidth {
+    pub fn of(width: f32) -> Self {
+        let l = &Tokens::get().layout;
+        if width < l.inspector_icon_tabs_below {
+            Self::Xs
+        } else if width < l.review_keep_all_from {
+            Self::S
+        } else if width < l.diff_one_number_below {
+            Self::M
+        } else {
+            Self::L
+        }
+    }
+
+    /// The review track's widest (`review_track_w`, 72 at xs, `_wide` from m).
+    pub fn track_max(self) -> f32 {
+        let l = &Tokens::get().layout;
+        match self {
+            Self::Xs => 72.0,
+            Self::S => l.review_track_w,
+            Self::M | Self::L => l.review_track_w_wide,
+        }
+    }
+
+    /// Two line-number columns (old and new) rather than one.
+    pub fn two_numbers(self) -> bool {
+        self == Self::L
+    }
+
+    /// The summary bar's words: the full ones, else [`fraction`].
+    pub fn words(self) -> bool {
+        self != Self::Xs
+    }
+
+    /// Index rows and file headers show the folder and the kind word.
+    pub fn folders(self) -> bool {
+        self != Self::Xs
+    }
+
+    /// "Keep all" before the view menu, the index's weight bar, and the hunk buttons'
+    /// labels on hover.
+    pub fn wide(self) -> bool {
+        self >= Self::M
+    }
+}
+
+/// Shared indentation is trimmed below this width (`review_trim_below`), when the trim
+/// pref is on.
+pub fn trims_at(width: f32) -> bool {
+    width < Tokens::get().layout.review_trim_below
+}
+
+/// The file header shows "Keep file" and "Revert…" from this width.
+pub fn file_actions_at(width: f32) -> bool {
+    width >= Tokens::get().layout.review_file_actions_from
+}
+
+/// Review mode's file rail shows in an area this wide (`review_rail_from`).
+pub fn rail_at(area_width: f32) -> bool {
+    area_width >= Tokens::get().layout.review_rail_from
+}
+
+/// Review mode's diff pane is side by side at this width under `Split::Auto`.
+pub fn split_at(pane_width: f32, split: Split) -> bool {
+    match split {
+        Split::Auto => pane_width >= Tokens::get().layout.review_split_from,
+        Split::Unified => false,
+        Split::Split => true,
+    }
+}
+
+/// The code font's advance at 12 pt (SF Mono and Hack): columns are counted with it.
+pub const CODE_ADVANCE: f32 = 7.22;
+/// The marker column ("+", "−", or the comment button).
+pub const MARKER_W: f32 = 12.0;
+/// Space kept at the code column's right edge.
+pub const CODE_PAD_RIGHT: f32 = 8.0;
+
+/// A line-number column for numbers of `digits` digits: `max(28, digits × ch + 10)`,
+/// rounded up to a whole point (32 for files of up to 999 lines).
+pub fn number_col_w(digits: u32) -> f32 {
+    (digits.max(1) as f32 * CODE_ADVANCE + 10.0)
+        .ceil()
+        .max(28.0)
+}
+
+/// The code columns a diff `width` wide holds, with `numbers` line-number columns of
+/// `digits` digits: 42 at 360 with one column of 3 digits.
+pub fn code_cols(width: f32, digits: u32, numbers: u8) -> u16 {
+    let code = width - f32::from(numbers) * number_col_w(digits) - MARKER_W - CODE_PAD_RIGHT;
+    (code / CODE_ADVANCE)
+        .floor()
+        .clamp(1.0, f32::from(u16::MAX)) as u16
+}
+
+/// The digits of the largest line number a diff shows.
+pub fn digits(largest: u32) -> u32 {
+    largest.max(1).ilog10() + 1
+}
+
+/// What a changed file is, for its kind word, its body and its revert (6.1.5, "New,
+/// deleted, renamed and binary files").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FileKind {
+    #[default]
+    Modified,
+    /// The session made it: plain numbered lines, "Delete…".
+    Created,
+    /// The session removed it: folded to "86 lines deleted", "Restore…".
+    Deleted,
+    /// Not sent by the engine yet (renames are a created and a deleted file).
+    Renamed,
+    /// "Binary file changed".
+    Binary,
+}
+
+impl FileKind {
+    /// From the engine's summary. A deleted file is `Deleted` even when it was binary; a
+    /// new binary file is `Binary`.
+    pub fn of(f: &low_types::FileChangeSummary) -> Self {
+        if f.deleted {
+            Self::Deleted
+        } else if f.binary {
+            Self::Binary
+        } else if f.created {
+            Self::Created
+        } else {
+            Self::Modified
+        }
+    }
+
+    /// The kind word of an index row and a file header; "" for a modified file.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Modified => "",
+            Self::Created => "new",
+            Self::Deleted => "deleted",
+            Self::Renamed => "renamed",
+            Self::Binary => "binary",
+        }
+    }
+
+    /// The first word of the file's value for assistive technology.
+    pub fn spoken(self) -> &'static str {
+        match self {
+            Self::Modified => "changed",
+            Self::Created => "created",
+            Self::Deleted => "deleted",
+            Self::Renamed => "renamed",
+            Self::Binary => "binary, changed",
+        }
+    }
+}
+
+/// The file menu's revert, by what reverting does: "Revert this file…", "Delete this
+/// file…" (the session made it), "Restore this file…" (the session removed it).
+pub fn revert_label(f: &low_types::FileChangeSummary) -> &'static str {
+    if f.deleted {
+        "Restore this file…"
+    } else if f.created {
+        "Delete this file…"
+    } else {
+        "Revert this file…"
+    }
+}
+
+/// An index row's two parts (6.1.5): the file's name, then its folder with a trailing
+/// `/` ("" at the top). `src/lexer.rs` → (`lexer.rs`, `src/`). Truncation eats the folder
+/// first, from its head.
+pub fn index_row(path: &str) -> (&str, &str) {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        Some(i) => (&trimmed[i + 1..], &trimmed[..=i]),
+        None => (trimmed, ""),
+    }
+}
+
+/// An index row's value for assistive technology: "changed, 21 added, 6 removed, 1 of 3
+/// hunks kept, 1 comment".
+pub fn index_value(
+    kind: FileKind,
+    added: u32,
+    removed: u32,
+    kept: usize,
+    hunks: Option<usize>,
+    comments: usize,
+) -> String {
+    let mut s = format!("{}, {added} added, {removed} removed", kind.spoken());
+    if let Some(n) = hunks.filter(|n| *n > 0) {
+        s.push_str(&format!(
+            ", {kept} of {n} {} kept",
+            plural(n, "hunk", "hunks")
+        ));
+    }
+    if comments > 0 {
+        s.push_str(&format!(
+            ", {comments} {}",
+            plural(comments, "comment", "comments")
+        ));
+    }
+    s
+}
+
+/// A hunk's header label (6.1.5, `review-labels.json`): the header's section (what follows
+/// the second `@@`) as an item's short name, then the function the change is in when that
+/// is another, joined by " · " ("impl Lexer · next"); else "line 40". `body` is the hunk's
+/// lines with their `+`, `-` or space, as [`hunk_key`] takes them; `line` is
+/// [`Hunk::line`].
+///
+/// An item's short name: a function is its name (`next`); `impl` keeps its type
+/// (`impl Lexer`, `impl Display for Token`); a type, a class, a module or a trait is its
+/// keyword and name (`struct Lexer`). Visibility and other modifiers are left out. A
+/// section that names no item is shown without its trailing `{` and white space. The
+/// function the change is in is the last item a line names up to the first changed line,
+/// that line included.
+pub fn hunk_label<'a>(context: &str, body: impl IntoIterator<Item = &'a str>, line: u32) -> String {
+    let section = {
+        let c = context.trim();
+        item(c).unwrap_or_else(|| c.trim_end_matches('{').trim_end().to_string())
+    };
+    let mut inner = None;
+    for l in body {
+        let (mark, code) = l.split_at(l.len().min(1));
+        if let Some(name) = item(code.trim()).filter(|_| matches!(mark, " " | "+" | "-")) {
+            inner = Some(name);
+        }
+        if matches!(mark, "+" | "-") {
+            break;
+        }
+    }
+    match (section.is_empty(), inner) {
+        (true, None) => format!("line {line}"),
+        (true, Some(f)) => f,
+        (false, Some(f)) if f != section => format!("{section} · {f}"),
+        (false, _) => section,
+    }
+}
+
+/// The short name of the item a line of code begins, if it begins one (see [`hunk_label`]).
+fn item(line: &str) -> Option<String> {
+    const MODIFIERS: [&str; 16] = [
+        "pub",
+        "export",
+        "default",
+        "async",
+        "static",
+        "unsafe",
+        "const",
+        "extern",
+        "public",
+        "private",
+        "protected",
+        "internal",
+        "open",
+        "final",
+        "override",
+        "abstract",
+    ];
+    const FUNCTIONS: [&str; 4] = ["fn", "func", "def", "function"];
+    const TYPES: [&str; 10] = [
+        "struct",
+        "enum",
+        "trait",
+        "class",
+        "mod",
+        "interface",
+        "protocol",
+        "extension",
+        "union",
+        "module",
+    ];
+    let mut rest = line;
+    loop {
+        let word_end = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let word = &rest[..word_end];
+        let mut after = &rest[word_end..];
+        if MODIFIERS.contains(&word) {
+            // `pub(crate)`, `extern "C"`.
+            if let Some(r) = after.strip_prefix('(') {
+                after = r.split_once(')').map_or("", |(_, r)| r);
+            }
+            let a = after.trim_start();
+            after = match a.strip_prefix('"') {
+                Some(r) => r.split_once('"').map_or("", |(_, r)| r),
+                None => a,
+            };
+            rest = after.trim_start();
+            if rest.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        let name = |s: &str| -> Option<String> {
+            let s = s.trim_start();
+            let end = s
+                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .unwrap_or(s.len());
+            (end > 0).then(|| s[..end].to_string())
+        };
+        if FUNCTIONS.contains(&word) && after.starts_with([' ', '\t']) {
+            return name(after);
+        }
+        if TYPES.contains(&word) && after.starts_with([' ', '\t']) {
+            return name(after).map(|n| format!("{word} {n}"));
+        }
+        if word == "impl" && (after.starts_with([' ', '\t', '<'])) {
+            let mut t = after.trim_start();
+            if t.starts_with('<') {
+                let mut depth = 0usize;
+                let mut cut = t.len();
+                for (i, c) in t.char_indices() {
+                    match c {
+                        '<' => depth += 1,
+                        '>' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                cut = i + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                t = t[cut..].trim_start();
+            }
+            let t = t.split(" where").next().unwrap_or(t);
+            let t = t.trim_end_matches('{').trim();
+            let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            return (!t.is_empty()).then(|| format!("impl {t}"));
+        }
+        return None;
+    }
+}
+
+/// A hunk's value for assistive technology: "Hunk 2 of 3, impl Lexer next, lines 58 to
+/// 68, 5 added, 3 removed".
+pub fn hunk_value(n: usize, of: usize, label: &str, h: &Hunk) -> String {
+    let span = h.span().replace('\u{2013}', " to ");
+    format!(
+        "Hunk {n} of {of}, {}, {span}, {} added, {} removed",
+        label.replace(" · ", " "),
+        h.added,
+        h.removed
+    )
+}
+
+/// The Review tab's view prefs (the view menu and review mode's layout control), saved with
+/// the window: `[review]` in `app.toml`, `WindowState.review` on the Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewPrefs {
+    /// Long lines wrap with a hanging indent (W); off, they scroll sideways.
+    pub wrap: bool,
+    /// Shared indentation is trimmed below `review_trim_below`.
+    pub trim: bool,
+    /// Review mode's diff layout.
+    pub split: Split,
+}
+
+impl Default for ReviewPrefs {
+    fn default() -> Self {
+        Self {
+            wrap: true,
+            trim: true,
+            split: Split::Auto,
+        }
+    }
+}
+
+impl ReviewPrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The trim, in columns, for a hunk's code lines at a width.
+    pub fn trim_for<'a>(&self, width: f32, lines: impl IntoIterator<Item = &'a str>) -> u16 {
+        if self.trim && trims_at(width) {
+            crate::format::common_indent(lines)
+        } else {
+            0
+        }
+    }
+}
+
+/// Review mode's "Unified | Split" control: `auto` splits from `review_split_from`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Split {
+    #[default]
+    Auto,
+    Unified,
+    Split,
+}
+
 /// A hunk, as kept marks name it: its file and [`hunk_key`].
 pub type HunkId = (String, String);
 
@@ -331,6 +768,8 @@ pub struct ReviewState {
     pub sessions: BTreeMap<SessionId, SessionReview>,
     /// Review mode: the tab takes the chat area's width; Esc returns (not kept).
     pub mode: bool,
+    /// The view prefs, saved in `app.toml`.
+    pub prefs: ReviewPrefs,
 }
 
 impl SessionReview {
@@ -394,6 +833,9 @@ pub enum ReviewAction {
     },
     /// The tab bar's review mode button, and Esc.
     Mode(bool),
+    /// The view menu's "Wrap long lines" (W) and "Trim shared indentation", and review
+    /// mode's "Unified | Split": saved with the window.
+    Prefs(ReviewPrefs),
 }
 
 /// Work for the frontend.
@@ -508,6 +950,12 @@ pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
             })];
         }
         ReviewAction::Mode(on) => r.mode = on,
+        ReviewAction::Prefs(p) => {
+            if r.prefs != p {
+                r.prefs = p;
+                return saved();
+            }
+        }
     }
     Vec::new()
 }
@@ -579,6 +1027,133 @@ mod tests {
             let n = case["comments"].as_u64().unwrap() as usize;
             assert_eq!(send_label(n), case["text"].as_str().unwrap());
         }
+    }
+
+    /// The design pass's words: `summaries_short` and `fractions` of review-message.json,
+    /// and every part of review-labels.json (LOW_BLESS=1 writes the latter's outputs).
+    #[test]
+    fn labels_and_short_words_are_the_fixture_s() {
+        use serde_json::json;
+        let doc = fixture();
+        for case in doc["summaries_short"].as_array().unwrap() {
+            let n = |k: &str| case[k].as_u64().map(|n| n as usize);
+            assert_eq!(
+                summary_short(n("kept").unwrap(), n("hunks"), n("files").unwrap()),
+                case["text"].as_str().unwrap(),
+                "{case}"
+            );
+        }
+        for case in doc["fractions"].as_array().unwrap() {
+            let n = |k: &str| case[k].as_u64().unwrap() as usize;
+            assert_eq!(
+                fraction(n("kept"), n("hunks")),
+                case["text"].as_str().unwrap()
+            );
+        }
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ui/review-labels.json");
+        let mut doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let bless = std::env::var_os("LOW_BLESS").is_some();
+        let mut wrong = Vec::new();
+        let mut check = |case: &mut Value, key: &str, got: Value| {
+            if bless {
+                case[key] = got;
+            } else if case[key] != got {
+                wrong.push(format!("{key} of {case}: got {got}"));
+            }
+        };
+        for case in doc["labels"].as_array_mut().unwrap() {
+            let body: Vec<String> = serde_json::from_value(case["body"].clone()).unwrap();
+            let got = hunk_label(
+                case["context"].as_str().unwrap(),
+                body.iter().map(String::as_str),
+                case["line"].as_u64().unwrap() as u32,
+            );
+            check(case, "label", json!(got));
+        }
+        for case in doc["index_rows"].as_array_mut().unwrap() {
+            let (name, folder) = index_row(case["path"].as_str().unwrap());
+            let (name, folder) = (name.to_string(), folder.to_string());
+            check(case, "name", json!(name));
+            check(case, "folder", json!(folder));
+        }
+        for case in doc["kinds"].as_array_mut().unwrap() {
+            let f = low_types::FileChangeSummary {
+                created: case["created"].as_bool().unwrap(),
+                deleted: case["deleted"].as_bool().unwrap(),
+                binary: case["binary"].as_bool().unwrap(),
+                ..Default::default()
+            };
+            check(case, "word", json!(FileKind::of(&f).word()));
+            check(case, "revert", json!(revert_label(&f)));
+        }
+        for case in doc["widths"].as_array_mut().unwrap() {
+            let w = case["width"].as_f64().unwrap() as f32;
+            let class = match ReviewWidth::of(w) {
+                ReviewWidth::Xs => "xs",
+                ReviewWidth::S => "s",
+                ReviewWidth::M => "m",
+                ReviewWidth::L => "l",
+            };
+            let c = ReviewWidth::of(w);
+            check(case, "class", json!(class));
+            check(case, "track_max", json!(c.track_max()));
+            check(case, "trims", json!(trims_at(w)));
+            check(case, "file_actions", json!(file_actions_at(w)));
+            let numbers = if c.two_numbers() { 2 } else { 1 };
+            check(case, "code_cols", json!(code_cols(w, 3, numbers)));
+        }
+        for case in doc["code_cols"].as_array_mut().unwrap() {
+            let n = |k: &str| case[k].as_u64().unwrap();
+            let got = code_cols(n("width") as f32, n("digits") as u32, n("numbers") as u8);
+            check(case, "cols", json!(got));
+        }
+        for case in doc["review_mode"].as_array_mut().unwrap() {
+            let w = case["width"].as_f64().unwrap() as f32;
+            check(case, "rail", json!(rail_at(w)));
+            check(case, "split", json!(split_at(w, Split::Auto)));
+        }
+        if bless {
+            let text = serde_json::to_string_pretty(&doc).unwrap() + "\n";
+            std::fs::write(&path, text).unwrap();
+        }
+        assert!(
+            wrong.is_empty(),
+            "review-labels.json differs (LOW_BLESS=1 cargo test -p low-view labels_and):\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// The plan's column table (plan-design-pass 1.7): 34, 42, 59 and 77 columns.
+    #[test]
+    fn code_columns_are_the_plan_s() {
+        assert_eq!(code_cols(300.0, 3, 1), 34);
+        assert_eq!(code_cols(360.0, 3, 1), 42);
+        assert_eq!(code_cols(480.0, 3, 1), 59);
+        assert_eq!(code_cols(640.0, 3, 2), 77);
+        assert_eq!(number_col_w(3), 32.0);
+        assert_eq!(
+            (digits(9), digits(10), digits(999), digits(1000)),
+            (1, 2, 3, 4)
+        );
+    }
+
+    #[test]
+    fn prefs_are_saved_when_they_change() {
+        let mut m = AppModel::new(true);
+        let off = ReviewPrefs {
+            wrap: false,
+            ..ReviewPrefs::default()
+        };
+        assert_eq!(
+            reduce(&mut m, ReviewAction::Prefs(off)),
+            vec![Effect::SaveState]
+        );
+        assert_eq!(reduce(&mut m, ReviewAction::Prefs(off)), vec![]);
+        assert_eq!(m.saved().review, off);
+        assert!(!split_at(2000.0, Split::Unified) && split_at(300.0, Split::Split));
     }
 
     #[test]

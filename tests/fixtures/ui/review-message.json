@@ -1,5 +1,5 @@
 {
-  "_comment": "The Review tab's words (plan-frontier 5.2, ui-spec.md 6.1.5 and 6.9): the one message \"Send n comments to LOW\" sends, from its drafts in file order then by line; the key of a hunk's kept mark (FNV-1a 64 over its body lines, each with its +, - or space prefix and a newline, the @@ header left out; 16 hex digits); the summary line and the send button's words. low_view::app::review and the Mac app's port both match it. A quote is the first line's text trimmed, cut at 80 characters with an ellipsis, fenced with two backticks when it holds one; a line with no text is not quoted; later lines of a comment are indented two spaces; a removed line is named by its old number with \"(removed)\".",
+  "_comment": "The Review tab's words (plan-frontier 5.2, ui-spec.md 6.1.5 and 6.9): the one message \"Send n comments to LOW\" sends, from its drafts in file order then by line; the key of a hunk's kept mark (FNV-1a 64 over its body lines, each with its +, - or space prefix and a newline, the @@ header left out; 16 hex digits); the summary line and the send button's words. low_view::app::review and the Mac app's port both match it. A quote is the first line's text trimmed, cut at 80 characters with an ellipsis, fenced with two backticks when it holds one; a line with no text is not quoted; later lines of a comment are indented two spaces; a removed line is named by its old number with \"(removed)\". `summaries_short`: the design pass's summary bar, summary_short(kept, hunks, files), with hunks null before any is counted; `fractions`: fraction(kept, hunks).",
   "messages": [
     {
       "name": "one comment (ui-spec.md 6.1.5)",
@@ -152,6 +152,78 @@
     {
       "comments": 3,
       "text": "Send 3 comments to LOW"
+    }
+  ],
+  "summaries_short": [
+    {
+      "kept": 2,
+      "hunks": 6,
+      "files": 4,
+      "text": "2 of 6 kept"
+    },
+    {
+      "kept": 0,
+      "hunks": 6,
+      "files": 4,
+      "text": "0 of 6 kept"
+    },
+    {
+      "kept": 6,
+      "hunks": 6,
+      "files": 4,
+      "text": "All 6 kept"
+    },
+    {
+      "kept": 1,
+      "hunks": 1,
+      "files": 1,
+      "text": "1 of 1 kept"
+    },
+    {
+      "kept": 0,
+      "hunks": null,
+      "files": 4,
+      "text": "4 files"
+    },
+    {
+      "kept": 0,
+      "hunks": null,
+      "files": 1,
+      "text": "1 file"
+    },
+    {
+      "kept": 0,
+      "hunks": 0,
+      "files": 2,
+      "text": "2 files"
+    },
+    {
+      "kept": 0,
+      "hunks": null,
+      "files": 0,
+      "text": ""
+    }
+  ],
+  "fractions": [
+    {
+      "kept": 2,
+      "hunks": 6,
+      "text": "2/6"
+    },
+    {
+      "kept": 0,
+      "hunks": 3,
+      "text": "0/3"
+    },
+    {
+      "kept": 3,
+      "hunks": 3,
+      "text": "3/3"
+    },
+    {
+      "kept": 5,
+      "hunks": 3,
+      "text": "3/3"
     }
   ]
 }
