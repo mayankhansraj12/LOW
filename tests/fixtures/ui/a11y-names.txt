@@ -49,26 +49,44 @@ Context
 Jump to latest
 Approval needed
 Question waiting
-{path}
-Revert this file
-Revert all
-Revert hunk
-Delete this file
-Diff of {path}
 Next hunk to review
+Review options
 Keep all
-Keep file
-Keep hunk
-Open {path}
+Revert all
+Wrap long lines
+Trim shared indentation
+Fold kept hunks
+Expand all
+Go to the file list
+Review mode
+Keyboard shortcuts
+All lines
 Added lines
 Removed lines
+Files
+{path}
+Open {path}
+File actions
+Keep file
+Keep hunk
+Revert this file
+Revert hunk
+Delete this file
+Restore this file
 Hunk at line {n}
+Diff of {path}
 Comment on line {n}
 Comment
 Save comment
 Discard comment
+Edit comment
+Delete comment
 Send comments to LOW
-Review mode
+Drafts
+Back to chat
+Diff layout
+Unified
+Split
 {text}
 Step actions
 Add a step

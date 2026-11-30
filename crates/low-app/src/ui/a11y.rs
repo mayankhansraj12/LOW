@@ -177,6 +177,34 @@ pub mod names {
     pub const SEND_COMMENTS: &str = "Send comments to LOW";
     /// The tab bar's toggle that gives Review the chat area's width.
     pub const REVIEW_MODE: &str = "Review mode";
+    // The design pass's Review (ui-spec.md 6.1.5 and 8.3).
+    /// The summary bar's view menu, and its items.
+    pub const REVIEW_OPTIONS: &str = "Review options";
+    pub const WRAP_LONG_LINES: &str = "Wrap long lines";
+    pub const TRIM_INDENT: &str = "Trim shared indentation";
+    pub const FOLD_KEPT: &str = "Fold kept hunks";
+    pub const EXPAND_ALL: &str = "Expand all";
+    pub const GO_TO_FILES: &str = "Go to the file list";
+    pub const KEYBOARD_SHORTCUTS: &str = "Keyboard shortcuts";
+    /// The file menu's radio group of lines: all, or only the added or removed ones.
+    pub const ALL_LINES: &str = "All lines";
+    /// The file index (a list).
+    pub const FILES: &str = "Files";
+    /// A file header's menu.
+    pub const FILE_ACTIONS: &str = "File actions";
+    /// The file header's revert for a file the session deleted.
+    pub const RESTORE_FILE: &str = "Restore this file";
+    /// A saved comment's buttons.
+    pub const EDIT_COMMENT: &str = "Edit comment";
+    pub const DELETE_COMMENT: &str = "Delete comment";
+    /// The send bar's popover of drafts.
+    pub const DRAFTS: &str = "Drafts";
+    /// Review mode's way back.
+    pub const BACK_TO_CHAT: &str = "Back to chat";
+    /// Review mode's layout control (a radio group) and its radios.
+    pub const DIFF_LAYOUT: &str = "Diff layout";
+    pub const UNIFIED: &str = "Unified";
+    pub const SPLIT: &str = "Split";
     /// A to-do row's hover menu in the Plan tab.
     pub const STEP_ACTIONS: &str = "Step actions";
     /// "+ Add a step…", and the field it opens.
@@ -213,7 +241,7 @@ pub mod names {
     pub const WATERFALL: &str = "Requests of this session";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 128] = [
+    pub const ALL: [&str; 146] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -265,26 +293,44 @@ pub mod names {
         JUMP_TO_LATEST,
         APPROVAL_NEEDED,
         QUESTION_WAITING,
-        FILE,
-        REVERT_FILE,
-        REVERT_ALL,
-        REVERT_HUNK,
-        DELETE_FILE,
-        DIFF,
         NEXT_HUNK,
+        REVIEW_OPTIONS,
         KEEP_ALL,
-        KEEP_FILE,
-        KEEP_HUNK,
-        OPEN_PATH,
+        REVERT_ALL,
+        WRAP_LONG_LINES,
+        TRIM_INDENT,
+        FOLD_KEPT,
+        EXPAND_ALL,
+        GO_TO_FILES,
+        REVIEW_MODE,
+        KEYBOARD_SHORTCUTS,
+        ALL_LINES,
         ADDED_LINES,
         REMOVED_LINES,
+        FILES,
+        FILE,
+        OPEN_PATH,
+        FILE_ACTIONS,
+        KEEP_FILE,
+        KEEP_HUNK,
+        REVERT_FILE,
+        REVERT_HUNK,
+        DELETE_FILE,
+        RESTORE_FILE,
         HUNK,
+        DIFF,
         COMMENT_ON_LINE,
         COMMENT,
         SAVE_COMMENT,
         DISCARD_COMMENT,
+        EDIT_COMMENT,
+        DELETE_COMMENT,
         SEND_COMMENTS,
-        REVIEW_MODE,
+        DRAFTS,
+        BACK_TO_CHAT,
+        DIFF_LAYOUT,
+        UNIFIED,
+        SPLIT,
         TODO_ITEM,
         STEP_ACTIONS,
         ADD_STEP,

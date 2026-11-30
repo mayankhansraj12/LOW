@@ -202,6 +202,34 @@ public enum A11y {
     public static let sendComments = "Send comments to LOW"
     /// The tab bar's toggle that gives Review the chat area's width.
     public static let reviewMode = "Review mode"
+    // The design pass's Review (ui-spec.md 6.1.5 and 8.3).
+    /// The summary bar's view menu, and its items.
+    public static let reviewOptions = "Review options"
+    public static let wrapLongLines = "Wrap long lines"
+    public static let trimSharedIndentation = "Trim shared indentation"
+    public static let foldKeptHunks = "Fold kept hunks"
+    public static let expandAll = "Expand all"
+    public static let goToTheFileList = "Go to the file list"
+    public static let keyboardShortcuts = "Keyboard shortcuts"
+    /// The file menu's radio group of lines: all, or only the added or removed ones.
+    public static let allLines = "All lines"
+    /// The file index (a list).
+    public static let files = "Files"
+    /// A file header's menu.
+    public static let fileActions = "File actions"
+    /// The file header's revert for a file the session deleted.
+    public static let restoreThisFile = "Restore this file"
+    /// A saved comment's buttons.
+    public static let editComment = "Edit comment"
+    public static let deleteComment = "Delete comment"
+    /// The send bar's popover of drafts.
+    public static let drafts = "Drafts"
+    /// Review mode's way back.
+    public static let backToChat = "Back to chat"
+    /// Review mode's layout control (a radio group) and its radios.
+    public static let diffLayout = "Diff layout"
+    public static let unified = "Unified"
+    public static let split = "Split"
     /// A to-do row's hover menu in the Plan tab.
     public static let stepActions = "Step actions"
     /// "+ Add a step…", and the field it opens.
@@ -246,10 +274,13 @@ public enum A11y {
         deny, stopTurn, allowForSession, allowToolTemplate, questionCardTemplate, optionTemplate,
         message, add, permissionMode, model, reasoningEffort, allowEverything,
         stopAllowingEverything, send, stop, takeBack, plan, textTemplate, context, jumpToLatest,
-        approvalNeeded, questionWaiting, pathTemplate, revertThisFile, revertAll, revertHunk,
-        deleteThisFile, diffTemplate, nextHunkToReview, keepAll, keepFile, keepHunk,
-        openPathTemplate, addedLines, removedLines, hunkTemplate, commentOnLineTemplate, comment,
-        saveComment, discardComment, sendComments, reviewMode, todoTemplate, stepActions, addAStep,
+        approvalNeeded, questionWaiting, nextHunkToReview, reviewOptions, keepAll, revertAll,
+        wrapLongLines, trimSharedIndentation, foldKeptHunks, expandAll, goToTheFileList,
+        reviewMode, keyboardShortcuts, allLines, addedLines, removedLines, files, pathTemplate,
+        openPathTemplate, fileActions, keepFile, keepHunk, revertThisFile, revertHunk,
+        deleteThisFile, restoreThisFile, hunkTemplate, diffTemplate, commentOnLineTemplate,
+        comment, saveComment, discardComment, editComment, deleteComment, sendComments, drafts,
+        backToChat, diffLayout, unified, split, todoTemplate, stepActions, addAStep,
         step, revisePlan, memory, progressTemplate, working, fits, tight, tooBig, commandPalette,
         search, results, terminalView, backToSessions, general, appearance, providers, permissions,
         mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
