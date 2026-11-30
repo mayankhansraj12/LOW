@@ -280,11 +280,14 @@ public struct Categories: Codable, Hashable, Sendable {
     public var thinking = 0
     public var toolResults = 0
     public var images = 0
+    /// Attached files ("Attached files"); `nil` when none.
+    public var files: Int?
 
     public init() {}
 
     public var total: Int {
         system + tools + memory + pins + user + assistant + thinking + toolResults + images
+            + (files ?? 0)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -297,6 +300,7 @@ public struct Categories: Codable, Hashable, Sendable {
         case thinking
         case toolResults = "tool_results"
         case images
+        case files
     }
 }
 
@@ -316,6 +320,8 @@ public struct ContextMeter: Codable, Hashable, Sendable {
     public var warnAt = 0
     public var compactAt = 0
     public var epoch = 0
+    /// Bytes the epoch's attached files add to each request; `nil` when none.
+    public var filesBytes: Int?
 
     public init() {}
 
@@ -333,6 +339,7 @@ public struct ContextMeter: Codable, Hashable, Sendable {
         case warnAt = "warn_at"
         case compactAt = "compact_at"
         case epoch
+        case filesBytes = "files_bytes"
     }
 }
 

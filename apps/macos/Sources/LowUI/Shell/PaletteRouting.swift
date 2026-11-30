@@ -103,7 +103,7 @@ public enum PaletteRoute: Hashable, Sendable {
         "transcript.latest": .latest, "transcript.prev_user": .previousUserMessage,
         "transcript.next_user": .nextUserMessage, "reply.copy": .copyReply,
         "approval.allow_once": .allowOnce, "approval.allow_always": .allowAlways,
-        "approval.deny": .deny, "composer.attach_image": .attachImage,
+        "approval.deny": .deny, "composer.attach": .attachImage,
         "queued.send_now": .sendQueuedNow,
     ]
 

@@ -12,6 +12,8 @@ public enum HostEvent: Sendable, Equatable {
     case termExit(TermExit)
     /// Another LOW process asked the app to open something or come to the front.
     case external(ExternalRequest)
+    /// How far staging an attached file has got (`attach.progress`).
+    case attachProgress(AttachProgress)
     /// The host exited or could not start. `stderrTail` holds its last lines of output.
     case disconnected(reason: String, stderrTail: [String])
     /// A new host answered `hello` after a disconnect: reopen and re-attach sessions.
@@ -26,6 +28,7 @@ public enum HostEvent: Sendable, Equatable {
         case .jobEvent(let j): self = .job(j)
         case .termExit(let x): self = .termExit(x)
         case .hostExternal(let r): self = .external(r)
+        case .attachProgress(let p): self = .attachProgress(p)
         case .unknown: return nil
         }
     }

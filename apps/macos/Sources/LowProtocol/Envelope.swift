@@ -88,12 +88,15 @@ public enum HostNotification: Codable, Hashable, Sendable {
     case termExit(TermExit)
     /// Another LOW process asked the app to open something or come to the front.
     case hostExternal(ExternalRequest)
+    /// How far `attach.stage` has got with one file.
+    case attachProgress(AttachProgress)
     /// A notification this client does not know; ignore it.
     case unknown(method: String)
 
     /// Every notification method of protocol 1.
     public static let methods = [
         "app.event", "session.update", "term.frame", "job.event", "host.external",
+        "attach.progress",
     ]
 
     enum Keys: String, CodingKey {
@@ -113,6 +116,8 @@ public enum HostNotification: Codable, Hashable, Sendable {
         case "term.exit": self = .termExit(try c.decode(TermExit.self, forKey: .params))
         case "host.external":
             self = .hostExternal(try c.decode(ExternalRequest.self, forKey: .params))
+        case "attach.progress":
+            self = .attachProgress(try c.decode(AttachProgress.self, forKey: .params))
         default: self = .unknown(method: method)
         }
     }
@@ -138,6 +143,9 @@ public enum HostNotification: Codable, Hashable, Sendable {
         case .hostExternal(let r):
             try c.encode("host.external", forKey: .method)
             try c.encode(r, forKey: .params)
+        case .attachProgress(let p):
+            try c.encode("attach.progress", forKey: .method)
+            try c.encode(p, forKey: .params)
         case .unknown(let method):
             try c.encode(method, forKey: .method)
             try c.encode(Empty(), forKey: .params)

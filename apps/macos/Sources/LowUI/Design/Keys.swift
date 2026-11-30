@@ -325,7 +325,8 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
     case previousUserMessage = "transcript.prev_user"
     case nextUserMessage = "transcript.next_user"
     case copyReply = "reply.copy"
-    case attachImage = "composer.attach_image"
+    /// `composer.attach`, "Attach files" (`composer.attach_image` is its older name).
+    case attachImage = "composer.attach"
     case allowOnce = "approval.allow_once"
     case allowAlways = "approval.allow_always"
     case deny = "approval.deny"

@@ -392,7 +392,7 @@ struct ShellViewTests {
         // Fork is Session › Fork (F5-08). The composer's two are the session's (F5-05,
         // F5-07); until it routes them they are listed and do nothing.
         #expect(PaletteRoute.of(.action("session.fork")) == .command(.fork))
-        let pending: Set<String> = ["composer.attach_image", "queued.send_now"]
+        let pending: Set<String> = ["composer.attach", "composer.files", "queued.send_now"]
         let unserved = PaletteAction.all.filter { $0.step == nil }.map(\.id).filter {
             PaletteRoute.of(.action($0)) == .none && !pending.contains($0)
         }

@@ -152,17 +152,23 @@ public struct SendParams: Codable, Hashable, Sendable {
     /// Images as files on this computer: the host reads each and checks it is a PNG or
     /// JPEG of at most 5 MB. A pasted image is written to `<cache>/paste/` first.
     public var images: [ImageRef]
+    /// Files staged with `attach.stage`, in the tray's order, each in the form chosen.
+    public var files: [FileSend]
 
-    public init(id: SessionID, text: String, images: [ImageRef] = []) {
+    public init(
+        id: SessionID, text: String, images: [ImageRef] = [], files: [FileSend] = []
+    ) {
         self.id = id
         self.text = text
         self.images = images
+        self.files = files
     }
 
     enum CodingKeys: String, CodingKey {
         case id
         case text
         case images
+        case files
     }
 
     public init(from decoder: any Decoder) throws {
@@ -170,6 +176,7 @@ public struct SendParams: Codable, Hashable, Sendable {
         id = try c.decode(SessionID.self, forKey: .id)
         text = try c.decode(String.self, forKey: .text)
         images = try c.decodeIfPresent([ImageRef].self, forKey: .images) ?? []
+        files = try c.decodeIfPresent([FileSend].self, forKey: .files) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -177,6 +184,7 @@ public struct SendParams: Codable, Hashable, Sendable {
         try c.encode(id, forKey: .id)
         try c.encode(text, forKey: .text)
         if !images.isEmpty { try c.encode(images, forKey: .images) }
+        if !files.isEmpty { try c.encode(files, forKey: .files) }
     }
 }
 
@@ -247,6 +255,8 @@ public struct RefList: Codable, Hashable, Sendable {
 public enum RefKind: String, WireEnum {
     case turn
     case call
+    /// An attached file, `#6.f1`; its `title` is the file's name.
+    case file
     case unknown
 }
 

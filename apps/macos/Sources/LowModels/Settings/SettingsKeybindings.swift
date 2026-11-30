@@ -88,7 +88,8 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
             "transcript.prev_user", "Previous message of yours", .session, ["alt+up"]),
         SettingsShortcut("transcript.next_user", "Next message of yours", .session, ["alt+down"]),
         SettingsShortcut("reply.copy", "Copy the last reply", .session, ["cmd+shift+c"]),
-        SettingsShortcut("composer.attach_image", "Attach an image", .session, ["cmd+shift+i"]),
+        SettingsShortcut("composer.attach", "Attach files", .session, ["cmd+shift+i"]),
+        SettingsShortcut("composer.files", "Go to the attached files", .session, []),
         SettingsShortcut(
             "queued.send_now", "Send the queued message now", .session, []),
         // Approvals

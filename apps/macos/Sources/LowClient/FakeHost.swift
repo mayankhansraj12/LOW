@@ -85,6 +85,84 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         }
     }
 
+    /// The files of `attach.jsonl`: a PDF and a pasted image, as `attach.stage` answers them.
+    public static let demoFiles: [StagedFile] = [
+        StagedFile(
+            blob: String(repeating: "9f2c", count: 16), name: "report.pdf",
+            mediaType: "application/pdf", kind: .pdf, bytes: 1_843_200,
+            facts: FileFacts(pages: 120, textLayer: true, textBytes: 318_800)),
+        StagedFile(
+            blob: String(repeating: "41aa", count: 16), name: "Pasted image",
+            mediaType: "image/png", kind: .image, bytes: 412_300,
+            facts: FileFacts(width: 3840, height: 2160)),
+    ]
+
+    /// Answer the `attach.*` methods as `attach.jsonl` does. `attach.stage` gives each file
+    /// asked for one of `files` in turn, under the name asked or the path's own, and
+    /// refuses a video as the host would; `attach.plan` answers each blob's plan from
+    /// `plans` (a plain "as it is" plan when it has none) and their total; the rest answer
+    /// the fixture's values.
+    public func replyAttach(
+        files: [StagedFile] = FakeHost.demoFiles, plans: [String: FilePlan] = [:]
+    ) {
+        on(RPC.AttachStage.self) { params in
+            let outcomes = params.files.enumerated().map { i, f -> StageOutcome in
+                let name = f.name ?? URL(fileURLWithPath: f.path).lastPathComponent
+                let ext = URL(fileURLWithPath: f.path).pathExtension.lowercased()
+                if ["mp4", "mov", "m4v"].contains(ext) {
+                    return StageOutcome(
+                        token: f.token,
+                        refused: "\(name) is a video. LOW does not read audio or video.")
+                }
+                var file = files[i % max(files.count, 1)]
+                file.name = name
+                return StageOutcome(token: f.token, file: file)
+            }
+            return Staged(files: outcomes)
+        }
+        on(RPC.AttachAgain.self) { params in
+            guard let file = files.first(where: { $0.blob == params.blob }) else {
+                throw RPCError(.badParams, "That file is no longer on this computer.")
+            }
+            return file
+        }
+        on(RPC.AttachPlan.self) { params in
+            let out = params.files.map { send -> FilePlan in
+                if let plan = plans[send.blob] { return plan }
+                let file = files.first { $0.blob == send.blob }
+                return FilePlan(
+                    sent: .native, tokens: 1_600, bytes: file?.bytes ?? 0,
+                    facts: file?.name ?? "", level: .info)
+            }
+            let tokens = out.reduce(0) { $0 + $1.tokens }
+            let fits = !out.contains { $0.level != .info }
+            return AttachPlanned(
+                plans: out,
+                total: FileTotal(
+                    files: out.count, tokens: tokens, bytes: out.reduce(0) { $0 + $1.bytes },
+                    line: "\(out.count) \(out.count == 1 ? "file" : "files")", fits: fits))
+        }
+        on(RPC.AttachPreview.self) { params in
+            PathResult(path: "/tmp/low-preview/\(params.blob)/\(params.name)")
+        }
+        on(RPC.AttachText.self) { params in
+            let from = params.pages?.first ?? params.lines?.first ?? 1
+            let to = params.pages?.last ?? params.lines?.last ?? from
+            return AttachTextPart(
+                text: "3. Findings\nThe retry step cut failed uploads by a third…", from: from,
+                to: to, of: 120)
+        }
+        on(RPC.AttachPage.self) { params in
+            PathResult(path: "/tmp/low-preview/\(params.blob)/page-\(params.page).jpg")
+        }
+        reply(RPC.AttachRemove.self, with: Empty())
+        reply(
+            RPC.AttachUsageQuery.self,
+            with: AttachUsage(
+                files: 37, bytes: 224_395_264, unusedFiles: 12, unusedBytes: 83_886_080))
+        reply(RPC.AttachSweep.self, with: AttachSwept(removed: 12, bytes: 83_886_080))
+    }
+
     /// Answer `usage.summary` from `summary` for the range each query asks (bug 16): the
     /// query's own `from` and `to`, else its range ending on the summary's last day (Today
     /// 1 day, Week 7, Month 30, Year 365, All the summary's own span). The answer carries

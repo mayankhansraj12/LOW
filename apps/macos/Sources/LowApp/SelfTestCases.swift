@@ -40,6 +40,7 @@ extension SelfTest {
         case .job: "job"
         case .termExit: "term.exit"
         case .external: "external"
+        case .attachProgress: "attach.progress"
         case .disconnected: "disconnected"
         case .reconnected: "reconnected"
         }

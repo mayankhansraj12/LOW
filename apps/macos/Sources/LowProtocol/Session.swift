@@ -201,6 +201,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// Assistant cells: the pages the answer cited, once per URL in the order first cited
     /// (the "Sources" row under it); `nil` when none. It comes with the `put`.
     public var sources: [WebSource]?
+    /// User cells: the files attached to the message, in order, for the group above its
+    /// bubble (`images` counts only old inline images); `nil` when none.
+    public var files: [FileCard]?
 
     public var id: Int { index }
 
@@ -210,7 +213,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
         handle: String? = nil, images: Int? = nil, steered: Bool = false,
-        search: WebSearch? = nil, sources: [WebSource]? = nil
+        search: WebSearch? = nil, sources: [WebSource]? = nil, files: [FileCard]? = nil
     ) {
         self.index = index
         self.version = version
@@ -232,6 +235,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.steered = steered
         self.search = search
         self.sources = sources
+        self.files = files
     }
 
     enum CodingKeys: String, CodingKey {
@@ -255,6 +259,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case steered
         case search
         case sources
+        case files
     }
 
     public init(from decoder: any Decoder) throws {
@@ -281,6 +286,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         // A host from before web searches leaves both out.
         search = try c.decodeIfPresent(WebSearch.self, forKey: .search)
         sources = try c.decodeIfPresent([WebSource].self, forKey: .sources)
+        // A host from before attachments leaves it out.
+        files = try c.decodeIfPresent([FileCard].self, forKey: .files)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -305,6 +312,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         if steered { try c.encode(true, forKey: .steered) }
         try c.encodeIfPresent(search, forKey: .search)
         try c.encodeIfPresent(sources, forKey: .sources)
+        try c.encodeIfPresent(files, forKey: .files)
     }
 }
 
@@ -715,6 +723,11 @@ public struct Status: Codable, Hashable, Sendable {
     public var profile: String?
     /// Whether the model reads images; `nil` when not known (offer none).
     public var vision: Bool?
+    /// Whether the model reads a PDF itself; `nil` when not known.
+    public var pdf: Bool?
+    /// What the model takes of attached files, for planning a tray; `nil` from a host that
+    /// does not say.
+    public var inputs: InputLimits?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -724,7 +737,8 @@ public struct Status: Codable, Hashable, Sendable {
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
         autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
-        price: Rate? = nil, profile: String? = nil, vision: Bool? = nil
+        price: Rate? = nil, profile: String? = nil, vision: Bool? = nil, pdf: Bool? = nil,
+        inputs: InputLimits? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -748,6 +762,8 @@ public struct Status: Codable, Hashable, Sendable {
         self.price = price
         self.profile = profile
         self.vision = vision
+        self.pdf = pdf
+        self.inputs = inputs
     }
 
     enum CodingKeys: String, CodingKey {
@@ -773,6 +789,8 @@ public struct Status: Codable, Hashable, Sendable {
         case price
         case profile
         case vision
+        case pdf
+        case inputs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -800,6 +818,8 @@ public struct Status: Codable, Hashable, Sendable {
         price = try c.decodeIfPresent(Rate.self, forKey: .price)
         profile = try c.decodeIfPresent(String.self, forKey: .profile)
         vision = try c.decodeIfPresent(Bool.self, forKey: .vision)
+        pdf = try c.decodeIfPresent(Bool.self, forKey: .pdf)
+        inputs = try c.decodeIfPresent(InputLimits.self, forKey: .inputs)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -826,6 +846,8 @@ public struct Status: Codable, Hashable, Sendable {
         try c.encodeIfPresent(price, forKey: .price)
         try c.encodeIfPresent(profile, forKey: .profile)
         try c.encodeIfPresent(vision, forKey: .vision)
+        try c.encodeIfPresent(pdf, forKey: .pdf)
+        try c.encodeIfPresent(inputs, forKey: .inputs)
     }
 }
 

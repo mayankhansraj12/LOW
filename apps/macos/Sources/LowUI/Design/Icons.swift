@@ -62,6 +62,7 @@ public enum Icon: String, CaseIterable, Hashable, Sendable {
     case undo
     case usage
     case image
+    case paperclip
     case fork
     case skill
     case globe

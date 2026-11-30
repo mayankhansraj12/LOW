@@ -1525,7 +1525,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 window.setView(.rich, for: exit.id)
             case .external(let request):
                 receiveExternal(request)
-            case .session, .term, .job:
+            case .session, .term, .job, .attachProgress:
                 break
             }
             if case .app(.status(let id, let status, _)) = event, before?.status != status {

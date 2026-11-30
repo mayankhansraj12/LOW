@@ -39,6 +39,8 @@ public enum AppCommand: Hashable, Sendable {
     case compact
     case rewindLastTurn
     case rename
+    /// Session › Attach Files… (⇧⌘I): the chooser, for the composer of the session on screen.
+    case attachFiles
     /// Session › Fork (F5-08): a copy of the session on screen, which then shows.
     case fork
     case archive
@@ -147,6 +149,7 @@ public enum AppMenu {
         (
             .session,
             [
+                [AppMenuItem(.attachFiles, "Attach Files…", action: .attachImage)],
                 [
                     AppMenuItem(.stop, "Stop"),
                     AppMenuItem(.nextMode, "Next Mode"),
@@ -217,7 +220,7 @@ public enum AppMenu {
                     .effortChoices != nil
         case .newSession, .newSessionIn, .addProject: return connected
         case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
-            .rewindLastTurn, .rename, .archive:
+            .rewindLastTurn, .rename, .archive, .attachFiles:
             return session
         case .fork: return session && connected
         case .models, .usage: return model.route != .onboarding
@@ -312,6 +315,10 @@ public enum AppMenu {
             Task { await model.request(.rewindLastTurn) }
         case .rename:
             if let selected { Task { await model.startRename(selected) } }
+        case .attachFiles:
+            if let selected, let session = model.sessions.model(for: selected) {
+                AddButton.pickImages(into: session.composer)
+            }
         case .fork:
             if let selected { Task { await model.fork(selected) } }
         case .archive:

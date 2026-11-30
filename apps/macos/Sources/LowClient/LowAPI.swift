@@ -105,6 +105,14 @@ extension LowClient {
             SendParams(id: id, text: text, images: images.map { ImageRef(path: $0) }))
     }
 
+    /// A message with staged files (`stage`), each in the form the user chose. The engine
+    /// plans them again: when one can no longer go, nothing is sent and a notice says why.
+    public func send(_ id: SessionID, text: String, files: [FileSend]) async throws
+        -> SendResult
+    {
+        try await call(RPC.SessionSend.self, SendParams(id: id, text: text, files: files))
+    }
+
     public func op(_ id: SessionID, _ op: Op) async throws {
         _ = try await call(RPC.SessionOp.self, OpParams(id: id, op: op))
     }
@@ -418,5 +426,57 @@ extension LowClient {
     /// Start reading older sessions' usage into the history (a `usage_import` job).
     public func importUsage() async throws -> Job {
         try await startJob(.usageImport)
+    }
+
+    // MARK: Attached files
+
+    /// Copy files into the store and read them; each answers its file or why it was
+    /// refused. `attach.progress` events come meanwhile, by `token`.
+    public func stage(_ files: [StageFile]) async throws -> [StageOutcome] {
+        try await call(RPC.AttachStage.self, StageParams(files: files)).files
+    }
+
+    /// A stored file again ("Attach again").
+    public func attachAgain(blob: String) async throws -> StagedFile {
+        try await call(RPC.AttachAgain.self, BlobParams(blob: blob))
+    }
+
+    /// How each file would go to the session's model (or `model` before a session is
+    /// open), and what the tray costs.
+    public func plan(_ id: SessionID?, model: String? = nil, files: [FileSend]) async throws
+        -> AttachPlanned
+    {
+        try await call(RPC.AttachPlan.self, AttachPlanParams(id: id, model: model, files: files))
+    }
+
+    /// A path to a stored file under `name`, for Quick Look.
+    public func previewPath(blob: String, name: String) async throws -> String {
+        try await call(RPC.AttachPreview.self, PreviewParams(blob: blob, name: name)).path
+    }
+
+    /// What the model was given of some pages or lines of a file.
+    public func fileText(
+        blob: String, pages: ClosedRange<Int>? = nil, lines: ClosedRange<Int>? = nil
+    ) async throws -> AttachTextPart {
+        try await call(RPC.AttachText.self, TextParams(blob: blob, pages: pages, lines: lines))
+    }
+
+    /// A PDF page drawn within `edge` px; `unsupported` from a host without the renderer.
+    public func page(blob: String, page: Int, edge: Int) async throws -> String {
+        try await call(RPC.AttachPage.self, PageParams(blob: blob, page: page, edge: edge)).path
+    }
+
+    /// "Remove from LOW…".
+    public func removeFile(blob: String) async throws {
+        _ = try await call(RPC.AttachRemove.self, BlobParams(blob: blob))
+    }
+
+    public func attachUsage() async throws -> AttachUsage {
+        try await call(RPC.AttachUsageQuery.self)
+    }
+
+    /// "Clean up…": remove the stored files no chat uses.
+    public func sweepFiles() async throws -> AttachSwept {
+        try await call(RPC.AttachSweep.self)
     }
 }

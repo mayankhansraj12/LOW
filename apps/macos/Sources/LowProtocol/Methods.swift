@@ -477,6 +477,68 @@ public enum RPC {
         public static var timeout: Duration { .seconds(20) }
     }
 
+    /// Copy files into the store and read them; 120 s for large PDFs.
+    public enum AttachStage: RPCMethod {
+        public typealias Params = StageParams
+        public typealias Result = Staged
+        public static let name = "attach.stage"
+        public static var timeout: Duration { .seconds(120) }
+    }
+
+    /// A stored file again ("Attach again").
+    public enum AttachAgain: RPCMethod {
+        public typealias Params = BlobParams
+        public typealias Result = StagedFile
+        public static let name = "attach.again"
+    }
+
+    /// How each file would go to a session's model, and what the tray costs.
+    public enum AttachPlan: RPCMethod {
+        public typealias Params = AttachPlanParams
+        public typealias Result = AttachPlanned
+        public static let name = "attach.plan"
+    }
+
+    /// A path to a stored file under its own name, for Quick Look.
+    public enum AttachPreview: RPCMethod {
+        public typealias Params = PreviewParams
+        public typealias Result = PathResult
+        public static let name = "attach.preview"
+    }
+
+    /// What the model was given of some pages or lines.
+    public enum AttachText: RPCMethod {
+        public typealias Params = TextParams
+        public typealias Result = AttachTextPart
+        public static let name = "attach.text"
+    }
+
+    /// A PDF page drawn as an image; `unsupported` without the renderer.
+    public enum AttachPage: RPCMethod {
+        public typealias Params = PageParams
+        public typealias Result = PathResult
+        public static let name = "attach.page"
+    }
+
+    /// "Remove from LOW…".
+    public enum AttachRemove: RPCMethod {
+        public typealias Params = BlobParams
+        public typealias Result = Empty
+        public static let name = "attach.remove"
+    }
+
+    public enum AttachUsageQuery: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = AttachUsage
+        public static let name = "attach.usage"
+    }
+
+    public enum AttachSweep: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = AttachSwept
+        public static let name = "attach.sweep"
+    }
+
     /// Every method, in the order of the protocol document.
     public static let all: [any RPCMethod.Type] = [
         Hello.self, Shutdown.self, UIVisible.self,
@@ -501,6 +563,9 @@ public enum RPC {
         AppDiagnostics.self,
         UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
         UsageUpdatePrices.self,
+        AttachStage.self, AttachAgain.self, AttachPlan.self, AttachPreview.self,
+        AttachText.self, AttachPage.self, AttachRemove.self, AttachUsageQuery.self,
+        AttachSweep.self,
     ]
 
     /// The method with this name, if protocol 1 has it.

@@ -69,8 +69,10 @@ extension PaletteAction {
         PaletteAction(
             "reply.copy", "Copy the last reply", icon: "copy", hasShortcut: true, needs: .session),
         PaletteAction(
-            "composer.attach_image", "Attach an image", icon: "image", hasShortcut: true,
+            "composer.attach", "Attach files", icon: "paperclip", hasShortcut: true,
             needs: .session),
+        PaletteAction(
+            "composer.files", "Go to the attached files", icon: "paperclip", needs: .session),
         // A message can be waiting only while a turn runs.
         PaletteAction(
             "queued.send_now", "Send the queued message now", icon: "arrow_up", needs: .turn),
