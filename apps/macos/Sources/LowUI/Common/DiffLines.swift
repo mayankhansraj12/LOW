@@ -219,7 +219,8 @@ struct DiffMetrics: Equatable {
 
     @MainActor private static var advances: [CGFloat: CGFloat] = [:]
 
-    /// The code font's advance at a size: 7.22 at 12 pt.
+    /// The code font's own advance at a size, measured: SF Mono is 7.42 at 12 pt on macOS
+    /// 26 (the shared column advance is 7.22; `tracking` makes up the difference).
     @MainActor static func advance(_ size: CGFloat) -> CGFloat {
         if let known = advances[size] { return known }
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)

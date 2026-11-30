@@ -425,7 +425,10 @@ pub fn split_at(pane_width: f32, split: Split) -> bool {
     }
 }
 
-/// The code font's advance at 12 pt (SF Mono and Hack): columns are counted with it.
+/// The code column's advance at 12 pt: columns are counted with it, so both apps break a
+/// line at the same column. It is Hack's own (egui); the Mac draws SF Mono, whose advance
+/// differs by version (7.42 at 12 pt on macOS 26), at this advance with tracking, as the
+/// lead decided at the D1 close (a 2.7 % squeeze, not seen at 12 pt).
 pub const CODE_ADVANCE: f32 = 7.22;
 /// The marker column ("+", "−", or the comment button).
 pub const MARKER_W: f32 = 12.0;
