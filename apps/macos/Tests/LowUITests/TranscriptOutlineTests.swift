@@ -53,7 +53,7 @@ struct TranscriptOutlineTests {
                 "  text | attached @src/parse.rs (58 of 58 lines)",
                 "  button | Updated the plan | 1 action | collapsed",
                 "  item | LOW | number rejects a leading zero on purpose, but the test expects 007 to parse as 7…",
-                "  button | number rejects a leading zero on purpose, but the test expects 007 to parse as 7 | l…",
+                "  button | Edited src/parse.rs | live · 1 of 2 | expanded",
                 "  button | edit src/parse.rs | waiting for approval",
                 "  button | Approval needed",
             ])
@@ -72,7 +72,7 @@ struct TranscriptOutlineTests {
                 "  text | attached @src/parse.rs (58 of 58 lines)",
                 "  button | Updated the plan | 1 action | collapsed",
                 "  item | LOW | number rejects a leading zero on purpose, but the test expects 007 to parse as 7…",
-                "  button | number rejects a leading zero on purpose, but the test expects 007 to parse as 7 | 5…",
+                "  button | Edited src/parse.rs, used 2 tools, ran 2 commands | 5 actions · 0:01 | collapsed",
                 "  item | LOW | What changed\\n1. number no longer rejects a leading zero, so 007 parses as 7.\\n2…",
             ])
     }
@@ -100,7 +100,7 @@ struct TranscriptOutlineTests {
                 "  item | LOW | Which inputs should it cover?",
                 "  item | You | 1 KB and 1 MB of repeated `ab`.",
                 "  item | LOW | I'll add a [[bench]] entry and a benchmark file.",
-                "  button | I'll add a [[bench]] entry and a benchmark file | 3 actions · 0:02 | collapsed",
+                "  button | Edited 2 files, ran cargo bench --bench many0 | 3 actions · 0:02 | collapsed",
                 "  item | LOW | Added benches/many0.rs. On this machine:\\ninput | time per run\\n1 KB | 2.07 µs\\n…",
             ])
         replay.play()

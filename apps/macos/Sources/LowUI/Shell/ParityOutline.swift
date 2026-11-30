@@ -100,6 +100,33 @@ public enum ParityOutline {
         return out
     }
 
+    /// The workspace's Review tab panel, compared on its own with `outline-review.txt`
+    /// (`low_view::outline::REVIEW_PANEL`), so the two apps' Review tabs change one at a
+    /// time in wave D1.
+    public static let reviewPanel = "tab-panel Review"
+
+    /// The lines without what nests under the first one that is `head` (role and name);
+    /// the line itself stays (`low_view::outline::without_subtree`).
+    public static func withoutSubtree(_ lines: [Line], head: String) -> [Line] {
+        guard let at = lines.firstIndex(where: { $0.role + " " + $0.name == head }) else {
+            return lines
+        }
+        let rest = lines[(at + 1)...].drop { $0.depth > lines[at].depth }
+        return Array(lines[...at]) + rest
+    }
+
+    /// The subtree `withoutSubtree` leaves out, with its head, moved to depth 0
+    /// (`low_view::outline::subtree`); empty when there is none.
+    public static func subtree(_ lines: [Line], head: String) -> [Line] {
+        guard let at = lines.firstIndex(where: { $0.role + " " + $0.name == head }) else {
+            return []
+        }
+        let d = lines[at].depth
+        return ([lines[at]] + lines[(at + 1)...].prefix { $0.depth > d }).map {
+            Line(depth: $0.depth - d, role: $0.role, name: $0.name, only: $0.only)
+        }
+    }
+
     /// The lines the Mac app must produce, as text (`low_view::outline::for_platform`).
     public static func forMac(_ lines: [Line]) -> [String] {
         lines.filter { $0.only == nil || $0.only == "mac" }.map(\.description)

@@ -83,7 +83,38 @@ struct OutlineTests {
         let want = try Self.expected(name)
         // A fixture the parity work has not filled in yet holds no lines.
         guard !want.isEmpty else { return }
-        #expect(have.map(\.description) == ParityOutline.forMac(want))
+        // The Review tab's contents are outline-review.txt's (`review()`).
+        let compared = ParityOutline.withoutSubtree(have, head: ParityOutline.reviewPanel)
+        #expect(compared.map(\.description) == ParityOutline.forMac(want))
+    }
+
+    /// The workspace screen's Review tab panel is `outline-review.txt` (wave D1).
+    /// REVIEW-MAC enables it with its redone Review tab and `ParityOutline.review`.
+    @Test(
+        "the Review tab of the workspace screen is outline-review.txt's tab panel",
+        .disabled("REVIEW-MAC: the redone Review tab (plan-design-pass 1.17)"))
+    func review() async throws {
+        let app = try await Self.screen("workspace")
+        let have = ParityOutline.lines("workspace", model: app, now: Date(timeIntervalSince1970: 0))
+        let panel = ParityOutline.subtree(have, head: ParityOutline.reviewPanel)
+        if ProcessInfo.processInfo.environment["LOW_OUTLINE"] == "print" {
+            print("== review\n" + panel.map(\.description).joined(separator: "\n"))
+        }
+        let want = try Self.expected("review")
+        #expect(!want.isEmpty)
+        #expect(panel.map(\.description) == ParityOutline.forMac(want))
+    }
+
+    @Test("an outline's subtree is left out or taken alone")
+    func subtrees() throws {
+        let lines = try ParityOutline.parse(
+            "list A\n  tab-panel Review\n    button X\n      text Y\n  button Z\nbutton W\n")
+        #expect(
+            ParityOutline.withoutSubtree(lines, head: ParityOutline.reviewPanel).map(\.description)
+                == ["list A", "  tab-panel Review", "  button Z", "button W"])
+        #expect(
+            ParityOutline.subtree(lines, head: ParityOutline.reviewPanel).map(\.description)
+                == ["tab-panel Review", "  button X", "    text Y"])
     }
 
     @Test("the Plan tab of the workspace screen is outline-plan.txt's tab panel")
@@ -122,6 +153,6 @@ struct OutlineTests {
         for bad in ["Button New session", "button", " button New"] {
             #expect(throws: (any Error).self) { try ParityOutline.parse(bad) }
         }
-        for name in ParityOutline.screens + ["plan"] { _ = try Self.expected(name) }
+        for name in ParityOutline.screens + ["plan", "review"] { _ = try Self.expected(name) }
     }
 }

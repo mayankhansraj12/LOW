@@ -518,8 +518,8 @@ public struct TraceStep: Hashable, Sendable {
     public var narration: Narration?
     /// The trace, in order: tool cells and reasoning cells (never the narration).
     public var cells: [Int]
-    /// The narration's first sentence, else made from the calls; a sub-agent's its
-    /// description; at most `limits.step_title_chars` characters.
+    /// A note's first sentence, else made from the calls (a step narrated by text too); a
+    /// sub-agent's its description; at most `limits.step_title_chars` characters.
     public var title: String
     /// The tool calls among `cells`.
     public var actions: Int
@@ -752,9 +752,17 @@ public enum TranscriptSteps {
         var rows: [StepRow] = []
         var open: Gathering?
         var loose: [Int] = []
-        func close() {
-            if let g = open, let step = finish(cells, g, firstPending) { rows.append(.step(step)) }
-            open = nil
+        // A note that got no call is a row of its own, with the reasoning it gathered, in
+        // cell order; at the end of a busy session it is still a live step.
+        func close(end: Bool = false) {
+            defer { open = nil }
+            guard let g = open else { return }
+            let called = g.cells.contains { cells[$0].kind == .tool }
+            if case .note(let n) = g.narration, !called, !(end && busy) {
+                rows += (g.cells + [n]).sorted().map(StepRow.cell)
+            } else if let step = finish(cells, g, firstPending) {
+                rows.append(.step(step))
+            }
         }
         func flush() {
             rows += loose.map(StepRow.cell)
@@ -797,7 +805,7 @@ public enum TranscriptSteps {
                 break
             }
         }
-        close()
+        close(end: true)
         flush()
         if busy, case .step(var step) = rows.last, step.state != .waiting {
             step.state = .live
@@ -818,8 +826,11 @@ public enum TranscriptSteps {
             }
         }
         let title: String
-        if let n = g.narration {
-            title = stepTitle(cells[n.cell].text)
+        if case .note(let n) = g.narration {
+            title = stepTitle(cells[n].text)
+        } else if case .text = g.narration {
+            // The prose above already says its first sentence.
+            title = callsTitle(cells, calls: calls)
         } else if g.task {
             let arg = ToolStep.verbAndArgument(cells[calls[0]].title).argument
             title = cutTitle(arg.isEmpty ? "Sub-agent" : arg)
