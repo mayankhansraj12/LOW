@@ -43,6 +43,7 @@ struct App {
 
 fn snapshot(state: &AppState) -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: state.session.clone(),

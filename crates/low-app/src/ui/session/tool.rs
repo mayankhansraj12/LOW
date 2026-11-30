@@ -906,6 +906,7 @@ pub(crate) mod tests {
 
     pub(crate) fn snapshot() -> low_types::Snapshot {
         low_types::Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: low_types::SessionInfo {

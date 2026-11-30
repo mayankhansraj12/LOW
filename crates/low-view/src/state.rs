@@ -952,6 +952,7 @@ impl AppState {
                 billing,
                 price,
                 vision,
+                inputs: _,
             } => {
                 self.model = model.to_string();
                 // The old model's answer is not the new one's: unknown until it is said.
@@ -1202,6 +1203,7 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {
@@ -2103,6 +2105,7 @@ mod tests {
         s.reasoning_control = Some(ReasoningControl::fixed());
         let levels = ReasoningControl::levels([ReasoningLevel::Low, ReasoningLevel::High]);
         s.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("local", "granite-4.2-3b"),
             reasoning_control: Some(levels.clone()),
             place: None,
@@ -2115,6 +2118,7 @@ mod tests {
         assert_eq!(s.vision, Some(true));
         // Not known: what was offered stays.
         s.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: None,
@@ -2139,6 +2143,7 @@ mod tests {
         s.apply(&Event::Problem(None));
         assert_eq!(s.problem, None);
         s.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: Some(low_types::ModelPlace::Cloud),

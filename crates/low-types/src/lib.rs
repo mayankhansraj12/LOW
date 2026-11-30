@@ -5,6 +5,7 @@
 //! This crate does no IO.
 
 pub mod app;
+pub mod attach;
 pub mod cache;
 pub mod history;
 pub mod ids;
@@ -21,6 +22,7 @@ pub mod tool;
 pub mod usage;
 
 pub use app::*;
+pub use attach::*;
 pub use cache::*;
 pub use history::*;
 pub use ids::*;

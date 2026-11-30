@@ -26,6 +26,7 @@ use std::cell::RefCell;
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {

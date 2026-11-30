@@ -870,6 +870,7 @@ mod tests {
 
     fn state() -> AppState {
         let snap = Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {

@@ -553,6 +553,7 @@ mod tests {
 
     fn meter(used: u32) -> ContextMeter {
         ContextMeter {
+            files_bytes: 0,
             window: 64_000,
             used,
             reserved_output: 8000,

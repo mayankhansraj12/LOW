@@ -1731,6 +1731,7 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 .is_none_or(|a| a.iter().any(|x| x.as_str() == Some("image")));
             use ReasoningLevel::*;
             info.caps = Capabilities {
+                pdf: false,
                 web_search: false,
                 tools: true,
                 parallel_tools: true,

@@ -26,6 +26,7 @@ impl OpSink for Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {

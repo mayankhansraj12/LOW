@@ -699,7 +699,11 @@ impl SessionUi {
         self.images.clear();
         // Sending a message follows the transcript again (ui-spec.md 7.6).
         self.transcript.jump();
-        self.sink.send(Op::UserMessage { text, images: sent });
+        self.sink.send(Op::UserMessage {
+            text,
+            images: sent,
+            files: Vec::new(),
+        });
     }
 
     /// Ask the shell for an action of the app's.

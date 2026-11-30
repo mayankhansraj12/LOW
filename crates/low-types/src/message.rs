@@ -113,6 +113,24 @@ pub enum ContentBlock {
         /// Base64 data.
         data: String,
     },
+    /// A file the user attached, by reference ([`crate::FileBlock`]). This is what the
+    /// transcript and the log hold; providers never see it: the engine expands it into a
+    /// label and a [`ContentBlock::Media`] or text block just before a request.
+    File(crate::FileBlock),
+    /// A file's bytes, in a request only: the engine makes these from `File` blocks. Never
+    /// logged, never sent to a frontend. Providers render it by `media_type`: an image, or
+    /// a PDF document.
+    Media {
+        media_type: String,
+        /// Base64 data.
+        data: String,
+        /// The file's name, where the provider takes one (a PDF's `filename`, `title`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// OpenAI's `detail`; `None` leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<crate::MediaDetail>,
+    },
     /// A provider block LOW does not interpret (e.g. Anthropic `redacted_thinking`).
     Opaque {
         origin: ProviderKind,

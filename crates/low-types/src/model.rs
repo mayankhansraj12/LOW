@@ -181,6 +181,9 @@ pub struct Capabilities {
     /// Offers the provider's own web search as a server tool.
     #[serde(default)]
     pub web_search: bool,
+    /// Reads a PDF itself (plan-attachments 6.1). Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pdf: bool,
 }
 
 fn yes() -> bool {
@@ -198,6 +201,7 @@ impl Default for Capabilities {
             mid_system_messages: false,
             strict_history: false,
             web_search: false,
+            pdf: false,
         }
     }
 }

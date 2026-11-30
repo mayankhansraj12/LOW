@@ -718,6 +718,7 @@ impl Ctx {
         }
         if !images.is_empty() {
             engine.send(Op::UserMessage {
+                files: Vec::new(),
                 text: p.text.clone(),
                 images,
             });

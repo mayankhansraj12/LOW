@@ -481,6 +481,7 @@ pub fn keys() -> Vec<KeyRow> {
 /// on the local model, asking before edits, medium effort.
 pub fn session_snapshot() -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {

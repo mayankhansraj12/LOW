@@ -1005,6 +1005,7 @@ fn the_drill_down_lists_requests_and_pages_back() {
 
 fn state(stats: SessionStats, billing: Option<Billing>, price: Option<Rate>) -> AppState {
     let snap = low_types::Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: low_types::SessionInfo {

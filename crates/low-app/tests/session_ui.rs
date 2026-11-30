@@ -23,6 +23,7 @@ impl OpSink for Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {
@@ -522,7 +523,7 @@ fn images_are_offered_only_with_vision_and_go_with_the_message() {
     h.run();
     let ops = rec.0.lock().unwrap();
     assert!(
-        matches!(&ops[..], [Op::UserMessage { text, images }]
+        matches!(&ops[..], [Op::UserMessage { text, images, .. }]
             if text.is_empty() && images.len() == 1 && images[0].media_type == "image/png"),
         "{ops:?}"
     );

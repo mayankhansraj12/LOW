@@ -146,6 +146,7 @@ mod images {
 
     fn with_images(text: &str, n: usize) -> Op {
         Op::UserMessage {
+            files: Vec::new(),
             text: text.into(),
             images: (0..n).map(|_| png()).collect(),
         }

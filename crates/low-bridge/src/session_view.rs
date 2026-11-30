@@ -1335,6 +1335,7 @@ mod tests {
 
     fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
         Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {
@@ -1569,6 +1570,7 @@ mod tests {
             port: 41231,
         }));
         v.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("local", "other"),
             reasoning_control: None,
             place: None,

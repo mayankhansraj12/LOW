@@ -639,6 +639,7 @@ mod property {
             ));
         }
         Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {

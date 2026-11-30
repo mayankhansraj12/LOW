@@ -1993,6 +1993,7 @@ mod tests {
         use low_types::{ModelRef, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot};
         AppState::new(
             &Snapshot {
+                inputs: None,
                 profile: None,
                 vision: None,
                 session: SessionInfo {

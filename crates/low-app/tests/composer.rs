@@ -43,6 +43,7 @@ impl Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {

@@ -486,6 +486,7 @@ mod tests {
 
     fn context() -> ContextMeter {
         ContextMeter {
+            files_bytes: 0,
             window: 64_000,
             used: 18_200,
             reserved_output: 8000,

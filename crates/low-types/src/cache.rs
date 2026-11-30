@@ -110,6 +110,9 @@ pub enum CacheMiss {
     Epoch,
     /// A rewind cut the conversation.
     Rewind,
+    /// An attached file was removed from LOW or is missing, so the conversation reads
+    /// differently from where it was (plan-attachments 4.4).
+    Files,
     /// None of these: a silent invalidator, the alarm `low doctor` lists. A reason from a
     /// newer LOW reads as this one.
     #[serde(other)]
@@ -117,7 +120,7 @@ pub enum CacheMiss {
 }
 
 impl CacheMiss {
-    pub const ALL: [CacheMiss; 8] = [
+    pub const ALL: [CacheMiss; 9] = [
         Self::Expired,
         Self::Effort,
         Self::Model,
@@ -125,6 +128,7 @@ impl CacheMiss {
         Self::System,
         Self::Epoch,
         Self::Rewind,
+        Self::Files,
         Self::Unknown,
     ];
 
@@ -137,6 +141,7 @@ impl CacheMiss {
             Self::System => "system",
             Self::Epoch => "epoch",
             Self::Rewind => "rewind",
+            Self::Files => "files",
             Self::Unknown => "unknown",
         }
     }
@@ -151,6 +156,7 @@ impl CacheMiss {
             Self::System => "system prompt changed",
             Self::Epoch => "new context",
             Self::Rewind => "rewound",
+            Self::Files => "a file was removed",
             Self::Unknown => "unknown cause",
         }
     }

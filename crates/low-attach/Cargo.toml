@@ -1,0 +1,25 @@
+[package]
+name = "low-attach"
+description = "Readers for files attached to a LOW message: sniffing, images, PDFs, Office files, and the child process that runs them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+# PDF pages as images (`Job::PdfPages`, a PDF's thumbnail), with `hayro`.
+pdf-render = ["dep:hayro"]
+
+[dependencies]
+low-types.workspace = true
+low-view.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "process", "io-util", "time"] }
+image.workspace = true
+pdf-extract.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
+calamine.workspace = true
+hayro = { workspace = true, optional = true }

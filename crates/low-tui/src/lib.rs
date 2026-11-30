@@ -638,6 +638,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {
@@ -1768,6 +1769,7 @@ mod tests {
         );
         // The header follows the engine's switch.
         tui.apply(&Event::ModelChanged {
+            inputs: None,
             model: low_types::ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: None,
@@ -1908,6 +1910,7 @@ mod tests {
 
         // Another provider's model: no badge.
         tui.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("local", "bonsai"),
             reasoning_control: None,
             place: None,
@@ -1925,6 +1928,7 @@ mod tests {
             account: Some("ada@work.example (chatgpt-work)".into()),
         }]);
         tui.apply(&Event::ModelChanged {
+            inputs: None,
             model: ModelRef::new("chatgpt-work", "gpt-6.1-sol"),
             reasoning_control: None,
             place: None,

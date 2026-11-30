@@ -206,6 +206,8 @@ fn message_bytes(m: &Message, include_thinking: bool) -> usize {
                     + 16
             }
             ContentBlock::Image { .. } => 1500 * 4,
+            // The ENG lane counts a file by its plan (plan-attachments 5.1).
+            ContentBlock::File(_) | ContentBlock::Media { .. } => 1500 * 4,
             ContentBlock::Opaque { raw, .. } => raw.len() / 2,
         })
         .sum::<usize>()
@@ -673,6 +675,7 @@ impl ContextEngine {
             0
         };
         ContextMeter {
+            files_bytes: 0,
             window: self.policy.window,
             used,
             reserved_output: self.policy.reserved_output,

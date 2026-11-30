@@ -508,6 +508,7 @@ mod cache_prefix {
         say("seven instead");
         all.extend(until_turns(&mut rx, 1).await);
         handle.send(Op::UserMessage {
+            files: Vec::new(),
             text: "what is in this picture?".into(),
             images: vec![image()],
         });

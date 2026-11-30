@@ -156,6 +156,7 @@ pub fn server_tools_json(req: &ChatRequest) -> Vec<Value> {
 /// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
     let caps = |levels: &[ReasoningLevel]| Capabilities {
+        pdf: false,
         web_search: true,
         tools: true,
         parallel_tools: true,
@@ -411,6 +412,9 @@ fn block_json(b: &ContentBlock, role: Role) -> Option<Value> {
             }
             serde_json::from_str(raw).ok()?
         }
+        // The engine expands `File` before a request; `Media` is the PROV lane's
+        // (an `image` or a `document` block).
+        ContentBlock::File(_) | ContentBlock::Media { .. } => return None,
     })
 }
 

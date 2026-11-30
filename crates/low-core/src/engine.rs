@@ -1428,6 +1428,7 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            inputs: None,
             // `None` is `code`, so a default session's snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
                 .then(|| self.cfg.profile.id().to_string()),
@@ -1555,10 +1556,13 @@ impl Engine {
         }
     }
 
-    /// Whether the waiting message `id` has images; `None` when it no longer waits.
+    /// Whether the waiting message `id` has images or files; `None` when it no longer
+    /// waits.
     fn queued_images(&self, id: QueueId) -> Option<bool> {
         self.queued.iter().find_map(|(q, op)| match op {
-            Op::UserMessage { images, .. } if *q == id => Some(!images.is_empty()),
+            Op::UserMessage { images, files, .. } if *q == id => {
+                Some(!images.is_empty() || !files.is_empty())
+            }
             _ => None,
         })
     }
@@ -1574,7 +1578,7 @@ impl Engine {
         let messages = self.queued_messages();
         self.emit(Event::Queued { messages });
         match op {
-            Op::UserMessage { text, images } => Some((text, images)),
+            Op::UserMessage { text, images, .. } => Some((text, images)),
             _ => None,
         }
     }
@@ -1683,7 +1687,23 @@ impl Engine {
 
     async fn handle_op(&mut self, op: Op) {
         match op {
-            Op::UserMessage { text, images } => self.user_message(text, images).await,
+            Op::UserMessage {
+                text,
+                images,
+                files,
+            } => {
+                // The ENG lane sends files (plan-attachments 11.4); until then the message
+                // is refused whole, as one with images is on a model without vision.
+                if !files.is_empty() {
+                    self.notice(
+                        Level::Warn,
+                        "This version of LOW cannot send attached files yet, so the message \
+                         was not sent.",
+                    );
+                    return;
+                }
+                self.user_message(text, images).await
+            }
             // Idle, a steer is a plain message; one that names a waiting message sends it.
             Op::Steer {
                 text,
@@ -3407,6 +3427,7 @@ impl Engine {
         self.model_is_back();
         self.provider_is_back();
         self.emit(Event::ModelChanged {
+            inputs: None,
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
             place: self.place(),
@@ -8054,6 +8075,7 @@ mod tests {
         });
         let events = until(&mut rx, switched).await;
         assert!(events.contains(&Event::ModelChanged {
+            inputs: None,
             model: other.clone(),
             reasoning_control: None,
             place: None,
@@ -8116,6 +8138,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
+                    inputs: None,
                     model: plan.clone(),
                     // The ChatGPT plan's efforts, for the picker.
                     reasoning_control: Some(ReasoningControl::levels([
@@ -8223,6 +8246,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
+                    inputs: None,
                     model: other.clone(),
                     reasoning_control: None,
                     place: None,

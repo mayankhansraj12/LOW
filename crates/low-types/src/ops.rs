@@ -228,10 +228,16 @@ pub enum Command {
 pub enum Op {
     /// A message from the user. `images` go to the model as image blocks before the text
     /// (a model without vision refuses them with a notice); left out when there are none.
+    /// `files` are files staged in the host's store (plan-attachments 4.1): they go before
+    /// the text, each as a label and its body, in the form the engine plans for the
+    /// session's model; a file that cannot go refuses the message with a notice. A message
+    /// with files or images never steers a running turn. Left out when there are none.
     UserMessage {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImageData>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<crate::FileSend>,
     },
     /// Steer the running turn: while tools run, `text` is held until the step's results
     /// are assembled and then goes in that same user message ([`Shown::steer`]); while the
@@ -332,11 +338,12 @@ pub enum Op {
 }
 
 impl Op {
-    /// A user message with no images: `Op::user("fix the parser")`.
+    /// A user message with no images or files: `Op::user("fix the parser")`.
     pub fn user(text: impl Into<String>) -> Op {
         Op::UserMessage {
             text: text.into(),
             images: Vec::new(),
+            files: Vec::new(),
         }
     }
 }
@@ -483,6 +490,9 @@ pub struct Categories {
     pub thinking: u32,
     pub tool_results: u32,
     pub images: u32,
+    /// Files attached in this epoch ("Attached files"). Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files: u32,
 }
 
 impl Categories {
@@ -496,6 +506,7 @@ impl Categories {
             + self.thinking
             + self.tool_results
             + self.images
+            + self.files
     }
 }
 
@@ -516,6 +527,9 @@ pub struct ContextMeter {
     pub warn_at: u32,
     pub compact_at: u32,
     pub epoch: u32,
+    /// Bytes the epoch's files add to each request, before base64. Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub files_bytes: u64,
 }
 
 impl ContextMeter {
@@ -549,6 +563,10 @@ pub struct Todo {
 }
 
 fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
     *n == 0
 }
 
@@ -776,6 +794,10 @@ pub struct Snapshot {
     /// no images).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// What the session's model takes of attached files (plan-attachments 4.2), so a
+    /// frontend plans a tray without asking; `None` from an engine that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<crate::InputLimits>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -888,6 +910,9 @@ pub enum Event {
         /// it is not known yet.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         vision: Option<bool>,
+        /// What the new model takes of attached files, as [`Snapshot::inputs`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inputs: Option<crate::InputLimits>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,
@@ -1084,6 +1109,7 @@ mod tests {
         }
 
         let mut snap = Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {
@@ -1130,6 +1156,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            inputs: None,
             profile: None,
             vision: None,
             session: SessionInfo {

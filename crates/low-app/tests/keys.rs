@@ -28,6 +28,7 @@ default_effort = \"high\" # think hard\n\
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        inputs: None,
         profile: None,
         vision: None,
         session: SessionInfo {

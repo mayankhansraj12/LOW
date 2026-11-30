@@ -22,6 +22,7 @@ low-core = { path = "crates/low-core", version = "0.1.0" }
 low-view = { path = "crates/low-view", version = "0.1.0" }
 low-tui = { path = "crates/low-tui", version = "0.1.0" }
 low-bridge = { path = "crates/low-bridge", version = "0.1.0" }
+low-attach = { path = "crates/low-attach", version = "0.1.0" }
 
 # Async
 tokio = { version = "1.54", default-features = false }
@@ -40,6 +41,17 @@ toml = "1.2.3"
 # zstd request bodies for the ChatGPT plan route (pure Rust: no second C library beside
 # `ring`'s; its encoder's "fastest" level is about zstd's level 1).
 ruzstd = "0.9.1"
+
+# Attached files (plan-attachments 3.5). All of it runs in the short-lived reader child
+# (`low_attach::worker`), never in the long-lived process. Formats are held to what LOW
+# reads: no TIFF, AVIF, EXR; ZIP reads deflate only.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+pdf-extract = "0.12.1"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42.0"
+calamine = { version = "0.39.0", default-features = false }
+# PDF pages as images, behind the `pdf-render` feature (owner decision O1).
+hayro = { version = "0.9.0", default-features = false, features = ["embed-fonts"] }
 
 # Errors and logging
 thiserror = "2.0.21"
