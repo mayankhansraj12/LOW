@@ -1,10 +1,16 @@
 import AppKit
+import LowClient
+import LowModels
+import LowProtocol
+import SwiftUI
 import Testing
 
 @testable import LowUI
 
-/// The pane grips (8.3): AppKit's splitters, named here, with their pane's width as the
-/// value VoiceOver reads ("260 points").
+/// The pane grips (4.4, 8.3): AppKit's splitters, named here, with their pane's width as the
+/// value VoiceOver reads ("260 points"); the split items' ranges and opening widths in a
+/// real window; a double click that gives a pane its default width back; and the window
+/// saving the width it draws.
 @MainActor
 @Suite("Pane grips")
 struct PaneGripsTests {
@@ -27,5 +33,239 @@ struct PaneGripsTests {
         #expect(grip.accessibilityLabel() == A11y.resizeSidebar)
         #expect(grip.accessibilityValueDescription() == "260 points")
         #expect(PaneGrips.value(width: 359.6) == "360 points")
+    }
+
+    @Test("the inspector's item ranges 300 to 640 and opens at 360")
+    func inspectorItemIs300To640OpeningAt360() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        defer { window.close() }
+        let item = try #require(PaneWindow.item(window, .inspector))
+        #expect(abs(item.minimumThickness - 300) < 0.5)
+        #expect(abs(item.maximumThickness - 640) < 0.5)
+        #expect(abs(item.viewController.view.frame.width - 360) < 1)
+    }
+
+    @Test("the sidebar's item ranges 216 to 420 and opens at 264")
+    func sidebarItemIs216To420OpeningAt264() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        defer { window.close() }
+        let item = try #require(PaneWindow.item(window, .sidebar))
+        #expect(abs(item.minimumThickness - 216) < 0.5)
+        #expect(abs(item.maximumThickness - 420) < 0.5)
+        #expect(abs(item.viewController.view.frame.width - 264) < 1)
+    }
+
+    @Test("a double click on a divider gives its pane the default width back")
+    func doubleClickRestoresTheDefault() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let clicks = try #require(
+            PaneGrips.splitViews(in: root).first.map {
+                PaneGrips.DoubleClick(on: $0, look: { nil })
+            })
+        for (side, moved) in [(PaneGrips.Side.inspector, 560.0), (.sidebar, 380)] {
+            let divider = try #require(PaneGrips.dividers(in: root).first { $0.side == side })
+            PaneGrips.place(divider, width: moved)
+            PaneWindow.spin(window)
+            #expect(abs(divider.pane.frame.width - moved) < 1, "\(side) moved")
+            // A single press is a drag, not a reset.
+            let point = divider.view.convert(
+                CGPoint(x: divider.frame.midX, y: divider.frame.midY), to: nil)
+            #expect(!clicks.mouseDown(in: window, at: point, count: 1))
+            PaneWindow.spin(window)
+            #expect(abs(divider.pane.frame.width - moved) < 1, "\(side) after a press")
+            // A double click 3 pt off the divider glides it back on `smooth`.
+            #expect(clicks.mouseDown(in: window, at: point + CGPoint(x: 3, y: 0), count: 2))
+            PaneWindow.spin(window, for: 0.6) {
+                abs(divider.pane.frame.width - side.defaultWidth) < 0.5
+            }
+            #expect(abs(divider.pane.frame.width - side.defaultWidth) < 0.5, "\(side) reset")
+        }
+        // Far from any divider a double click is the content's.
+        #expect(!clicks.mouseDown(in: window, at: CGPoint(x: 700, y: 400), count: 2))
+        // View › Reset Pane Widths does the same for every pane at once.
+        let inspector = try #require(PaneGrips.dividers(in: root).first { $0.side == .inspector })
+        PaneGrips.place(inspector, width: 500)
+        PaneWindow.spin(window)
+        PaneGrips.resetAll(in: root, animated: false)
+        PaneWindow.spin(window)
+        #expect(abs(inspector.pane.frame.width - 360) < 0.5)
+    }
+
+    @Test("a drag that ends within 8 of the default width snaps to it")
+    func dragSnapsToTheDefault() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let divider = try #require(PaneGrips.dividers(in: root).first { $0.side == .inspector })
+        PaneGrips.place(divider, width: 366)
+        PaneWindow.spin(window)
+        PaneGrips.snap(in: root, animated: false)
+        PaneWindow.spin(window)
+        #expect(abs(divider.pane.frame.width - 360) < 0.5)
+        PaneGrips.place(divider, width: 380)
+        PaneWindow.spin(window)
+        PaneGrips.snap(in: root, animated: false)
+        PaneWindow.spin(window)
+        #expect(abs(divider.pane.frame.width - 380) < 1)
+    }
+
+    @Test("the width the window saves is the width it draws, and opens at the saved one")
+    func savedWidthIsTheDrawnWidth() async throws {
+        let app = await PaneWindow.app()
+        let window = try await PaneWindow.open(app)
+        let root = try #require(window.contentView)
+        for (side, moved) in [(PaneGrips.Side.inspector, 517.0), (.sidebar, 333)] {
+            let divider = try #require(PaneGrips.dividers(in: root).first { $0.side == side })
+            PaneGrips.place(divider, width: moved)
+            PaneWindow.spin(window) {
+                abs(PaneWindow.saved(app, side) - divider.pane.frame.width) < 0.5
+            }
+            let drawn = divider.pane.frame.width
+            #expect(abs(drawn - moved) < 1, "\(side) drawn \(drawn)")
+            #expect(abs(PaneWindow.saved(app, side) - drawn) < 0.5, "\(side) saved")
+        }
+        app.window.save()
+        window.close()
+
+        // A new window on the same settings opens at the saved widths.
+        let again = await PaneWindow.app(defaults: app.env.defaults)
+        let reopened = try await PaneWindow.open(again)
+        defer { reopened.close() }
+        let inspector = try #require(PaneWindow.item(reopened, .inspector))
+        let sidebar = try #require(PaneWindow.item(reopened, .sidebar))
+        #expect(abs(inspector.viewController.view.frame.width - 517) < 1)
+        #expect(abs(sidebar.viewController.view.frame.width - 333) < 1)
+    }
+
+    @Test("a window that opens at 800 shows one pane from its first frame")
+    func opensNarrowWithOnePane() async throws {
+        let app = await PaneWindow.app()
+        // Both open, as a wide window last left them; the window model starts at 1280.
+        app.window.setSidebar(true)
+        app.window.setInspector(true)
+        #expect(app.window.sidebarOpen && app.window.inspectorOpen)
+        let window = PaneWindow.window(app, width: 800)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        // Attached to the window, before any frame: the real width.
+        #expect(app.window.width == 800)
+        #expect(app.window.sidebarOpen && !app.window.inspectorOpen)
+        PaneWindow.spin(window)
+        #expect(PaneWindow.item(window, .inspector).map(\.isCollapsed) ?? true)
+    }
+}
+
+/// A real window on the app, as `PaneWidthTests` makes it, for the pane tests.
+@MainActor
+enum PaneWindow {
+    static let hello = Hello(
+        version: "0.1.0", hasConfig: true, defaultModel: "local/granite-4.2-3b",
+        totalRamMb: 16384,
+        paths: HostPaths(
+            config: "/home/demo/.config/low", data: "/home/demo/.local/share/low",
+            state: "/home/demo/.local/state/low", cache: "/home/demo/.cache/low"),
+        theme: .lowDark)
+
+    /// An app on a FakeHost with one project of two sessions, each with a reply.
+    static func app(defaults: (any Defaults)? = nil) async -> AppModel {
+        let fake = FakeHost()
+        fake.reply(RPC.Hello.self, with: hello)
+        let project = Project(id: "p", path: "/home/demo/code/api", name: "api", lastOpened: 0)
+        fake.reply(RPC.ProjectsList.self, with: ProjectList(projects: [project]))
+        fake.on(RPC.SessionsList.self) { _ in
+            SessionList(
+                sessions: ["a", "b"].map {
+                    SessionRow(
+                        id: SessionID($0), title: $0, model: "local/granite-4.2-3b", turns: 1,
+                        updated: 0, status: .idle)
+                })
+        }
+        fake.on(RPC.SessionOpen.self) { request in
+            guard case .resume(let project, let id) = request else {
+                return SessionOpened(id: "x", project: "p", model: "local/granite-4.2-3b")
+            }
+            return SessionOpened(id: id, project: project, model: "local/granite-4.2-3b")
+        }
+        fake.on(RPC.SessionAttach.self) { p in
+            SessionState(
+                id: p.id, cwd: "/home/demo/code/api", totalCells: 2,
+                cells: [
+                    Cell(index: 0, version: 1, kind: .user, text: "Hi", item: 1),
+                    Cell(index: 1, version: 1, kind: .assistant, text: "Hello"),
+                ],
+                status: Status(model: "local/granite-4.2-3b"))
+        }
+        for method in [RPC.SessionSeen.name, RPC.SessionDetach.name, RPC.UIVisible.name] {
+            fake.on(method) { _ in [:] }
+        }
+        var env = AppEnvironment.testing()
+        env.defaults = defaults ?? MemoryDefaults()
+        let app = AppModel(client: fake, env: env)
+        await app.start()
+        await app.select("a")
+        return app
+    }
+
+    static func window(_ app: AppModel, width: CGFloat, height: CGFloat = 800) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView(model: app))
+        return window
+    }
+
+    /// A 1400 window with the sidebar and the inspector open, laid out.
+    static func open(_ app: AppModel) async throws -> NSWindow {
+        app.window.setSidebar(true)
+        app.window.setInspector(true)
+        let window = window(app, width: 1400)
+        spin(window) {
+            (item(window, .inspector).map { !$0.isCollapsed } ?? false)
+                && (item(window, .inspector)?.viewController.view.frame.width ?? 0) > 1
+        }
+        spin(window)
+        return window
+    }
+
+    static func spin(
+        _ window: NSWindow, for seconds: Double = 0.3, until done: () -> Bool = { false }
+    ) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !done() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    static func item(_ window: NSWindow, _ side: PaneGrips.Side) -> NSSplitViewItem? {
+        func find(_ view: NSView) -> [NSSplitViewController] {
+            var out: [NSSplitViewController] = []
+            if let split = view as? NSSplitView,
+                let controller = split.delegate as? NSSplitViewController
+            {
+                out.append(controller)
+            }
+            for sub in view.subviews { out += find(sub) }
+            return out
+        }
+        let items = (window.contentView.map(find) ?? []).flatMap(\.splitViewItems)
+        return items.first { $0.behavior == (side == .sidebar ? .sidebar : .inspector) }
+    }
+
+    static func saved(_ app: AppModel, _ side: PaneGrips.Side) -> CGFloat {
+        CGFloat(side == .sidebar ? app.window.sidebarWidth : app.window.inspectorWidth)
+    }
+}
+
+extension CGPoint {
+    fileprivate static func + (a: CGPoint, b: CGPoint) -> CGPoint {
+        CGPoint(x: a.x + b.x, y: a.y + b.y)
     }
 }

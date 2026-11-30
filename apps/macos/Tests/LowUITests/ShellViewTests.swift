@@ -425,4 +425,123 @@ struct ShellViewTests {
         let picture = ImageRenderer(content: RootView(model: app).frame(width: 1280, height: 800))
         #expect(picture.nsImage != nil)
     }
+
+    @Test("the band's controls sit at the chat column's trailing edge, inspector open or not")
+    func controlsAreAtTheChatColumnsTrailingEdge() async throws {
+        for inspector in [false, true] {
+            let app = await PaneWindow.app()
+            app.window.setSidebar(true)
+            app.window.setInspector(inspector)
+            let window = ToolbarWindow.make(RootView(model: app), width: 1280)
+            defer { window.close() }
+            let root = try #require(window.contentView)
+            PaneWindow.spin(window, for: 1.5) {
+                ToolbarWindow.items(window).count >= 2
+                    && (!inspector || PaneGrips.widths(in: root).inspector != nil)
+            }
+            PaneWindow.spin(window, for: 0.3)
+            let items = ToolbarWindow.items(window)
+            let lead = try #require(items.first)
+            let trail = try #require(items.last)
+            // The chat column ends at the inspector's divider, or at the window's edge.
+            let edge =
+                PaneGrips.dividers(in: root).first { $0.side == .inspector }.map {
+                    $0.view.convert($0.frame, to: nil).minX
+                } ?? root.bounds.width
+            #expect(inspector == (edge < root.bounds.width - 1))
+            #expect(trail.maxX <= edge, "inspector \(inspector): \(trail) past \(edge)")
+            #expect(trail.maxX >= edge - 20, "inspector \(inspector): \(trail) short of \(edge)")
+            // Not right after the crumb.
+            #expect(trail.minX > lead.maxX + 40, "inspector \(inspector): \(lead) \(trail)")
+        }
+    }
+
+    @Test("one sidebar toggle, the band's, on every route; pages draw no head of their own")
+    func oneSidebarToggleOnEveryRoute() async throws {
+        let app = await PaneWindow.app()
+        app.window.setSidebar(true)
+        let count = SidebarToggleCount()
+        let window = ToolbarWindow.make(
+            RootView(model: app).environment(\.sidebarToggles, count), width: 1280)
+        defer { window.close() }
+        func check(_ route: String) {
+            PaneWindow.spin(window, for: 0.5)
+            #expect(count.onScreen == 1, "\(route): \(count.onScreen) toggles")
+            let toggles = WorkspaceOutline.lines(app, keymap: keymap).filter {
+                $0.hasPrefix("toggle button | \(A11y.sidebar)")
+            }
+            #expect(toggles.count == 1, "\(route): \(toggles)")
+        }
+        check("a session")
+        app.openUsage()
+        check("Usage")
+        app.openModels()
+        check("Models")
+        app.back()
+        await app.select(nil)
+        check("no session")
+        // The sidebar closed: the toggle stays, unpressed.
+        app.window.setSidebar(false)
+        check("sidebar closed")
+        #expect(
+            WorkspaceOutline.lines(app, keymap: keymap).contains("toggle button | \(A11y.sidebar)"))
+    }
+
+    @Test("the inspector toggle in review mode leaves review mode and keeps the window's choice")
+    func inspectorToggleLeavesReviewMode() async throws {
+        let app = await PaneWindow.app()
+        app.windowResized(to: 1400)
+        app.window.setInspector(true)
+        let session = try #require(app.sessions.model(for: "a"))
+        session.inspector.setReviewMode(true)
+        #expect(!HeaderControls.inspectorShown(app) && !AppMenu.isOn(.inspector, app))
+        AppMenu.perform(.inspector, on: app)
+        #expect(!session.inspector.reviewMode)
+        #expect(app.window.inspectorOpen && HeaderControls.inspectorShown(app))
+        // Out of review mode it closes and opens the inspector as before.
+        AppMenu.perform(.inspector, on: app)
+        #expect(!app.window.inspectorOpen)
+    }
+
+    @Test("the Review chip says the number of files and keeps the counts for its tooltip")
+    func reviewChip() {
+        let totals = ChangesChip.Totals(files: 4, added: 50, removed: 8)
+        #expect(ChangesChip.label(totals) == "Review 4")
+        #expect(ChangesChip.counts(totals) == "4 files, 50 added, 8 removed")
+        #expect(ChangesChip.descriptor(totals).description.hasPrefix("button | Review"))
+        #expect(ChangesChip.counts(.init(files: 1, added: 2, removed: 0)) == "1 file, 2 added, 0 removed")
+    }
+}
+
+/// A window as the app's scene makes it: the unified toolbar without the title, the
+/// SwiftUI toolbar bridged into it, full-size content.
+@MainActor
+enum ToolbarWindow {
+    static func make(_ view: some View, width: CGFloat, height: CGFloat = 800) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: view)
+        host.sceneBridgingOptions = [.toolbars]
+        window.toolbar = NSToolbar(identifier: "shell-tests")
+        window.toolbarStyle = .unified
+        window.titleVisibility = .hidden
+        window.contentView = host
+        window.setContentSize(NSSize(width: width, height: height))
+        window.orderFront(nil)
+        return window
+    }
+
+    /// The frames of the toolbar's items on screen with content (not a spacer), left to
+    /// right, in window points.
+    static func items(_ window: NSWindow) -> [CGRect] {
+        (window.toolbar?.items ?? []).compactMap { item -> CGRect? in
+            guard let view = item.view, view.window === window else { return nil }
+            let frame = view.convert(view.bounds, to: nil)
+            return frame.height >= 20 && frame.width >= 20 ? frame : nil
+        }
+        .sorted { $0.minX < $1.minX }
+    }
 }
