@@ -2,15 +2,16 @@
 //! between the controls at the right.
 //!
 //! ```text
-//! [=]  api-server  >  Fix flaky parser test        [ Rich | Terminal ]  +18 -4  [|=]  [...]
+//! [=]  api-server  >  Fix flaky parser test        [ Rich | Terminal ]  [Review 4]  [|=]  [...]
 //! ```
 //!
 //! The sidebar toggle; the project (a menu) and the session's title (double click or Enter
 //! renames it in place); the Allow everything chip while the session runs in that mode (a
-//! click returns it to Ask, plan-frontier 3.1.3); the view switch; the changes chip, shown
-//! when the session changed files; the inspector toggle; More. With no session on screen it
-//! holds the sidebar toggle and the word LOW. Below 640 wide the project and the changes
-//! chip give way; the Allow everything chip stays.
+//! click returns it to Ask, plan-frontier 3.1.3); the view switch; the Review chip, shown
+//! when the session changed files ("Review 4", its counts in the tooltip); the inspector
+//! toggle; More. With no session on screen it holds the sidebar toggle and the word LOW.
+//! Below 640 wide the project and the Review chip give way; the Allow everything chip
+//! stays.
 
 use super::UiCache;
 use super::a11y::names;
@@ -74,9 +75,9 @@ fn switch_width(ui: &Ui) -> f32 {
     2.0 * (t.stroke.hairline + t.space.sp2) + seg(names::RICH) + seg(names::TERMINAL) + t.space.sp2
 }
 
-/// The changes chip's two numbers: "+18" and "−4".
-fn counts(f: &SessionFacts) -> (String, String) {
-    (format!("+{}", f.added), format!("\u{2212}{}", f.removed))
+/// The Review chip's words: "Review 4", the number of files changed (ui-spec.md 6.1.2).
+pub fn chip_label(f: &SessionFacts) -> String {
+    format!("Review {}", f.files)
 }
 
 /// The chip a session in Allow everything shows: "Allow everything" on `warning_soft` with
@@ -89,17 +90,24 @@ fn allow_all_chip() -> Chip<'static> {
         .name(names::STOP_ALLOWING_EVERYTHING)
 }
 
-fn chip_width(ui: &Ui, f: &SessionFacts) -> f32 {
+/// The chip's label: `small` at weight 500, in `text`.
+fn chip_galley(ui: &Ui, f: &SessionFacts) -> std::sync::Arc<egui::Galley> {
     let look = look(ui);
-    let t = look.tokens();
-    let (a, r) = counts(f);
-    2.0 * t.space.sp8
-        + look.text_width(ui.ctx(), &a, Type::CodeSmall)
-        + t.space.sp6
-        + look.text_width(ui.ctx(), &r, Type::CodeSmall)
+    let c = look.colors();
+    let mut fmt = look.format(Type::Small, c.text);
+    if look.weights {
+        fmt.coords.clear();
+        fmt.coords.push(b"wght", 500.0);
+    }
+    super::theme::layout_format(ui.ctx(), chip_label(f), fmt, Fit::Extend)
 }
 
-/// The changes chip: the totals in `diff_add` and `diff_del`, in a ghost button.
+fn chip_width(ui: &Ui, f: &SessionFacts) -> f32 {
+    2.0 * look(ui).tokens().space.sp8 + chip_galley(ui, f).size().x
+}
+
+/// The Review chip: "Review 4" in a ghost button, neutral; the counts are in its tooltip
+/// ("4 files, 50 added, 8 removed"), not in colour in the chrome (D6).
 fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
     let look = look(ui);
     let t = look.tokens();
@@ -114,17 +122,12 @@ fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
         } else if resp.hovered() {
             p.rect_filled(rect, r, c.hover);
         }
-        let (a, d) = counts(f);
-        let ga = look.layout(ui.ctx(), a, Type::CodeSmall, c.diff_add, Fit::Extend);
-        let gd = look.layout(ui.ctx(), d, Type::CodeSmall, c.diff_del, Fit::Extend);
+        let g = chip_galley(ui, f);
         let y = rect.center().y;
-        let x = rect.left() + t.space.sp8;
-        let wa = ga.size().x;
-        p.galley(pos2(x, y - ga.size().y / 2.0), ga, c.diff_add);
         p.galley(
-            pos2(x + wa + t.space.sp6, y - gd.size().y / 2.0),
-            gd,
-            c.diff_del,
+            pos2(rect.left() + t.space.sp8, y - g.size().y / 2.0),
+            g,
+            c.text,
         );
         if resp.has_focus() && super::theme::focus_visible(ui.ctx()) {
             let st = t.stroke.focus;
@@ -143,7 +146,7 @@ fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
         ..WidgetInfo::new(Role::Button)
     });
     let keys = shortcut(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::D);
-    widgets::tooltip::show(&resp, names::REVIEW, Some(&keys));
+    widgets::tooltip::show(&resp, &f.changes_spoken(), Some(&keys));
     resp
 }
 
