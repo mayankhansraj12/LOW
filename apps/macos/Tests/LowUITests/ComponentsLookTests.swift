@@ -69,7 +69,7 @@ struct ComponentsLookTests {
 
     @Test("every colour role and layer reads the palette's field of the same name")
     func roles() {
-        #expect(ColorRole.allCases.count == 40)
+        #expect(ColorRole.allCases.count == 42)
         #expect(LayerRole.allCases.count == 16)
         for name in Palette.builtinNames {
             let palette = Palette.builtin[name]!
