@@ -733,7 +733,8 @@ fn the_status_line_follows_5_18_for_each_phase() {
             agent: None,
         }),
     );
-    assert_eq!(status(&h), "Waiting for your approval · 0:00 this turn");
+    // The wait counts from the phase's start, in minutes that need no clock to tick.
+    assert_eq!(status(&h), "Waiting for your approval · just now");
     assert!(
         h.query_by_label("Working").is_none(),
         "nothing turns while it waits"
@@ -743,6 +744,10 @@ fn the_status_line_follows_5_18_for_each_phase() {
         Duration::MAX,
         "and nothing is scheduled"
     );
+    h.state_mut().state.phase_since = std::time::Instant::now() - Duration::from_secs(250);
+    h.run();
+    assert_eq!(status(&h), "Waiting for your approval · 4 min");
+    assert_eq!(root_repaint_delay(&h), Duration::MAX);
     apply(
         &mut h,
         Event::ApprovalDecided {
@@ -1081,9 +1086,10 @@ fn the_plan_strip_names_the_step_and_opens_the_plan() {
         Some("3 of 5 done. Now: Update the parser test's expectation")
     );
     assert_eq!(strip.rect().height(), 28.0);
-    // It sits on the composer, 12 in from its sides.
+    // It is the composer's top shelf: as wide as the box, above its text.
     let text_rect = text(&h).rect();
     assert!(strip.rect().bottom() <= text_rect.top());
+    assert!(strip.rect().left() < text_rect.left() && strip.rect().right() > text_rect.right());
     strip.click();
     h.run();
     assert!(h.state().dock.contains(&DockAction::OpenPlan));

@@ -10,7 +10,8 @@
 //! The working indicator of this line is the one ambient motion (3.8), with the session's
 //! turn as its cause: it stops when the turn ends or the session leaves the screen. Times
 //! count from `phase_since` and change once a second; while the session waits for the user
-//! nothing is scheduled.
+//! nothing is scheduled, so its wait is said in minutes ("Waiting for your approval · 4
+//! min"), never as a clock that would stand still.
 
 use super::meter::{self, MeterAction, MeterProps};
 use crate::OpSink;
@@ -52,11 +53,46 @@ pub enum StatusAction {
     OpenContext,
 }
 
-/// The line's left side for a session's state: the text of 5.18, as `format` gives it.
-pub fn line(props: &StatusProps<'_>) -> StatusLine {
+/// The line's left side for a session's state: the text of 5.18, as `format` gives it,
+/// `secs` after the phase began.
+pub fn line_at(props: &StatusProps<'_>, secs: f64) -> StatusLine {
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
+    let l = waited(activity, format::status_line(activity, secs), secs);
     allow_all(props, activity, l)
+}
+
+/// The line's left side now.
+pub fn line(props: &StatusProps<'_>) -> StatusLine {
+    line_at(props, props.state.phase_since.elapsed().as_secs_f64())
+}
+
+/// How long the user has kept an approval waiting, from the phase's start, in calm words
+/// that change once a minute: "just now" under a minute, then "4 min", then "1 h 2 min"
+/// (plan-design-pass 2.3, bug 5; the Mac's `DockFormat.waited`). Nothing is scheduled while
+/// the session waits, so the words are brought up to date by the next frame drawn.
+pub fn wait_words(secs: f64) -> String {
+    let s = if secs.is_finite() {
+        secs.clamp(0.0, 1e12).floor() as u64
+    } else {
+        0
+    };
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min", s / 60),
+        _ => format::elapsed(s as f64),
+    }
+}
+
+/// "Waiting for your approval · 4 min": the wait counts from the phase's start, so it is not
+/// "this turn".
+fn waited(activity: Activity<'_>, l: StatusLine, secs: f64) -> StatusLine {
+    if !matches!(activity, Activity::Approval) {
+        return l;
+    }
+    StatusLine {
+        detail: format!(" · {}", wait_words(secs)),
+        ..l
+    }
 }
 
 /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
@@ -137,8 +173,7 @@ pub fn status_line(
     let y = rect.center().y;
     let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
-    let l = allow_all(props, activity, l);
+    let l = line(props);
     // The line's node before the meter's: it is read first, as it is drawn left of it. Its
     // name is what the session does ("Waiting for your approval"); the clock, speeds and
     // the rest are its value (ui-spec.md 8.3, 12.5).
@@ -277,4 +312,21 @@ pub fn status_line(
     }
 
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_is_said_in_minutes_not_as_a_clock() {
+        assert_eq!(wait_words(0.0), "just now");
+        assert_eq!(wait_words(59.9), "just now");
+        assert_eq!(wait_words(f64::NAN), "just now");
+        assert_eq!(wait_words(60.0), "1 min");
+        assert_eq!(wait_words(250.0), "4 min");
+        assert_eq!(wait_words(3599.0), "59 min");
+        assert_eq!(wait_words(3720.0), "1 h 2 min");
+        assert_eq!(wait_words(226_000.0), "62 h 46 min");
+    }
 }

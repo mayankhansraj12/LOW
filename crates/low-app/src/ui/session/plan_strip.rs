@@ -1,25 +1,27 @@
-//! The plan strip (ui-spec.md 5.17): shown when the session has to-dos, 28 high, 12 in
-//! from the composer's sides and attached to its top: a 1 pt `border_subtle` line on the
-//! top and sides, radius `r.md` on the top corners, `background`, side padding 10.
+//! The plan shelf (ui-spec.md 5.17; plan-design-pass 2.3): shown when the session has
+//! to-dos, the composer's top shelf. It is as wide as the composer, under the composer's
+//! top corners, 28 high, with a hairline under it; the composer draws the shared surface
+//! and the line, and this draws what is on the shelf, side padding 10.
 //!
-//! Left: the glyph and text of the step in progress, else of the first pending step, else
-//! `check` and "All 5 steps done". Right: five small progress segments, "Plan · 3 of 5" and
-//! `chevron_right` (plan-frontier 5.2). The whole strip is a button that opens the inspector
-//! on Plan. A new step slides in from below over `base_ms`; the segments fill on `smooth`.
+//! Left: the glyph of the step in progress (else of the first pending step, else `check`),
+//! then "Step 4 of 5 · Update the parser test's expectation" ("All 5 steps done" once
+//! done). Right: five small progress segments, the steps done in `ink` and the live one in
+//! `accent`, and `chevron_right`. The whole shelf is a button that opens the inspector on
+//! Plan. A new step slides in from below over `base_ms`; the segments fill on `smooth`.
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::motion::{self, Motion};
-use crate::ui::theme::{self, Fit, Look, Type, look};
+use crate::ui::theme::{self, Look, Type, look};
 use crate::ui::widgets::{focus_ring, painter, state};
-use egui::epaint::{PathShape, PathStroke};
-use egui::{Color32, Pos2, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Color32, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_types::{Todo, TodoStatus};
 use low_view::motion::{Curve, Settle, Spring};
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
-/// The strip is 28 high (ui-spec.md 5.17; not a token).
+/// The shelf is 28 high (ui-spec.md 5.17; not a token).
 pub const HEIGHT: f32 = 28.0;
 /// Its side padding (5.17 gives 10, off the spacing grid).
 const PAD: f32 = 10.0;
@@ -52,12 +54,29 @@ pub struct PlanSummary<'a> {
     pub text: Cow<'a, str>,
     pub done: usize,
     pub total: usize,
+    /// The step's place in the plan, from 1; `None` once all are done.
+    pub position: Option<usize>,
 }
 
 impl PlanSummary<'_> {
     /// "Plan · 3 of 5".
     pub fn count(&self) -> String {
         format!("Plan · {} of {}", self.done, self.total)
+    }
+
+    /// Where the plan is, as the shelf says it: "Step 4 of 5" (plan-design-pass 2.3, one
+    /// counting convention: position as "Step 4 of 5", progress as "3 done").
+    pub fn place(&self) -> Option<String> {
+        self.position.map(|n| format!("Step {n} of {}", self.total))
+    }
+
+    /// The shelf's words: "Step 4 of 5 · Update the parser test's expectation", or "All 5
+    /// steps done".
+    pub fn line(&self) -> String {
+        match self.place() {
+            Some(place) => format!("{place} · {}", self.text),
+            None => self.text.to_string(),
+        }
     }
 
     /// The strip's accessible value: "3 of 5 done. Now: {step}".
@@ -82,10 +101,11 @@ pub fn summary(todos: &[Todo]) -> Option<PlanSummary<'_>> {
     let total = todos.len();
     let now = todos
         .iter()
-        .find(|t| t.status == TodoStatus::InProgress)
-        .or_else(|| todos.iter().find(|t| t.status == TodoStatus::Pending));
-    Some(match now {
-        Some(t) => PlanSummary {
+        .position(|t| t.status == TodoStatus::InProgress)
+        .or_else(|| todos.iter().position(|t| t.status == TodoStatus::Pending));
+    Some(match now.map(|k| (k, &todos[k])) {
+        Some((k, t)) => PlanSummary {
+            position: Some(k + 1),
             glyph: if t.status == TodoStatus::InProgress {
                 Glyph::TodoProgress
             } else {
@@ -97,6 +117,7 @@ pub fn summary(todos: &[Todo]) -> Option<PlanSummary<'_>> {
             total,
         },
         None => PlanSummary {
+            position: None,
             glyph: Glyph::Check,
             status: TodoStatus::Done,
             text: Cow::Owned(format!("All {total} steps done")),
@@ -116,9 +137,17 @@ fn glyph_color(look: &Look, status: TodoStatus) -> Color32 {
     }
 }
 
-/// Draw the strip as wide as the space it is given (the composer's, less 12 on each side);
-/// `None` without to-dos. A click on it should open the inspector on Plan.
-pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
+/// `ink` (plan-design-pass 2.2): `text` 45 % of the way to `background`, for marks that are
+/// data and not live. Not a colour role yet.
+fn ink(look: &Look) -> Color32 {
+    let c = look.colors();
+    motion::mix(c.text, c.background, 0.45)
+}
+
+/// Draw the shelf's contents in the space it is given (the composer's width, `HEIGHT`
+/// high); `None` without to-dos. `radius` is the composer's: the hover layer takes its top
+/// corners. A click on it should open the inspector on Plan.
+pub fn plan_strip(ui: &mut Ui, todos: &[Todo], radius: f32) -> Option<Response> {
     let s = summary(todos)?;
     let look = look(ui);
     let t = look.tokens();
@@ -128,25 +157,19 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
     let st = state(ui, &resp, true, None);
     if ui.is_rect_visible(rect) {
         let p = painter(ui);
-        let r = t.radius.md;
+        let r = radius.clamp(0.0, 255.0) as u8;
         let corners = egui::CornerRadius {
-            nw: r as u8,
-            ne: r as u8,
+            nw: r,
+            ne: r,
             sw: 0,
             se: 0,
         };
-        p.rect_filled(rect, corners, c.background);
         if st.hovered {
             p.rect_filled(rect, corners, c.hover);
         }
         if st.pressed {
             p.rect_filled(rect, corners, c.pressed);
         }
-        // The line on the top and sides; the composer's own outline is its bottom.
-        p.add(PathShape::line(
-            top_and_sides(rect.shrink(t.stroke.hairline / 2.0), r),
-            PathStroke::from(Stroke::new(t.stroke.hairline, c.border_subtle)),
-        ));
         let y = rect.center().y;
         let glyph = t.size.fixed.status_glyph;
         let mut x = rect.left() + PAD;
@@ -159,20 +182,17 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
         );
         x += glyph + t.space.sp8;
         let chevron = t.size.fixed.icon_sm;
-        let count =
-            look.layout_numbers(ui.ctx(), s.count(), Type::Small, c.text_muted, Fit::Extend);
         let right = rect.right() - PAD;
-        let ink = motion::mix(c.text_muted, c.text, if st.hovered { 1.0 } else { 0.0 });
+        let arrow = motion::mix(c.text_muted, c.text, if st.hovered { 1.0 } else { 0.0 });
         icons::paint(
             &p,
             Icon::ChevronRight,
             pos2(right - chevron / 2.0, y),
             chevron,
-            ink,
+            arrow,
         );
-        let count_x = right - chevron - t.space.sp6 - count.size().x;
-        p.galley(pos2(count_x, y - count.size().y / 2.0), count, c.text_muted);
-        // The segments: the share done, with the step in progress as half a step.
+        let edge = right - chevron - t.space.sp8;
+        // The segments: the steps done in `ink`, the live one in `accent` (half full).
         let half = if s.status == TodoStatus::InProgress {
             0.5
         } else {
@@ -186,9 +206,10 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
             Settle::UNIT,
         );
         let seg_w = SEGMENTS as f32 * SEGMENT_W + (SEGMENTS - 1) as f32 * SEGMENT_GAP;
-        let seg_x = count_x - t.space.sp8 - seg_w;
+        let seg_x = edge - seg_w;
         let room_for_segments = seg_x - x > 80.0;
         if room_for_segments {
+            let done_share = s.done as f32 / s.total.max(1) as f32 * SEGMENTS as f32;
             for (i, fill) in segments(shown, s.total).iter().enumerate() {
                 let r = Rect::from_min_size(
                     pos2(
@@ -201,22 +222,21 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
                 p.rect_filled(r, radius, c.border);
                 if *fill > 0.0 {
                     let f = Rect::from_min_size(r.min, vec2(SEGMENT_W * fill, SEGMENT_H));
-                    let tone = if s.status == TodoStatus::Done {
-                        c.success
-                    } else {
-                        c.accent
-                    };
+                    // A segment past the share done holds the live step.
+                    let live = s.status == TodoStatus::InProgress && i as f32 + 1.0 > done_share;
+                    let tone = if live { c.accent } else { ink(&look) };
                     p.rect_filled(f, radius, tone);
                 }
             }
         }
-        let end = if room_for_segments { seg_x } else { count_x };
+        let end = if room_for_segments { seg_x } else { edge };
         let room = (end - t.space.sp8 - x).max(0.0);
-        let mut f = look.format(Type::Small, c.text);
+        let mut strong = look.format(Type::Small, c.text);
         if look.weights {
-            f.coords.clear();
-            f.coords.push(b"wght", 500.0);
+            strong.coords.clear();
+            strong.coords.push(b"wght", 500.0);
         }
+        let muted = look.format(Type::Small, c.text_muted);
         // A new step rises in from below as it fades in (base_ms, enter).
         let mut h = std::collections::hash_map::DefaultHasher::new();
         s.text.hash(&mut h);
@@ -228,16 +248,30 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
             t.motion.base_ms,
             Curve::enter(),
         );
-        let g = theme::layout_format(ui.ctx(), s.text.to_string(), f, Fit::Truncate(room));
+        let mut job = LayoutJob::default();
+        if let Some(place) = s.place() {
+            job.append(&format!("{place} · "), 0.0, muted);
+        }
+        job.append(&s.text, 0.0, strong);
+        job.wrap = TextWrapping {
+            max_width: room,
+            max_rows: 1,
+            break_anywhere: true,
+            ..Default::default()
+        };
+        let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
         let dy = (1.0 - arrive) * RISE;
         let clip = p.with_clip_rect(rect.intersect(p.clip_rect()));
-        clip.galley(
-            pos2(x, y - g.size().y / 2.0 + dy),
-            g,
-            c.text.gamma_multiply(arrive),
-        );
+        let mut faded = clip.clone();
+        faded.set_opacity(clip.opacity() * arrive);
+        faded.galley(pos2(x, y - g.size().y / 2.0 + dy), g, c.text);
         if st.ring {
-            focus_ring(&p, rect, r, &look);
+            focus_ring(
+                &p,
+                rect.shrink(t.stroke.focus + t.stroke.focus_offset),
+                radius,
+                &look,
+            );
         }
     }
     let value = s.spoken();
@@ -247,34 +281,6 @@ pub fn plan_strip(ui: &mut Ui, todos: &[Todo]) -> Option<Response> {
         ..WidgetInfo::new(Role::Button)
     });
     Some(resp)
-}
-
-/// The top and side edges of a rect with rounded top corners, as one open line.
-fn top_and_sides(rect: Rect, radius: f32) -> Vec<Pos2> {
-    let r = radius.min(rect.width() / 2.0).min(rect.height());
-    let mut pts = vec![rect.left_bottom()];
-    let arc = |center: Pos2, from: f32, to: f32, pts: &mut Vec<Pos2>| {
-        const STEPS: usize = 6;
-        for i in 0..=STEPS {
-            let a = from + (to - from) * i as f32 / STEPS as f32;
-            pts.push(center + vec2(a.cos(), a.sin()) * r);
-        }
-    };
-    use std::f32::consts::{FRAC_PI_2, PI};
-    arc(
-        pos2(rect.left() + r, rect.top() + r),
-        PI,
-        PI + FRAC_PI_2,
-        &mut pts,
-    );
-    arc(
-        pos2(rect.right() - r, rect.top() + r),
-        PI + FRAC_PI_2,
-        2.0 * PI,
-        &mut pts,
-    );
-    pts.push(rect.right_bottom());
-    pts
 }
 
 #[cfg(test)]
@@ -308,6 +314,10 @@ mod tests {
             s.spoken(),
             "3 of 5 done. Now: Update the parser test's expectation"
         );
+        assert_eq!(
+            s.line(),
+            "Step 4 of 5 · Update the parser test's expectation"
+        );
         let pending = [todo("A", Done), todo("B", Pending), todo("C", Pending)];
         let s = summary(&pending).unwrap();
         assert_eq!((s.glyph, s.text.as_ref()), (Glyph::TodoPending, "B"));
@@ -317,6 +327,7 @@ mod tests {
             (s.glyph, s.text.as_ref(), s.spoken()),
             (Glyph::Check, "All 2 steps done", "2 of 2 done.".to_string())
         );
+        assert_eq!(s.line(), "All 2 steps done");
         assert!(summary(&[]).is_none());
     }
 

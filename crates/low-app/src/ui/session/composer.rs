@@ -13,8 +13,9 @@
 //! the completion, else stops a running turn when the box is empty, and never clears text.
 //! Mod+L, or `/` typed while focus is outside any text field, focuses the composer.
 //!
-//! The dock, bottom-up: 8 of space, the status line, the composer, the plan strip when there
-//! are to-dos, and the queued messages.
+//! The dock, bottom-up: 8 of space, the status line, the composer with the plan shelf as its
+//! top when there are to-dos (one surface, a hairline under the shelf; plan-design-pass
+//! 2.3), and the queued messages.
 
 use super::completion::{self, CommandItem, Completion, FileItem, KeyAction};
 use super::pickers::{self, AddAction, AddChoice, ModelAction, ModelChoice, Place};
@@ -375,22 +376,13 @@ pub fn composer_area(
 
     let enabled = format::composer(&props.situation(draft)).enabled;
 
-    // Above the box.
+    // Above the box: the queued messages, then the plan shelf, which is the box's top
+    // (drawn with it below).
     queued::queued(ui, &state.queued, sink);
-    if strip {
-        let pad = t.space.sp12;
-        let (rect, _) = ui.allocate_exact_size(vec2(w, plan_strip::HEIGHT), Sense::hover());
-        let inset = Rect::from_min_max(
-            pos2(rect.left() + pad, rect.top()),
-            pos2(rect.right() - pad, rect.bottom()),
-        );
-        let mut child = ui.new_child(UiBuilder::new().max_rect(inset));
-        if let Some(r) = plan_strip::plan_strip(&mut child, &state.todos)
-            && r.clicked()
-        {
-            out.push(DockAction::OpenPlan);
-        }
-    }
+    let shelf = strip.then(|| {
+        ui.allocate_exact_size(vec2(w, plan_strip::HEIGHT), Sense::hover())
+            .0
+    });
 
     // Keys, before the text field sees them.
     let focused = ctx.memory(|m| m.has_focus(id));
@@ -510,6 +502,9 @@ pub fn composer_area(
     let text_h = rows.min(max_lines) as f32 * line;
     let box_h = chrome + text_h;
     let (rect, _) = ui.allocate_exact_size(vec2(w, box_h), Sense::hover());
+    // One object: the shelf and the box share one surface, outline and shadow.
+    let text_box = rect;
+    let rect = shelf.map_or(rect, |s| s.union(rect));
     let has_focus = ctx.memory(|m| m.has_focus(id));
     let p = painter(ui);
     let r = theme::corner(t.radius.xl);
@@ -572,6 +567,25 @@ pub fn composer_area(
             Stroke::new(2.0, c.accent),
         );
     }
+    // The plan shelf: a hairline under it, then its contents, before the text in the Tab
+    // order.
+    if let Some(sr) = shelf {
+        p.hline(
+            (sr.left() + border)..=(sr.right() - border),
+            sr.bottom() - border / 2.0,
+            Stroke::new(border, c.border),
+        );
+        let inner = Rect::from_min_max(
+            pos2(sr.left() + border, sr.top() + border),
+            pos2(sr.right() - border, sr.bottom() - border),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+        if let Some(r) = plan_strip::plan_strip(&mut child, &state.todos, t.radius.xl - border)
+            && r.clicked()
+        {
+            out.push(DockAction::OpenPlan);
+        }
+    }
     if let Some(rp) = state.reading.as_ref().filter(|r| r.total > 0) {
         let bar = Rect::from_min_size(
             pos2(rect.left() + t.space.sp12, rect.top()),
@@ -585,8 +599,8 @@ pub fn composer_area(
     // The text.
     let text_rect = Rect::from_min_size(
         pos2(
-            rect.left() + border + TEXT_PAD,
-            rect.top() + border + look.size.composer_pad,
+            text_box.left() + border + TEXT_PAD,
+            text_box.top() + border + look.size.composer_pad,
         ),
         vec2(text_w, text_h),
     );
