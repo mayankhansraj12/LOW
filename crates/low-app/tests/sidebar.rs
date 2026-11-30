@@ -282,3 +282,49 @@ fn the_sidebar_slides_and_reduced_motion_makes_it_instant() {
     h.step();
     assert!(grip(&h));
 }
+
+/// F5-08: a session row's menu forks the session, listed first and opened; a scratch
+/// folder's sessions are under "No project", not the folder's name.
+#[test]
+fn a_row_forks_its_session_and_scratch_folders_have_no_project() {
+    let mut h = harness();
+    h.run_ok();
+    let row = h
+        .query_all_by(|n| {
+            n.role() == Role::Row && n.label().is_some_and(|l| l.starts_with("Speed up zsh"))
+        })
+        .next()
+        .expect("the row");
+    row.click_secondary();
+    h.run_ok();
+    h.get_by_role_and_label(Role::MenuItem, "Fork").click();
+    h.run_ok();
+    assert!(
+        h.state().effects.iter().any(|e| matches!(
+            e,
+            Effect::Fork { id, at: None, .. } if id.0 == "s3"
+        )),
+        "{:?}",
+        h.state().effects
+    );
+
+    // A scratch folder: its heading says "No project".
+    let mut scratch = project("tmp", "scratch-1795773600");
+    scratch.scratch = true;
+    h.state_mut().apply(AppAction::Done(Outcome::Projects(vec![
+        project("api", "api-server"),
+        project("dot", "dotfiles"),
+        scratch,
+    ])));
+    h.state_mut().apply(AppAction::Done(Outcome::Sessions {
+        project: ProjectId("tmp".into()),
+        list: vec![meta("s9", "Sketch a parser", 50)],
+    }));
+    h.run_ok();
+    let rows = rows(&h);
+    assert!(rows.iter().any(|r| r.starts_with("No project")), "{rows:?}");
+    assert!(
+        !rows.iter().any(|r| r.contains("scratch-1795773600")),
+        "{rows:?}"
+    );
+}

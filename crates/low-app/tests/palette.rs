@@ -511,3 +511,67 @@ fn a_notification_posts_withdraws_and_asks_for_attention_in_the_background() {
         ]
     );
 }
+
+/// D2-13: the field shows its placeholder while empty; a session row leads with its status
+/// glyph and has its project and state at the right; the list is a whole number of heads
+/// and rows high, so the last row is never half under the foot.
+#[test]
+fn the_list_is_a_whole_number_of_rows_and_the_field_has_a_placeholder() {
+    let mut h = harness();
+    open(&mut h);
+    let painted: Vec<String> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        painted.iter().any(|t| t == palette::PLACEHOLDER),
+        "{painted:?}"
+    );
+    type_text(&mut h, "s");
+    // The list starts under the outline, the input (48) and the padding (4), and has at
+    // most 440 less those, the foot (28) and the padding below.
+    let top = 96.0 + 1.0 + 48.0 + 4.0;
+    let room = 440.0 - 48.0 - 28.0 - 2.0 - 8.0;
+    let results = h.state().model.palette_results();
+    let shown = palette::list_height(&results, 24.0, 36.0, room);
+    assert!(shown <= room && shown > room - 36.0, "{shown} of {room}");
+    let clip_bottom = f64::from(top + shown);
+    let first = h
+        .query_all_by_role(Role::ListBoxOption)
+        .next()
+        .unwrap()
+        .accesskit_node()
+        .bounding_box()
+        .unwrap();
+    assert!(first.y0 < clip_bottom);
+    // Every option is either wholly inside the list's visible part or wholly outside it.
+    for n in h.query_all_by_role(Role::ListBoxOption) {
+        let r = n.accesskit_node().bounding_box().unwrap();
+        assert!(
+            r.y1 <= clip_bottom + 0.5 || r.y0 >= clip_bottom - 0.5,
+            "cut: {:?} at {clip_bottom}",
+            n.accesskit_node().label()
+        );
+    }
+    // A session's meta is at the right of its row.
+    let meta = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "api-server · finished" => {
+                Some(t.pos.x + t.galley.size().x)
+            }
+            _ => None,
+        })
+        .expect("a session's meta");
+    assert!(
+        meta > (1280.0 + 600.0) / 2.0 - 80.0,
+        "right-aligned: {meta}"
+    );
+}

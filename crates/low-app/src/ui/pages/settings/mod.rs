@@ -33,8 +33,8 @@ use egui::{
     StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use low_view::app::settings::{
-    Confirm, Control, Row, SearchResult, Section, Settings, SettingsAction, Store, rows_in,
-    unavailable_reason,
+    Confirm, Control, Row, SearchResult, Section, Settings, SettingsAction, Store, row_note,
+    rows_in, unavailable_reason,
 };
 use low_view::app::{AppModel, UiAction};
 use serde_json::Value;
@@ -471,6 +471,39 @@ fn described<'a>(row: &'a Row, reason: Option<&'a str>) -> SettingsRow<'a> {
     }
 }
 
+/// A row with a control beside it: its one-line note (D2-11), and the rest of a long one
+/// behind an `info` button, returned to be added beside the control.
+fn noted<'a>(row: &'a Row, reason: Option<&'a str>) -> (SettingsRow<'a>, Option<&'static str>) {
+    let (line, more) = row_note(row);
+    let r = SettingsRow::new(row.label);
+    let r = match (line, reason) {
+        (Some(d), Some(why)) => r.description(format!("{d} {why}")),
+        (Some(d), None) => r.description(d),
+        (None, Some(why)) => r.description(why),
+        (None, None) => r,
+    };
+    (r, more)
+}
+
+/// The `info` button of a row whose note is long, and the popover with all of it.
+fn info(ui: &mut Ui, label: &str, more: Option<&str>) {
+    let Some(text) = more else {
+        return;
+    };
+    let name = format!("About {label}");
+    let resp = ui.add(crate::ui::widgets::IconButton::new(Icon::Info, name.as_str()).small());
+    crate::ui::widgets::Popover::new(&resp, &name).show(ui, |ui| {
+        let look = look(ui);
+        let w = ui.available_width();
+        text_block(ui, text, look.colors().text, w);
+    });
+}
+
+/// A paragraph in `ui` type.
+fn text_block(ui: &mut Ui, s: &str, color: Color32, w: f32) {
+    text(ui, s, Type::Ui, color, w);
+}
+
 /// A picker's entries for a row's choices, each disabled when it cannot be chosen.
 fn entries<'a>(p: &Page, row: &'a Row) -> Vec<MenuEntry<'a>> {
     row.choices()
@@ -537,14 +570,16 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
                 ui.add_space(look.tokens().space.sp8);
                 r.changed()
             } else {
-                described(row, reason.as_deref())
-                    .show(ui, |ui| {
-                        ui.add(
-                            Segmented::new(row.label, &mut i, labels.iter().map(String::as_str))
-                                .enabled(enabled),
-                        )
-                    })
-                    .changed()
+                let (r, more) = noted(row, reason.as_deref());
+                r.show(ui, |ui| {
+                    let r = ui.add(
+                        Segmented::new(row.label, &mut i, labels.iter().map(String::as_str))
+                            .enabled(enabled),
+                    );
+                    info(ui, row.label, more);
+                    r
+                })
+                .changed()
             };
             if (changed || i != before)
                 && let (Store::Config(key), Some(c)) = (row.store, choices.get(i))
@@ -557,12 +592,15 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
             let mut i = current.unwrap_or(usize::MAX);
             let label = choices.get(i).map_or("", |c| c.label);
             let list = entries(p, row);
-            let r = described(row, reason.as_deref()).show(ui, |ui| {
+            let (described, more) = noted(row, reason.as_deref());
+            let r = described.show(ui, |ui| {
                 let picker = Picker::new(row.label, label, &list, &mut i).outlined();
-                ui.add(match &reason {
+                let r = ui.add(match &reason {
                     Some(why) => picker.disabled(why.clone()),
                     None => picker,
-                })
+                });
+                info(ui, row.label, more);
+                r
             });
             if r.changed()
                 && Some(i) != current

@@ -472,8 +472,31 @@ fn the_local_path_starts_a_pull_job_and_goes_on_while_it_downloads() {
     );
     assert!(h.query_by_label("Locate…").is_some());
     assert!(h.query_by_label("Check again").is_some());
-    // The suggested model is selected; those that do not fit cannot be.
+    // The suggested model is selected; those that do not fit are folded into one row,
+    // and shown cannot be chosen.
     assert!(checked(&h, Role::RadioButton, "IBM Granite 4.2 8B"));
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Gemma 4 12B")
+            .is_none()
+    );
+    assert!(has_text(
+        &h,
+        &onboarding::model::too_big_words(
+            h.state()
+                .model()
+                .onboarding
+                .local
+                .info
+                .as_ref()
+                .unwrap()
+                .suggestions
+                .iter()
+                .filter(|s| s.fit == low_view::app::Fit::TooBig)
+                .count()
+        )
+    ));
+    h.get_by_role_and_label(Role::Button, "Show").click();
+    h.run();
     let too_big = h.get_by_role_and_label(Role::RadioButton, "Gemma 4 12B");
     assert!(too_big.accesskit_node().is_disabled());
     assert_eq!(

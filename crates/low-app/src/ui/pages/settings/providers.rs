@@ -1,29 +1,43 @@
-//! Settings › Providers (ui-spec.md 6.4, mockups/settings-providers.html): the "Use your
-//! ChatGPT plan" card until ChatGPT has been signed in to, a row per provider with where
-//! its key comes from (or, for a ChatGPT account, who is signed in), the open row that
-//! takes a new key, Ollama when it runs, the custom servers, the defaults, and the line
-//! about config.toml.
+//! Settings › Providers (ui-spec.md 6.4, plan-frontier 5.4): the "Use your ChatGPT plan"
+//! card until ChatGPT has been signed in to, then one card per provider, "Add a provider"
+//! as a row of tiles, the defaults, and the line about config.toml.
+//!
+//! A provider's card has a monogram tile (ink, one letter; no third-party logos), its name
+//! and a state line with a dot from its last key test ("Connected · tested today, 420 ms"),
+//! a line of facts, and its actions: Test, Replace key, Models (a menu with a toggle each,
+//! writing `[providers.<id>] hide`), Usage this month, Remove…. Tests run only on a click;
+//! nothing polls. A ChatGPT account keeps OpenAI's words (6.4).
 //!
 //! Keys go through secret fields: drawn as dots, never logged, never in a tooltip. A
 //! ChatGPT account shows who is signed in, never a token.
 
-use super::{Page, gap, lit, rows_of, small, subheading, table_card};
+use super::{Page, gap, rows_of, small, subheading, table_card};
 use crate::ui::icons::{self, Glyph, Icon};
-use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{self, Button, Card, Chip, Spinner, TextField};
-use egui::{Align, Color32, Layout, Sense, Ui, pos2, vec2};
+use crate::ui::theme::{self, Fit, Type, look};
+use crate::ui::widgets::{self, Button, Card, Chip, Menu, MenuEntry, MenuItem, Spinner, TextField};
+use egui::{Align, Color32, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_types::KeyCheck;
-use low_types::{AccountInfo, SignInState};
+use low_types::{AccountInfo, SignInState, UsageRange};
 use low_view::app::settings::{
     Draft, KeyFrom, KeyTest, ProviderRow, Section, SettingsAction, provider_name,
 };
-use low_view::app::{ApiKey, chatgpt};
+use low_view::app::usage::UsageAction;
+use low_view::app::{ApiKey, UiAction, chatgpt};
 use std::path::PathBuf;
 
-/// A provider row's height (6.4).
-const ROW_H: f32 = 52.0;
+/// The monogram tile's side.
+const TILE: f32 = 32.0;
 /// The help line under a key field.
 pub const KEY_HELP: &str = "Stored in the system keychain. Never written to config.toml.";
+/// The group of tiles that add a provider, and its tiles.
+pub const ADD_A_PROVIDER: &str = "Add a provider";
+const TILES: [&str; 5] = [
+    "ChatGPT plan",
+    "Anthropic key",
+    "OpenAI key",
+    "OpenRouter",
+    "A server I run",
+];
 
 pub fn show(ui: &mut Ui, p: &mut Page) {
     if p.s.plan_card() {
@@ -38,30 +52,20 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             }
             let id = format!("provider.{}", row.id());
             let name = row.name();
-            lit(ui, p.lit(&id), |ui| {
-                widgets::group(ui, &name, |ui| provider_row(ui, p, row))
+            super::lit(ui, p.lit(&id), |ui| {
+                widgets::group(ui, &name, |ui| provider_card(ui, p, row))
             });
         }
     });
     gap(ui);
+    add_tiles(ui, p);
     if p.s.account_draft.is_some() {
+        gap(ui);
         account_form(ui, p);
-        gap(ui);
-    } else if ui
-        .add(Button::new(chatgpt::ADD_ACCOUNT).icon(Icon::Plus))
-        .clicked()
-    {
-        p.send(SettingsAction::AddAccount);
     }
-    gap(ui);
     if p.s.server_draft.is_some() {
-        server_form(ui, p);
         gap(ui);
-    } else if ui
-        .add(Button::new("Add an OpenAI-compatible server").icon(Icon::Plus))
-        .clicked()
-    {
-        p.send(SettingsAction::AddServer);
+        server_form(ui, p);
     }
     gap(ui);
     subheading(ui, "Defaults");
@@ -84,93 +88,145 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     }
 }
 
-/// One provider: its name, its status line with a glyph, and its actions at the right.
-fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
+/// "Add a provider": a tile each, which opens its setup in place.
+fn add_tiles(ui: &mut Ui, p: &mut Page) {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
-    let w = ui.available_width();
+    widgets::group(ui, ADD_A_PROVIDER, |ui| {
+        Card::new().padded().show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = t.space.sp8;
+            let w = ui.available_width();
+            super::text(ui, ADD_A_PROVIDER, Type::UiMedium, c.text, w);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(t.space.sp8, t.space.sp8);
+                for (k, label) in TILES.iter().enumerate() {
+                    if ui
+                        .add(Button::new(*label).small().icon(Icon::Plus))
+                        .clicked()
+                    {
+                        match k {
+                            0 => p.send(SettingsAction::AddAccount),
+                            1 => p.send(SettingsAction::EditKey("anthropic".into())),
+                            2 => p.send(SettingsAction::EditKey("openai".into())),
+                            3 => p.send(SettingsAction::EditKey("openrouter".into())),
+                            _ => p.send(SettingsAction::AddServer),
+                        }
+                    }
+                }
+            });
+        });
+    });
+}
+
+/// The monogram tile: one letter on `ink`.
+fn monogram(ui: &mut Ui, name: &str) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let (rect, _) = ui.allocate_exact_size(vec2(TILE, TILE), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, theme::corner(t.radius.sm), c.ink);
+    let letter: String = name
+        .chars()
+        .find(|ch| ch.is_alphanumeric())
+        .map(|ch| ch.to_uppercase().collect())
+        .unwrap_or_default();
+    let g = look.layout(ui.ctx(), letter, Type::UiStrong, c.background, Fit::Extend);
+    ui.painter()
+        .galley(rect.center() - g.size() / 2.0, g, c.background);
+}
+
+/// One provider: the tile, the name and its state at the right, the facts, the actions.
+fn provider_card(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
     let editing =
         p.s.key_edit
             .as_ref()
             .filter(|e| e.provider == row.id())
             .cloned();
-    ui.allocate_ui_with_layout(vec2(w, ROW_H), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_min_height(ROW_H);
-        ui.add_space(t.space.sp12);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = t.space.sp2;
-            ui.horizontal(|ui| {
-                super::text(ui, &row.name(), Type::UiMedium, c.text, 200.0);
-                match row {
-                    ProviderRow::Account { .. } => {
-                        ui.add(Chip::new("ChatGPT plan").quiet());
+    let id = row.id().to_string();
+    let models: Vec<(String, String)> = p
+        .model
+        .models
+        .rows
+        .iter()
+        .filter(|r| r.provider == id)
+        .map(|r| {
+            (
+                r.id.split_once('/')
+                    .map_or(r.id.as_str(), |(_, m)| m)
+                    .to_string(),
+                r.name.clone(),
+            )
+        })
+        .collect();
+    let hidden = p.s.hidden_models(&id);
+    let shown = models.len();
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(
+            t.space.sp12 as i8,
+            t.space.sp12 as i8,
+        ))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp12;
+                monogram(ui, &row.name());
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = t.space.sp4;
+                    // The name, its chip, and the state at the right.
+                    ui.horizontal(|ui| {
+                        super::text(ui, &row.name(), Type::UiMedium, c.text, 160.0);
+                        match row {
+                            ProviderRow::Account { .. } => {
+                                ui.add(Chip::new("ChatGPT plan").quiet());
+                            }
+                            ProviderRow::Keyed {
+                                from: KeyFrom::Env(_),
+                                ..
+                            } => {
+                                ui.add(Chip::new("Environment").quiet());
+                            }
+                            ProviderRow::Custom { .. } => {
+                                ui.add(Chip::new("OpenAI-compatible").quiet());
+                            }
+                            _ => {}
+                        }
+                        if !matches!(row, ProviderRow::Account { .. }) {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                state_line(ui, p, row);
+                            });
+                        }
+                    });
+                    // An account's line is OpenAI's sentence, shown whole; the others' a
+                    // line of facts.
+                    match row {
+                        ProviderRow::Account { .. } => status_line(ui, p, row),
+                        _ => {
+                            let count = p.model.models.rows_read.then_some(shown);
+                            let facts = p.s.provider_facts(row, count);
+                            super::text(
+                                ui,
+                                &facts,
+                                Type::Small,
+                                c.text_muted,
+                                ui.available_width(),
+                            );
+                            test_result(ui, p, row);
+                        }
                     }
-                    ProviderRow::Keyed {
-                        from: KeyFrom::Env(_),
-                        ..
-                    } => {
-                        ui.add(Chip::new("Environment").quiet());
+                    if editing.is_none() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = t.space.sp8;
+                            actions(ui, p, row, &models, &hidden);
+                        });
                     }
-                    ProviderRow::Custom { .. } => {
-                        ui.add(Chip::new("OpenAI-compatible").quiet());
-                    }
-                    _ => {}
-                }
+                });
             });
-            status_line(ui, p, row);
         });
-        // The actions at the right, in reading order.
-        widgets::trailing(ui, ("provider", row.id()), |ui| {
-            if editing.is_some() {
-                return;
-            }
-            let id = row.id().to_string();
-            match row {
-                ProviderRow::Account { account, .. } => account_actions(ui, p, &id, account),
-                ProviderRow::Keyed { from, .. } => match from {
-                    KeyFrom::Keychain | KeyFrom::File => {
-                        test_button(ui, p, &id);
-                        if ui.add(Button::new("Replace").small()).clicked() {
-                            p.send(SettingsAction::EditKey(id.clone()));
-                        }
-                        if ui
-                            .add(Button::new("Remove").ghost().danger().small())
-                            .clicked()
-                        {
-                            p.send(SettingsAction::RemoveKey(id.clone()));
-                        }
-                    }
-                    KeyFrom::Env(_) => test_button(ui, p, &id),
-                    KeyFrom::Missing => {
-                        if ui.add(Button::new("Add key").small()).clicked() {
-                            p.send(SettingsAction::EditKey(id));
-                        }
-                    }
-                },
-                ProviderRow::LocalServer { .. } => {
-                    if ui.add(Button::new("Refresh").small()).clicked() {
-                        p.send(SettingsAction::ListModels(id));
-                    }
-                }
-                ProviderRow::Custom { .. } => {
-                    if ui.add(Button::new("Edit").small()).clicked() {
-                        p.send(SettingsAction::EditServer(id.clone()));
-                    }
-                    if ui.add(Button::new("Retry").small()).clicked() {
-                        p.send(SettingsAction::ListModels(id.clone()));
-                    }
-                    if ui
-                        .add(Button::new("Remove").ghost().danger().small())
-                        .clicked()
-                    {
-                        p.send(SettingsAction::RemoveServer(id));
-                    }
-                }
-            }
-            ui.add_space(t.space.sp12);
-        });
-    });
     if let Some(e) = editing {
         key_form(
             ui,
@@ -180,6 +236,145 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
             e.saving,
             e.error.as_deref(),
         );
+    }
+}
+
+/// The dot and the state at the right of a card's name.
+fn state_line(ui: &mut Ui, p: &Page, row: &ProviderRow) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let now_ms = p.model.clock.unix * 1000;
+    let (words, works) = p.s.provider_state(row, now_ms);
+    let dot = match works {
+        Some(true) => Some(c.success),
+        Some(false) => Some(c.error),
+        None => None,
+    };
+    let g = look.layout(ui.ctx(), &words, Type::Small, c.text_muted, Fit::Extend);
+    let size = t.size.fixed.status_glyph;
+    let lead = dot.map_or(0.0, |_| size + t.space.sp4);
+    let (rect, resp) = ui.allocate_exact_size(vec2(lead + g.size().x, g.size().y), Sense::hover());
+    if let Some(ink) = dot {
+        icons::paint(
+            ui.painter(),
+            Glyph::Dot,
+            pos2(rect.left() + size / 2.0, rect.center().y),
+            size,
+            ink,
+        );
+    }
+    ui.painter()
+        .galley(pos2(rect.left() + lead, rect.top()), g, c.text_muted);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &words));
+}
+
+/// A card's actions, in reading order (plan-frontier 5.4).
+fn actions(
+    ui: &mut Ui,
+    p: &mut Page,
+    row: &ProviderRow,
+    models: &[(String, String)],
+    hidden: &[String],
+) {
+    let id = row.id().to_string();
+    match row {
+        ProviderRow::Account { account, .. } => account_actions(ui, p, &id, account),
+        ProviderRow::Keyed { from, .. } => match from {
+            KeyFrom::Keychain | KeyFrom::File => {
+                test_button(ui, p, &id);
+                if ui.add(Button::new("Replace key").small()).clicked() {
+                    p.send(SettingsAction::EditKey(id.clone()));
+                }
+                models_menu(ui, p, &id, models, hidden);
+                if ui
+                    .add(
+                        Button::new("Usage this month")
+                            .small()
+                            .icon(Icon::ChevronRight),
+                    )
+                    .clicked()
+                {
+                    p.out.push(UiAction::Usage(UsageAction::Open {
+                        range: Some(UsageRange::Month),
+                        session: None,
+                    }));
+                }
+                if ui
+                    .add(Button::new("Remove\u{2026}").ghost().danger().small())
+                    .clicked()
+                {
+                    p.send(SettingsAction::RemoveKey(id.clone()));
+                }
+            }
+            KeyFrom::Env(_) => {
+                test_button(ui, p, &id);
+                models_menu(ui, p, &id, models, hidden);
+            }
+            KeyFrom::Missing => {
+                if ui.add(Button::new("Add key").small()).clicked() {
+                    p.send(SettingsAction::EditKey(id));
+                }
+            }
+        },
+        ProviderRow::LocalServer { .. } => {
+            if ui.add(Button::new("Refresh").small()).clicked() {
+                p.send(SettingsAction::ListModels(id));
+            }
+        }
+        ProviderRow::Custom { .. } => {
+            if ui.add(Button::new("Edit").small()).clicked() {
+                p.send(SettingsAction::EditServer(id.clone()));
+            }
+            if ui.add(Button::new("Retry").small()).clicked() {
+                p.send(SettingsAction::ListModels(id.clone()));
+            }
+            if ui
+                .add(Button::new("Remove").ghost().danger().small())
+                .clicked()
+            {
+                p.send(SettingsAction::RemoveServer(id));
+            }
+        }
+    }
+}
+
+/// "Models": the provider's models, each switched on while the pickers show it.
+fn models_menu(
+    ui: &mut Ui,
+    p: &mut Page,
+    id: &str,
+    models: &[(String, String)],
+    hidden: &[String],
+) {
+    let mut list: Vec<(String, String)> = models.to_vec();
+    for h in hidden {
+        if !list.iter().any(|(m, _)| m == h) {
+            list.push((h.clone(), h.clone()));
+        }
+    }
+    let mut entries: Vec<MenuEntry> = list
+        .iter()
+        .map(|(_, name)| MenuEntry::Item(MenuItem::new(name.as_str())))
+        .collect();
+    if entries.is_empty() {
+        entries.push(MenuEntry::Item(
+            MenuItem::new("No models listed yet").disabled("Test the key to list them"),
+        ));
+    }
+    let anchor = ui.add(Button::new("Models").small().menu());
+    let mut menu = Menu::new(&entries).name("Models");
+    for (k, (m, _)) in list.iter().enumerate() {
+        menu = menu.checked(k, !hidden.contains(m));
+    }
+    if let Some(k) = menu.show(ui, &anchor)
+        && let Some((m, _)) = list.get(k)
+    {
+        p.send(SettingsAction::HideModel {
+            provider: id.to_string(),
+            model: m.clone(),
+            hidden: !hidden.contains(m),
+        });
     }
 }
 
@@ -342,6 +537,23 @@ fn account_note(ui: &mut Ui, p: &Page, id: &str) {
     if let Some(n) = p.s.account_notes.get(id) {
         let ink = if n.error { c.error } else { c.warning };
         super::text(ui, &n.text, Type::Small, ink, 420.0);
+    }
+}
+
+/// What this run's key test said, under the facts: nothing while it runs or when it worked.
+fn test_result(ui: &mut Ui, p: &Page, row: &ProviderRow) {
+    let c = look(ui).colors();
+    if let Some(test) = p.s.key_tests.get(row.id()) {
+        let (line, ink) = match test {
+            KeyTest::Testing
+            | KeyTest::Done {
+                check: KeyCheck::Works,
+                ..
+            } => return,
+            KeyTest::Done { message, .. } => (message.clone(), c.warning),
+            KeyTest::Failed(m) => (m.clone(), c.error),
+        };
+        super::text(ui, &line, Type::Small, ink, 420.0);
     }
 }
 

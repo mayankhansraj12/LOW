@@ -381,9 +381,13 @@ fn session_menu<'a>(archived: bool) -> Vec<MenuEntry<'a>> {
         MenuEntry::item("Open"),
         MenuEntry::item("Rename"),
         MenuEntry::item("Copy resume command"),
+        MenuEntry::item("Fork"),
         MenuEntry::item("Archive"),
     ]
 }
+
+/// What a scratch project's heading says (F5-08): its sessions have no project.
+pub const NO_PROJECT: &str = "No project";
 
 fn project_menu<'a>(pinned: bool) -> Vec<MenuEntry<'a>> {
     vec![
@@ -419,7 +423,12 @@ fn session_choice(p: &ProjectId, s: &SessionEntry, k: usize) -> Option<Chosen> {
         }),
         1 => Chosen::Rename(p.clone(), s.id.clone()),
         2 => Chosen::Act(UiAction::CopyResumeCommand(s.id.clone())),
-        3 => Chosen::Archive(s.id.clone()),
+        // A copy of the whole session, listed first and opened (F5-08).
+        3 => Chosen::Act(UiAction::ForkSession {
+            id: s.id.clone(),
+            at: None,
+        }),
+        4 => Chosen::Archive(s.id.clone()),
         _ => return None,
     })
 }
@@ -644,8 +653,14 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                             let mut plus = false;
                             let mut pick = None;
                             let entries = project_menu(e.project.pinned);
+                            // A scratch folder is no project of the user's.
+                            let name = if e.project.scratch {
+                                NO_PROJECT
+                            } else {
+                                e.project.name.as_str()
+                            };
                             let resp = row.add(
-                                ProjectRow::new(e.project.name.as_str(), &mut open)
+                                ProjectRow::new(name, &mut open)
                                     .sessions(e.sessions.len(), e.need_you)
                                     .new_session(&mut plus)
                                     .menu(&entries, &mut pick)
@@ -672,7 +687,11 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                             let resp = row.add(
                                 SessionRow::new(s.title.as_str(), state(s.state), line2, time)
                                     .matched(&s.matched)
-                                    .project(p.name.as_str())
+                                    .project(if p.scratch {
+                                        NO_PROJECT
+                                    } else {
+                                        p.name.as_str()
+                                    })
                                     .detail(s.detail.as_deref())
                                     .model(s.model.as_str())
                                     .allow_all(s.mode == PermissionMode::AllowAll)

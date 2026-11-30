@@ -153,7 +153,7 @@ fn line(ui: &mut Ui, icon: Icon, text: &str, color: Option<Color32>) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
 }
 
-/// The sandbox-off strip: `warning_soft`, the alert, the words and a ghost "Turn on the
+/// The sandbox-off strip: `warning_soft`, the alert, the words and a soft small "Turn on the
 /// sandbox". Returns whether that was clicked.
 fn strip(ui: &mut Ui) -> bool {
     let look = look(ui);
@@ -169,9 +169,7 @@ fn strip(ui: &mut Ui) -> bool {
         ))
         .show(ui, |ui| {
             line(ui, Icon::Alert, SANDBOX_OFF, Some(c.warning));
-            clicked = ui
-                .add(Button::new("Turn on the sandbox").ghost().small())
-                .clicked();
+            clicked = ui.add(Button::new("Turn on the sandbox").small()).clicked();
         });
     clicked
 }

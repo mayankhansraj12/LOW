@@ -11,13 +11,13 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use low_app::effects::check_rule;
 use low_app::ui::UiCache;
-use low_app::ui::pages::settings::settings_page;
+use low_app::ui::pages::settings::{general, settings_page};
 use low_app::ui::theme::{self, Look};
 use low_types::{AccountInfo, AppEvent, JobEvent, JobId, SignInState};
 use low_view::Palette;
 use low_view::app::settings::{
-    AccountRow, Facts, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction, SettingsEffect,
-    SettingsJob, SettingsOutcome, Store,
+    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction,
+    SettingsEffect, SettingsJob, SettingsOutcome, Store,
 };
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, Step, UiAction};
 use low_view::keymap::{Action, Chord, Keymap, Platform};
@@ -335,6 +335,18 @@ fn every_row_writes_its_key_and_value() {
             "app.on_start",
             vec![Pick("When LOW starts", "Start with a new session")],
             c("app.on_start", json!("new")),
+        ),
+        (
+            Section::General,
+            "profiles.default",
+            vec![Pick("New sessions start as", "Research")],
+            c("profiles.default", json!("research")),
+        ),
+        (
+            Section::General,
+            "tools.web_search",
+            vec![Toggle("Let cloud models search the web")],
+            c("tools.web_search", json!(false)),
         ),
         (
             Section::General,
@@ -910,7 +922,7 @@ fn providers_show_where_keys_come_from_and_take_a_new_key_hidden() {
         "No key",
         "Key from OPENROUTER_API_KEY in your environment",
     ] {
-        assert!(text.iter().any(|t| t == line), "{line}");
+        assert!(text.iter().any(|t| t == line), "{line}: {text:?}");
     }
     h.get_by_role_and_label(Role::Button, "Add key").click();
     h.run();
@@ -1357,7 +1369,10 @@ fn a_chatgpt_account_signs_in_and_out_from_providers() {
             .is_none()
     );
     assert!(h.query_by_label("Signed in as ada@example.com").is_some());
-    assert!(h.query_by_label("ChatGPT plan").is_some(), "its chip");
+    assert!(
+        h.query_all_by_label("ChatGPT plan").count() >= 2,
+        "its chip, and the tile"
+    );
     h.get_by_role_and_label(Role::Button, "Manage usage")
         .click();
     h.run();
@@ -1568,7 +1583,8 @@ fn another_chatgpt_account_is_added_from_providers() {
         stored: None,
     }];
     go(&mut h, Section::Providers);
-    h.get_by_role_and_label(Role::Button, "Add another ChatGPT account")
+    // "Add a provider" › "ChatGPT plan": another account, as one is listed already.
+    h.get_by_role_and_label(Role::Button, "ChatGPT plan")
         .click();
     h.run();
     assert!(
@@ -1633,4 +1649,234 @@ fn another_chatgpt_account_is_added_from_providers() {
         h.query_by_label("Finish signing in in your browser.")
             .is_some()
     );
+}
+
+/// The providers page of plan-frontier 5.4: a card's state line comes from its last key
+/// test, "Models" hides a model from the pickers (starting a built-in provider's table
+/// with its type), "Usage this month" opens Usage, and "Add a provider" opens each setup
+/// in place. Nothing is tested until Test is pressed.
+#[test]
+fn provider_cards_say_their_last_test_and_hide_models() {
+    let mut m = model();
+    let day = 86_400_000i64;
+    m.clock.unix = 1_795_773_600;
+    let now_ms = m.clock.unix * 1000;
+    m.settings.keys[0].checked = Some(KeyChecked {
+        at_ms: now_ms - 3_600_000,
+        ok: true,
+        latency_ms: Some(420),
+    });
+    m.settings.keys[2].checked = Some(KeyChecked {
+        at_ms: now_ms - day - 3_600_000,
+        ok: false,
+        latency_ms: None,
+    });
+    let cloud = |id: &str, name: &str| low_types::ModelRow {
+        hint: None,
+        id: format!("anthropic/{id}"),
+        name: name.into(),
+        provider: "anthropic".into(),
+        group: "Anthropic".into(),
+        source: low_types::ModelRowSource::ApiKey,
+        state: None,
+        fit: None,
+        read_tps: None,
+    };
+    let mut rows = m.models.rows.clone();
+    rows.push(cloud("claude-opus-5-5", "Claude Opus 5.5"));
+    rows.push(cloud("claude-haiku-5-5", "Claude Haiku 5.5"));
+    m.apply(AppAction::Done(Outcome::ModelRows(rows)));
+    let mut h = harness_with(m);
+    go(&mut h, Section::Providers);
+    let text: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    for line in [
+        "Connected · tested today, 420 ms",
+        "Key in the keychain · 2 models",
+        "No key",
+        "Not working · the last test failed yesterday",
+    ] {
+        assert!(text.iter().any(|t| t == line), "{line}: {text:?}");
+    }
+    assert!(
+        !h.state()
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Settings(SettingsEffect::TestKey(_)))),
+        "nothing is tested until Test is pressed"
+    );
+
+    // "Models": both shown; switching one off writes the table's type, then `hide`.
+    let models = h
+        .query_all_by_role_and_label(Role::Button, "Models")
+        .next()
+        .unwrap();
+    models.click();
+    h.run();
+    let checked: Vec<(String, bool)> = h
+        .query_all_by(|n| n.role() == Role::MenuItemCheckBox)
+        .map(|n| {
+            let a = n.accesskit_node();
+            (
+                a.label().unwrap_or_default(),
+                a.toggled() == Some(egui::accesskit::Toggled::True),
+            )
+        })
+        .collect();
+    assert_eq!(
+        checked,
+        [
+            ("Claude Opus 5.5".to_string(), true),
+            ("Claude Haiku 5.5".to_string(), true)
+        ]
+    );
+    h.query_all_by_label("Claude Haiku 5.5")
+        .find(|n| n.accesskit_node().role() == Role::MenuItemCheckBox)
+        .unwrap()
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().writes(),
+        [
+            Write::Config("providers.anthropic.type".into(), json!("anthropic")),
+            Write::Config(
+                "providers.anthropic.hide".into(),
+                json!(["claude-haiku-5-5"])
+            ),
+        ]
+    );
+    assert_eq!(
+        h.state().model.settings.hidden_models("anthropic"),
+        ["claude-haiku-5-5"]
+    );
+
+    // "Usage this month".
+    h.get_by_role_and_label(Role::Button, "Usage this month")
+        .click();
+    h.run();
+    assert_eq!(h.state().model.route, Route::Usage);
+}
+
+#[test]
+fn add_a_provider_opens_each_setup_in_place() {
+    let mut h = harness();
+    go(&mut h, Section::Providers);
+    let tiles: Vec<String> = h
+        .query_by_role_and_label(Role::Group, "Add a provider")
+        .unwrap()
+        .children_recursive()
+        .filter(|n| n.accesskit_node().role() == Role::Button)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(
+        tiles,
+        [
+            "ChatGPT plan",
+            "Anthropic key",
+            "OpenAI key",
+            "OpenRouter",
+            "A server I run"
+        ]
+    );
+    h.get_by_role_and_label(Role::Button, "OpenAI key").click();
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::PasswordInput, "OpenAI API key")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "A server I run")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Address")
+            .is_some()
+    );
+}
+
+/// General's cards have group titles; the profile and web search rows are among them; a
+/// long note is one line with the rest behind an info button; the skills are read once
+/// and each has a toggle that writes `[skills] disabled`.
+#[test]
+fn general_has_group_titles_a_short_note_and_the_skills() {
+    let mut h = harness();
+    go(&mut h, Section::General);
+    for title in ["Start", "Notifications", "The low command", "Skills"] {
+        assert!(
+            h.query_by_role_and_label(Role::Heading, title).is_some(),
+            "{title}"
+        );
+    }
+    let asked = h
+        .state()
+        .effects
+        .iter()
+        .filter(|e| matches!(e, Effect::LoadSkills(_)))
+        .count();
+    assert_eq!(asked, 1, "read once");
+    let text: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    assert!(
+        text.iter()
+            .any(|t| t == "The rich view is the accessible one.")
+    );
+    assert!(
+        !text
+            .iter()
+            .any(|t| t.contains("Screen readers get the terminal view")),
+        "the rest is behind the info button"
+    );
+    h.get_by_role_and_label(Role::Button, "About Default view")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Screen readers get the terminal view")
+            .is_some()
+    );
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.query_by_label_contains(general::NO_SKILLS).is_some());
+
+    // Skills arrive: each a toggle.
+    h.state_mut().model.apply(AppAction::Done(Outcome::Skills {
+        project: None,
+        skills: vec![low_types::SkillInfo {
+            name: "release-notes".into(),
+            description: "Write the release notes".into(),
+            source: low_types::SkillSource::User,
+            path: PathBuf::from("/skills/release-notes"),
+        }],
+    }));
+    h.run();
+    act(&mut h, Do::Toggle("release-notes"));
+    assert_eq!(
+        h.state().writes().last(),
+        Some(&Write::Config(
+            "skills.disabled".into(),
+            json!(["release-notes"])
+        ))
+    );
+}
+
+/// The lane's capture of General (D2-11, F5-04), which the screen list does not draw.
+/// Ignored: it needs a GPU and writes a PNG to `LOW_SCREENS_DIR`.
+#[test]
+#[ignore = "draws a capture: needs a GPU, writes a PNG"]
+fn general_is_drawn_to_png() {
+    let mut m = model();
+    m.apply(AppAction::Done(Outcome::Skills {
+        project: None,
+        skills: vec![low_types::SkillInfo {
+            name: "release-notes".into(),
+            description: "Write the release notes from the changelog".into(),
+            source: low_types::SkillSource::User,
+            path: PathBuf::from("/skills/release-notes"),
+        }],
+    }));
+    let mut h = harness_with(m);
+    go(&mut h, Section::General);
+    let dir =
+        PathBuf::from(std::env::var("LOW_SCREENS_DIR").unwrap_or_else(|_| "target/screens".into()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let image = h.render().unwrap();
+    image.save(dir.join("egui-settings-general.png")).unwrap();
 }

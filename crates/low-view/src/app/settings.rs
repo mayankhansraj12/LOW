@@ -1629,9 +1629,46 @@ pub enum SettingsJob {
 /// The toast after "Copy diagnostics".
 pub const COPIED_DIAGNOSTICS: &str = "Copied the diagnostics";
 
+/// The one line some rows show under their label (D2-11), the rest of their note behind
+/// an `info` button.
+pub const SHORT_NOTES: [(&str, &str); 2] = [
+    ("app.default_view", "The rich view is the accessible one."),
+    ("app.low_memory", "Leaves room for a local model."),
+];
+
+/// A note longer than this moves behind an `info` button, its first sentence shown.
+pub const NOTE_MAX: usize = 100;
+
+/// The line a row shows under its label, and the whole note when it is longer (D2-11):
+/// the row's own short line, else the note when it is short, else its first sentence.
+pub fn row_note(row: &Row) -> (Option<&'static str>, Option<&'static str>) {
+    let Some(d) = row.detail else {
+        return (None, None);
+    };
+    if let Some((_, short)) = SHORT_NOTES.iter().find(|(id, _)| *id == row.id) {
+        return (Some(short), Some(d));
+    }
+    if d.len() <= NOTE_MAX {
+        return (Some(d), None);
+    }
+    match d.find(". ") {
+        Some(i) if i < NOTE_MAX => (Some(&d[..=i]), Some(d)),
+        _ => (Some(d), None),
+    }
+}
+
+/// The provider ids whose type is their id: a `[providers.<id>]` table for one of them
+/// can be started with `type = "<id>"`.
+pub const BUILT_IN_TYPES: [&str; 5] = ["anthropic", "openai", "openrouter", "chatgpt", "ollama"];
+
+/// A provider's state line before any test (plan-frontier 5.4).
+pub const NEVER_TESTED: &str = "Never tested";
+
 /// The state of the Settings route.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
+    /// The skills were asked for (General shows them).
+    pub skills_asked: bool,
     pub section: Section,
     /// The search field's text.
     pub query: String,
@@ -1910,6 +1947,89 @@ impl Settings {
                 _ => address.clone(),
             },
         }
+    }
+
+    /// The models a provider leaves out of the pickers (`[providers.<id>] hide`).
+    pub fn hidden_models(&self, provider: &str) -> Vec<String> {
+        match self.value(&format!("providers.{provider}.hide")) {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A provider card's state line (plan-frontier 5.4) and whether it says the provider
+    /// works (`Some(true)`), does not (`Some(false)`), or is not known: "Connected · tested
+    /// today, 420 ms", "Not working · the last test failed yesterday", "Never tested", "No
+    /// key". An account's is OpenAI's sentence, as its status line has it.
+    /// `now_ms`: Unix milliseconds.
+    pub fn provider_state(&self, row: &ProviderRow, now_ms: i64) -> (String, Option<bool>) {
+        match row {
+            ProviderRow::Account { account, .. } => (
+                self.status_line(row),
+                (account.state == SignInState::SignedIn && account.plan_usage).then_some(true),
+            ),
+            ProviderRow::Keyed {
+                from: KeyFrom::Missing,
+                ..
+            } => ("No key".into(), None),
+            ProviderRow::Keyed { id, .. } => {
+                // A test of this run that worked is today's, before the host re-reads.
+                let tested_now = matches!(
+                    self.key_tests.get(id),
+                    Some(KeyTest::Done {
+                        check: KeyCheck::Works,
+                        ..
+                    })
+                );
+                match self.last_check(id) {
+                    Some(c) if c.ok => (
+                        format!("Connected · {}", checked_words(c, now_ms)),
+                        Some(true),
+                    ),
+                    _ if tested_now => ("Connected · tested today".into(), Some(true)),
+                    Some(c) => (
+                        format!("Not working · {}", checked_words(c, now_ms)),
+                        Some(false),
+                    ),
+                    None => (NEVER_TESTED.into(), None),
+                }
+            }
+            ProviderRow::LocalServer { .. } => ("Running".into(), Some(true)),
+            ProviderRow::Custom { reachable, .. } => match reachable {
+                Some(true) => ("Answering".into(), Some(true)),
+                Some(false) => ("Not reachable".into(), Some(false)),
+                None => ("Not asked yet".into(), None),
+            },
+        }
+    }
+
+    /// A provider card's facts: where its key comes from (or its address) and, once the
+    /// models to choose were read, how many it gives ("Key in the keychain · 14 models").
+    pub fn provider_facts(&self, row: &ProviderRow, models: Option<usize>) -> String {
+        let mut parts = Vec::new();
+        match row {
+            ProviderRow::Keyed { from, .. } => parts.push(match from {
+                KeyFrom::Keychain => "Key in the keychain".to_string(),
+                KeyFrom::File => "Key in credentials.toml".to_string(),
+                KeyFrom::Env(var) => format!("Key from {var} in your environment"),
+                KeyFrom::Missing => "Add a key to use its models".to_string(),
+            }),
+            ProviderRow::Account { .. } => {}
+            ProviderRow::LocalServer { .. } | ProviderRow::Custom { .. } => {
+                parts.push(self.status_line(row))
+            }
+        }
+        // None listed says nothing: the key may be new, or its models not read yet.
+        if let Some(n) = models.filter(|n| *n > 0) {
+            parts.push(match n {
+                1 => "1 model".to_string(),
+                n => format!("{n} models"),
+            });
+        }
+        parts.join(" · ")
     }
 
     /// The "Use your ChatGPT plan" card above the providers: shown while the built-in
@@ -2250,6 +2370,20 @@ pub enum SettingsAction {
     /// "Retry" under Default model: read a signed-in ChatGPT plan's models again, which
     /// could not be read.
     RetryPlanModels(String),
+    /// A provider's "Models" menu: show `model` in the pickers or not
+    /// (`[providers.<id>] hide`; plan-frontier 5.4).
+    HideModel {
+        provider: String,
+        model: String,
+        hidden: bool,
+    },
+    /// General shows the skills: read them, once (F5-04).
+    LoadSkills,
+    /// A skill's toggle (`[skills] disabled`).
+    Skill {
+        name: String,
+        on: bool,
+    },
     /// Permissions › Sandbox, "Check again": run the sandbox's probes.
     CheckSandbox,
     /// About, "Check for updates": one request to LOW's releases page.
@@ -2859,6 +2993,56 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             })],
             None => Vec::new(),
         },
+        A::HideModel {
+            provider,
+            model,
+            hidden,
+        } => {
+            let mut list = s.hidden_models(&provider);
+            list.retain(|m| *m != model);
+            if hidden {
+                list.push(model);
+            }
+            // A built-in provider has no table until something is set in it; its type
+            // goes first, since a table without one does not load.
+            let kind = format!("providers.{provider}.type");
+            let mut out = Vec::new();
+            if s.str(&kind).is_none() && BUILT_IN_TYPES.contains(&provider.as_str()) {
+                out.extend(set(m, kind, Value::String(provider.clone())));
+            }
+            out.extend(set(
+                m,
+                format!("providers.{provider}.hide"),
+                Value::Array(list.into_iter().map(Value::String).collect()),
+            ));
+            out.push(Effect::LoadModelRows);
+            out
+        }
+        A::LoadSkills => {
+            if s.skills_asked {
+                return Vec::new();
+            }
+            s.skills_asked = true;
+            vec![Effect::LoadSkills(m.current_project().cloned())]
+        }
+        A::Skill { name, on } => {
+            let mut off: Vec<String> = match s.value("skills.disabled") {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            off.retain(|n| *n != name);
+            if !on {
+                off.push(name);
+            }
+            set(
+                m,
+                "skills.disabled".into(),
+                Value::Array(off.into_iter().map(Value::String).collect()),
+            )
+        }
         A::RetryPlanModels(provider) => {
             s.cloud_models.remove(&provider);
             vec![

@@ -491,8 +491,26 @@ fn chip_of(fit: app::Fit) -> FitChip {
     }
 }
 
-/// The rows: models set up already, the catalog (those that do not fit last), and "Other".
-fn model_rows(l: &LocalForm, info: &LocalInfo) -> Vec<ModelRow> {
+/// The Model picker's placeholders (bug 6): before there is a list, and with one.
+pub const SIGN_IN_TO_LIST: &str = "Sign in to list models";
+pub const PICK_A_MODEL: &str = "Choose a model";
+
+/// The line a narrow row's Download takes below it.
+const BUTTON_LINE: f32 = 32.0;
+
+/// The folded row of the models too big for this computer (D2-12), as Discover has it.
+pub fn too_big_words(n: usize) -> String {
+    if n == 1 {
+        "1 larger model needs more memory than this computer has".into()
+    } else {
+        format!("{n} larger models need more memory than this computer has")
+    }
+}
+
+/// The rows: models set up already, the catalog (those that do not fit last, unless
+/// folded), and "Other". With `fold`, the rows too big are left out and counted.
+fn model_rows(l: &LocalForm, info: &LocalInfo, fold: bool) -> (Vec<ModelRow>, usize) {
+    let mut folded = 0;
     let mut rows = Vec::new();
     let downloading = l.download.as_ref().map(|d| d.model.as_str());
     for m in &info.installed {
@@ -516,6 +534,12 @@ fn model_rows(l: &LocalForm, info: &LocalInfo) -> Vec<ModelRow> {
     if !info.nothing_fits() {
         for (i, s) in info.suggestions.iter().enumerate() {
             let too_big = s.fit == app::Fit::TooBig;
+            let chosen_here = s.installed.is_none()
+                && l.choice.as_ref() == Some(&LocalChoice::Catalog(s.id.clone()));
+            if fold && too_big && !chosen_here {
+                folded += 1;
+                continue;
+            }
             let choice = match &s.installed {
                 Some(id) => LocalChoice::Installed(id.clone()),
                 None => LocalChoice::Catalog(s.id.clone()),
@@ -565,7 +589,7 @@ fn model_rows(l: &LocalForm, info: &LocalInfo) -> Vec<ModelRow> {
         trailing: Trailing::None,
         h: ROW_H,
     });
-    rows
+    (rows, folded)
 }
 
 fn capital(s: &str) -> String {
@@ -612,8 +636,18 @@ fn models_card(ui: &mut Ui, l: &LocalForm, out: &mut Vec<UiAction>) {
                 r.width() - 2.0 * pad,
             );
         }
-        let rows = model_rows(l, info);
+        // The models too big for this computer: one row, until "Show".
+        let fold_id = egui::Id::unique("low-onboarding-too-big");
+        let unfolded: bool = ui.ctx().data(|d| d.get_temp(fold_id)).unwrap_or(false);
+        let (mut rows, folded) = model_rows(l, info, !unfolded);
         let w = ui.available_width();
+        // Narrow: a row's Download goes on a line of its own below (D2-12).
+        let narrow = w < t.layout.suggested_wrap_below;
+        for row in rows.iter_mut() {
+            if narrow && row.trailing == Trailing::Download {
+                row.h += BUTTON_LINE;
+            }
+        }
         let total: f32 = rows.iter().map(|r| r.h).sum();
         let (rect, resp) = widgets::allocate(
             ui,
@@ -635,6 +669,9 @@ fn models_card(ui: &mut Ui, l: &LocalForm, out: &mut Vec<UiAction>) {
                 }
             })
             .collect();
+        // The folded row's place, under the list, taken before the rows are drawn (a row's
+        // Download is put in place and moves the cursor).
+        let fold_rect = (folded > 0).then(|| list_row(ui, ROW_H, false));
         let value = rows
             .iter()
             .position(|r| l.choice.as_ref() == Some(&r.choice));
@@ -663,9 +700,34 @@ fn models_card(ui: &mut Ui, l: &LocalForm, out: &mut Vec<UiAction>) {
             if selected && g.ring {
                 widgets::focus_ring_inside(ui.painter(), r, 0.0, &look);
             }
-            if model_row(ui, r, row, selected, hovered) {
+            if model_row(ui, r, row, selected, hovered, narrow) {
                 download = true;
             }
+        }
+        if let Some(r) = fold_rect {
+            let mut row = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(r.shrink2(vec2(pad, 0.0)))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            let words = too_big_words(folded);
+            let g = look.layout(
+                row.ctx(),
+                words.as_str(),
+                Type::Small,
+                c.text_muted,
+                Fit::Truncate((r.width() - 2.0 * pad - 64.0).max(0.0)),
+            );
+            row.label(g);
+            row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(widgets::Button::new("Show").ghost().small())
+                    .clicked()
+                {
+                    ui.ctx().data_mut(|d| d.insert_temp(fold_id, true));
+                }
+            });
+            ui.advance_cursor_after_rect(r);
         }
         if let Some(i) = g.chosen {
             send(out, A::Local(rows[i].choice.clone()));
@@ -681,11 +743,25 @@ fn models_card(ui: &mut Ui, l: &LocalForm, out: &mut Vec<UiAction>) {
 
 /// Paint a model row: radio, name and line, size, fit and context. Returns whether its
 /// "Download" was pressed.
-fn model_row(ui: &mut Ui, r: Rect, row: &ModelRow, selected: bool, hovered: bool) -> bool {
+fn model_row(
+    ui: &mut Ui,
+    full: Rect,
+    row: &ModelRow,
+    selected: bool,
+    hovered: bool,
+    narrow: bool,
+) -> bool {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
     let pad = t.space.sp12;
+    // Below 560 the Download has a line of its own, under the row's own.
+    let below = narrow && row.trailing == Trailing::Download;
+    let r = if below {
+        Rect::from_min_size(full.min, vec2(full.width(), full.height() - BUTTON_LINE))
+    } else {
+        full
+    };
     let y = r.center().y;
     let p = widgets::painter(ui);
     toggle::paint_radio(
@@ -739,6 +815,13 @@ fn model_row(ui: &mut Ui, r: Rect, row: &ModelRow, selected: bool, hovered: bool
     let mut name_right = size_r.left() - ROW_GAP;
     let mut pressed = false;
     match row.trailing {
+        Trailing::Download if below => {
+            let b = Button::new("Download").small();
+            let bw = b.width(ui);
+            let x = r.left() + pad + toggle::BOX + ROW_GAP;
+            let br = Rect::from_min_size(pos2(x, r.bottom()), vec2(bw, 24.0));
+            pressed = ui.put(br, b).clicked();
+        }
         Trailing::Download => {
             let b = Button::new("Download").small();
             let bw = b.width(ui);
@@ -1115,7 +1198,12 @@ fn cloud(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
         .allocate_ui(vec2(w, look.size.input), |ui| {
             let mut picker = Picker::new(names::MODEL, label, &entries, &mut index)
                 .outlined_input()
-                .full_width();
+                .full_width()
+                .placeholder(if ready {
+                    PICK_A_MODEL
+                } else {
+                    "Test the key to list models"
+                });
             if !ready {
                 picker = picker.disabled("Test the key first");
             }
@@ -1265,7 +1353,8 @@ fn plan(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
         .allocate_ui(vec2(w, look.size.input), |ui| {
             let mut picker = Picker::new(names::MODEL, label, &entries, &mut index)
                 .outlined_input()
-                .full_width();
+                .full_width()
+                .placeholder(if ready { PICK_A_MODEL } else { SIGN_IN_TO_LIST });
             if !ready {
                 picker = picker.disabled(if c.listing {
                     "Listing the models"

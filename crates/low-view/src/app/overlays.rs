@@ -375,6 +375,11 @@ pub(crate) fn invoke(m: &mut AppModel, a: Action) -> Vec<Effect> {
             open_palette(m, Some(Step::Project));
             Vec::new()
         }
+        // Fork the session on screen at its end (F5-08).
+        Action::ForkSession => match m.active.clone() {
+            Some(id) => reduce::ui(m, UiAction::ForkSession { id, at: None }),
+            None => Vec::new(),
+        },
         Action::ViewSidebar => reduce::ui(m, UiAction::ToggleSidebar),
         Action::ViewInspector => reduce::ui(m, UiAction::ToggleInspector),
         Action::InspectorChanges => reduce::ui(m, UiAction::ShowReview),

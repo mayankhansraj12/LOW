@@ -18,8 +18,8 @@ use super::a11y::names;
 use super::icons::{self, Icon};
 use super::motion::Motion;
 use super::theme::{self, Elevation, Fit, Look, Type, look_of};
-use super::widgets::Chip;
 use super::widgets::chip::{KeycapOn, Keys, keycaps_width, paint_keycaps};
+use super::widgets::{Chip, SessionState};
 use egui::emath::TSTransform;
 use egui::layers::ShapeIdx;
 use egui::os::OperatingSystem;
@@ -191,6 +191,27 @@ fn input_id() -> Id {
     Id::unique("low-palette-input")
 }
 
+/// The input's placeholder (ui-spec.md 6.6, D2-13).
+pub const PLACEHOLDER: &str = "Search sessions, actions and settings";
+
+/// The height the list shows of `results` within `max`: whole heads and rows only, so the
+/// last row is never half under the foot (D2-13).
+pub fn list_height(results: &Results, head: f32, row: f32, max: f32) -> f32 {
+    if results.nothing.is_some() {
+        return row.min(max);
+    }
+    let mut h = 0.0;
+    for part in &results.parts {
+        for item in std::iter::once(head).chain(part.rows.iter().map(|_| row)) {
+            if h + item > max + 0.01 {
+                return h;
+            }
+            h += item;
+        }
+    }
+    h
+}
+
 /// Side padding of the input row and the width of its parts (ui-spec.md 6.6).
 const INPUT_H: f32 = 48.0;
 const INPUT_PAD: f32 = 14.0;
@@ -291,8 +312,10 @@ pub fn palette(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec
         ui.set_width(inner_w);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         input_row(ui, &look, model, first, out);
-        let list_max =
+        let room =
             t.layout.palette_max_h - INPUT_H - FOOT_H - 2.0 * t.stroke.hairline - 2.0 * t.space.sp4;
+        // A whole number of heads and rows.
+        let list_max = list_height(&results, HEAD_H, look.size.palette_row, room);
         let child = UiBuilder::new()
             .accessibility_label(names::RESULTS)
             .accessibility_role(Role::ListBox);
@@ -320,7 +343,7 @@ pub fn palette(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec
                         });
                 });
         });
-        list_rows = (list_max / look.size.palette_row).floor() as usize;
+        list_rows = (room / look.size.palette_row).floor() as usize;
         foot(ui, &look);
         shapes.1 = ui.min_rect();
     });
@@ -458,6 +481,11 @@ fn input_row(ui: &mut Ui, look: &Look, model: &AppModel, first: bool, out: &mut 
                         .font(look.font(Type::Body))
                         .text_color(c.text)
                         .desired_width(field.width())
+                        .hint_text(
+                            egui::RichText::new(PLACEHOLDER)
+                                .font(look.font(Type::Body))
+                                .color(c.text_muted),
+                        )
                         .event_filter(EventFilter {
                             horizontal_arrows: true,
                             vertical_arrows: false,
@@ -624,8 +652,28 @@ fn row(ui: &mut Ui, look: &Look, model: &AppModel, r: &Row, on: bool, i: usize) 
         let y = rect.center().y;
         let icon = t.size.fixed.icon;
         let mut x = rect.left() + ROW_PAD;
-        if let Some(mark) = Icon::from_name(r.icon) {
-            icons::paint(p, mark, pos2(x + icon / 2.0, y), icon, c.text_muted);
+        // A session leads with its status glyph (D2-13); the rest with their icon.
+        let session = match &r.target {
+            Target::Session { id, .. } => Some(SessionState::from(model.status(id))),
+            _ => None,
+        };
+        match session {
+            Some(state) => {
+                if let Some(g) = state.glyph() {
+                    icons::paint(
+                        p,
+                        g,
+                        pos2(x + icon / 2.0, y),
+                        t.size.fixed.status_glyph,
+                        state.color(look),
+                    );
+                }
+            }
+            None => {
+                if let Some(mark) = Icon::from_name(r.icon) {
+                    icons::paint(p, mark, pos2(x + icon / 2.0, y), icon, c.text_muted);
+                }
+            }
         }
         x += icon + GAP;
         // The right-hand side first, so the text knows its room.
@@ -652,13 +700,28 @@ fn row(ui: &mut Ui, look: &Look, model: &AppModel, r: &Row, on: bool, i: usize) 
             }
             Hint::None => {}
         }
+        // A session's meta (project, state) sits at the right.
+        if session.is_some()
+            && let Some(sub) = &r.subtitle
+        {
+            let g = look.layout(
+                ui.ctx(),
+                sub.as_str(),
+                Type::Small,
+                c.text_muted,
+                Fit::Truncate(((right - x) * 0.45).max(0.0)),
+            );
+            let gw = g.size().x;
+            p.galley(pos2(right - gw, y - g.size().y / 2.0), g, c.text_muted);
+            right -= gw + GAP;
+        }
         let room = (right - x).max(0.0);
         let title = ui
             .ctx()
             .fonts_mut(|f| f.layout_job(title_job(look, r, room)));
         let tw = title.size().x;
         p.galley(pos2(x, y - title.size().y / 2.0), title, c.text);
-        if let Some(sub) = &r.subtitle {
+        if let Some(sub) = r.subtitle.as_ref().filter(|_| session.is_none()) {
             let sx = x + tw + GAP;
             let sub_room = right - sx;
             if sub_room > 2.0 * GAP {

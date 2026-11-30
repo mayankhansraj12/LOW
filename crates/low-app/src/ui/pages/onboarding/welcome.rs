@@ -1,6 +1,7 @@
-//! Onboarding's welcome (ui-spec.md 6.3, mockup F): the mark at 40 in `accent`, "Welcome
-//! to LOW", two lines about LOW, a card of three promises and "Get started". The block is
-//! centred vertically in the window below the top band; there is no bottom band.
+//! Onboarding's welcome (ui-spec.md 6.3, mockup F, D2-12): the brand lockup (the mark at
+//! 40 and the drawn "low" wordmark, in `text_strong`, as the sidebar has them), "Welcome to
+//! LOW" in `display`, two lines about LOW, a card of three promises and "Get started". The
+//! block is centred vertically in the window below the top band; there is no bottom band.
 
 use super::{A, column_width, send, text};
 use crate::ui::icons::{self, Icon};
@@ -64,7 +65,7 @@ pub fn page(ui: &mut Ui, out: &mut Vec<UiAction>) {
         .sum();
     let block = MARK
         + t.space.sp16
-        + look.line(Type::Title)
+        + look.line(Type::Display)
         + t.space.sp8
         + lead_h
         + t.space.sp24
@@ -83,11 +84,34 @@ pub fn page(ui: &mut Ui, out: &mut Vec<UiAction>) {
                     ui.set_width(col);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.add_space(top);
-                    let (r, _) = ui.allocate_exact_size(vec2(MARK, MARK), Sense::hover());
-                    icons::paint(ui.painter(), Icon::Logo, r.center(), MARK, c.accent);
+                    // The lockup: ink and paper, as the brand is everywhere else.
+                    let (r, _) = ui.allocate_exact_size(vec2(col, MARK), Sense::hover());
+                    let ppp = ui.ctx().pixels_per_point();
+                    let snap = |v: f32| (v * ppp).round() / ppp;
+                    let origin = egui::pos2(snap(r.left()), snap(r.top()));
+                    icons::paint(
+                        ui.painter(),
+                        Icon::Logo,
+                        egui::pos2(r.left() + MARK / 2.0, r.center().y),
+                        MARK,
+                        c.text_strong,
+                    );
+                    crate::ui::intro::paint_wordmark(
+                        ui.painter(),
+                        crate::ui::intro::Place {
+                            origin,
+                            scale: MARK / 16.0,
+                        },
+                        c.text_strong,
+                    );
                     ui.add_space(t.space.sp16);
-                    let g =
-                        look.layout(ui.ctx(), TITLE, Type::Title, c.text_strong, Fit::Wrap(col));
+                    let g = look.layout(
+                        ui.ctx(),
+                        TITLE,
+                        Type::Display,
+                        c.text_strong,
+                        Fit::Wrap(col),
+                    );
                     let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
                     ui.painter().galley(r.min, g, c.text_strong);
                     resp.widget_info(|| WidgetInfo::labeled(Role::Heading, true, TITLE));
