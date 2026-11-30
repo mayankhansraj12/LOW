@@ -1102,7 +1102,7 @@ radius 4 that is visible while the pointer is over the region or it is scrolling
 | wide | W ≥ 1180 | Sidebar and inspector may both be docked. |
 | medium | 760 ≤ W < 1180 | One side pane at a time. Opening one closes the other. When the window shrinks into this class with both open, the inspector closes; when it grows back to wide, the inspector returns. The user's own closing is never undone. |
 | narrow | W < 760 | **egui:** a side pane opens as a drawer over the chat area: the sidebar from the left, min(264, W − 56) wide; the inspector from the right, min(360, W − 56) wide; `scrim` covers the rest; Esc or a click on the scrim closes it; choosing a session closes the sidebar drawer. **macOS:** panes stay docked, one at a time; the window's minimum width (640) fits the sidebar (216) and the chat area (400); opening the inspector grows the window to 700 if needed. |
-| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the changes chip is hidden. Composer: the mode and model pickers show their icon only, and effort moves into the add menu. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
+| compact | W < 640 (egui) | Header: the project name and its chevron are hidden; the view switch shows icons only; the Review chip is hidden. Composer: the mode and model pickers show their icon only, and effort moves into the add menu. Status line: speeds are hidden and the meter shows its bar only (numbers in its tooltip). Column padding 16; the user bubble may use the full column. |
 
 What gives way, in order, as the window narrows: the inspector, then the sidebar, then
 labels in the header and the composer, then padding. The transcript column and the
@@ -2827,7 +2827,7 @@ chat status line and the "Jump to latest" pill. The terminal program draws its o
 versions of all of these.
 
 **What stays, unchanged and live.** The sidebar with its states; the header with the
-title, the view switch, the changes chip and the inspector toggle; the inspector and all
+title, the view switch, the Review chip and the inspector toggle; the inspector and all
 four tabs, fed by the same session; session and app banners; toasts and notifications; the
 command palette; every other route. Nothing outside the chat area ever looks like a
 terminal.
@@ -3531,34 +3531,41 @@ The diff is seen in three places:
 1. **Before**, in the approval card (Ask mode): the proposed edit.
 2. **In passing**, in the tool row: the counts, and the edit's diff when the row is opened.
 3. **In total**, in the inspector's Review tab: each file compared with its content before
-   the session first changed it. The header chip, "Review · 5", gives the count and opens
-   it.
+   the session first changed it. The header chip, "Review 4", gives the count and opens
+   it; E, or the tab bar's `expand` button, opens review mode at the chat area's width.
 
-**Reviewing.** Read each hunk and keep it (A) or revert it (X); a kept hunk folds to one
-line. The mark is cleared if the hunk's text changes. "Keep file" and "Keep all" keep
-everything at once.
+**Reviewing.** The summary bar's button (N) puts the cursor on the next hunk not kept.
+Read each hunk and keep it (A) or revert it (X); a kept hunk folds to its header. The mark
+is cleared if the hunk's text changes. "Keep file" (⇧A) and "Keep all" keep everything at
+once. The review track and the words count from each file's `hunks`, so the total does
+not change as sections scroll into view.
 
-**Commenting.** The gutter's `(+)` (or C with lines selected) opens a comment on those
-lines. Comments collect as drafts; "Send n comments to LOW" sends them as one message
-(5.23), queued during a turn.
+**Commenting.** The gutter's button, C on the selected lines, or a long hunk's "Comment"
+opens a comment on those lines. Esc keeps what was typed as a draft; only "Cancel"
+discards. Drafts are notes under their lines and are counted in the send bar and the
+index; "Send n comments to LOW" sends them as one message (5.23), queued during a turn.
 
-**Reverting one hunk.** "Revert" on the hunk bar, or X: `Op::RevertHunks { path, rev,
-hunks }`. The engine applies the inverse of those hunks, records it as a change (so a
+**Reverting one hunk.** The hunk header's Revert (always drawn, quiet at rest), a long
+hunk's foot, or X: `Op::RevertHunks { path, rev, hunks }`. The engine applies the inverse of those hunks, records it as a change (so a
 rewind undoes it), and tells the model ("The user reverted lines 40–47 of src/lexer.rs").
 If the file changed since the diff was made, it answers with a fresh diff and a notice, and
 reverts nothing. During a turn it waits for the turn's end; the hunk shows "revert
 queued".
 
-**Reverting one file.** The `undo` button in the file header or on the file's row opens a
-popover: "Revert src/lexer.rs? It goes back to its content before this session. LOW tells
-the model." with "Cancel" and "Revert". For a file the session created: "Delete
+**Reverting one file.** "Revert this file…" in the file's menu (`more` on its header, or
+its index row's context menu), or the inline "Revert…" from 480 pt, opens a popover:
+"Revert src/lexer.rs? It goes back to its content before this session. LOW tells the
+model." with "Cancel" and "Revert". For a file the session created: "Delete
 tests/lexer_peek.rs? This session created it." and "Delete file" (danger). It sends
 `Op::RevertFile`. During a turn the popover adds "It is reverted when the current turn
 ends.", and the row shows "revert queued" until then. Afterwards the row is gone and a
 toast confirms.
 
-**Reverting everything.** "Revert all…" opens a dialog listing the files and what happens
-to each ("restored", "deleted"), with "Cancel" (default) and a solid danger "Revert 2
+A file the session deleted offers "Restore this file…" in the same place: "Restore
+src/old.rs? It goes back to its content before this session." with "Restore".
+
+**Reverting everything.** "Revert all…", in the Review options menu at every width, opens
+a dialog listing the files and what happens to each ("restored", "deleted"), with "Cancel" (default) and a solid danger "Revert 2
 files". It sends one `Op::RevertFile` per file.
 
 There is no staging and no commit; they are listed in 13.
@@ -4015,9 +4022,30 @@ box recalls; Tab accepts a completion (5.17).
 | Allow once, always, deny | Y, A, N | Y, A, N | With focus on the card |
 | Pick an option of a question | 1 … 9 | 1 … 9 | With focus on the card, or an empty composer |
 
+**Review** (6.1.5), with focus in the Review tab or review mode. The tab is one Tab stop
+for the diff; the order is tab bar, summary button, view menu, file index (one stop,
+arrows inside), diff, send bar. Letters act only while the diff has focus and no field
+does.
+
+| Key | Does |
+|---|---|
+| N, P | Next and previous hunk; unfolds its file and scrolls it clear of the sticky header |
+| ⇧N, ⇧P, or ], [ | Next and previous file |
+| ↓, ↑ | Move the line cursor in the cursor hunk; at its ends, on to the next or previous open hunk |
+| ⇧↓, ⇧↑ | Extend the line selection |
+| A · ⇧A | Keep the hunk (again: not kept) · keep the file |
+| X | Revert the hunk |
+| C | Comment on the selected lines, else on the hunk's first changed line |
+| O | Open the file at the cursor line |
+| Enter, Space | On a hunk header: fold or open |
+| W · F · E · ? | Wrap on or off · go to the file list · review mode · keyboard shortcuts |
+| Mod+Enter | Send the comments (in the comment editor: add the comment) |
+| Esc | Close the comment editor (keeping its text as a draft), then clear the line selection, then leave review mode |
+
 **Esc**, everywhere, in this order: close the topmost floating surface (4.3); leave a
-route other than the workspace; with an empty composer or focus on a pending card, stop
-the running turn. Esc never discards text.
+route other than the workspace; in Review, the order above; with an empty composer or
+focus on a pending card, stop the running turn. Esc never discards text: a comment's text
+is kept as a draft, and only its "Cancel" discards it.
 
 **In the terminal view**, only the G keys belong to the app. Everything else is the
 terminal program's (6.2).
@@ -4035,7 +4063,7 @@ terminal program's (6.2).
   keystrokes.
 - **Tab order** in the workspace follows reading order: sidebar (New session, search, the
   list as one stop, model row, download rows, navigation rows); header (sidebar toggle,
-  project, title, view switch, changes chip, inspector toggle, more); transcript (one
+  project, title, view switch, Review chip, inspector toggle, more); transcript (one
   stop; arrows inside); the buttons of a waiting card; plan strip; composer text; its
   controls; the context meter; inspector tabs (one stop); the tab's content.
 - Lists, tab bars, segmented controls, menus and radio groups are one Tab stop each, with
@@ -4136,7 +4164,8 @@ The numbers are in `[limits]` of the token file.
 | A plan in a plan card | Half the transcript's height | Scrolls inside the card. |
 | Reasoning, while it streams | 8 lines | Earlier lines scroll away; all of it afterwards. |
 | The transcript | 200 cells in memory (100 in low-memory mode) | "Show 100 earlier messages". |
-| A line in code, a diff, tool output | The width | Sideways scrolling; never wrapped unless "Wrap code" is on. |
+| A line in code, tool output | The width | Sideways scrolling; never wrapped unless "Wrap code" is on. |
+| A line in a diff | The width | Wrapped with a hanging indent, at most 6 rows (5.23); with wrapping off, sideways scrolling under a veil. |
 | A title, a path, a label | Its box | An ellipsis (paths in the middle) and a tooltip. |
 | Sessions under a project | 5 | "Show n more", 10 at a time. |
 | The composer | 10 lines, or 40 % of the chat area | Scrolls inside. |
@@ -4238,7 +4267,7 @@ Braces mark the parts that vary.
 | Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |
 | View switch | radio group; radios | View; Rich, Terminal | checked |
-| Review chip (was Changes, D18) | button | Review | "2 files, 42 added, 4 removed" |
+| Review chip (was Changes, D18) | button | Review | "4 files, 50 added, 8 removed" |
 | More | button with menu | More actions | |
 | Transcript | list (a log) | Conversation | |
 | User message | item | You | {text} |
@@ -4247,7 +4276,7 @@ Braces mark the parts that vary.
 | Reasoning row | button, expandable | Reasoning | "{n} words"; expanded or collapsed |
 | Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
-| Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08" or "live, 2 of 5"; expanded or collapsed |
+| Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08" or "live, 0:12"; expanded or collapsed |
 | Approval card | group | Approval needed: {title} | |
 | Its buttons | button (Always allow: button with menu) | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
 | Its scope choices (5.21): the session button and the tool item of its menu | button; menu item | Allow for this session; Allow every {tool} call this session | the rule, for Allow for this session |
@@ -4263,18 +4292,25 @@ Braces mark the parts that vary.
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
 | "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
 | Inspector tabs | tab list; tabs | Inspector; Review, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
-| Review's file section (6.1.5) | group | {path} | "changed (or created), 18 added, 4 removed, 2 of 3 hunks kept" |
-| Revert buttons: the file header's, the summary's, the hunk bar's; the file header's for a created file | button | Revert this file; Revert all; Revert hunk; Delete this file | "revert queued" while a turn runs |
-| Diff view | text area, read-only | Diff of {path} | lines read as "added: …", "removed: …" |
-| The summary's kept count, which goes to the next hunk not kept | button | Next hunk to review | the summary, "2 of 5 hunks kept, 1 comment" |
-| Keep buttons: the summary's, the file header's, the hunk bar's | button | Keep all; Keep file; Keep hunk | pressed when kept |
-| The file header's path, which opens the file at the line | button | Open {path} | the line, "line 41" |
-| The file header's counts, which filter to added or removed lines | toggle button | Added lines; Removed lines | the count, "18"; pressed while filtering |
-| Hunk | group | Hunk at line {n} | "kept", "revert queued"; its lines as the diff view's |
-| A line's comment button (the gutter's `(+)`, C) | button | Comment on line {n} | |
-| Comment field, and its buttons | multi-line text field; button | Comment; Save comment; Discard comment | |
+| The summary bar's track and words, which go to the next hunk not kept | button | Next hunk to review | the summary, "2 of 6 hunks kept, 1 comment" |
+| The summary bar's view menu | button with menu | Review options | |
+| Its items, and the file menu's | menu item; radio group of menu items | Keep all, Revert all, Wrap long lines, Trim shared indentation, Fold kept hunks, Expand all, Go to the file list, Review mode, Keyboard shortcuts; All lines, Added lines, Removed lines | checked, for the switches and the radios |
+| Review's file index (6.1.5) | list; button | Files; {path} | "changed, 21 added, 6 removed, 1 of 3 hunks kept, 1 comment"; "new", "deleted", "renamed" or "binary" in place of "changed" |
+| Review's file section | group | {path} | as its index row |
+| The file header's name, which opens the file at its first change | button | Open {path} | the line, "line 41" |
+| The file header's menu | button with menu | File actions | |
+| Keep: the summary's, the file's, the hunk's | button, or menu item | Keep all; Keep file; Keep hunk | pressed when kept |
+| Revert: the summary menu's, the file's, the hunk's; the file's for a new or a deleted file | menu item or button | Revert all; Revert this file; Revert hunk; Delete this file; Restore this file | "revert queued" while a turn runs |
+| Hunk | group | Hunk at line {n} | "2 of 3, impl Lexer next, lines 58 to 68, 5 added, 3 removed"; "kept", "revert queued" |
+| Diff view | text area, read-only | Diff of {path} | lines read as "line 62, removed: self.skip_trivia();" |
+| A line's comment button (the gutter's, C) | button | Comment on line {n} | |
+| Comment editor, and its buttons ("Add comment", "Cancel") | multi-line text field; button | Comment; Save comment; Discard comment | |
+| A saved comment's buttons | button | Edit comment; Delete comment | |
 | Send the comments | button | Send comments to LOW | "1 comment" |
-| Review mode | toggle button | Review mode | pressed |
+| The send bar's drafts button | button with popover | Drafts | "2 drafts" |
+| Review mode (the tab bar's `expand` button) | toggle button | Review mode | pressed |
+| Review mode's way back ("‹ Chat") | button | Back to chat | |
+| Review mode's unified or split control | radio group; radios | Diff layout; Unified, Split | checked |
 | To-do item, in the Plan tab a button that scrolls the transcript there | item; button | {text} | pending, in progress, done; in the Plan tab also "0:41, 6 actions" |
 | Its hover menu (Edit, Skip, Move up, Move down, Remove) | button with menu | Step actions | |
 | Adding or editing a step | button; text field | Add a step; Step | |
@@ -4305,6 +4341,27 @@ Braces mark the parts that vary.
 | Cache health | group | Cache health | its first line, "93 percent of input cached, 6 avoidable misses, $1.14 re-read" |
 | Usage table row | row | {label} | every figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45" |
 | A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
+
+**The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
+
+```
+tab-panel Review
+  button Next hunk to review
+  menu-button Review options
+  list Files
+    row src/lexer.rs
+    row tests/lexer_peek.rs
+  group src/lexer.rs
+    button Open src/lexer.rs
+    menu-button File actions
+    group Hunk at line 40
+      button Keep hunk
+      button Revert hunk
+      text-area Diff of src/lexer.rs
+  group tests/lexer_peek.rs
+    button Open tests/lexer_peek.rs
+    menu-button File actions
+```
 
 The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
 ("Waiting for your approval", "Writing", "Loading bonsai-2.5-27b"; for an idle session the
@@ -4361,7 +4418,7 @@ Mac and a Windows machine finds every control in the same place doing the same t
 | Matter | macOS (SwiftUI) | Windows, Linux, older macOS (egui) |
 |---|---|---|
 | Title bar and window controls | The system's, merged with the header: `NavigationSplitView` under a unified toolbar (52 pt) without a title. The sidebar runs the window's full height. | The system's own title bar above the content, titled "LOW" (or "(2) LOW"). The header band (44) is the first row of the content. |
-| Header | Toolbar items: sidebar toggle (the system's), project and title as the principal item, then the view switch, changes chip, inspector toggle and more. | Drawn by LOW (6.1.2). |
+| Header | Toolbar items: LOW's sidebar toggle (the system's is removed), project and title as the principal item, then the view switch, Review chip, inspector toggle and more at the chat column's trailing edge, over one solid band (6.1.2). | Drawn by LOW (6.1.2). |
 | Sidebar | The sidebar column, with `.scrollContentBackground(.hidden)` and an opaque `sidebar` fill. No translucent material. Width limits through `navigationSplitViewColumnWidth(min:ideal:max:)`. | `egui::Panel::left`, resizable within the same limits. |
 | Inspector | `.inspector(isPresented:)` with `inspectorColumnWidth(min:ideal:max:)`. Its tabs are a 36 pt bar under the toolbar. | `egui::Panel::right`. Its tabs are the 44 pt band beside the header. |
 | Narrow windows | Minimum 640 x 400; panes stay docked, one at a time (4.5). | Minimum 480 x 360; panes become drawers (4.5). |
@@ -4790,7 +4847,7 @@ each app.
 | M1 | Every component's descriptor (a pure function returning role, name, value) matches 8.3. `ImageRenderer` renders the gallery in the four palettes and both densities to non-empty images. `LowIcon` parses every path. Sizes come from `Look.size`. |
 | E2, M2 | The outline of the workspace for three fixtures (no projects; one idle session; sessions in every state) equals the expected outline. State to glyph, word and colour follows 5.9 for all nine states. The pane rule of 4.5 holds at widths 1280, 1000, 700 and 600 (which panes are docked, which are drawers). Search filters rows. The sidebar and inspector keys toggle. Relative times and second lines follow 5.13. egui: Esc closes a drawer. macOS: the menu bar holds every G action of 7.1. |
 | E3, M3 | Replaying the chat fixtures yields the expected outline. Grouping: two or more finished read-only steps fold; a failed one ends the group; a running last step shows its title. Markdown blocks render to the expected segments. The follow rules of 7.6 hold as a state machine (scroll, send, new content, approval). With 10,000 cells, laid-out cells stay within the view plus overscan. Streaming requests frames no faster than 30 a second. |
-| E4, M4 | The composer's placeholder and buttons match the tables of 5.17 for every situation. Enter, Shift+Enter, Up, Tab and Esc behave as specified. Completion opens on `/` and `@`, filters, inserts. Each approval button and key sends the exact `Op`; the approval keys do nothing while the composer has focus and text. The status line's text matches 5.18 for each phase. The meter's state and label change at `warn_at` and `compact_at`. Diff line numbers are right on fixtures; the one-number form is used below 420. |
+| E4, M4 | The composer's placeholder and buttons match the tables of 5.17 for every situation. Enter, Shift+Enter, Up, Tab and Esc behave as specified. Completion opens on `/` and `@`, filters, inserts. Each approval button and key sends the exact `Op`; the approval keys do nothing while the composer has focus and text. The status line's text matches 5.18 for each phase. The meter's state and label change at `warn_at` and `compact_at`. Diff line numbers are right on fixtures; the one-number form is used below 560 (`diff_one_number_below`; it was 420 before the D1 design pass). |
 | E5, M5 | The Changes list follows `changes`. Selecting a file sends `file_diff`. Revert sends `revert_file` after confirmation; "Revert all" sends one per file. The reviewed mark clears when the file changes. The rewind dialog sends `rewind_preview`, shows its files, and sends `rewind` with the flags of the chosen radio; it is disabled during a turn. The Context tab's numbers equal the meter fixture; the compaction popover contains the formatted re-read time. |
 | E6, M6 | Each path of step 2 reaches the end with the expected effects through fakes: a pull job started; a key stored and tested; a server detected and a model chosen. "Continue" and "Start" are enabled exactly as 6.3 says. Every job event maps to the stated download state. Skipping leads to the workspace with the banner. |
 | E7, M7 | For every row of 6.4, changing the control issues the stated key and value (one table-driven test). An invalid rule shows the parser's message. A shortcut already in use shows the conflict. Search dims and highlights. Choosing a theme changes the look. |
@@ -4798,6 +4855,15 @@ each app.
 | E9, M9 | The shared fuzzy vectors pass. The palette's groups, order and limits for the queries "", "com", ">th" and "/co" equal the expected lists. The switcher orders by recent use. A notification is produced once per change of state and never for the session on screen. |
 | E10, M10 | F2 and the header control switch the view and back, mid-turn, keeping the draft. Every G key of 7.1 is taken by the app and every other key reaches the terminal program (one table-driven test). The grid size for an area and a cell size follows 6.2. While the terminal view is on, the inspector's Changes, Plan and Context still follow the session. |
 | X1 | Both apps produce the expected outline for each of the six mockup screens from the shared fixture, so their structure is the same (the rules below). The palette's results on the palette screen equal `tests/fixtures/ui/palette.json`. `--self-test` reports zero frames (egui) or updates (macOS) in two idle seconds for each case of 10.5, stays within the redraw limits, draws no shadow in low-memory mode, and prints memory and first-frame time, which are recorded in `docs/app-perf.md`. |
+| D1 (design pass: Review and the frame) | `wrap_code`, `word_marks`, `hunk_label`, `summary_short` and `ReviewWidth` equal `diff-wrap.json`, `diff-words.json`, `review-labels.json` and `review-message.json` in Rust and in the Swift ports. A text-narrated step is titled by its calls; a note without calls is a note row; `elapsed` says hours in words. A window opened at 800 shows one pane. The Review totals come from `FileChangeSummary.hunks`. The Mac's inspector item is 300 to 640 opening at 360, the sidebar's 216 to 420 opening at 264; a double click restores the default; the saved width is the drawn width. No Review row is wider than its column at 300, 360, 480 and 640, and egui's rows wrap and never clip at the same widths. Esc keeps a comment's text. One-sided hunks are one column in split; egui's review mode has a rail from 720. The header's controls are at the chat column's trailing edge with the inspector open and closed, with one sidebar toggle on every route. A focused card does not light its buttons' focus rings; the approval buttons flow at 430. The Review outline equals 8.3's. `--self-test` (both apps) passes its `review` case: `inspector_min` 300, `inspector_max` 640, and a width that moved by the 200 pt it was dragged, with `idle_2s` 0. |
+
+**Captures (D1 and later design rounds).** Each app renders its key screens to PNG in the
+repository: `LowApp --screens DIR` on the Mac, and an ignored egui test
+(`crates/low-app/tests/screens.rs`). Each design round re-captures the set and checks it
+against its wireframes: an inspector of 360 and a sidebar of 264 in every full-window
+capture; no truncated file name; no clipped line; no progress ring in Review; no text under
+the header; one sidebar toggle; no focus ring on a card's buttons; no step that repeats the
+prose above it; and, in light theme, added lines clearly tinted.
 
 **Parity outlines (X1).** The six screens are `workspace`, `terminal`, `onboarding`,
 `settings-providers`, `models` and `palette`. Their state is built once, in
