@@ -212,8 +212,6 @@ import Observation
         return r
     }
 
-    public var planStrip: ComposerPlanStrip? { ComposerPlanStrip.of(todos) }
-
     /// The history of this project, oldest first.
     public var historyEntries: [String] { history }
 

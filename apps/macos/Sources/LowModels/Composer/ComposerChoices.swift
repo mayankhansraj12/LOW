@@ -240,42 +240,7 @@ public enum ComposerModels {
     }
 }
 
-// MARK: - Plan strip and queued messages
-
-/// What the plan strip shows (5.17): the step in progress, else the first pending one,
-/// else that all are done; and how far the plan is.
-public struct ComposerPlanStrip: Hashable, Sendable {
-    /// The glyph: in progress or pending; `done` when all steps are done.
-    public var status: TodoStatus
-    public var text: String
-    public var done: Int
-    public var total: Int
-
-    public init(status: TodoStatus, text: String, done: Int, total: Int) {
-        self.status = status
-        self.text = text
-        self.done = done
-        self.total = total
-    }
-
-    /// "Plan · 3 of 5".
-    public var progress: String { "Plan · \(done) of \(total)" }
-
-    /// The strip of a plan; none without to-dos.
-    public static func of(_ todos: [Todo]) -> ComposerPlanStrip? {
-        guard !todos.isEmpty else { return nil }
-        let done = todos.filter { $0.status == .done }.count
-        if let step = todos.first(where: { $0.status == .inProgress })
-            ?? todos.first(where: { $0.status != .done })
-        {
-            let status: TodoStatus = step.status == .inProgress ? .inProgress : .pending
-            return ComposerPlanStrip(
-                status: status, text: step.text, done: done, total: todos.count)
-        }
-        return ComposerPlanStrip(
-            status: .done, text: "All \(todos.count) steps done", done: done, total: todos.count)
-    }
-}
+// MARK: - Queued messages
 
 /// A message sent during a turn that waits in the engine until the turn ends (5.17).
 public struct ComposerQueuedRow: Hashable, Sendable, Identifiable {

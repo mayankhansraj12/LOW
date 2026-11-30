@@ -495,22 +495,6 @@ struct ComposerTests {
         #expect(dropped.statusHint == "Drop to mention 2 files")
     }
 
-    @Test("the plan strip shows the step in progress and how far the plan is")
-    func planStrip() {
-        let todos = [
-            Todo(text: "Find the bug", status: .done), Todo(text: "Fix it", status: .inProgress),
-            Todo(text: "Run the tests", status: .pending),
-        ]
-        let strip = ComposerPlanStrip.of(todos)
-        #expect(strip?.text == "Fix it" && strip?.status == .inProgress)
-        #expect(strip?.progress == "Plan · 1 of 3")
-        let next = ComposerPlanStrip.of([todos[0], Todo(text: "Ship", status: .pending)])
-        #expect(next?.text == "Ship" && next?.status == .pending)
-        let done = ComposerPlanStrip.of(todos.map { Todo(text: $0.text, status: .done) })
-        #expect(done?.text == "All 3 steps done" && done?.status == .done)
-        #expect(ComposerPlanStrip.of([]) == nil)
-    }
-
     @Test("the reading line follows a local model reading the prompt")
     func readingLine() throws {
         var reading = ReadProgressInfo()

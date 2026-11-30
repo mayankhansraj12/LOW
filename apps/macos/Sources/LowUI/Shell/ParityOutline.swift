@@ -324,7 +324,7 @@ public enum ParityOutline {
         let controls = composer.controls
         var out: [Line] = []
         for _ in composer.queued { out.append(Line(depth: 0, role: "button", name: A11y.takeBack)) }
-        if composer.planStrip != nil { out.append(Line(depth: 0, role: "button", name: A11y.plan)) }
+        if PlanShelf.of(composer.todos) != nil { out.append(Line(depth: 0, role: "button", name: A11y.plan)) }
         out.append(Line(depth: 0, role: "text-field", name: A11y.message))
         for name in [A11y.add, A11y.permissionMode, A11y.model] {
             out.append(Line(depth: 0, role: "menu-button", name: name))
