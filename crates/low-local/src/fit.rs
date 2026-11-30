@@ -8,6 +8,9 @@ use crate::{MIB, binary::BinaryProbe};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// llama-server's flag for a vision projector file.
+pub const MMPROJ: &str = "--mmproj";
+
 /// Contexts tried, from large to small.
 const CTX_LADDER: &[u32] = &[
     262_144, 196_608, 131_072, 98_304, 65_536, 49_152, 32_768, 24_576, 16_384, 12_288, 8_192, 4_096,
@@ -49,6 +52,10 @@ pub struct MemEstimate {
     pub swa_mib: f64,
     pub recurrent_mib: f64,
     pub compute_mib: f64,
+    /// A vision model's projector (`--mmproj`), loaded beside the weights
+    /// (plan-attachments 6.4); 0 without one.
+    #[serde(default)]
+    pub projector_mib: f64,
     /// Everything on the GPU.
     pub gpu_mib: f64,
     /// Host RAM besides the GPU part (CPU-side weights, checkpoints).
@@ -114,9 +121,29 @@ pub fn estimate(
         swa_mib: swa,
         recurrent_mib: recurrent,
         compute_mib: compute,
+        projector_mib: 0.0,
         gpu_mib: weights + kv + swa + recurrent + compute,
         host_mib: host,
     }
+}
+
+/// [`estimate`] with a projector of `projector_bytes` on the GPU too (llama-server offloads
+/// it by default).
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_with(
+    shape: &ModelShape,
+    n_ctx: u32,
+    ctk: KvType,
+    ctv: KvType,
+    n_ubatch: u32,
+    flash_attn: bool,
+    checkpoints: u32,
+    projector_bytes: u64,
+) -> MemEstimate {
+    let mut est = estimate(shape, n_ctx, ctk, ctv, n_ubatch, flash_attn, checkpoints);
+    est.projector_mib = mib(projector_bytes);
+    est.gpu_mib += est.projector_mib;
+    est
 }
 
 /// Default context target: 64K, the trained window, or what can be read in ten minutes.
@@ -131,6 +158,17 @@ pub fn default_target(shape: &ModelShape, read_tps: Option<f32>) -> u32 {
 
 /// Pick the best plan for `gpu_free_mib` (or system RAM when there is no GPU).
 pub fn plan(shape: &ModelShape, gpu_free_mib: u64, prefs: &FitPrefs) -> FitPlan {
+    plan_with(shape, gpu_free_mib, prefs, 0)
+}
+
+/// [`plan`] for a model served with a vision projector of `projector_bytes` (its file's
+/// size; 0 for none), which takes GPU memory beside the weights and the context.
+pub fn plan_with(
+    shape: &ModelShape,
+    gpu_free_mib: u64,
+    prefs: &FitPrefs,
+    projector_bytes: u64,
+) -> FitPlan {
     let budget = gpu_free_mib.saturating_sub(prefs.headroom_mib);
     let target = prefs
         .want_ctx
@@ -160,7 +198,16 @@ pub fn plan(shape: &ModelShape, gpu_free_mib: u64, prefs: &FitPrefs) -> FitPlan 
     };
 
     let make = |n_ctx: u32, kv: KvType, ub: u32, verdict: Verdict| {
-        let est = estimate(shape, n_ctx, kv, kv, ub, prefs.flash_attn, checkpoints);
+        let est = estimate_with(
+            shape,
+            n_ctx,
+            kv,
+            kv,
+            ub,
+            prefs.flash_attn,
+            checkpoints,
+            projector_bytes,
+        );
         FitPlan {
             n_ctx,
             ctk: kv,
@@ -219,10 +266,24 @@ pub fn plan(shape: &ModelShape, gpu_free_mib: u64, prefs: &FitPrefs) -> FitPlan 
 impl FitPlan {
     /// llama-server arguments (without host, port and API key, which the manager adds).
     pub fn server_args(&self, model: &Path, probe: Option<&BinaryProbe>) -> Vec<String> {
+        self.server_args_with(model, None, probe)
+    }
+
+    /// [`FitPlan::server_args`] with the model's vision projector, `--mmproj <path>`, right
+    /// after the model (plan-attachments 2.3). A missing file is the server manager's start
+    /// error ([`crate::server::missing_projector`]).
+    pub fn server_args_with(
+        &self,
+        model: &Path,
+        mmproj: Option<&Path>,
+        probe: Option<&BinaryProbe>,
+    ) -> Vec<String> {
         let has = |f: &str| probe.map(|p| p.supports(f)).unwrap_or(true);
-        let mut a: Vec<String> = vec![
-            "-m".into(),
-            model.display().to_string(),
+        let mut a: Vec<String> = vec!["-m".into(), model.display().to_string()];
+        if let Some(p) = mmproj {
+            a.extend([MMPROJ.into(), p.display().to_string()]);
+        }
+        a.extend([
             "-c".into(),
             self.n_ctx.to_string(),
             "-ngl".into(),
@@ -230,7 +291,7 @@ impl FitPlan {
             "-np".into(),
             "1".into(),
             "--jinja".into(),
-        ];
+        ]);
         if self.ctk != KvType::F16 || self.ctv != KvType::F16 {
             a.extend([
                 "-ctk".into(),
@@ -264,8 +325,13 @@ impl FitPlan {
     }
 
     pub fn describe(&self) -> String {
+        let projector = if self.est.projector_mib > 0.0 {
+            format!(" + {:.0} image projector", self.est.projector_mib)
+        } else {
+            String::new()
+        };
         format!(
-            "{} ctx · KV {} · ubatch {} · {:.0} of {} MiB GPU ({:.0} weights + {:.0} KV + {:.0} state + {:.0} compute)",
+            "{} ctx · KV {} · ubatch {} · {:.0} of {} MiB GPU ({:.0} weights + {:.0} KV + {:.0} state + {:.0} compute{projector})",
             self.n_ctx,
             self.ctk.as_str(),
             self.n_ubatch,
@@ -384,5 +450,42 @@ mod tests {
         let args = p.server_args(Path::new("/m.gguf"), None);
         assert!(args.windows(2).any(|w| w[0] == "-ub"));
         assert!(args.contains(&"-cram".to_string()));
+    }
+
+    #[test]
+    fn a_projector_counts_and_goes_to_the_server() {
+        let prefs = FitPrefs {
+            want_ctx: Some(32_768),
+            ..Default::default()
+        };
+        let without = plan(&bonsai(), 24_000, &prefs);
+        let with = plan_with(&bonsai(), 24_000, &prefs, 900 * MIB);
+        assert_eq!(with.est.projector_mib, 900.0);
+        assert!((with.est.gpu_mib - without.est.gpu_mib - 900.0).abs() < 1e-6);
+        assert!(with.describe().contains("+ 900 image projector"));
+        assert!(!without.describe().contains("projector"));
+        // On a GPU it no longer fits beside, the plan gives up context for it.
+        let tight = without.est.gpu_mib as u64 + prefs.headroom_mib + 100;
+        let p = plan_with(&bonsai(), tight, &FitPrefs::default(), 900 * MIB);
+        assert!(p.est.gpu_mib <= p.budget_mib as f64, "{}", p.describe());
+
+        let args = with.server_args_with(
+            Path::new("/m/model.gguf"),
+            Some(Path::new("/m/mmproj-F16.gguf")),
+            None,
+        );
+        assert_eq!(
+            args[..4],
+            ["-m", "/m/model.gguf", "--mmproj", "/m/mmproj-F16.gguf"]
+        );
+        assert_eq!(
+            crate::server::projector_of(&args),
+            Some(Path::new("/m/mmproj-F16.gguf"))
+        );
+        assert!(
+            !without
+                .server_args(Path::new("/m.gguf"), None)
+                .contains(&MMPROJ.to_string())
+        );
     }
 }

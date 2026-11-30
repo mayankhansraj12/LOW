@@ -38,6 +38,12 @@ pub struct ServerSpec {
 }
 
 impl ServerSpec {
+    /// The vision projector the server is given (`--mmproj <path>` or `-mm <path>` among
+    /// its arguments), if any.
+    pub fn projector(&self) -> Option<&Path> {
+        projector_of(&self.args)
+    }
+
     /// Identity of a configuration: same hash means a running server can be reused.
     pub fn hash(&self) -> String {
         let mut h = Sha256::new();
@@ -49,6 +55,34 @@ impl ServerSpec {
         let d = h.finalize();
         d.iter().take(8).map(|b| format!("{b:02x}")).collect()
     }
+}
+
+/// The projector file named in llama-server arguments: the value after the last
+/// `--mmproj` or `-mm`, or of `--mmproj=<path>`.
+pub fn projector_of(args: &[String]) -> Option<&Path> {
+    let mut found = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == crate::fit::MMPROJ || a == "-mm" {
+            found = it.next().map(|p| Path::new(p.as_str()));
+        } else if let Some(p) = a.strip_prefix("--mmproj=") {
+            found = Some(Path::new(p));
+        }
+    }
+    found
+}
+
+/// The start error for a projector that is not there, in plain words; `None` when the
+/// arguments name none or it is a file.
+pub fn missing_projector(model_id: &str, args: &[String]) -> Option<String> {
+    let p = projector_of(args)?;
+    (!p.is_file()).then(|| {
+        format!(
+            "{model_id} cannot read images: its image projector {} is missing. Pull the model \
+             again, or remove `mmproj` from its [[local.models]] entry to run it without images.",
+            p.display()
+        )
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -407,6 +441,10 @@ impl ServerManager {
             }
             self.stop(&spec.model_id).await?;
         }
+        // A server already running has its projector loaded; a new one needs the file.
+        if let Some(text) = missing_projector(&spec.model_id, &spec.args) {
+            return Err(LocalError::Other(text));
+        }
 
         std::fs::create_dir_all(&self.servers_dir)?;
         std::fs::create_dir_all(&self.logs_dir)?;
@@ -751,6 +789,100 @@ mod tests {
         assert!(dropped.is_err(), "still loading");
         let pid = started_pid(&pid_file).await;
         assert!(!pid_alive(pid), "killed when the start was dropped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_projector_is_found_in_the_arguments_and_must_be_there() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(projector_of(&args(&["-m", "/m.gguf"])), None);
+        assert_eq!(
+            projector_of(&args(&["-m", "/m.gguf", "--mmproj", "/p.gguf"])),
+            Some(Path::new("/p.gguf"))
+        );
+        assert_eq!(
+            projector_of(&args(&["-mm", "/a.gguf", "--mmproj=/b.gguf"])),
+            Some(Path::new("/b.gguf")),
+            "the last one counts, as for llama-server"
+        );
+        let gone = std::env::temp_dir().join(format!("low-no-mmproj-{}.gguf", std::process::id()));
+        let text = missing_projector("qwen3-vl-4b", &args(&["--mmproj", &gone.to_string_lossy()]))
+            .unwrap();
+        assert!(
+            text.starts_with("qwen3-vl-4b cannot read images: its image projector"),
+            "{text}"
+        );
+        assert!(text.contains("is missing"));
+        assert_eq!(missing_projector("m", &args(&["-c", "8192"])), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_server_is_given_its_projector_and_a_missing_one_is_a_start_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("low-server-mmproj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = dir.join("args");
+        let pid = dir.join("pid");
+        let bin = dir.join("llama-server");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho $$ > {}\necho \"$@\" > {}\nexec sleep 30\n",
+                pid.display(),
+                seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mmproj = dir.join("mmproj-F16.gguf");
+        let mut spec = ServerSpec {
+            model_id: "vl".into(),
+            model_path: dir.join("vl.gguf"),
+            binary: bin,
+            args: vec![
+                "-m".into(),
+                dir.join("vl.gguf").display().to_string(),
+                "--mmproj".into(),
+                mmproj.display().to_string(),
+            ],
+            port: None,
+            budget_mib: None,
+            build: None,
+        };
+        let mgr = ServerManager::new(dir.join("servers"), dir.join("logs"));
+        // Not there: a start error in plain words, and nothing is started.
+        let e = mgr.ensure(&spec, &|_| {}).await.unwrap_err().to_string();
+        assert!(
+            e.contains("image projector") && e.contains("missing"),
+            "{e}"
+        );
+        assert!(!pid.exists(), "never started");
+        assert_eq!(spec.projector(), Some(mmproj.as_path()));
+
+        std::fs::write(&mmproj, b"GGUF").unwrap();
+        let cancel = CancellationToken::new();
+        let (_, line) = tokio::join!(mgr.ensure_cancellable(&spec, &|_| {}, &cancel), async {
+            let p = started_pid(&pid).await;
+            let mut line = String::new();
+            for _ in 0..100 {
+                line = std::fs::read_to_string(&seen).unwrap_or_default();
+                if !line.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            cancel.cancel();
+            let _ = p;
+            line
+        });
+        assert!(
+            line.contains(&format!("--mmproj {}", mmproj.display())),
+            "{line}"
+        );
+        spec.args.truncate(2);
+        assert_eq!(spec.projector(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -139,6 +139,62 @@ impl RepoFile {
     }
 }
 
+impl RepoFile {
+    /// A vision projector GGUF (`mmproj-…`), which llama-server takes with `--mmproj`.
+    pub fn is_projector(&self) -> bool {
+        let lower = self.name().to_ascii_lowercase();
+        lower.ends_with(".gguf") && lower.contains("mmproj")
+    }
+}
+
+/// The quantisation tags a projector may carry, in the order one is picked for a model
+/// whose own tag none of them matches: `Q8_0` first, as it is half the size of `F16` and
+/// reads images as well, then the unquantised ones.
+const PROJECTOR_TAGS: [&str; 5] = ["q8_0", "f16", "bf16", "fp16", "f32"];
+
+/// The projector to download with `model` (plan-attachments 6.4), when `files` (the repo's
+/// listing) has any: one in the model's folder, or else at the repo's top level, never one
+/// from another model's folder. Among those, the one whose quantisation tag matches the
+/// model's (`F16` with an `F16` model, `Q8_0` with a `Q8_0` one); else by
+/// [`PROJECTOR_TAGS`]; else the first by name.
+pub fn projector_for(files: &[RepoFile], model: &Candidate) -> Option<RepoFile> {
+    let dir = |p: &str| {
+        p.rsplit_once('/')
+            .map(|(d, _)| d.to_string())
+            .unwrap_or_default()
+    };
+    let home = dir(&model.first().path);
+    let mut near: Vec<&RepoFile> = files
+        .iter()
+        .filter(|f| f.is_projector() && dir(&f.path) == home)
+        .collect();
+    if near.is_empty() {
+        near = files
+            .iter()
+            .filter(|f| f.is_projector() && !f.path.contains('/'))
+            .collect();
+    }
+    near.sort_by(|a, b| a.path.cmp(&b.path));
+    let model_name = model.first().name().to_ascii_lowercase();
+    let tag_of = |f: &RepoFile| {
+        let n = f.name().to_ascii_lowercase();
+        PROJECTOR_TAGS.iter().position(|t| has_tag(&n, t))
+    };
+    let same = near.iter().find(|f| {
+        tag_of(f).is_some_and(|i| {
+            let t = PROJECTOR_TAGS[i];
+            has_tag(&model_name, t) || (t == "fp16" && has_tag(&model_name, "f16"))
+        })
+    });
+    same.or_else(|| {
+        near.iter()
+            .filter(|f| tag_of(f).is_some())
+            .min_by_key(|f| tag_of(f))
+    })
+    .or_else(|| near.first())
+    .map(|f| (*f).clone())
+}
+
 /// `name-00001-of-00003.gguf` -> (`name`, 1, 3)
 pub fn split_part(path: &str) -> Option<(&str, u32, u32)> {
     let stem = path.strip_suffix(".gguf")?;
@@ -765,6 +821,63 @@ mod tests {
         assert!(is_unquantized("Qwen3.5-4B-BF16.gguf"));
         assert!(!is_unquantized("gpt-oss-20b-MXFP4.gguf"));
         assert!(!is_unquantized("Model-Q8_0.gguf"));
+    }
+
+    #[test]
+    fn a_models_projector_is_picked_by_its_quantisation() {
+        // Qwen/Qwen3-VL-4B-Instruct-GGUF, as listed.
+        let files = vec![
+            f("Qwen3VL-4B-Instruct-Q4_K_M.gguf", 2_500),
+            f("Qwen3VL-4B-Instruct-Q8_0.gguf", 4_280),
+            f("Qwen3VL-4B-Instruct-F16.gguf", 8_050),
+            f("mmproj-Qwen3VL-4B-Instruct-F16.gguf", 836),
+            f("mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf", 454),
+        ];
+        let c = candidates(&files);
+        assert_eq!(c.len(), 3, "projectors are not models");
+        let pick = |sel: &str| projector_for(&files, select(&c, sel)[0]).map(|f| f.path);
+        // No Q4 projector: the smaller of the good ones.
+        assert_eq!(
+            pick("Q4_K_M").as_deref(),
+            Some("mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")
+        );
+        assert_eq!(
+            pick("Q8_0").as_deref(),
+            Some("mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")
+        );
+        assert_eq!(
+            pick("F16").as_deref(),
+            Some("mmproj-Qwen3VL-4B-Instruct-F16.gguf")
+        );
+        // A projector in the model's own folder first; another model's folder never.
+        let files = vec![
+            f("a/M-Q4_K_M.gguf", 400),
+            f("a/mmproj-f16.gguf", 60),
+            f("b/M-Q4_K_M.gguf", 400),
+            f("b/mmproj-other.gguf", 60),
+            f("mmproj-top-BF16.gguf", 60),
+            f("c/M-Q4_K_M.gguf", 400),
+        ];
+        let c = candidates(&files);
+        let path = |m: &str| {
+            let cand = c.iter().find(|x| x.first().path == m).unwrap();
+            projector_for(&files, cand).map(|f| f.path)
+        };
+        assert_eq!(
+            path("a/M-Q4_K_M.gguf").as_deref(),
+            Some("a/mmproj-f16.gguf")
+        );
+        assert_eq!(
+            path("b/M-Q4_K_M.gguf").as_deref(),
+            Some("b/mmproj-other.gguf")
+        );
+        assert_eq!(
+            path("c/M-Q4_K_M.gguf").as_deref(),
+            Some("mmproj-top-BF16.gguf")
+        );
+        // A repo without one.
+        let files = vec![f("M-Q4_K_M.gguf", 400)];
+        assert!(projector_for(&files, &candidates(&files)[0]).is_none());
     }
 
     #[test]
