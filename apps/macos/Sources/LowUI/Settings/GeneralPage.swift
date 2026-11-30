@@ -7,14 +7,25 @@ import SwiftUI
 struct GeneralPage: View {
     let model: SettingsModel
 
+    /// The groups' titles (D2-11).
+    static let start = "Start"
+    static let notifications = "Notifications"
+    static let lowCommand = "The low command"
+
     var body: some View {
+        SettingsGroupTitle(GeneralPage.start)
         Card {
             CatalogRow(model, "app.default_view")
             CardDivider()
             CatalogRow(model, "app.on_start")
             CardDivider()
+            CatalogRow(model, "profiles.default")
+            CardDivider()
+            CatalogRow(model, "tools.web_search")
+            CardDivider()
             CatalogRow(model, "app.send_key")
         }
+        SettingsGroupTitle(GeneralPage.notifications)
         Card {
             if model.notificationsTurnedOff {
                 // 6.7 rule 6: the system refused; its settings can turn them on.
@@ -37,6 +48,7 @@ struct GeneralPage: View {
             CardDivider()
             CatalogRow(model, "app.notify.sound")
         }
+        SettingsGroupTitle(GeneralPage.lowCommand)
         Card {
             LowCommandRow(model: model)
             CardDivider()

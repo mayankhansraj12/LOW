@@ -65,6 +65,8 @@ import Observation
     public internal(set) var ruleErrors: [String: String] = [:]
     /// The field under the memory files.
     public var memoryFileDraft = ""
+    /// Settings › Context, "Skills" (F5-04), once asked.
+    public internal(set) var skills: [SkillInfo] = []
     /// "Fixed" was chosen for the port and no port is set yet.
     public internal(set) var portDraftFixed = false
 

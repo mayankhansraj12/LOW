@@ -26,6 +26,20 @@ public enum UsageWords {
     public static let local = "Local"
     /// A metered request without a price, in a cell or the status line.
     public static let noPrice = "no price"
+    /// The strip under the tiles that holds what the total leaves out (D2-06).
+    public static let notInTheTotal = "Not in the total"
+
+    /// The chart's title, which names its metric (D2-06): "Cost by day", "Tokens by week".
+    public static func chartTitle(_ metric: UsageModel.Metric, unit: SeriesUnit) -> String {
+        let by =
+            switch unit {
+            case .hour: "hour"
+            case .week: "week"
+            case .month: "month"
+            default: "day"
+            }
+        return "\(metric.label) by \(by)"
+    }
     /// The inspector's words when the model has no price.
     public static let noPriceModel = "No price for this model"
     /// "Check for latest prices" while this build has no prices address.

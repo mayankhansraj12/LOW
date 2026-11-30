@@ -9,6 +9,11 @@ import SwiftUI
 /// signed in.
 struct CloudPathView: View {
     let model: OnboardingModel.CloudPath
+
+    /// The model picker's placeholder while nothing is chosen (bug 6).
+    @MainActor static func placeholder(_ model: OnboardingModel.CloudPath) -> String {
+        OnboardingFormat.pickerPlaceholder(canChoose: model.canChooseModel)
+    }
     let submit: () -> Void
     @Environment(\.look) private var look
 
@@ -116,6 +121,7 @@ struct CloudPathView: View {
             let chosen = model.models.first { $0.id == model.model }
             LowPicker(
                 chosen?.name ?? model.model ?? "", name: A11y.model, kind: .field,
+                placeholder: CloudPathView.placeholder(model),
                 menu: model.models.map { listed in
                     .item(
                         MenuItem(

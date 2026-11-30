@@ -2,11 +2,13 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The five tiles (6.13): Spend, Tokens, Cache, Speed, Work. Each is a button with its
-/// value in `title`, a note in `small` `text_muted` and a sparkline of the range; a click
-/// sets the chart's metric, and the tile of the metric shown is pressed. Speed has no
-/// metric: it opens the speeds by who pays. Under the tiles, one line per class that has
-/// usage: Local, the plan (with "See your limits") and no price (with "Add a price…").
+/// The five tiles (6.13, D2-06): Spend, Tokens, Cache, Speed, Work, and the one selector of
+/// the chart's metric. Each is a button: the label in `small` `text_muted`, the value in
+/// `metric`, its note on exactly two lines (bug 18), and a sparkline of the range when the
+/// series has three distinct values or more. `surface`, no outline; the tile of the metric
+/// shown has a 2 pt `accent` underline. Speed has no metric: it opens the speeds by who
+/// pays. Under the tiles, one strip, "Not in the total", for Local, the plan (with "See
+/// your limits") and no price (with "Add a price…").
 struct UsageTotalsCard: View {
     let model: UsageModel
     @Environment(\.look) private var look
@@ -40,28 +42,41 @@ struct UsageTileView: View {
                     .lowFont(.small)
                     .foregroundStyle(look.color(pressed ? .text : .textMuted))
                 Text(tile.value)
-                    .lowFont(.title)
+                    .lowFont(.metric)
                     .foregroundStyle(look.color(.textStrong))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text(tile.note)
-                    .lowFont(.small, tabular: true)
-                    .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(2, reservesSpace: true)
-                    .fixedSize(horizontal: false, vertical: true)
-                UsageSparkline(points: tile.spark, lit: pressed)
-                    .frame(height: 18)
-                    .padding(.top, Tokens.Space.sp4)
+                ForEach(Array([tile.note, tile.note2].enumerated()), id: \.offset) { _, line in
+                    // An empty line keeps its height, so tiles in a row line up.
+                    Text(line.isEmpty ? " " : line)
+                        .lowFont(.small, tabular: true)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Group {
+                    if UsageGeometry.sparkShown(tile.spark) {
+                        UsageSparkline(points: tile.spark, lit: pressed)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: 18)
+                .padding(.top, Tokens.Space.sp4)
             }
             .padding(look.size.cardPad)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(look.color(pressed ? .raised : .surface)))
+            .background(shape.fill(look.color(.surface)))
             .background(hovered ? shape.fill(look.layer(.hover)) : nil)
-            .overlay(
-                shape.strokeBorder(
-                    look.color(pressed ? .borderStrong : .borderSubtle),
-                    lineWidth: Tokens.Stroke.hairline)
-            )
+            .overlay(alignment: .bottom) {
+                if pressed {
+                    Rectangle()
+                        .fill(look.color(.accent))
+                        .frame(height: StatTile.underline)
+                        .padding(.horizontal, Tokens.Radius.md)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -137,8 +152,8 @@ struct UsageSparkline: View {
     }
 }
 
-/// One line per class that has usage, under the tiles. The plan's ends with "See your
-/// limits"; the no-price line with "Add a price…".
+/// "Not in the total" (D2-06): one strip under the tiles, a line per class that has usage.
+/// The plan's ends with "See your limits"; the no-price line with "Add a price…".
 struct UsageClassLines: View {
     let model: UsageModel
     @State private var addingPrice = false
@@ -148,8 +163,21 @@ struct UsageClassLines: View {
         let lines = model.classLines
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                Text(UsageWords.notInTheTotal)
+                    .lowFont(.smallStrong)
+                    .foregroundStyle(look.color(.textMuted))
+                    .accessibilityHidden(true)
                 ForEach(lines) { line in classLine(line) }
             }
+            .padding(.horizontal, Tokens.Space.sp12)
+            .padding(.vertical, Tokens.Space.sp8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                    .fill(look.color(.surface))
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(UsageWords.notInTheTotal))
         }
     }
 

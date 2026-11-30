@@ -151,6 +151,37 @@ struct PaletteViewTests {
                 > PaletteView.maxResultsHeight(look))
     }
 
+    /// Bug 22: a list that scrolls shows a whole number of heads and rows, never one cut
+    /// by the foot.
+    @Test("the list is a whole number of rows high")
+    func theListIsAWholeNumberOfRows() {
+        for look in [Look(), Look(density: .compact)] {
+            let model = palette("e")
+            let fitted = PaletteView.fittedHeight(model.groups, empty: false, look: look)
+            #expect(fitted <= PaletteView.maxResultsHeight(look))
+            var heights: [CGFloat] = []
+            for group in model.groups {
+                heights.append(PaletteView.headHeight(look))
+                heights += group.items.map { _ in look.size.paletteRow }
+            }
+            // The fitted height is the top padding and a prefix of the elements, whole.
+            var sum = Tokens.Space.sp4
+            var whole = false
+            for h in heights {
+                if abs(sum - fitted) < 0.01 {
+                    whole = true
+                    break
+                }
+                sum += h
+            }
+            #expect(whole)
+            // And the next element would not fit.
+            #expect(
+                fitted + look.size.paletteRow > PaletteView.maxResultsHeight(look) - 0.01
+                    || fitted + PaletteView.headHeight(look) > PaletteView.maxResultsHeight(look))
+        }
+    }
+
     @Test("matched letters are drawn in accent at weight 600")
     func highlight() throws {
         let model = palette("com")

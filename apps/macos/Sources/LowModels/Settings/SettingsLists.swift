@@ -202,3 +202,35 @@ extension SettingsModel {
         }
     }
 }
+
+// MARK: Skills (F5-04)
+
+extension SettingsModel {
+    /// Settings › Context, "Skills": the skills LOW found for the window's project (and the
+    /// user's own), asked once a window opens the page. A skill is on unless `[skills]
+    /// disabled` names it.
+    public func loadSkills() async {
+        guard let list = try? await client.skills(project: activeProject()) else { return }
+        if list != skills { skills = list }
+    }
+
+    /// A skill is offered to the model: `[skills] disabled` does not name it.
+    public func skillEnabled(_ name: String) -> Bool {
+        !list("skills.disabled").contains(name)
+    }
+
+    /// A skill's toggle: its name in or out of `[skills] disabled`.
+    public func setSkill(_ name: String, enabled: Bool) async {
+        var off = list("skills.disabled").filter { $0 != name }
+        if !enabled { off.append(name) }
+        await set("skills.disabled", off.isEmpty ? .null : .array(off.map { .string($0) }))
+    }
+
+    /// Where a skill comes from, as its row says it.
+    public static func skillSource(_ s: SkillInfo) -> String {
+        switch s.source {
+        case .project: "This project"
+        default: "Yours"
+        }
+    }
+}

@@ -601,3 +601,22 @@ public enum SettingsCatalog {
             store: .none),
     ]
 }
+
+/// A settings row's note as the page shows it (D2-11): one line under the label, and the
+/// rest behind an `info` popover. A note of one short line stays as it is; a longer one
+/// shows its own short line, or its first sentence.
+public enum SettingsNoteWords {
+    /// A note longer than this is cut to one line.
+    public static let oneLine = 90
+
+    /// The short lines of the rows whose notes say their point last.
+    static let short = ["app.default_view": "The rich view is the accessible one."]
+
+    /// The line under the label, and the whole note for the popover when it was cut.
+    public static func note(_ row: SettingRow) -> (line: String?, more: String?) {
+        guard let detail = row.detail, detail.count > oneLine else { return (row.detail, nil) }
+        if let line = short[row.id] { return (line, detail) }
+        let first = detail.split(separator: ".", maxSplits: 1).first.map { String($0) + "." }
+        return (first ?? detail, detail)
+    }
+}

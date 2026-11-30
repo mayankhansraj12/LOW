@@ -123,6 +123,28 @@ struct OnboardingViewTests {
         }
     }
 
+    /// Bug 6: the empty Model picker says what to do, in `text_muted`, never "".
+    @Test("the picker has a placeholder")
+    func thePickerHasAPlaceholder() async throws {
+        let driver = try Driver()
+        await driver.local()
+        driver.model.choose(.cloud)
+        driver.model.cloud.choose(.anthropic)
+        await driver.drain()
+        #expect(!driver.model.cloud.canChooseModel)
+        #expect(CloudPathView.placeholder(driver.model.cloud) == "Sign in to list models")
+        let shown = LowPicker.shown(
+            label: "", placeholder: CloudPathView.placeholder(driver.model.cloud))
+        #expect(shown.text == "Sign in to list models" && shown.isPlaceholder)
+        await driver.cloud(check: .works, models: ["claude-opus-5-5", "claude-sonnet-5"])
+        #expect(driver.model.cloud.canChooseModel)
+        #expect(OnboardingFormat.pickerPlaceholder(canChoose: true) == "Choose a model")
+        #expect(
+            OnboardingFormat.tooBigRow(5)
+                == "5 larger models need more memory than this computer has")
+        #expect(ModelRow.wraps(520) && !ModelRow.wraps(800))
+    }
+
     @Test("Other's Choose a file… is enabled, and waits while the file it picked is added")
     func chooseFileEnabled() async throws {
         let driver = try Driver()

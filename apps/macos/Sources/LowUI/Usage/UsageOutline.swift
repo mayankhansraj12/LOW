@@ -49,23 +49,24 @@ public enum UsageOutline {
         }
         if let notice = model.notice { add(0, notice.isError ? "alert" : "status", notice.text) }
 
-        // The tiles, then a line per class that has usage.
+        // The tiles, the one selector of the chart's metric; then "Not in the total", a
+        // line per class that has usage.
         for tile in model.tiles { add(0, "button", tile.label) }
-        for line in model.classLines {
-            add(0, "text", line.label)
-            if line.kind == .plan { add(0, "button", UsageWords.seeLimits) }
+        let lines = model.classLines
+        if !lines.isEmpty { add(0, "group", UsageWords.notInTheTotal) }
+        for line in lines {
+            add(1, "text", line.label)
+            if line.kind == .plan { add(1, "button", UsageWords.seeLimits) }
             if line.kind == .noPrice, model.priceSnippet != nil {
-                add(0, "button", UsageWords.addPrice)
+                add(1, "button", UsageWords.addPrice)
             }
         }
 
         // The chart.
-        add(0, "radio-group", chart)
-        for m in UsageModel.Metric.allCases { add(1, "radio", m.label) }
         add(0, "radio-group", stackBy)
         for s in UsageModel.Stack.allCases { add(1, "radio", s.label) }
         add(0, "image", model.chartName)
-        let legend = model.chartSeries.legend
+        let legend = model.legendShown
         if legend.count > 1 {
             add(0, "list", Self.legend)
             for seg in legend { add(1, "toggle", seg.label) }

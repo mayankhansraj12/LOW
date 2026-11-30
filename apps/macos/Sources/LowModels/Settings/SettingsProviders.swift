@@ -509,3 +509,160 @@ extension SettingsModel {
         return choices
     }
 }
+
+// MARK: The providers page of plan-frontier 5.4 (F4-14)
+
+/// What a provider's card says on its state line, by its dot's colour.
+public enum ProviderState: Hashable, Sendable {
+    /// A key that worked when last tested: `success`.
+    case connected
+    /// A key that has not been tested, or a server not asked yet: `text_muted`.
+    case untested
+    /// A key whose last test failed, or a server that does not answer: `error`.
+    case failing
+    /// No key: `text_disabled`.
+    case off
+}
+
+/// One of "Add a provider"'s tiles: what it adds, and how it is opened.
+public struct ProviderTile: Hashable, Sendable, Identifiable {
+    public enum Action: Hashable, Sendable {
+        /// Another ChatGPT account.
+        case account
+        /// A key for a built-in provider.
+        case key(String)
+        /// An OpenAI-compatible server of the user's own.
+        case server
+    }
+
+    public var title: String
+    public var action: Action
+    public var id: String { title }
+}
+
+/// Words of the providers page (plan-frontier 5.4), the Swift twin of
+/// `low_view::app::settings::checked_words`.
+public enum ProviderWords {
+    /// "Add a provider", the row of tiles.
+    public static let addProvider = "Add a provider"
+    public static let models = "Models"
+    public static let usageThisMonth = "Usage this month"
+    public static let replaceKey = "Replace key"
+    public static let remove = "Remove\u{2026}"
+
+    /// The tiles, in the wireframe's order.
+    public static let tiles: [ProviderTile] = [
+        ProviderTile(title: "ChatGPT plan", action: .account),
+        ProviderTile(title: "Anthropic key", action: .key("anthropic")),
+        ProviderTile(title: "OpenAI key", action: .key("openai")),
+        ProviderTile(title: "OpenRouter", action: .key("openrouter")),
+        ProviderTile(title: "A server I run", action: .server),
+    ]
+
+    /// A provider's last key test: "tested today, 420 ms", "tested 3 days ago", "the last
+    /// test failed yesterday".
+    public static func checked(_ c: KeyChecked, nowMs: Int) -> String {
+        let days = max(0, nowMs - c.atMs) / 86_400_000
+        let when =
+            switch days {
+            case 0: "today"
+            case 1: "yesterday"
+            default: "\(days) days ago"
+            }
+        guard c.ok else { return "the last test failed \(when)" }
+        return c.latencyMs.map { "tested \(when), \($0) ms" } ?? "tested \(when)"
+    }
+
+    /// The provider's monogram: its name's first letter.
+    public static func monogram(_ name: String) -> String {
+        name.first.map { String($0).uppercased() } ?? "?"
+    }
+}
+
+extension SettingsModel {
+    /// A provider's state line (F4-14): the dot and the words, "Connected · tested today,
+    /// 420 ms", from its last key test (`KeyStatus.checked`, or one run in this window).
+    public func stateLine(_ provider: SettingsProvider) -> (state: ProviderState, text: String) {
+        let nowMs = Int(env.clock.now().timeIntervalSince1970 * 1000)
+        switch provider.kind {
+        case .keyed(.missing, _):
+            return (.off, "Not set up")
+        case .keyed:
+            if case .done(let check, _, let at) = keyTests[provider.id] {
+                let words = ProviderWords.checked(
+                    KeyChecked(atMs: Int(at.timeIntervalSince1970 * 1000), ok: check == .works),
+                    nowMs: nowMs)
+                return check == .works
+                    ? (.connected, "Connected \u{00b7} \(words)")
+                    : (.failing, words.prefix(1).uppercased() + words.dropFirst())
+            }
+            if case .failed = keyTests[provider.id] { return (.failing, "The test failed") }
+            guard let c = keys.first(where: { $0.provider == provider.id })?.checked else {
+                return (.untested, "Not tested yet")
+            }
+            let words = ProviderWords.checked(c, nowMs: nowMs)
+            return c.ok
+                ? (.connected, "Connected \u{00b7} \(words)")
+                : (.failing, words.prefix(1).uppercased() + words.dropFirst())
+        case .localServer:
+            return (.connected, "Running")
+        case .customServer(_, let reachable):
+            return reachable == false
+                ? (.failing, "Not reachable")
+                : reachable == true ? (.connected, "Answering") : (.untested, "Not asked yet")
+        case .account:
+            return (.untested, statusLine(provider))
+        }
+    }
+
+    /// A provider's facts under its name: where its key comes from, and how many models it
+    /// lists: "Key in the keychain · 14 models".
+    public func factsLine(_ provider: SettingsProvider) -> String {
+        var parts = [
+            statusLine(provider).replacingOccurrences(of: " · last tested today", with: "")
+        ]
+        let n = providerModels(provider.id).count
+        if n > 0, case .keyed = provider.kind { parts.append(n == 1 ? "1 model" : "\(n) models") }
+        return parts.joined(separator: " \u{00b7} ")
+    }
+
+    /// The models a provider lists in the pickers, and those its `hide` keeps out (F4-14):
+    /// a model and whether it is shown.
+    public func providerModels(_ provider: String) -> [(model: String, shown: Bool)] {
+        let listed = modelList.rows.filter { $0.provider == provider }.map { row in
+            row.id.split(separator: "/", maxSplits: 1).last.map(String.init) ?? row.id
+        }
+        let hidden = list("providers.\(provider).hide")
+        var out = listed.map { ($0, !hidden.contains($0)) }
+        for model in hidden where !listed.contains(model) { out.append((model, false)) }
+        return out
+    }
+
+    /// "Models": a model shown in the pickers, or kept out (`providers.<id>.hide`).
+    public func toggleModel(_ model: String, of provider: String) async {
+        var hidden = list("providers.\(provider).hide")
+        if let i = hidden.firstIndex(of: model) {
+            hidden.remove(at: i)
+        } else {
+            hidden.append(model)
+        }
+        await set(
+            "providers.\(provider).hide",
+            hidden.isEmpty ? .null : .array(hidden.map { .string($0) }))
+        modelList.refresh()
+    }
+
+    /// One of "Add a provider"'s tiles.
+    public func add(_ tile: ProviderTile) {
+        switch tile.action {
+        case .account: addAccount()
+        case .key(let id): editKey(id)
+        case .server: addServer()
+        }
+    }
+
+    /// The tiles still to offer: a key's tile goes once its provider has a key.
+    public var providerTiles: [ProviderTile] {
+        ProviderWords.tiles
+    }
+}

@@ -81,9 +81,15 @@ struct UsageOutlineTests {
         app.usage.setStack(.model)
         await app.usage.settled()
         var lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)
+        // On Cost one model has a cost: no legend, and the foot says what it left out
+        // (bug 15).
+        #expect(!lines.contains("list Legend"))
+        #expect(app.usage.legendFoot?.hasPrefix("3 models have no cost here") == true)
+        app.usage.setMetric(.tokens)
+        lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)
         let legend = try #require(lines.firstIndex(of: "list Legend"))
         #expect(lines[legend + 1] == "  toggle claude-opus-5-5")
-        #expect(lines[legend - 1].hasPrefix("image Cost per day"))
+        #expect(lines[legend - 1].hasPrefix("image Tokens per day"))
         app.usage.setRange(.year)
         await app.usage.settled()
         lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)

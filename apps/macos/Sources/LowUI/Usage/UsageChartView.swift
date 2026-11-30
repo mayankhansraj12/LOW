@@ -2,9 +2,11 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The chart's card (6.13): the metric (Cost, Tokens, Cache, Requests) and the stacking
-/// (None, Model, Project, Kind), the max label at the top right, the bars, the first and
-/// last dates below, and, with two series or more, the legend, which also filters.
+/// The chart's card (6.13, D2-06): its title names the metric ("Cost by day"; the tiles
+/// choose it), the stacking (None, Model, Project, Kind) at the right, the bars over three
+/// gridlines (0, half, the highest) labelled in `micro` `text_disabled`, a date under every
+/// bar up to 14 bars and every nth beyond; with two series or more the legend, which lists
+/// only the series above zero, also filters, and says what it left out.
 struct UsageChartCard: View {
     let model: UsageModel
     @State private var cache = UsageChartCache()
@@ -12,13 +14,14 @@ struct UsageChartCard: View {
 
     var body: some View {
         let series = model.chartSeries
+        let legend = model.legendShown
         Card(padded: true) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 HStack(spacing: Tokens.Space.sp12) {
-                    Segmented(
-                        UsageOutline.chart,
-                        selection: Binding(get: { model.metric }, set: { model.setMetric($0) }),
-                        segments: UsageModel.Metric.allCases.map { Segment($0, $0.label) })
+                    Text(model.chartTitle)
+                        .lowFont(.uiStrong)
+                        .foregroundStyle(look.color(.textStrong))
+                        .accessibilityHidden(true)
                     Spacer(minLength: Tokens.Space.sp8)
                     Text("Stack by")
                         .lowFont(.small)
@@ -29,36 +32,70 @@ struct UsageChartCard: View {
                         selection: Binding(get: { model.stack }, set: { model.setStack($0) }),
                         segments: UsageModel.Stack.allCases.map { Segment($0, $0.label) })
                 }
-                HStack {
-                    Spacer()
-                    if let label = maxLabel(series) {
-                        Text(label)
-                            .lowFont(.small, tabular: true)
-                            .foregroundStyle(look.color(.textMuted))
-                            .accessibilityHidden(true)
+                HStack(alignment: .top, spacing: Tokens.Space.sp6) {
+                    UsageGridLabels(lines: UsageGeometry.gridlines(series.top, series.metric))
+                    VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                        UsageChart(model: model, cache: cache)
+                        UsageDates(keys: model.series.map(\.key))
                     }
                 }
-                UsageChart(model: model, cache: cache)
-                if let first = model.series.first?.key, let last = model.series.last?.key {
-                    HStack {
-                        Text(UsageWords.bucketStart(first))
-                        Spacer()
-                        Text(UsageWords.bucketStart(last))
-                    }
-                    .lowFont(.small, tabular: true)
-                    .foregroundStyle(look.color(.textMuted))
-                    .accessibilityHidden(true)
+                if legend.count > 1 { UsageLegend(model: model, legend: legend) }
+                if let foot = model.legendFoot {
+                    Text(foot)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if series.legend.count > 1 { UsageLegend(model: model, legend: series.legend) }
             }
         }
     }
+}
 
-    /// "$0.534 max".
-    private func maxLabel(_ s: UsageSeries) -> String? {
-        s.highest.map {
-            UsageWords.chartValue($0.value, s.metric) + " max"
+/// The gridlines' labels at the chart's left: the highest at the top, half in the middle,
+/// "0" at the baseline, in `micro` `text_disabled`.
+struct UsageGridLabels: View {
+    let lines: [UsageGeometry.Gridline]
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ForEach(Array(lines.reversed().enumerated()), id: \.offset) { i, line in
+                if i > 0 { Spacer(minLength: 0) }
+                Text(line.label)
+                    .lowFont(.micro, tabular: true)
+                    .foregroundStyle(look.color(.textDisabled))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
+        .frame(height: UsageChart.height(look))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The dates under the bars: "Mon 23" under every bar up to 14, every nth beyond, each
+/// centred under its bar.
+struct UsageDates: View {
+    let keys: [String]
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let step = UsageGeometry.dateStep(keys.count)
+        GeometryReader { geo in
+            let slot = keys.isEmpty ? 0 : geo.size.width / CGFloat(keys.count)
+            ForEach(Array(keys.enumerated()), id: \.offset) { i, key in
+                if i % step == 0 {
+                    Text(UsageGeometry.barDate(key))
+                        .lowFont(.micro, tabular: true)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .position(x: (CGFloat(i) + 0.5) * slot, y: 7)
+                }
+            }
+        }
+        .frame(height: 14)
+        .accessibilityHidden(true)
     }
 }
 
@@ -70,7 +107,7 @@ struct UsageLegend: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let colors = UsageChartColors(look.palette)
+        let fills = UsageChart.fills(model.chartSeries, look)
         HStack(spacing: Tokens.Space.sp12) {
             ForEach(legend) { seg in
                 let shown = !model.hidden.contains(seg.key)
@@ -79,10 +116,11 @@ struct UsageLegend: View {
                 } label: {
                     HStack(spacing: Tokens.Space.sp4) {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(shown ? colors.color(seg.slot) : .clear)
+                            .fill(shown ? fills[min(seg.slot, fills.count - 1)] : .clear)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .strokeBorder(colors.color(seg.slot), lineWidth: 1)
+                                    .strokeBorder(
+                                        fills[min(seg.slot, fills.count - 1)], lineWidth: 1)
                             )
                             .frame(width: 10, height: 10)
                         Text(seg.label)
@@ -120,8 +158,11 @@ struct UsageChart: View {
     @FocusState private var focused: Bool
     @Environment(\.look) private var look
 
+    /// The plot's height.
+    @MainActor static func height(_ look: Look) -> CGFloat { look.density == .compact ? 120 : 160 }
+
     var body: some View {
-        let height = Int(look.density == .compact ? 120 : 160)
+        let height = Int(UsageChart.height(look))
         // The width comes with the layout, so the first frame already has its bars.
         GeometryReader { geo in
             chart(width: Int(geo.size.width.rounded(.down)), height: height)
@@ -153,7 +194,8 @@ struct UsageChart: View {
         return UsageBarsCanvas(
             bars: bars, grow: grow, shown: shown,
             band: drag.map { (min($0.from, $0.to), max($0.from, $0.to)) },
-            colors: UsageChartColors(look.palette), hair: look.color(.borderStrong),
+            fills: UsageChart.fills(series, look), hot: UsageChart.hot(series, look),
+            grid: look.color(.borderSubtle), hair: look.color(.borderStrong),
             bandFill: look.layer(.selected)
         )
         .contentShape(Rectangle())
@@ -188,10 +230,12 @@ struct UsageChart: View {
         )
         .overlay(alignment: .topLeading) {
             if let i = shown, series.keys.indices.contains(i) {
-                model.tip(at: i).map { UsageChartTip(tip: $0) }
-                    .fixedSize()
-                    .offset(x: tipX(bars, i, width: width), y: 4)
-                    .allowsHitTesting(false)
+                model.tip(at: i).map {
+                    UsageChartTip(tip: $0, fills: UsageChart.fills(series, look))
+                }
+                .fixedSize()
+                .offset(x: tipX(bars, i, width: width), y: 4)
+                .allowsHitTesting(false)
             }
         }
         .focusable(interactions: .activate)
@@ -210,6 +254,27 @@ struct UsageChart: View {
             }
             return .handled
         }
+    }
+
+    /// The bars' colours by slot (D2-06, the accent diet): stacked, the chart's categorical
+    /// series; not stacked, the ink ramp, so a single series is `ink`-like and the accent
+    /// is kept for the bar under the pointer.
+    @MainActor static func fills(_ series: UsageSeries, _ look: Look) -> [Color] {
+        let colors = UsageChartColors(look.palette)
+        return (0...UsageSeries.otherSlot).map { slot in
+            series.stacked
+                ? colors.color(slot)
+                : slot == 0 && series.legend.count == 1
+                    ? look.color(.ink)
+                    : look.color(.text).opacity(
+                        Tokens.inkRamp[min(slot, Tokens.inkRamp.count - 1)])
+        }
+    }
+
+    /// The colour of the bar under the pointer: `accent` for a single series, else none
+    /// (the others fade instead).
+    @MainActor static func hot(_ series: UsageSeries, _ look: Look) -> Color? {
+        !series.stacked && series.legend.count == 1 ? look.color(.accent) : nil
     }
 
     /// What the entrance is played for: the range, or the days narrowed to.
@@ -245,7 +310,11 @@ struct UsageBarsCanvas: View, @preconcurrency Animatable {
     var grow: Double
     let shown: Int?
     let band: (Int, Int)?
-    let colors: UsageChartColors
+    /// The fill of each colour slot.
+    let fills: [Color]
+    /// The bar under the pointer, for a single series; `nil`: the others fade instead.
+    let hot: Color?
+    let grid: Color
     let hair: Color
     let bandFill: Color
 
@@ -255,9 +324,16 @@ struct UsageBarsCanvas: View, @preconcurrency Animatable {
     }
 
     var body: some View {
-        let fills = (0...UsageSeries.otherSlot).map { colors.color($0) }
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, size in
             let h = size.height
+            // The gridlines at 0, half and the highest bar.
+            for at in [0.0, 0.5, 1.0] {
+                let y = (h - 0.5 - (h - 1) * at).rounded(.down) + 0.5
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: y))
+                line.addLine(to: CGPoint(x: size.width, y: y))
+                ctx.stroke(line, with: .color(grid), lineWidth: 1)
+            }
             if let (a, b) = band {
                 let x0 = Double(a) * bars.slot
                 let x1 = Double(b + 1) * bars.slot
@@ -277,10 +353,15 @@ struct UsageBarsCanvas: View, @preconcurrency Animatable {
                 let y = h - (h - Double(r.y)) * g
                 let rect = CGRect(
                     x: Double(r.x), y: y, width: Double(r.width), height: Double(r.height) * g)
-                let faded = shown != nil && shown != r.bar
-                let fill = fills[min(r.slot, fills.count - 1)].opacity(faded ? 0.55 : 1)
+                let fill: Color
+                if let hot, shown == r.bar {
+                    fill = hot
+                } else {
+                    let faded = hot == nil && shown != nil && shown != r.bar
+                    fill = fills[min(r.slot, fills.count - 1)].opacity(faded ? 0.55 : 1)
+                }
                 if r.top {
-                    let radius = min(4, rect.width / 2, rect.height)
+                    let radius = min(2, rect.width / 2, rect.height)
                     ctx.fill(
                         UnevenRoundedRectangle(
                             topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous
@@ -297,10 +378,13 @@ struct UsageBarsCanvas: View, @preconcurrency Animatable {
 /// series at that bucket, each keyed by a short stroke of its colour, then the total.
 struct UsageChartTip: View {
     let tip: UsageTip
+    /// The bars' fills by slot; the chart's categorical colours without it.
+    var fills: [Color]?
     @Environment(\.look) private var look
 
     var body: some View {
         let colors = UsageChartColors(look.palette)
+        let fills = fills ?? (0...UsageSeries.otherSlot).map { colors.color($0) }
         VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
             Text(tip.head)
                 .lowFont(.smallStrong)
@@ -308,7 +392,8 @@ struct UsageChartTip: View {
             ForEach(Array(tip.lines.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: Tokens.Space.sp6) {
                     if let slot = line.ink?.slot {
-                        Capsule().fill(colors.color(slot)).frame(width: 10, height: 2)
+                        Capsule().fill(fills[min(slot, fills.count - 1)]).frame(
+                            width: 10, height: 2)
                     } else {
                         Color.clear.frame(width: 10, height: 2)
                     }

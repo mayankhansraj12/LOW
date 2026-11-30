@@ -2,9 +2,11 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Settings › Providers (6.4, mockups/settings-providers.html): "Use your ChatGPT plan" with
-/// a row per ChatGPT account, a card with a row per provider that takes a key, "Add an
-/// OpenAI-compatible server", the defaults, and where they are saved.
+/// Settings › Providers (6.4; plan-frontier 5.4, F4-14): "Use your ChatGPT plan" with a row
+/// per ChatGPT account, then one card a provider (a monogram tile, a state line from its
+/// last key test, its facts and actions, "Models" with a toggle a model), "Add a provider"
+/// as a row of tiles, the defaults, and where they are saved. Tests run only on a click;
+/// nothing polls.
 struct ProvidersPage: View {
     @Bindable var model: SettingsModel
     @Environment(\.look) private var look
@@ -15,17 +17,27 @@ struct ProvidersPage: View {
     static let defaults = "Defaults"
     static let openConfig = "Open config.toml"
 
-    /// The buttons of a provider's row, as `ProviderRow` shows them when it is not being
-    /// edited.
-    static func buttons(_ provider: SettingsProvider) -> [String] {
+    /// A provider card's controls, as the card shows them when it is not being edited:
+    /// each a button, "Models" a menu button.
+    static func controls(_ provider: SettingsProvider) -> [(role: String, name: String)] {
+        let models = ("menu-button", ProviderWords.models)
         switch provider.kind {
-        case .keyed(.missing, _): ["Add key"]
-        case .keyed(.env, _): ["Test"]
-        case .keyed: ["Test", "Replace", "Remove"]
-        case .localServer: ["Refresh"]
-        case .customServer: ["Edit", "Retry", "Remove"]
-        case .account: []
+        case .keyed(.missing, _): return [("button", "Add key")]
+        case .keyed(.env, _): return [("button", "Test"), models]
+        case .keyed:
+            return [
+                ("button", "Test"), ("button", ProviderWords.replaceKey), models,
+                ("button", ProviderWords.usageThisMonth), ("button", ProviderWords.remove),
+            ]
+        case .localServer: return [("button", "Refresh")]
+        case .customServer: return [("button", "Edit"), ("button", "Retry"), ("button", "Remove")]
+        case .account: return []
         }
+    }
+
+    /// The names of a provider card's controls.
+    static func buttons(_ provider: SettingsProvider) -> [String] {
+        controls(provider).map(\.name)
     }
 
     /// The buttons of a ChatGPT account's row, as `AccountRow` shows them.
@@ -50,25 +62,42 @@ struct ProvidersPage: View {
         return out
     }
 
-    var body: some View {
-        AccountsCard(model: model)
-        Card {
-            let providers = model.providers
-            ForEach(Array(providers.enumerated()), id: \.element.id) { i, provider in
-                if i > 0 { CardDivider() }
-                ProviderRow(model: model, provider: provider)
+    /// The page between its heading and the defaults, as assistive technology reads it
+    /// (`outline-settings-providers.txt`): the ChatGPT plan card, a group per provider with
+    /// its controls, then "Add a provider" and its tiles.
+    @MainActor static func outline(_ model: SettingsModel) -> [ParityOutline.Line] {
+        typealias Line = ParityOutline.Line
+        var out = [Line(depth: 0, role: "group", name: A11y.useYourChatGPTPlan)]
+        for account in model.accounts {
+            for label in accountButtons(model, account) {
+                out.append(Line(depth: 1, role: "button", name: label))
             }
         }
-        if model.accountDraft != nil {
-            AccountForm(model: model)
-        } else {
-            LowButton(SignIn.addAccount, icon: .plus) { model.addAccount() }
+        for provider in model.providers {
+            out.append(Line(depth: 0, role: "group", name: provider.name))
+            for c in controls(provider) {
+                out.append(Line(depth: 1, role: c.role, name: c.name))
+            }
         }
-        if model.serverDraft != nil {
-            ServerForm(model: model)
-        } else {
-            LowButton(ProvidersPage.addServer, icon: .plus) { model.addServer() }
+        out.append(Line(depth: 0, role: "group", name: ProviderWords.addProvider))
+        for tile in model.providerTiles {
+            out.append(Line(depth: 1, role: "button", name: tile.title))
         }
+        return out
+    }
+
+    var body: some View {
+        AccountsCard(model: model)
+        ForEach(model.providers) { provider in
+            ProviderCard(model: model, provider: provider)
+        }
+        if model.accountDraft != nil { AccountForm(model: model) }
+        if model.serverDraft != nil { ServerForm(model: model) }
+        if let id = model.editingKey, !model.providers.contains(where: { $0.id == id }) {
+            // A key for a provider that has no card yet, from its tile.
+            Card(padded: true) { KeyEditor(model: model, provider: id) }
+        }
+        AddProviderTiles(model: model)
         SettingsGroupTitle(ProvidersPage.defaults)
         Card {
             DefaultModelRow(model: model)
@@ -87,94 +116,93 @@ struct ProvidersPage: View {
             }
         }
         .task { await model.probe() }
+        .task { if !model.modelList.isLoaded { await model.modelList.load() } }
     }
 }
 
-/// A provider's row (6.4's table): 52 high, the name in `ui_medium`, a status line in
-/// `small` with a glyph, and its actions as small buttons at the right. "Add key" and
-/// "Replace" open the row for a new key.
-private struct ProviderRow: View {
+/// A provider's card (plan-frontier 5.4): a 32 pt monogram tile (one letter, no third-party
+/// logo), the name in `ui_medium` and the state line with its dot at the right; the facts
+/// in `small` `text_muted`; then the actions, "Remove…" at the far right. "Add key" and
+/// "Replace key" open the card for a new key.
+private struct ProviderCard: View {
     let model: SettingsModel
     let provider: SettingsProvider
     @Environment(\.look) private var look
 
     var body: some View {
         let editing = model.editingKey == provider.id
-        VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
-            HStack(spacing: Tokens.Space.sp16) {
-                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
-                    HStack(spacing: Tokens.Space.sp8) {
+        let state = model.stateLine(provider)
+        Card(padded: true) {
+            HStack(alignment: .top, spacing: Tokens.Space.sp12) {
+                Monogram(name: provider.name)
+                VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
                         Text(provider.name)
                             .lowFont(.uiMedium)
                             .foregroundStyle(look.color(.text))
-                        if let chip = chip { Chip(chip, variant: .quiet) }
+                        if case .customServer = provider.kind {
+                            Chip("OpenAI-compatible", variant: .quiet)
+                        }
+                        Spacer(minLength: Tokens.Space.sp8)
+                        HStack(spacing: Tokens.Space.sp6) {
+                            LowGlyph(.dot).foregroundStyle(look.color(dot(state.state)))
+                            Text(state.text)
+                                .lowFont(.small, tabular: true)
+                                .foregroundStyle(
+                                    look.color(state.state == .failing ? .error : .textMuted)
+                                )
+                                .lineLimit(1)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
-                    status
+                    Text(model.factsLine(provider))
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if editing {
+                        KeyEditor(model: model, provider: provider.id)
+                    } else {
+                        KeyTestView(test: model.keyTests[provider.id])
+                        actions
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if !editing {
-                    KeyTestView(test: model.keyTests[provider.id])
-                    actions
-                }
-            }
-            if editing {
-                KeyEditor(model: model, provider: provider.id)
             }
         }
-        .padding(.vertical, Tokens.Space.sp8)
-        .padding(.horizontal, Tokens.Space.sp12)
-        .frame(minHeight: look.scaled(SettingsMetrics.providerRow))
         .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
         .id("provider.\(provider.id)")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(A11y.provider(provider.name)))
     }
 
-    private var chip: String? {
-        switch provider.kind {
-        case .keyed(.env, _): "Environment"
-        case .customServer: "OpenAI-compatible"
-        default: nil
+    private func dot(_ state: ProviderState) -> ColorRole {
+        switch state {
+        case .connected: .success
+        case .untested: .textMuted
+        case .failing: .error
+        case .off: .textDisabled
         }
-    }
-
-    /// The status line, with `check` in `success` for a stored key, `dot` in `success` for a
-    /// server found running, and the `error` icon in `error` for a server that does not
-    /// answer.
-    @ViewBuilder private var status: some View {
-        let line = model.statusLine(provider)
-        HStack(spacing: Tokens.Space.sp6) {
-            switch provider.kind {
-            case .keyed(.keychain, _), .keyed(.file, _):
-                LowGlyph(.check).foregroundStyle(look.color(.success))
-            case .localServer:
-                LowGlyph(.dot).foregroundStyle(look.color(.success))
-            case .customServer(_, false):
-                LowIcon(.error, size: .small).foregroundStyle(look.color(.error))
-            default:
-                EmptyView()
-            }
-            Text(line).lowFont(.small)
-        }
-        .foregroundStyle(look.color(isUnreachable ? .error : .textMuted))
-    }
-
-    private var isUnreachable: Bool {
-        if case .customServer(_, false) = provider.kind { return true }
-        return false
     }
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: Tokens.Space.sp8) {
             switch provider.kind {
             case .keyed(.missing, _):
-                LowButton("Add key", size: .small) { model.editKey(provider.id) }
+                LowButton("Add key", variant: .primary, size: .small) {
+                    model.editKey(provider.id)
+                }
             case .keyed(.env, _):
                 test
+                modelsMenu
             case .keyed:
                 test
-                LowButton("Replace", size: .small) { model.editKey(provider.id) }
-                LowButton("Remove", variant: .danger, size: .small) {
+                LowButton(ProviderWords.replaceKey, size: .small) { model.editKey(provider.id) }
+                modelsMenu
+                LowButton(ProviderWords.usageThisMonth, variant: .ghost, size: .small) {
+                    model.hooks.openUsage?(provider.id)
+                }
+                .disabled(model.hooks.openUsage == nil)
+                Spacer(minLength: Tokens.Space.sp8)
+                LowButton(ProviderWords.remove, variant: .danger, size: .small) {
                     Task { await model.removeKey(provider.id) }
                 }
             case .localServer:
@@ -186,6 +214,7 @@ private struct ProviderRow: View {
                 LowButton("Retry", size: .small) {
                     Task { await model.listModels(provider.id) }
                 }
+                Spacer(minLength: Tokens.Space.sp8)
                 LowButton("Remove", variant: .danger, size: .small) {
                     Task { await model.removeServer(provider.id) }
                 }
@@ -193,13 +222,70 @@ private struct ProviderRow: View {
                 EmptyView()
             }
         }
-        .fixedSize()
     }
 
     private var test: some View {
         LowButton("Test", size: .small, isLoading: model.keyTests[provider.id] == .testing) {
             Task { await model.testKey(provider.id) }
         }
+    }
+
+    /// "Models": the provider's models with a toggle each, shown in the pickers or not.
+    private var modelsMenu: some View {
+        let models = model.providerModels(provider.id)
+        let entries: [MenuEntry] =
+            models.isEmpty
+            ? [.note("Test the key to list its models")]
+            : models.map { m in
+                .item(
+                    MenuItem(m.model, isCurrent: m.shown, id: m.model) {
+                        Task { await model.toggleModel(m.model, of: provider.id) }
+                    })
+            }
+        return LowPicker(
+            ProviderWords.models, name: ProviderWords.models, kind: .inline, menu: entries)
+    }
+}
+
+/// A provider's monogram: one letter in `text_strong` on `control`, 32 pt, radius `r.md`.
+private struct Monogram: View {
+    let name: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let side = look.scaled(32)
+        Text(ProviderWords.monogram(name))
+            .lowFont(.uiStrong)
+            .foregroundStyle(look.color(.textStrong))
+            .frame(width: side, height: side)
+            .background(
+                RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                    .fill(look.color(.control))
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// "Add a provider" (F4-14): a row of tiles, each opening what it adds: another ChatGPT
+/// account, a key, or a server of the user's own.
+private struct AddProviderTiles: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            Text(ProviderWords.addProvider)
+                .lowFont(.smallStrong)
+                .foregroundStyle(look.color(.textMuted))
+                .accessibilityHidden(true)
+            FlowLayout(spacing: Tokens.Space.sp8, lineSpacing: Tokens.Space.sp8) {
+                ForEach(model.providerTiles) { tile in
+                    LowButton(tile.title, variant: .secondary, icon: .plus) { model.add(tile) }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(ProviderWords.addProvider))
     }
 }
 

@@ -394,6 +394,35 @@ struct TerminalViewTests {
         #expect((bitmap.colorAt(x: Int(39.5 * metrics.cellWidth), y: 1)?.alphaComponent ?? 1) < 0.1)
     }
 
+    /// Bug 23: laid out in a window, the view opens the terminal program at the size of its
+    /// area, so the live grid fills it; a larger area resizes it.
+    @Test("the grid fills the area when live: term.open asks for the area's cells")
+    func fillsTheArea() async throws {
+        let host = FakeHost()
+        FixturePlayer.install(try Fixture.named("term_basic"), on: host)
+        let term = TerminalModel(session: sid, client: host, env: .testing())
+        let look = Look()
+        let metrics = TermMetrics.of(look)
+        let view = NSHostingView(rootView: TerminalView(model: term).look(look))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        view.layoutSubtreeIfNeeded()
+        let want = TermGeometry.fit(
+            width: 900, height: 600, cellWidth: metrics.cellWidth, cellHeight: metrics.cellHeight)
+        for _ in 0..<200 where host.params(of: "term.open").isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let open = try #require(host.params(of: "term.open").first)
+        #expect(open["cols"]?.intValue == want.cols && open["rows"]?.intValue == want.rows)
+        #expect(want.cols > 100)
+        window.contentView = nil
+        window.close()
+    }
+
     @Test("the terminal view renders the fixture's grid, a too-small area, and a cursor")
     func smoke() async throws {
         let host = FakeHost()

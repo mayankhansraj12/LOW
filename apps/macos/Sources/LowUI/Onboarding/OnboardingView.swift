@@ -50,8 +50,8 @@ public struct OnboardingView: View {
     }
 }
 
-/// The top band (6.3): `header` high with a `border_subtle` line below; the mark and "LOW"
-/// at the left, the stepper centred, a ghost "Skip for now" at the right.
+/// The top band (6.3): `header` high with a `border_subtle` line below; the lockup at the
+/// left, the stepper centred, a ghost "Skip for now" at the right.
 struct OnboardingTopBand: View {
     let model: OnboardingModel
     @Environment(\.look) private var look
@@ -60,12 +60,13 @@ struct OnboardingTopBand: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            HStack(spacing: Tokens.Space.sp8) {
-                LowIcon(.logo).foregroundStyle(look.color(.accent))
-                Text("LOW").lowFont(.uiStrong).foregroundStyle(look.color(.textStrong))
-            }
-            .accessibilityElement(children: .combine)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The brand is ink and paper: the drawn lockup, as the sidebar has it (D2-12).
+            let size = BrandLockup.size(markWidth: 20)
+            BrandLockupView(light: .rest)
+                .frame(width: size.width, height: size.height)
+                .accessibilityElement()
+                .accessibilityLabel(Text(A11y.brand))
+                .frame(maxWidth: .infinity, alignment: .leading)
             StepperView(model: model)
             LowButton(OnboardingTopBand.skip, variant: .ghost) {
                 Task { await model.skip() }

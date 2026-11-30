@@ -182,29 +182,70 @@ struct CatalogRow: View {
     }
 
     @ViewBuilder private func content(_ row: SettingRow) -> some View {
+        // One line of note under the label; the rest behind `info` (D2-11).
+        let note = SettingsNoteWords.note(row)
         switch row.control {
+        case .toggle where note.more == nil:
+            SettingsToggleRow(row.label, detail: note.line, isOn: model.toggleBinding(row))
         case .toggle:
-            SettingsToggleRow(row.label, detail: row.detail, isOn: model.toggleBinding(row))
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(text: note.more)
+                    LowToggle(row.label, isOn: model.toggleBinding(row), labelHidden: true)
+                }
+            }
         case .segmented(let choices):
-            SettingsRow(row.label, detail: row.detail) {
-                Segmented(
-                    row.label, selection: model.choiceBinding(row),
-                    segments: choices.map { Segment($0.value, $0.label) }
-                )
-                .fixedSize()
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(text: note.more)
+                    Segmented(
+                        row.label, selection: model.choiceBinding(row),
+                        segments: choices.map { Segment($0.value, $0.label) }
+                    )
+                    .fixedSize()
+                }
             }
         case .picker(let choices):
-            SettingsRow(row.label, detail: row.detail) {
-                ChoicePicker(model: model, row: row, choices: choices)
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(text: note.more)
+                    ChoicePicker(model: model, row: row, choices: choices)
+                }
             }
         case .number(let unit, let range):
-            SettingsRow(row.label, detail: row.detail) {
-                SettingsNumberField(
-                    label: row.label, value: model.numberBinding(row.key ?? row.id),
-                    range: range, unit: unit)
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(text: note.more)
+                    SettingsNumberField(
+                        label: row.label, value: model.numberBinding(row.key ?? row.id),
+                        range: range, unit: unit)
+                }
             }
         default:
             EmptyView()
+        }
+    }
+}
+
+/// The `info` button of a row whose note was cut to one line: its popover holds the whole
+/// note. Nothing without one.
+struct SettingsInfo: View {
+    let text: String?
+    @State private var shown = false
+    @Environment(\.look) private var look
+
+    static let name = "More about this setting"
+
+    var body: some View {
+        if let text {
+            IconButton(.info, name: SettingsInfo.name, size: .small) { shown = true }
+                .lowPopover(isPresented: $shown) {
+                    Text(text)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.text))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 300, alignment: .leading)
+                }
         }
     }
 }

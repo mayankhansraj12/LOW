@@ -53,11 +53,14 @@ struct UsageTable: View {
         var requests = true
         var time = true
         var merged = false
+        /// "Per turn" (L-07): only when a row knows its turns, and the page has the room.
+        var perTurn = false
 
-        init(width: CGFloat) {
+        init(width: CGFloat, turns: Bool = false) {
             time = width >= 700
             requests = width >= 600
             merged = width < 520
+            perTurn = turns && width >= 760
         }
 
         static let requestsW: CGFloat = 64
@@ -79,6 +82,7 @@ struct UsageTable: View {
                 out.append((.cached, "Cached", Self.cachedW))
                 out.append((.output, "Output", Self.tokensW))
             }
+            if perTurn { out.append((.output, UsageGeometry.perTurnColumn, Self.tokensW)) }
             if time { out.append((.time, "Time", Self.timeW)) }
             out.append((.cost, "Cost", Self.costW))
             return out
@@ -86,7 +90,8 @@ struct UsageTable: View {
     }
 
     var body: some View {
-        let columns = Columns(width: width)
+        let columns = Columns(
+            width: width, turns: model.visibleRows.contains { ($0.totals.turns ?? 0) > 0 })
         VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
             Segmented(
                 UsageOutline.groupBy,
@@ -178,7 +183,9 @@ struct UsageRowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(columns.shown, id: \.title) { col in
-                    if let cell = cells.first(where: { $0.column == col.title }) {
+                    if col.title == UsageGeometry.perTurnColumn {
+                        number(UsageGeometry.perTurnCell(t), col.width)
+                    } else if let cell = cells.first(where: { $0.column == col.title }) {
                         if col.column == .cost {
                             HStack(spacing: Tokens.Space.sp4) {
                                 Spacer(minLength: 0)
@@ -252,11 +259,14 @@ struct UsageDrillDown: View {
                         .textSelection(.enabled)
                 }
             }
+            // The two actions have one shape (D2-06).
             HStack(spacing: Tokens.Space.sp8) {
-                LowButton(UsageWords.openSession, size: .small) { model.openLoggedSession() }
-                    .disabled(!model.canOpenSession)
-                    .help(model.sessionRow?.hasLog == false ? UsageWords.logGone : "")
-                LowButton(UsageWords.copyResume, variant: .ghost, size: .small) {
+                LowButton(UsageWords.openSession, variant: .secondary, size: .small) {
+                    model.openLoggedSession()
+                }
+                .disabled(!model.canOpenSession)
+                .help(model.sessionRow?.hasLog == false ? UsageWords.logGone : "")
+                LowButton(UsageWords.copyResume, variant: .secondary, size: .small) {
                     model.copyResumeCommand()
                 }
             }
@@ -266,12 +276,13 @@ struct UsageDrillDown: View {
                     why, kind: .error,
                     actions: [BannerAction(UsageWords.tryAgain) { model.refresh() }])
             }
+            let shown = UsageDrillDown.shownColumns(model.records)
             Card {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    requestHead
+                    requestHead(shown)
                     CardDivider()
                     ForEach(Array(model.records.enumerated()), id: \.offset) { _, r in
-                        request(r)
+                        request(r, shown: shown)
                         CardDivider()
                     }
                     if model.hasEarlier {
@@ -292,21 +303,38 @@ struct UsageDrillDown: View {
     }
 
     /// The widths of `UsageWords.requestColumns`, in order; 0: the model, which takes what
-    /// is left.
-    static let widths: [CGFloat] = [40, 76, 0, 60, 96, 52, 64, 48, 64, 64, 48, 64]
+    /// is left, at least `modelMin`. Kind is at least 84 (D2-06).
+    static let widths: [CGFloat] = [40, 84, 0, 60, 96, 52, 64, 48, 64, 64, 48, 64]
+    static let modelMin: CGFloat = 120
 
-    private var requestHead: some View {
+    /// The columns shown: Time, Kind and Model always; the others when a request has a
+    /// value in them (D2-06: a column empty in every row goes).
+    static func shownColumns(_ records: [UsageRecord]) -> [Int] {
+        let rows = records.map { UsageRequestWords.cells($0, utcOffset: 0) }
+        return UsageWords.requestColumns.indices.filter { i in
+            i < 3 || rows.contains { $0.indices.contains(i) && !$0[i].isEmpty }
+        }
+    }
+
+    /// The model as the row shows it: without its vendor prefix.
+    static func modelName(_ s: String) -> String {
+        s.split(separator: "/").last.map(String.init) ?? s
+    }
+
+    private func requestHead(_ shown: [Int]) -> some View {
         HStack(spacing: Tokens.Space.sp8) {
-            ForEach(Array(zip(UsageWords.requestColumns, Self.widths).enumerated()), id: \.offset) {
-                _, c in
-                if c.1 == 0 {
-                    Text(c.0).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(shown, id: \.self) { i in
+                let title = UsageWords.requestColumns[i]
+                if Self.widths[i] == 0 {
+                    Text(title).lineLimit(1)
+                        .frame(minWidth: Self.modelMin, maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text(c.0).lineLimit(1)
+                    Text(title).lineLimit(1)
                         .frame(
-                            width: c.1,
-                            alignment: c.0 == "Time" || c.0 == "Kind" ? .leading : .trailing)
+                            width: Self.widths[i],
+                            alignment: title == "Time" || title == "Kind" ? .leading : .trailing)
                 }
+                if i == 2 { Color.clear.frame(width: StackedBar.rowWidth, height: 1) }
             }
         }
         .lowFont(.smallStrong)
@@ -316,33 +344,53 @@ struct UsageDrillDown: View {
         .accessibilityHidden(true)
     }
 
-    private func request(_ r: UsageRecord) -> some View {
+    /// A request's tokens as the row's 120 pt stacked bar: cached, uncached input, cache
+    /// writes and output, in the ink ramp; no segment under 2 pt.
+    static func parts(_ r: UsageRecord) -> [StackedPart] {
+        let u = r.usage
+        return zip(UsageSeries.tokenParts, [u.cacheRead, u.input, u.cacheWrite, u.output]).map {
+            StackedPart($0.0.label, value: Double($0.1), shown: UsageWords.compact($0.1))
+        }
+    }
+
+    private func request(_ r: UsageRecord, shown: [Int]) -> some View {
         let offset = TimeZone.current.secondsFromGMT(
             for: Date(timeIntervalSince1970: Double(r.atMs) / 1000))
         let cells = UsageRequestWords.cells(r, utcOffset: offset)
         return HStack(spacing: Tokens.Space.sp8) {
-            Text(cells[0])
-                .foregroundStyle(look.color(.textMuted))
-                .frame(width: Self.widths[0], alignment: .leading)
-            Chip(cells[1], variant: r.kind == .turn ? .neutral : .quiet)
-                .frame(width: Self.widths[1], alignment: .leading)
-            HStack(spacing: Tokens.Space.sp6) {
-                Text(cells[2])
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if r.approx {
-                    Chip(UsageWords.approximate, variant: .quiet).help(UsageWords.approximateTip)
+            ForEach(shown, id: \.self) { i in
+                switch i {
+                case 0:
+                    Text(cells[0])
+                        .foregroundStyle(look.color(.textMuted))
+                        .frame(width: Self.widths[0], alignment: .leading)
+                case 1:
+                    Chip(cells[1], variant: r.kind == .turn ? .neutral : .quiet)
+                        .frame(width: Self.widths[1], alignment: .leading)
+                case 2:
+                    HStack(spacing: Tokens.Space.sp6) {
+                        Text(Self.modelName(cells[2]))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(cells[2])
+                        if r.approx {
+                            Chip(UsageWords.approximate, variant: .quiet)
+                                .help(UsageWords.approximateTip)
+                        }
+                        if r.missedCache {
+                            LowIcon(.alert, size: .small)
+                                .foregroundStyle(look.color(.warning))
+                                .help(
+                                    "Missed the cache: \(UsageWords.missReason(r.cacheMiss ?? .unknown))"
+                                )
+                        }
+                    }
+                    .frame(minWidth: Self.modelMin, maxWidth: .infinity, alignment: .leading)
+                    StackedBar(Self.parts(r), form: .row).accessibilityHidden(true)
+                default:
+                    Text(cells[i]).lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(width: Self.widths[i], alignment: .trailing)
                 }
-                if r.missedCache {
-                    LowIcon(.alert, size: .small)
-                        .foregroundStyle(look.color(.warning))
-                        .help("Missed the cache: \(UsageWords.missReason(r.cacheMiss ?? .unknown))")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(3..<cells.count, id: \.self) { i in
-                Text(cells[i]).lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(width: Self.widths[i], alignment: .trailing)
             }
         }
         .lowFont(.small, tabular: true)

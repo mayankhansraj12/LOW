@@ -49,7 +49,7 @@ struct SettingsGroupTitle: View {
 
     var body: some View {
         Text(title)
-            .lowFont(.subheading)
+            .lowFont(.heading)
             .foregroundStyle(look.color(.textStrong))
             .accessibilityAddTraits(.isHeader)
     }

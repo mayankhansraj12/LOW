@@ -28,6 +28,42 @@ struct ContextPage: View {
             CardDivider()
             MemoryBudgetRow(model: model)
         }
+        SkillsCard(model: model)
+    }
+}
+
+/// "Skills" (F5-04): the skills LOW found, each with where it comes from, its description
+/// and a toggle that offers it to the model or not (`[skills] disabled`).
+private struct SkillsCard: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    static let title = "Skills"
+    static let empty =
+        "No skills yet. Put a SKILL.md in ~/.config/low/skills/<name>/ or in the project's .low/skills/<name>/."
+
+    var body: some View {
+        SettingsGroupTitle(SkillsCard.title)
+        Card {
+            if model.skills.isEmpty {
+                Text(SkillsCard.empty)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Tokens.Space.sp12)
+            }
+            ForEach(Array(model.skills.enumerated()), id: \.element.name) { i, skill in
+                if i > 0 { CardDivider() }
+                SettingsToggleRow(
+                    skill.name,
+                    detail: "\(SettingsModel.skillSource(skill)) \u{00b7} \(skill.description)",
+                    isOn: Binding(
+                        get: { model.skillEnabled(skill.name) },
+                        set: { on in Task { await model.setSkill(skill.name, enabled: on) } }))
+            }
+        }
+        .task { await model.loadSkills() }
     }
 }
 

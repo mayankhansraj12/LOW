@@ -57,6 +57,11 @@ struct UsageWhereCard: View {
     var body: some View {
         let rowHeight = look.size.row
         let colors = UsageChartColors(look.palette)
+        // The accent diet (D2-06): stacked, a row wears its series' colour; else `ink`, the
+        // hovered row `accent`.
+        let stacked = model.chartSeries.stacked
+        let ink = look.color(.ink)
+        let accent = look.color(.accent)
         Card(padded: true) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 UsageCardTitle(A11y.whereItWent)
@@ -73,12 +78,16 @@ struct UsageWhereCard: View {
                                 .rounded(.down)
                             let rect = CGRect(x: x0, y: y, width: w, height: Self.barHeight)
                             let faded = hovered != nil && hovered != row.id
+                            let fill =
+                                stacked
+                                ? colors.color(row.slot).opacity(faded ? 0.55 : 1)
+                                : hovered == row.id ? accent : ink
                             ctx.fill(
                                 UnevenRoundedRectangle(
                                     bottomTrailingRadius: min(4, w / 2),
                                     topTrailingRadius: min(4, w / 2), style: .continuous
                                 ).path(in: rect),
-                                with: .color(colors.color(row.slot).opacity(faded ? 0.55 : 1)))
+                                with: .color(fill))
                         }
                     }
                     .accessibilityHidden(true)
@@ -276,7 +285,6 @@ struct UsageCacheCard: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        let colors = UsageChartColors(look.palette)
         Card(padded: true) {
             VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
@@ -291,13 +299,14 @@ struct UsageCacheCard: View {
                     .lowFont(.ui, tabular: true)
                     .foregroundStyle(look.color(.textStrong))
                     .accessibilityHidden(true)
-                UsageInputBar(parts: health.parts, colors: colors)
+                UsageInputBar(parts: health.parts, look: look)
                     .frame(height: UsageInputBar.height)
                     .accessibilityHidden(true)
                 HStack(spacing: Tokens.Space.sp12) {
                     ForEach(health.parts) { part in
                         HStack(spacing: Tokens.Space.sp4) {
-                            RoundedRectangle(cornerRadius: 2).fill(colors.color(part.slot))
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(UsageInputBar.fill(part, look))
                                 .frame(width: 10, height: 10)
                             Text(part.label).foregroundStyle(look.color(.textMuted))
                             Text(UsageWords.count(part.tokens))
@@ -350,12 +359,28 @@ struct UsageCacheCard: View {
 }
 
 /// The tall segmented bar of the input: each part its own block, 4 pt corners, 2 pt of
-/// surface between, its share printed inside in white or near-black when it fits.
+/// surface between, its share printed inside when it fits. The accent diet (D2-06): what
+/// the cache served is `accent`, uncached input `ink`, cache writes the ink ramp's
+/// lighter step.
 struct UsageInputBar: View {
     let parts: [UsageCacheHealth.Part]
-    let colors: UsageChartColors
+    let look: Look
 
     static let height: CGFloat = 28
+
+    /// A part's fill.
+    @MainActor static func fill(_ part: UsageCacheHealth.Part, _ look: Look) -> Color {
+        switch part.key {
+        case "cached": look.color(.accent)
+        case "fresh": look.color(.ink)
+        default: look.color(.text).opacity(Tokens.inkRamp[3])
+        }
+    }
+
+    /// The share's words on a part's fill.
+    @MainActor static func ink(_ part: UsageCacheHealth.Part, _ look: Look) -> Color {
+        part.key == "cached" ? look.color(.onAccent) : look.color(.background)
+    }
 
     var body: some View {
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, size in
@@ -369,10 +394,10 @@ struct UsageInputBar: View {
                 let rect = CGRect(x: x, y: 0, width: w, height: size.height)
                 ctx.fill(
                     Path(roundedRect: rect, cornerRadius: min(4, w / 2)),
-                    with: .color(colors.color(part.slot)))
+                    with: .color(UsageInputBar.fill(part, look)))
                 let pct = StatusFormat.percent(Double(part.tokens), of: total)
                 let label = Text("\(pct) %").font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(colors.ink(on: part.slot))
+                    .foregroundStyle(UsageInputBar.ink(part, look))
                 let measured = ctx.resolve(label).measure(in: size)
                 if measured.width + 12 <= w {
                     ctx.draw(label, at: CGPoint(x: x + 6, y: size.height / 2), anchor: .leading)

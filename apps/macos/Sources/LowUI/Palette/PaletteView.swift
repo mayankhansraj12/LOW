@@ -72,6 +72,24 @@ public struct PaletteView: View {
             * Tokens.Stroke.hairline
     }
 
+    /// The results' height when they scroll (bug 22): the largest whole number of heads and
+    /// rows, from the top, that fits in what 440 leaves, so no row is cut by the foot.
+    static func fittedHeight(_ groups: [PaletteGroup], empty: Bool, look: Look) -> CGFloat {
+        let room = maxResultsHeight(look)
+        var heights: [CGFloat] = []
+        for group in groups {
+            heights.append(headHeight(look))
+            heights += group.items.map { _ in look.size.paletteRow }
+        }
+        if empty { heights.append(look.size.paletteRow) }
+        var used = Tokens.Space.sp4
+        for h in heights {
+            guard used + h <= room else { break }
+            used += h
+        }
+        return used
+    }
+
     /// How far Page Up and Page Down move: the rows that fit in the results.
     static func pageRows(_ look: Look) -> Int {
         max(1, Int(maxResultsHeight(look) / look.size.paletteRow) - 1)
@@ -151,7 +169,10 @@ public struct PaletteView: View {
                 // Taller than the palette allows: scroll, keeping the current row in view.
                 ScrollViewReader { proxy in
                     ScrollView { rows(empty) }
-                        .frame(height: PaletteView.maxResultsHeight(look))
+                        .frame(
+                            height: PaletteView.fittedHeight(
+                                model.groups, empty: empty != nil, look: look)
+                        )
                         .onChange(of: model.currentID) { _, id in
                             if let id { proxy.scrollTo(id) }
                         }
@@ -223,9 +244,10 @@ public struct PaletteView: View {
     }
 }
 
-/// A row of the palette (6.6): an icon 16 in `text_muted`; the title in `ui` with the
-/// matched letters in `accent` at 600; a subtitle in `small` `text_muted`; at the right the
-/// action's shortcut or its command in `code_small`. The row under the arrow keys has the
+/// A row of the palette (6.6, D2-13): an icon 16 in `text_muted`, or for a session its
+/// status glyph; the title in `ui` with the matched letters in `accent` at 600; at the
+/// right the meta in `small` `text_muted` (a session's project and state, a setting's
+/// section), then the action's shortcut or its command in `code_small`. The row under the arrow keys has the
 /// `selected` layer and an Enter keycap; the pointer's row the `hover` layer.
 struct PaletteRow: View {
     let item: PaletteItem
@@ -285,17 +307,23 @@ struct PaletteRow: View {
 
     private func content(_ state: ControlState) -> some View {
         HStack(spacing: 10) {
-            if let icon = Icon(rawValue: item.icon) {
+            if let status = item.status {
+                // A session: its state's glyph, where the others have their icon.
+                StatusGlyph(StatusKind(status)).frame(width: look.scaled(16))
+            } else if let icon = Icon(rawValue: item.icon) {
                 LowIcon(icon).foregroundStyle(look.color(.textMuted))
             }
             Text(PaletteRow.title(item, look: look))
                 .lowFont(.ui)
                 .foregroundStyle(look.color(.text))
                 .layoutPriority(1)
-            if let subtitle = PaletteRow.subtitle(item) {
-                Text(subtitle).lowFont(.small).foregroundStyle(look.color(.textMuted))
-            }
             Spacer(minLength: Tokens.Space.sp8)
+            if let subtitle = PaletteRow.subtitle(item) {
+                Text(subtitle)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .truncationMode(.head)
+            }
             HStack(spacing: Tokens.Space.sp4) {
                 if item.isCurrent {
                     LowGlyph(.check).foregroundStyle(look.color(.accent))

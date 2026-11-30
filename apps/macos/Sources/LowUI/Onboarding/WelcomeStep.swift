@@ -1,8 +1,8 @@
 import LowModels
 import SwiftUI
 
-/// Step 1 (ui-spec 6.3), centred in the window below the band: the mark at 40 in `accent`,
-/// "Welcome to LOW", two lines in `body` `text_muted`, a card of three rows (what LOW
+/// Step 1 (ui-spec 6.3), centred in the window below the band: the lockup, its mark 40
+/// wide in `text_strong`, "Welcome to LOW" in `display`, two lines in `body` `text_muted`, a card of three rows (what LOW
 /// does, how it asks, the privacy line) and a large primary "Get started". No bottom band.
 struct WelcomeStep: View {
     let model: OnboardingModel
@@ -30,12 +30,14 @@ struct WelcomeStep: View {
         return OnboardingColumn(spacing: 0) {
             // The mark's first bar starts 2.25 into its grid of 16; the mockup pulls it
             // left by as much, so the bar lines up with the title.
-            PathIcon(paths: Icon.logo.shape, grid: 16, side: mark)
-                .foregroundStyle(look.color(.accent))
-                .padding(.leading, -mark * 2.25 / 16)
+            // The brand is ink and paper: the lockup in `text_strong`, its mark 40 wide
+            // (D2-12).
+            let size = BrandLockup.size(markWidth: mark)
+            BrandLockupView(light: .rest)
+                .frame(width: size.width, height: size.height)
                 .accessibilityHidden(true)
             Text(WelcomeStep.title)
-                .lowFont(.title)
+                .lowFont(.display)
                 .foregroundStyle(look.color(.textStrong))
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, Tokens.Space.sp16)

@@ -43,7 +43,7 @@ struct UsageChartTests {
         return (points, gs)
     }
 
-    @Test("bars are whole points, at most 24 wide, the highest fills the height")
+    @Test("bars are whole points, clamp(slot x 0.6, 6, 40) wide, the highest fills the height")
     func costBars() throws {
         let s = try Self.summary()
         let series = UsageSeries.make(s.series, groups: [], metric: .cost)
@@ -52,7 +52,7 @@ struct UsageChartTests {
         #expect(series.highest?.index == 2)
         let top = try #require(bars.rects.first { $0.bar == 2 })
         #expect(top.height == 120 && top.y == 0 && top.top)
-        #expect(bars.rects.allSatisfy { $0.y + $0.height == 120 && $0.width == 24 && $0.slot == 0 })
+        #expect(bars.rects.allSatisfy { $0.y + $0.height == 120 && $0.width == 40 && $0.slot == 0 })
         #expect(bars.bar(atX: 250) == 2 && bars.bar(atX: 701) == nil)
         #expect(UsageBars.layout(UsageSeries(metric: .cost), width: 880, height: 96).rects.isEmpty)
     }

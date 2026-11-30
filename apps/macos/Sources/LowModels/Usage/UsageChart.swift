@@ -148,8 +148,9 @@ public enum OtherGroup {
     public static let key = "other"
 }
 
-/// The chart's geometry (ui-spec 6.13): one bar a bucket, whole points, no grid; at most
-/// `budget` rectangles. Bars are at most 24 wide with a 4 pt rounded top (`top`), square
+/// The chart's geometry (ui-spec 6.13): one bar a bucket, whole points; at most `budget`
+/// rectangles. Bars are `clamp(slot × 0.6, 6, 40)` wide (`UsageGeometry.barWidth`) with a
+/// 2 pt rounded top (`top`), square
 /// at the baseline; the segments of a stack are `gap` apart, the surface showing between
 /// them. The view paints these rectangles in one `Canvas`; `UsageChartCache` keeps them
 /// until the data, the width, the metric, the stacking or the legend changes.
@@ -171,8 +172,8 @@ public struct UsageBars: Equatable, Sendable {
     public static let budget = 400
     /// The surface gap between the segments of a stack.
     public static let gap = 2
-    /// The widest bar.
-    public static let maxBar = 24
+    /// The widest bar (`UsageGeometry.barMax`).
+    public static let maxBar = 40
 
     public var rects: [Rect] = []
     /// The width of one bucket's slot.
@@ -191,7 +192,7 @@ public struct UsageBars: Equatable, Sendable {
         guard n > 0, width > 0, height > 0 else { return out }
         out.count = n
         out.slot = Double(width) / Double(n)
-        let barWidth = max(1, min(maxBar, Int((out.slot * 0.7).rounded(.down))))
+        let barWidth = max(1, Int(UsageGeometry.barWidth(out.slot)))
         guard s.top > 0 else { return out }
         let shown = s.values.map { row in row.enumerated().filter { $0.element > 0 } }
         let total = shown.reduce(0) { $0 + $1.count }

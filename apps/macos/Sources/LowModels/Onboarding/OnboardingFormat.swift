@@ -3,6 +3,20 @@ import Foundation
 /// Words and numbers as onboarding prints them (ui-spec 7.9). Each mirrors the function of
 /// `low_view::format` or `low_core` named beside it, so the two apps say the same things.
 public enum OnboardingFormat {
+    /// The one row the models too big for this computer fold into (D2-12): "5 larger
+    /// models need more memory than this computer has".
+    public static func tooBigRow(_ n: Int) -> String {
+        n == 1
+            ? "1 larger model needs more memory than this computer has"
+            : "\(n) larger models need more memory than this computer has"
+    }
+
+    /// The model picker's words while it has no model (bug 6): "Sign in to list models"
+    /// until there is a list, then "Choose a model".
+    public static func pickerPlaceholder(canChoose: Bool) -> String {
+        canChoose ? "Choose a model" : "Sign in to list models"
+    }
+
     /// A size in bytes, in units of 1,000: from 1 GB in GB with one decimal ("3.4 GB"),
     /// else whole MB ("412 MB"). (`format::bytes`)
     public static func bytes(_ n: Int) -> String {

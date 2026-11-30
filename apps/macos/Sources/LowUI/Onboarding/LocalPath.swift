@@ -9,6 +9,11 @@ struct LocalPathView: View {
     let model: OnboardingModel.LocalPath
     let submit: () -> Void
     @State private var locating = false
+    /// The models too big for this computer are listed.
+    @State private var showBig = false
+
+    static let show = "Show"
+    static let hide = "Hide"
     @Environment(\.look) private var look
 
     static let looking = "Looking at this computer"
@@ -167,8 +172,24 @@ struct LocalPathView: View {
                     }
                     CardDivider()
                 } else {
-                    ForEach(model.rows) { row in
+                    // The models too big for this computer fold into one row (D2-12).
+                    let big = model.rows.filter { !$0.isSelectable }
+                    ForEach(model.rows.filter { $0.isSelectable || showBig || big.count < 2 }) {
+                        row in
                         ModelRow(model: model, row: row)
+                        CardDivider()
+                    }
+                    if big.count >= 2 {
+                        ListRow {
+                            Text(OnboardingFormat.tooBigRow(big.count))
+                                .lowFont(.small)
+                                .foregroundStyle(look.color(.textMuted))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LowButton(
+                                showBig ? LocalPathView.hide : LocalPathView.show,
+                                variant: .ghost, size: .small
+                            ) { showBig.toggle() }
+                        }
                         CardDivider()
                     }
                 }
@@ -223,11 +244,17 @@ struct LocalPathView: View {
 struct ModelRow: View {
     let model: OnboardingModel.LocalPath
     let row: OnboardingModel.LocalPath.Row
+    @State private var width: CGFloat = 800
     @Environment(\.look) private var look
+
+    /// Below `suggested_wrap_below` the row's Download goes on its own second line, so the
+    /// description is not cut (bug 20).
+    static func wraps(_ width: CGFloat) -> Bool { width < Tokens.Layout.suggestedWrapBelow }
 
     var body: some View {
         let isSelected = model.selection == row.id
         let enabled = row.isSelectable
+        let wraps = ModelRow.wraps(width)
         ListRow(isSelected: isSelected, action: { model.select(row.id) }) {
             Radio(isOn: isSelected, state: ControlState(isEnabled: enabled))
             VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
@@ -243,14 +270,16 @@ struct ModelRow: View {
                 Text(row.detail)
                     .lowFont(.small)
                     .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
+                    .lineLimit(wraps ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: wraps)
                     .help(row.detail)
+                if wraps && isSelected && model.canDownload(row) {
+                    download.padding(.top, Tokens.Space.sp4)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if isSelected && model.canDownload(row) {
-                LowButton("Download", size: .small) {
-                    Task { await model.download(row.id) }
-                }
+            if !wraps && isSelected && model.canDownload(row) {
+                download
             }
             Text(row.size)
                 .lowFont(.ui, tabular: true)
@@ -264,10 +293,21 @@ struct ModelRow: View {
                 .frame(width: OnboardingMetrics.contextColumn, alignment: .trailing)
         }
         .disabled(!enabled)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
         .accessibility(
             A11yDescriptor(
                 .radio, row.name, value: [row.detail, row.size].joined(separator: ", "),
                 state: isSelected ? .checked : enabled ? [] : .disabled))
+    }
+
+    private var download: some View {
+        LowButton("Download", size: .small) {
+            Task { await model.download(row.id) }
+        }
     }
 }
 

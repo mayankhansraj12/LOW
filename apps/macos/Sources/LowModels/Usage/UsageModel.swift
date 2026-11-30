@@ -239,6 +239,12 @@ public final class UsageModel: AppPart {
         ask()
     }
 
+    /// Settings › Providers, "Usage this month" (F4-14): the month, for one provider.
+    public func openProvider(_ provider: String) {
+        filters[.provider] = provider
+        open(UsageRange.month.rawValue, current: nil)
+    }
+
     /// The page came on screen: ask if nothing was asked yet.
     public func appeared() {
         isShown = true
@@ -612,6 +618,36 @@ public final class UsageModel: AppPart {
     public var chartSeries: UsageSeries {
         UsageSeries.make(
             series, groups: seriesGroups, metric: metric, hidden: hidden, now: reprice)
+    }
+
+    /// The legend's entries (bug 15): only the series with something in the metric.
+    /// Stacked, the groups above zero over the range; not stacked, the parts above zero.
+    public var legendShown: [UsageSeries.Segment] {
+        let s = chartSeries
+        if s.stacked {
+            let shown = Set(
+                UsageGeometry.legend(seriesGroups, metric, now: reprice).shown.compactMap {
+                    seriesGroups.indices.contains($0) ? seriesGroups[$0].key : nil
+                })
+            return s.legend.filter { shown.contains($0.key) }
+        }
+        let all = UsageSeries.make(series, groups: [], metric: metric, now: reprice)
+        return s.legend.enumerated().filter { i, _ in
+            all.values.contains { $0.indices.contains(i) && $0[i] > 0 }
+        }.map(\.element)
+    }
+
+    /// The legend's footnote: "3 models have no cost here: …"; `nil` when none was left out.
+    public var legendFoot: String? {
+        guard stack != .unstacked, !seriesGroups.isEmpty else { return nil }
+        return UsageGeometry.legendFoot(
+            UsageGeometry.legend(seriesGroups, metric, now: reprice), metric,
+            noun: stack.label.lowercased())
+    }
+
+    /// The chart's title, naming its metric: "Cost by day".
+    public var chartTitle: String {
+        UsageWords.chartTitle(metric, unit: summary?.seriesUnit ?? .day)
     }
 
     /// The tooltip of the chart's bucket `i`, and its spoken line while it has focus.

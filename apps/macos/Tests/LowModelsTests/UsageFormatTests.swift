@@ -215,4 +215,84 @@ struct UsageFormatTests {
         line.reset(SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: local))
         #expect(line.rates == "input 400 tok/s")
     }
+
+    /// The shared page rules of D2-06 (`geometry`): bar widths, date steps, dates,
+    /// gridlines, the legend's footnote and when a sparkline is drawn.
+    @Test("the chart's geometry is the fixture's: bars, dates, gridlines, legend, sparklines")
+    func geometry() throws {
+        struct Geometry: Decodable {
+            var barWidth: [[Double]]
+            var dateStep: [[Int]]
+            var barDate: [[String]]
+            var gridlines: [[JSONValue]]
+            var legendFoot: [[JSONValue]]
+            var sparkShown: [[JSONValue]]
+
+            enum CodingKeys: String, CodingKey {
+                case barWidth = "bar_width"
+                case dateStep = "date_step"
+                case barDate = "bar_date"
+                case gridlines
+                case legendFoot = "legend_foot"
+                case sparkShown = "spark_shown"
+            }
+        }
+        struct Doc: Decodable { var geometry: Geometry }
+        let data = try Data(contentsOf: Self.ui.appendingPathComponent("usage-format.json"))
+        let g = try JSONDecoder().decode(Doc.self, from: data).geometry
+        #expect(g.barWidth.count == 9)
+        for c in g.barWidth { #expect(UsageGeometry.barWidth(c[0]) == c[1], "\(c[0])") }
+        for c in g.dateStep { #expect(UsageGeometry.dateStep(c[0]) == c[1], "\(c[0])") }
+        for c in g.barDate { #expect(UsageGeometry.barDate(c[0]) == c[1]) }
+        let lines = UsageGeometry.gridlines(0.534, .cost)
+        #expect(lines.map(\.label) == g.gridlines.compactMap { $0[1].stringValue })
+        #expect(lines.map(\.at) == g.gridlines.compactMap { try? $0[0].decode(Double.self) })
+        for c in g.legendFoot {
+            let left = try c[0].decode([String].self)
+            let foot = UsageGeometry.legendFoot(
+                UsageGeometry.Legend(shown: [0], leftOut: left), .cost, noun: "model")
+            #expect(foot == c[1].stringValue)
+        }
+        #expect(
+            UsageGeometry.legendFoot(UsageGeometry.Legend(shown: [0]), .cost, noun: "model") == nil)
+        for c in g.sparkShown {
+            let values = try c[0].decode([Double?].self)
+            #expect(UsageGeometry.sparkShown(values) == c[1].boolValue)
+        }
+        // L-07: a row's tokens per turn, "—" without turns.
+        var t = UsageTotals()
+        #expect(UsageGeometry.perTurnCell(t) == "\u{2014}")
+        t.turns = 4
+        t.usage.input = 3000
+        t.usage.output = 1000
+        #expect(UsageGeometry.perTurnCell(t) == "1K")
+        #expect(UsageWords.chartTitle(.cost, unit: .day) == "Cost by day")
+        #expect(UsageWords.chartTitle(.tokens, unit: .week) == "Tokens by week")
+    }
+
+    @Test("the legend lists only the series above zero and says what it left out")
+    func legend() {
+        func group(_ key: String, cost: Double?, api: Double? = nil, unpriced: Int? = nil)
+            -> SeriesGroup
+        {
+            var t = UsageTotals()
+            t.requests = 3
+            t.costUsd = cost
+            t.apiEquivUsd = api
+            t.unpriced = unpriced
+            return SeriesGroup(
+                key: key, label: String(key.split(separator: "/").last ?? ""), totals: t)
+        }
+        let groups = [
+            group("anthropic/claude", cost: 1.2), group("chatgpt/gpt-5.2", cost: 0, api: 0.5),
+            group("local/bonsai", cost: nil), group("x/granite", cost: nil, unpriced: 2),
+        ]
+        let l = UsageGeometry.legend(groups, .cost, now: false)
+        #expect(l.shown == [0])
+        #expect(l.leftOut == ["gpt-5.2 (plan)", "bonsai", "granite (no price)"])
+        #expect(
+            UsageGeometry.legendFoot(l, .cost, noun: "model")
+                == "3 models have no cost here: gpt-5.2 (plan), bonsai, granite (no price)")
+        #expect(UsageGeometry.legend(groups, .requests, now: false).shown == [0, 1, 2, 3])
+    }
 }

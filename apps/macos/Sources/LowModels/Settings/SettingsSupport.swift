@@ -20,6 +20,8 @@ public struct SettingsHooks {
     /// A toast in the main window: "Copied the diagnostics", or why the report could not
     /// be had.
     public var toast: (@MainActor (Toast) -> Void)?
+    /// Providers, "Usage this month": the Usage page on 30 days, for this provider.
+    public var openUsage: (@MainActor (String) -> Void)?
 
     public init(
         runSetup: (@MainActor () -> Void)? = nil,
