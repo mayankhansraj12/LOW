@@ -77,7 +77,9 @@ public struct SidebarFooter: View {
         }
         .padding(Tokens.Space.sp8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: Bool.self) { $0.size.width < SidebarFooter.labelsFrom } action: {
+        .onGeometryChange(for: Bool.self) {
+            $0.size.width < SidebarFooter.labelsFrom
+        } action: {
             narrow = $0
         }
         .overlay(alignment: .top) { CardDivider() }
@@ -204,7 +206,9 @@ struct TransfersTray: View {
                 FootDownloadRow(download: download, action: showActivity)
             }
             CardDivider().padding(.vertical, Tokens.Space.sp4)
-            LowButton(TransfersTray.showActivityWords, variant: .ghost, size: .small, action: showActivity)
+            LowButton(
+                TransfersTray.showActivityWords, variant: .ghost, size: .small, action: showActivity
+            )
         }
         .padding(Tokens.Space.sp8)
         .frame(width: Tokens.Layout.sidebarDefault)

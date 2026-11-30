@@ -181,7 +181,8 @@ struct LowFakeHostTests {
 struct FakeHostUsageTests {
     @Test("usage.summary answers the range asked for, not always the summary's (bug 16)")
     func ranges() {
-        var week = UsageSummary(from: "2026-11-23", to: "2026-11-29", prices: PricesInfo(version: "t"))
+        var week = UsageSummary(
+            from: "2026-11-23", to: "2026-11-29", prices: PricesInfo(version: "t"))
         week.series = ["2026-11-25", "2026-11-29"].map { UsagePoint(key: $0) }
         let year = FakeHost.usage(week, for: UsageQuery(range: .year))
         #expect(year.from == "2025-11-30" && year.to == "2026-11-29")

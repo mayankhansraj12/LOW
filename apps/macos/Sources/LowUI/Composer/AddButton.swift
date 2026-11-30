@@ -1,7 +1,7 @@
 import LowModels
-import UniformTypeIdentifiers
 import LowProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The add button (5.17): `plus`, its menu "Mention a file  @", "Command  /", "Remember a
 /// note in LOW.md  #", and with a model that reads images "Attach an image…" (F5-07). Its
@@ -68,7 +68,8 @@ struct AddButton: View {
                 NativeMenuHost(
                     entries: AddButton.menu(
                         insert: { [model] in model.insert($0) },
-                        attachImage: model.vision ? { [model] in AddButton.pickImages(into: model) } : nil),
+                        attachImage: model.vision
+                            ? { [model] in AddButton.pickImages(into: model) } : nil),
                     above: true, look: look
                 ) { isOpen = false }
             }

@@ -9,7 +9,9 @@ extension TranscriptTests {
     /// A turn: the user's message `#1`, two calls `#1.1` and `#1.2`, the answer `#1`.
     private func turn() -> [Cell] {
         [
-            Cell(index: 0, version: 1, kind: .user, text: "Fix the flaky test\nplease", item: 1, handle: "#1"),
+            Cell(
+                index: 0, version: 1, kind: .user, text: "Fix the flaky test\nplease", item: 1,
+                handle: "#1"),
             Cell(
                 index: 1, version: 1, kind: .tool, title: "read src/lexer.rs", text: "fn peek",
                 item: 2, summary: ToolSummary(ok: true, title: "read src/lexer.rs"), handle: "#1.1"),
@@ -50,7 +52,9 @@ extension TranscriptTests {
         #expect(clipboard.contents == "#1.2")
         transcript.copyLink("#1.2")
         #expect(clipboard.contents == "low://session/s1#1.2")
-        #expect(LowLink.request(clipboard.contents ?? "") == .open(project: nil, session: id, at: "#1.2"))
+        #expect(
+            LowLink.request(clipboard.contents ?? "")
+                == .open(project: nil, session: id, at: "#1.2"))
         transcript.quote(transcript.cells[2])
         #expect(model.composer.draft == "> #1.2 Run the tests\n\n")
         transcript.fork(at: transcript.cells[1])

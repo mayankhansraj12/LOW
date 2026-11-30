@@ -57,7 +57,8 @@ struct QueuedRows: View {
                 }
                 .help(row.text)
                 .accessibilityElement(
-                    children: takeBack == nil && sendNow == nil ? .ignore : .contain)
+                    children: takeBack == nil && sendNow == nil ? .ignore : .contain
+                )
                 .accessibilityLabel(Text(row.firstLine))
                 .accessibilityValue(Text("Queued"))
             }

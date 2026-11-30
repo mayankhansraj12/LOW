@@ -62,7 +62,8 @@ struct ModelChoicesTests {
             ]))
         await choices.load()
         #expect(choices.loadingSince == ["granite-4.2-3b": start])
-        choices.apply(.app(.server(model: "granite-4.2-3b", state: .ready(port: 1, ctx: 2, owned: true))))
+        choices.apply(
+            .app(.server(model: "granite-4.2-3b", state: .ready(port: 1, ctx: 2, owned: true))))
         #expect(choices.loadingSince.isEmpty)
     }
 

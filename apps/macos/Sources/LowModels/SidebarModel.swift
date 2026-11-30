@@ -606,6 +606,18 @@ public enum SidebarContent: Hashable, Sendable {
         try await refreshSessions(project)
     }
 
+    /// A session closed before its first message leaves the sidebar (the host keeps
+    /// nothing of it).
+    public func drop(_ session: SessionID) {
+        for project in unlisted.keys {
+            unlisted[project]?.removeAll { $0.id == session }
+            if unlisted[project]?.isEmpty == true { unlisted[project] = nil }
+        }
+        for project in listed.keys {
+            listed[project]?.removeAll { $0.id == session && $0.turns == 0 }
+        }
+    }
+
     public func setPinned(_ project: ProjectID, _ pinned: Bool) async throws {
         _ = try await client.updateProject(ProjectUpdate(id: project, pinned: pinned))
         try await refresh()

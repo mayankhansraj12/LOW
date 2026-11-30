@@ -89,7 +89,8 @@ public enum ModelsOutline {
         }
         switch model.tab {
         case .library:
-            out += flat(model.activeDownloads.flatMap { download($0, canStartSession: canStartSession) })
+            out += flat(
+                model.activeDownloads.flatMap { download($0, canStartSession: canStartSession) })
             let cards = model.libraryCards
             if cards.isEmpty {
                 out += flat(empty(.installed))
@@ -284,7 +285,10 @@ public enum ModelsOutline {
                     ModelsModel.contextSizes.map(ModelsFormat.context),
                     ModelsModel.contextSizes.firstIndex(of: plan.ctx)
                 ),
-                (ModelsWords.kvCache, ModelsModel.kvTypes, ModelsModel.kvTypes.firstIndex(of: plan.kv)),
+                (
+                    ModelsWords.kvCache, ModelsModel.kvTypes,
+                    ModelsModel.kvTypes.firstIndex(of: plan.kv)
+                ),
             ] {
                 let d = Segmented<Int>.descriptor(name: name, labels: labels, selected: selected)
                 out.append(Node(1, d.group))
@@ -503,10 +507,13 @@ public enum ModelsOutline {
         A11yDescriptor(.button, A11y.localModel(local.name), value: local.spoken)
     }
 
-    /// The transfers row: a button with a menu-like tray, named by the count ("2
-    /// downloads"), its value the share done ("62 percent").
+    /// The transfers row: a button with a menu-like tray, named "Downloads", its value the
+    /// count and the share done ("2 downloads, 62 percent", 8.3).
     public static func transfersRow(_ transfers: JobsModel.Foot.Transfers) -> A11yDescriptor {
-        A11yDescriptor(.button, transfers.count, value: transfers.spoken)
+        let value =
+            transfers.spoken.isEmpty
+            ? transfers.count : "\(transfers.count), \(transfers.spoken)"
+        return A11yDescriptor(.button, A11y.downloads, value: value)
     }
 
     /// A download row of the foot's tray: named by the model, its value the percentage and

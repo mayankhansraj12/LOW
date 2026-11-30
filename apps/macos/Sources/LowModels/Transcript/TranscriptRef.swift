@@ -23,10 +23,12 @@ public enum TranscriptRef: Hashable, Sendable {
             return Handle(String(rest)).map { .handle($0.description) }
         }
         guard rest.hasPrefix("file:") else { return nil }
-        let target = String(rest.dropFirst("file:".count)).removingPercentEncoding
+        let target =
+            String(rest.dropFirst("file:".count)).removingPercentEncoding
             ?? String(rest.dropFirst("file:".count))
         // `src/x.rs:40`: the line after the last colon, when it is a number.
-        if let colon = target.lastIndex(of: ":"), let line = Int(target[target.index(after: colon)...]),
+        if let colon = target.lastIndex(of: ":"),
+            let line = Int(target[target.index(after: colon)...]),
             colon != target.startIndex
         {
             return .file(path: String(target[..<colon]), line: line)

@@ -102,7 +102,8 @@ struct LoadActivityRow: View {
             HStack(spacing: Tokens.Space.sp6) {
                 LowButton(
                     load.failure == nil
-                        ? ModelsModel.Card.Action.cancel.label : ModelsModel.Card.Action.tryAgain.label,
+                        ? ModelsModel.Card.Action.cancel.label
+                        : ModelsModel.Card.Action.tryAgain.label,
                     variant: load.failure == nil ? .ghost : .secondary, size: .small,
                     isLoading: isBusy, action: action)
             }

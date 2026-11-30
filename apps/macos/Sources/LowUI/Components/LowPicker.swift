@@ -611,7 +611,8 @@ struct MenuRow: View {
         .padding(.vertical, item.detail == nil ? 0 : Tokens.Space.sp4)
         .frame(
             minHeight: item.detail == nil ? look.size.row : look.scaled(44),
-            maxHeight: item.detail == nil ? look.size.row : nil)
+            maxHeight: item.detail == nil ? look.size.row : nil
+        )
         .background {
             if state.isHovered || state.isSelected {
                 RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)

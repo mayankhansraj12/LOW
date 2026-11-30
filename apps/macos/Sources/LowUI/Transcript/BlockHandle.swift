@@ -63,7 +63,8 @@ struct BlockHandle: ViewModifier {
                 .fixedSize()
                 .frame(
                     width: BlockHandle.width - BlockHandle.gap, height: lineHeight,
-                    alignment: .trailing)
+                    alignment: .trailing
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -79,7 +80,7 @@ struct BlockHandle: ViewModifier {
 /// reference, Copy link, Quote in reply, Fork from here, each when the block has what it
 /// needs.
 enum BlockMenu {
-    static let copyLink = "Copy link"
+    static let copyLink = A11y.copyLink
 
     @MainActor static func entries(
         _ model: TranscriptModel, _ cell: CellModel?, handle: String? = nil

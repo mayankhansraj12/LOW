@@ -497,7 +497,9 @@ import Observation
                 if let area { removeTrackingArea(area) }
                 let next = NSTrackingArea(
                     rect: .zero,
-                    options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                    options: [
+                        .mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect,
+                    ],
                     owner: self, userInfo: nil)
                 addTrackingArea(next)
                 area = next

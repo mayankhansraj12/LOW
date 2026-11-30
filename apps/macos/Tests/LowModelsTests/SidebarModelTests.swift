@@ -431,6 +431,7 @@ struct SidebarModelTests {
         model.setOpen(SidebarModel.noProject, false)
         #expect(lines(model.content(now: shellNow)).last == "> No project (2)")
         model.search = "trip"
-        #expect(lines(model.content(now: shellNow)).filter { !$0.hasPrefix("  ") } == ["v No project"])
+        #expect(
+            lines(model.content(now: shellNow)).filter { !$0.hasPrefix("  ") } == ["v No project"])
     }
 }

@@ -133,7 +133,10 @@ struct MemoryRailView: View {
                     HStack(spacing: Tokens.Stroke.hairline) {
                         ForEach(Array(rail.parts.enumerated()), id: \.offset) { i, part in
                             Rectangle()
-                                .fill(look.color(.accent).opacity(i == 0 ? 1 : max(0.4, 1 - 0.25 * Double(i))))
+                                .fill(
+                                    look.color(.accent).opacity(
+                                        i == 0 ? 1 : max(0.4, 1 - 0.25 * Double(i)))
+                                )
                                 .frame(width: widths[i])
                                 .help("\(part.model) · \(ModelsFormat.memory(part.mib))")
                         }

@@ -34,7 +34,8 @@ struct LibraryView: View {
             )
             .padding(.vertical, Tokens.Space.sp64)
         } else {
-            LazyVGrid(columns: LibraryView.columns, alignment: .leading, spacing: Tokens.Space.sp16) {
+            LazyVGrid(columns: LibraryView.columns, alignment: .leading, spacing: Tokens.Space.sp16)
+            {
                 ModelCards(model: model, cards: cards)
                 AddModelTile { open() }
             }
@@ -104,7 +105,8 @@ struct AddModelTile: View {
                 .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-                        .fill(look.color(.control)))
+                        .fill(look.color(.control))
+                )
                 .overlay {
                     if state.isHovered {
                         RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)

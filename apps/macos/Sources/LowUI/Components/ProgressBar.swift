@@ -110,7 +110,9 @@ public struct ProgressRing: View {
             if let value {
                 Circle()
                     .trim(from: 0, to: ProgressRing.drawn(value))
-                    .stroke(look.color(.accent), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .stroke(
+                        look.color(.accent), style: StrokeStyle(lineWidth: line, lineCap: .round)
+                    )
                     .rotationEffect(.degrees(-90))
             } else {
                 Circle()

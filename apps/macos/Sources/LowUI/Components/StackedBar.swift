@@ -70,7 +70,9 @@ public struct StackedBar: View {
     }
 
     /// A part's share of the whole, in whole percent ("38 %").
-    public nonisolated static func share(_ part: StackedPart, of parts: [StackedPart], total: Double?)
+    public nonisolated static func share(
+        _ part: StackedPart, of parts: [StackedPart], total: Double?
+    )
         -> String
     {
         let sum = parts.reduce(0) { $0 + max(0, $1.value) }

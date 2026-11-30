@@ -99,6 +99,18 @@ import Observation
         await model.detach()
     }
 
+    /// Close the session in the host and forget its model: a session that never had a
+    /// message, left for one in another profile.
+    public func close(_ id: SessionID) async {
+        if let model = models.removeValue(forKey: id) {
+            willLeave?(model)
+            await model.detach()
+        }
+        recent.removeAll { $0 == id }
+        if opened.remove(id) != nil { try? await client.closeSession(id) }
+        openModels[id] = nil
+    }
+
     /// A new host started after the old one stopped: nothing is open in it and nothing is
     /// attached. Showing a session opens and attaches it again.
     public func hostRestarted() async {

@@ -92,8 +92,10 @@ import LowUI
     }
 
     func run() async {
-        // A real host may first have to start on a slow machine.
-        let limit: Duration = options.demo ? .seconds(30) : .seconds(90)
+        // A real host may first have to start on a slow machine. Each case holds its screen
+        // still for two seconds after setting it up, so the cases get time of their own.
+        let perCase = Duration.seconds(10) * options.selfTestCases.count
+        let limit: Duration = (options.demo ? .seconds(30) : .seconds(90)) + perCase
         let watchdog = Task { @MainActor in
             try? await Task.sleep(for: limit)
             if !Task.isCancelled {

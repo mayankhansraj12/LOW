@@ -521,7 +521,8 @@ import Observation
                     $0.id == entry.id || ($0.source?.contains(entry.repo) ?? false)
                 }
                 row.installedID = installed?.id
-                row.isRunning = installed.map { m in overview.running.contains { $0.model == m.id } }
+                row.isRunning =
+                    installed.map { m in overview.running.contains { $0.model == m.id } }
                     ?? false
             }
             return row
@@ -587,7 +588,6 @@ import Observation
         }
     }
 }
-
 
 // MARK: - The detail panel
 
@@ -683,7 +683,8 @@ extension ModelsModel {
             guard !Task.isCancelled, let self else { return }
             self.plan?.isAsking = true
             do {
-                let parts = try await self.client.modelPlan(asked.model, ctx: asked.ctx, kv: asked.kv)
+                let parts = try await self.client.modelPlan(
+                    asked.model, ctx: asked.ctx, kv: asked.kv)
                 guard !Task.isCancelled, var now = self.plan, now.model == asked.model,
                     now.ctx == asked.ctx, now.kv == asked.kv
                 else { return }
@@ -819,7 +820,8 @@ extension ModelsModel {
         return jobs.modelChoices.groups.compactMap { group in
             guard !group.rows.contains(where: { $0.localID != nil }) else { return nil }
             let fallback = group.rows.first { $0.id == chosen }
-            return CloudRow(title: group.title, models: group.rows.count, defaultModel: fallback?.name)
+            return CloudRow(
+                title: group.title, models: group.rows.count, defaultModel: fallback?.name)
         }
     }
 }
@@ -987,7 +989,8 @@ extension ModelsModel {
                 state = .running
                 words = job.note.map(ModelsFormat.sentence) ?? ModelsWords.measuring
             }
-            return BenchRow(id: job.id, model: model, state: state, words: words, started: job.started)
+            return BenchRow(
+                id: job.id, model: model, state: state, words: words, started: job.started)
         }
     }
 

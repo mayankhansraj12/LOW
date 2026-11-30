@@ -520,7 +520,8 @@ struct ShellViewTests {
     @Test("Fork: in a session row's menu and the Session menu, it asks the host and shows the copy")
     func fork() async throws {
         let api: ProjectID = "api"
-        let fake = host([project(api, "api-server")], [api: [row("s1", "Fix flaky parser test", .idle)]])
+        let fake = host(
+            [project(api, "api-server")], [api: [row("s1", "Fix flaky parser test", .idle)]])
         fake.on(RPC.SessionsFork.self) { p in
             row(SessionID("\(p.id.rawValue)-fork"), "Fix flaky parser test", .idle)
         }
@@ -555,7 +556,8 @@ struct ShellViewTests {
         #expect(KeptScreens.kept(app.sessions, shown: "s2") == ["s3", "s4", "s2"])
         // Only the shown one is read by assistive technology: the outline has one screen.
         #expect(
-            WorkspaceOutline.lines(app, keymap: keymap).filter { $0 == "session screen" }.count == 1)
+            WorkspaceOutline.lines(app, keymap: keymap).filter { $0 == "session screen" }.count == 1
+        )
         app.sessions.keep = 1
         await app.select("s1")
         #expect(KeptScreens.kept(app.sessions, shown: "s1") == ["s1"])

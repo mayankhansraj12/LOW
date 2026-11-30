@@ -272,8 +272,10 @@ struct ComponentsControlsTests {
 
     @Test("a picker with no value shows its placeholder, also as its value (5.5)")
     func pickerPlaceholder() {
-        #expect(LowPicker.shown(label: "", placeholder: "Choose a model") == ("Choose a model", true))
-        #expect(LowPicker.shown(label: "bonsai", placeholder: "Choose a model") == ("bonsai", false))
+        #expect(
+            LowPicker.shown(label: "", placeholder: "Choose a model") == ("Choose a model", true))
+        #expect(
+            LowPicker.shown(label: "bonsai", placeholder: "Choose a model") == ("bonsai", false))
         #expect(LowPicker.shown(label: "", placeholder: nil) == ("", false))
     }
 
@@ -316,7 +318,8 @@ struct ComponentsControlsTests {
         #expect(LoadSegment.of(.weights) == .load)
         #expect(LoadSegment.of(.setup) == .load)
         #expect(LoadSegment.of(.warm) == .warm)
-        #expect(LoadSequence.words(model: "bonsai", detail: " · needs 2.9 of 4.4 GB")
-            == "Loading bonsai · needs 2.9 of 4.4 GB")
+        #expect(
+            LoadSequence.words(model: "bonsai", detail: " · needs 2.9 of 4.4 GB")
+                == "Loading bonsai · needs 2.9 of 4.4 GB")
     }
 }

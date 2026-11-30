@@ -657,7 +657,8 @@ struct ModelsModelTests {
         host.reply(
             RPC.ModelsList.self,
             with: ModelChoiceList(models: [
-                JobsFixture.choice("granite-4.2-3b", .loading(stage: .weights, progress: 0.4, etaMs: 9000)),
+                JobsFixture.choice(
+                    "granite-4.2-3b", .loading(stage: .weights, progress: 0.4, etaMs: 9000)),
                 JobsFixture.choice("big", .failed(message: "out of memory")),
             ]))
         let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
@@ -667,7 +668,8 @@ struct ModelsModelTests {
             .job(
                 Job(
                     id: 3, spec: .bench(model: "granite-4.2-3b"), title: "Benchmark", state: .done,
-                    result: .bench(BenchResult(model: "granite-4.2-3b", readTPS: 412.5, genTPS: 38.2)),
+                    result: .bench(
+                        BenchResult(model: "granite-4.2-3b", readTPS: 412.5, genTPS: 38.2)),
                     started: 30, updated: 31)))
         models.apply(
             .job(

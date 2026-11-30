@@ -41,6 +41,7 @@ struct LaunchOptions: Sendable {
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
         var o = LaunchOptions()
+        var switchNamed = false
         var args = arguments.dropFirst().makeIterator()
         while let arg = args.next() {
             switch arg {
@@ -66,6 +67,7 @@ struct LaunchOptions: Sendable {
                     o.problem = "--case needs one of \(names)"
                     break
                 }
+                if value == "switch" { switchNamed = true }
                 let wanted = value == "all" ? selfTestCaseNames : [value]
                 o.selfTestCases = selfTestCaseNames.filter {
                     o.selfTestCases.contains($0) || wanted.contains($0)
@@ -83,6 +85,9 @@ struct LaunchOptions: Sendable {
             default: o.problem = "unknown argument \(arg)"
             }
         }
+        // `switch` saves sessions for the real host to list: `all` on FakeHost leaves it
+        // out, and only naming it runs it there.
+        if o.demo && !switchNamed { o.selfTestCases.removeAll { $0 == "switch" } }
         return o
     }
 

@@ -178,8 +178,9 @@ struct PaneGripsTests {
     }
     @Test("the grip's line lights 2 pt wide after the dwell, follows the divider and goes")
     func hoverLine() throws {
-        #expect(PaneGrips.lineRect(divider: CGRect(x: 100, y: 0, width: 1, height: 500))
-            == CGRect(x: 99.5, y: 0, width: 2, height: 500))
+        #expect(
+            PaneGrips.lineRect(divider: CGRect(x: 100, y: 0, width: 1, height: 500))
+                == CGRect(x: 99.5, y: 0, width: 2, height: 500))
         #expect(Tokens.Motion.gripDwellMs == 150)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.titled],
@@ -210,7 +211,8 @@ struct PaneGripsTests {
         // A drag moves the divider: the line follows.
         split.setPosition(300, ofDividerAt: 0)
         hover.splitViewsChanged()
-        #expect(abs((hover.overlay.line?.midX ?? 0) - split.convert(divider.frame, to: nil).midX) <= 1)
+        #expect(
+            abs((hover.overlay.line?.midX ?? 0) - split.convert(divider.frame, to: nil).midX) <= 1)
         hover.moved(to: CGPoint(x: 600, y: 200))
         #expect(hover.side == nil && hover.overlay.line == nil)
         // Leaving before the dwell passes lights nothing.

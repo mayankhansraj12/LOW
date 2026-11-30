@@ -20,7 +20,7 @@ struct ContextPanel: View {
     static let reload = "Reload memory files"
     static let report = "Full report"
     /// The `more` menu's name.
-    static let more = "More context actions"
+    static let more = A11y.moreContextActions
 
     var body: some View {
         if let facts = model.contextFacts {

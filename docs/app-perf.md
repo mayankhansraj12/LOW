@@ -41,7 +41,7 @@ cargo build -p low-app --profile perf
 ./target/perf/low-app --self-test --case all
 ./target/perf/low-app --self-test --case workspace --case terminal
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # the bundled host
-dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost, without switch
 ```
 
 Measure in the `perf` profile: release code without fat LTO, so a build takes minutes
@@ -140,6 +140,36 @@ Earlier figures, from the single-turn self-test before the cases existed: egui i
 table below; the macOS bundle on the real host (lead, at the end of the M packages):
 first frame 1171 ms, 51.1 MB, 0 idle updates, 46 idle wakeups. The macOS bundle with
 `--demo` is in [mac-app.md](mac-app.md#the-self-test).
+
+### Figures at the end of the finish round
+
+Measured by the lead on 2026-11-30 on the same laptop, with no build running, a
+temporary `LOW_HOME` and `LOW_KEYCHAIN=off`. egui: `--profile perf` with `wgpu` (two
+runs) and `glow`, and the release build with `wgpu`. macOS: the release bundle
+(`cargo xtask bundle-mac --release --sign -`), on its bundled host through `LOW_HOST_BIN`
+(three runs, the median) and with `--demo` (FakeHost, without `switch`, which needs the
+real host to list the sessions it saves). Every run reported `ok: true` and `idle_2s` 0 in
+every case (`workspace`, `terminal`, `models`, `settings`, `usage`, `background`, `settle`,
+`review`, `launch`, and on the Mac `switch`).
+
+| Figure | Limit | egui perf wgpu | egui perf glow | egui release wgpu | macOS, real host | macOS `--demo` |
+|---|---|---|---|---|---|---|
+| First frame | | 95 ms (409 ms on the first run after the build) | 148 ms | 95 ms | 710 ms (247–771) | 265–766 ms |
+| Memory, one session | | 115.3 MB | 126.3 MB | 111.6 MB | 54.2 MB, the host 5.0 MB more | 57.9 MB |
+| Frame build p95 | | 1.51 ms | 0.80 ms | 1.26 ms | — | — |
+| Stream layouts a second | at most 30 | 23.5 | 25.0 | 23.0 | — | — |
+| Stream redraws a second | | 60.0 | 103.8 | — | — | — |
+| Reading updates a second | at most 4 | 3.9 | 3.9 | 4.0 | — | — |
+| Launch animation | at most 2,200 ms | 2,033 ms | 2,003 ms | 2,033 ms | 1,906 ms | 1,906 ms |
+| `settle` idle | 0 | 0 | 0 | 0 | 0 | 0 |
+| `review_open_ms` (Review opened cold, to its first frame) | at most 150 | — | — | — | 64 | 61–63 |
+| `switch_ms` (to the biggest session) | at most 150 | — | — | — | 62 (55–68) | — |
+| `switch_back_ms` (back to a kept session) | target 60 | — | — | — | 62 (55–68) | — |
+| Idle wakeups, two seconds | | — | — | — | 23–58 | 48–50 |
+
+`switch_back_ms` is at its 60 ms target in one run of three and 2 to 8 ms over it in the
+others; the limit of both switches is 150 ms. The macOS first frame varies most between
+runs: the first runs after a bundle start a new binary cold.
 
 ## Results
 

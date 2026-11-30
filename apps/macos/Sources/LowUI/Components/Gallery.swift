@@ -250,7 +250,8 @@ private struct GalleryPickers: View {
                     "bonsai-2.5-27b-instruct-q4_k_m-with-a-very-long-name", name: A11y.model,
                     icon: .chip, menu: [])
                 LowPicker("Effort: medium", name: A11y.reasoningEffort, menu: [])
-                LowPicker("", name: A11y.model, icon: .chip, placeholder: "Choose a model", menu: [])
+                LowPicker(
+                    "", name: A11y.model, icon: .chip, placeholder: "Choose a model", menu: [])
             }
             GalleryRow("Outlined") {
                 ForEach(GalleryState.allCases) { state in
@@ -609,12 +610,16 @@ private struct GalleryProgress: View {
                 .frame(width: 420)
             }
             GalleryRow("Load") {
-                LoadSequence(model: "bonsai-2.5-27b", stage: .weights, detail: " · needs 7.9 of 10.6 GB")
-                    .frame(width: 420)
+                LoadSequence(
+                    model: "bonsai-2.5-27b", stage: .weights, detail: " · needs 7.9 of 10.6 GB"
+                )
+                .frame(width: 420)
             }
             GalleryRow("Stat tiles", alignment: .top) {
-                StatTile("Cost", value: "$4.12", note: ["12 sessions", "3 models"], isSelected: true) {}
-                    .frame(width: 160)
+                StatTile(
+                    "Cost", value: "$4.12", note: ["12 sessions", "3 models"], isSelected: true
+                ) {}
+                .frame(width: 160)
                 StatTile("Cache", value: nil, note: ["No cached reads"]).frame(width: 160)
             }
             GalleryRow("Stacked", alignment: .top) {
@@ -627,7 +632,10 @@ private struct GalleryProgress: View {
                 )
                 .frame(width: 300)
                 StackedBar(
-                    [StackedPart("Input", value: 3, shown: "3"), StackedPart("Output", value: 1, shown: "1")],
+                    [
+                        StackedPart("Input", value: 3, shown: "3"),
+                        StackedPart("Output", value: 1, shown: "1"),
+                    ],
                     form: .row)
             }
         }

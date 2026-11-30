@@ -403,7 +403,8 @@ struct AppModelShellTests {
         let host = twoSessions()
         host.fake.replyHarness()
         host.fake.on(RPC.SessionsFork.self) { _ in
-            SessionRow(id: "s1-fork", title: "Fork", model: "m", turns: 1, updated: 0, status: .idle)
+            SessionRow(
+                id: "s1-fork", title: "Fork", model: "m", turns: 1, updated: 0, status: .idle)
         }
         let app = await app(host)
         #expect(app.profiles.map(\.id) == ["code", "general", "research"])
@@ -416,6 +417,25 @@ struct AppModelShellTests {
         await app.fork("s1", at: 4)
         let fork = try #require(host.fake.params(of: "sessions.fork").first)
         #expect(fork["id"] == "s1" && fork["project"] == "api" && fork["at"] == 4)
+    }
+
+    @Test("another profile in an empty session starts over in it and closes the empty one")
+    func profileStartsOver() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        let empty = try #require(await app.newSession(in: api))
+        #expect(app.sidebar.row(empty) != nil)
+        host.fake.clearCalls()
+        await app.startOver(empty, in: "research")
+        let opened = try #require(app.selection)
+        #expect(opened != empty)
+        #expect(app.sidebar.project(of: opened) == api)
+        #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == "research")
+        #expect(empty == "new-1")
+        #expect(host.fake.params(of: "session.close").map { $0["id"] } == ["new-1"])
+        #expect(app.sidebar.row(empty) == nil)
+        #expect(app.sessions.model(for: empty) == nil)
+        #expect(app.newProfile == "research")
     }
 
     @Test("archiving offers Undo; a working session asks first")

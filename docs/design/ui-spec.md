@@ -5296,6 +5296,35 @@ sub-agent makes.
 - `-m MODEL` reaches only an app that `low app` starts; an app already running opens the
   folder or session and ignores the model.
 
+### 12.8 Settled in the finish round
+
+| Where | Words |
+|---|---|
+| The new-session state's profile choice (5.17) | Another profile in a session that has had no message starts over: a new session opens in that profile, and the empty one closes and leaves the sidebar, in both apps. Later new sessions start in it too; the choice is fixed once the first message is sent. |
+| A queued message (5.17) | "Send now" steers the running turn with it (`queued.send_now`); the user cell it becomes is marked steered. ⇧⌘I (Ctrl+Shift+I) is "Attach an image" (`composer.attach_image`) with a vision model. |
+| The Review tab's changes pill (D2-18) | "1 file changed · Show", "3 files changed · Show"; named the same (8.3, `{files} changed · Show`). |
+| The model detail panel | Its close is "Close details" in both apps (the Mac said "Close the details"). |
+| A settings row's info button (D2-11) | Named "About {label}", the row's label ("About Theme"); the Mac said "More about this setting". |
+| The sidebar foot's transfers row | Named "Downloads"; its value is the count and the share done, "2 downloads, 62 percent". |
+| An image chip's close | "Remove image" (the Mac used "Take back"). |
+| Models › Activity, empty | "No activity yet", then "Downloads, model loads and benchmarks appear here." |
+| A model card's meta | Ends "· default" for the default model. |
+| Settings › Providers, a card's state | "Connected · tested today, 420 ms", "Not working · the last test failed yesterday", "Never tested", "No key", from the last key test. |
+| The composer's model picker | Recent models first, then each provider's under its heading, with the host's hints ("Local · 118 tok/s"). |
+| The terminal's plan line | "todo 3/5 · ◐ <the step in progress>", fitted as the queued row is. |
+
+**Behaviour.**
+
+- The transcript keeps its scroll state under its own scope's id, so the inspector opening
+  or closing beside it neither moves it nor brings in the jump pill; the `settle` case
+  holds still (`idle_2s` 0).
+- Switching sessions on the Mac (`switch_ms`, and back, `switch_back_ms`) and opening
+  Review cold (`review_open_ms`) are measured by the self-test against the real host
+  (`LOW_HOST_BIN`); the limit is 150 ms, the target for the return 60 ms. The figures are
+  in [app-perf.md](../app-perf.md).
+- Every outline of `tests/fixtures/ui/outline-*.txt` is checked in both apps;
+  `outline-paused.txt` is empty.
+
 ## 13. Open questions
 
 For the project's owner. Each has the choice this specification made, so work can start;

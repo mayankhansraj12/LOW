@@ -78,7 +78,9 @@ public struct UsageTile: Equatable, Sendable, Identifiable {
         var spend2 = ""
         if let cost, let turns { spend2 = "\(UsageWords.money(cost / Double(turns))) \(perTurn)" }
         var tokens2 = ""
-        if let turns { tokens2 = "\(UsageWords.compact((input + t.usage.output) / turns)) \(perTurn)" }
+        if let turns {
+            tokens2 = "\(UsageWords.compact((input + t.usage.output) / turns)) \(perTurn)"
+        }
         let cache2 =
             input > 0 || t.usage.cacheWriteReported == false ? "writes \(cacheWrites(t.usage))" : ""
         var work2 = ""

@@ -446,11 +446,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 Task { await self?.fork(id, at: item) }
             }
             // The new-session state's profile choice (F5-03): the session has no turns, so
-            // a new one opens as the profile chosen, and later ones start as it too.
+            // it starts over as the profile chosen, and later ones start as it too.
             model.composer.onProfile = { [weak self, id = model.id] profile in
-                guard let self else { return }
-                self.newProfile = profile == self.defaultProfile ? nil : profile
-                Task { await self.newSession(in: self.sidebar.project(of: id), profile: profile) }
+                Task { await self?.startOver(id, in: profile) }
             }
             // `/rewind n`, the plan strip, and the model picker.
             model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
@@ -719,16 +717,17 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// recently used one; with no project, the folder chooser first. `model` replaces the
     /// default model ("Start a session" after a download); `profile` the profile chosen in
     /// the new-session state (`newProfile` when `nil`).
-    public func newSession(
+    /// Returns the session opened, `nil` when none did.
+    @discardableResult public func newSession(
         in project: ProjectID? = nil, model chosen: String? = nil, profile: String? = nil
-    ) async {
-        guard host == .connected else { return }
+    ) async -> SessionID? {
+        guard host == .connected else { return nil }
         let target =
             project ?? selection.flatMap { sidebar.project(of: $0) }
             ?? sidebar.mostRecentProject?.id
         guard let target else {
             await addProject(thenStartSession: true)
-            return
+            return nil
         }
         // An undecided folder with its own settings asks first; the session opens with the
         // answer applied.
@@ -747,11 +746,24 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             sidebar.addOpened(opened.id, project: opened.project, model: opened.model, now: now)
             sidebar.removePlaceholder(placeholder.id)
             if selection == placeholder.id { await select(opened.id) }
+            return opened.id
         } catch {
             sidebar.removePlaceholder(placeholder.id)
             if selection == placeholder.id { selection = nil }
             toast(error)
+            return nil
         }
+    }
+
+    /// Another profile chosen in a session that has had no message: a new session opens as
+    /// it, and the empty one closes and leaves the sidebar, as in the egui app.
+    public func startOver(_ empty: SessionID, in profile: String) async {
+        newProfile = profile == defaultProfile ? nil : profile
+        let project = sidebar.project(of: empty)
+        guard await newSession(in: project, profile: profile) != nil else { return }
+        await sessions.close(empty)
+        sidebar.drop(empty)
+        window.forget(empty)
     }
 
     /// "Fork from here", "Fork" (F5-08): a new session from `id`'s log up to and including

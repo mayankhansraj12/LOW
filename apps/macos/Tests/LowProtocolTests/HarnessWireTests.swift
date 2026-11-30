@@ -83,7 +83,9 @@ struct HarnessWireTests {
     @Test("a new session names its profile only when one is chosen")
     func openWithProfile() throws {
         let p = ProjectID(rawValue: "5c1e0a9f3b7d")
-        #expect(try json(OpenSession.new(project: p)) == #"{"new":{"model":null,"project":"5c1e0a9f3b7d"}}"#)
+        #expect(
+            try json(OpenSession.new(project: p))
+                == #"{"new":{"model":null,"project":"5c1e0a9f3b7d"}}"#)
         #expect(
             try json(OpenSession.new(project: p, profile: "research"))
                 == #"{"new":{"model":null,"profile":"research","project":"5c1e0a9f3b7d"}}"#)

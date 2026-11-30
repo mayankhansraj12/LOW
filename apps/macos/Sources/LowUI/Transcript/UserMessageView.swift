@@ -246,7 +246,8 @@ struct SentImages: View {
         .frame(height: look.scaled(22))
         .background(
             RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
-                .fill(look.color(.control)))
+                .fill(look.color(.control))
+        )
         .accessibilityElement(children: .ignore)
         .accessibility(A11yDescriptor(.image, SentImages.words(count)))
     }

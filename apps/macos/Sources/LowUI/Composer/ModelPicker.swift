@@ -62,13 +62,15 @@ struct ModelPicker: View {
                 CappedWidth(LowPicker.width) {
                     HStack(spacing: Tokens.Space.sp4) {
                         LowIcon(ModelPicker.icon(model.place), size: .small)
-                            .foregroundStyle(look.color(state.isEnabled ? .textMuted : .textDisabled))
+                            .foregroundStyle(
+                                look.color(state.isEnabled ? .textMuted : .textDisabled))
                         Text(name)
                             .lowFont(.small, weight: .medium)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         LowIcon(.chevronDown, size: .mini)
-                            .foregroundStyle(look.color(state.isEnabled ? .textMuted : .textDisabled))
+                            .foregroundStyle(
+                                look.color(state.isEnabled ? .textMuted : .textDisabled))
                     }
                     .padding(.leading, Tokens.Space.sp8)
                     .padding(.trailing, Tokens.Space.sp6)
@@ -122,7 +124,8 @@ struct ModelPickerPanel: View {
                 .frame(height: look.size.input)
                 .background(
                     RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
-                        .fill(look.color(.control)))
+                        .fill(look.color(.control))
+                )
                 .onKeyPress(.downArrow) {
                     move(rows, by: 1, from: selected)
                     return .handled
@@ -242,7 +245,8 @@ struct ModelPickerRow: View {
         .help(row.id)
         .accessibility(
             A11yDescriptor(
-                .button, row.name, value: [row.chip, row.hint].compactMap { $0 }.joined(separator: ", "),
+                .button, row.name,
+                value: [row.chip, row.hint].compactMap { $0 }.joined(separator: ", "),
                 state: isCurrent ? .selected : []))
     }
 }

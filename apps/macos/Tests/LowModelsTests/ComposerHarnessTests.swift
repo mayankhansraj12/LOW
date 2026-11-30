@@ -10,7 +10,8 @@ extension ComposerTests {
     /// A folder of its own under the temporary folder, for image files.
     static func folder(_ tag: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("low-composer-\(tag)-\(ProcessInfo.processInfo.processIdentifier)")
+            .appendingPathComponent(
+                "low-composer-\(tag)-\(ProcessInfo.processInfo.processIdentifier)")
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -104,10 +105,13 @@ extension ComposerTests {
         // Without images the params are as before.
         Kit.type("thanks", into: composer)
         try await composer.send()
-        #expect(host.params(of: "session.send").last == (try Kit.json(#"{"id":"s1","text":"thanks"}"#)))
+        #expect(
+            host.params(of: "session.send").last == (try Kit.json(#"{"id":"s1","text":"thanks"}"#)))
     }
 
-    @Test("a pasted image is written to the paste folder and attached; a drop splits images from files")
+    @Test(
+        "a pasted image is written to the paste folder and attached; a drop splits images from files"
+    )
     func pasteAndDrop() throws {
         let dir = try Self.folder("paste")
         let composer = try Kit.composer(FakeHost(), Kit.state(Self.seeing(true)))
@@ -115,7 +119,10 @@ extension ComposerTests {
         #expect(composer.paste(image: Self.png))
         #expect(composer.paste(image: Self.png))
         // The environment's clock is fixed at 1970-01-01 00:00:00 UTC.
-        #expect(composer.images.map(\.name) == ["paste-19700101-000000.png", "paste-19700101-000000-2.png"])
+        #expect(
+            composer.images.map(\.name) == [
+                "paste-19700101-000000.png", "paste-19700101-000000-2.png",
+            ])
         #expect(FileManager.default.fileExists(atPath: composer.images[0].path))
         #expect(!composer.paste(image: Data("text".utf8)))
         #expect(composer.imageNote == ComposerImages.notAnImage)
@@ -162,7 +169,9 @@ extension ComposerTests {
         turned.onProfile = { chosen.append($0) }
         turned.chooseProfile("general")
         #expect(chosen == ["research"])
-        #expect(ProfileWords.name(ProfileInfo(id: "notes", name: "", about: "", builtin: false)) == "Notes")
+        #expect(
+            ProfileWords.name(ProfileInfo(id: "notes", name: "", about: "", builtin: false))
+                == "Notes")
     }
 
     // MARK: Words
@@ -210,7 +219,10 @@ extension CompletionTests {
         let c = try #require(composer.completion)
         #expect(c.kind == .refs && c.isVisible)
         #expect(c.items.map(\.insert) == ["#1.3", "#1"])
-        #expect(host.params(of: "complete.refs") == [try Kit.json(#"{"id":"s1","query":"1","limit":20}"#)])
+        #expect(
+            host.params(of: "complete.refs") == [
+                try Kit.json(#"{"id":"s1","query":"1","limit":20}"#)
+            ])
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "why did #1.3 ")
 
@@ -242,7 +254,8 @@ extension StatusLineTests {
                 Issue.record("no elapsed_s")
                 continue
             }
-            let words = "Loading \(model)"
+            let words =
+                "Loading \(model)"
                 + StatusFormat.loadDetail(stage: stage, etaMs: eta, elapsed: elapsed)
             #expect(words == line["text"]?.stringValue, "\(line["case"]?.stringValue ?? "")")
             // The status line says the same once the host reports a stage or a time left.

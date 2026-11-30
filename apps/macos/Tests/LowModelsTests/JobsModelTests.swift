@@ -632,7 +632,8 @@ struct JobsModelTests {
         host.reply(
             RPC.ModelsList.self,
             with: ModelChoiceList(models: [
-                JobsFixture.choice("granite-4.2-3b", .loading(stage: .warm, progress: 0.85, etaMs: 400))
+                JobsFixture.choice(
+                    "granite-4.2-3b", .loading(stage: .warm, progress: 0.85, etaMs: 400))
             ]))
         let jobs = JobsModel(client: host, env: .testing())
         await jobs.modelChoices.load()

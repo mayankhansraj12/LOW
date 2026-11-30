@@ -86,7 +86,7 @@ struct ModelsViewTests {
         let panel = outline(models, .library).drop { $0 != "group | Details of granite-4.2-3b" }
         #expect(
             Array(panel) == [
-                "group | Details of granite-4.2-3b", "button | Close the details",
+                "group | Details of granite-4.2-3b", "button | Close details",
                 "image | Memory | 2.9 of 4.3 gigabytes. Weights 1.9, KV cache 0.6, compute 0.4, free 1.5",
                 "text | Fits",
                 "radio group | Context size | 32K", "radio | 4K", "radio | 8K", "radio | 16K",
@@ -115,11 +115,11 @@ struct ModelsViewTests {
         #expect(
             outline(models, .discover)
                 == head("Discover") + machine + discoverHead + [
-                    "row | IBM Granite 4.2 3B | Fits, dense 3B, thinking on request, Apache-2.0, from 1.5 GB",
+                    "row | IBM Granite 4.2 3B | Fits · 32K context, dense 3B, thinking on request, Apache-2.0, from 1.5 GB",
                     "button | Download",
-                    "row | PrismML Ternary Bonsai 2 9B | Fits, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
+                    "row | PrismML Ternary Bonsai 2 9B | Fits · 32K context, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     "button | Download",
-                    "row | Qwen3.5 4B | Tight, 4B, hybrid attention, Apache-2.0, from 3.0 GB",
+                    "row | Qwen3.5 4B | Tight · 32K context, 4B, hybrid attention, Apache-2.0, from 3.0 GB",
                     "button | Download",
                     "text | 10 larger models are hidden: they need more memory than this computer has.",
                     "button | Show",
@@ -145,8 +145,8 @@ struct ModelsViewTests {
             outline(models, .discover).prefix(discoverRows + 2)
                 == ArraySlice(
                     head("Discover") + machineRunning + discoverHead + [
-                        "row | IBM Granite 4.2 3B | Fits, dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Running",
-                        "row | PrismML Ternary Bonsai 2 9B | Fits, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
+                        "row | IBM Granite 4.2 3B | Fits · 32K context, dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Running",
+                        "row | PrismML Ternary Bonsai 2 9B | Fits · 32K context, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     ]))
         let finished =
             "row | granite-4.2-3b-Q4_K_M.gguf | Finished · 2.0 GB · added as local/granite-4.2-3b"
@@ -215,11 +215,15 @@ struct ModelsViewTests {
         // The value for assistive technology (8.3).
         #expect(
             LoadSequence.descriptor(model: "bonsai", stage: .read, etaMs: 9000, elapsed: 4)
-                .description == "progress indicator | Loading bonsai | reading the model, about 9 seconds left")
+                .description
+                == "progress indicator | Loading bonsai | reading the model, about 9 seconds left")
         #expect(
             LoadSequence.descriptor(model: "bonsai", stage: nil, etaMs: nil, elapsed: 0.4)
                 .value == "starting the server, 1 second")
-        #expect(renders(LoadSequence(model: "bonsai-2.5-27b", stage: .weights, progress: 0.4, etaMs: 9000).frame(width: 280)))
+        #expect(
+            renders(
+                LoadSequence(model: "bonsai-2.5-27b", stage: .weights, progress: 0.4, etaMs: 9000)
+                    .frame(width: 280)))
         #expect(renders(LoadSequence(model: "bonsai-2.5-27b", stage: .read).frame(width: 280)))
     }
 
@@ -324,7 +328,7 @@ struct ModelsViewTests {
         // A download under way shows a row; done, the server it started shows instead.
         let events = try Fixture.named("jobs_pull").events()
         for event in events.prefix(3) { jobs.apply(event) }
-        #expect(lines() == ["button | 1 download | 26 percent"] + nav)
+        #expect(lines() == ["button | Downloads | 1 download, 26 percent"] + nav)
         #expect(
             jobs.foot.transfers.map { ModelsOutline.footDownload($0.downloads[0]).description }
                 == "button | granite-4.2-3b | 26 %, 1.4 min")

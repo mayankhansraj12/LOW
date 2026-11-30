@@ -24,6 +24,14 @@ chat view.
 - **Any model, switched mid-session.** One model picker lists this computer's models,
   your ChatGPT plan's, your API providers' and your servers', and switches the session's
   model in place (`/model` does the same).
+- **Profiles, skills and forks.** A session starts as Code, General or Research (or a
+  profile of your own), which sets what LOW is for, its tools and its starting mode
+  ([docs/profiles.md](docs/profiles.md)). Skills are folders of instructions the model
+  loads when a task matches ([docs/skills.md](docs/skills.md)). Every message and tool
+  result has a handle (`#6.3`) you can cite, copy or quote, and "Fork from here" carries a
+  conversation on in a new session that reuses its cache.
+- **Steer and show.** Send a message while a turn runs and it joins the running step
+  ("Send now"); attach images for models that read them.
 - **An optional terminal view.** Switch a session to Terminal (F2) and its chat area
   becomes LOW's own terminal interface, live, mid-turn. The sidebar, header and inspector
   stay where they are.
@@ -122,14 +130,15 @@ Everything the app does is also available in a terminal:
 low setup                # first run: choose a local model or a cloud provider
 low                      # the terminal interface in the current project
 low app .                # open this folder in the app (the running one, or start it)
+low --profile research   # start as another profile (Code is the default)
 low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
 low local catalog        # suggested models that fit this machine
 low local pull granite-4.2-8b                            # download the right file
 low local bench <id>     # measure a model's speeds (its id as `low local ls` shows it)
 ```
 
-In the terminal interface, `/model provider/model` switches the session's model, and
-`/app` hands the session over to the app.
+In the terminal interface, `/model provider/model` switches the session's model, `/fork`
+copies the session so far into a new one, and `/app` hands the session over to the app.
 
 Permission modes: `plan` (read-only), `ask` (the default: edits and commands ask first),
 `accept-edits`, and `auto`. Allow commands with `--allow 'bash(cargo test*)'` or in
@@ -141,6 +150,7 @@ repository.
 - [Local models](docs/local-models.md): downloading, sizing, running
 - [The context system](docs/context.md): why LOW stays fast on slow hardware
 - [Configuration](docs/config.md): every setting
+- [Profiles](docs/profiles.md) and [skills](docs/skills.md)
 - [Key bindings and your own commands](docs/keys.md)
 - [Project settings and workspace trust](docs/trust.md)
 - [Themes](docs/themes.md): built-in themes and writing your own

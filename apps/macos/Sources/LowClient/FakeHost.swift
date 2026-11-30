@@ -118,7 +118,8 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         out.from = UsageDays.day(from)
         out.to = UsageDays.day(to)
         if summary.seriesUnit == .day {
-            let byKey = Dictionary(summary.series.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            let byKey = Dictionary(
+                summary.series.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             out.series = (from...to).map { n in
                 let key = UsageDays.day(n)
                 return byKey[key] ?? UsagePoint(key: key)
@@ -307,7 +308,11 @@ private final class ScratchCount: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
 
-    func next() -> Int { lock.withLock { n += 1; return n } }
+    func next() -> Int {
+        lock.withLock {
+            n += 1; return n
+        }
+    }
 }
 
 /// Days as numbers for the fake host's ranges: `2026-11-29` and back, in UTC.
@@ -322,7 +327,8 @@ enum UsageDays {
     static func number(_ day: String) -> Int? {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3,
-            let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+            let date = calendar.date(
+                from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
         else { return nil }
         return Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
     }

@@ -62,7 +62,8 @@ public struct Handle: Hashable, Sendable, CustomStringConvertible {
         var out = "#\(turn)"
         if let call { out += ".\(call)" }
         if let lines {
-            out += lines.lowerBound == lines.upperBound
+            out +=
+                lines.lowerBound == lines.upperBound
                 ? ":\(lines.lowerBound)" : ":\(lines.lowerBound)-\(lines.upperBound)"
         }
         return out

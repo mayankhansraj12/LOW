@@ -58,14 +58,15 @@ struct ImageChip: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: 160, alignment: .leading)
             if let remove {
-                IconButton(.close, name: A11y.takeBack, size: .small, action: remove)
+                IconButton(.close, name: A11y.removeImage, size: .small, action: remove)
             }
         }
         .padding(Tokens.Space.sp4)
         .padding(.trailing, remove == nil ? Tokens.Space.sp6 : 0)
         .background(
             RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-                .fill(look.color(.control)))
+                .fill(look.color(.control))
+        )
         .help(path)
         .task(id: path) { thumbnail = await ImageChip.thumbnail(path) }
         .accessibilityElement(children: remove == nil ? .ignore : .contain)

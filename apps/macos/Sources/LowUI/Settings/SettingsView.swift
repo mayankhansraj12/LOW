@@ -190,14 +190,14 @@ struct CatalogRow: View {
         case .toggle:
             SettingsRow(row.label, detail: note.line) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    SettingsInfo(text: note.more)
+                    SettingsInfo(label: row.label, text: note.more)
                     LowToggle(row.label, isOn: model.toggleBinding(row), labelHidden: true)
                 }
             }
         case .segmented(let choices):
             SettingsRow(row.label, detail: note.line) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    SettingsInfo(text: note.more)
+                    SettingsInfo(label: row.label, text: note.more)
                     Segmented(
                         row.label, selection: model.choiceBinding(row),
                         segments: choices.map { Segment($0.value, $0.label) }
@@ -208,14 +208,14 @@ struct CatalogRow: View {
         case .picker(let choices):
             SettingsRow(row.label, detail: note.line) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    SettingsInfo(text: note.more)
+                    SettingsInfo(label: row.label, text: note.more)
                     ChoicePicker(model: model, row: row, choices: choices)
                 }
             }
         case .number(let unit, let range):
             SettingsRow(row.label, detail: note.line) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    SettingsInfo(text: note.more)
+                    SettingsInfo(label: row.label, text: note.more)
                     SettingsNumberField(
                         label: row.label, value: model.numberBinding(row.key ?? row.id),
                         range: range, unit: unit)
@@ -230,15 +230,15 @@ struct CatalogRow: View {
 /// The `info` button of a row whose note was cut to one line: its popover holds the whole
 /// note. Nothing without one.
 struct SettingsInfo: View {
+    /// The row's label, which names the button: "About Theme".
+    let label: String
     let text: String?
     @State private var shown = false
     @Environment(\.look) private var look
 
-    static let name = "More about this setting"
-
     var body: some View {
         if let text {
-            IconButton(.info, name: SettingsInfo.name, size: .small) { shown = true }
+            IconButton(.info, name: A11y.aboutRow(label), size: .small) { shown = true }
                 .lowPopover(isPresented: $shown) {
                     Text(text)
                         .lowFont(.small)

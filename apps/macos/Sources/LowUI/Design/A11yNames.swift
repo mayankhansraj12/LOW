@@ -283,6 +283,34 @@ public enum A11y {
     /// A session's waterfall (an image).
     public static let requestsOfThisSession = "Requests of this session"
 
+    // The finish round's names (plan-finish C0).
+    /// An image chip's close, in the composer.
+    public static let removeImage = "Remove image"
+    /// A block's menu item: a link to the block (`low://session/<id>#6.3`).
+    public static let copyLink = "Copy link"
+    /// An answer's menu item and its line's button.
+    public static let copyReply = TranscriptA11y.copyReply
+    /// A tool call's menu item.
+    public static let copyOutput = TranscriptA11y.copyOutput
+    /// The Context tab's menu.
+    public static let moreContextActions = "More context actions"
+    /// The Review tab's changes pill: "1 file changed · Show", "3 files changed · Show".
+    public static let filesChangedTemplate = "{files} changed \u{00b7} Show"
+    /// The Library's last tile.
+    public static let addAModel = "Add a model"
+    /// The sidebar foot's transfers row, and its tray.
+    public static let downloads = "Downloads"
+    /// The model detail panel's close.
+    public static let closeDetails = "Close details"
+    /// The model detail panel's context sizes (a radio group).
+    public static let contextSize = "Context size"
+    /// A settings row's info button, and its popover.
+    public static let aboutRowTemplate = "About {label}"
+    /// The Providers page's add tiles (a group).
+    public static let addAProvider = "Add a provider"
+    /// A Discover model's look-up of its files.
+    public static let lookUpOnHuggingFace = "Look up on Hugging Face"
+
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
         newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
@@ -304,10 +332,14 @@ public enum A11y {
         mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
         stepperTemplate, localModelsView, library, discover, activity, thisComputer,
         modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow, imageTemplate,
-        attachAnImage, copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate, profile, forkFromHere, fork,
+        attachAnImage, copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate,
+        profile, forkFromHere, fork,
         loadingTemplate, spend, tokens, cache,
         speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
+        removeImage, copyLink, copyReply, copyOutput, moreContextActions, filesChangedTemplate,
+        addAModel, downloads, closeDetails, contextSize, aboutRowTemplate, addAProvider,
+        lookUpOnHuggingFace,
     ]
 
     /// A project row: "api-server, project".
@@ -398,6 +430,16 @@ public enum A11y {
     /// A provider row: its provider's name ("Anthropic").
     public static func provider(_ name: String) -> String {
         fill(providerTemplate, ["provider": name])
+    }
+
+    /// The Review tab's changes pill: "1 file changed · Show".
+    public static func filesChanged(_ files: Int) -> String {
+        fill(filesChangedTemplate, ["files": "\(files) \(files == 1 ? "file" : "files")"])
+    }
+
+    /// A settings row's info button: "About Theme".
+    public static func aboutRow(_ label: String) -> String {
+        fill(aboutRowTemplate, ["label": label])
     }
 
     /// Replaces each `{part}` of a template with its value; other text stays.

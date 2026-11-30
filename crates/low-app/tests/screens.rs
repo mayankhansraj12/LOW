@@ -29,6 +29,18 @@ use low_view::app::{
 };
 use low_view::fixtures::{self, Screen};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Draw in the built-in light theme instead of the dark one (the `light-` captures).
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+fn theme() -> low_view::theme::Theme {
+    if LIGHT.load(Ordering::Relaxed) {
+        low_view::theme::low_light()
+    } else {
+        low_view::theme::low_dark()
+    }
+}
 
 /// The longest side of the scaled copies, in pixels.
 const SCALED_SIDE: u32 = 900;
@@ -86,7 +98,7 @@ fn session_ui(state: AppState) -> SessionUi {
         &snapshot(&state),
         Box::new(Discard),
         GuiOptions {
-            theme: low_view::theme::low_dark(),
+            theme: theme(),
             themes_dir: dir.join("themes"),
             prefs: Default::default(),
             prefs_file: dir.join("ui.toml"),
@@ -103,7 +115,7 @@ fn terminal_view(state: AppState) -> TerminalView {
     TerminalView::from_state(
         state,
         TuiOptions {
-            theme: low_view::theme::low_dark(),
+            theme: theme(),
             themes_dir: dir.join("themes"),
             prefs: Default::default(),
             prefs_file: dir.join("ui.toml"),
@@ -171,6 +183,7 @@ fn harness_with(
             },
             app,
         );
+    low_app::ui::theme::apply(&h.ctx, low_app::ui::theme::Look::new(&theme()));
     // Long enough for the diff's skeleton to give way and transitions to end.
     for _ in 0..30 {
         h.step();
@@ -261,4 +274,11 @@ fn the_screens_are_drawn_to_png() {
         let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ToggleInspector));
     });
     write(&mut h, "composer-queued");
+    // The light theme, as the Mac set's `mac-light-` captures.
+    LIGHT.store(true, Ordering::Relaxed);
+    for screen in [Screen::Workspace, Screen::Models, Screen::SettingsProviders] {
+        let mut h = harness(screen, |_| {});
+        write(&mut h, &format!("light-{}", screen.name()));
+    }
+    LIGHT.store(false, Ordering::Relaxed);
 }

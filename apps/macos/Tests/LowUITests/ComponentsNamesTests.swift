@@ -47,6 +47,13 @@ struct ComponentsNamesTests {
         #expect(note.send?.name == A11y.remember)
         let plain = ComposerControls.of(ComposerSituation(text: "fix it"))
         #expect(plain.send?.name == A11y.send)
+        #expect(ReviewWords.changesPill(1) == A11y.filesChanged(1))
+        #expect(ReviewWords.changesPill(3) == "3 files changed \u{00b7} Show")
+        #expect(A11y.aboutRow("Theme") == "About Theme")
+        #expect(ModelsWords.closeDetail == A11y.closeDetails)
+        #expect(ModelsWords.addModel == A11y.addAModel)
+        #expect(ModelsWords.contextSize == A11y.contextSize)
+        #expect(ProviderWords.addProvider == A11y.addAProvider)
     }
 
     @Test("templates fill their parts and keep the rest")

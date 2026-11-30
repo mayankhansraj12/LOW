@@ -180,7 +180,8 @@ struct ModelCard: View {
     @ViewBuilder private func button(_ action: ModelsModel.Card.Action) -> some View {
         switch action {
         case .run:
-            LowButton(action.label, variant: .primary, size: .small, icon: .play, isLoading: isBusy) {
+            LowButton(action.label, variant: .primary, size: .small, icon: .play, isLoading: isBusy)
+            {
                 perform(action)
             }
         case .stop, .cancel:

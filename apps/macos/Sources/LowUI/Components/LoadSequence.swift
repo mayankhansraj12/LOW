@@ -213,7 +213,8 @@ public struct LoadSequence: View {
     private func words(_ text: String) -> some View {
         let head = "Loading \(model)"
         let rest = text.hasPrefix(head) ? String(text.dropFirst(head.count)) : ""
-        return (Text("Loading ").foregroundStyle(look.color(.textMuted))
+        return
+            (Text("Loading ").foregroundStyle(look.color(.textMuted))
             + Text(model).foregroundStyle(look.color(.text))
             + Text(rest + detail).foregroundStyle(look.color(.textMuted)))
             .lowFont(.small, tabular: true)

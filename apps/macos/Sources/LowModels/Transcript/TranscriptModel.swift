@@ -735,7 +735,8 @@ import Observation
     public func handle(of row: TranscriptRow) -> String? {
         switch row {
         case .cell(let i): return cell(at: i)?.handle
-        case .group(let group): return group.cells.lazy.compactMap { self.cell(at: $0)?.handle }.first
+        case .group(let group):
+            return group.cells.lazy.compactMap { self.cell(at: $0)?.handle }.first
         case .step(let step):
             return step.cells.lazy.compactMap { self.cell(at: $0)?.handle }.first
                 ?? step.narration.flatMap { self.cell(at: $0.cell)?.handle }

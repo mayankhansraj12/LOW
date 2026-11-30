@@ -191,6 +191,12 @@ enum Screens {
                     let app = try await screen(
                         "settings-providers",
                         theme: name.hasPrefix("mac-light-") ? "low-light" : "low-dark")
+                    // The recording has no `themes.list`; without it the page shows an
+                    // error banner.
+                    let host = try require(app.client as? FakeHost, "the fake host")
+                    host.reply(
+                        RPC.ThemesList.self,
+                        with: ThemeList(names: ["low-dark", "low-light", "high-contrast", "mono"]))
                     app.settings.open(section)
                     await app.settings.load()
                     return (

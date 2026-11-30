@@ -100,7 +100,8 @@ struct FilterChip: View {
                     Text(label).lowFont(.small, weight: .medium).lineLimit(1)
                 }
                 .foregroundStyle(
-                    look.color(isOn ? .textStrong : state.isHovered ? .text : .textMuted))
+                    look.color(isOn ? .textStrong : state.isHovered ? .text : .textMuted)
+                )
                 .padding(.horizontal, Tokens.Space.sp12)
                 .frame(height: LowButton.height(.small, look: look))
                 .background(Capsule().fill(look.color(.control)))
@@ -187,7 +188,8 @@ struct CatalogRowView: View {
                     LowGlyph(.ringDot).foregroundStyle(look.color(.success))
                 }
             } else if row.installedID != nil {
-                LowButton(ModelsWords.run, size: .small, icon: .play, isLoading: isBusy, action: act)
+                LowButton(
+                    ModelsWords.run, size: .small, icon: .play, isLoading: isBusy, action: act)
             } else {
                 state(ModelsWords.installed) { LowGlyph(.check) }
             }

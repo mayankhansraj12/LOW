@@ -53,7 +53,7 @@ public enum ModelsWords {
     }
 
     // The detail panel.
-    public static let closeDetail = "Close the details"
+    public static let closeDetail = "Close details"
     /// The panel's group: "Details of bonsai-2.5-27b".
     public static func details(of id: String) -> String { "Details of \(id)" }
     public static let contextSize = "Context size"

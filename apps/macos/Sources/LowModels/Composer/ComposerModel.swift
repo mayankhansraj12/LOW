@@ -1006,7 +1006,8 @@ import Observation
         var kept = env.defaults.value([String].self, forKey: ComposerModel.recentKey) ?? []
         kept.removeAll { $0 == model }
         kept.insert(model, at: 0)
-        env.defaults.setValue(Array(kept.prefix(ComposerModel.recentLimit)), forKey: ComposerModel.recentKey)
+        env.defaults.setValue(
+            Array(kept.prefix(ComposerModel.recentLimit)), forKey: ComposerModel.recentKey)
     }
 
     /// The model picker's rows (plan-frontier 5.4): the recent models first, then the rest,
