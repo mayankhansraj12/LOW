@@ -52,7 +52,8 @@ public struct TranscriptView: View {
     var viewport: CGFloat?
     /// Scrolls to the end made since the view was last at its end. A lazy stack learns the
     /// height of rows below as it lays them out, so one scroll may stop short; each sample
-    /// that finds the view short while it follows scrolls again, at most `maxPasses` times.
+    /// that finds the view short while it follows scrolls again: by a scroll to a row, at
+    /// most `maxPasses` times.
     var passes = 0
     /// A jump's glide or fade-through runs: samples feed the model but move nothing.
     var jumping = false
@@ -71,8 +72,17 @@ public struct TranscriptView: View {
     /// The user's hand is on the scroll view (a drag, a wheel, its momentum or bounce): the
     /// view is theirs, even past an edge.
     var userScrolling = false
+    /// The viewport's height at the last sample: after a resize the scroll view puts its
+    /// offset back in range itself.
+    var sampledViewport: Double?
 
     static let maxPasses = 3
+
+    /// How far the view's top is past the farthest it can scroll to, the content's end at
+    /// the viewport's bottom; never past for content shorter than the viewport.
+    static func pastEnd(_ sample: ScrollSample) -> Double {
+        sample.offset - max(0, sample.contentHeight - sample.viewHeight)
+    }
 
     /// The current sample, once both the content and the viewport were measured.
     var sample: ScrollSample? {
@@ -287,7 +297,9 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             .modifier(
                 HandWatch(tracker: tracker) {
                     // The user let go past the end: back onto it.
-                    if let sample = tracker.sample, sample.distanceFromEnd < -ScrollSample.epsilon {
+                    if let sample = tracker.sample,
+                        ScrollTracker.pastEnd(sample) > ScrollSample.epsilon
+                    {
                         measured(proxy)
                     }
                 }
@@ -371,6 +383,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// else at once. A jump's glide ends at the end, or when the passes run out.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
+        let resized = tracker.sampledViewport.map { $0 != sample.viewHeight } ?? true
+        tracker.sampledViewport = sample.viewHeight
         probe?.measured(sample, in: ObjectIdentifier(model))
         model.sampled(sample)
         if tracker.jumping {
@@ -383,8 +397,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             tracker.followTarget = nil
             tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
-            if sample.distanceFromEnd < -ScrollSample.epsilon, model.follow.following,
-                !tracker.userScrolling
+            if ScrollTracker.pastEnd(sample) > ScrollSample.epsilon, model.follow.following,
+                !tracker.userScrolling, !resized
             {
                 backOntoEnd(proxy)
             } else {
@@ -395,7 +409,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             model.arrivals != tracker.arrivalsAtStart
         {
             follow(sample, glider, proxy)
-        } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
+        } else if model.follow.following, morePasses {
             tracker.passes += 1
             pass(proxy)
         } else if model.follow.gliding {
@@ -434,9 +448,15 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// shorter; or the content shrank under the view. The scroll view keeps an offset past
     /// its content, so the view goes back onto the end at once.
     private func backOntoEnd(_ proxy: ScrollViewProxy) {
-        guard place != nil || tracker.passes < ScrollTracker.maxPasses else { return }
+        guard morePasses else { return }
         tracker.passes += 1
         pass(proxy)
+    }
+
+    /// A pass that places the view moves it only to where the end was measured, so each
+    /// new measure may take another; a scroll to a row is given `maxPasses`.
+    private var morePasses: Bool {
+        place != nil || tracker.passes < ScrollTracker.maxPasses
     }
 
     /// Another scroll to the end, at once. Where the view can be placed, it goes to the end
