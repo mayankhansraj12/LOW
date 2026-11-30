@@ -1,0 +1,118 @@
+import AppKit
+import LowClient
+import LowModels
+import LowProtocol
+import SwiftUI
+import Testing
+
+@testable import LowUI
+
+/// While the view follows, a reply that grows or shrinks a long way leaves it on the end:
+/// never short of it and never past it, with no space below the last line (7.6).
+@MainActor
+@Suite("The transcript keeps to its end")
+struct TranscriptFollowTests {
+    @Test("a reply that grows a lot while following leaves the view on the end")
+    func grows() {
+        for glides in [true, false] {
+            let (session, hosted) = shown(glides: glides)
+            defer { hosted.close() }
+            var seq = session.seq
+            for lines in [34, 121] {
+                seq += 1
+                session.apply(reply(lines, seq: seq))
+                settle(hosted, session.transcript, "grown to \(lines), glides \(glides)")
+            }
+        }
+    }
+
+    @Test("a reply that shrinks a lot while following leaves the view on the end")
+    func shrinks() {
+        for glides in [true, false] {
+            let (session, hosted) = shown(glides: glides)
+            defer { hosted.close() }
+            var seq = session.seq
+            for lines in [121, 3] {
+                seq += 1
+                session.apply(reply(lines, seq: seq))
+                settle(hosted, session.transcript, "cut to \(lines), glides \(glides)")
+            }
+        }
+    }
+
+    @Test("a jump lands on the end, never past it, though the rows below were estimates")
+    func jumpLands() {
+        let (session, hosted) = shown(glides: true)
+        defer { hosted.close() }
+        let t = session.transcript
+        for distance: Int32 in [400, 4000] {
+            hosted.wheel(distance, times: 10)
+            #expect(!t.follow.following)
+            t.jumpToLatest()
+            settle(hosted, t, "a jump from \(distance)")
+            // Up again from there: the view moves and stops following.
+            hosted.wheel(300, times: 2)
+            #expect(!t.follow.following, "after a jump from \(distance)")
+        }
+    }
+
+    /// Waits for the view to stop moving, then checks it is on the end, following.
+    func settle(_ hosted: HostedView, _ t: TranscriptModel, _ what: String) {
+        var last = hosted.offset
+        var still = 0
+        let end = Date().addingTimeInterval(4)
+        while still < 30 && Date() < end {
+            hosted.pump(1)
+            still = abs(hosted.offset - last) < 0.01 ? still + 1 : 0
+            last = hosted.offset
+        }
+        #expect(
+            abs(hosted.distanceFromEnd) <= 0.5, "\(what): \(hosted.distanceFromEnd) from the end")
+        #expect(t.follow.following, "\(what)")
+    }
+
+    /// 400 rows of very different heights, so the lazy stack's estimates are wrong, and a
+    /// reply streaming at the end; shown at its end.
+    func shown(glides: Bool) -> (SessionModel, HostedView) {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        var cells = (0..<399).map { (i: Int) -> Cell in
+            guard i % 3 == 0 else {
+                return Cell(index: i, version: 1, kind: .notice, level: .info, text: "notice \(i)")
+            }
+            let lines: [String] = (0...(i * 7 % 30)).map { "line \($0) of \(i)" }
+            return Cell(
+                index: i, version: 1, kind: .user, text: lines.joined(separator: "\n"),
+                item: ItemID(i))
+        }
+        cells.append(
+            Cell(
+                index: 399, version: 1, kind: .assistant, blocks: paragraphs(4), streaming: true))
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: cells.count, cells: cells,
+                status: Status(busy: true, model: "m")))
+        let hosted = HostedView(
+            TranscriptView(model: session.transcript)
+                .environment(\.transcriptGlidesAnyway, glides),
+            height: 600, onScreen: true)
+        hosted.pump(20)
+        #expect(hosted.wait { abs(hosted.distanceFromEnd) <= 0.5 }, "\(hosted.distanceFromEnd)")
+        return (session, hosted)
+    }
+
+    func paragraphs(_ n: Int) -> [Block] {
+        (0..<n).map { Block(.paragraph, [Span("streamed line \($0)")]) }
+    }
+
+    /// The reply, now `lines` paragraphs long.
+    func reply(_ lines: Int, seq: Int) -> SessionUpdate {
+        let blocks = paragraphs(lines)
+        return SessionUpdate(
+            id: "s", seq: seq,
+            cells: [
+                .blocks(
+                    index: 399, version: 10 + seq, from: 0, blocks: blocks,
+                    textLen: lines * 16, streaming: true)
+            ])
+    }
+}
