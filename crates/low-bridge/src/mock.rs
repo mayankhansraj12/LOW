@@ -564,6 +564,23 @@ impl Provider for Scripted {
         Ok(self.listed.clone())
     }
 
+    /// Claude's limits, like the providers' own mock: images and PDFs as the session's
+    /// capabilities say, else as the script lists the model (text only when unlisted).
+    fn input_limits(
+        &self,
+        model: &str,
+        caps: Option<&low_types::Capabilities>,
+    ) -> low_types::InputLimits {
+        let mut l = low_providers::anthropic::input_limits("claude-mock", None);
+        l.route = low_types::Route::Other;
+        let id = model.split_once('/').map_or(model, |(_, id)| id);
+        let listed = self.listed.iter().find(|m| m.id == id).map(|m| &m.caps);
+        let caps = caps.or(listed);
+        l.vision = caps.is_some_and(|c| c.vision);
+        l.pdf = caps.is_some_and(|c| c.pdf);
+        l
+    }
+
     async fn stream(
         &self,
         req: ChatRequest,
@@ -946,5 +963,24 @@ mod tests {
             matches!(last, Some(Err(ProviderError::Cancelled))),
             "{last:?}"
         );
+    }
+
+    #[test]
+    fn a_listed_vision_model_takes_images_and_pdfs_and_an_unlisted_one_text() {
+        let mut seeing = ModelInfo::simple("eyes", 32_768);
+        seeing.caps.vision = true;
+        seeing.caps.pdf = true;
+        let p = Scripted {
+            replies: Mutex::new(VecDeque::new()),
+            calls: AtomicU64::new(0),
+            listed: vec![seeing],
+        };
+        let l = p.input_limits("mock/eyes", None);
+        assert!(l.vision && l.pdf);
+        let l = p.input_limits("mock/plain", None);
+        assert!(!l.vision && !l.pdf);
+        // The session's own capabilities win over the listing.
+        let l = p.input_limits("mock/eyes", Some(&low_types::Capabilities::default()));
+        assert!(!l.vision && !l.pdf);
     }
 }
