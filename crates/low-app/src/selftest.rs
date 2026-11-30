@@ -867,6 +867,11 @@ impl Screens {
                 Some(false)
             }
             (Case::Review, 3) => {
+                // Review mode shows, its motion ended, before it is left: leaving at once
+                // would turn the inspector's slide round mid-way, past the settle time.
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
                 shell.dispatch(AppAction::Ui(UiAction::Review(ReviewAction::Mode(false))));
                 Some(false)
             }
@@ -893,6 +898,12 @@ impl Screens {
                     .and_then(|id| shell.view(&id))
                     .is_none_or(|v| !v.state.busy);
                 let ready = shows_first && first_view == ViewMode::Rich && background_done;
+                // Review mode's comings and goings slide the inspector: its idle window
+                // starts once they have ended.
+                if case == Case::Review && crate::ui::motion::Motion::last_live(ctx).transitions > 0
+                {
+                    return None;
+                }
                 if case == Case::Launch {
                     ready.then_some(())?;
                     shell.start_intro();
