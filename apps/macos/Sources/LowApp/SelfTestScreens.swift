@@ -56,6 +56,7 @@ extension SelfTest {
             case "usage": result = await usageCase()
             case "settle": result = await settleCase(session)
             case "launch": result = await launchCase(session)
+            case "switch": result = await switchCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")
             }
             result.name = name

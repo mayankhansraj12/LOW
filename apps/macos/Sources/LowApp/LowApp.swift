@@ -54,6 +54,7 @@ struct LowApp: App {
     var body: some Scene {
         Window("LOW", id: "main") {
             RootView(model: model)
+                .environment(\.transcriptProbe, selfTest?.probe)
                 .environment(launch)
                 .overlay { LaunchOverlay(stage: launch, look: model.look) }
                 // A change of theme cross-fades the window (plan-frontier 1.7 #19).

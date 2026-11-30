@@ -41,6 +41,10 @@ import LowUI
 ///   its end (at most `intro_max_ms`, 2200), and what it left live afterwards: its overlay
 ///   still in the window, or still playing (`low_view::selftest::Report`). Measured by the
 ///   `launch` case; 0 and 0 when it did not run.
+/// - `switch_ms`, `switch_reparsed`: the `switch` case's median switch from the click to
+///   its biggest session drawn at its end (at most `low_view::selftest::SWITCH_MAX_MS`),
+///   and the messages a switch back to a kept session parsed again (0 to pass); left out
+///   when it did not run (`SelfTestSwitch.swift`).
 @MainActor final class SelfTest {
     let model: AppModel
     let options: LaunchOptions
@@ -49,6 +53,12 @@ import LowUI
     /// What the `launch` case measured.
     var launchMs: Double = 0
     var launchLive = 0
+    /// What the `switch` case measured: the median switch to its biggest session, and the
+    /// messages a switch back to a kept session parsed again.
+    var switchMs: Double?
+    var switchReparsed = 0
+    /// The window's transcripts report to it, for the `switch` case.
+    let probe: TranscriptProbe? = TranscriptProbe()
     private var firstFrameMs: Double?
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
     private var wakeups = 0
@@ -78,7 +88,7 @@ import LowUI
 
     func run() async {
         // A real host may first have to start on a slow machine.
-        let limit: Duration = options.demo ? .seconds(30) : .seconds(60)
+        let limit: Duration = options.demo ? .seconds(30) : .seconds(90)
         let watchdog = Task { @MainActor in
             try? await Task.sleep(for: limit)
             if !Task.isCancelled {
@@ -130,6 +140,9 @@ import LowUI
             ("launch_ms", number(launchMs, digits: 0)),
             ("launch_live", "\(launchLive)"),
         ]
+        if let switchMs {
+            shared.append(("switch_ms", number(switchMs, digits: 0)))
+        }
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")
             shared.append(("cases", "[" + list + "]"))
@@ -149,9 +162,10 @@ import LowUI
                 ("term_idle_events", "[" + termIdle.kinds.map(quoted).joined(separator: ",") + "]"),
                 ("jump_distance", number(jump.distance, digits: 1)),
                 ("jump_pill", jump.pill ? "true" : "false"),
-            ],
+            ] + (switchMs == nil ? [] : [("switch_reparsed", "\(switchReparsed)")]),
             ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok
-                && cases.allSatisfy(\.ok))
+                && cases.allSatisfy(\.ok) && (switchMs ?? 0) <= Self.switchMaxMs
+                && switchReparsed == 0)
     }
 
     /// The session the test talks to, selected and shown in the window. `nil` once the

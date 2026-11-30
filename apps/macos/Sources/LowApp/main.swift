@@ -30,7 +30,7 @@ struct LaunchOptions: Sendable {
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
     static let selfTestCaseNames = [
         "workspace", "terminal", "models", "settings", "usage", "background", "settle",
-        "launch",
+        "launch", "switch",
     ]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
@@ -84,7 +84,7 @@ struct LaunchOptions: Sendable {
           --fixture     the fixture to replay: a name such as chat_basic, or a .jsonl path
           --pace-ms     milliseconds between replayed notifications (default 30)
           --case        with --self-test: also hold a screen still and count host updates
-                        (workspace, terminal, models, settings, background, or all;
+                        (workspace, terminal, models, settings, background, switch, or all;
                         repeatable)
         """
 }
