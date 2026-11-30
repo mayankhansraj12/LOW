@@ -39,8 +39,9 @@ public struct StatusBarView: View {
     }
 }
 
-/// The left side of the status line. Its time counts from `phase_since`; a timeline
-/// redraws it once a second, and exists only while the line shows a time.
+/// The left side of the status line. Its time counts from `phase_since` on the
+/// environment's clock; a timeline redraws it every second (every minute while it waits
+/// for an approval), and exists only while the line shows a time.
 struct StatusLineView: View {
     let model: StatusModel
     @Environment(\.look) private var look
@@ -53,11 +54,11 @@ struct StatusLineView: View {
                 .lineLimit(1)
                 .accessibility(A11yDescriptor(.status, A11y.text(hint)), grouping: .combine)
         } else if model.ticks {
-            TimelineView(.periodic(from: model.phaseSince, by: 1)) { context in
-                StatusLineText(line: model.line(at: context.date))
+            TimelineView(.periodic(from: model.phaseSince, by: model.tickSeconds)) { _ in
+                StatusLineText(line: model.line())
             }
         } else {
-            StatusLineText(line: model.line(at: Date()))
+            StatusLineText(line: model.line())
         }
     }
 }

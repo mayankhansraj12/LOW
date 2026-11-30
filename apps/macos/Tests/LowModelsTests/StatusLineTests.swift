@@ -54,7 +54,9 @@ struct StatusLineTests {
                 " · 0:03", true
             ),
             (.tool("read src/lib.rs"), 0, .spinner, "Running read src/lib.rs", " · 0:00", true),
-            (.approval, 42, .approval, "Waiting for your approval", " · 0:42 this turn", false),
+            (.approval, 42, .approval, "Waiting for your approval", " · just now", false),
+            (.approval, 240, .approval, "Waiting for your approval", " · 4 min", false),
+            (.approval, 3725, .approval, "Waiting for your approval", " · 1 h 2 min", false),
             (.question, 8, .question, "Waiting for your answer", "", false),
         ]
         for (activity, secs, glyph, text, detail, stops) in rows {
@@ -136,9 +138,38 @@ struct StatusLineTests {
         let waiting = try #require(
             tools.status.line(at: tools.status.phaseSince.addingTimeInterval(42.6)))
         #expect(waiting.glyph == .approval)
-        #expect(waiting.spoken == "Waiting for your approval · 0:42 this turn")
+        #expect(waiting.spoken == "Waiting for your approval · just now")
+        #expect(tools.status.tickSeconds == 60)
         #expect(!waiting.stops)
         #expect(tools.status.meter?.label == "2.6K / 32.8K · re-read ~6 s")
+    }
+
+    /// Bug 5 of the design pass: "62:46:42 this turn". The time is the phase's, on the
+    /// environment's clock, in words that change once a minute.
+    @Test("the status line reads \"Waiting for your approval · 4 min\" from the phase start")
+    func waitedFromThePhase() {
+        let now = Date(timeIntervalSince1970: 1_795_773_600)
+        let model = StatusModel(session: Kit.id, client: FakeHost(), env: .testing(now: now))
+        let since = Int(now.timeIntervalSince1970 * 1000) - 4 * 60_000 - 5000
+        model.reset(
+            Kit.state(
+                Status(busy: true, phase: .waiting, phaseSinceMs: since, model: "local/m"),
+                pending: [Self.edit]))
+        #expect(model.now == now)
+        #expect(model.line()?.spoken == "Waiting for your approval · 4 min")
+        #expect(model.ticks && model.tickSeconds == 60)
+        // Another phase starts the count again, and counts seconds.
+        let tool = Int(now.timeIntervalSince1970 * 1000) - 12_000
+        model.apply(
+            Kit.update(
+                1, status: Status(busy: true, phase: .tool, phaseLabel: "bash ls", phaseSinceMs: tool,
+                    model: "local/m"), pending: []))
+        #expect(model.line()?.spoken == "Running ls · 0:12")
+        #expect(model.tickSeconds == 1)
+        #expect(StatusFormat.waited(59.9) == "just now")
+        #expect(StatusFormat.waited(60) == "1 min")
+        #expect(StatusFormat.waited(3599) == "59 min")
+        #expect(StatusFormat.waited(226_002) == "62 h 46 min")
     }
 
     @Test("Esc stops only while a turn runs")

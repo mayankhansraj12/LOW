@@ -100,6 +100,17 @@ public enum StatusFormat {
         return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
+    /// How long something has waited for the user, in calm words that change once a
+    /// minute: `just now` below a minute, then `4 min`, then as `elapsed` from an hour (`1
+    /// h 2 min`). A clock that ticks seconds at the user is a nag (bug 5 of the design
+    /// pass).
+    public static func waited(_ secs: Double) -> String {
+        let s = secs.isFinite ? Int(min(max(secs, 0), 1e12).rounded(.down)) : 0
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(s / 60) min" }
+        return elapsed(Double(s))
+    }
+
     private enum Estimate {
         case seconds(Int)
         /// Tenths of a minute, from 1 to 10 minutes.
@@ -211,6 +222,47 @@ public enum StatusFormat {
     private static func pad(_ n: Int, _ width: Int) -> String {
         let digits = String(n)
         return String(repeating: "0", count: max(0, width - digits.count)) + digits
+    }
+}
+
+// MARK: - The plan shelf (plan-design-pass 2.3)
+
+/// The composer's top shelf while the session has a plan: the step's place, "Step 4 of 5",
+/// then its text; progress is "3 done". One counting convention: a place reads "Step n of
+/// m", progress reads "k done", and neither is a bare "3 of 5".
+public struct PlanShelf: Hashable, Sendable {
+    /// The glyph: in progress or pending; `done` when all steps are done.
+    public var status: TodoStatus
+    /// "Step 4 of 5"; empty when all are done.
+    public var place: String
+    /// The step's text, or "All 5 steps done".
+    public var text: String
+    public var done: Int
+    public var total: Int
+
+    /// "3 done".
+    public var progress: String { "\(done) done" }
+
+    /// What the shelf reads: "Step 4 of 5 · Update the parser test's expectation".
+    public var line: String { place.isEmpty ? text : "\(place) · \(text)" }
+
+    /// The shelf of a plan: the step in progress, else the first not done, else all done;
+    /// none without to-dos.
+    public static func of(_ todos: [Todo]) -> PlanShelf? {
+        guard !todos.isEmpty else { return nil }
+        let done = todos.filter { $0.status == .done }.count
+        let at =
+            todos.firstIndex { $0.status == .inProgress }
+            ?? todos.firstIndex { $0.status != .done }
+        guard let at else {
+            return PlanShelf(
+                status: .done, place: "", text: "All \(todos.count) steps done", done: done,
+                total: todos.count)
+        }
+        return PlanShelf(
+            status: todos[at].status == .inProgress ? .inProgress : .pending,
+            place: "Step \(at + 1) of \(todos.count)", text: todos[at].text, done: done,
+            total: todos.count)
     }
 }
 

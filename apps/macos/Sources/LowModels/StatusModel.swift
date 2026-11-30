@@ -70,14 +70,18 @@ public enum ChatActivity: Hashable, Sendable {
         }
     }
 
-    /// The line shows a time that counts from the phase's start, so it changes every
-    /// second while it is on screen.
+    /// The line shows a time that counts from the phase's start, so it changes while it
+    /// is on screen: every `tickSeconds`.
     public var showsClock: Bool {
         switch self {
         case .waiting, .thinking, .writing, .tool, .approval, .compacting: true
         case .fresh, .done, .loading, .reading, .question, .queued, .approvalLent: false
         }
     }
+
+    /// How often the time changes: once a minute while it waits for the user ("4 min"),
+    /// else once a second ("0:12").
+    public var tickSeconds: Double { self == .approval ? 60 : 1 }
 }
 
 /// The glyph before the status line's text.
@@ -186,9 +190,10 @@ public struct ChatStatusLine: Hashable, Sendable {
             return ChatStatusLine(
                 glyph: .spinner, text: "Running \(what)", detail: clock, stops: true)
         case .approval:
+            // Counted from the phase's start, in words that change once a minute (bug 5).
             return ChatStatusLine(
-                glyph: .approval, text: "Waiting for your approval", detail: clock + " this turn",
-                stops: false)
+                glyph: .approval, text: "Waiting for your approval",
+                detail: " · " + StatusFormat.waited(elapsed), stops: false)
         case .question:
             return ChatStatusLine(
                 glyph: .question, text: "Waiting for your answer", detail: "", stops: false)
@@ -362,8 +367,9 @@ public struct ContextSummary: Hashable, Sendable {
 
 /// The chat status line and the context meter of one session (5.18): what the session is
 /// doing, its speeds or cost, and how full its context is. The time in the line counts from
-/// `Status.phase_since_ms`; the view redraws it once a second, and only while the line
-/// shows a time (`ticks`). Nothing here runs on a timer.
+/// `Status.phase_since_ms` on the environment's clock; the view redraws it every
+/// `tickSeconds`, and only while the line shows a time (`ticks`). Nothing here runs on a
+/// timer.
 @MainActor @Observable public final class StatusModel: SessionPart {
     public private(set) var status: Status?
     /// Approvals and questions waiting, oldest first: whether `waiting` is for an approval
@@ -405,8 +411,18 @@ public struct ContextSummary: Hashable, Sendable {
         Date(timeIntervalSince1970: Double(status?.phaseSinceMs ?? 0) / 1000)
     }
 
-    /// The line shows a time that changes every second.
+    /// The line shows a time that changes while it is on screen.
     public var ticks: Bool { activity?.showsClock ?? false }
+
+    /// How often the line's time changes: every second, or every minute while it waits for
+    /// an approval.
+    public var tickSeconds: Double { activity?.tickSeconds ?? 1 }
+
+    /// Now, on the environment's clock (the fixtures' fixed clock in tests and captures).
+    public var now: Date { env.clock.now() }
+
+    /// The left side of the line now, on the environment's clock.
+    public func line() -> ChatStatusLine? { line(at: now) }
 
     /// The left side of the line at a moment.
     public func line(at now: Date) -> ChatStatusLine? {

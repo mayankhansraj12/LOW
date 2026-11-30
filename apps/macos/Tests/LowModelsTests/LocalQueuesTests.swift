@@ -87,7 +87,7 @@ struct LocalQueuesTests {
                 == "Waiting for your approval · the model is serving another session")
         // A cloud model is never queued.
         model.reset(DockTestKit.state(Status(busy: true, phase: .waiting, model: "openai/gpt")))
-        #expect(model.line(at: Date())?.spoken.hasSuffix("this turn") == true)
+        #expect(model.line(at: Date())?.spoken.hasSuffix("another session") == false)
     }
 
     @Test("before sending, the status line prices reading the conversation again")
