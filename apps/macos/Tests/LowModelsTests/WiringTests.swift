@@ -236,6 +236,25 @@ struct WiringTests {
         #expect(model.inspector.rewind?.to == 1)
     }
 
+    @Test("deleting a review comment offers Undo in a toast, which brings it back")
+    func undoCommentDelete() async throws {
+        let (_, app, model) = try await app()
+        let inspector = model.inspector
+        inspector.beginComment("src/lexer.rs", line: 40, code: "")
+        inspector.setCommentText("why here?")
+        inspector.saveComment()
+        let draft = try #require(inspector.drafts.first)
+        inspector.dropComment(draft)
+        #expect(inspector.drafts.isEmpty)
+        let toast = try #require(app.toasts.last)
+        #expect(toast.title == "Comment deleted")
+        let action = try #require(toast.action)
+        #expect(action.label == "Undo")
+        await app.perform(action, from: toast.id)
+        #expect(inspector.drafts == [draft])
+        #expect(!app.toasts.contains { $0.id == toast.id })
+    }
+
     @Test("the plan strip opens the inspector on Plan")
     func planStrip() async throws {
         let (_, app, model) = try await app()

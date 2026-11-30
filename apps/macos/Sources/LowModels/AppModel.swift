@@ -37,12 +37,14 @@ public struct Toast: Identifiable, Hashable, Sendable {
         case insertMessage(SessionID, String)
         /// "Use in this session": a model just made the default, for the session on screen.
         case useModel(SessionID, String)
+        /// "Undo": a review comment just deleted, back among the session's drafts.
+        case restoreComment(SessionID, ReviewComment)
 
         /// The button's words.
         public var label: String {
             switch self {
             case .show, .showDownloads: "Show"
-            case .unarchive: "Undo"
+            case .unarchive, .restoreComment: "Undo"
             case .newSession: "New session"
             case .startSession: "Start a session"
             case .insertMessage: "Insert the old message"
@@ -446,6 +448,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.terminal.onLeftOut = leftOut
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
+            }
+            model.inspector.onCommentDropped = { [weak self, id = model.id] comment in
+                self?.toast(
+                    Toast(
+                        id: 0, kind: .info, title: "Comment deleted",
+                        action: .restoreComment(id, comment)))
             }
             model.onSessionRequest = { [weak self] request in
                 Task { await self?.request(request) }
@@ -1347,6 +1355,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             sessions.model(for: id)?.composer.insertText(text)
         case .useModel(let id, let model):
             if let ref = ModelRef(model) { await setModel(ref, for: id) }
+        case .restoreComment(let id, let comment):
+            sessions.model(for: id)?.inspector.restoreComment(comment)
         }
     }
 

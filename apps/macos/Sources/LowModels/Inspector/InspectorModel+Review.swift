@@ -333,10 +333,20 @@ extension InspectorModel {
     /// The words of the open field: what was typed, else the draft's.
     public var composingText: String { typed ?? composing?.text ?? "" }
 
-    /// The close button of a saved comment: dropped.
+    /// The close button of a saved comment: dropped, and a toast offers "Undo".
     public func dropComment(_ comment: ReviewComment) {
+        let had = drafts.contains { $0.id == comment.id }
         drafts.removeAll { $0.id == comment.id }
         if composing?.id == comment.id { composing = nil }
+        if had { onCommentDropped?(comment) }
+    }
+
+    /// The toast's "Undo" after a comment was deleted: it is back as a draft, unless one
+    /// was saved at its place since.
+    public func restoreComment(_ comment: ReviewComment) {
+        guard !drafts.contains(where: { $0.id == comment.id }) else { return }
+        drafts.append(comment)
+        sortDrafts()
     }
 
     /// A draft in the drafts popover clicked: its hunk opened and scrolled to.

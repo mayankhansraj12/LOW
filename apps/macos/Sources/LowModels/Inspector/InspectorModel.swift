@@ -157,6 +157,8 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
     /// Set by the app: a toast after a revert or a rewind ("Rewound · 2 files restored").
     @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
+    /// Set by the app: a saved comment was deleted, so a toast offers to undo it.
+    @ObservationIgnored public var onCommentDropped: (@MainActor (ReviewComment) -> Void)?
 
     @ObservationIgnored let session: SessionID
     @ObservationIgnored let client: any LowClient
