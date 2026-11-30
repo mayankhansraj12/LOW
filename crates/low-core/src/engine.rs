@@ -400,7 +400,8 @@ const COMPACT_INSTRUCTION: &str = "The conversation history is about to be clear
 Write a summary that lets you continue the work without it. Use exactly these sections:\n\
 ## Goal\n## User instructions (verbatim)\n## State: done / in progress / next\n## Decisions and reasons\n\
 ## Files changed (path: what)\n## Facts from files read (path:lines: fact)\n## Commands that mattered and their outcome\n\
-## Open problems\nBe specific and brief. Do not call any tools.";
+## Open problems\nBe specific and brief. Keep the handles of the evidence you cite (`#6.3`), so \
+it can be recalled. Do not call any tools.";
 
 enum TurnEnd {
     Interrupted { partial: String },
@@ -718,7 +719,8 @@ fn system_prompt(
     if child {
         crate::prompt::build_child(profile, env, memory)
     } else {
-        let skills_index = crate::skills::index(&cfg.skills);
+        let skills_index =
+            crate::skills::index(&crate::skills::for_profile(&cfg.skills, &cfg.profile));
         crate::prompt::build(
             profile,
             &cfg.profile,
@@ -783,12 +785,13 @@ impl Engine {
         } else {
             cfg.config.memory.budget_cloud
         };
-        let memory = crate::memory::load(
+        let memory = crate::memory::load_with(
             &cfg.paths.global_memory(),
             &cfg.cwd,
             &cfg.config.memory,
             mem_budget,
             cfg.trusted,
+            &cfg.profile.memory,
         );
         let env = crate::prompt::PromptEnv::detect(&cfg.cwd).with_identity(identity_of(&cfg));
         let system = system_prompt(
@@ -807,6 +810,9 @@ impl Engine {
         let mut perms =
             Permissions::new(&cfg.config.permissions, cfg.mode, &cfg.cwd, cfg.auto_basis);
         perms.add_readable(&session_dir);
+        if let Some(dir) = cfg.profile.edits_only_in() {
+            perms.edits_only_in(std::path::Path::new(dir));
+        }
         if let Some(child) = &extras.child {
             for rule in &child.granted {
                 perms.grant_session(rule.clone());
@@ -987,8 +993,15 @@ impl Engine {
                 child.tools.iter().any(|n| n == t.name()) && !CHILD_NEVER.contains(&t.name())
             });
         }
-        if crate::subagent::offered(&cfg.config, cfg.kind, extras.child.is_some()) {
+        if crate::subagent::offered(&cfg.config, cfg.kind, extras.child.is_some())
+            && cfg.profile.offers("task")
+        {
             tools.push(Arc::new(tools::Task));
+        }
+        // The skills the system prompt lists, loaded by name (a sub-agent has no index).
+        let skills = crate::skills::for_profile(&cfg.skills, &cfg.profile);
+        if !skills.is_empty() && extras.child.is_none() {
+            tools.push(Arc::new(tools::SkillTool::new(skills)));
         }
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         let mut stamp = 0;
@@ -1785,12 +1798,13 @@ impl Engine {
         } else {
             self.cfg.config.memory.budget_cloud
         };
-        let memory = crate::memory::load(
+        let memory = crate::memory::load_with(
             &self.cfg.paths.global_memory(),
             &self.cfg.cwd,
             &self.cfg.config.memory,
             budget,
             self.cfg.trusted,
+            &self.cfg.profile.memory,
         );
         let env =
             crate::prompt::PromptEnv::detect(&self.cfg.cwd).with_identity(identity_of(&self.cfg));
@@ -4200,6 +4214,40 @@ impl Engine {
                         error_result(&call.id, "Interrupted.")
                     }
                 };
+            }
+            "recall" => {
+                let out = match tools::recall_handle(&call.input) {
+                    Ok(handle) => match crate::refs::recall(self.ctx.items(), &handle) {
+                        Some(text) => {
+                            let lines = text.lines().count();
+                            tools::ToolOutput::ok(text).with_detail(format!("{lines} lines"))
+                        }
+                        None => tools::ToolOutput {
+                            text: format!(
+                                "Nothing in this conversation has the handle {handle}. Handles \
+                                 are written on each tool result's first line, like [#6.3]."
+                            ),
+                            is_error: true,
+                            ..Default::default()
+                        },
+                    },
+                    Err(e) => tools::ToolOutput {
+                        text: e.to_string(),
+                        is_error: true,
+                        ..Default::default()
+                    },
+                };
+                let admitted = self.ctx.admit(&call.name, &call.id, &out);
+                let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
+                finish(
+                    self,
+                    !out.is_error,
+                    String::new(),
+                    out.detail.clone(),
+                    admitted.tokens,
+                    spilled,
+                );
+                return admitted.block;
             }
             "task" => {
                 let out = self.run_task(&call, cancel, stats).await;
@@ -9298,7 +9346,11 @@ mod tests {
                     tool_use_id,
                     content,
                     is_error,
-                } if tool_use_id == call => Some((low_types::result_text(content), *is_error)),
+                } if tool_use_id == call => {
+                    // Without the handle line every result starts with.
+                    let text = low_types::result_text(content);
+                    Some((low_types::Handle::strip(&text).1.to_string(), *is_error))
+                }
                 _ => None,
             })
             .expect("the result was sent")

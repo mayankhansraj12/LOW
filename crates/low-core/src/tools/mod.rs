@@ -10,6 +10,7 @@ mod fetch;
 mod fs;
 mod grep;
 mod meta;
+mod skill;
 mod task;
 mod todo;
 
@@ -19,6 +20,7 @@ pub use fetch::Fetch;
 pub use fs::{Glob, Read, Write};
 pub use grep::Grep;
 pub use meta::{Ask, ExitPlan};
+pub use skill::{Recall, SkillTool, recall_handle};
 pub use task::Task;
 pub use todo::{TodoTool, number as todo_number, render as todo_render};
 
@@ -269,6 +271,7 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
         Arc::new(Glob),
         Arc::new(Grep),
         Arc::new(Read),
+        Arc::new(Recall),
         Arc::new(TodoTool),
         Arc::new(Write),
     ];
@@ -276,11 +279,13 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
     v
 }
 
-/// The built-in tools a session of `profile` offers, sorted by name (KIT filters them by
-/// the profile's `tools`). Until then, every built-in, so no request changes.
+/// The built-in tools a session of `profile` offers, sorted by name: those its `tools`
+/// name (every one when it names none), and `recall`, which only reads the conversation.
 pub fn registry_for(profile: &crate::profiles::ProfileSpec) -> Vec<Arc<dyn Tool>> {
-    let _ = profile;
     registry()
+        .into_iter()
+        .filter(|t| t.name() == "recall" || profile.offers(t.name()))
+        .collect()
 }
 
 /// The longest label kept, in characters; a longer one is cut at a word, with "…".
@@ -508,6 +513,26 @@ mod tests {
         assert_eq!(
             Task.title(&serde_json::json!({"description": "Find the parser"})),
             "task Find the parser"
+        );
+    }
+
+    #[test]
+    fn a_profile_offers_the_tools_it_names_and_recall() {
+        let names = |p: &crate::profiles::ProfileSpec| {
+            registry_for(p)
+                .iter()
+                .map(|t| t.name().to_string())
+                .collect::<Vec<_>>()
+        };
+        let [code, general, research] = crate::profiles::builtin().try_into().unwrap();
+        let all: Vec<String> = registry().iter().map(|t| t.name().to_string()).collect();
+        assert_eq!(names(&code), all);
+        assert_eq!(names(&general), all);
+        assert_eq!(
+            names(&research),
+            [
+                "ask", "fetch", "glob", "grep", "read", "recall", "todo", "write"
+            ]
         );
     }
 

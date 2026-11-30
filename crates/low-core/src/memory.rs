@@ -1,7 +1,8 @@
 //! Memory files: standing instructions loaded into the system prompt at epoch start.
 //!
 //! Order: global `<config>/LOW.md`; then from the git root down to the working directory,
-//! the first of `LOW.md` / `AGENTS.md` (configurable) in each directory; then `LOW.local.md`.
+//! the first of `LOW.md` / `AGENTS.md` (configurable) in each directory; then `LOW.local.md`;
+//! then the files the session's profile names ([`load_with`]).
 //! Lines of the form `@path` import another file (depth <= 3). In a folder the user has
 //! not trusted ([`crate::trust`]) the folder's own files import nothing: their `@path`
 //! lines stay as they are, so a cloned repository cannot pull other files of the computer
@@ -85,9 +86,29 @@ pub fn load(
     budget: u32,
     trusted: bool,
 ) -> Vec<MemoryFile> {
+    load_with(global, cwd, cfg, budget, trusted, &[])
+}
+
+/// [`load`], then the files a profile names (`memory = ["STYLE.md"]`), relative to `cwd`
+/// and inside it, each once. Like the folder's own files, they import only when trusted.
+pub fn load_with(
+    global: &Path,
+    cwd: &Path,
+    cfg: &MemoryConfig,
+    budget: u32,
+    trusted: bool,
+    extra: &[String],
+) -> Vec<MemoryFile> {
+    let mut paths = discover(global, cwd, cfg);
+    for name in extra {
+        let p = crate::tools::resolve(cwd, name);
+        if p.starts_with(cwd) && p.is_file() && !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
     let mut left = budget;
     let mut out = Vec::new();
-    for path in discover(global, cwd, cfg) {
+    for path in paths {
         let Ok(raw) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -173,6 +194,30 @@ mod tests {
         assert!(tiny[0].truncated);
         let r = render(&files, &sub);
         assert!(r.contains("<memory file=\"LOW.md\">"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_profile_s_files_come_last_once_and_only_from_the_folder() {
+        let root = std::env::temp_dir().join(format!("low-mem-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("LOW.md"), "Rules.").unwrap();
+        std::fs::write(root.join("docs/STYLE.md"), "Short sentences.").unwrap();
+        let extra = ["docs/STYLE.md", "LOW.md", "../outside.md", "missing.md"].map(String::from);
+        let files = load_with(
+            &root.join("none.md"),
+            &root,
+            &MemoryConfig::default(),
+            2000,
+            false,
+            &extra,
+        );
+        let names: Vec<String> = files
+            .iter()
+            .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["LOW.md", "STYLE.md"]);
         std::fs::remove_dir_all(&root).ok();
     }
 

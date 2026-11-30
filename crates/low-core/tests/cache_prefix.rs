@@ -2,7 +2,8 @@
 //!
 //! A scripted session runs through tool loops (parallel calls, reasoning with and without
 //! words), a permission-mode reminder, an effort change, a queued message, a rewind, a
-//! message with an image and a steer while tools run, with the real Responses (ChatGPT
+//! message with an image, a steer while tools run and a skill load (every result with its
+//! handle line, the skills index in block B), with the real Responses (ChatGPT
 //! plan) and Anthropic adapters against a scripted server on 127.0.0.1. On the Anthropic
 //! route the session offers web search, and its last turn searches: the server pauses the
 //! turn, and the next request replays the opaque search blocks as they came. Every request body is captured, and for each consecutive pair:
@@ -50,7 +51,8 @@ mod cache_prefix {
     /// What request `k` answers.
     #[derive(Clone, Copy)]
     enum Plan {
-        /// Reasoning (with words or without), then calls to `read` these files.
+        /// Reasoning (with words or without), then calls to `read` these files (a
+        /// `skill:` name loads that skill instead: [`call_of`]).
         Calls(bool, &'static [&'static str]),
         Text(&'static str),
         /// A web search the server pauses the turn after (Anthropic only).
@@ -59,7 +61,7 @@ mod cache_prefix {
 
     /// The session's requests, in order (see [`drive`]). The Anthropic route makes all of
     /// them; the others stop before [`SEARCH`].
-    const PLANS: [Plan; 17] = [
+    const PLANS: [Plan; 19] = [
         // Turn 1: four requests, one with two calls at once and wordless reasoning.
         Plan::Calls(true, &["a.txt"]),
         Plan::Calls(false, &["b.txt", "c.txt"]),
@@ -83,7 +85,10 @@ mod cache_prefix {
         // Turn 9: the user steers while the call is under way; it rides on the results.
         Plan::Calls(true, &["c.txt"]),
         Plan::Text("steered"),
-        // Turn 10: a web search, paused by the server, then the answer.
+        // Turn 10: the model loads a skill the index lists.
+        Plan::Calls(true, &["skill:house-style"]),
+        Plan::Text("styled"),
+        // Turn 11: a web search, paused by the server, then the answer.
         Plan::Search,
         Plan::Text("found it"),
     ];
@@ -97,8 +102,10 @@ mod cache_prefix {
     const IMAGE: usize = 12;
     /// The request the server answers slowly, so the steer comes while it runs.
     const SLOW: usize = 13;
+    /// The skill load's call.
+    const SKILL: usize = 15;
     /// The paused search.
-    const SEARCH: usize = 15;
+    const SEARCH: usize = 17;
     /// What the steer says.
     const STEER: &str = "and keep it short";
 
@@ -123,6 +130,14 @@ mod cache_prefix {
                 Route::Responses => &PLANS[..SEARCH],
                 Route::Anthropic => &PLANS,
             }
+        }
+    }
+
+    /// A call of `Plan::Calls`: `read` of a path, or `skill` of a `skill:` name.
+    fn call_of(path: &str) -> (&'static str, Value) {
+        match path.strip_prefix("skill:") {
+            Some(name) => ("skill", json!({ "name": name })),
+            None => ("read", json!({ "path": path })),
         }
     }
 
@@ -202,17 +217,18 @@ mod cache_prefix {
                 for (i, path) in files.iter().enumerate() {
                     let at = i + 1;
                     let call = format!("call_{k}_{i}");
-                    let args = json!({ "path": path }).to_string();
+                    let (name, args) = call_of(path);
+                    let args = args.to_string();
                     s += &sse(
                         json!({"type":"response.output_item.added","output_index":at,
                         "item":{"id":format!("fc_{k}_{i}"),"type":"function_call",
-                            "status":"in_progress","call_id":call,"name":"read","arguments":""}}),
+                            "status":"in_progress","call_id":call,"name":name,"arguments":""}}),
                     );
                     s += &sse(json!({"type":"response.function_call_arguments.delta",
                         "output_index":at,"delta":args}));
                     s += &sse(json!({"type":"response.output_item.done","output_index":at,
                         "item":{"id":format!("fc_{k}_{i}"),"type":"function_call",
-                            "status":"completed","call_id":call,"name":"read","arguments":args}}));
+                            "status":"completed","call_id":call,"name":name,"arguments":args}}));
                 }
             }
             Plan::Text(_) | Plan::Search => {
@@ -270,12 +286,13 @@ mod cache_prefix {
                     ],
                 );
                 for (i, path) in files.iter().enumerate() {
+                    let (name, args) = call_of(path);
                     block(
                         &mut s,
                         i + 1,
-                        json!({"type":"tool_use","id":format!("toolu_{k}_{i}"),"name":"read","input":{}}),
+                        json!({"type":"tool_use","id":format!("toolu_{k}_{i}"),"name":name,"input":{}}),
                         vec![json!({"type":"input_json_delta",
-                            "partial_json": json!({ "path": path }).to_string()})],
+                            "partial_json": args.to_string()})],
                     );
                 }
                 "tool_use"
@@ -406,6 +423,14 @@ mod cache_prefix {
         let (cwd, home) = (root.join("proj"), root.join("home"));
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::create_dir_all(&home).unwrap();
+        // A skill of the user's, which the index lists from the first request.
+        let skill = low_core::skills::user_dir(&paths(&home)).join("style");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join(low_core::skills::FILE),
+            "---\nname: house-style\ndescription: How names are written\n---\nNames are nouns.\n",
+        )
+        .unwrap();
         for (f, body) in [
             ("a.txt", "alpha\n"),
             ("b.txt", "bravo\n"),
@@ -493,6 +518,8 @@ mod cache_prefix {
             text: STEER.into(),
             queued: None,
         });
+        all.extend(until_turns(&mut rx, 1).await);
+        say("use the house style");
         all.extend(until_turns(&mut rx, 1).await);
         if search {
             say("search the web for low");
@@ -696,6 +723,19 @@ mod cache_prefix {
                 assert!(content[1].to_string().contains(STEER), "{steered}");
             }
         }
+        // Every result reaches the model with its handle first: the first call of the
+        // first turn is #1.1, and the skill's body comes back under its own.
+        let body = seen[0].body.to_string();
+        assert!(
+            body.contains("- house-style: How names are written"),
+            "the index"
+        );
+        let first = Value::from(list_of(route, &seen[1].body)).to_string();
+        assert!(first.contains("[#1.1]\\n"), "{first}");
+        let loaded = list_of(route, &seen[SKILL + 1].body);
+        let loaded = loaded.last().unwrap().to_string();
+        assert!(loaded.contains("Names are nouns."), "{loaded}");
+        assert!(loaded.contains("[#9.1]\\n"), "{loaded}");
         if route == Route::Anthropic {
             // Web search is offered from the first request, in the same place.
             let tools = seen[0].body["tools"].as_array().unwrap();
@@ -713,7 +753,7 @@ mod cache_prefix {
             assert_eq!(blocks[0]["type"], "server_tool_use");
             assert_eq!(blocks[0]["input"]["query"], "low harness");
             assert_eq!(blocks[1]["type"], "web_search_tool_result");
-            assert_eq!(blocks[1]["content"][0]["encrypted_content"], "EC16");
+            assert_eq!(blocks[1]["content"][0]["encrypted_content"], "EC18");
         }
         // What the server wrote reaches the usage events, request by request.
         let told: Vec<Usage> = events
@@ -836,11 +876,14 @@ mod cache_prefix {
                 blocks: files
                     .iter()
                     .enumerate()
-                    .map(|(i, f)| low_types::ContentBlock::ToolUse {
-                        id: format!("call_{k}_{i}"),
-                        name: "read".into(),
-                        raw: Some(json!({ "path": f }).to_string()),
-                        input: json!({ "path": f }),
+                    .map(|(i, f)| {
+                        let (name, args) = call_of(f);
+                        low_types::ContentBlock::ToolUse {
+                            id: format!("call_{k}_{i}"),
+                            name: name.into(),
+                            raw: Some(args.to_string()),
+                            input: args,
+                        }
                     })
                     .collect(),
                 stop: low_types::StopReason::ToolUse,

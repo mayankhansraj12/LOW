@@ -33,6 +33,13 @@ Edits outside the project (and the folders added with `add_dirs`) are refused in
 mode. A flagged command (below) asks in every mode but Allow everything, and is refused in
 Plan.
 
+**The Research profile** writes only under `notes/` in the session's folder, in every
+mode: an edit anywhere else is refused. Its default mode is Plan, and in Plan its notes
+are written without asking; in the other modes they follow the table. `read`, `recall`
+and `skill` only read, and the provider's web search, which LOW does not run itself, is
+offered or not for the whole conversation ([context.md](context.md)): a
+`deny = ["web_search"]` rule turns it off.
+
 ## What an approval grants
 
 An approval offers only what fits the request. Every request offers **once**. An ordinary

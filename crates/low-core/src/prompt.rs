@@ -115,6 +115,7 @@ Rules:
 - Before editing a file, read it. Make small, exact edits with the edit tool; keep the existing style.
 - Run commands with bash only when useful (build, test, git). Never run destructive commands unless asked.
 - If a tool result is truncated, the full output is in the file it names; read that file if you need more.
+- Each tool result starts with its handle, like [#6.3]. Cite evidence by its handle (#6.3) or as path:line.
 - For multi-step work keep a todo list. When finished, answer briefly: what you found or changed.
 - Before each group of tool calls, say in a few words what you are about to do.";
 
@@ -126,6 +127,7 @@ How to work:
 - Read a file before editing it. Use `edit` for precise changes (enough context to be unique) and `write` only for new files or full rewrites. Follow the existing code style, naming and structure.
 - Use `bash` for building, testing, git and other commands that need a shell. Commands are non-interactive. Never run destructive or irreversible commands (deleting data, force-pushing, changing system settings) unless the user explicitly asks.
 - Tool results that are too large are truncated; the full output is saved to the file named in the result, which you can read or grep.
+- Each tool result starts with its handle, such as `[#6.3]` (turn 6, its third tool call). Cite evidence by its handle (`#6.3`) or as `path:line`. `recall` reads an earlier message or result back by its handle, even after the conversation was compacted.
 - For tasks with several steps, keep a todo list with the `todo` tool and update it as you go.
 - If you are in plan mode, investigate and then present a plan with `exit_plan` before changing anything.
 - Ask the user only when a decision is genuinely theirs to make.
@@ -153,10 +155,27 @@ How to work:
 
 When you are done, answer with a report: what you found or concluded, with every file you rely on named as path:line. The other agent sees only that report, not your tool calls.";
 
+/// The first sentence of the prompts above: who LOW is in the `code` profile.
+const WHO_CODE: &str = "You are LOW, an AI agent harness that works on the user's computer through tools: in their project, on code, files, research and other tasks.";
+
+/// Who LOW is in the other built-in profiles, and the line each adds to the rules.
+const WHO_GENERAL: &str = "You are LOW, an assistant that works with the files in this folder: documents, data, notes and scripts.";
+const FOCUS_GENERAL: &str = "- The files here may be documents, data, notes or scripts as well as code. Say what you change in the file's own terms: a section, a row, a paragraph.";
+const WHO_RESEARCH: &str = "You are LOW, a research assistant: find, read, compare and cite.";
+const FOCUS_RESEARCH: &str = "- Your work is to find, read, compare and cite. Leave the user's files as they are: write only under `notes/` in this folder. Back every claim with its source: a handle (`#6.3`), `path:line`, or the page's address.";
+
+/// Rules of the prompts above that name tools the Research profile does not have.
+const NOT_RESEARCH: [&str; 5] = [
+    "- Before editing a file",
+    "- Run commands with bash",
+    "- Read a file before editing it.",
+    "- Use `bash` for building",
+    "- If you are in plan mode",
+];
+
 /// A session's system prompt: block A from the tool descriptions' `profile` and the
-/// session's `spec` (its identity line), block B from the environment, extra
-/// instructions, the skills index and memory. KIT makes `spec` and `skills_index` count;
-/// until then they change nothing, so no request changes.
+/// session's `spec` (who LOW is, and the rules that fit its tools); block B from the
+/// environment, the extra instructions, the skills index and memory, in that order.
 pub fn build(
     profile: Profile,
     spec: &crate::profiles::ProfileSpec,
@@ -165,12 +184,61 @@ pub fn build(
     extra: Option<&str>,
     skills_index: &str,
 ) -> System {
-    let _ = (spec, skills_index);
-    let base = match profile {
+    let rules = match profile {
         Profile::Lean => LEAN,
         Profile::Full => FULL,
     };
-    System::new(base, rest(env, memory, extra))
+    System::new(base(rules, spec), rest(env, memory, extra, skills_index))
+}
+
+/// Block A for `spec`: `rules` as they are for `code`, else with the profile's own first
+/// sentence and focus line.
+fn base(rules: &str, spec: &crate::profiles::ProfileSpec) -> String {
+    let (who, focus, research) = match (spec.info.builtin, spec.id()) {
+        (true, "code") => return rules.to_string(),
+        (true, "general") => (WHO_GENERAL.to_string(), Some(FOCUS_GENERAL), false),
+        (true, "research") => (WHO_RESEARCH.to_string(), Some(FOCUS_RESEARCH), true),
+        _ => match &spec.prompt {
+            Some(p) => (who_of(p), None, false),
+            None => return rules.to_string(),
+        },
+    };
+    let mut out = String::with_capacity(rules.len() + 256);
+    for line in rules.split_inclusive('\n') {
+        if research && NOT_RESEARCH.iter().any(|r| line.starts_with(r)) {
+            continue;
+        }
+        match line.strip_prefix(WHO_CODE) {
+            Some(after) => {
+                out.push_str(&who);
+                out.push_str(after);
+            }
+            None => out.push_str(line),
+        }
+        if let Some(focus) = focus
+            && matches!(line.trim_end(), "How to work:" | "Rules:")
+        {
+            out.push_str(focus);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// A user profile's `prompt` as the first sentence: "LOW, a writer" is "You are LOW, a
+/// writer."; a prompt that starts with "You " stays as written.
+fn who_of(prompt: &str) -> String {
+    let p = prompt.trim();
+    let p = if p.starts_with("You ") {
+        p.to_string()
+    } else {
+        format!("You are {p}")
+    };
+    if p.ends_with(['.', '!', '?']) {
+        p
+    } else {
+        format!("{p}.")
+    }
 }
 
 /// A sub-agent's system prompt (`task`): one job, no user, no edits, a report at the end.
@@ -179,11 +247,12 @@ pub fn build_child(profile: Profile, env: &PromptEnv, memory: &str) -> System {
         Profile::Lean => CHILD_LEAN,
         Profile::Full => CHILD_FULL,
     };
-    System::new(base, rest(env, memory, None))
+    System::new(base, rest(env, memory, None, ""))
 }
 
-/// Block B: the environment line, then the extra instructions and memory.
-fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
+/// Block B: the environment line, then the extra instructions, the skills index and
+/// memory.
+fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>, skills_index: &str) -> String {
     let mut s = String::with_capacity(memory.len() + 256);
     s.push_str(&format!(
         "Environment: working directory {}; OS {}; shell {}; date {}{}.",
@@ -204,6 +273,10 @@ fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
     if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
         s.push_str("\n\n");
         s.push_str(x.trim());
+    }
+    if !skills_index.trim().is_empty() {
+        s.push_str("\n\n");
+        s.push_str(skills_index.trim());
     }
     if !memory.is_empty() {
         s.push_str("\n\n");

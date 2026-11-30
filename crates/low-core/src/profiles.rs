@@ -4,8 +4,10 @@
 //! `<config>/profiles/<id>.toml`. A session's profile is chosen when it starts and is fixed
 //! for the epoch.
 //!
-//! This module lists them. What a profile changes in the system prompt and the tool list
-//! is `prompt::build` and `tools::registry_for` (KIT).
+//! This module lists them. What a profile changes in the system prompt is
+//! [`crate::prompt::build`]'s, in the tool list [`crate::tools::registry_for`]'s, and the
+//! Research profile's one folder for notes is the permission engine's
+//! ([`ProfileSpec::edits_only_in`]). `recall` and `skill` come with every profile.
 //!
 //! A user profile file:
 //!
@@ -51,7 +53,21 @@ impl ProfileSpec {
     pub fn id(&self) -> &str {
         &self.info.id
     }
+
+    /// Whether the profile offers the tool `name`: an empty list offers every tool.
+    pub fn offers(&self, name: &str) -> bool {
+        self.info.tools.is_empty() || self.info.tools.iter().any(|t| t == name)
+    }
+
+    /// The folder (relative to the session's) the profile's edits stay in, in every mode,
+    /// and which it may write even in plan mode: `notes` for Research.
+    pub fn edits_only_in(&self) -> Option<&'static str> {
+        (self.info.builtin && self.id() == "research").then_some(NOTES)
+    }
 }
+
+/// The folder the Research profile writes its notes in.
+pub const NOTES: &str = "notes";
 
 fn spec(info: ProfileInfo) -> ProfileSpec {
     ProfileSpec {
@@ -202,6 +218,12 @@ mod tests {
         assert_eq!(ProfileSpec::default().id(), DEFAULT);
         assert_eq!(b[1].info.default_mode, Some(PermissionMode::Ask));
         assert!(b[2].info.tools.contains(&"web_search".to_string()));
+        assert!(b[0].offers("bash") && b[1].offers("bash"));
+        assert!(b[2].offers("write") && !b[2].offers("bash") && !b[2].offers("edit"));
+        assert_eq!(
+            b.iter().map(ProfileSpec::edits_only_in).collect::<Vec<_>>(),
+            [None, None, Some(NOTES)]
+        );
     }
 
     #[test]

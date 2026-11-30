@@ -4,7 +4,8 @@
 //! per epoch) and the read-only `skill` tool returns a body as a tool result, so loading
 //! one is append-only.
 //!
-//! This module finds them. The index's words and the tool are KIT's.
+//! A skill's body is untrusted text, like a hook or a memory file: it is read only from
+//! the user's own config folder and from projects the user trusts.
 //!
 //! ```text
 //! ---
@@ -63,11 +64,72 @@ pub fn enabled(skills: Vec<Skill>, disabled: &[String]) -> Vec<Skill> {
         .collect()
 }
 
-/// The system prompt's index of `skills`: one sorted line each (KIT). Empty until then,
-/// so no request changes.
+/// The skills a session of `profile` offers: those it names, or every one when it names
+/// none.
+pub fn for_profile(skills: &[Skill], profile: &crate::profiles::ProfileSpec) -> Vec<Skill> {
+    skills
+        .iter()
+        .filter(|s| profile.skills.is_empty() || profile.skills.contains(&s.info.name))
+        .cloned()
+        .collect()
+}
+
+/// The system prompt's index of `skills` (block B, fixed for the epoch): a heading and one
+/// line each, in the order given (sorted by name). Empty when there are none.
 pub fn index(skills: &[Skill]) -> String {
-    let _ = skills;
-    String::new()
+    if skills.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from(INDEX_HEAD);
+    for skill in skills {
+        let about = one_line(&skill.info.description);
+        s.push_str("\n- ");
+        s.push_str(&skill.info.name);
+        if !about.is_empty() {
+            s.push_str(": ");
+            s.push_str(&about);
+        }
+    }
+    s
+}
+
+/// The index's first line.
+pub const INDEX_HEAD: &str =
+    "Skills: when a task matches one, load its instructions with the `skill` tool first.";
+
+/// The longest description the index keeps, in characters.
+const ABOUT_CHARS: usize = 200;
+
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= ABOUT_CHARS {
+        return line;
+    }
+    let cut: String = line.chars().take(ABOUT_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// A skill's instructions: its `SKILL.md` after the front matter.
+pub fn body(skill: &Skill) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(&skill.body)?;
+    Ok(strip_front_matter(&text).trim().to_string())
+}
+
+fn strip_front_matter(text: &str) -> &str {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return text;
+    };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        at += line.len();
+        if line.trim() == "---" {
+            return &rest[at..];
+        }
+    }
+    text
 }
 
 fn scan(dir: &Path, source: SkillSource) -> Vec<Skill> {
@@ -191,9 +253,37 @@ mod tests {
     }
 
     #[test]
-    fn the_index_is_empty_until_kit_writes_it() {
+    fn the_index_is_one_sorted_line_each_and_empty_without_skills() {
         let (paths, cwd) = home("index");
-        skill(&user_dir(&paths), "a", "---\nname: a\n---\n");
         assert_eq!(index(&discover(&paths, &cwd, false)), "");
+        let user = user_dir(&paths);
+        skill(
+            &user,
+            "z",
+            "---\nname: zebra\ndescription: Stripes\n  and more\n---\n",
+        );
+        skill(&user, "a", "---\nname: alpha\n---\nDo it.\n");
+        let found = discover(&paths, &cwd, false);
+        assert_eq!(
+            index(&found),
+            format!("{INDEX_HEAD}\n- alpha\n- zebra: Stripes")
+        );
+        assert_eq!(body(&found[0]).unwrap(), "Do it.");
+        let profile = crate::profiles::ProfileSpec {
+            skills: vec!["zebra".into()],
+            ..Default::default()
+        };
+        let names: Vec<String> = for_profile(&found, &profile)
+            .into_iter()
+            .map(|s| s.info.name)
+            .collect();
+        assert_eq!(names, ["zebra"]);
+    }
+
+    #[test]
+    fn a_body_without_front_matter_is_whole() {
+        assert_eq!(strip_front_matter("Just do it.\n"), "Just do it.\n");
+        assert_eq!(strip_front_matter("---\nname: a\n---\nBody\n"), "Body\n");
+        assert_eq!(strip_front_matter("---\nname: a\n"), "---\nname: a\n");
     }
 }
