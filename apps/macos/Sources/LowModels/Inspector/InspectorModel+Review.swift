@@ -20,6 +20,8 @@ public struct HunkMark: Codable, Hashable, Sendable, Comparable {
 /// Where the Review tab's scroll should go: a file's section, or a hunk of it.
 public struct ReviewScroll: Hashable, Sendable {
     public enum Target: Hashable, Sendable {
+        /// The file index at the top of the scroll (F).
+        case index
         case file(String)
         case hunk(HunkMark)
     }
@@ -31,13 +33,27 @@ public struct ReviewScroll: Hashable, Sendable {
     /// The id the view gives the section or the hunk.
     public var id: String {
         switch target {
+        case .index: ReviewScroll.index
         case .file(let path): ReviewScroll.id(file: path)
         case .hunk(let mark): ReviewScroll.id(hunk: mark)
         }
     }
 
+    /// The file index's id.
+    public static let index = "index"
     public static func id(file path: String) -> String { "file:" + path }
     public static func id(hunk mark: HunkMark) -> String { "hunk:\(mark.path)\u{0}\(mark.key)" }
+}
+
+/// One file of the review track: a mark per hunk, kept or not.
+public struct ReviewTrackFile: Hashable, Sendable {
+    public var path: String
+    public var kept: [Bool]
+
+    public init(path: String, kept: [Bool]) {
+        self.path = path
+        self.kept = kept
+    }
 }
 
 /// Lines of one hunk the user clicked, and Shift-clicked to: rows by their ids in the
@@ -56,6 +72,60 @@ public struct LineSelection: Hashable, Sendable {
 /// moves; the counts' filters; review mode.
 extension InspectorModel {
     // MARK: What the tab shows
+
+    /// A file's hunks: those of its loaded diff, else the host's count (`hunks`); nil when
+    /// neither is known.
+    public func hunkCount(_ file: ChangedFile) -> Int? {
+        files[file.path].map(\.hunks.count) ?? file.hunks
+    }
+
+    /// A file's kept hunks.
+    public func keptCount(_ path: String) -> Int {
+        guard let file = files[path] else { return 0 }
+        return file.hunks.filter { isKept(path, $0) }.count
+    }
+
+    /// The review track (plan-design-pass 1.3): each file's hunks, kept or not, from the
+    /// loaded diffs and else the host's counts, so the totals do not depend on what
+    /// happens to be loaded.
+    public var reviewTrack: [ReviewTrackFile] {
+        changes.map { file in
+            if let diff = files[file.path] {
+                return ReviewTrackFile(
+                    path: file.path, kept: diff.hunks.map { isKept(file.path, $0) })
+            }
+            let n = file.hunks ?? 0
+            return ReviewTrackFile(
+                path: file.path,
+                kept: Array(repeating: keepWhenLoaded.contains(file.path), count: n))
+        }
+    }
+
+    /// Hunks kept and hunks in all, over every changed file (`hunks` of the summary for a
+    /// file whose diff has not come); `hunks` nil when no count is known at all.
+    public var reviewTotals: (kept: Int, hunks: Int?) {
+        let known = changes.contains { files[$0.path] != nil || $0.hunks != nil }
+        let track = reviewTrack
+        let kept = track.reduce(0) { $0 + $1.kept.filter { $0 }.count }
+        return (kept, known ? track.reduce(0) { $0 + $1.kept.count } : nil)
+    }
+
+    /// The summary bar's words (1.3): "2 of 6 kept", "All 6 kept", "4 files".
+    public var reviewShort: String {
+        let t = reviewTotals
+        return ReviewWords.summaryShort(kept: t.kept, hunks: t.hunks, files: changes.count)
+    }
+
+    /// Every hunk counted is kept: the track turns `success`.
+    public var reviewDone: Bool {
+        let t = reviewTotals
+        return (t.hunks ?? 0) > 0 && t.kept >= (t.hunks ?? 0)
+    }
+
+    /// The drafts on a file's lines.
+    public func commentCount(_ path: String) -> Int {
+        drafts.reduce(0) { $0 + ($1.path == path ? 1 : 0) }
+    }
 
     /// The hunks of the files whose diff is loaded, in the list's order.
     public var loadedHunks: [(path: String, hunk: ReviewHunk)] {
@@ -211,6 +281,14 @@ extension InspectorModel {
             code: code)
         composing = drafts.first { $0.id == place.id } ?? place
         typed = nil
+        composerWantsFocus = true
+    }
+
+    /// The comment field just opened takes focus once; drawn again (review mode toggled,
+    /// scrolled back to), it does not, so the scroll does not jump to it.
+    public func takeComposerFocus() -> Bool {
+        defer { composerWantsFocus = false }
+        return composerWantsFocus
     }
 
     /// The words typed into the open comment field. Kept aside, so a keystroke does not
@@ -234,15 +312,63 @@ extension InspectorModel {
         sortDrafts()
     }
 
-    /// "Discard comment" (Esc): the field closes; a saved draft there stays as it was.
+    /// "Cancel": the field closes and its words go; a saved draft there stays as it was.
     public func discardComment() {
         composing = nil
+        typed = nil
     }
+
+    /// Esc in the comment field (7.1): words in it are kept as a draft; an empty field just
+    /// closes, leaving a saved draft there as it was.
+    public func escapeComment() {
+        guard let open = composing else { return }
+        let words = (typed ?? open.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.isEmpty {
+            discardComment()
+        } else {
+            saveComment()
+        }
+    }
+
+    /// The words of the open field: what was typed, else the draft's.
+    public var composingText: String { typed ?? composing?.text ?? "" }
 
     /// The close button of a saved comment: dropped.
     public func dropComment(_ comment: ReviewComment) {
         drafts.removeAll { $0.id == comment.id }
         if composing?.id == comment.id { composing = nil }
+    }
+
+    /// A draft in the drafts popover clicked: its hunk opened and scrolled to.
+    public func reveal(_ comment: ReviewComment) {
+        guard let file = files[comment.path] else {
+            select(comment.path)
+            return
+        }
+        let hunk = file.hunks.first { h in
+            let range = comment.side == .old ? h.oldStart...h.oldEnd : h.newStart...h.newEnd
+            return range.contains(comment.line)
+        }
+        guard let hunk else {
+            select(comment.path)
+            return
+        }
+        let mark = HunkMark(path: comment.path, key: hunk.key)
+        if isKept(comment.path, hunk) { unfolded.insert(mark) } else { closedHunks.remove(mark) }
+        reach(comment.path, hunk)
+    }
+
+    /// "Discard all…" in the drafts popover.
+    public func dropAllComments() {
+        drafts = []
+        composing = nil
+        typed = nil
+    }
+
+    /// The comments "Send" would send: the drafts and an open field's new one.
+    public var sendCount: Int {
+        let open = composing.map { c in drafts.contains { $0.id == c.id } ? 0 : 1 } ?? 0
+        return drafts.count + open
     }
 
     /// The message "Send n comments to LOW" sends.
@@ -444,6 +570,98 @@ extension InspectorModel {
     func scroll(to target: ReviewScroll.Target) {
         scrollToken += 1
         scrollRequest = ReviewScroll(target: target, token: scrollToken)
+    }
+
+    /// Down and Up (1.11): the line cursor moves in the cursor hunk; at its ends, on to the
+    /// next or previous open hunk. With Shift the selection grows in the hunk.
+    public func moveLine(forward: Bool, extend: Bool) {
+        let open = loadedHunks.filter { isOpen($0.path, $0.hunk) && !isQueued($0.path, $0.hunk) }
+        guard !open.isEmpty else { return }
+        func lines(_ h: (path: String, hunk: ReviewHunk)) -> [DiffRow] {
+            h.hunk.rows(filter(of: h.path)).filter { $0.kind != .note }
+        }
+        let at = focusedHunk.flatMap { mark in
+            open.firstIndex { $0.path == mark.path && $0.hunk.key == mark.key }
+        }
+        guard let at else {
+            let h = forward ? open[0] : open[open.count - 1]
+            if let row = forward ? lines(h).first : lines(h).last {
+                selectLine(h.path, h.hunk, row, extend: false)
+                scroll(to: .hunk(HunkMark(path: h.path, key: h.hunk.key)))
+            }
+            return
+        }
+        let h = open[at]
+        let rows = lines(h)
+        let current = lineSelection.flatMap { s in
+            s.path == h.path && s.key == h.hunk.key ? s.end : nil
+        }
+        let index = current.flatMap { c in rows.firstIndex { $0.id == c } }
+        guard let index else {
+            if let row = forward ? rows.first : rows.last {
+                selectLine(h.path, h.hunk, row, extend: false)
+            }
+            return
+        }
+        let next = index + (forward ? 1 : -1)
+        if rows.indices.contains(next) {
+            selectLine(h.path, h.hunk, rows[next], extend: extend)
+            return
+        }
+        guard !extend else { return }
+        let to = at + (forward ? 1 : -1)
+        guard open.indices.contains(to) else { return }
+        let n = open[to]
+        if let row = forward ? lines(n).first : lines(n).last {
+            selectLine(n.path, n.hunk, row, extend: false)
+            folded.remove(n.path)
+            scroll(to: .hunk(HunkMark(path: n.path, key: n.hunk.key)))
+        }
+    }
+
+    /// Esc after the field: the line selection goes.
+    public func clearLineSelection() -> Bool {
+        guard lineSelection != nil else { return false }
+        lineSelection = nil
+        return true
+    }
+
+    /// "Fold kept hunks": every kept hunk back to its one line.
+    public func foldKept() {
+        if !unfolded.isEmpty { unfolded = [] }
+    }
+
+    /// "Expand all": every file, every hunk and every kept hunk open.
+    public func expandAll() {
+        folded = []
+        closedHunks = []
+        unfolded = Set(
+            loadedHunks.filter { isKept($0.path, $0.hunk) }.map {
+                HunkMark(path: $0.path, key: $0.hunk.key)
+            })
+    }
+
+    /// A click on an index row: the file's section, the cursor on its first hunk not kept.
+    public func goToFile(_ path: String) {
+        guard let file = files[path], let hunk = file.hunks.first(where: { !isKept(path, $0) })
+        else {
+            select(path)
+            return
+        }
+        selectedPath = path
+        reach(path, hunk)
+        needDiff(path)
+    }
+
+    /// F, "Go to the file list": the index scrolled to.
+    public func showFileList() {
+        scroll(to: .index)
+    }
+
+    /// "Show" on a deleted file, "Show all 240 lines" on a long new one, "Show all 23
+    /// files": the whole of it; again, folded back.
+    public func toggleExpanded(_ key: String) {
+        if expanded.remove(key) == nil { expanded.insert(key) }
     }
 
     /// The focused hunk, if its file's diff is loaded.

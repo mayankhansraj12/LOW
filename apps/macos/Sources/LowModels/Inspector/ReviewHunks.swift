@@ -67,13 +67,21 @@ public struct ReviewFile: Hashable, Sendable {
     public var isBinary: Bool
     /// More than 400 lines: the first hunks up to 200 lines show until "Show all".
     public var lineCount: Int
+    /// The diff's text is larger than `DiffNumbering.maxBytes`: "Too large to show".
+    public var tooLarge: Int?
+    /// The largest line number it shows, old or new: the number column's digits.
+    public var largestLine: Int
 
     public init(_ diff: Diff) {
         path = diff.path
         rev = diff.rev
         isBinary = DiffNumbering.isBinary(diff.lines)
-        hunks = isBinary ? [] : ReviewFile.hunks(DiffNumbering.rows(diff.lines))
+        let bytes = diff.lines.reduce(0) { $0 + $1.t.utf8.count + 1 }
+        tooLarge = !isBinary && bytes > DiffNumbering.maxBytes ? bytes : nil
+        hunks =
+            isBinary || tooLarge != nil ? [] : ReviewFile.hunks(DiffNumbering.rows(diff.lines))
         lineCount = hunks.reduce(0) { $0 + $1.rows.count + 1 }
+        largestLine = hunks.reduce(1) { max($0, $1.newEnd, $1.oldEnd) }
     }
 
     /// The hunk with a key, if the file has it.
@@ -117,14 +125,7 @@ public struct ReviewFile: Hashable, Sendable {
 
     static func hunk(index: Int, header: String, rows: [DiffRow]) -> ReviewHunk {
         let h = DiffNumbering.hunkHeader(header)
-        let body = rows.compactMap { row -> String? in
-            switch row.kind {
-            case .context: " " + row.text
-            case .added: "+" + row.text
-            case .removed: "-" + row.text
-            case .hunk, .note: nil
-            }
-        }
+        let body = body(rows)
         let news = rows.compactMap(\.new)
         let olds = rows.compactMap(\.old)
         let newStart = h?.new ?? news.first ?? 1
@@ -137,36 +138,29 @@ public struct ReviewFile: Hashable, Sendable {
             removed: rows.filter { $0.kind == .removed }.count)
     }
 
-    /// "impl Lexer · peek": the section the header names (its trailing `{` left out) and
-    /// the last function declared before the first change; "line 40" without either.
+    /// The header's label (`low_view::app::review::hunk_label`): the section the header
+    /// names as an item's short name, then the function the change is in ("impl Lexer ·
+    /// next"); "line 40" without either.
     public static func label(header: String, rows: [DiffRow], line: Int) -> String {
-        var section = ""
-        // The opening `@@` has no space before it, so the first " @@" closes the ranges.
-        if let close = header.range(of: " @@") {
-            section = String(header[close.upperBound...]).trimmingCharacters(in: .whitespaces)
-            while section.hasSuffix("{") || section.hasSuffix(" ") || section.hasSuffix(":") {
-                section.removeLast()
-            }
-        }
-        let firstChange = rows.firstIndex { $0.kind == .added || $0.kind == .removed }
-        let before = rows[..<(firstChange ?? rows.endIndex)]
-        let function =
-            before.reversed().lazy.compactMap { declared($0.text) }.first
-            ?? rows.lazy.compactMap { declared($0.text) }.first
-        let parts = [section, function ?? ""].filter { !$0.isEmpty }
-        let unique = parts.count == 2 && parts[0].hasSuffix(parts[1]) ? [parts[0]] : parts
-        return unique.isEmpty ? "line \(line)" : unique.joined(separator: " \u{00b7} ")
+        ReviewWords.hunkLabel(context: context(header), body: body(rows), line: line)
     }
 
-    /// The name a line declares a function with (`fn peek(`, `func peek(`, `def peek(`,
-    /// `function peek(`), if it does.
-    static func declared(_ line: String) -> String? {
-        let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-        for (i, word) in words.enumerated() where i + 1 < words.count {
-            guard ["fn", "func", "def", "function"].contains(word) else { continue }
-            let name = words[i + 1].prefix { $0.isLetter || $0.isNumber || $0 == "_" }
-            if !name.isEmpty { return String(name) }
+    /// The text after a header's closing `@@`: `impl Lexer {`.
+    public static func context(_ header: String) -> String {
+        // The opening `@@` has no space before it, so the first " @@" closes the ranges.
+        guard let close = header.range(of: " @@") else { return "" }
+        return String(header[close.upperBound...])
+    }
+
+    /// A hunk's lines with their `+`, `-` or space, as `hunkKey` and `hunkLabel` take them.
+    static func body(_ rows: [DiffRow]) -> [String] {
+        rows.compactMap { row -> String? in
+            switch row.kind {
+            case .context: " " + row.text
+            case .added: "+" + row.text
+            case .removed: "-" + row.text
+            case .hunk, .note: nil
+            }
         }
-        return nil
     }
 }

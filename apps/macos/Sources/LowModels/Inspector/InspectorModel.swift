@@ -87,13 +87,19 @@ public enum DiffLoad: Equatable, Sendable {
     public internal(set) var closedHunks: Set<HunkMark> = []
     /// The hunk the keys act on (N, P, A, X, C).
     public internal(set) var focusedHunk: HunkMark?
+    /// What the user asked to see whole: a deleted file's lines, a long new file, every
+    /// file of the index (`"files"`).
+    public internal(set) var expanded: Set<String> = []
     /// The lines clicked (and Shift-clicked to): lit, and what C comments on.
     public internal(set) var lineSelection: LineSelection?
     /// Where the tab's scroll should go next: a file's section or a hunk; the token
     /// changes with each request.
     public internal(set) var scrollRequest: ReviewScroll?
-    /// Review mode: the tab at a large size, the diff side by side from 900 wide.
+    /// Review mode: the tab in place of the chat, the diff side by side from 880 wide.
     public internal(set) var reviewMode = false
+    /// The view prefs (W, trim, review mode's layout) where no window keeps them: the
+    /// window's `WindowModel.review` wins when there is one.
+    public var reviewPrefs = ReviewPrefs()
 
     // MARK: Plan
 
@@ -166,6 +172,8 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored var scrollToken = 0
     /// The words typed into the comment field so far.
     @ObservationIgnored var typed: String?
+    /// The comment field was opened and has not taken focus yet.
+    @ObservationIgnored var composerWantsFocus = false
     /// The provider whose key was asked about.
     @ObservationIgnored private var keyAsked: String?
 

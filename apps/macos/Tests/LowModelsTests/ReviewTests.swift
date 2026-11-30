@@ -244,6 +244,86 @@ struct ReviewTests {
         #expect(inspector.reviewMode)
     }
 
+    @Test("the totals come from the summary's hunks, not from the diffs loaded")
+    func totalsComeFromTheSummary() async throws {
+        let files = [
+            ChangedFile(path: "src/lexer.rs", added: 18, removed: 4, edits: 1, hunks: 2),
+            ChangedFile(path: "tests/lexer_peek.rs", created: true, added: 24, removed: 0, hunks: 1),
+            ChangedFile(path: "src/old_tokens.rs", added: 0, removed: 86, hunks: 1, deleted: true),
+            ChangedFile(path: "assets/logo.png", added: 0, removed: 0, hunks: 0, binary: true),
+        ]
+        let host = scripted()
+        host.reply(
+            RPC.SessionAttach.self,
+            with: SessionState(
+                id: id, cwd: "/Users/demo/code/parsekit", totalCells: 0, cells: [],
+                status: Status(busy: false, model: "local/m"), changes: files))
+        let model = SessionModel(id: id, client: host, env: .testing())
+        try await model.attach()
+        let inspector = model.inspector
+        // Nothing loaded yet: the host's counts.
+        #expect(inspector.files.isEmpty)
+        #expect(inspector.reviewTotals.kept == 0 && inspector.reviewTotals.hunks == 4)
+        #expect(inspector.reviewShort == "0 of 4 kept")
+        #expect(inspector.reviewTrack.map(\.kept.count) == [2, 1, 1, 0])
+        #expect(FileKind.of(files[2]) == .deleted && FileKind.of(files[3]) == .binary)
+        // The first file's diff arrives: still four, one of them kept.
+        inspector.appeared()
+        await inspector.settle()
+        let hunks = try #require(inspector.files["src/lexer.rs"]?.hunks)
+        inspector.toggleKeep("src/lexer.rs", hunks[0])
+        #expect(inspector.reviewShort == "1 of 4 kept")
+        #expect(inspector.keptCount("src/lexer.rs") == 1 && inspector.hunkCount(files[0]) == 2)
+        #expect(!inspector.reviewDone)
+        // "Keep all" keeps the files not loaded as soon as they load.
+        inspector.toggleKeepAll()
+        await inspector.settle()
+        #expect(inspector.reviewDone && inspector.reviewShort.hasPrefix("All "))
+
+        // An older host sends no counts: the files until a diff comes.
+        let old = files.map {
+            ChangedFile(path: $0.path, created: $0.created, added: $0.added, removed: $0.removed)
+        }
+        let quiet = scripted()
+        quiet.reply(
+            RPC.SessionAttach.self,
+            with: SessionState(
+                id: id, cwd: "/", totalCells: 0, cells: [],
+                status: Status(busy: false, model: "local/m"), changes: old))
+        let other = SessionModel(id: id, client: quiet, env: .testing())
+        try await other.attach()
+        #expect(other.inspector.reviewTotals.hunks == nil)
+        #expect(other.inspector.reviewShort == "4 files")
+    }
+
+    @Test("Down and Up move the line cursor through open hunks; Esc clears it")
+    func lineCursor() async throws {
+        let host = scripted()
+        let model = try await session(host)
+        let inspector = model.inspector
+        let hunks = try #require(inspector.files["src/lexer.rs"]?.hunks)
+        inspector.moveLine(forward: true, extend: false)
+        #expect(inspector.focusedHunk?.key == hunks[0].key)
+        #expect(inspector.lineSelection?.end == hunks[0].rows[0].id)
+        inspector.moveLine(forward: true, extend: true)
+        #expect(inspector.lineSelection?.rows == hunks[0].rows[0].id...hunks[0].rows[1].id)
+        for _ in 0..<hunks[0].rows.count { inspector.moveLine(forward: true, extend: false) }
+        #expect(inspector.focusedHunk?.key == hunks[1].key)
+        #expect(inspector.scrollRequest?.target == .hunk(inspector.focusedHunk!))
+        #expect(inspector.clearLineSelection() && inspector.lineSelection == nil)
+        #expect(!inspector.clearLineSelection())
+        // Fold kept, expand all, the file list.
+        inspector.toggleKeep("src/lexer.rs", hunks[0])
+        inspector.expandAll()
+        #expect(inspector.isOpen("src/lexer.rs", hunks[0]))
+        inspector.foldKept()
+        #expect(!inspector.isOpen("src/lexer.rs", hunks[0]))
+        inspector.showFileList()
+        #expect(inspector.scrollRequest?.target == .index)
+        inspector.goToFile("src/lexer.rs")
+        #expect(inspector.focusedHunk?.key == hunks[1].key)
+    }
+
     // MARK: Comments
 
     @Test("a comment on a line, sent: the one message is the fixture's, and the drafts go")
