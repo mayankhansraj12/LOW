@@ -7,6 +7,42 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Review, redesigned** (both apps). At the inspector's width the tab is for triage: a
+  summary bar with a segmented review track ("2 of 6 kept"), a file index that scrolls
+  away, sticky file headers in the interface font with "new", "deleted" and "binary" said
+  in words, and quiet hunk headers named by the function they change ("impl Lexer ·
+  next") with Keep and Revert always shown as small icons. Code is laid out for the width:
+  shared indentation is trimmed below 480 pt (the "⇥4" chip), long lines wrap with a
+  hanging indent and a continuation mark, changed words are marked in paired lines, and
+  code has syntax colour. Comments are tinted notes; the send bar ("Send 2 comments to
+  LOW") shows only while there are drafts, and deleting a comment offers Undo. Both apps
+  break a line at the same column: wrapping, trimming, word marks and labels are shared
+  functions pinned by fixtures.
+- **Review mode** takes the chat area's place in both apps (no more sheet on the Mac),
+  with a header band, a resizable file rail from 720 pt, and a split view from 880 pt that
+  never leaves a side empty (one-sided hunks take the whole width). A waiting approval
+  shows a pill that leads back to the chat. Wrap, trim and Unified | Split are saved.
+- **One header band** on the Mac: a solid band with LOW's sidebar toggle, the session's
+  place, and the controls at the chat column's trailing edge; nothing scrolls under it,
+  and the Review chip is a neutral "Review 4" with its counts in its tooltip.
+- **The transcript's rhythm**: prose, then a tight cluster of steps (`step_gap` 2), then
+  prose; a user message opens a turn 32 pt [20] above it (`turn_gap`). Steps are titled by
+  their calls, not by the prose above them, and a note with no calls is a note, not a
+  step. A waiting step is quiet: no "live", no plan count, spoken as "waiting".
+- **A calmer approval card**: lifted (`raised` with a shadow, no outline), its buttons
+  flowing onto as many rows as they need, "Allow … for this session" naming its scope,
+  "Stop turn" a quiet ghost with no keycap, and Allow once's keycap legible on the
+  primary fill. The status line says how long it has waited in calm words ("Waiting for
+  your approval · 4 min"), not a ticking clock.
+- **The composer's top shelf**: the plan is part of the composer ("Step 4 of 5 · …" with
+  five progress segments in `ink`, the live one in `accent`), so the dock is one object.
+  The context meter's long label gives way before the status words in a narrow window.
+- **Pane resizing works**: the sidebar (216 to 420, opening at 264) and the inspector (300
+  to 640, opening at 360) resize by dragging, snap to their default within 8 pt, and a
+  double click gives the default back. The saved width is the drawn width, and a window
+  that opens narrow shows one pane from its first frame.
+- **Two colour roles**: `control` (the soft secondary button's fill) and `ink` (data marks
+  that are not live), derived for every theme and in custom themes' `[app]` table.
 - **Tokens are input, output and cached**, never "read" and "wrote", everywhere they are
   counted: the foot under a reply ("0:42 · input 8.1K · output 412 · 97 % cached ·
   $0.012"), the idle status line ("Last turn …"), a local model's speeds ("input 118 tok/s
@@ -84,6 +120,11 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **A screenshot harness** for design rounds: `LowApp --screens DIR` draws the Mac app's
+  screens from fixtures (FakeHost, a fixed clock, in-memory settings) at 2x, with tall
+  shots cut into tiles, and `LOW_SCREENS_DIR=DIR cargo test -p low-app
+  --no-default-features --test screens -- --ignored` draws the egui set. Neither reads or
+  writes your settings.
 - **Review**, the inspector's tab for what the agent changed, in both apps: one scroll of
   files and hunks; Keep folds a hunk you have checked (kept marks survive a restart, and a
   hunk whose text changes is not kept any more); Revert undoes one hunk alone, guarded by
@@ -91,13 +132,14 @@ All notable changes to LOW are documented here. The format follows
   reverted, and during a turn it waits for the turn's end; line comments, sent as one
   message ("Review comments: …"); the path opens the file at its line (`[app] editor`, or a
   toast says why it could not); keys N/P, Shift+N/P, A, X, C, O and Shift+A. Review mode
-  gives the tab the chat area's width (in egui; a sheet on the Mac), with hunks side by
-  side from 900 pt. Host protocol: `revert_hunks`, `Diff.rev`.
+  gives the tab the chat area's width in place, in both apps (see "Review, redesigned"
+  under Changed). Host protocol: `revert_hunks`, `Diff.rev`, and on each changed file
+  `hunks`, `deleted` and `binary`.
 - **Plan**, the inspector's tab for the agent's to-do list: progress, each step's time and
   actions, a click on a row scrolls the conversation to where it ran; edit, skip, move,
   remove or add steps (`edit_todos`; during a turn it applies at the next step), and "Ask
   LOW to revise the plan…". In plan mode it also shows the plan's two approve buttons. The
-  plan strip above the composer shows five progress segments.
+  composer's top shelf says the step ("Step 4 of 5 · …") and shows five progress segments.
 - **The Usage page, rebuilt**, in both apps: five tiles (Spend, Tokens, Cache, Speed, Work;
   each a button that sets the chart's metric, Speed opens the speeds by who pays); a chart
   stacked by model, project or kind with a legend that filters, a crosshair and a tooltip
