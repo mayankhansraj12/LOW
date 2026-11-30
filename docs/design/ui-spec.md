@@ -296,8 +296,11 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `success_soft` | `success` | 0.16 | 0.12 | 0.24 |
 | `warning_soft` | `warning` | 0.10 | 0.07 | 0.24 |
 | `error_soft` | `error` | 0.10 | 0.07 | 0.24 |
-| `diff_add_bg` | `diff_add` | 0.10 | 0.08 | 0.24 |
-| `diff_del_bg` | `diff_del` | 0.10 | 0.08 | 0.24 |
+| `diff_add_bg` | `diff_add`; light `#2fb86e` | 0.10 | 0.16 | 0.24 |
+| `diff_del_bg` | `diff_del` | 0.10 | 0.09 | 0.24 |
+| `diff_add_word` | `diff_add` | 0.26 | 0.22 | 0.45 |
+| `diff_del_word` | `diff_del` | 0.26 | 0.20 | 0.45 |
+| `note_bg` | `accent` | 0.10 | 0.07 | 0.24 |
 | `scrim` | `#000000` | 0.50 | 0.30 | 0.60 |
 | `shadow` | `#000000` | 0.45 | 0.18 | 0.00 |
 | `highlight` | `#ffffff` | 0.05 | 0.60 | 0.00 |
@@ -309,7 +312,9 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `pressed` | The same while the pointer is down. |
 | `selected` | The selected row of a list (session, file, palette result, completion item), a toggled icon button. In the high-contrast profile a selected row also gets a 1 pt `border` outline inside its edge. |
 | `accent_soft`, `success_soft`, `warning_soft`, `error_soft` | The fill of chips, badges, banners and the selected radio card. Text on them is `text`; the role colour is for the glyph only. |
-| `diff_add_bg`, `diff_del_bg` | The fill of added and removed lines. |
+| `diff_add_bg`, `diff_del_bg` | The fill of added and removed lines. In light themes added lines take a brighter green than `diff_add` (at `diff_add` 0.08 they read grey on white); the token test re-proves 3.4 on them. |
+| `diff_add_word`, `diff_del_word` | The words that changed inside a pair of removed and added lines (5.23), radius 3, inset 1 pt top and bottom. |
+| `note_bg` | A saved review comment (5.23). |
 | `scrim` | Behind the command palette and dialogs. |
 | `shadow` | The colour of the shadows (3.7). |
 | `highlight` | The 1 pt top edge of raised, overlay and modal surfaces (3.7). |
@@ -694,6 +699,11 @@ its edge, with the element's radius plus 3. Icons are stroked 1.5 pt. The text c
 | `turn_gap` | 24 | 16 | Before a user message. |
 | `composer_pad` | 12 | 8 | Top and side padding inside the composer. |
 | `card_pad` | 12 | 8 | Padding of cards. |
+| `review_summary` | 40 | 34 | The Review tab's summary bar (6.1.5). |
+| `review_index_row` | 28 | 24 | A row of the Review tab's file index. |
+| `review_file` | 32 | 28 | A file section's sticky header. |
+| `review_hunk` | 24 | 22 | A hunk header. |
+| `review_send` | 44 | 38 | The Review tab's send bar. |
 
 Fixed in both densities: icons 16 (`icon`), small icons 14, large 20; status glyphs 12;
 chips 20 high; badges 16 high; the smallest pointer target 24 x 24 (`hit_min`); scrollbars
@@ -719,9 +729,10 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
   nothing while nothing is drawn (10.2). The `highlight` edge is a 1 pt line.
 - In SwiftUI: `.shadow(color:, radius:, x:, y:)` (radius is half the blur) on the surface's
   background shape only, never on a container of text.
-- **Materials, macOS only.** The sidebar uses the system's `.sidebar` material and the
-  palette and popovers its popover material: the OS compositor draws them, the app draws no
-  extra frames. They are opaque in low-memory mode and under "Reduce transparency".
+- **Materials, macOS only.** The sidebar is drawn in the opaque `sidebar` fill, not a
+  material (10.1). The palette and popovers use the system's popover material: the OS
+  compositor draws it, the app draws no extra frames. It is opaque in low-memory mode and
+  under "Reduce transparency".
 - **Gradients, egui.** No blur. Depth comes from the levels above and from two-stop
   vertex-colour gradients (`Shape::gradient_rect`, a 3 % delta) on the primary button and
   the composer. egui has no radial or multi-stop gradient; none is used.
@@ -860,7 +871,7 @@ Other rules:
 
 ### 3.9 Icons and glyphs
 
-**One icon set, two renderings.** The set has 54 icons, each defined once in
+**One icon set, two renderings.** The set has 57 icons, each defined once in
 `[icons.<name>]`.
 
 - **macOS** shows the SF Symbol named in the icon's `sf` key (`Image(systemName:)`, weight
@@ -906,6 +917,7 @@ Icons take the colour of the text they sit with: `text_muted` at rest in icon bu
 | `check`, `alert`, `error`, `info`, `question` | Results and notices | `checkmark`, `exclamationmark.triangle`, `xmark.circle`, `info.circle`, `questionmark.circle` |
 | `copy`, `undo`, `edit`, `trash`, `pin`, `archive`, `external` | Copy; revert and rewind; rename; remove; pin; archive; open outside the app | `doc.on.doc`, `arrow.uturn.backward`, `pencil`, `trash`, `pin`, `archivebox`, `arrow.up.right` |
 | `diff`, `plan`, `context` | The Review, Plan and Context tabs | `plus.forwardslash.minus`, `checklist`, `square.stack.3d.up` |
+| `expand`, `collapse` | Enter and leave review mode (6.1.5) | `arrow.up.left.and.arrow.down.right`, `arrow.down.right.and.arrow.up.left` |
 | `thought` | Reasoning | (path) |
 | `key`, `shield`, `keyboard`, `contrast`, `eye`, `eye_off`, `clock` | Keys; permissions; keybindings; appearance; show or hide a secret; queued | `key`, `shield`, `keyboard`, `circle.lefthalf.filled`, `eye`, `eye.slash`, `clock` |
 | `logo` | LOW's mark | (path) |
@@ -935,7 +947,8 @@ or splash art.
 
 **Glyphs** (`[glyphs]`, 12 x 12): `ring_dot`, `half_ring`, `diamond_filled`,
 `diamond_dot`, `cross`, `dot`, `clock`, `dash` for session status (5.9); `check`, `cross`
-and `spinner` for tool results; `todo_pending`, `todo_progress` and `check` for to-dos.
+and `spinner` for tool results; `todo_pending`, `todo_progress` and `check` for to-dos;
+`wrap` for a diff line's continuation rows (5.23).
 They are always path-drawn on both platforms, so a state looks the same everywhere.
 
 **Keys in text.** Shortcuts are shown in keycaps (5.8). On macOS the modifier symbols ⌘ ⇧
@@ -955,7 +968,7 @@ One main window. Its content has four regions; the names are used throughout.
 +--------------+------------------------------------------------+----------------------+
 | SIDEBAR      | HEADER  44                                     | INSPECTOR tabs  44   |
 | 264          |  [=] project > session title   [Rich|Terminal] |  Review Plan Context |
-| (216..420)   |                          [+18 -4] [inspector] [...]            Model  |
+| (216..420)   |                        [Review 4] [inspector] [...]            Model  |
 |              +------------------------------------------------+----------------------+
 |  New session | CHAT AREA                                      | INSPECTOR  360       |
 |  Search      |                                                | (300..640)           |
@@ -986,6 +999,14 @@ panes.
 
 On macOS the header is the window's unified toolbar (52 pt, with the window controls at
 its left) and the inspector's tabs sit in a `tab_bar` (36 pt) below it; see section 9.
+
+**One header band.** On both apps the header is one solid band in `background` with one
+bottom hairline, the same over the chat area and the inspector and on every route. Nothing
+scrolls under it: the transcript's first line starts below the band. The crumb (project and
+title) leads; the controls (view switch, Review chip, inspector toggle, more) sit at the chat
+column's trailing edge, whether or not the inspector is open. There is one sidebar toggle,
+LOW's own `IconButton(.sidebar)`, at the band's leading edge; on macOS the system's toggle is
+removed. Pages (Usage, Models) draw no second toggle and no head of their own (6.13, 6.5).
 
 ### 4.2 Routes
 
@@ -1053,10 +1074,18 @@ All from `[layout]` and the size tables.
 | Tooltip | fits content | | 280 | |
 | Completion popup | min(480, column width) | | | Up to 8 rows. |
 
-**Resizing a pane.** The line between two panes has a grip 6 pt wide centred on it. Over
-the grip the pointer becomes the horizontal-resize cursor and the line is drawn 2 pt in
-`accent`. Dragging resizes within the limits; a double click restores the default width.
-With the keyboard: focus the grip with F6 (7.2), then Left and Right move it by 16.
+**Resizing a pane.** The line between two panes has a grip 6 pt wide centred on it.
+
+| Affordance | macOS | egui |
+|---|---|---|
+| Hit area | AppKit's divider, plus a 6 pt overlay that only tracks the pointer (it takes no hits) | The 6 pt grip |
+| Hover | After `grip_dwell_ms` (150) on the grip, the line is drawn 2 pt in `accent`; the system's horizontal-resize cursor at once | The same: the line lights after the dwell, not at once |
+| Drag | The line stays `accent`. The width moves within the pane's limits; the Review tab recomputes its wrap only when its column count changes | The same |
+| Double click | Back to the default width (360 or 264) on `smooth`, through `NSSplitView.setPosition`, from a double-click recogniser on the split view within 4 pt of a divider | The same |
+| Settle snap | On mouse up within `grip_snap` (8) of the default width, the pane glides to it | The same |
+| Keyboard | F6 to the grip (7.2), then Left and Right move it by 16 | The same |
+| Menu | View › Reset Pane Widths (7.3: a double click is only a shortcut for a menu item) | The palette's "Reset pane widths" |
+| Remembered | Saved within a second of the drag's end; the saved width is the drawn width | The same |
 
 **Scrolling.** The sidebar's list, the transcript, the inspector's content, diff bodies
 (both directions), code blocks (horizontally), menus longer than the window, and pages
@@ -1084,6 +1113,16 @@ is hidden first, then the composer's maximum drops to 4 lines.
 
 Inspector narrower than 340: its tabs show their icon only (`diff`, `plan`, `context`,
 `chip`), each with a tooltip and the same accessible name.
+
+A window that opens narrow shows the panes its class allows from its first frame: the
+class is worked out from the window's real content width before the first render, not
+from a default. On macOS `WindowModel` takes the opening width, so a window opened at 800
+shows one pane.
+
+**Review mode** (6.1.5) is the same on both apps and in every class: the Review tab takes
+the chat area's place, and the inspector's pane closes and gives its room back. Below a
+720 pt area (`review_rail_from`) its file rail is hidden; the diff is side by side only
+from a diff pane of 880 pt (`review_split_from`).
 
 ### 4.6 What is remembered
 
@@ -1844,9 +1883,9 @@ beside it. Four levels:
 ```
 |  I'll check how the lexer handles comments, then run the test.                |  prose
 |                                                                               |
-|  o  Checking the lexer's comment handling          3 actions · 0:08        >  |  a finished step
+|  o  Checking the lexer's comment handling  3 actions · 0:08  >                |  a finished step
 |  |                                                                            |
-|  @  Fixing the token order                         live · 2 of 5           v  |  the live step
+|  @  Fixing the token order  live · 0:12  v                                   |  the live step
 |  |    edit  src/lexer.rs                           +2 −2                      |  trace rows, quiet
 |  |    $ cargo test parser                          0:04                       |
 |  |    thought 6 s                                                          >  |
@@ -1858,17 +1897,25 @@ beside it. Four levels:
 - A step is a narration (a progress note, or assistant text followed by tool calls in the
   same response) and the tool calls up to the next narration. Every tool call belongs to
   a step.
-- Its title is the narration's first sentence, at most 80 characters
-  (`limits.step_title_chars`). With no narration it is made from the calls: "Explored 4
-  files, 2 searches", "Edited src/lexer.rs", "Ran cargo test".
-- While a to-do is in progress the step shows a chip "2 of 5" that opens the Plan tab.
+- **Its title.** A step narrated by a progress note takes the note's first sentence, at
+  most 80 characters (`limits.step_title_chars`). A step narrated by assistant text, and a
+  step with no narration, take a title made from their calls: "Explored 4 files, 2
+  searches", "Edit tests/parser.rs", "Ran the parser tests", "Ran cargo test". The
+  assistant text is already prose just above the step, so the step never repeats its first
+  sentence.
+- **A note with no call** after it, before the step ends, is a note row (one line in
+  `small` `quiet`), not a step: a step always has at least one call, and "0 actions" never
+  shows.
+- **Counting.** A step's place in the plan reads "Step 4 of 5"; progress reads "3 done".
+  The live step carries no plan chip of its own: the plan shelf says it.
 - A `task` row (a sub-agent) is a step of its own.
 - Assistant text that narrates stays prose, a row of its own just above its step; a
   progress note is drawn only as its step's title (opened, the whole note when it says
   more). Reasoning followed by calls joins their step; reasoning before the answer is a
   row of its own. The user's message, a notice, a report and a divider end a step.
 - The last step is live while the turn runs, also between requests; a step is failed when
-  its last call failed. `steps.json` holds the cases.
+  its last call failed. A step whose call waits for approval shows the `diamond_filled`
+  glyph in `warning` and no "live", in both apps. `steps.json` holds the cases.
 - Steps are computed once per change of cells (cached by `generation`). The live step lays
   out at most 3 rows; a folded step is one row of the virtual list.
 
@@ -1877,7 +1924,9 @@ the steps of one answer. Each step has a node 8 pt across: a ring when done, fil
 `accent` while live, a cross in `error_quiet` when the step's last action failed.
 
 **Step line.** `tool_row` high: the node, the title, then its meta in `micro` `text_muted`
-("3 actions · 0:08", "live · 2 of 5"), then a chevron. A click or Enter opens or folds it.
+("3 actions · 0:08", "live · 0:12"), then a chevron right after the meta (not at the
+column's far edge). The whole row takes the `hover` layer, radius `r.sm`. A click or Enter
+opens or folds it.
 Hovering or focusing a step lifts its rows from `quiet` to `text_muted` in 140 ms (the
 focus pull, 3.8 #20).
 
@@ -1894,7 +1943,7 @@ opens it.
 | State | Glyph | Details |
 |---|---|---|
 | running | spinner (still) | the time so far, "0:03" |
-| waiting for approval | `diamond_filled`, `warning` | "waiting for approval" in `warning` |
+| waiting for approval | `diamond_filled`, `warning` | none: the card is directly below |
 | done | `check`, `success_quiet` | as above |
 | failed, and the turn went on | `cross` 12 in `error_quiet` | its detail ("exit 101") in `text_muted` |
 | denied or stopped | `dash`, `text_muted` | "denied" or "stopped" |
@@ -1936,21 +1985,25 @@ Settings › Appearance › "Tool steps" chooses "Steps" (default), "Each on its
 These are the blocks that wait for the user. They are part of the transcript, always its
 last block, never a window. Other sessions stay usable while one waits.
 
-**Approval card.** Radius `r.lg`, fill `surface`, 1 pt `border_strong`.
+**Approval card.** Radius `r.lg`, the `raised` fill with the `overlay` shadow (3.7) and no
+outline: the one thing that needs the user is the one lifted thing. Its only ring is its
+own focus ring; its buttons light their focus ring only when they themselves have focus,
+never because the card does (each control reads its own focus, not the inherited one).
 
 ```
-+--------------------------------------------------------------------------------+
-| (shield) Allow edit to tests/parser.rs?                                 +1 -1  |  40
-+--------------------------------------------------------------------------------+
-| (!) Outside the project folder                                                 |  risk, if any
-+--------------------------------------------------------------------------------+
-|  @@ -118,7 +118,7 @@ fn tokens_after_comment() {                               |
-|  118 118      let toks = lex("a // note\nb");                                  |  preview
-|  120     -        kinds(&toks), vec![Ident, Comment, Ident, Newline]           |
-|      120 +        kinds(&toks), vec![Ident, Comment, Newline, Ident]           |
-+--------------------------------------------------------------------------------+
-| [Allow once  Mod+Enter] [Allow edits in tests/ for this session v] [Deny…] [Stop] |  48
-+--------------------------------------------------------------------------------+
++----------------------------------------------------------------------+
+| (shield) Allow edit to tests/parser.rs?                      +1 -1   |  40
++----------------------------------------------------------------------+
+| (!) Outside the project folder                                       |  risk, if any
++----------------------------------------------------------------------+
+|    tokens_after_comment  118-121                                     |  preview: the
+| 118      let toks = lex("a // note\nb");                             |  Review line
+| 120 -        kinds(&toks), vec![Ident, Comment, [Ident, Newline]]    |  renderer;
+| 120 +        kinds(&toks), vec![Ident, Comment, [Newline, Ident]]    |  [..] = word marks
++----------------------------------------------------------------------+
+| [Allow once  Mod+Enter]  [Allow edits in tests/ for this session v] |  the buttons flow
+| [Deny…]                                              Stop turn  Esc  |  onto more rows
++----------------------------------------------------------------------+
    menu:  This pattern: edit(tests/*)                                Mod+Shift+Enter
           Every edit, this session
           This pattern, for this project · saved to .low/settings.toml
@@ -1967,18 +2020,21 @@ pops.
   fetching from host?", anything else "Allow title?".
 - **Risk**, one strip per entry of `risk`: fill `warning_soft`, padding 8 x 12, an `alert`
   icon 14 in `warning`, the text in `small` and `text`.
-- **Preview**, by `preview_kind`. Diff: a diff view with two number columns, at most 18
-  lines (324) high, then it scrolls. Command: the command in `code` type and colour after
+- **Preview**, by `preview_kind`. Diff: the Review line renderer (5.23), with the hunk
+  label (`hunk_label`) in place of the raw `@@` line, wrapping and word marks; one number
+  column below 560, two from it; at most 18 lines (324) high, then it scrolls. Command: the command in `code` type and colour after
   a `$` in `text_muted`, wrapping, padded 10 x 12, and under it the folder it runs in, in
   `small` `text_muted`. Text: `body` text, at most 12 lines, then it scrolls.
-- **Actions**, 48 high, side padding 12, 8 apart:
+- **Actions**, rows of 48, side padding 12, 8 apart. The buttons flow onto as many rows as
+  they need; nothing is ever cut off or pushed out of the card. The scope button truncates
+  in its middle and is never narrower than 160 pt.
 
   | Button | Kind | Sends |
   |---|---|---|
-  | Allow once | primary | `Decision::AllowOnce` |
-  | Allow … for this session | secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
-  | Deny… | secondary | opens the deny form |
-  | Stop turn | ghost danger, at the right | `Op::Interrupt` |
+  | Allow once | primary, with its keycap legible: `on_primary` at 0.7 on a 1 pt `on_primary` 0.25 outline | `Decision::AllowOnce` |
+  | Allow … for this session | soft secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
+  | Deny… | soft secondary | opens the deny form |
+  | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right | `Op::Interrupt` |
 
   "Always allow" is not a label any more: every grant names how long it lasts.
 
@@ -1987,7 +2043,8 @@ pops.
   "Deny" sends `Decision::Deny { feedback }`.
 - After a click the buttons are disabled and the clicked one shows the spinner glyph until
   the engine answers; then the card is gone and the tool row above it carries on.
-- Narrower than 520: "Stop turn" moves to a second row.
+- The words of the scope button and its menu are the same in both apps ("Allow edits in
+  `tests/` for this session"), from the shared words of this section.
 
 Keys:
 
@@ -2044,57 +2101,175 @@ in the composer.
 
 ### 5.23 Diff view
 
-One component for the approval preview, edit tool cards and the Review tab. In Review it
-also acts on what it shows: hunk actions and line comments (below). The approval preview
-uses it without them.
+One line renderer for the approval preview, edit tool cards and the Review tab. In Review
+it also acts on what it shows: hunk actions and line comments (below). The approval
+preview and tool cards use it without them.
 
 ```
- old  new
-  41   41      pub fn peek(&mut self) -> Option<&Token> {
-  43       -           let tok = self.next()?;
-       43  +           let tok = self.scan()?;
+ 58   pub fn next(&mut self) -> Option<Token> {
+ 62 -     self.skip_trivia();
+ 62 +     // scan() skips trivia once, so a
+  ~           comment that ends a                      continuation row
+ 63 +     // chunk is not skipped a second time.
 ```
 
-- Type `code_small` (12 / 18); each line is 18 high.
-- Columns: old line number and new line number, each 32 wide, right-aligned, 6 before the
-  next column, in `text_disabled`; a marker column 16 wide, centred, "+" in `diff_add` or
-  "−" in `diff_del`; then the code in `code`.
-- A view narrower than 420 has one number column, 36 wide: the new number, or the old one
-  on removed lines.
-- Added lines are filled with `diff_add_bg`, removed lines with `diff_del_bg` (0.10 dark,
-  0.08 light), across the whole width. The marker column keeps the full colour.
-- Hunk header: 24 high, side padding 12, the `hover` layer as fill, text in `text_muted`,
-  cut with an ellipsis: `@@ -40,8 +40,10 @@ impl Lexer {`.
+**Columns**, from x = 0:
+
+| Column | Width | Content |
+|---|---|---|
+| Number | `max(28, digits × ch + 10)`; 32 for files up to 999 lines | `code_small`, tabular, right-aligned, `text_disabled` (`text_muted` on the hovered or selected row) |
+| Marker | 12 | "+" in `diff_add`, "−" in `diff_del`, centred, with a gap before the code |
+| Code | to 8 pt from the right edge | `code_small` (12 / 18) in the `[syntax]` colours |
+
+`ch` is the mono advance: 7.22 pt at 12 pt in both SF Mono and Hack. Each row is 18 high.
+
+- **One number column below 560 pt** (`diff_one_number_below`): the new number, or the old
+  one on removed lines. Two from 560: old, then new. The old number adds little in a
+  unified view and costs four columns of code.
+- Added lines are filled with `diff_add_bg`, removed lines with `diff_del_bg`, across the
+  whole width, continuation rows included.
 - The `---` and `+++` lines are not shown; the path is in the surrounding header. "No
-  newline at end of file" is shown in `text_muted`, italic.
-- Line numbers are computed from the hunk headers.
-- Lines do not wrap. The code column scrolls sideways as one; numbers and markers stay.
-- More than 400 lines: the first 200, then "Show all 1,240 lines". A binary file: "Binary
-  file changed". Larger than 1 MB: "Too large to show (2.4 MB)".
-- Copying a selection copies the code without numbers and markers.
-- Keys, with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
-  Left and Right sideways, N and P jump to the next and previous hunk.
+  newline at end of file" is shown in `text_muted`, italic. Line numbers are computed from
+  the hunk headers.
 
-**In Review** (6.9):
+**Fit to width** (the default). Three steps, in order:
 
-- **Hunk bar.** On hover or focus, the hunk header shows "Keep" (A) and "Revert" (X) at
-  its right. Keep marks the hunk reviewed and folds it to one line, "kept" with a `check`;
-  it is the user's note, kept with window state and cleared when the hunk's text changes
-  (hunks are known by their content's hash, not their index). Revert undoes that hunk alone:
-  `Op::RevertHunks { path, rev, hunks }`, where `rev` is the content hash the diff was made
-  from (`Event::Diff.rev`). If the file changed since, the engine answers with a fresh diff
-  and a notice and reverts nothing. During a turn the revert waits for the turn's end, and
-  the hunk shows "revert queued".
-- **Line comments.** On hover or focus the gutter shows a `(+)` button, or C comments on
-  the selected lines: an inline field opens under the line. Comments are drafts
-  (`low_view::app::review`, and its Swift mirror). "Send n comments to LOW" writes one
-  message, queued during a turn, in the shape `tests/fixtures/ui/review-message.json`
-  fixes:
+1. **Trim shared indentation**, below 480 pt (`review_trim_below`). The smallest leading
+   white space over the hunk's non-blank rows (a tab counts 4) is removed when it is 4
+   columns or more (`common_indent`). The hunk header's chip "⇥4" says so. Copying and
+   commenting use the full text.
+2. **Wrap with a hanging indent.** A line that still does not fit breaks at the last break
+   point at or before the limit. Continuation rows start 4 columns deeper than the line's
+   own indent, capped at half the width. The number column shows the `wrap` glyph in
+   `text_disabled`, and the tint continues.
+3. **Cap at 6 rows** (`wrap_max_rows`). The sixth ends in "…"; the tooltip and "Open in
+   the editor" give the rest, so a minified line cannot take the panel.
+
+The rules are one shared function, `low_view::format::wrap_code(text, cols, trim,
+max_rows) -> Vec<WrapRow>` (`WrapRow { start, end, indent, cut }`: a byte range, the
+row's indent in columns, and whether it ends in "…"), ported to Swift in
+`LowModels/Inspector/DiffWrap.swift`, both pinned by `tests/fixtures/ui/diff-wrap.json`:
+
+- Tabs are 4 columns. Width is the terminal grid's cell width (wide characters 2,
+  combining 0).
+- `lead` is the leading white space minus `trim`; `hang = min(lead + 4, cols / 2)`.
+- Break points: after white space, after one of `, ; ( [ {`, or before a `.` that a letter
+  or `_` follows. A break point in the first third of a row is ignored; with none, the row
+  breaks hard at the limit. White space at a break is not drawn.
+
+So both apps break a line at the same column. Wraps are cached by (line, columns, trim)
+and recomputed only when the column count changes.
+
+**Wrapping off** (W, or the Review options menu; remembered per window in `ReviewPrefs`).
+Rows stay single. Each hunk's code column scrolls sideways as one (Shift+wheel, a sideways
+swipe, Left and Right by 4 characters); numbers and markers stay put. A 16 pt veil to the
+row's fill marks where a line continues, so nothing ends without a sign. Tool cards keep
+their sideways scroll and gain the veil when wrapping is off.
+
+**Word marks.** In a run where removed and added lines pair one to one (at most 8 lines,
+`word_marks_max_lines`), the changed words get a stronger fill: `diff_del_word` and
+`diff_add_word`, radius 3, inset 1 pt top and bottom. "Ident, Newline" against "Newline,
+Ident" is visible at a glance. No marks when more than 60 % of a line changed. Tokens are
+runs of `[A-Za-z0-9_]`, runs of white space, and single other characters, compared by
+longest common subsequence: `low_view::format::word_marks(old, new)`, ported in
+`LowModels/Inspector/DiffWords.swift`, pinned by `tests/fixtures/ui/diff-words.json`.
+
+**Syntax colour** in both apps, from `low_view::highlight` (the Mac draws it too). Classes
+and word marks are cached by line.
+
+**Hover.** No fill, so a hovered removed line stays readable. The number brightens; in
+Review the marker cell shows the comment button, `plus` 12 in a 16 pt `accent_soft` circle.
+
+**Selection.** The `selected` layer over the tint, and a 2 pt `accent` rail at x = 0.
+
+**Long and odd diffs.** More than 400 lines: the first 200, then "Show all 1,240 lines". A
+binary file: "Binary file changed". Larger than 1 MB: "Too large to show (2.4 MB)".
+Copying a selection copies the code without numbers and markers.
+
+**Keys**, with focus in the view: Up and Down move a line, Page Up and Page Down a page,
+Left and Right sideways (wrapping off), N and P the next and previous hunk.
+
+**In Review** (6.1.5, 6.9):
+
+- **Hunk header**, `review_hunk` (24 [22]) high, padding 0 6 0 24, no fill, a top hairline
+  in `border_subtle` except right under a file header. Left to right:
+  - the label in `code_small` at weight 500, `text_muted` (`text` on hover or under the
+    cursor). It is `low_view::app::review::hunk_label(context, lines)`: the header's
+    section without its trailing `{`, then the function the change is in ("impl Lexer ·
+    next"), else "line 40". Fixture `review-labels.json`; both apps show the same label;
+  - the range in `small`, tabular, `quiet` ("58–68");
+  - the trim chip "⇥4" in `micro` `text_disabled`, with the tooltip "4 columns of shared
+    indentation are hidden at this width";
+  - flexible space; the counts, quiet;
+  - **Keep**: `check` 12 in a 24 x 24 box; **Revert**: `undo` 14 in a 24 x 24 box.
+- **Both buttons are always drawn**, quietly:
+
+  | State | Look |
+  |---|---|
+  | At rest | `quiet` |
+  | Pointer anywhere in the hunk, or the cursor on it | `text` |
+  | Pointer on Revert | `error` on the `error_soft` layer |
+  | Kept | Keep is `success` on `success_soft` and reads as pressed |
+
+  From 420 pt, hover or the cursor swaps the counts for the words "Keep" and "Revert" in
+  `small` at weight 500, cross-fading in `micro_ms`; the room is reserved, so nothing
+  shifts. Tooltips carry the keys: "Keep hunk (A)", "Revert hunk (X)".
+- **The cursor hunk.** A 2 pt `accent` rail at x = 0 runs from its header's top to its last
+  row and slides between hunks on `snappy`. No bar fill.
+- **Kept.** Keep marks the hunk reviewed and folds it to its header: the label in
+  `text_disabled`, the range, "kept" in `small` `text_muted` and the pressed Keep. A click
+  on the label opens and folds it. The mark is the user's note, kept with window state and
+  cleared when the hunk's text changes (hunks are known by their content's hash).
+- **Revert** undoes that hunk alone, at once (X): `Op::RevertHunks { path, rev, hunks }`,
+  where `rev` is the content hash the diff was made from (`Event::Diff.rev`). The engine
+  records it, so a rewind undoes it. If the file changed since, the engine answers with a
+  fresh diff and a notice and reverts nothing. During a turn it waits for the turn's end:
+  the hunk shows the `clock` glyph and "revert queued", with no buttons and no lines.
+- **Long hunks.** When a hunk shows more than 16 rows (`review_foot_rows`), a 28 pt foot
+  follows its last row with right-aligned ghost small buttons "Comment", "Revert", "Keep":
+  the decision is offered where the reading ends.
+
+**Comments.**
+
+- **Start one** from the gutter's button, with C on the selected lines, or from a hunk
+  foot's "Comment".
+- **The editor** opens under the comment's last line, from the code column's left edge to
+  8 pt from the right, by height and opacity in `base_ms`. Fill `raised`, radius `r.md`,
+  1 pt outline (`accent` while focused, `border` otherwise). Inside: a plain field in `ui`
+  13 / 18, 1 to 8 lines, placeholder "Say what to change…". Below it a 28 pt row: at the
+  left the place in `micro` `text_muted` ("Line 83", "Lines 58–61", "Line 62, removed");
+  at the right a ghost small "Cancel" and a secondary small "Add comment" with its keycap.
+  The key follows the composer's "Send with" setting. It is never a primary button.
+- **Esc keeps text** (7.1). Esc in a field that holds text saves it as a draft and closes
+  the editor; Esc in an empty field closes it. Only "Cancel" discards.
+- **A saved comment is a note, not a card.** The editor's left and right edges, 4 above
+  and below; fill `note_bg`, radius `r.sm`, a 2 pt `accent` rail on its leading edge,
+  padding 6 x 8; text in `ui` 13 / 18 `text`. No bubble icon and no "Line 64" label: it
+  sits under line 64. A range shows "lines 58–61" in `micro` above the text, and its rows
+  get a 2 pt `accent` bar in the number column. On hover and focus, `edit` and `trash` icon
+  buttons (20) at its top right; a click or Enter edits it. Deleting it shows a toast with
+  "Undo" for `toast_ms`.
+- Comments are drafts (`low_view::app::review`, and its Swift mirror). "Send n comments to
+  LOW" writes one message, queued during a turn, in the shape
+  `tests/fixtures/ui/review-message.json` fixes:
 
   ```
   Review comments:
   - src/lexer.rs:43 `let tok = self.scan()?;`: use peek_token here; scan() consumes whitespace
   ```
+
+**The send bar.** Present only while there is a draft or an open editor; it rises
+`review_send` (44 [38]) in `base_ms`, fill `surface`, a top hairline, padding 0 12. While
+it shows, the scroll gets the same bottom inset, so no line sits behind it.
+
+- At the left, the panel's one primary button, small: "Send 2 comments to LOW" (Mod+Enter
+  with focus in the panel).
+- At the right, a ghost small "2 drafts ▾". Its popover (320 wide) lists each draft as
+  `path:line` in `code_small` `text_muted` with its first line; a click jumps to it,
+  `trash` removes it, and "Discard all…" is at its foot. Below 420 pt during a turn, the
+  right side reads "sent when the turn ends" in `small` `text_muted` instead.
+- Key hints are not in a footer: they are in the tooltips and in "Keyboard shortcuts" (?),
+  a popover listing the Review table of 7.1.
 
 ### 5.24 To-do list
 
@@ -2247,19 +2422,38 @@ A folder dropped on the sidebar becomes a project (7.4).
 #### 6.1.2 Header
 
 ```
-[=]  api-server  >  Fix flaky parser test            [ Rich | Terminal ]  +18 -4  [|=]  [...]
+[=]  api-server  >  Fix flaky parser test          [ Rich | Terminal ]  [Review 4]  [|=]  [...]
 ```
 
 Height `header`, side padding 8, 8 between groups, 4 between the controls at the right.
+One solid band in `background` with one bottom hairline (4.1): nothing scrolls under it.
+The crumb leads; the controls sit at the chat column's trailing edge whether or not the
+inspector is open.
+
+On macOS the band is the window's toolbar (52):
+
+```
++--------------+---------------------------------------------------------------------------+
+| o o o   [=]  | api-server > Fix flaky parser test    [Rich|Terminal] [Review 4] [|=] [...] |  52
++--------------+---------------------------------------------------------------------------+
+```
+
+- The system's sidebar toggle is removed (`.toolbar(removing: .sidebarToggle)`), and LOW's
+  `IconButton(.sidebar)` takes the navigation placement, so there is one toggle on every
+  route, visible in light and dark.
+- The trailing items are placed at the primary-action end, not after the title.
+- macOS 26 and later: the items' shared glass background is hidden and the top scroll
+  edge is hard. macOS 14 and 15: a visible toolbar background. Either way the transcript's
+  text never shows under the items.
 
 | Part | Spec | Does |
 |---|---|---|
-| Sidebar toggle | Icon button `sidebar`; pressed look while the sidebar is open. | Mod+B |
+| Sidebar toggle | Icon button `sidebar`; pressed look while the sidebar is open. LOW's own on both apps; the only one on the band. | Mod+B |
 | Project | `ui`, `text_muted`. | Click: a menu with "New session here", "Show in the file manager", "Copy path". |
 | Separator | `chevron_right` at 12, `text_disabled`. | |
 | Session title | `ui_strong`, `text_strong`, cut with an ellipsis; "New session" until the session has a title. | Double click, or Enter with focus on it: rename in place (a small field; Enter saves, Esc cancels). |
 | View switch | Segmented control: "Rich" (`chat`), "Terminal" (`terminal`). | F2 (6.2) |
-| Review chip | Shown when the session has changed files: "Review · 5" (the number of files) in `small` at weight 500, in a ghost button `control` high; the counts are in its tooltip. | Opens the inspector on Review; closes it when it is already there. Mod+Shift+D |
+| Review chip | Shown when the session has changed files: "Review 4" (the number of files) in `small` at weight 500, neutral, in a ghost button `control` high. No coloured counts in the chrome: "+50 −8" is in its tooltip ("4 files, 50 added, 8 removed"). | Opens the inspector on Review; closes it when it is already there. Mod+Shift+D |
 | Inspector toggle | Icon button `inspector`; pressed look while open. | ⌥⌘B, Ctrl+Shift+B |
 | More | Icon button `more`. | Menu: Rename, Copy resume command (`low --resume <id>`), Export…, Archive, and after a separator Delete… |
 
@@ -2299,47 +2493,235 @@ Four tabs: **Review** (badge: number of changed files), **Plan** (badge: "3/5"),
 session first touched it, and the place to keep or revert it hunk by hunk. (Changes are
 already on disk, so the words are Keep and Revert, not Accept and Reject.)
 
+Principles:
+
+1. **Triage at 360, read in review mode.** The side panel answers "what changed, is it
+   fine, what do I undo, what do I tell it". Deep reading is one key away, at the chat
+   area's width.
+2. **Mono is for code only.** File names, folders, counts, ranges and words are in the
+   interface font; the symbols in hunk labels are code and stay mono.
+3. **One accent mark: the cursor.** The accent rail marks the hunk the keys act on. Green
+   and red appear only on markers, counts and line tints.
+4. **Nothing is cut silently.** A line wraps with a continuation mark, or scrolls under a
+   veil (5.23). It is never clipped.
+5. **Every control is visible at rest, quietly.** Hover adds contrast and words, never the
+   control itself.
+6. **Layout is deterministic.** Rows are a fixed 18 pt, wraps are computed by column, and
+   both apps get the same result from a fixture. There are no idle frames.
+
 ```
-+------------------------------------------------------------------------------+
-| Review        2 of 5 hunks kept · 1 comment            [Keep all] [Revert all…]|
-+------------------------------------------------------------------------------+
-| v src/lexer.rs                              +18 −4     [Keep file] [Revert…]  |  sticky file header
-|   @@ impl Lexer · peek                                   [Keep  A] [Revert X] |  hunk bar: on hover and focus
-|   41  41      pub fn peek(&mut self) -> Option<&Token> {                      |
-|   43      − (+)   let tok = self.next()?;                                     |  (+): comment on this line (C)
-|       43  +       let tok = self.scan()?;                                     |
-|         +- Comment ---------------------------------------------+             |
-|         | use peek_token here; scan() consumes whitespace       | [Save][x]   |
-|         +-------------------------------------------------------+             |
-|   @@ impl Lexer · next_token                                  kept (check)    |  a kept hunk folds to one line
-| > tests/lexer_peek.rs   new                 +24        [Keep file] [Delete…]  |
-+------------------------------------------------------------------------------+
-| [Send 1 comment to LOW  Mod+Enter]                       N P hunks · O open   |
-+------------------------------------------------------------------------------+
+ 0   12                                               348 360
++------------------------------------------------------------+
+| Review 4    Plan 3/5    Context    Model              [<>] | 36  tab bar; [<>] = review mode (E)
++------------------------------------------------------------+
+| ==== == -- --   2 of 6 kept                          [...] | 40  summary bar: review track, words, view menu
++------------------------------------------------------------+  the scroll starts here
+| (   lexer.rs        src/                         +21  -6   | 28  file index: scrolls away with the content
+| v   token.rs        src/                          +4  -1   |
+| o   lexer_peek.rs   tests/   new          (1)    +24       |     (1) = one comment drafted
+| o   parser.rs       tests/                        +1  -1   |
++------------------------------------------------------------+
+| v lexer.rs  src/                        +21 -6   1/3 [...] | 32  file header, sticks to the top
+|     impl Lexer . peek   40-46                    kept  [v] | 24  a kept hunk: one line
+|#    impl Lexer . next   58-68   >4         +5 -3  [v] [<-] | 24  hunk header; # = the cursor's accent rail
+|# 58   pub fn next(&mut self) -> Option<Token> {            | 18  each row
+|# 62 -     self.skip_trivia();                              |     removed: tint, "-" marker
+|# 62 +     // scan() skips trivia once, so a                |     added: tint, "+" marker
+|#  ~           comment that ends a                          |     continuation row
+|# 63 +     // chunk is not skipped a second time.           |
+|#       | Can skip_trivia stay out of next() entirely?      |     saved comment: a note
+|# 65 +     self.last = Some(tok.kind);                      |
++------------------------------------------------------------+
+| [Send 2 comments to LOW]                      2 drafts  v  | 44  send bar: only while there are drafts
++------------------------------------------------------------+
 ```
 
-- **One scroll of files and hunks**, windowed. A file's diff is asked for (`Op::FileDiff`)
-  when its section nears the view; while it is on its way, after 150 ms, skeleton lines;
-  if it fails, "Could not load the diff." and "Try again".
-- **File headers** stick to the top while their hunks scroll: the outlined kind mark
-  (5.13), the path in `code_small` at weight 500, cut in the middle, the counts, and "Keep
-  file" and "Revert…" (or "Delete…" for a created file).
-- **Hunks** are diff views (5.23) with their hunk bar and line comments.
-- **Everything visible acts.** The path opens the file at the line (`[app] editor = "code
-  -g {path}:{line}"`, else the system's default application). The counts filter to added
-  or removed lines. The summary's "kept" count jumps to the next hunk not yet kept.
-- **Keys**, with focus in the tab: N and P the next and previous hunk, Shift+N and Shift+P
-  the file, A keep, X revert, C comment, O open, Shift+A keep the file.
-- **Review mode.** A button in the tab bar gives Review the chat area's width; at 900 pt
-  and wider the diff is side by side (each side one number column; a run of removed lines
-  pairs with the added lines after it, row by row). Esc returns. egui draws the tab in the
-  chat area's place and the inspector's pane gives its room back; the Mac opens the tab as
-  a sheet at the window's size.
+`(` some hunks kept (half ring), `v` all kept (check) or a chevron, `o` none kept (ring),
+`[v]` Keep, `[<-]` Revert, `>4` four columns of shared indentation trimmed, `~` the line
+continues. With one file the index is left out, so the first code line is at y = 132.
+
+| Part | Height | Padding | Fill and lines |
+|---|---|---|---|
+| Summary bar | `review_summary` 40 [34] | 0 8 0 12 | `background`; bottom hairline `border_subtle` |
+| Index row | `review_index_row` 28 [24] | 0 8 0 12 | `hover` and `selected` layers, radius `r.sm`, inset 4 |
+| File header | `review_file` 32 [28] | 0 6 0 4 | `surface`; bottom hairline; sticky |
+| Hunk header | `review_hunk` 24 [22] | 0 6 0 24 | none; top hairline `border_subtle`, except right under a file header |
+| Code row | 18 | 5.23 | tints across the full width |
+| Hunk foot (long hunks) | 28 | 0 8 | none |
+| Send bar | `review_send` 44 [38] | 0 12 | `surface`; top hairline |
+
+**Summary bar.**
+
+- **The review track**: one segment per hunk, grouped by file; a row of discrete, still
+  blocks, so it cannot read as a spinner. Segments are 6 high with radius 2, each
+  `clamp((max − gaps) / n, 4, 12)` wide; 2 apart within a file, 6 between files; at most
+  `review_track_w` (96) wide below 420 and `review_track_w_wide` (144) from 420. Kept in
+  `text_muted`, not kept in `border`, the cursor's hunk in `accent`; all kept, every
+  segment `success`. Above `review_track_segments` (28) hunks it is one determinate bar of
+  the same size, filled to the kept share. High contrast: kept `text`, not kept outlined in
+  `border_strong`.
+- **Words**, 8 after the track, `small` at weight 500, tabular: "2 of 6 kept", "0 of 6
+  kept", "All 6 kept"; "4 files" until a count is known
+  (`low_view::app::review::summary_short(kept, hunks)`, the fixture's `summaries_short`).
+  The drafted-comment count is in the send bar and the index, so the line fits at 300.
+  The totals come from each file's `hunks` (`FileChangeSummary.hunks`), not from the diffs
+  that happen to be loaded.
+- **Track and words are one button**, named "Next hunk to review" (N), its value the full
+  summary (`summary`). On hover the `hover` layer and an `arrow_down` 12 after the words;
+  tooltip "Next hunk to review (N)".
+- **`[...]` is the view menu**, icon button `more`, "Review options": Keep all · Revert
+  all…; Wrap long lines (W) · Trim shared indentation; Fold kept hunks · Expand all; Go to
+  the file list (F) · Review mode (E) · Keyboard shortcuts (?).
+- From 420 pt (`review_keep_all_from`), a ghost small "Keep all" before the menu.
+  "Revert all…" stays in the menu at every width: it is destructive and rare.
+
+**File index.** Shown when the session changed two files or more: the first block inside
+the scroll, so it gives the overview on opening and costs nothing once the user scrolls.
+
+- A row, left to right: the state glyph 12 (ring, half ring, or check in `success_quiet`);
+  the file name in `ui` (`ui_medium` for the cursor's file); the folder in `small`
+  `text_muted`, which truncates at its head ("…/lexer/") and gives way first; the kind
+  word in `micro` `text_muted` ("new", "deleted", "renamed", "binary"; nothing for a
+  modified file); a comment mark (`chat` 12 and the count in `micro`, `accent`) when the
+  file has drafts; the counts in `small`, tabular, right-aligned in a 64 pt column, `+21`
+  in `diff_add_quiet` and `−6` in `diff_del_quiet`.
+- **Name first, folder second** (`index_row(path) -> (name, folder)`): truncation eats the
+  folder, never the name.
+- A click scrolls to the file's section and puts the cursor on its first hunk not kept.
+  Its context menu is the file's menu.
+- More than 10 files (`review_index_files`): the first 10, then a ghost row "Show all 23
+  files". From 420 pt: a 32 x 4 weight bar before the counts, split into added and
+  removed, scaled by square root to the largest file.
+
+**File section header** (sticky): a chevron 12 in a 20 x 32 hit box, rotating 90° in
+`fast_ms`; the name in `ui_medium` `text_strong`, a button that opens the file at its
+first change (underlined in `accent` on hover); the folder in `small` `text_muted`; the
+kind word; flexible space, where a click folds the section; the counts, quiet; the hunk
+fraction in `micro`, tabular ("1/3"), or a `check` in `success_quiet` when all are kept;
+a `more` icon button 24, "File actions". The menu: Open in the editor (O) · Copy path ·
+Mention in the message; Keep file (⇧A) · All lines / Only added lines / Only removed lines
+(a radio group); Revert this file… (Delete this file… for a new file, Restore this file…
+for a deleted one). From 480 pt (`review_file_actions_from`), ghost small "Keep file" and
+"Revert…" (or "Delete…", "Restore…") before `more`. There is no boxed kind mark on
+modified files and no count toggles.
+
+**Hunks** are diff views (5.23) with their header, actions and comments.
+
+**Kinds of file** (`FileKind { Modified, Created, Deleted, Renamed, Binary }`, from
+`FileChangeSummary`'s `created`, `deleted` and `binary`; until a host sends them,
+"deleted" is read from a loaded diff, `rev == "absent"`, and "renamed" does not appear):
+
+| Kind | Header | Body | Actions |
+|---|---|---|---|
+| New | Name and "new"; counts `+24` | No hunk header. Plain numbered lines with no tint and no "+". Above 80 lines (`review_new_file_lines`): the first 40, then "Show all 240 lines" | Keep file · Delete… |
+| Deleted | Name and "deleted"; counts `−86` | Folded: one 28 pt row, "86 lines deleted", ghost "Show". Opened: plain lines in `text_muted` | Keep file · Restore… |
+| Renamed | "old.rs → new.rs" (the arrow in `text_disabled`) and "renamed" | Hunks as usual; with none, "Renamed. No lines changed." | Keep file · Revert… |
+| Binary | Name and "binary" | One row: "Binary file changed", or "Binary file · 48.2 KB → 51.0 KB" when the host sends sizes; ghost "Open" | Keep file · Revert… |
+| No line changes, or too large | Name | "No lines changed", or "Too large to show (2.4 MB)" with ghost "Open in the editor" | Keep file · Revert… |
+
+**States.**
+
+| State | What shows |
+|---|---|
+| No changes | `diff` icon (20, `text_disabled`), "No changes yet", "Files this session edits appear here." During a turn also, in `small` `quiet`: "LOW is working. Edits appear as they are made." |
+| The list is loading | Four skeleton index rows after 150 ms |
+| A diff is on its way | The file header at once; after 150 ms three skeleton code rows (62 %, 80 %, 45 % of the code column), one shimmer sweep per `shimmer_ms` |
+| A diff failed | A 28 pt row: `alert` 14 in `warning_quiet`, "Could not load the diff.", ghost "Try again", and a "Details" disclosure with the reason |
+| The file changed since | A 24 pt row at the section's top, "Changed since you opened it. Showing the new diff.", gone after 4 s on a one-shot timer. Kept marks of changed hunks clear |
+| Changes arrive while scrolled away | The "Jump to latest" pill's component at the panel's bottom: "1 file changed · Show". Nothing moves under the reader |
+| A revert was refused (content changed) | The engine's notice as a toast, and the fresh diff |
+| All kept | The track turns `success`; the scroll ends with `check` and "All 6 hunks kept." in `small` `text_muted` |
+| Engine not connected | Keep, Revert and Send are disabled, with the reason in their tooltips |
+
+**Widths** (`ReviewWidth::of(width)`, one shared function, so both apps switch at the same
+points):
+
+| Class | Width | Tab bar | Summary | Index row | File header | Hunk header | Lines |
+|---|---|---|---|---|---|---|---|
+| `Xs` | 300–339 | Icons only | Track 72, "2/6", menu | Name, counts | Name, counts, menu | Label, icons | 1 number column; trim and wrap; 34 columns |
+| `S` | 340–419 (default 360) | Labels | Track 96, words, menu | + folder, kind | + folder, fraction | + range, counts | 42 columns |
+| `M` | 420–559 | Labels | Track 144, + "Keep all" | + weight bar | + inline buttons from 480 | Words on hover | Trim below 480; 51 to 70 columns |
+| `L` | 560–640 | Labels | as `M` | as `M` | Inline buttons | as `M` | 2 number columns; 66 to 77 columns |
+| Review mode | The chat area | Its own header band | In the band | A rail, 240 | as `L` | as `L` | Split from an 880 pt diff pane |
+
+The inspector is always unified: a split view at 640 would give 33 columns a side.
+
+**Review mode** takes the chat area's width, in place, on both apps (the Mac's sheet is
+gone).
+
+```
++--------------------------------------------------------------------------------------------------+
+| [< Chat]  Review   ==== == -- --  2 of 6 kept         [Unified|Split]   [Keep all]  [...]        | 44
++------------------------+-------------------------------------------------------------------------+
+| (  lexer.rs    +21 -6  | v lexer.rs  src/                   +21 -6  1/3  [Keep file] [Revert…]   | 32
+| v  token.rs     +4 -1  |    impl Lexer . next  58-68                 +5 -3  [Keep] [Revert]      | 24
+| o  lexer_peek.rs  +24  | 58  pub fn next(&mut self) -> …     | 58  pub fn next(&mut self) -> …   |
+| o  parser.rs    +1 -1  | 62 - self.skip_trivia();            | 62 + // scan() skips trivia once… |
+|                        | 63 - let start = self.pos;          | 63 + // chunk is not skipped a …  |
+|   rail 240 (200..320)  | 64 - self.read_token(start)         | 64 + let tok = self.scan()?;      |
+|                        |                                     |      | Can skip_trivia stay out…  |
+|                        |  (quiet fill: nothing on this side) | 65 + self.last = Some(tok.kind);  |
++------------------------+-------------------------------------------------------------------------+
+| (mark) Writing · 0:12              [Send 2 comments to LOW]   2 drafts v                         | 28 + 44
++--------------------------------------------------------------------------------------------------+
+```
+
+- Review takes the chat area and the inspector's pane closes and gives its room back. On
+  the Mac the transcript stays in the tree, hidden (opacity 0, no hit testing, hidden from
+  assistive technology), so its scroll position survives. The chat status line stays, so a
+  running turn is still visible. If a card starts waiting, the pill "Approval needed"
+  shows above the status line and returns to the chat.
+- **Entering and leaving.** The tab bar's review mode button (icon `expand`, not
+  `inspector`) or E enters. "‹ Chat" (icon `collapse`), Esc or the header's inspector
+  toggle leaves. A cross-fade with a 12 pt slide in `slow_ms`; at once in the reduced
+  tier.
+- **The file rail**, `review_rail` (240) wide, resizable from 200 to 320 with the same
+  grip (4.4). It holds the index rows, grouped by top-level folder from 13 files
+  (`review_rail_group_from`; 24 pt folder heads in `micro`). Hidden below a 720 pt area
+  (`review_rail_from`) and with F.
+- **Unified or split.** Split is automatic from a diff pane of 880 pt
+  (`review_split_from`), with a "Unified | Split" control ("Diff layout") that remembers
+  the choice (`auto`, `unified`, `split`). In split, each side wraps on its own and a
+  pair is as tall as its taller side. A one-sided hunk (a new file, only additions, only
+  removals) is one full-width column, never an empty half. In a mixed hunk a cell with no
+  line gets `surface` at half strength. A comment sits in its own side's column, old on
+  the left and new on the right; it never spans both.
+
+**Preferences.** Wrapping, trimming and the split choice are `ReviewPrefs { wrap, trim,
+split }` (`low_view::app::review`), changed by `ReviewAction::Prefs` and saved with the
+window state (`app.toml`; the Mac's `WindowState`).
+
+**Motion.** All of it ends, and the reduced tier does it at once. Keep: the check pops
+(`pop_scale`) and the hunk folds by height in `base_ms`. Revert: the lines fold, then the
+hunk leaves; a file with no hunk left folds and its index row fades. The cursor's rail
+slides on `snappy`; track segments fill in `fast_ms`; the send bar rises in `base_ms`.
+Nothing here is ambient.
+
+**Accessibility.** Kept is always a check plus a word; markers are always "+" and "−";
+state glyphs differ by shape. Every target is at least 24 x 24; `quiet` icons at rest are
+4.9 : 1 on `surface`. High contrast: fills at 0.24, word marks at 0.45, no shadows. At
+150 % text size the row height and the column counts scale, and below 420 an index row
+puts the folder under the name. Names are in 8.3. VoiceOver reads a hunk as "Hunk 2 of
+3, impl Lexer next, lines 58 to 68, 5 added, 3 removed", and a line as "line 62,
+removed: self.skip_trivia();".
+
+**Performance.**
+
+- One scroll of files and hunks, windowed: only the rows near the view are built, so 78
+  changed files cost what the visible ones cost. A file's diff is asked for
+  (`Op::FileDiff`) as its section nears the view. Totals come from `hunks`, not from what
+  is loaded.
+- Mac: a hunk's rows are drawn by one `Canvas`, rows found by y arithmetic and
+  `onContinuousHover`, not one view with a hover tracker per line; the comment button and
+  the notes are a few overlay views. If the p95 frame build passes 4 ms on a 400-row hunk,
+  one CoreText-backed `NSView` per hunk instead. egui: the painter in fixed rows
+  (`HunkLines`).
+- Wraps are cached by (line, columns, trim); syntax classes and word marks by line.
+- Timers are one-shot only: the hover dwell, the stale notice and the toast.
 - When a shown file changes again, its diff is asked for again and stays scrolled where it
-  was if that line still exists; kept marks of hunks whose text changed are cleared.
-- Empty: the `diff` icon, "No changes yet", "Files this session edits appear here."
+  was if that line still exists.
 
-Reverting and commenting are described in 6.9.
+Keys are in 7.1. Reverting and commenting are described in 6.9.
 
 **Plan.** Interactive. "3 of 5 done" and a progress bar (padding 12), then the to-do list
 (5.24) with each step's time and action count from the steps that ran while it was in
