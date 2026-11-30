@@ -105,9 +105,8 @@ struct PlanSegments: View {
         return min(count - 1, max(1, Int((Double(done) / Double(total) * Double(count)).rounded())))
     }
 
-    /// The `ink` of plan-design-pass 2.2, mix(`text`, `background`, 0.45): data marks that
-    /// are not live. Drawn as `text` at 0.55 until the palette derives the role.
-    private var ink: Color { look.color(.text).opacity(0.55) }
+    /// `ink` (ui-spec 3.3): data marks that are not live.
+    private var ink: Color { look.color(.ink) }
 
     var body: some View {
         let filled = PlanSegments.filled(done: done, total: total)

@@ -196,9 +196,9 @@ struct TranscriptViewTests {
     /// counting convention.
     @Test("steps cluster 2 apart, a turn opens 32 [20] above it; a waiting step says no live")
     func stepRhythm() {
-        #expect(TranscriptRhythm.stepGap == 2)
-        #expect(TranscriptRhythm.turnGap(Look()) == 32)
-        #expect(TranscriptRhythm.turnGap(Look(density: .compact)) == 20)
+        #expect(Look().size.stepGap == 2)
+        #expect(Look().size.turnGap == 32)
+        #expect(Look(density: .compact).size.turnGap == 20)
         func step(_ state: TraceStepState) -> TraceStep {
             TraceStep(
                 narration: nil, cells: [1, 2], title: "Edited tests/parser.rs", actions: 2,
