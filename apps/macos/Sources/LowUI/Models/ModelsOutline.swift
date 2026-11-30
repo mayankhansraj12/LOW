@@ -228,11 +228,13 @@ public enum ModelsOutline {
         cardTree(card).map(\.descriptor).filter { $0.role != .text }
     }
 
-    /// A card: a group named by the model's id; its value the chips, then the meta line.
+    /// A card: a group named by the model's id; its value the chips of its title row, then
+    /// the meta line, which says "default" in place of the chip.
     public static func cardGroup(_ card: ModelsModel.Card) -> A11yDescriptor {
         A11yDescriptor(
             .group, A11y.modelCard(card.id),
-            value: cardChips(card).joined(separator: ", ") + meta(card))
+            value: cardChips(card).filter { $0 != ModelsWords.defaultChip }
+                .joined(separator: ", ") + meta(card))
     }
 
     /// The chips of a card's title row: "Running" or the fit of a stopped model, and
@@ -251,8 +253,8 @@ public enum ModelsOutline {
     }
 
     private static func meta(_ card: ModelsModel.Card) -> String {
-        let line = [card.file, card.facts].compactMap { $0 }.filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let line = [card.file, card.facts, card.isDefault ? "default" : nil].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
         // A running model's facts: "Input 118 tok/s, Output 12.4 tok/s".
         let facts = card.measured.map { ", \($0.label) \($0.value)" }.joined()
         return (line.isEmpty ? "" : ", " + line) + facts
@@ -464,7 +466,7 @@ public enum ModelsOutline {
                 LowButton.descriptor(ModelsWords.addFile),
             ]
         case .downloads:
-            [EmptyState.descriptor(ModelsWords.noDownloads, message: ModelsWords.noDownloadsText)]
+            [EmptyState.descriptor(ModelsWords.noActivity, message: ModelsWords.noActivityText)]
         case .running:
             [
                 EmptyState.descriptor(

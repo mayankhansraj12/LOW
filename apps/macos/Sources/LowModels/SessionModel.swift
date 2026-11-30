@@ -260,7 +260,10 @@ public enum AttachState: Equatable, Sendable {
         case .nextUserMessage: transcript.nextUserMessage()
         case .compact: askCompact()
         case .rewindLastTurn: rewindLast()
-        case .chooseModel, .chooseEffort, .copyReply, .allowOnce, .allowAlways, .deny: break
+        case .sendQueuedNow: composer.sendFirstNow()
+        case .chooseModel, .chooseEffort, .copyReply, .allowOnce, .allowAlways, .deny,
+            .attachImage:
+            break
         }
     }
 

@@ -580,13 +580,15 @@ public enum ProviderWords {
 }
 
 extension SettingsModel {
-    /// A provider's state line (F4-14): the dot and the words, "Connected · tested today,
-    /// 420 ms", from its last key test (`KeyStatus.checked`, or one run in this window).
+    /// A provider's state line (F4-14): the dot and the words, as the egui card says them:
+    /// "Connected · tested today, 420 ms", "Not working · the last test failed yesterday",
+    /// "Never tested", "No key"; from its last key test (`KeyStatus.checked`, or one run in
+    /// this window).
     public func stateLine(_ provider: SettingsProvider) -> (state: ProviderState, text: String) {
         let nowMs = Int(env.clock.now().timeIntervalSince1970 * 1000)
         switch provider.kind {
         case .keyed(.missing, _):
-            return (.off, "Not set up")
+            return (.off, "No key")
         case .keyed:
             if case .done(let check, _, let at) = keyTests[provider.id] {
                 let words = ProviderWords.checked(
@@ -594,16 +596,18 @@ extension SettingsModel {
                     nowMs: nowMs)
                 return check == .works
                     ? (.connected, "Connected \u{00b7} \(words)")
-                    : (.failing, words.prefix(1).uppercased() + words.dropFirst())
+                    : (.failing, "Not working \u{00b7} \(words)")
             }
-            if case .failed = keyTests[provider.id] { return (.failing, "The test failed") }
+            if case .failed = keyTests[provider.id] {
+                return (.failing, "Not working \u{00b7} the test failed")
+            }
             guard let c = keys.first(where: { $0.provider == provider.id })?.checked else {
-                return (.untested, "Not tested yet")
+                return (.untested, "Never tested")
             }
             let words = ProviderWords.checked(c, nowMs: nowMs)
             return c.ok
                 ? (.connected, "Connected \u{00b7} \(words)")
-                : (.failing, words.prefix(1).uppercased() + words.dropFirst())
+                : (.failing, "Not working \u{00b7} \(words)")
         case .localServer:
             return (.connected, "Running")
         case .customServer(_, let reachable):

@@ -83,8 +83,16 @@ public struct SessionScreen: View {
                     StatusBarView(model: model.status)
                 }
                 .background(ApprovalWindowKeys(model: model.approvals))
-                // ⌃T, ⌃O, End, ⌥↑, ⌥↓ and ⇧⌘C (7.1, Session).
-                .background(SessionKeyMonitor(keymap: keymap) { [model] in model.perform($0) })
+                // ⌃T, ⌃O, End, ⌥↑, ⌥↓, ⇧⌘C and ⇧⌘I (7.1, Session).
+                .background(
+                    SessionKeyMonitor(keymap: keymap) { [model] request in
+                        // The image chooser is the window's (F5-07).
+                        if request == .attachImage {
+                            AddButton.pickImages(into: model.composer)
+                        } else {
+                            model.perform(request)
+                        }
+                    })
             case .terminal:
                 TerminalView(model: model.terminal) {
                     model.viewMode = .rich

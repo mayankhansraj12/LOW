@@ -8,13 +8,16 @@ import LowUI
 // back as a drag moves it, review mode turned on and off, `settle_ms`, then two idle
 // seconds. It reports the inspector's split item's range (300 to 640 to pass) and how far
 // the move took it (the whole 200 pt to pass): `inspector_min`, `inspector_max`,
-// `inspector_w` and `inspector_moved`.
+// `inspector_w` and `inspector_moved`; and `review_open_ms`, Review opened cold on the
+// 30-file change set of `ReviewOpenProbe` to its first frame (at most 150, L-05).
 
 extension SelfTest {
     /// How far the case moves the inspector's divider, in points.
     nonisolated static let reviewMove = 200.0
 
     func reviewCase(_ session: SessionModel) async -> SelfTestCase {
+        // First, before anything else of Review has drawn: the cold open.
+        let opened = await ReviewOpenProbe.measure()
         model.route = .workspace
         model.setView(.rich, for: session.id)
         model.window.setInspector(true)
@@ -40,6 +43,7 @@ extension SelfTest {
         try? await Task.sleep(for: .milliseconds(Tokens.Motion.settleMs))
         try? await Task.sleep(for: Self.settle)
         var result = await hold()
+        result.reviewOpenMs = opened
         result.inspector = (
             Double(item.minimumThickness), Double(item.maximumThickness),
             Double(view.frame.width), moved

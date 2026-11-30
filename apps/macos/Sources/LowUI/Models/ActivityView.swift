@@ -5,7 +5,7 @@ import SwiftUI
 /// Activity (plan-frontier 5.4): a card of rows in time order, newest first: the models
 /// loading now (the load sequence and Cancel; a failed start with Try again), downloads
 /// (6.5's rows) and Benchmarks. Finished downloads stay until LOW quits or "Clear finished"
-/// is pressed. Empty: "No downloads".
+/// is pressed. Empty: "No activity yet".
 struct ActivityView: View {
     let model: ModelsModel
     let onStartSession: ((String) -> Void)?
@@ -14,7 +14,7 @@ struct ActivityView: View {
         let items = model.activity
         if items.isEmpty {
             EmptyState(
-                ModelsWords.noDownloads, message: ModelsWords.noDownloadsText, icon: .download
+                ModelsWords.noActivity, message: ModelsWords.noActivityText, icon: .download
             )
             .padding(.vertical, Tokens.Space.sp64)
         } else {

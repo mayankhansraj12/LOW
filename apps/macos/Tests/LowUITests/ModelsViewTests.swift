@@ -269,7 +269,7 @@ struct ModelsViewTests {
             memory: parts)
         #expect(
             ModelsOutline.card(card).map(\.description) == [
-                "group | bonsai-2.5-27b | Running, Default, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234 · 64K context",
+                "group | bonsai-2.5-27b | Running, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234 · 64K context · default",
                 "button | Stop",
                 "image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
             ])

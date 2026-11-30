@@ -7,7 +7,8 @@ import SwiftUI
 /// `text` as typed, `code` between backticks in the mono font, mentions in it in the mono
 /// font and the files they attached as chips under it. More than 12 lines: the first 10,
 /// then "Show all 48 lines". On hover or keyboard focus, `copy` and `undo` buttons appear
-/// to its left, level with its first line.
+/// to its left, level with its first line. A message sent with "Send now" says "Steered"
+/// above the bubble, in `micro` `text_muted`, 2 above it (F5-05).
 struct UserMessageView: View {
     let model: TranscriptModel
     let cell: CellModel
@@ -19,6 +20,9 @@ struct UserMessageView: View {
         case copy
         case rewind
     }
+
+    /// The word above a steered message's bubble.
+    static let steered = "Steered"
 
     /// "Show all 48 lines".
     static func showAll(_ lines: Int) -> String {
@@ -53,6 +57,30 @@ struct UserMessageView: View {
         let long = user.lines.count > Tokens.Limits.userMessageLines && !cell.showsAllLines
         let typed = long ? user.head(Tokens.Limits.userMessageHead) : user.typed
         let showButtons = hovering || focus != nil
+        VStack(alignment: .trailing, spacing: Tokens.Space.sp2) {
+            if cell.steered {
+                Text(UserMessageView.steered)
+                    .lowFont(.micro)
+                    .foregroundStyle(look.color(.textMuted))
+            }
+            bubbleRow(user, typed: typed, long: long, showButtons: showButtons)
+        }
+        .onHover { hovering = $0 }
+        // Just sent: it rises from the composer (1.7 #5).
+        .modifier(
+            RiseIn(fresh: model.isFresh(cell.index)) { [model, index = cell.index] in
+                model.takeFresh(index)
+            }
+        )
+        .lowContextMenu(menu(user))
+        .accessibilityElement(children: .contain)
+        .accessibility(TranscriptA11y.user(user.typed))
+    }
+
+    /// The bubble, with its buttons to its left.
+    private func bubbleRow(_ user: UserText, typed: String, long: Bool, showButtons: Bool)
+        -> some View
+    {
         BubbleRowLayout(
             maxFraction: Tokens.Layout.bubbleMaxFrac, gap: Tokens.Space.sp4,
             buttonsTop: UserMessageView.bubblePadding.top + look.size.bodyLine / 2
@@ -104,16 +132,6 @@ struct UserMessageView: View {
                 RoundedRectangle(cornerRadius: Tokens.Radius.xl, style: .continuous)
                     .fill(look.color(.userBubble)))
         }
-        .onHover { hovering = $0 }
-        // Just sent: it rises from the composer (1.7 #5).
-        .modifier(
-            RiseIn(fresh: model.isFresh(cell.index)) { [model, index = cell.index] in
-                model.takeFresh(index)
-            }
-        )
-        .lowContextMenu(menu(user))
-        .accessibilityElement(children: .contain)
-        .accessibility(TranscriptA11y.user(user.typed))
     }
 
     /// The bubble's padding, 9 x 14 (5.19).

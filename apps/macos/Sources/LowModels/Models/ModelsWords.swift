@@ -103,8 +103,9 @@ public enum ModelsWords {
     public static let noModelsText =
         "Pick one from the catalog. LOW chooses the file that fits this computer."
     public static let browseCatalog = "Browse the catalog"
-    public static let noDownloads = "No downloads"
-    public static let noDownloadsText = "Models you download from the catalog appear here."
+    /// Activity with nothing in it, as the egui page says it.
+    public static let noActivity = "No activity yet"
+    public static let noActivityText = "Downloads, model loads and benchmarks appear here."
     public static let noneRunning = "No model is running"
     public static let noneRunningText = "A local model starts when a session needs it."
     public static let showInstalled = "Show installed models"

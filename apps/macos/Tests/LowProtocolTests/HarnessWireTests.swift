@@ -98,6 +98,17 @@ struct HarnessWireTests {
                 == #"{"id":"s","images":[{"path":"/p/a.png"}],"text":"hi"}"#)
     }
 
+    @Test("a steered user cell says so; the flag is left out when false and read as false")
+    func steeredCell() throws {
+        let plain = Cell(index: 4, version: 1, kind: .user, text: "also run clippy")
+        #expect(!(try json(plain)).contains("steered"))
+        var steered = plain
+        steered.steered = true
+        #expect(try json(steered).contains(#""steered":true"#))
+        #expect(try Wire.decode(Cell.self, from: Data(try json(steered).utf8)) == steered)
+        #expect(try Wire.decode(Cell.self, from: Data(try json(plain).utf8)).steered == false)
+    }
+
     @Test("a diff line's syntax classes are a run list with null for plain text")
     func diffRuns() throws {
         let line = DiffLine(.add, "let x", n: 3, c: [DiffRun(3, .keyword), DiffRun(2)])

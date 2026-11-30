@@ -323,7 +323,13 @@ public enum ParityOutline {
         let composer = session.composer
         let controls = composer.controls
         var out: [Line] = []
-        for _ in composer.queued { out.append(Line(depth: 0, role: "button", name: A11y.takeBack)) }
+        for _ in composer.queued {
+            // "Send now" steers the running turn with the row (F5-05).
+            if composer.canSendNow {
+                out.append(Line(depth: 0, role: "button", name: A11y.sendNow))
+            }
+            out.append(Line(depth: 0, role: "button", name: A11y.takeBack))
+        }
         if PlanShelf.of(composer.todos) != nil {
             out.append(Line(depth: 0, role: "button", name: A11y.plan))
         }
@@ -434,9 +440,9 @@ public enum ParityOutline {
         return out
     }
 
-    /// The Plan tab (plan-frontier 5.2; `outline-plan.txt`): the heading and the progress,
-    /// the list of to-dos, each a button followed by its "Step actions" menu, then "Add a
-    /// step" and "Ask LOW to revise the plan".
+    /// The Plan tab (plan-frontier 5.2, D2-07; `outline-plan.txt`): the heading and the
+    /// progress, the list of to-dos, each a button, a pending one followed by its "Step
+    /// actions" menu, then "Add a step" and "Ask LOW to revise the plan".
     @MainActor static func plan(_ model: InspectorModel) -> [Line] {
         guard !model.todos.isEmpty else {
             return [Line(depth: 1, role: "button", name: A11y.addAStep)]
@@ -448,7 +454,9 @@ public enum ParityOutline {
         ]
         for todo in model.todos {
             out.append(Line(depth: 2, role: "button", name: A11y.todo(todo.text)))
-            out.append(Line(depth: 2, role: "menu-button", name: A11y.stepActions))
+            if todo.status != .done && todo.status != .inProgress {
+                out.append(Line(depth: 2, role: "menu-button", name: A11y.stepActions))
+            }
         }
         out.append(Line(depth: 1, role: "button", name: A11y.addAStep))
         out.append(Line(depth: 1, role: "button", name: A11y.revisePlan))
@@ -477,8 +485,9 @@ public enum ParityOutline {
     }
 
     /// Settings on Providers (6.4), in its own window: the search field and the sections,
-    /// then the page: the ChatGPT plan card, a group per provider with its buttons, the
-    /// two Add buttons, the defaults and "Open config.toml".
+    /// then the page: the ChatGPT plan card, a group per provider with its controls, "Add a
+    /// provider" with its tiles (`ProvidersPage.outline`), the defaults and "Open
+    /// config.toml".
     @MainActor static func settings(_ model: SettingsModel) -> [Line] {
         var out = [Line(depth: 0, role: "text-field", name: SettingsNav.searchName)]
         for section in SettingsSection.allCases {
@@ -486,20 +495,8 @@ public enum ParityOutline {
         }
         out.append(Line(depth: 0, role: "heading", name: model.section.title))
         guard model.section == .providers else { return out }
-        out.append(Line(depth: 0, role: "group", name: A11y.useYourChatGPTPlan))
-        for account in model.accounts {
-            for label in ProvidersPage.accountButtons(model, account) {
-                out.append(Line(depth: 1, role: "button", name: label))
-            }
-        }
-        for provider in model.providers {
-            out.append(Line(depth: 0, role: "group", name: provider.name))
-            for label in ProvidersPage.buttons(provider) {
-                out.append(Line(depth: 1, role: "button", name: label))
-            }
-        }
-        out.append(Line(depth: 0, role: "button", name: SignIn.addAccount))
-        out.append(Line(depth: 0, role: "button", name: ProvidersPage.addServer))
+        // The ChatGPT plan card, a card per provider, "Add a provider" (F4-14).
+        out += ProvidersPage.outline(model)
         out.append(Line(depth: 0, role: "heading", name: ProvidersPage.defaults))
         for key in ["default_model", "default_effort"] {
             if let row = SettingsCatalog.row(key) {

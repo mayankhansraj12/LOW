@@ -4,8 +4,8 @@ import SwiftUI
 /// A local model's card in the Library (6.5, plan-frontier 5.4), at least 280 wide:
 /// padding 16, 12 between its parts. The title row has the model's id in `subheading` and
 /// its state chip at the right ("Running", "Loading", "Could not load", or a stopped
-/// model's fit); under it the "Default" chip and the meta line in `small` `text_muted`,
-/// the file in the mono font. A loading model shows the load sequence. When the host sends
+/// model's fit); under it the meta line in `small` `text_muted`, the file in the mono
+/// font, ending "· default" for the default model (as the egui card). A loading model shows the load sequence. When the host sends
 /// the plan's parts (11.4, D8) the memory-fit bar follows: the full bar for a running
 /// model, the thin plan bar and its caption ("would use 3.1 of 10.6 GB at 64K context",
 /// bug 19) for a stopped one. In low-memory mode a stopped model whose plan leaves less
@@ -98,8 +98,8 @@ struct ModelCard: View {
         .frame(minHeight: look.scaled(ModelsLayout.titleRow))
     }
 
-    /// "Default", then the file in `code_small` and the facts: "1.9 GB on disk · port
-    /// 41231 · 32K context".
+    /// The file in `code_small` and the facts, then "default" for the default model:
+    /// "1.9 GB on disk · port 41231 · 32K context · default".
     private var metaRow: some View {
         var line = AttributedString()
         if let file = card.file {
@@ -109,18 +109,16 @@ struct ModelCard: View {
             if !card.facts.isEmpty { line += AttributedString(" · ") }
         }
         line += AttributedString(card.facts)
-        return HStack(spacing: Tokens.Space.sp6) {
-            if card.isDefault {
-                Chip(ModelsWords.defaultChip, variant: .quiet).fixedSize()
-            }
-            Text(line)
-                .lowFont(.small)
-                .foregroundStyle(look.color(.textMuted))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(card.path ?? "")
+        if card.isDefault {
+            line += AttributedString(line.characters.isEmpty ? "default" : " · default")
         }
-        .accessibilityHidden(true)
+        return Text(line)
+            .lowFont(.small)
+            .foregroundStyle(look.color(.textMuted))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(card.path ?? "")
+            .accessibilityHidden(true)
     }
 
     /// "Input 118 tok/s", "Output 12.4 tok/s", "Sessions 2 · 1 waiting": each a label in

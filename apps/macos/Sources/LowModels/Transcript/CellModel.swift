@@ -36,6 +36,8 @@ import Observation
     public private(set) var handle: String?
     /// User cells: how many images the message carried.
     public private(set) var images: Int?
+    /// User cells: sent with "Send now" while a turn ran ("Steered" above the bubble).
+    public private(set) var steered: Bool
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -96,6 +98,7 @@ import Observation
         label = cell.label
         handle = cell.handle
         images = cell.images
+        steered = cell.steered
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -107,7 +110,7 @@ import Observation
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
             elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label,
-            handle: handle, images: images)
+            handle: handle, images: images, steered: steered)
     }
 
     /// What the transcript's steps read of the cell (5.20): an assistant message gives only
@@ -165,6 +168,7 @@ import Observation
         set(\.label, cell.label)
         set(\.handle, cell.handle)
         set(\.images, cell.images)
+        set(\.steered, cell.steered)
         if fullText != nil {
             fullText = nil
             fullTextState = .none

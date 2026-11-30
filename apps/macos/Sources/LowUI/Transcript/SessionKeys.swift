@@ -4,8 +4,9 @@ import SwiftUI
 
 /// The session keys of 7.1 that belong to the rich view, wherever focus is in it: ⌃T
 /// (reasoning), ⌃O (the last tool), End and ⌘↓ (the latest), ⌥↑ and ⌥↓ (the user's
-/// messages) and ⇧⌘C (the last reply), as the key map binds them. They are not menu items,
-/// so the terminal view and other windows keep them.
+/// messages), ⇧⌘C (the last reply), ⇧⌘I (attach an image) and `queued.send_now` when
+/// bound, as the key map binds them. They are not menu items, so the terminal view and
+/// other windows keep them.
 enum SessionKeys {
     /// The request a chord makes. Text being typed keeps the keys that edit or move in it:
     /// End, ⌘↓, ⌥↑ and ⌥↓ go to a field only while it holds text. Nothing is taken while a
@@ -18,6 +19,11 @@ enum SessionKeys {
         if chord == keymap.chord(.toggleReasoning) { return .toggleReasoning }
         if chord == keymap.chord(.toggleLastTool) { return .toggleLastTool }
         if chord == keymap.chord(.copyReply) { return .copyReply }
+        if chord == keymap.chord(.attachImage) { return .attachImage }
+        // Only when the user bound it: it has no chord of its own.
+        if let bound = keymap.overrides[SessionKeys.sendQueuedNow], chord == bound {
+            return .sendQueuedNow
+        }
         guard !editing else { return nil }
         if chord == keymap.chord(.latest) { return .latest }
         // The second chord of 7.1, while the user has not bound the action.
@@ -30,6 +36,9 @@ enum SessionKeys {
         if chord == keymap.chord(.nextUserMessage) { return .nextUserMessage }
         return nil
     }
+
+    /// The key map's name of "Send the queued message now", which has no default chord.
+    static let sendQueuedNow = "queued.send_now"
 }
 
 /// Watches the window's key presses for the session keys while the rich view of a session

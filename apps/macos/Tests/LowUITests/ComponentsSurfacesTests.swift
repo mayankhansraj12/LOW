@@ -85,14 +85,16 @@ struct ComponentsSurfacesTests {
         #expect(FileChange.changed.mark == "~" && FileChange.created.mark == "+")
     }
 
-    @Test("settings rows are at least 48 high, list rows at least 40")
+    @Test("settings rows are at least settings_row high (40 [32]), list rows at least 40")
     func formRows() throws {
         for look in sampleLooks {
             let settings = SettingsRow("Default model") { Text("x") }.frame(width: 400)
-            #expect(try #require(renderedSize(settings, look)).height == look.scaled(48))
+            #expect(try #require(renderedSize(settings, look)).height == look.size.settingsRow)
             let toggle = SettingsToggleRow("Low-memory mode", isOn: .constant(true)).frame(
                 width: 400)
-            #expect(try #require(renderedSize(toggle, look)).height == look.scaled(48))
+            // In compact density the switch and the padding make it 34.
+            let h = try #require(renderedSize(toggle, look)).height
+            #expect(h >= look.size.settingsRow && h < look.scaled(48))
             let list = ListRow { Text("Anthropic") }.frame(width: 400)
             #expect(try #require(renderedSize(list, look)).height == look.scaled(40))
         }

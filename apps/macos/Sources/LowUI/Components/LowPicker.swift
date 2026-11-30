@@ -121,6 +121,8 @@ public struct LowPicker: View {
     /// before the label when there is no icon. Not read by assistive technology: the
     /// label says the same.
     let mark: AnyView?
+    /// The menu's width when it must not follow the picker's (the mode menu's 320).
+    let menuWidth: CGFloat?
     @State private var isOpen = false
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
@@ -137,9 +139,11 @@ public struct LowPicker: View {
     public init(
         _ label: String, name: String, icon: Icon? = nil, tone: LabelTone = .normal,
         kind: PickerKind = .inline, opensAbove: Bool = false, openRequest: Int = 0,
-        mark: AnyView? = nil, placeholder: String? = nil, menu: [MenuEntry]
+        mark: AnyView? = nil, placeholder: String? = nil, menuWidth: CGFloat? = nil,
+        menu: [MenuEntry]
     ) {
         self.mark = mark
+        self.menuWidth = menuWidth
         self.label = label
         self.placeholder = placeholder
         self.name = name
@@ -204,9 +208,11 @@ public struct LowPicker: View {
         .onChange(of: openRequest) {
             if isEnabled { isOpen = true }
         }
-        .background {
+        .background(alignment: .leading) {
+            // The menu is at least as wide as this view (`MenuRequest.present`).
             if isOpen {
                 NativeMenuHost(entries: entries, above: opensAbove, look: look) { isOpen = false }
+                    .frame(width: menuWidth)
             }
         }
         .help(shown.text)

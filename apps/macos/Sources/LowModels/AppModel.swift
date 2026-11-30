@@ -433,6 +433,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.inspector.runningServer = { [weak self] local in
                 self?.jobs.overview?.running.first { $0.model == local }
             }
+            // Whether a local model with no server is known to be stopped (bug 14).
+            model.inspector.overviewKnown = { [weak self] in self?.jobs.overview != nil }
             model.inspector.onShowLocalModel = { [weak self] in await self?.jobs.refreshOverview() }
             model.inspector.onStopModel = { [weak self] local in
                 Task { await self?.requestStopModel(local) }
@@ -442,6 +444,13 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             }
             model.onFork = { [weak self, id = model.id] item in
                 Task { await self?.fork(id, at: item) }
+            }
+            // The new-session state's profile choice (F5-03): the session has no turns, so
+            // a new one opens as the profile chosen, and later ones start as it too.
+            model.composer.onProfile = { [weak self, id = model.id] profile in
+                guard let self else { return }
+                self.newProfile = profile == self.defaultProfile ? nil : profile
+                Task { await self.newSession(in: self.sidebar.project(of: id), profile: profile) }
             }
             // `/rewind n`, the plan strip, and the model picker.
             model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
@@ -509,6 +518,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             self?.notifications.turnedOff ?? false
         }
         settings.hooks.toast = { [weak self] in self?.toast($0) }
+        // Providers, "Usage this month" (F4-14).
+        settings.hooks.openUsage = { [weak self] provider in
+            guard let self, self.route != .onboarding else { return }
+            self.usage.openProvider(provider)
+            self.route = .usage
+            // Settings is its own window: Usage shows in the main one.
+            self.showMainWindow?()
+        }
     }
 
     /// A row of config.toml changed in Settings: what the app keeps of it follows.
@@ -964,6 +981,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             _ = model.approvals.key(.allowAlways, ApprovalKeyContext())
         case .deny:
             _ = model.approvals.key(.deny, ApprovalKeyContext())
+        case .sendQueuedNow:
+            model.composer.sendFirstNow()
+        case .attachImage:
+            // The chooser is a window's: the session screen and the palette open it.
+            break
         }
     }
 

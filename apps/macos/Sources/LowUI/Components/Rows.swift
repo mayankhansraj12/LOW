@@ -669,9 +669,9 @@ public struct FileRow: View {
 
 // MARK: - Settings row and list row
 
-/// A settings row (5.13), in a card: at least 48 high, padding 8 x 12; at the left a label
-/// in `ui_medium` `text` and 2 below it a description in `small` `text_muted`; at the right
-/// one control, 16 away.
+/// A settings row (5.13), in a card: at least `settings_row` high (40, compact 32; D2-11),
+/// padding 8 x 12; at the left a label in `ui_medium` `text` and 2 below it a description
+/// in `small` `text_muted`; at the right one control, 16 away.
 public struct SettingsRow<Control: View>: View {
     let label: String
     let detail: String?
@@ -697,7 +697,7 @@ public struct SettingsRow<Control: View>: View {
         }
         .padding(.vertical, Tokens.Space.sp8)
         .padding(.horizontal, Tokens.Space.sp12)
-        .frame(minHeight: look.scaled(48))
+        .frame(minHeight: look.size.settingsRow)
         .accessibility(SettingsRow.descriptor(label, detail: detail), grouping: .contain)
     }
 }
@@ -722,7 +722,7 @@ public struct SettingsToggleRow: View {
         }
         .padding(.vertical, Tokens.Space.sp8)
         .padding(.horizontal, Tokens.Space.sp12)
-        .frame(minHeight: look.scaled(48))
+        .frame(minHeight: look.size.settingsRow)
         .contentShape(Rectangle())
         .onTapGesture { isOn.toggle() }
         // One target: assistive technology sees one toggle named by the row's label.

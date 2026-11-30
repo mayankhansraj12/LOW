@@ -47,6 +47,7 @@ struct ModePicker: View {
             ComposerModes.label(mode), name: A11y.permissionMode, icon: .shield,
             tone: ModePicker.tone(mode), kind: .inline, opensAbove: true,
             mark: ComposerModes.dot(mode).map { AnyView(ModeDotView(dot: $0)) },
+            menuWidth: ModePicker.menuWidth,
             menu: ModePicker.menu(
                 current: mode, autoAllowed: model.autoAllowed,
                 offered: model.status?.modes ?? []

@@ -191,6 +191,10 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     public var handle: String?
     /// User cells: how many images the message carried; `nil` when none.
     public var images: Int?
+    /// User cells: the user steered the running turn with it ("Send now", F5-05), so it
+    /// sits after the step's tool results and says "Steered" above its bubble. Left out of
+    /// the wire when false.
+    public var steered: Bool
 
     public var id: Int { index }
 
@@ -199,7 +203,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
-        handle: String? = nil, images: Int? = nil
+        handle: String? = nil, images: Int? = nil, steered: Bool = false
     ) {
         self.index = index
         self.version = version
@@ -218,6 +222,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.label = label
         self.handle = handle
         self.images = images
+        self.steered = steered
     }
 
     enum CodingKeys: String, CodingKey {
@@ -238,6 +243,52 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case label
         case handle
         case images
+        case steered
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        index = try c.decode(Int.self, forKey: .index)
+        version = try c.decode(Int.self, forKey: .version)
+        kind = try c.decode(CellKind.self, forKey: .kind)
+        level = try c.decodeIfPresent(Level.self, forKey: .level)
+        title = try c.decode(String.self, forKey: .title)
+        text = try c.decode(String.self, forKey: .text)
+        textLen = try c.decode(Int.self, forKey: .textLen)
+        blocks = try c.decode([Block].self, forKey: .blocks)
+        streaming = try c.decode(Bool.self, forKey: .streaming)
+        item = try c.decodeIfPresent(ItemID.self, forKey: .item)
+        summary = try c.decodeIfPresent(ToolSummary.self, forKey: .summary)
+        elapsedMs = try c.decodeIfPresent(Int.self, forKey: .elapsedMs)
+        attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments)
+        lines = try c.decodeIfPresent(Int.self, forKey: .lines)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        handle = try c.decodeIfPresent(String.self, forKey: .handle)
+        images = try c.decodeIfPresent(Int.self, forKey: .images)
+        // A host from before F5-05 leaves it out.
+        steered = try c.decodeIfPresent(Bool.self, forKey: .steered) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(index, forKey: .index)
+        try c.encode(version, forKey: .version)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(level, forKey: .level)
+        try c.encode(title, forKey: .title)
+        try c.encode(text, forKey: .text)
+        try c.encode(textLen, forKey: .textLen)
+        try c.encode(blocks, forKey: .blocks)
+        try c.encode(streaming, forKey: .streaming)
+        try c.encodeIfPresent(item, forKey: .item)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encodeIfPresent(elapsedMs, forKey: .elapsedMs)
+        try c.encodeIfPresent(attachments, forKey: .attachments)
+        try c.encodeIfPresent(lines, forKey: .lines)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(handle, forKey: .handle)
+        try c.encodeIfPresent(images, forKey: .images)
+        if steered { try c.encode(true, forKey: .steered) }
     }
 }
 

@@ -101,6 +101,13 @@ struct TranscriptViewTests {
         #expect(
             SessionKeys.request(KeyChord(.character("l"), .control), keymap: bound, context: free)
                 == .latest)
+        // ⇧⌘I attaches an image, over typed text too; `queued.send_now` only once bound.
+        let attach = KeyChord(.character("i"), [.shift, .command])
+        #expect(SessionKeys.request(attach, keymap: keymap, context: typing) == .attachImage)
+        let sendNow = KeyChord(.enter, [.option, .command])
+        #expect(SessionKeys.request(sendNow, keymap: keymap, context: free) == nil)
+        let steer = Keymap([KeyBinding(action: "queued.send_now", chord: "cmd+alt+enter")])
+        #expect(SessionKeys.request(sendNow, keymap: steer, context: typing) == .sendQueuedNow)
     }
 
     @Test("a tool card's foot says how long the whole output is and how much is shown")
