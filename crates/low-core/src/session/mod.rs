@@ -101,6 +101,13 @@ pub enum Record {
     Usage {
         r: UsageRecord,
     },
+    /// The seed of the session's prompt-cache key when it is not the session's id: a fork
+    /// keeps its parent's ([`crate::fork`]), so a provider that routes by key (OpenAI's
+    /// `prompt_cache_key`) reads the parent's cache. Written after the header. Older
+    /// readers skip this record.
+    CacheKey {
+        seed: String,
+    },
 }
 
 pub struct SessionLog {
@@ -166,6 +173,8 @@ pub struct LoadedSession {
     pub profile: Option<String>,
     /// The session it was forked from, as its header says.
     pub forked_from: Option<SessionId>,
+    /// The prompt-cache seed ([`Record::CacheKey`]); `None` is the session's id.
+    pub cache_seed: Option<String>,
 }
 
 impl LoadedSession {
@@ -299,6 +308,7 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                     s.allowed.push(rule);
                 }
             }
+            Record::CacheKey { seed } => s.cache_seed = Some(seed),
             Record::Usage { r } => {
                 s.usage_seq = s.usage_seq.max(r.seq);
                 // A `/compact` outside a turn is in no `Record::Turn`.

@@ -85,8 +85,9 @@ pub fn list(paths: &Paths) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `low sessions fork ID [--at ITEM]`: a new session from a saved one, up to an item
-/// (HOST fills `low_core::fork::fork`; until then it says it is not built).
+/// `low sessions fork ID [--at ITEM]`: a new session from a saved one in this folder, up
+/// to an item (all of it without `--at`), with the same model and profile, so its first
+/// request reads the parent's cache.
 pub fn fork(paths: &Paths, id: &str, at: Option<u64>) -> anyhow::Result<ExitCode> {
     let log = find(paths, id)?;
     let s = session::load(&log)?;
@@ -95,11 +96,9 @@ pub fn fork(paths: &Paths, id: &str, at: Option<u64>) -> anyhow::Result<ExitCode
         .as_ref()
         .map(|i| i.id.clone())
         .with_context(|| format!("{} has no session header", log.display()))?;
-    let cwd = std::env::current_dir()?;
-    let project = low_types::ProjectId(low_core::engine::project_key(&cwd));
-    let meta = low_core::fork::fork(paths, &project, &id, at.map(low_types::ItemId))
+    let meta = low_core::fork::fork_log(&log, at.map(low_types::ItemId))
         .with_context(|| format!("cannot fork {id}"))?;
-    println!("forked {id} as {}", meta.id);
+    println!("forked {id} as {} ({} turns)", meta.id, meta.turns);
     println!("resume with: low --resume {}", meta.id);
     Ok(ExitCode::SUCCESS)
 }
