@@ -2096,3 +2096,88 @@ fn changes_arriving_while_scrolled_away_wait_behind_a_pill() {
     h.run();
     assert!(h.query_by_label("1 file changed · Show").is_none());
 }
+
+/// The Context tab lists the files in context with their tokens and the fact under them;
+/// a row goes to its message, and earlier epochs' files are folded away (plan 7.12).
+#[test]
+fn the_context_tab_lists_the_files_in_context() {
+    use low_app::ui::inspector::context::{ContextFile, ContextFiles};
+    let files = ContextFiles {
+        now: vec![
+            ContextFile {
+                cell: 0,
+                file: 0,
+                name: "report.pdf".into(),
+                kind: low_types::FileKind::Pdf,
+                facts: "PDF · 12 pages · as text".into(),
+                tokens: 9_100,
+            },
+            ContextFile {
+                cell: 0,
+                file: 1,
+                name: "screenshot.png".into(),
+                kind: low_types::FileKind::Image,
+                facts: "1456 × 819".into(),
+                tokens: 1_600,
+            },
+        ],
+        note: Some(
+            "Sent again with every request: 2.1 MB. Cached input makes repeats cheap.".into(),
+        ),
+        earlier: vec![ContextFile {
+            cell: 0,
+            file: 2,
+            name: "old.md".into(),
+            kind: low_types::FileKind::Text,
+            facts: "Markdown · 3 lines".into(),
+            tokens: 40,
+        }],
+    };
+    let fx = Fx {
+        state: AppState::new(&snapshot(Vec::new()), false),
+        tab: InspectorTab::Context,
+        ui: InspectorUi::default(),
+        out: Vec::new(),
+        model: AppModel::new(true),
+        effects: Vec::new(),
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(380.0, 900.0))
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            move |ui, f: &mut Fx| {
+                let mut input = InspectorInput::new(&f.state, f.tab);
+                input.files = Some(&files);
+                let mut out = Vec::new();
+                inspector(ui, &input, &mut f.ui, &mut out);
+                f.out.extend(out);
+            },
+            fx,
+        );
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::List, "Files in context")
+            .is_some()
+    );
+    let row = h.get_by_role_and_label(Role::Button, "report.pdf");
+    assert_eq!(
+        row.accesskit_node().value().as_deref(),
+        Some("PDF, 12 pages, as text, 9.1K tokens")
+    );
+    assert!(
+        h.query_by_label_contains("Cached input makes repeats cheap")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label("old.md").is_none(),
+        "earlier files are folded"
+    );
+    h.get_by_role_and_label(Role::Button, "report.pdf").click();
+    h.run();
+    assert!(
+        h.state()
+            .out
+            .iter()
+            .any(|a| matches!(a, InspectorAction::Reveal(0)))
+    );
+}

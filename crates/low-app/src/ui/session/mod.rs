@@ -10,6 +10,8 @@ pub mod completion;
 pub mod composer;
 pub mod filechip;
 pub mod files;
+pub mod files_view;
+pub mod preview;
 pub mod jump;
 pub mod md;
 pub mod meter;

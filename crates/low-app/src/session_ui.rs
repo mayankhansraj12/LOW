@@ -117,6 +117,17 @@ pub struct SessionUi {
     /// The model picker's lines for the chat's files (plan 7.10), and what they were made
     /// for.
     picker_lines: (u64, std::collections::HashMap<String, String>),
+    /// The preview sheet, while open (plan 7.11).
+    preview: Option<crate::ui::session::preview::Preview>,
+    /// "Remove from LOW…" asks first: the file it asks about.
+    removing: Option<(low_types::BlobId, String)>,
+    /// The Context tab's files (plan 7.12), and what they were made for.
+    context_files: (u64, Option<crate::ui::inspector::context::ContextFiles>),
+    /// What the store said of each sent file: its thumbnail and whether it is gone.
+    cards: std::collections::HashMap<
+        low_types::BlobId,
+        (Option<String>, Option<low_types::FileState>),
+    >,
     /// The profiles a new session may start in (`profiles.list`) and the default's id; the
     /// built-in ones until the shell says.
     profiles: Vec<low_types::ProfileInfo>,
@@ -182,6 +193,10 @@ impl SessionUi {
             paste_dir: files::paste_dir(),
             low_memory: false,
             picker_lines: (0, Default::default()),
+            preview: None,
+            removing: None,
+            cards: Default::default(),
+            context_files: (0, None),
             profiles: low_core::profiles::builtin()
                 .into_iter()
                 .map(|p| p.info)
@@ -222,6 +237,7 @@ impl SessionUi {
     /// Low-memory mode: no thumbnails, a text-only preview.
     pub fn set_low_memory(&mut self, on: bool) {
         self.low_memory = on;
+        self.transcript.set_low_memory(on);
     }
 
     /// The files that go with the next message.
@@ -245,6 +261,13 @@ impl SessionUi {
             .collect();
         if !plans.is_empty() {
             self.tray.total = Some(low_attach::total(&plans, &room));
+        }
+    }
+
+    /// Take these files out of the tray (the self-test's message of files).
+    pub fn drop_from_tray(&mut self, tokens: &[u64]) {
+        for t in tokens {
+            self.tray.remove(*t);
         }
     }
 
@@ -393,8 +416,15 @@ impl SessionUi {
                 self.tray.remove(token);
             }
             TrayAction::Preview(token) => {
-                if let Some(f) = self.tray.get(token).and_then(|f| f.staged.clone()) {
-                    self.preview_file(ctx, &f.blob, &f.name);
+                let items = self.tray_items();
+                let blob = self
+                    .tray
+                    .get(token)
+                    .and_then(|f| f.staged.as_ref())
+                    .map(|s| s.blob.clone());
+                if let Some(blob) = blob {
+                    let at = items.iter().position(|i| i.blob == blob).unwrap_or(0);
+                    self.preview(ctx, items, at, 1);
                 }
             }
             TrayAction::Form(token, form) => {
@@ -442,8 +472,8 @@ impl SessionUi {
         ctx.request_repaint();
     }
 
-    /// Show a file: the system's own application on the file under its own name.
-    pub fn preview_file(&mut self, ctx: &egui::Context, blob: &low_types::BlobId, name: &str) {
+    /// Open a file in the system's own application, under its own name.
+    pub fn open_file(&mut self, ctx: &egui::Context, blob: &low_types::BlobId, name: &str) {
         let Some(host) = self.attach.clone() else {
             return;
         };
@@ -453,6 +483,350 @@ impl SessionUi {
                 &path.display().to_string(),
             ))),
             Err(e) => self.state.note(Level::Warn, e),
+        }
+    }
+
+    /// Preview `items[at]` in the sheet, at `page`.
+    pub fn preview(
+        &mut self,
+        ctx: &egui::Context,
+        items: Vec<crate::ui::session::preview::Item>,
+        at: usize,
+        page: u32,
+    ) {
+        if self.attach.is_none() || items.is_empty() {
+            return;
+        }
+        self.preview = Some(crate::ui::session::preview::Preview::new(
+            ctx, items, at, page,
+        ));
+        ctx.request_repaint();
+    }
+
+    /// The preview sheet is open.
+    pub fn previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    /// The tray's files as the sheet shows them.
+    fn tray_items(&self) -> Vec<crate::ui::session::preview::Item> {
+        self.tray
+            .files
+            .iter()
+            .filter_map(|f| {
+                let s = f.staged.as_ref()?;
+                Some(crate::ui::session::preview::Item {
+                    blob: s.blob.clone(),
+                    name: f.name.clone(),
+                    kind: s.kind,
+                    facts: f.facts(),
+                    pages: s.facts.pages,
+                })
+            })
+            .collect()
+    }
+
+    /// A sent message's files as the sheet shows them (those still in the store).
+    fn cell_items(&self, cell: usize) -> Vec<(usize, crate::ui::session::preview::Item)> {
+        let Some(c) = self.state.cells.get(cell) else {
+            return Vec::new();
+        };
+        let host = self.attach.clone();
+        c.files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.state.is_none())
+            .map(|(i, f)| {
+                let pages = host
+                    .as_ref()
+                    .and_then(|h| h.staged(&f.blob))
+                    .and_then(|s| s.facts.pages);
+                (
+                    i,
+                    crate::ui::session::preview::Item {
+                        blob: f.blob.clone(),
+                        name: f.name.clone(),
+                        kind: f.kind,
+                        facts: f.facts.clone(),
+                        pages,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// What the store says of each sent file: its thumbnail, and whether it is gone. Asked
+    /// once a file; a change makes its cell lay out again.
+    fn fill_cards(&mut self) {
+        let Some(host) = self.attach.clone() else {
+            return;
+        };
+        for c in self.state.cells.iter_mut().filter(|c| !c.files.is_empty()) {
+            let mut changed = false;
+            for f in c.files.iter_mut() {
+                let (thumb, gone) = self.cards.entry(f.blob.clone()).or_insert_with(|| {
+                    let gone = host.gone(&f.blob);
+                    let thumb = matches!(f.kind, low_types::FileKind::Image)
+                        .then(|| host.thumb(&f.blob))
+                        .flatten()
+                        .map(|p| p.display().to_string());
+                    (thumb, gone)
+                });
+                if f.thumb.is_none() && thumb.is_some() {
+                    f.thumb = thumb.clone();
+                }
+                if f.state.is_none() && gone.is_some() {
+                    f.state = *gone;
+                    changed = true;
+                }
+            }
+            if changed {
+                c.version += 1;
+            }
+        }
+    }
+
+    /// The Context tab's files, as last made ([`Self::update_context_files`]).
+    pub fn context_files(&self) -> Option<&crate::ui::inspector::context::ContextFiles> {
+        self.context_files.1.as_ref()
+    }
+
+    /// Make the Context tab's list again when the messages, the model or the room changed:
+    /// this epoch's files with their tokens for the model now, and the earlier epochs'.
+    fn update_context_files(&mut self) {
+        use crate::ui::inspector::context::{ContextFile, ContextFiles};
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.state.model.hash(&mut h);
+        self.state.cells.len().hash(&mut h);
+        self.state.meter.files_bytes.hash(&mut h);
+        self.state.meter.free.hash(&mut h);
+        for c in self.state.cells.iter().filter(|c| !c.files.is_empty()) {
+            c.version.hash(&mut h);
+        }
+        let key = h.finish();
+        if self.context_files.0 == key {
+            return;
+        }
+        let limits = files::limits(&self.state);
+        let room = files::room(&self.state);
+        let host = self.attach.clone();
+        // The epoch starts after the last divider (a compaction, a restart of the context).
+        let start = self
+            .state
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::Divider)
+            .map_or(0, |i| i + 1);
+        let mut out = ContextFiles::default();
+        let mut secs = 0.0f32;
+        for (ci, c) in self.state.cells.iter().enumerate() {
+            for (fi, f) in c
+                .files
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.state.is_none())
+            {
+                let mut tokens = 0;
+                if let Some(h) = &host
+                    && let Some(s) = h.staged(&f.blob)
+                {
+                    let block = low_types::FileBlock {
+                        blob: s.blob,
+                        name: f.name.clone(),
+                        media_type: s.media_type,
+                        kind: s.kind,
+                        bytes: s.bytes,
+                        facts: s.facts,
+                        n: f.n,
+                        form: low_types::FileForm::Auto,
+                        part: None,
+                        edge: None,
+                    };
+                    let p = h.plan(&block, &limits, &room);
+                    tokens = p.tokens;
+                    secs += p.secs.unwrap_or(0.0);
+                }
+                let row = ContextFile {
+                    cell: ci,
+                    file: fi,
+                    name: f.name.clone(),
+                    kind: f.kind,
+                    facts: f.facts.clone(),
+                    tokens,
+                };
+                if ci >= start {
+                    out.now.push(row);
+                } else {
+                    out.earlier.push(row);
+                }
+            }
+        }
+        if !out.now.is_empty() {
+            let m = &self.state.meter;
+            out.note = Some(match (room.files_room, room.read_tps) {
+                (Some(of), _) => format!(
+                    "{} of the {} MB the ChatGPT plan route takes per request.",
+                    low_view::attach::mb(m.files_bytes),
+                    low_view::attach::room_mb(of)
+                ),
+                (None, Some(_)) if secs > 0.0 => format!(
+                    "Reading them again takes about {}.",
+                    low_view::format::estimate(f64::from(secs))
+                ),
+                _ => format!(
+                    "Sent again with every request: {} MB. Cached input makes repeats cheap.",
+                    low_view::attach::mb(m.files_bytes)
+                ),
+            });
+        }
+        let any = !out.now.is_empty() || !out.earlier.is_empty();
+        self.context_files = (key, any.then_some(out));
+    }
+
+    /// A file row of the Context tab: preview it, remove it, or attach it again.
+    pub fn context_file(
+        &mut self,
+        ctx: &egui::Context,
+        cell: usize,
+        file: usize,
+        what: crate::ui::inspector::context::FileAct,
+    ) {
+        use crate::ui::inspector::context::FileAct;
+        use crate::ui::session::files_view::FilesOutcome as F;
+        let o = match what {
+            FileAct::Preview => F::Preview(file),
+            FileAct::Remove => F::Remove(file),
+            FileAct::AttachAgain => F::AttachAgain(file),
+        };
+        self.file_action(ctx, cell, o);
+    }
+
+    /// What was done with a sent message's files.
+    fn file_action(
+        &mut self,
+        ctx: &egui::Context,
+        cell: usize,
+        o: crate::ui::session::files_view::FilesOutcome,
+    ) {
+        use crate::ui::session::files_view::FilesOutcome as F;
+        let Some(f) = self.state.cells.get(cell).and_then(|c| match &o {
+            F::Preview(i)
+            | F::CopyReference(i)
+            | F::Quote(i)
+            | F::AttachAgain(i)
+            | F::SaveCopy(i)
+            | F::Remove(i) => c.files.get(*i).cloned(),
+            F::ShowAll => None,
+        }) else {
+            return;
+        };
+        match o {
+            F::Preview(i) => {
+                let items = self.cell_items(cell);
+                let at = items.iter().position(|(k, _)| *k == i).unwrap_or(0);
+                let items = items.into_iter().map(|(_, it)| it).collect();
+                self.preview(ctx, items, at, 1);
+            }
+            F::CopyReference(_) => ctx.copy_text(f.handle.to_string()),
+            F::Quote(_) => self.quote(ctx, &format!("> {} ({})\n\n", f.name, f.handle)),
+            F::AttachAgain(_) => {
+                let Some(host) = self.attach.clone() else {
+                    return;
+                };
+                match host.staged(&f.blob) {
+                    Some(staged) if self.tray.room_left() > 0 => {
+                        if !self
+                            .tray
+                            .files
+                            .iter()
+                            .any(|t| t.staged.as_ref().is_some_and(|s| s.blob == staged.blob))
+                        {
+                            self.tray.insert(staged, None);
+                        }
+                    }
+                    Some(_) => self
+                        .requests
+                        .push(SessionRequest::Toast(low_view::attach::too_many(1))),
+                    None => self.refuse(low_view::attach::missing_notice(&f.name)),
+                }
+            }
+            F::SaveCopy(_) => self.save_copy(ctx, &f.blob, &f.name),
+            F::Remove(_) => self.removing = Some((f.blob.clone(), f.name.clone())),
+            F::ShowAll => {}
+        }
+        ctx.request_repaint();
+    }
+
+    /// "Save a copy…": the system's save dialog, then a copy of the stored file.
+    fn save_copy(&mut self, _ctx: &egui::Context, blob: &low_types::BlobId, name: &str) {
+        let Some(host) = self.attach.clone() else {
+            return;
+        };
+        let src = match host.preview_path(blob, name) {
+            Ok(p) => p,
+            Err(e) => return self.state.note(Level::Warn, e),
+        };
+        #[cfg(feature = "native")]
+        {
+            let name = name.to_string();
+            let _ = std::thread::Builder::new()
+                .name("low-save-copy".into())
+                .spawn(move || {
+                    if let Some(to) = rfd::FileDialog::new().set_file_name(&name).save_file() {
+                        let _ = std::fs::copy(&src, to);
+                    }
+                });
+        }
+        #[cfg(not(feature = "native"))]
+        let _ = src;
+    }
+
+    /// The sheet and the removal's question, over everything.
+    fn overlays(&mut self, ctx: &egui::Context) {
+        if let (Some(p), Some(host)) = (self.preview.as_mut(), self.attach.clone()) {
+            match p.show(ctx, &host, self.low_memory) {
+                Some(crate::ui::session::preview::PreviewAction::Close) => self.preview = None,
+                Some(crate::ui::session::preview::PreviewAction::Open(blob, name)) => {
+                    self.open_file(ctx, &blob, &name)
+                }
+                None => {}
+            }
+        }
+        if let Some((blob, name)) = self.removing.clone() {
+            use crate::ui::widgets::{Dialog, DialogAction, DialogOutcome};
+            let outcome = Dialog::new(("low-remove-file", blob.0.as_str()), format!("Remove {name} from LOW?"))
+                .text("LOW deletes its copy. Chats that used it keep their words, and the model is told the file is gone. Your own file is not touched.")
+                .destructive()
+                .action(DialogAction::cancel("Cancel"))
+                .action(DialogAction::main("Remove"))
+                .show(ctx, |_| ());
+            match outcome {
+                Some(DialogOutcome::Action(_)) => {
+                    self.removing = None;
+                    if let Some(host) = self.attach.clone() {
+                        match host.remove(&blob) {
+                            Ok(()) => {
+                                self.cards.remove(&blob);
+                                // Its cards say "Removed" from now on.
+                                for c in self.state.cells.iter_mut() {
+                                    let mut hit = false;
+                                    for f in c.files.iter_mut().filter(|f| f.blob == blob) {
+                                        f.state = Some(low_types::FileState::Removed);
+                                        hit = true;
+                                    }
+                                    if hit {
+                                        c.version += 1;
+                                    }
+                                }
+                            }
+                            Err(e) => self.state.note(Level::Warn, e),
+                        }
+                    }
+                }
+                Some(_) => self.removing = None,
+                None => {}
+            }
         }
     }
 
@@ -718,6 +1092,8 @@ impl SessionUi {
         self.pastes(&ctx);
         self.drops(ui);
         self.files_frame(&ctx);
+        self.fill_cards();
+        self.update_context_files();
         let look = theme::look(ui);
         let bg = look.colors().background;
         // The dock is laid out first, to know what is left above it; the transcript's
@@ -737,6 +1113,7 @@ impl SessionUi {
         let mut area = chat.new_child(egui::UiBuilder::new().max_rect(rest));
         area.painter().rect_filled(rest, 0.0, bg);
         self.transcript_area(&mut area);
+        self.overlays(&ctx);
     }
 
     /// What is pasted while the session is on screen (plan-attachments 7.6): a picture
@@ -1112,6 +1489,14 @@ impl SessionUi {
             Action::Quote(text) => self.quote(ctx, &text),
             Action::Fork(item) => self.requests.push(SessionRequest::Fork { item }),
             Action::CopyLink(h) => ctx.copy_text(session_link(&self.state.session.id, &h)),
+            Action::File { cell, outcome } => self.file_action(ctx, cell, outcome),
+            Action::FileRef { cell, file, page } => {
+                let items = self.cell_items(cell);
+                if let Some(at) = items.iter().position(|(k, _)| *k == file) {
+                    let items = items.into_iter().map(|(_, it)| it).collect();
+                    self.preview(ctx, items, at, page.unwrap_or(1));
+                }
+            }
             Action::RevealFile(path) => {
                 let full = std::path::Path::new(&self.state.session.cwd).join(&path);
                 let folder = full

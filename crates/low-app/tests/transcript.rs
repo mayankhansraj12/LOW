@@ -2215,3 +2215,167 @@ fn a_web_search_is_a_step_whose_results_and_sources_are_links() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// Attached files (plan-attachments 7.8, 7.11)
+
+/// A store that has every file but `gone`, and gives each its text.
+struct Store {
+    gone: Option<low_types::BlobId>,
+}
+
+impl low_tui::FileHost for Store {
+    fn stage(&self, _: PathBuf, _: Box<dyn Fn(low_tui::Staging) + Send + Sync>) {}
+    fn plan(
+        &self,
+        file: &low_types::FileBlock,
+        limits: &low_types::InputLimits,
+        room: &low_types::Room,
+    ) -> low_types::FilePlan {
+        low_attach::plan(file, limits, room)
+    }
+    fn total(&self, plans: &[low_types::FilePlan], room: &low_types::Room) -> low_types::FileTotal {
+        low_attach::total(plans, room)
+    }
+    fn sniff(&self, _: &std::path::Path) -> Option<low_types::FileKind> {
+        None
+    }
+}
+
+impl low_app::ui::session::files::AttachHost for Store {
+    fn gone(&self, blob: &low_types::BlobId) -> Option<low_types::FileState> {
+        (self.gone.as_ref() == Some(blob)).then_some(low_types::FileState::Removed)
+    }
+    fn text(
+        &self,
+        _: &low_types::BlobId,
+        _: Option<&low_types::FilePart>,
+    ) -> Result<low_core::attach::TextPart, String> {
+        Ok(low_core::attach::TextPart {
+            text: "first line\nsecond line".into(),
+            from: 1,
+            to: 2,
+            of: 2,
+        })
+    }
+}
+
+fn blob(n: usize) -> low_types::BlobId {
+    low_types::BlobId(format!("{n:064x}"))
+}
+
+/// A message of six pictures and five documents, then its text.
+fn files_message() -> Event {
+    use low_types::{FileBlock, FileFacts, FileForm, FileKind};
+    let mut content = Vec::new();
+    for n in 1..=11usize {
+        let image = n <= 6;
+        content.push(ContentBlock::File(FileBlock {
+            blob: blob(n),
+            name: if image {
+                format!("shot{n}.png")
+            } else {
+                format!("notes{n}.md")
+            },
+            media_type: if image { "image/png" } else { "text/markdown" }.into(),
+            kind: if image {
+                FileKind::Image
+            } else {
+                FileKind::Text
+            },
+            bytes: 10_000,
+            facts: if image {
+                FileFacts {
+                    width: Some(800),
+                    height: Some(600),
+                    ..Default::default()
+                }
+            } else {
+                FileFacts {
+                    lines: Some(2),
+                    ..Default::default()
+                }
+            },
+            n: n as u32,
+            form: FileForm::Auto,
+            part: None,
+            edge: None,
+        }));
+    }
+    content.push(ContentBlock::Text {
+        text: "What changed?".into(),
+    });
+    Event::ItemCommitted(item(1, Origin::User, Message::new(MsgRole::User, content)))
+}
+
+fn with_store(gone: Option<low_types::BlobId>) -> Harness<'static, SessionUi> {
+    let dir = tmp("files");
+    let mut ui = SessionUi::new(
+        &snapshot(false),
+        Box::new(Recorder::default()),
+        options(&dir),
+    );
+    ui.set_files(Arc::new(Store { gone }));
+    ui.apply(&files_message());
+    harness(ui, vec2(1000.0, 900.0))
+}
+
+/// A message's files are a group above its bubble: three pictures and a "+3" tile, three
+/// cards and "Show 2 more files"; a removed file says so; a card previews its file in the
+/// sheet, which Esc closes.
+#[test]
+fn a_messages_files_are_a_gallery_and_cards_above_its_bubble() {
+    let mut h = with_store(Some(blob(7)));
+    h.run();
+    let group = h.get_by_role_and_label(Role::Group, "Attachments");
+    let names: Vec<String> = group
+        .children_recursive()
+        .filter(|n| n.accesskit_node().role() == Role::Button)
+        .filter_map(|n| n.accesskit_node().label().map(|l| l.to_string()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "shot1.png, image",
+            "shot2.png, image",
+            "shot3.png, image",
+            "Show 3 more images",
+            "notes7.md, attachment",
+            "notes8.md, attachment",
+            "notes9.md, attachment",
+            "Show 2 more files",
+        ]
+    );
+    let first = h.get_by_label("shot1.png, image");
+    assert_eq!(first.accesskit_node().value().as_deref(), Some("1 of 6"));
+    let gone = h.get_by_label("notes7.md, attachment");
+    assert_eq!(gone.accesskit_node().value().as_deref(), Some("Removed"));
+    h.get_by_label("Show 2 more files").click();
+    h.run();
+    assert!(h.query_by_label("notes11.md, attachment").is_some());
+    // A card previews its file; Esc closes the sheet.
+    h.get_by_label("notes8.md, attachment").click();
+    h.run();
+    assert!(h.state().previewing());
+    assert!(h.query_by_label("Preview of notes8.md").is_some());
+    assert!(h.query_by_label("Close preview").is_some());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(!h.state().previewing());
+}
+
+/// In low-memory mode there are no pictures: an image is a card with its size.
+#[test]
+fn low_memory_mode_shows_images_as_cards() {
+    let mut h = with_store(None);
+    h.state_mut().set_low_memory(true);
+    h.run();
+    assert!(h.query_by_label("shot1.png, image").is_none());
+    let card = h.get_by_label("shot1.png, attachment");
+    assert_eq!(card.accesskit_node().value().as_deref(), Some("800 × 600"));
+    assert_eq!(
+        low_app::ui::thumbs::Thumbs::of(&h.ctx).len(),
+        0,
+        "no thumbnails"
+    );
+}

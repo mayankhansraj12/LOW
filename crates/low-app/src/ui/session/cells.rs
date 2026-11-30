@@ -118,6 +118,12 @@ pub struct UserLayout {
     pub images: u32,
     /// "Steered" above the bubble: the user sent it with "Send now" while a turn ran.
     pub steered: Option<Arc<Galley>>,
+    /// The message's attached files, a group above the bubble (plan-attachments 7.8).
+    pub files: super::files_view::Group,
+    /// Where "Steered" goes, relative to the block (above the bubble, under the files).
+    pub steered_y: f32,
+    /// A message of files alone: no bubble.
+    pub no_bubble: bool,
 }
 
 /// The space the image tiles take above a message's text.
@@ -354,6 +360,31 @@ pub fn user_layout(
         compact,
         images,
         steered,
+        files: Default::default(),
+        steered_y: 0.0,
+        no_bubble: false,
+    }
+}
+
+impl UserLayout {
+    /// Put the message's files above the bubble, 6 apart; with no text, no bubble.
+    pub fn with_files(mut self, group: super::files_view::Group, text_empty: bool) -> Self {
+        if group.pieces.is_empty() {
+            return self;
+        }
+        let gap = low_view::Tokens::get().space.sp6;
+        if text_empty && self.cut.is_none() {
+            self.no_bubble = true;
+            self.height = group.height;
+        } else {
+            let down = group.height + gap;
+            self.bubble = self.bubble.translate(vec2(0.0, down));
+            self.more = self.more.map(|r| r.translate(vec2(0.0, down)));
+            self.steered_y += down;
+            self.height += down;
+        }
+        self.files = group;
+        self
     }
 }
 
@@ -464,9 +495,12 @@ pub fn user_paint(
     let c = look.colors();
     let o = rect.min.to_vec2();
     let bubble = l.bubble.translate(o);
+    if l.no_bubble {
+        return;
+    }
     if let Some(g) = &l.steered {
         ui.painter().galley(
-            pos2(bubble.right() - g.size().x, rect.top()),
+            pos2(bubble.right() - g.size().x, rect.top() + l.steered_y),
             g.clone(),
             c.text_muted,
         );

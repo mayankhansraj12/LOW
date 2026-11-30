@@ -249,6 +249,17 @@ fn walk<'t, N: NodeT<'t> + 't>(n: &N, depth: usize, out: &mut Vec<String>) {
     let below = match listed(n) {
         Some((role, name)) => {
             out.push(format!("{}{role} {name}", "  ".repeat(depth)));
+            if role == "item" {
+                // A message's own groups nest in its item (a message's files, plan 7.14);
+                // what its prose holds (links, references) is not listed.
+                for g in n
+                    .children_recursive()
+                    .filter(|c| listed(c).is_some_and(|(r, _)| r == "group"))
+                {
+                    walk(&g, depth + 1, out);
+                }
+                return;
+            }
             if !nests(role) {
                 return;
             }

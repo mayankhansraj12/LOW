@@ -75,7 +75,7 @@ pub struct ContextFacts {
 
 /// The categories of `ContextMeter.by` with the names the tab shows, in the order of
 /// their fields; ties in size keep this order.
-pub fn named(by: &Categories) -> [(&'static str, u32); 9] {
+pub fn named(by: &Categories) -> [(&'static str, u32); 10] {
     [
         ("System prompt", by.system),
         ("Tool definitions", by.tools),
@@ -86,7 +86,39 @@ pub fn named(by: &Categories) -> [(&'static str, u32); 9] {
         ("Reasoning", by.thinking),
         ("Tool results", by.tool_results),
         ("Images", by.images),
+        ("Attached files", by.files),
     ]
+}
+
+/// What a Context tab file row asks of the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAct {
+    Preview,
+    Remove,
+    AttachAgain,
+}
+
+/// A file of the Context tab's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextFile {
+    /// Its message's cell, and its place among the message's files.
+    pub cell: usize,
+    pub file: usize,
+    pub name: String,
+    pub kind: low_types::FileKind,
+    /// "PDF · 12 pages · as text".
+    pub facts: String,
+    pub tokens: u32,
+}
+
+/// The files of the Context tab (plan-attachments 7.12): those of this epoch with their
+/// tokens, the fact under them, and the earlier epochs' files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContextFiles {
+    pub now: Vec<ContextFile>,
+    /// "Sent again with every request: 2.1 MB. Cached input makes repeats cheap."
+    pub note: Option<String>,
+    pub earlier: Vec<ContextFile>,
 }
 
 impl ContextFacts {
@@ -239,6 +271,9 @@ pub(super) fn show(ui: &mut Ui, input: &InspectorInput<'_>, out: &mut Vec<Inspec
                 ui.add_space(t.space.sp8);
                 for (label, value) in &facts.facts {
                     fact(ui, label, value);
+                }
+                if let Some(f) = input.files {
+                    files(ui, f, out);
                 }
                 pins(ui, &state.pins, out);
                 ui.add_space(t.space.sp8);
@@ -401,6 +436,180 @@ fn categories(ui: &mut Ui, categories: &[Category]) {
 
 /// A category's swatch.
 const SWATCH: f32 = 8.0;
+
+/// "Files in context": a row a file, `row` high, a button that scrolls the transcript to
+/// its message; its menu Preview · Go to the message · Remove from LOW…. The fact under the
+/// list; then "Earlier files", folded, each offering "Attach again".
+fn files(ui: &mut Ui, f: &ContextFiles, out: &mut Vec<InspectorAction>) {
+    use crate::ui::a11y::names;
+    if f.now.is_empty() && f.earlier.is_empty() {
+        return;
+    }
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    ui.add_space(t.space.sp8);
+    if !f.now.is_empty() {
+        let total: u32 = f.now.iter().map(|r| r.tokens).sum();
+        let (head, _) = ui.allocate_exact_size(vec2(w, look.line(Type::UiStrong)), Sense::hover());
+        let g = look.layout(
+            &ctx,
+            names::FILES_IN_CONTEXT,
+            Type::UiStrong,
+            c.text_strong,
+            Fit::Extend,
+        );
+        ui.painter().galley(head.min, g, c.text_strong);
+        let g = look.layout_numbers(
+            &ctx,
+            format::tokens(total),
+            Type::Small,
+            c.text_muted,
+            Fit::Extend,
+        );
+        ui.painter().galley(
+            pos2(
+                head.right() - g.size().x,
+                head.center().y - g.size().y / 2.0,
+            ),
+            g,
+            c.text_muted,
+        );
+        let list = ui.scope_builder(
+            egui::UiBuilder::new()
+                .accessibility_role(Role::List)
+                .accessibility_label(names::FILES_IN_CONTEXT),
+            |ui| {
+                for r in &f.now {
+                    file_row(ui, r, false, out);
+                }
+            },
+        );
+        let _ = list;
+        if let Some(n) = &f.note {
+            text(ui, n, Type::Small, c.text_muted, Fit::Wrap(w));
+        }
+    }
+    if !f.earlier.is_empty() {
+        let id = ui.scope_id().with("low-earlier-files");
+        let mut open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+        let label = format!("Earlier files · {}", f.earlier.len());
+        let r = crate::ui::widgets::Disclosure::new(&label, &mut open)
+            .detail("not sent now")
+            .show(ui, |ui| {
+                for r in &f.earlier {
+                    file_row(ui, r, true, out);
+                }
+            });
+        let _ = r;
+        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+    }
+}
+
+fn file_row(ui: &mut Ui, r: &ContextFile, earlier: bool, out: &mut Vec<InspectorAction>) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    let h = look.size.row;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(rect, theme::corner(t.radius.sm), c.hover);
+        }
+        let icon = crate::ui::widgets::filetile::kind_icon(r.kind);
+        crate::ui::icons::paint(
+            p,
+            icon,
+            pos2(rect.left() + 9.0, rect.center().y),
+            14.0,
+            c.text_muted,
+        );
+        let tok = look.layout_numbers(
+            &ctx,
+            format::tokens(r.tokens),
+            Type::Small,
+            c.text,
+            Fit::Extend,
+        );
+        let x = rect.left() + 24.0;
+        let room = rect.right() - tok.size().x - t.space.sp8 - x;
+        let name = look.layout(
+            &ctx,
+            low_view::attach::middle(&r.name, 28),
+            Type::Ui,
+            c.text,
+            Fit::Truncate(room * 0.55),
+        );
+        let nw = name.size().x;
+        p.galley(pos2(x, rect.center().y - name.size().y / 2.0), name, c.text);
+        let facts = look.layout(
+            &ctx,
+            r.facts.as_str(),
+            Type::Small,
+            c.text_muted,
+            Fit::Truncate((room - nw - t.space.sp8).max(0.0)),
+        );
+        p.galley(
+            pos2(x + nw + t.space.sp8, rect.center().y - facts.size().y / 2.0),
+            facts,
+            c.text_muted,
+        );
+        if !earlier {
+            p.galley(
+                pos2(
+                    rect.right() - tok.size().x,
+                    rect.center().y - tok.size().y / 2.0,
+                ),
+                tok,
+                c.text,
+            );
+        }
+    }
+    let value = format!(
+        "{}, {} tokens",
+        low_view::attach::spoken(&r.facts),
+        format::tokens(r.tokens)
+    );
+    let name = r.name.clone();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    ctx.accesskit_node_builder(resp.id, |n| n.set_value(value.clone()));
+    if resp.clicked() {
+        out.push(InspectorAction::Reveal(r.cell));
+    }
+    let labels: &[&str] = if earlier {
+        &["Attach again", "Go to the message"]
+    } else {
+        &["Preview", "Go to the message", "Remove from LOW…"]
+    };
+    let entries: Vec<MenuEntry> = labels.iter().map(|l| MenuEntry::item(*l)).collect();
+    let chosen = Menu::new(&entries).context(ui, &resp);
+    ctx.accesskit_node_builder(resp.id, |n| n.clear_has_popup());
+    let (cell, file) = (r.cell, r.file);
+    match (earlier, chosen) {
+        (false, Some(0)) => out.push(InspectorAction::File {
+            cell,
+            file,
+            what: FileAct::Preview,
+        }),
+        (false, Some(2)) => out.push(InspectorAction::File {
+            cell,
+            file,
+            what: FileAct::Remove,
+        }),
+        (true, Some(0)) => out.push(InspectorAction::File {
+            cell,
+            file,
+            what: FileAct::AttachAgain,
+        }),
+        (_, Some(_)) => out.push(InspectorAction::Reveal(cell)),
+        _ => {}
+    }
+}
 
 /// The pinned notes: each with its number and a small `close` button, "Unpin", which sends
 /// `Command::Unpin`. Without pins the section is left out.

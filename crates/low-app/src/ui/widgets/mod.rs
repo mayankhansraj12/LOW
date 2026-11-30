@@ -48,7 +48,7 @@ pub use dialog::{Dialog, DialogAction, DialogOutcome};
 pub use disclosure::Disclosure;
 pub use empty::EmptyState;
 pub use field::{NumberField, ShortcutField, TextField};
-pub use filetile::{FileCard, FileTile, TileResponse, TileState};
+pub use filetile::{FileCard, FileTile, TileResponse, TileState, cover_uv};
 pub use fitbar::{FitBar, FitChip, MemoryParts};
 pub use icon_button::IconButton;
 pub use loadbar::LoadSequence;

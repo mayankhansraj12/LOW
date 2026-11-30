@@ -129,6 +129,9 @@ pub struct InspectorInput<'a> {
     pub review_mode: bool,
     /// The Review tab's view prefs (`ReviewState::prefs`): wrap, trim, split.
     pub prefs: ReviewPrefs,
+    /// The Context tab's attached files (plan-attachments 7.12), as the session view keeps
+    /// them; `None`: none.
+    pub files: Option<&'a context::ContextFiles>,
 }
 
 impl<'a> InspectorInput<'a> {
@@ -148,6 +151,7 @@ impl<'a> InspectorInput<'a> {
             review: None,
             review_mode: false,
             prefs: ReviewPrefs::default(),
+            files: None,
         }
     }
 }
@@ -188,6 +192,13 @@ pub enum InspectorAction {
     OpenServerLog,
     /// Scroll the transcript to this cell (a Plan row: where its step ran).
     Reveal(usize),
+    /// A file of the Context tab's list (user cell `cell`'s file `file`): preview it,
+    /// remove it from LOW (asks first), or put it in the tray again.
+    File {
+        cell: usize,
+        file: usize,
+        what: context::FileAct,
+    },
 }
 
 /// What the inspector keeps between frames for one session.

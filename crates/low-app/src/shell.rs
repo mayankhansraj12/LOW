@@ -137,6 +137,8 @@ pub struct Shell {
     theme_fades: u32,
     /// Attached files over the host's store (plan-attachments 4.3), for every view.
     files: Arc<crate::fx_files::HostFiles>,
+    /// The store's usage is being read, or swept, for Settings › General.
+    storage_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Shell {
@@ -180,7 +182,51 @@ impl Shell {
             theme_fade: None,
             theme_fades: 0,
             files,
+            storage_busy: Arc::default(),
         }
+    }
+
+    /// Settings › General's "Storage": the attached-files store's size, read off the UI
+    /// thread when the page shows, and its sweep once "Clean up…" is confirmed.
+    fn storage(&mut self, ctx: &egui::Context) {
+        use crate::ui::pages::settings::general::Storage;
+        use std::sync::atomic::Ordering;
+        let mut st = Storage::of(ctx);
+        let on_page = matches!(self.model.route, Route::Settings(_));
+        if !on_page {
+            if st.read {
+                st.read = false;
+                Storage::put(ctx, st);
+            }
+            return;
+        }
+        if (st.read && !st.sweep) || self.storage_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (host, busy, ctx) = (
+            self.exec.host().clone(),
+            self.storage_busy.clone(),
+            ctx.clone(),
+        );
+        let sweep = st.sweep;
+        let _ = std::thread::Builder::new()
+            .name("low-files-usage".into())
+            .spawn(move || {
+                if sweep {
+                    host.sweep_files();
+                }
+                let usage = host.files_usage();
+                Storage::put(
+                    &ctx,
+                    Storage {
+                        usage,
+                        sweep: false,
+                        read: true,
+                    },
+                );
+                busy.store(false, Ordering::SeqCst);
+                ctx.request_repaint();
+            });
     }
 
     pub fn model(&self) -> &AppModel {
@@ -320,6 +366,7 @@ impl Shell {
             self.apply(AppAction::Ui(UiAction::WindowFocus(focused)), &ctx);
         }
         self.drain(&ctx);
+        self.storage(&ctx);
         let r = ctx
             .input(|i| i.viewport().inner_rect)
             .unwrap_or_else(|| ctx.content_rect());
@@ -522,6 +569,11 @@ impl Shell {
                     if let Some(v) = self.views.get_mut(id) {
                         v.ui.reveal(cell);
                         ctx.request_repaint();
+                    }
+                }
+                InspectorAction::File { cell, file, what } => {
+                    if let Some(v) = self.views.get_mut(id) {
+                        v.ui.context_file(ctx, cell, file, what);
                     }
                 }
             }

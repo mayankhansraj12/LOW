@@ -733,6 +733,7 @@ fn inspector_body(
         input.review_mode = model.review.mode;
         // The saved view prefs (wrap, trim, split), so the tab opens as it was left.
         input.prefs = model.review.prefs;
+        input.files = s.view.context_files();
         if input.local {
             input.server = server_info(model, &s.view.state);
             input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();

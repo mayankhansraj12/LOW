@@ -97,7 +97,22 @@ pub enum Action {
     Fork(Option<ItemId>),
     /// "Copy link": `low://session/<id>#6.3` (the session view knows its id).
     CopyLink(Handle),
+    /// Something done with file `file` of user cell `cell`'s attachments (7.8).
+    File {
+        cell: usize,
+        outcome: super::files_view::FilesOutcome,
+    },
+    /// A reference to a file (`#6.f1:p3`) in prose: file `file` of user cell `cell`, at
+    /// `page`.
+    FileRef {
+        cell: usize,
+        file: usize,
+        page: Option<u32>,
+    },
 }
+
+/// The marker in `Blocks::whole` of a message whose cards all show ("Show 3 more files").
+const ALL_FILES: usize = usize::MAX - 1;
 
 // ---------------------------------------------------------------------------------------
 // Following (7.6)
@@ -552,6 +567,8 @@ pub struct Transcript {
     folds: u32,
     /// The new-session state's profile choice and load sequence.
     extras: new_session::Extras,
+    /// Low-memory mode: no thumbnails; a message's images are cards.
+    low_memory: bool,
 }
 
 /// Where an approval card was drawn: in which pass, for which call, and its place in the
@@ -627,11 +644,17 @@ impl Transcript {
             fold: None,
             folds: 0,
             extras: new_session::Extras::default(),
+            low_memory: false,
         }
     }
 
     /// What the new-session state shows beyond the project and model: the profile choice
     /// and a loading model's load sequence.
+    /// Low-memory mode: a message's images are cards, with no thumbnails.
+    pub fn set_low_memory(&mut self, on: bool) {
+        self.low_memory = on;
+    }
+
     pub fn set_new_session(&mut self, extras: new_session::Extras) {
         self.extras = extras;
     }
@@ -745,6 +768,7 @@ impl Transcript {
             settings.tool_steps as u8,
             settings.wrap_code,
             state.show_thinking,
+            self.low_memory,
         )
             .hash(&mut env);
         let cx = Cx {
@@ -1336,17 +1360,28 @@ impl Transcript {
                 let i = *i;
                 let c = &cx.state.cells[i];
                 match c.kind {
-                    CellKind::User => Laid::User(cells::user_layout(
-                        ctx,
-                        look,
-                        &c.text,
-                        &c.attachments,
-                        w,
-                        cx.compact,
-                        self.blocks.whole.contains(&(i, usize::MAX)),
-                        c.images,
-                        c.steered,
-                    )),
+                    CellKind::User => {
+                        let l = cells::user_layout(
+                            ctx,
+                            look,
+                            &c.text,
+                            &c.attachments,
+                            w,
+                            cx.compact,
+                            self.blocks.whole.contains(&(i, usize::MAX)),
+                            c.images,
+                            c.steered,
+                        );
+                        let group = super::files_view::layout(
+                            ctx,
+                            look,
+                            &c.files,
+                            w,
+                            look.low_memory || self.low_memory,
+                            self.blocks.whole.contains(&(i, ALL_FILES)),
+                        );
+                        Laid::User(l.with_files(group, c.text.trim().is_empty()))
+                    }
                     CellKind::Assistant => {
                         let mut l = md::layout(
                             ctx,
@@ -2066,6 +2101,7 @@ impl Transcript {
         let body = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - foot_h));
         let hovered = ui.rect_contains_pointer(rect.expand2(vec2(48.0, 0.0)));
         let is_focus = focused && self.focus == Some(r.first);
+        let low_memory = self.low_memory;
         let Transcript {
             cache,
             blocks,
@@ -2084,8 +2120,32 @@ impl Transcript {
             (Laid::User(l), RowKind::Cell(i)) => {
                 let i = *i;
                 let cell = &state.cells[i];
-                if hovered || is_focus {
+                if (hovered || is_focus) && !l.no_bubble {
                     handles.push((i, body.top() + l.text_at().y + first_line));
+                }
+                if !l.files.pieces.is_empty() {
+                    let mut fouts = Vec::new();
+                    super::files_view::paint(
+                        &mut ui,
+                        body.min,
+                        body.width(),
+                        &l.files,
+                        &cell.files,
+                        rid,
+                        look.low_memory || low_memory,
+                        &mut fouts,
+                    );
+                    for o in fouts {
+                        if o == super::files_view::FilesOutcome::ShowAll {
+                            blocks.whole.insert((i, ALL_FILES));
+                            blocks.bump(i);
+                        } else {
+                            out.push(Action::File {
+                                cell: i,
+                                outcome: o,
+                            });
+                        }
+                    }
                 }
                 let mut outs = Vec::new();
                 cells::user_paint(
@@ -2789,6 +2849,24 @@ fn go_to_ref(
     use low_view::markdown::RefKind;
     match r.kind {
         RefKind::Handle => {
+            // A file's handle opens the file, at its page, in the preview.
+            if let Ok(h) = r.target.parse::<Handle>()
+                && let Some(n) = h.file
+            {
+                let turn = Handle::turn(h.turn);
+                let at = state.cells.iter().enumerate().find_map(|(i, c)| {
+                    let file = c.files.iter().position(|f| f.n == n)?;
+                    (c.handle.as_ref() == Some(&turn)).then_some((i, file))
+                });
+                if let Some((cell, file)) = at {
+                    out.push(Action::FileRef {
+                        cell,
+                        file,
+                        page: h.pages.map(|p| p.0),
+                    });
+                }
+                return;
+            }
             if let Some(i) = cell_of(state, &r.target) {
                 *reveal = Some(i);
             }

@@ -1266,7 +1266,10 @@ pub fn screen(screen: Screen) -> ScreenState {
             id: id.clone(),
             facts: crate::app::SessionFacts::of(&state),
         });
-        m.apply(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
+        // The attach screen's inspector is closed (outline-attach.txt).
+        if screen != Screen::Attach {
+            m.apply(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
+        }
         if screen == Screen::Terminal {
             m.apply(AppAction::Ui(UiAction::SetView {
                 id,

@@ -1000,20 +1000,49 @@ impl Screens {
                 }
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }
-            // A tray of three files: written here, staged by the host's store as a pick
-            // would be, read, planned, and then held still.
+            // A tray of three files and a sent message's gallery: six files written here
+            // and staged by the host's store as a pick would be; once read and planned,
+            // five pictures and the notes go into the transcript as a message of the
+            // user's, and three stay in the tray. Then the screen is held still.
             (Case::Attach, 1) => {
                 (shows_first && first_view == ViewMode::Rich).then_some(())?;
                 let paths = attach_files().ok()?;
+                shell.view(&first)?.attach_paths(ctx, &paths);
+                Some(false)
+            }
+            (Case::Attach, 2) => {
                 let view = shell.view(&first)?;
-                view.attach_paths(ctx, &paths[..3]);
+                let tray = view.tray();
+                let ready = tray.len() == 6 && tray.files.iter().all(|f| f.plan.is_some());
+                ready.then_some(())?;
+                let blocks: Vec<low_types::FileBlock> = tray
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, f)| f.block(i as u32 + 1))
+                    .collect();
+                let gone: Vec<u64> = tray.files[3..].iter().map(|f| f.token).collect();
+                let mut content: Vec<low_types::ContentBlock> = blocks
+                    .into_iter()
+                    .map(low_types::ContentBlock::File)
+                    .collect();
+                content.push(low_types::ContentBlock::Text {
+                    text: "What changed between these?".into(),
+                });
+                let item = low_types::TranscriptItem {
+                    id: low_types::ItemId(90_000),
+                    epoch: 0,
+                    turn: 90,
+                    origin: low_types::Origin::User,
+                    message: low_types::Message::new(low_types::Role::User, content),
+                    tokens: Default::default(),
+                    shown: Default::default(),
+                };
+                view.apply(&low_types::Event::ItemCommitted(item));
+                view.drop_from_tray(&gone);
                 Some(false)
             }
             (Case::Attach, _) => {
-                let view = shell.view(&first)?;
-                let tray = view.tray();
-                let ready = tray.len() == 3 && tray.files.iter().all(|f| f.plan.is_some());
-                ready.then_some(())?;
                 if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
                     return None;
                 }

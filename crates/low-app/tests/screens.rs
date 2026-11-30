@@ -425,23 +425,112 @@ fn ready_tray() -> Vec<(low_types::StagedFile, low_types::FilePlan)> {
         .collect()
 }
 
-/// The attach screen with the inspector closed, its view changed by `view`.
-fn attach_harness(view: impl FnOnce(&mut SessionUi)) -> Harness<'static, App> {
+/// The store behind the attach captures: the fixtures' files, a picture for each image,
+/// and some text for the rest.
+struct ScreenFiles {
+    dir: PathBuf,
+}
+
+impl low_tui::FileHost for ScreenFiles {
+    fn stage(&self, _: PathBuf, _: Box<dyn Fn(low_tui::Staging) + Send + Sync>) {}
+    fn plan(
+        &self,
+        file: &low_types::FileBlock,
+        limits: &low_types::InputLimits,
+        room: &low_types::Room,
+    ) -> low_types::FilePlan {
+        low_attach::plan(file, limits, room)
+    }
+    fn total(&self, plans: &[low_types::FilePlan], room: &low_types::Room) -> low_types::FileTotal {
+        low_attach::total(plans, room)
+    }
+    fn sniff(&self, _: &Path) -> Option<low_types::FileKind> {
+        None
+    }
+}
+
+impl low_app::ui::session::files::AttachHost for ScreenFiles {
+    fn staged(&self, blob: &low_types::BlobId) -> Option<low_types::StagedFile> {
+        fixtures::attach_files()
+            .into_iter()
+            .find(|f| &f.blob == blob)
+            .map(|f| low_types::StagedFile {
+                blob: f.blob,
+                name: f.name,
+                media_type: f.media_type,
+                kind: f.kind,
+                bytes: f.bytes,
+                facts: f.facts,
+                thumb: None,
+            })
+    }
+    fn thumb(&self, blob: &low_types::BlobId) -> Option<PathBuf> {
+        let tint = if blob.0.starts_with("a1") {
+            [59, 74, 107]
+        } else {
+            [90, 74, 110]
+        };
+        let name = format!("{}.png", &blob.0[..4]);
+        Some(PathBuf::from(picture(&self.dir, &name, 512, 320, tint)))
+    }
+    fn preview_path(&self, blob: &low_types::BlobId, _: &str) -> Result<PathBuf, String> {
+        let name = format!("big-{}.png", &blob.0[..4]);
+        Ok(PathBuf::from(picture(
+            &self.dir,
+            &name,
+            1456,
+            819,
+            [59, 74, 107],
+        )))
+    }
+    fn text(
+        &self,
+        _: &low_types::BlobId,
+        _: Option<&low_types::FilePart>,
+    ) -> Result<low_core::attach::TextPart, String> {
+        let text = "Quarterly report\n\nThe retry step between the client and the queue \
+                    is planned work for the next quarter.\nIt is not in the diagram yet."
+            .to_string();
+        Ok(low_core::attach::TextPart {
+            text,
+            from: 1,
+            to: 4,
+            of: 4,
+        })
+    }
+}
+
+/// The attach screen with the given inspector state, its view changed by `view`; the
+/// session's files come from [`ScreenFiles`].
+fn attach_harness_with(
+    set: impl FnOnce(&mut AppModel),
+    view: impl FnOnce(&mut SessionUi),
+) -> Harness<'static, App> {
     harness_view(
         Screen::Attach,
-        |m| {
-            let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ToggleInspector));
-        },
+        set,
         |_| {},
-        view,
+        |v| {
+            v.set_files(std::sync::Arc::new(ScreenFiles {
+                dir: scratch().join("thumbs"),
+            }));
+            view(v)
+        },
     )
+}
+
+/// The attach screen with the inspector closed (as the fixture has it).
+fn attach_harness(view: impl FnOnce(&mut SessionUi)) -> Harness<'static, App> {
+    attach_harness_with(|_| {}, view)
 }
 
 /// Attached files (plan-attachments 10, the review against `mockup-attachments.html`), in
 /// dark and light (`light-`): `attach-composer` (a tray of three ready files, its total
 /// and the meter's share), `attach-choice` (the fixtures' tray: a PDF that waits for a
 /// choice), `attach-drop` (files dragged over the chat), `attach-transcript` (the sent
-/// message's files above its bubble).
+/// message's files above its bubble), `attach-preview` (the preview sheet on the PDF),
+/// `attach-context` (the Context tab's files) and `attach-settings` (Settings › General's
+/// Attached files).
 #[test]
 #[ignore = "draws the attachment captures: needs a GPU, writes PNGs (see the header)"]
 fn the_attach_screens_are_drawn_to_png() {
@@ -463,7 +552,69 @@ fn the_attach_screens_are_drawn_to_png() {
         }
         write(&mut h, &format!("{prefix}attach-drop"));
         let mut h = attach_harness(|_| {});
+        for _ in 0..30 {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        h.run_ok();
         write(&mut h, &format!("{prefix}attach-transcript"));
+        let mut h = attach_harness(|_| {});
+        let ctx = h.ctx.clone();
+        if let Some((v, _, _)) = h.state_mut().session.as_mut() {
+            let items = fixtures::attach_files()
+                .into_iter()
+                .map(|f| low_app::ui::session::preview::Item {
+                    blob: f.blob,
+                    name: f.name,
+                    kind: f.kind,
+                    facts: "PDF · 12 pages · as text".into(),
+                    pages: f.facts.pages,
+                })
+                .collect();
+            v.preview(&ctx, items, 2, 3);
+        }
+        for _ in 0..30 {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        h.run_ok();
+        write(&mut h, &format!("{prefix}attach-preview"));
+        let mut h = attach_harness_with(
+            |m| {
+                let _ = low_view::app::reduce(
+                    m,
+                    AppAction::Ui(UiAction::ShowInspector(InspectorTab::Context)),
+                );
+            },
+            |_| {},
+        );
+        write(&mut h, &format!("{prefix}attach-context"));
+        let mut h = harness(Screen::Workspace, |m| {
+            let _ = low_view::app::reduce(
+                m,
+                AppAction::Ui(UiAction::OpenSettings(
+                    low_view::app::SettingsSection::General,
+                )),
+            );
+        });
+        low_app::ui::pages::settings::general::Storage::put(
+            &h.ctx,
+            low_app::ui::pages::settings::general::Storage {
+                usage: low_core::attach::StoreUsage {
+                    files: 37,
+                    bytes: 214 * 1024 * 1024,
+                    unused_files: 12,
+                    unused_bytes: 80 * 1024 * 1024,
+                },
+                sweep: false,
+                read: true,
+            },
+        );
+        for _ in 0..10 {
+            h.step();
+        }
+        h.run_ok();
+        write(&mut h, &format!("{prefix}attach-settings"));
     }
     LIGHT.store(false, Ordering::Relaxed);
 }
