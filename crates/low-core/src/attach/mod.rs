@@ -12,19 +12,29 @@
 //! <cache>/preview/9f2c…e1/report.pdf  a link under the file's own name
 //! ```
 //!
-//! The seam (AS-2) freezes these signatures; the ENG lane fills the bodies. Until it does,
-//! [`Store::stage`] stages nothing and [`expand`] leaves files out.
+//! - [`Store`] stages a file (copy while hashing, the reader child, rename into place),
+//!   keeps its forms and text, links it for a preview, removes it and sweeps what no log
+//!   names ([`live_blobs`]).
+//! - [`expand`] turns each `File` block of a request into its label and body by what the
+//!   route takes; [`decide`] is the form it picks, from the file and the route alone, so a
+//!   session sends the same bytes on every request and after a restart.
+//! - [`Readers`] is what the store and the engine use of `low_attach`; a test gives fakes.
 
-use crate::config::{AttachConfig, Paths};
-use low_types::{
-    BlobId, ContentBlock, FileFacts, FileKind, FilePart, InputLimits, Message, StageProgress,
-    StagedFile, TranscriptItem,
+mod expand;
+mod readers;
+mod store;
+
+pub use expand::{
+    AUTO_PDF_MAX_BYTES, Expanded, Gone, decide, estimate_bytes, expand_items, expand_messages,
+    image_for, pin, sent_bytes,
 };
+pub use readers::{LowAttach, Readers, Reading};
+pub use store::{FORM_CACHE_BYTES, Store, sections};
+
+use crate::config::Paths;
+use low_types::{BlobId, FileFacts, FileKind, InputLimits, Message, TranscriptItem};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 pub use low_attach::FormKey;
 
@@ -88,114 +98,75 @@ pub struct Swept {
     pub bytes: u64,
 }
 
-/// The attached files' store, one per host.
-#[derive(Debug)]
-pub struct Store {
-    root: PathBuf,
-    preview: PathBuf,
-    cfg: AttachConfig,
-}
-
-impl Store {
-    /// The store under `paths`. Nothing is created until a file is staged.
-    pub fn open(paths: &Paths, cfg: &AttachConfig) -> Arc<Store> {
-        Arc::new(Store {
-            root: paths.files_dir(),
-            preview: paths.preview_dir(),
-            cfg: cfg.clone(),
-        })
-    }
-
-    /// `<state>/files`.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// The settings it was opened with.
-    pub fn config(&self) -> &AttachConfig {
-        &self.cfg
-    }
-
-    /// Copy `src` into the store while hashing it, read it in a reader child, and rename
-    /// the results into place (plan 4.3). `on` hears the reader's progress. The error is
-    /// the sentence the user reads (`low_view::attach::refused`).
-    pub async fn stage(
-        &self,
-        src: &Path,
-        opts: StageOpts,
-        on: &(dyn Fn(StageProgress) + Send + Sync),
-    ) -> Result<StagedFile, String> {
-        let _ = (src, opts, on);
-        // Not built yet (ENG, step 1).
-        Err("Attaching files is not built yet.".into())
-    }
-
-    /// The sidecar of `blob`; `None` when the store does not have it.
-    pub fn meta(&self, blob: &BlobId) -> Option<StoredMeta> {
-        let _ = blob;
-        None
-    }
-
-    /// The bytes of a form of `blob`, made once and kept (plan 4.3).
-    pub async fn form(&self, blob: &BlobId, key: &FormKey) -> Result<Arc<[u8]>, Missing> {
-        let _ = key;
-        Err(Missing(blob.clone()))
-    }
-
-    /// `blob`'s text, or the lines or pages `part` names.
-    pub fn text(&self, blob: &BlobId, part: Option<&FilePart>) -> Result<TextPart, Missing> {
-        let _ = part;
-        Err(Missing(blob.clone()))
-    }
-
-    /// A link to `blob` under `name` in `<cache>/preview/`, for Quick Look and "Open".
-    pub fn preview_link(&self, blob: &BlobId, name: &str) -> io::Result<PathBuf> {
-        let _ = (blob, name, &self.preview);
-        Err(io::Error::new(io::ErrorKind::NotFound, "not built yet"))
-    }
-
-    /// Delete `blob` and its forms ("Remove from LOW…").
-    pub fn remove(&self, blob: &BlobId) -> io::Result<()> {
-        let _ = blob;
-        Ok(())
-    }
-
-    /// What the store holds; `live` are the blobs some session log names.
-    pub fn usage(&self, live: &HashSet<BlobId>) -> StoreUsage {
-        let _ = live;
-        StoreUsage::default()
-    }
-
-    /// Remove the blobs no log names and older than `keep_days` (plan 4.4).
-    pub fn sweep(&self, live: &HashSet<BlobId>) -> Swept {
-        let _ = live;
-        Swept::default()
-    }
-}
-
 /// The request's messages from `items`: each `File` block becomes its label and its body
-/// (a [`ContentBlock::Media`] or text) in the form `limits` allow, read from `store`
-/// (plan 5.2). `model` names the model in a "left out" label.
+/// (a [`low_types::ContentBlock::Media`] or text) in the form `limits` allow, read from
+/// `store` (plan 5.2). `model` names the model in a "left out" label.
 pub async fn expand(
     items: &[TranscriptItem],
     limits: &InputLimits,
     model: &str,
     store: &Store,
 ) -> Vec<Message> {
-    let _ = (limits, model, store);
-    // Not built yet (ENG, step 3): files are left out.
-    items
-        .iter()
-        .map(|i| {
-            let mut m = i.message.clone();
-            m.content.retain(|b| !matches!(b, ContentBlock::File(_)));
-            m
-        })
-        .collect()
+    expand_items(items, limits, model, store).await.messages
 }
 
-/// Every blob some session log under `<state>/sessions/` names, archived ones included.
+/// Every blob some session log under `<state>/sessions/` names, archived ones and
+/// sub-agents' included: a line scan for `"blob":"`, no JSON parsing.
 pub fn live_blobs(paths: &Paths) -> HashSet<BlobId> {
-    let _ = paths;
-    HashSet::new()
+    let mut out = HashSet::new();
+    let mut dirs = vec![paths.sessions_dir()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(p),
+                Ok(t) if t.is_file() => {
+                    if let Ok(text) = std::fs::read_to_string(&p) {
+                        blobs_in(&text, &mut out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The blob ids `text` names as `"blob":"<64 hex>"`.
+pub fn blobs_in(text: &str, out: &mut HashSet<BlobId>) {
+    const KEY: &str = "\"blob\":\"";
+    let mut rest = text;
+    while let Some(at) = rest.find(KEY) {
+        rest = &rest[at + KEY.len()..];
+        if let Some(b) = rest.get(..64).and_then(BlobId::parse) {
+            out.insert(b);
+        }
+    }
+}
+
+/// What a file is, for a person: `report.pdf (PDF, 12 pages)`.
+pub fn described(file: &low_types::FileBlock) -> String {
+    let facts = low_view::attach::card_facts(file, None).replace(low_view::attach::SEP, ", ");
+    format!("{} ({facts})", file.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logs_are_scanned_for_the_blobs_they_name() {
+        let a = "a".repeat(64);
+        let b = "0b".repeat(32);
+        let text = format!(
+            "{{\"t\":\"item\",\"x\":{{\"type\":\"file\",\"blob\":\"{a}\"}}}}\n{{\"blob\":\"{b}\"}} {{\"blob\":\"short\"}}"
+        );
+        let mut out = HashSet::new();
+        blobs_in(&text, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(out.contains(&BlobId(a)) && out.contains(&BlobId(b)));
+    }
 }

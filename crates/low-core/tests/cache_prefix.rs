@@ -959,3 +959,370 @@ mod cache_prefix {
         let _ = std::fs::remove_dir_all(cwd.parent().unwrap());
     }
 }
+
+/// Attached files (plan-attachments 5.2, 10 "Byte stability"): a session with files in
+/// turns 2 and 4 and tool calls between, through the mock. On all three body builders
+/// (Anthropic, Responses, Chat Completions) request n, without its cache markers, is a
+/// prefix of request n + 1; expanding the transcript twice gives the same bytes; the
+/// session resumed with a new store sends the same bytes; and a fork's first request
+/// equals its parent's up to the fork.
+#[path = "support/fake_readers.rs"]
+mod fake;
+
+mod files {
+    use super::fake::{Fake, pdf, png};
+    use low_core::attach::{StageOpts, Store};
+    use low_core::config::{AttachConfig, Config, Paths};
+    use low_core::engine::{self, EngineHandle, Extras};
+    use low_core::session;
+    use low_core::wiring::{SessionOptions, Target};
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_providers::openai_chat::{self, Dialect};
+    use low_providers::{CacheProfile, CancellationToken, ChatRequest, EventStream, Provider};
+    use low_types::{
+        BlobId, ContentBlock, Event, FileSend, ImageTokens, InputLimits, Op, Origin,
+        PermissionMode, ProviderKind, Route,
+    };
+    use serde_json::{Map, Value, json};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    struct Takes {
+        inner: Arc<MockProvider>,
+    }
+
+    fn limits() -> InputLimits {
+        InputLimits {
+            route: Route::Anthropic,
+            vision: true,
+            pdf: true,
+            image_types: vec!["image/png".into(), "image/jpeg".into()],
+            image_edge: 1_568,
+            image_max_bytes: 5 * 1024 * 1024,
+            image_tokens: ImageTokens::Patch {
+                px: 28,
+                max_tokens: 1_568,
+                times_1000: 1_000,
+            },
+            max_images: 100,
+            pdf_max_pages: 100,
+            pdf_max_bytes: 32 * 1024 * 1024,
+            pdf_page_tokens: 1_568,
+            pdf_detail: false,
+            files_room: None,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Takes {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(
+            &self,
+        ) -> Result<Vec<low_types::ModelInfo>, low_providers::ProviderError> {
+            self.inner.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<EventStream, low_providers::ProviderError> {
+            self.inner.stream(req, cancel).await
+        }
+        fn cache_profile(&self) -> CacheProfile {
+            self.inner.cache_profile()
+        }
+        fn input_limits(&self, _: &str, _: Option<&low_types::Capabilities>) -> InputLimits {
+            limits()
+        }
+    }
+
+    struct Dirs {
+        root: PathBuf,
+        cwd: PathBuf,
+        paths: Paths,
+    }
+
+    impl Drop for Dirs {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn dirs() -> Dirs {
+        let root = std::env::temp_dir().join(format!(
+            "low-cache-files-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let cwd = root.join("proj");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("a.txt"), "alpha\n").unwrap();
+        std::fs::write(cwd.join("r.pdf"), pdf(&["one", "two"])).unwrap();
+        std::fs::write(cwd.join("shot.png"), png(2_000, 1_000, 4_000, 7)).unwrap();
+        std::fs::write(cwd.join("notes.md"), "# Notes\nbravo\n").unwrap();
+        let home = root.join("home");
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| home.clone()), None);
+        Dirs { root, cwd, paths }
+    }
+
+    fn start(
+        d: &Dirs,
+        mock: Arc<MockProvider>,
+        store: Arc<Store>,
+        resume: Option<session::LoadedSession>,
+    ) -> EngineHandle {
+        let target = Target {
+            provider: Arc::new(Takes { inner: mock }),
+            model: "mock-model".into(),
+            kind: ProviderKind::Mock,
+            label: "mock/mock-model".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 200_000,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        };
+        let mut opts = SessionOptions::new(d.cwd.clone());
+        opts.mode = Some(PermissionMode::Ask);
+        let mut cfg =
+            low_core::wiring::engine_config(&opts, &Config::default(), &d.paths, &target, resume)
+                .unwrap();
+        cfg.headless = true;
+        engine::spawn_with(
+            cfg,
+            Extras {
+                files: Some(store),
+                ..Default::default()
+            },
+        )
+    }
+
+    async fn turn(rx: &mut mpsc::UnboundedReceiver<Event>) {
+        tokio::time::timeout(PATIENCE, async {
+            while let Some(e) = rx.recv().await {
+                if matches!(e, Event::TurnFinished { .. }) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the turn ends in time");
+    }
+
+    async fn staged(store: &Store, d: &Dirs, name: &str) -> BlobId {
+        store
+            .stage(&d.cwd.join(name), StageOpts::default(), &|_| {})
+            .await
+            .unwrap()
+            .blob
+    }
+
+    fn unmarked(v: &Value) -> Value {
+        match v {
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .filter(|(k, _)| *k != "cache_control" && *k != "prompt_cache_breakpoint")
+                    .map(|(k, v)| (k.clone(), unmarked(v)))
+                    .collect::<Map<_, _>>(),
+            ),
+            Value::Array(a) => Value::Array(a.iter().map(unmarked).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// The three builders' bodies of `req`, each with the name of its growing list.
+    fn bodies(req: &ChatRequest) -> [(&'static str, &'static str, Value); 3] {
+        [
+            (
+                "anthropic",
+                "messages",
+                low_providers::anthropic::build_body(req, false),
+            ),
+            (
+                "responses",
+                "input",
+                low_providers::responses::build_body(
+                    req,
+                    &low_providers::responses::BodyOptions::default(),
+                ),
+            ),
+            (
+                "chat completions",
+                "messages",
+                openai_chat::build_body(req, Dialect::OpenAi),
+            ),
+        ]
+    }
+
+    fn split(list: &str, body: &Value) -> (Value, Vec<Value>) {
+        let mut head = unmarked(body);
+        let items = head
+            .as_object_mut()
+            .unwrap()
+            .remove(list)
+            .unwrap_or(json!([]));
+        (head, items.as_array().unwrap().clone())
+    }
+
+    fn has_media(req: &ChatRequest) -> bool {
+        req.messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|b| matches!(b, ContentBlock::Media { .. }))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn files_only_ever_append_and_send_the_same_bytes_after_a_restart_and_a_fork() {
+        let d = dirs();
+        let fake = Fake::new();
+        let store = Store::open_with(&d.paths, &AttachConfig::default(), fake.clone());
+        let (report, shot, notes) = (
+            staged(&store, &d, "r.pdf").await,
+            staged(&store, &d, "shot.png").await,
+            staged(&store, &d, "notes.md").await,
+        );
+        let read = || MockReply::tool("c", "read", json!({"path": "a.txt"}));
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("one"),
+            read(),
+            MockReply::text("two"),
+            MockReply::text("three"),
+            read(),
+            MockReply::text("four"),
+        ]));
+        let handle = start(&d, mock.clone(), store.clone(), None);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        let with = |text: &str, files: Vec<BlobId>| Op::UserMessage {
+            text: text.into(),
+            images: Vec::new(),
+            files: files.into_iter().map(FileSend::auto).collect(),
+        };
+        handle.send(Op::user("hello"));
+        turn(&mut rx).await;
+        handle.send(with("read these", vec![report, shot]));
+        turn(&mut rx).await;
+        handle.send(Op::user("more"));
+        turn(&mut rx).await;
+        handle.send(with("and this", vec![notes]));
+        turn(&mut rx).await;
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let reqs = mock.requests.lock().unwrap().clone();
+        assert_eq!(reqs.len(), 6);
+        assert!(!has_media(&reqs[0]) && has_media(&reqs[1]));
+
+        // Every builder: the head never changes, the list only grows.
+        for w in reqs.windows(2) {
+            for ((name, list, a), (_, _, b)) in bodies(&w[0]).into_iter().zip(bodies(&w[1])) {
+                let ((ha, la), (hb, lb)) = (split(list, &a), split(list, &b));
+                assert_eq!(ha, hb, "{name}: the body changed outside its {list}");
+                assert!(lb.len() > la.len(), "{name}");
+                assert_eq!(la[..], lb[..la.len()], "{name}: a request rewrote history");
+            }
+        }
+
+        // BP4 (plan-attachments 5.4): on the newest message with a file once a later
+        // message follows it, at the stable lifetime; never with the tail's on the last.
+        let marks = |req: &ChatRequest| -> Vec<(usize, Value)> {
+            let body = low_providers::anthropic::build_body(req, false);
+            let msgs = body["messages"].as_array().unwrap().clone();
+            let last = msgs.len() - 1;
+            msgs.iter()
+                .enumerate()
+                .filter(|(i, _)| *i < last)
+                .filter_map(|(i, m)| {
+                    let c = m["content"]
+                        .as_array()?
+                        .last()?
+                        .get("cache_control")?
+                        .clone();
+                    Some((i, c))
+                })
+                .collect()
+        };
+        assert!(
+            marks(&reqs[1]).is_empty(),
+            "the file's own request has the tail's marker"
+        );
+        for req in &reqs[2..] {
+            let m = marks(req);
+            assert_eq!(m.len(), 1, "{m:?}");
+            assert_eq!(m[0].0, 2, "on turn 2's message, the newest with a file");
+            assert_eq!(m[0].1["ttl"], "1h");
+        }
+
+        // Expanding the saved transcript twice gives the same bytes, and the bytes sent.
+        let log = d
+            .paths
+            .sessions_dir()
+            .join(engine::project_key(&d.cwd))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let loaded = session::load(&log).unwrap();
+        let model = "mock-model";
+        let once = low_core::attach::expand(&loaded.items, &limits(), model, &store).await;
+        let twice = low_core::attach::expand(&loaded.items, &limits(), model, &store).await;
+        assert_eq!(once, twice);
+        let last = &reqs[5].messages;
+        assert_eq!(
+            serde_json::to_string(&once[..last.len()]).unwrap(),
+            serde_json::to_string(&last[..]).unwrap()
+        );
+
+        // A restart, with a new store over the same folder: the same bytes.
+        let fake2 = Fake::new();
+        let store2 = Store::open_with(&d.paths, &AttachConfig::default(), fake2.clone());
+        let mock2 = Arc::new(MockProvider::new([MockReply::text("five")]));
+        let handle = start(&d, mock2.clone(), store2.clone(), Some(loaded.clone()));
+        let (_, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("five"));
+        turn(&mut rx).await;
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let resumed = mock2.requests.lock().unwrap()[0].clone();
+        for ((name, list, a), (_, _, b)) in bodies(&reqs[5]).into_iter().zip(bodies(&resumed)) {
+            let ((ha, la), (hb, lb)) = (split(list, &a), split(list, &b));
+            assert_eq!(ha, hb, "{name}: after a restart");
+            assert_eq!(la[..], lb[..la.len()], "{name}: after a restart");
+        }
+        assert_eq!(fake2.jobs(), 0, "no form made again");
+
+        // A fork after turn 2's answer: its first request is the parent's up to there.
+        let answer = loaded
+            .items
+            .iter()
+            .rfind(|i| i.turn == 2 && i.origin == Origin::Assistant)
+            .unwrap()
+            .id;
+        let meta = low_core::fork::fork_log(&log, Some(answer)).unwrap();
+        let fork = session::load(&log.with_file_name(format!("{}.jsonl", meta.id.0))).unwrap();
+        let mock3 = Arc::new(MockProvider::new([MockReply::text("forked")]));
+        let handle = start(&d, mock3.clone(), store2, Some(fork));
+        let (_, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("more"));
+        turn(&mut rx).await;
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let forked = mock3.requests.lock().unwrap()[0].clone();
+        // reqs[3] is the parent's request for "more", right after turn 2's answer; the
+        // fork's new message also carries the note that the session was resumed.
+        let (parent, n) = (&reqs[3].messages, reqs[3].messages.len());
+        assert_eq!(forked.messages.len(), n);
+        assert_eq!(
+            serde_json::to_string(&forked.messages[..n - 1]).unwrap(),
+            serde_json::to_string(&parent[..n - 1]).unwrap(),
+            "the fork reads its parent's cache"
+        );
+        assert_eq!(forked.messages[n - 1].content[0], parent[n - 1].content[0]);
+    }
+}

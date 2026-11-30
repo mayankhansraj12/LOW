@@ -403,8 +403,9 @@ const COMPACT_INSTRUCTION: &str = "The conversation history is about to be clear
 Write a summary that lets you continue the work without it. Use exactly these sections:\n\
 ## Goal\n## User instructions (verbatim)\n## State: done / in progress / next\n## Decisions and reasons\n\
 ## Files changed (path: what)\n## Facts from files read (path:lines: fact)\n## Commands that mattered and their outcome\n\
-## Open problems\nBe specific and brief. Keep the handles of the evidence you cite (`#6.3`), so \
-it can be recalled. Do not call any tools.";
+## Open problems\nBe specific and brief. Keep the handles of the evidence you cite (`#6.3`) and \
+of the attached files you rely on (`#6.f1`, a page as `#6.f1:p3`), so they can be recalled. Do not \
+call any tools.";
 
 enum TurnEnd {
     Interrupted { partial: String },
@@ -535,6 +536,12 @@ struct Engine {
     /// What the prompt-cache key is made from, when not the session's id: a fork keeps its
     /// parent's ([`crate::session::LoadedSession::cache_seed`]), so it reads its cache.
     cache_seed: Option<String>,
+    /// The attached files' store ([`Extras::files`], else one under `cfg.paths`).
+    files: Arc<crate::attach::Store>,
+    /// The files told as gone from the store (one notice each).
+    gone_told: std::collections::HashSet<low_types::BlobId>,
+    /// A file went from the store since the last request: a cache miss is `files`.
+    files_gone: bool,
 }
 
 /// What a request held that decides how much of it the provider should read from its
@@ -560,6 +567,7 @@ fn cache_verdict(
     now: &Sent,
     read: u64,
     rewound: bool,
+    gone: bool,
     ttl: Duration,
 ) -> (u64, Option<CacheMiss>) {
     let Some(prev) = prev.filter(|p| p.epoch == now.epoch && p.model == now.model) else {
@@ -575,6 +583,8 @@ fn cache_verdict(
         CacheMiss::System
     } else if rewound {
         CacheMiss::Rewind
+    } else if gone {
+        CacheMiss::Files
     } else if prev.effort != now.effort {
         CacheMiss::Effort
     } else if now.at.saturating_duration_since(prev.at) > ttl {
@@ -918,6 +928,10 @@ impl Engine {
             .clone()
             .unwrap_or_else(|| crate::usage::ledger_sink(&cfg.paths, &cfg.config));
         let caps = known_caps(&cfg);
+        let files = extras
+            .files
+            .clone()
+            .unwrap_or_else(|| crate::attach::Store::open(&cfg.paths, &cfg.config.attachments));
         let mut engine = Self {
             cfg,
             ctx,
@@ -975,7 +989,11 @@ impl Engine {
             caps_asked: false,
             too_large: false,
             cache_seed: None,
+            files,
+            gone_told: Default::default(),
+            files_gone: false,
         };
+        engine.sync_inputs();
         // Before the saved conversation is restored: a resumed epoch offers what it did.
         let server_tools = engine.server_tools();
         engine.ctx.set_server_tools(server_tools);
@@ -1431,7 +1449,7 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            inputs: None,
+            inputs: Some(self.inputs()),
             // `None` is `code`, so a default session's snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
                 .then(|| self.cfg.profile.id().to_string()),
@@ -1539,12 +1557,12 @@ impl Engine {
                 Some(true) => {
                     self.notice(
                         Level::Info,
-                        "A message with images is sent when the turn ends.",
+                        "A message with images or files is sent when the turn ends.",
                     );
                     return;
                 }
                 Some(false) => match self.take_queued(id) {
-                    Some((text, _)) => text,
+                    Some((text, ..)) => text,
                     None => return,
                 },
                 None => {
@@ -1572,7 +1590,10 @@ impl Engine {
 
     /// Take the waiting message `id` out of the queue, telling frontends
     /// ([`Event::Queued`]). `None` when it no longer waits.
-    fn take_queued(&mut self, id: QueueId) -> Option<(String, Vec<ImageData>)> {
+    fn take_queued(
+        &mut self,
+        id: QueueId,
+    ) -> Option<(String, Vec<ImageData>, Vec<low_types::FileSend>)> {
         let i = self
             .queued
             .iter()
@@ -1581,7 +1602,11 @@ impl Engine {
         let messages = self.queued_messages();
         self.emit(Event::Queued { messages });
         match op {
-            Op::UserMessage { text, images, .. } => Some((text, images)),
+            Op::UserMessage {
+                text,
+                images,
+                files,
+            } => Some((text, images, files)),
             _ => None,
         }
     }
@@ -1694,31 +1719,21 @@ impl Engine {
                 text,
                 images,
                 files,
-            } => {
-                // The ENG lane sends files (plan-attachments 11.4); until then the message
-                // is refused whole, as one with images is on a model without vision.
-                if !files.is_empty() {
-                    self.notice(
-                        Level::Warn,
-                        "This version of LOW cannot send attached files yet, so the message \
-                         was not sent.",
-                    );
-                    return;
-                }
-                self.user_message(text, images).await
-            }
+            } => self.user_message(text, images, files).await,
             // Idle, a steer is a plain message; one that names a waiting message sends it.
             Op::Steer {
                 text,
                 queued: Some(id),
             } => match self.take_queued(id) {
-                Some((text, images)) => self.user_message(text, images).await,
-                None if !text.trim().is_empty() => self.run_turn(text, Vec::new()).await,
+                Some((text, images, files)) => self.user_message(text, images, files).await,
+                None if !text.trim().is_empty() => {
+                    self.run_turn(text, Vec::new(), Vec::new()).await
+                }
                 None => self.not_waiting(),
             },
             Op::Steer { text, queued: None } => {
                 if !text.trim().is_empty() {
-                    self.run_turn(text, Vec::new()).await;
+                    self.run_turn(text, Vec::new(), Vec::new()).await;
                 }
             }
             Op::SetMode { mode } => self.apply_mode(mode),
@@ -1847,8 +1862,19 @@ impl Engine {
         )
     }
 
-    /// Attach `@path` / `@path:a-b` mentions as numbered file excerpts.
-    async fn expand_mentions(&mut self, text: &str) -> Mentioned {
+    /// Attach `@path` / `@path:a-b` mentions as numbered file excerpts. A mention of an
+    /// image, a PDF or an Office file attaches the file itself (plan-attachments P18),
+    /// after the same `read` permission check, numbered after the message's `given` files.
+    async fn expand_mentions(
+        &mut self,
+        text: &str,
+        given: &[(low_types::FileBlock, u32)],
+    ) -> Mentioned {
+        let mut attached: Vec<(low_types::FileBlock, u32)> = Vec::new();
+        let mut room = self.room();
+        for (_, t) in given {
+            room.free_tokens = room.free_tokens.saturating_sub(*t);
+        }
         let mut files = String::new();
         let mut attachments = Vec::new();
         let mut notices = Vec::new();
@@ -1886,6 +1912,43 @@ impl Engine {
                 notices.push((Level::Warn, format!("not attaching @{raw}: {reason}")));
                 continue;
             }
+            if range.is_none() && self.attachable(&full) {
+                let after = (given.len() + attached.len()) as u32;
+                if after as usize >= low_types::FILES_PER_MESSAGE {
+                    notices.push((
+                        Level::Warn,
+                        format!(
+                            "not attaching @{raw}: a message takes at most {} files",
+                            low_types::FILES_PER_MESSAGE
+                        ),
+                    ));
+                    continue;
+                }
+                let opts = crate::attach::StageOpts {
+                    source: Some("mention".into()),
+                    ..Default::default()
+                };
+                let store = self.files.clone();
+                let cancel = CancellationToken::new();
+                let staged = self.pump(store.stage(&full, opts, &|_| {}), &cancel).await;
+                let staged = match staged {
+                    Ok(f) => f,
+                    Err(why) => {
+                        notices.push((Level::Warn, format!("not attaching @{raw}: {why}")));
+                        continue;
+                    }
+                };
+                let send = low_types::FileSend::auto(staged.blob);
+                match self.plan_files(&[send], after, &mut room) {
+                    Ok(mut f) => {
+                        let name = f[0].0.name.clone();
+                        attached.append(&mut f);
+                        notices.push((Level::Info, low_view::attach::attached(&name)));
+                    }
+                    Err(why) => notices.push((Level::Warn, format!("not attaching @{raw}: {why}"))),
+                }
+                continue;
+            }
             let cx = ToolCx {
                 cwd: self.cfg.cwd.clone(),
                 roots: self.perms.roots().to_vec(),
@@ -1914,7 +1977,7 @@ impl Engine {
                 Err(e) => notices.push((Level::Warn, format!("cannot attach @{raw}: {e}"))),
             }
         }
-        let shown = if attachments.is_empty() {
+        let shown = if attachments.is_empty() && attached.is_empty() {
             Shown::default()
         } else {
             Shown {
@@ -1927,7 +1990,33 @@ impl Engine {
             text: format!("{text}{files}"),
             shown,
             notices,
+            files: attached,
         }
+    }
+
+    /// Whether a mentioned file is one a mention attaches whole: an image, a PDF or an
+    /// Office file, by its content.
+    fn attachable(&self, path: &std::path::Path) -> bool {
+        let mut head = vec![0u8; low_attach::SNIFF_BYTES];
+        let Ok(n) = std::fs::File::open(path).and_then(|mut f| {
+            use std::io::Read;
+            f.read(&mut head)
+        }) else {
+            return false;
+        };
+        head.truncate(n);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        matches!(
+            self.files.readers().sniff(&head, &name).map(|s| s.kind),
+            Ok(low_types::FileKind::Image
+                | low_types::FileKind::Pdf
+                | low_types::FileKind::Sheet
+                | low_types::FileKind::Doc
+                | low_types::FileKind::Slides)
+        )
     }
 
     fn carry_over_text(&self) -> String {
@@ -2542,8 +2631,17 @@ impl Engine {
         let covers = self.ctx.epoch_items().first().map(|i| i.id.0).unwrap_or(0);
         let last = self.ctx.items().last().map(|i| i.id.0).unwrap_or(0);
         let todos = crate::tools::todo_render(&self.todos);
+        let manifest = self.files_manifest(self.ctx.items());
+        // The files this epoch sent, which the next one no longer does.
+        let unsent = self
+            .ctx
+            .epoch_items()
+            .iter()
+            .flat_map(|i| &i.message.content)
+            .filter(|b| matches!(b, ContentBlock::File(_)))
+            .count() as u32;
         let text = format!(
-            "{}<summary epoch=\"{}\" covers=\"items {covers}-{last}\">\n{}\n</summary>\n{}\nThe earlier conversation was compacted into the summary above; continue from it.",
+            "{}<summary epoch=\"{}\" covers=\"items {covers}-{last}\">\n{}\n</summary>\n{}{manifest}\nThe earlier conversation was compacted into the summary above; continue from it.",
             self.pins_block(),
             self.ctx.epoch().id,
             summary.trim(),
@@ -2561,10 +2659,12 @@ impl Engine {
             reason: EpochReason::Compaction,
         });
         let after = self.ctx.meter();
-        self.notice(
-            Level::Info,
-            format!("Compacted {} → {} tokens.", before.used, after.used),
-        );
+        let mut words = format!("Compacted {} → {} tokens.", before.used, after.used);
+        if unsent > 0 {
+            words.push(' ');
+            words.push_str(&low_view::attach::compacted(unsent));
+        }
+        self.notice(Level::Info, words);
         self.emit(Event::Context(after));
         Ok(())
     }
@@ -2577,6 +2677,10 @@ impl Engine {
         let seed = self.cache_seed.as_deref().unwrap_or(&self.info.id.0);
         req.cache_key = Some(low_providers::cache_key(seed));
         self.cut = None;
+        // The request as the transcript has it, for a second expansion when the route
+        // refuses a file part and then says it takes less.
+        let unexpanded = req.clone();
+        let mut expanded_for = self.expand_files(&mut req, cancel).await?;
         let [base, rest] = req.system_parts.clone();
         self.sent = Some(Sent {
             epoch: self.ctx.epoch().id,
@@ -2642,6 +2746,30 @@ impl Engine {
                     }
                 }
                 Err(e) => {
+                    // A route that refused a file part (the plan route's `input_file`) takes
+                    // less from now on: the turn goes again once, in the forms it takes.
+                    if let Some(used) = expanded_for.take() {
+                        let now = self.inputs();
+                        if now != used {
+                            self.sync_inputs();
+                            let model = self.cfg.model_ref.model.clone();
+                            let words = if used.pdf && !now.pdf {
+                                format!(
+                                    "{model} did not take a PDF on this route; LOW sends PDFs \
+                                     as text from now on."
+                                )
+                            } else {
+                                format!(
+                                    "{model} did not take an attached file as it was; LOW sends \
+                                     it in a form it takes."
+                                )
+                            };
+                            self.notice(Level::Info, words);
+                            req = unexpanded.clone();
+                            self.expand_files(&mut req, cancel).await?;
+                            continue;
+                        }
+                    }
                     self.provider_failed(&e);
                     return Err(TurnEnd::Error(e.to_string()));
                 }
@@ -2822,6 +2950,59 @@ impl Engine {
         }
     }
 
+    /// Turn the request's attached files into what the model reads (plan-attachments 5.2):
+    /// a message of the epoch takes its item's turn for the files' handles. Files the store
+    /// no longer has are told once, and the next cache miss is theirs.
+    /// Returns the limits it expanded for; `None` when the request has no files.
+    async fn expand_files(
+        &mut self,
+        req: &mut ChatRequest,
+        cancel: &CancellationToken,
+    ) -> Result<Option<low_types::InputLimits>, TurnEnd> {
+        let has_files = |m: &Message| m.content.iter().any(|b| matches!(b, ContentBlock::File(_)));
+        if !req.messages.iter().any(has_files) {
+            return Ok(None);
+        }
+        let epoch = self.ctx.epoch_items();
+        let turns: Vec<u32> = (0..req.messages.len())
+            .map(|i| epoch.get(i).map_or(self.ctx.turn, |it| it.turn))
+            .collect();
+        let limits = self.inputs();
+        let used = limits.clone();
+        let pdf = self.cfg.config.attachments.pdf;
+        let model = self.cfg.model_ref.model.clone();
+        let store = self.files.clone();
+        let messages = req.messages.clone();
+        let expanded = self
+            .pump(
+                async move {
+                    crate::attach::expand_messages(&messages, &turns, &limits, pdf, &model, &store)
+                        .await
+                },
+                cancel,
+            )
+            .await;
+        if self.shutdown {
+            return Err(TurnEnd::Shutdown);
+        }
+        if cancel.is_cancelled() {
+            return Err(TurnEnd::Interrupted {
+                partial: String::new(),
+            });
+        }
+        req.messages = Arc::from(expanded.messages);
+        for gone in expanded.gone {
+            if !self.gone_told.insert(gone.blob) {
+                continue;
+            }
+            self.files_gone = true;
+            if gone.why == low_types::LeftOut::Missing {
+                self.notice(Level::Warn, low_view::attach::missing_notice(&gone.name));
+            }
+        }
+        Ok(Some(used))
+    }
+
     /// Price one finished request by the model that answered it, write it to the session
     /// log and the usage sink, and return the record (its cost, and whether it lacked a
     /// price). `turn`: the number of the turn it belongs to, `None` outside one. A
@@ -2924,9 +3105,11 @@ impl Engine {
             &now,
             s.usage.cache_read,
             self.rewound,
+            self.files_gone,
             ttl,
         );
         self.rewound = false;
+        self.files_gone = false;
         now.prompt = s.usage.prompt_total();
         now.at = Instant::now();
         self.cache_prev = Some(now);
@@ -3354,6 +3537,7 @@ impl Engine {
             return;
         };
         let from = self.cfg.model_ref.clone();
+        let before = self.inputs();
         let swap = match source.switch(&from, &to).await {
             Ok(s) => s,
             Err(e) => {
@@ -3404,6 +3588,7 @@ impl Engine {
         // nothing was sent).
         self.caps = known_caps(&self.cfg);
         self.caps_asked = false;
+        self.sync_inputs();
         let server_tools = self.server_tools();
         self.ctx.set_server_tools(server_tools);
 
@@ -3416,7 +3601,8 @@ impl Engine {
             None
         } else {
             let budget = (self.ctx.policy.window / 4).min(8192);
-            let carry = self.model_carry_over(&from, budget);
+            let mut carry = self.model_carry_over(&from, budget);
+            carry.text.push_str(&self.files_manifest(self.ctx.items()));
             let epoch = self
                 .ctx
                 .start_epoch(EpochReason::ModelChange, Some(carry.text));
@@ -3430,7 +3616,7 @@ impl Engine {
         self.model_is_back();
         self.provider_is_back();
         self.emit(Event::ModelChanged {
-            inputs: None,
+            inputs: Some(self.inputs()),
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
             place: self.place(),
@@ -3456,8 +3642,71 @@ impl Engine {
             at,
             model: model.to_string(),
         });
-        let text = self.switch_notice(carried.map(|c| c.1), &meter);
+        let mut text = self.switch_notice(carried.map(|c| c.1), &meter);
+        if carried.is_none() {
+            text.push_str(&self.files_change_words(&before));
+        }
         self.notice(Level::Info, text);
+    }
+
+    /// What a model change does to the epoch's files, as words to add to the switch's
+    /// notice (plan-attachments 6.3): images the new model leaves out, PDFs now sent as
+    /// text. Empty when nothing changes.
+    fn files_change_words(&self, before: &low_types::InputLimits) -> String {
+        let after = self.inputs();
+        let pdf = self.cfg.config.attachments.pdf;
+        let model = self.cfg.model_ref.model.clone();
+        let (mut images, mut as_text) = (0u32, Vec::new());
+        for it in self.ctx.epoch_items() {
+            for b in &it.message.content {
+                let ContentBlock::File(f) = b else { continue };
+                let (was, now) = (
+                    crate::attach::decide(f, before, pdf, &model),
+                    crate::attach::decide(f, &after, pdf, &model),
+                );
+                match (&was, &now) {
+                    (low_types::Sent::LeftOut(_), _) => {}
+                    (_, low_types::Sent::LeftOut(_)) if f.kind == low_types::FileKind::Image => {
+                        images += 1
+                    }
+                    (low_types::Sent::Native { .. }, low_types::Sent::Text { .. }) => {
+                        as_text.push(f.name.clone())
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if images == 0 && as_text.is_empty() {
+            return String::new();
+        }
+        let names: Vec<&str> = as_text.iter().map(String::as_str).collect();
+        let words = low_view::attach::model_change(&model, images, &names);
+        let head = format!("Switched to {model}.");
+        words.strip_prefix(&head).unwrap_or(&words).to_string()
+    }
+
+    /// The list of every file attached before now, for a new epoch that does not send
+    /// them (plan-attachments 5.7): LOW writes it, not trusting a summary to.
+    fn files_manifest(&self, items: &[low_types::TranscriptItem]) -> String {
+        let mut lines = Vec::new();
+        for it in items.iter().filter(|i| i.origin == low_types::Origin::User) {
+            for b in &it.message.content {
+                if let ContentBlock::File(f) = b {
+                    let sent = low_types::Sent::Native {
+                        width: f.facts.width,
+                        height: f.facts.height,
+                    };
+                    lines.push(low_attach::label(it.turn, f, &sent));
+                }
+            }
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\nFiles attached earlier are not sent again. Read one with recall:\n{}\n",
+            lines.join("\n")
+        )
     }
 
     /// What a switch costs, in the words of its notice: re-reading the conversation for a
@@ -3561,31 +3810,174 @@ impl Engine {
         CarryOver { text, messages }
     }
 
-    /// `Op::UserMessage`: a turn, after its images are checked against the model. A model
-    /// known to take no images gets no message; one LOW knows nothing of is sent them.
-    async fn user_message(&mut self, text: String, images: Vec<ImageData>) {
-        if !images.is_empty() {
+    /// `Op::UserMessage`: a turn, after its images are checked against the model and its
+    /// files are planned for it, with authority (plan-attachments 8.2): a model known to
+    /// take no images gets no message with images; one LOW knows nothing of is sent them.
+    /// A file that cannot go as it is refuses the whole message, with a notice.
+    async fn user_message(
+        &mut self,
+        text: String,
+        images: Vec<ImageData>,
+        files: Vec<low_types::FileSend>,
+    ) {
+        if !images.is_empty() || !files.is_empty() {
             let cancel = CancellationToken::new();
             self.learn_caps(&cancel).await;
             if self.shutdown {
                 return;
             }
-            if self.caps.as_ref().is_some_and(|c| !c.vision) {
-                let name = self.cfg.model_ref.model.clone();
-                self.notice(
-                    Level::Warn,
-                    format!(
-                        "{name} does not take images, so the message was not sent. Choose a \
-                         model that does, or send it without them."
-                    ),
-                );
-                return;
-            }
         }
-        if text.trim().is_empty() && images.is_empty() {
+        if !images.is_empty() && self.caps.as_ref().is_some_and(|c| !c.vision) {
+            let name = self.cfg.model_ref.model.clone();
+            self.notice(
+                Level::Warn,
+                format!(
+                    "{name} does not take images, so the message was not sent. Choose a \
+                     model that does, or send it without them."
+                ),
+            );
             return;
         }
-        self.run_turn(text, images).await;
+        let files = match self.plan_files(&files, 0, &mut self.room()) {
+            Ok(f) => f,
+            Err(why) => {
+                self.notice(Level::Warn, why);
+                // Nothing was sent: a caller waiting for the turn (`low -p`) hears that
+                // it ended, and why.
+                self.emit(Event::TurnFinished {
+                    reason: StopReason::Other {
+                        detail: FILES_REFUSED.into(),
+                    },
+                    stats: TurnStats::default(),
+                });
+                return;
+            }
+        };
+        if text.trim().is_empty() && images.is_empty() && files.is_empty() {
+            return;
+        }
+        self.run_turn(text, images, files).await;
+    }
+
+    /// What the session's model takes of attached files (plan-attachments 4.2): the
+    /// provider's limits for what is known of the model, with the config's `vision` and
+    /// `pdf` and `[attachments] image_detail` applied.
+    fn inputs(&self) -> low_types::InputLimits {
+        let mut caps = self.caps.clone();
+        let entry = self
+            .cfg
+            .config
+            .providers
+            .get(&self.cfg.model_ref.provider)
+            .and_then(|p| p.models.iter().find(|m| m.id == self.cfg.model));
+        if let Some(e) = entry
+            && (e.vision.is_some() || e.pdf.is_some())
+        {
+            let c = caps.get_or_insert_with(Capabilities::default);
+            if let Some(v) = e.vision {
+                c.vision = v;
+            }
+            if let Some(p) = e.pdf {
+                c.pdf = p;
+            }
+        }
+        let mut limits = self
+            .cfg
+            .provider
+            .input_limits(&self.cfg.model, caps.as_ref());
+        if self.cfg.config.attachments.image_detail == crate::config::ImageDetail::Standard {
+            limits.image_edge = limits.image_edge.min(1_568);
+            if let low_types::ImageTokens::Patch {
+                px: 28, max_tokens, ..
+            } = &mut limits.image_tokens
+            {
+                *max_tokens = (*max_tokens).min(1_568);
+            }
+        }
+        limits
+    }
+
+    /// Tell the context what the model takes, for the meter's files share.
+    fn sync_inputs(&mut self) {
+        let limits = self.inputs();
+        let model = self.cfg.model_ref.model.clone();
+        self.ctx
+            .set_inputs(limits, self.cfg.config.attachments.pdf, &model);
+    }
+
+    /// The room the session has for files now (plan-attachments 4.1).
+    fn room(&self) -> low_types::Room {
+        let meter = self.ctx.meter();
+        let limits = self.inputs();
+        low_types::Room {
+            model: self.cfg.model_ref.model.clone(),
+            free_tokens: meter.free,
+            bytes_per_token: self.ctx.bytes_per_token(),
+            read_tps: self.cfg.kind.is_local().then_some(self.ctx.policy.read_tps),
+            input_usd_per_mtok: (self.billing == low_types::Billing::Metered)
+                .then(|| self.rate.as_ref().map(|r| r.input))
+                .flatten(),
+            files_bytes: meter.files_bytes,
+            files_room: limits.files_room,
+        }
+    }
+
+    /// The blocks of the files a message sends, numbered from `after + 1`, each planned
+    /// against what is left of `room` (which they then use up), with what the plan fixed
+    /// pinned in the block ([`crate::attach::pin`]); and the tokens each costs. `Err`: the
+    /// notice for a file that cannot go as it is.
+    fn plan_files(
+        &self,
+        sends: &[low_types::FileSend],
+        after: u32,
+        room: &mut low_types::Room,
+    ) -> Result<Vec<(low_types::FileBlock, u32)>, String> {
+        if sends.len() > low_types::FILES_PER_MESSAGE {
+            let over = (sends.len() - low_types::FILES_PER_MESSAGE) as u32;
+            return Err(format!(
+                "{} The message was not sent.",
+                low_view::attach::too_many(over)
+            ));
+        }
+        let limits = self.inputs();
+        let mut out = Vec::with_capacity(sends.len());
+        for (i, send) in sends.iter().enumerate() {
+            let Some(meta) = self.files.meta(&send.blob) else {
+                let name = send.name.clone().unwrap_or_else(|| "A file".into());
+                return Err(format!(
+                    "{name} is no longer in LOW's store, so the message was not sent. Attach \
+                     it again."
+                ));
+            };
+            let name = low_view::attach::clean_name(send.name.as_deref().unwrap_or(&meta.name));
+            let mut block = low_types::FileBlock {
+                blob: send.blob.clone(),
+                name,
+                media_type: meta.media_type,
+                kind: meta.kind,
+                bytes: meta.bytes,
+                facts: meta.facts,
+                n: after + i as u32 + 1,
+                form: send.form,
+                part: send.part,
+                edge: send.edge,
+            };
+            let plan = self.files.readers().plan(&block, &limits, room);
+            if plan.level != Level::Info || plan.sent == low_types::SentAs::None {
+                let why = plan
+                    .note
+                    .clone()
+                    .or(plan.short.clone())
+                    .unwrap_or_else(|| "it cannot go to this model as it is".into());
+                let why = why.trim_end_matches('.');
+                return Err(format!("{}: {why}. The message was not sent.", block.name));
+            }
+            crate::attach::pin(&mut block, &plan);
+            room.free_tokens = room.free_tokens.saturating_sub(plan.tokens);
+            room.files_bytes += plan.bytes;
+            out.push((block, plan.tokens));
+        }
+        Ok(out)
     }
 
     /// Ask the model's provider what it can do, once per model, unless LOW knows already
@@ -3604,6 +3996,115 @@ impl Engine {
             .await;
         if let Ok(Ok(models)) = listed {
             self.caps = caps_of(models, &self.cfg.model);
+        }
+        self.sync_inputs();
+    }
+
+    /// `recall` of a file handle (plan-attachments 5.6): `#6.f1` reads the file's text
+    /// (an image on a vision route comes back as the image, the second value), `#6.f1:p3-5`
+    /// pages, slides or sheets, `#6.f1:120-140` lines. It reads the store, so it works after
+    /// a compaction and a model change.
+    async fn recall_file(
+        &mut self,
+        h: &low_types::Handle,
+    ) -> (tools::ToolOutput, Option<ResultPart>) {
+        let fail = |text: String| {
+            (
+                tools::ToolOutput {
+                    text,
+                    is_error: true,
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let n = h.file.unwrap_or(0);
+        let file = self
+            .ctx
+            .items()
+            .iter()
+            .filter(|i| i.turn == h.turn && i.origin == low_types::Origin::User)
+            .flat_map(|i| &i.message.content)
+            .find_map(|b| match b {
+                ContentBlock::File(f) if f.n == n => Some(f.clone()),
+                _ => None,
+            });
+        let Some(file) = file else {
+            return fail(format!(
+                "Nothing in this conversation has the handle {h}. A file's handle is on its \
+                 label line, like [#6.f1]."
+            ));
+        };
+        let store = self.files.clone();
+        if !store.has(&file.blob) {
+            return fail(format!(
+                "{} is no longer on this computer, so it cannot be read again.",
+                file.name
+            ));
+        }
+        let limits = self.inputs();
+        let whole = h.pages.is_none() && h.lines.is_none();
+        if file.kind == low_types::FileKind::Image {
+            if !whole || !limits.vision {
+                let model = &self.cfg.model_ref.model;
+                return fail(format!(
+                    "{h} is an image, and {model} does not read images, or it has no lines or \
+                     pages."
+                ));
+            }
+            let cancel = CancellationToken::new();
+            let got = self
+                .pump(crate::attach::image_for(&file, &limits, &store), &cancel)
+                .await;
+            return match got {
+                Some((media_type, bytes)) => {
+                    use base64::Engine as _;
+                    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    let out = tools::ToolOutput::ok(format!("[{h}] {}", file.name))
+                        .with_detail("image".to_string());
+                    (out, Some(ResultPart::Image { media_type, data }))
+                }
+                None => fail(format!("{} could not be read again.", file.name)),
+            };
+        }
+        let cancel = CancellationToken::new();
+        if file.kind != low_types::FileKind::Text {
+            let made = self
+                .pump(
+                    store.form(&file.blob, &crate::attach::FormKey::Text),
+                    &cancel,
+                )
+                .await;
+            if made.is_err() {
+                return fail(format!("{} has no text LOW can read.", file.name));
+            }
+        }
+        let part = low_types::FilePart {
+            pages: h.pages.map(|(a, b)| [a, b]),
+            lines: h.lines.map(|(a, b)| [a, b]),
+        };
+        let got = store.text(&file.blob, (!whole).then_some(&part));
+        match got {
+            Ok(t) if !t.text.trim().is_empty() || whole => {
+                let what = match (h.pages, h.lines) {
+                    (Some(_), _) => format!(", parts {} to {} of {}", t.from, t.to, t.of),
+                    (_, Some(_)) => format!(", lines {} to {} of {}", t.from, t.to, t.of),
+                    _ => String::new(),
+                };
+                let lines = t.text.lines().count();
+                let text = format!("[{h}] {}{what}\n{}", file.name, t.text);
+                (
+                    tools::ToolOutput::ok(text).with_detail(format!("{lines} lines")),
+                    None,
+                )
+            }
+            Ok(t) => fail(format!(
+                "{h} names nothing in {}: it has {} {}.",
+                file.name,
+                t.of,
+                if h.pages.is_some() { "parts" } else { "lines" }
+            )),
+            Err(_) => fail(format!("{} could not be read again.", file.name)),
         }
     }
 
@@ -3643,7 +4144,12 @@ impl Engine {
         }
     }
 
-    async fn run_turn(&mut self, text: String, images: Vec<ImageData>) {
+    async fn run_turn(
+        &mut self,
+        text: String,
+        images: Vec<ImageData>,
+        files: Vec<(low_types::FileBlock, u32)>,
+    ) {
         // Nothing can be done in a folder that is not there.
         self.check_folder();
         if let Some(SessionProblem::FolderMissing { path }) = &self.problem {
@@ -3655,7 +4161,9 @@ impl Engine {
         self.by_mode = ByMode::default();
         if self.info.title.is_none() {
             let first = text.lines().next().unwrap_or("").trim();
-            self.info.title = Some(if first.is_empty() && !images.is_empty() {
+            self.info.title = Some(if first.is_empty() && !files.is_empty() {
+                files[0].0.name.chars().take(60).collect()
+            } else if first.is_empty() && !images.is_empty() {
                 "Image".to_string()
             } else {
                 first.chars().take(60).collect()
@@ -3705,21 +4213,33 @@ impl Engine {
         }
         self.note_tool_changes();
 
-        let mentioned = self.expand_mentions(&text).await;
+        let mentioned = self.expand_mentions(&text, &files).await;
         // An effort change rides just before the message it applies to (OpenAI's
         // `configuration_update` guide; Claude applies it from the next turn with new
         // input, which is this one), so replay finds it in its original position.
         let control = self.effort_control().map(|c| self.ctx.push_control(c));
         let mut shown = mentioned.shown;
         shown.images = images.len() as u32;
-        let images = images
+        // Files first, in the order they were added, then images, then the text
+        // (plan-attachments 5.2).
+        let files: Vec<(low_types::FileBlock, u32)> =
+            files.into_iter().chain(mentioned.files).collect();
+        let files_tokens: u32 = files.iter().map(|(_, t)| *t).sum();
+        let mut blocks: Vec<ContentBlock> = files
             .into_iter()
-            .map(|i| ContentBlock::Image {
-                media_type: i.media_type,
-                data: i.data,
-            })
+            .map(|(f, _)| ContentBlock::File(f))
             .collect();
-        let item = self.ctx.push_user_with(mentioned.text, images, shown);
+        let with_files = !blocks.is_empty();
+        blocks.extend(images.into_iter().map(|i| ContentBlock::Image {
+            media_type: i.media_type,
+            data: i.data,
+        }));
+        let item = if with_files {
+            self.ctx
+                .push_user_files(mentioned.text, blocks, files_tokens, shown)
+        } else {
+            self.ctx.push_user_with(mentioned.text, blocks, shown)
+        };
         let n_changes = self.tool_state.lock().unwrap().changes.len();
         self.checkpoints.push((item.id, n_changes));
         self.log(crate::session::Record::Checkpoint {
@@ -4275,7 +4795,34 @@ impl Engine {
                 };
             }
             "recall" => {
-                let out = match tools::recall_handle(&call.input) {
+                let handle = tools::recall_handle(&call.input);
+                if let Ok(h) = &handle
+                    && h.file.is_some()
+                {
+                    let (out, image) = self.recall_file(h).await;
+                    if let Some(image) = image {
+                        // An image on a vision route comes back as the image itself.
+                        let tokens = self.ctx.tokens_of(&out.text) + 1_500;
+                        finish(self, true, String::new(), out.detail.clone(), tokens, None);
+                        return ContentBlock::ToolResult {
+                            tool_use_id: call.id.clone(),
+                            content: vec![ResultPart::Text { text: out.text }, image],
+                            is_error: false,
+                        };
+                    }
+                    let admitted = self.ctx.admit(&call.name, &call.id, &out);
+                    let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
+                    finish(
+                        self,
+                        !out.is_error,
+                        String::new(),
+                        out.detail.clone(),
+                        admitted.tokens,
+                        spilled,
+                    );
+                    return admitted.block;
+                }
+                let out = match handle {
                     Ok(handle) => match crate::refs::recall(self.ctx.items(), &handle) {
                         Some(text) => {
                             let lines = text.lines().count();
@@ -5278,6 +5825,8 @@ struct Mentioned {
     shown: Shown,
     /// What was attached, or why not, for notices after the message.
     notices: Vec<(Level, String)>,
+    /// Files a mention attached whole, planned, with their tokens.
+    files: Vec<(low_types::FileBlock, u32)>,
 }
 
 /// An attachment for the lines a mention's read showed (none: an empty or binary file).
@@ -5413,6 +5962,11 @@ fn with_handle(block: ContentBlock, turn: u32, call: u32) -> ContentBlock {
 /// The name of the provider's web search, for profiles and permission rules.
 const WEB_SEARCH: &str = "web_search";
 
+/// `StopReason::Other`'s detail on the [`Event::TurnFinished`] that ends a message the
+/// engine refused because a file could not go as it was (a notice says why). Nothing was
+/// sent, and the transcript has no such message.
+pub const FILES_REFUSED: &str = "files_refused";
+
 /// How long a provider may take to list its models when the engine needs a model's
 /// capabilities ([`Engine::learn_caps`]).
 const CAPS_PATIENCE: Duration = Duration::from_secs(10);
@@ -5480,12 +6034,25 @@ fn slim_for_summary(items: &[low_types::TranscriptItem]) -> Vec<Message> {
                             text: SLIM_IMAGE.into(),
                         };
                     }
+                    ContentBlock::File(f) => {
+                        *block = ContentBlock::Text { text: slim_file(f) };
+                    }
                     _ => {}
                 }
             }
             m
         })
         .collect()
+}
+
+/// The line a file becomes in a summary request after a refusal for size:
+/// `[A file was attached here: report.pdf (PDF, 12 pages). It is left out of this summary
+/// request.]`
+fn slim_file(f: &low_types::FileBlock) -> String {
+    format!(
+        "[A file was attached here: {}. It is left out of this summary request.]",
+        crate::attach::described(f)
+    )
 }
 
 const SLIM_IMAGE: &str = "[An image was attached here; it is left out of this summary request.]";
@@ -5546,18 +6113,24 @@ mod tests {
         let ttl = Duration::from_secs(300);
         let prev = request_at(1, t0, 10_000);
         let now = request_at(1, t0 + Duration::from_secs(5), 0);
-        assert_eq!(cache_verdict(None, &now, 0, false, ttl), (0, None));
+        assert_eq!(cache_verdict(None, &now, 0, false, false, ttl), (0, None));
         assert_eq!(
-            cache_verdict(Some(&prev), &now, 9_000, false, ttl),
+            cache_verdict(Some(&prev), &now, 9_000, false, false, ttl),
             (10_000, None)
         );
         assert_eq!(
-            cache_verdict(Some(&prev), &now, 8_000, false, ttl),
+            cache_verdict(Some(&prev), &now, 8_000, false, false, ttl),
             (10_000, None)
         );
-        let miss = |now: &Sent, rewound| cache_verdict(Some(&prev), now, 7_999, rewound, ttl).1;
+        let miss =
+            |now: &Sent, rewound| cache_verdict(Some(&prev), now, 7_999, rewound, false, ttl).1;
         assert_eq!(miss(&now, false), Some(CacheMiss::Unknown));
         assert_eq!(miss(&now, true), Some(CacheMiss::Rewind));
+        assert_eq!(
+            cache_verdict(Some(&prev), &now, 7_999, false, true, ttl).1,
+            Some(CacheMiss::Files),
+            "a file went from the store"
+        );
         let mut later = now.clone();
         later.at = t0 + Duration::from_secs(301);
         assert_eq!(miss(&later, false), Some(CacheMiss::Expired));
@@ -5577,10 +6150,16 @@ mod tests {
         // Another epoch or model starts a cache of its own: nothing is expected.
         let mut other = now.clone();
         other.epoch = 2;
-        assert_eq!(cache_verdict(Some(&prev), &other, 0, false, ttl), (0, None));
+        assert_eq!(
+            cache_verdict(Some(&prev), &other, 0, false, false, ttl),
+            (0, None)
+        );
         other.epoch = 1;
         other.model = "n".into();
-        assert_eq!(cache_verdict(Some(&prev), &other, 0, false, ttl), (0, None));
+        assert_eq!(
+            cache_verdict(Some(&prev), &other, 0, false, false, ttl),
+            (0, None)
+        );
     }
 
     #[test]
@@ -8079,7 +8658,7 @@ mod tests {
         });
         let events = until(&mut rx, switched).await;
         assert!(events.contains(&Event::ModelChanged {
-            inputs: None,
+            inputs: Some(b.input_limits(&other.model, None)),
             model: other.clone(),
             reasoning_control: None,
             place: None,
@@ -8142,7 +8721,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
-                    inputs: None,
+                    inputs: Some(b.input_limits(&plan.model, None)),
                     model: plan.clone(),
                     // The ChatGPT plan's efforts, for the picker.
                     reasoning_control: Some(ReasoningControl::levels([
@@ -8250,7 +8829,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
-                    inputs: None,
+                    inputs: Some(b.input_limits(&other.model, None)),
                     model: other.clone(),
                     reasoning_control: None,
                     place: None,
@@ -10135,6 +10714,51 @@ mod tests {
         assert_eq!(resumed.attach().await.unwrap().0.stats.requests, 4);
         resumed.send(Op::Shutdown);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_summary_after_a_refusal_for_size_leaves_each_file_out_with_a_line() {
+        let file = low_types::FileBlock {
+            blob: low_types::BlobId("c".repeat(64)),
+            name: "report.pdf".into(),
+            media_type: "application/pdf".into(),
+            kind: low_types::FileKind::Pdf,
+            bytes: 1_000,
+            facts: low_types::FileFacts {
+                pages: Some(12),
+                ..Default::default()
+            },
+            n: 1,
+            form: low_types::FileForm::Auto,
+            part: None,
+            edge: None,
+        };
+        let items = vec![low_types::TranscriptItem {
+            id: low_types::ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: low_types::Origin::User,
+            message: Message::new(
+                Role::User,
+                vec![
+                    ContentBlock::File(file),
+                    ContentBlock::Text {
+                        text: "sum it up".into(),
+                    },
+                ],
+            ),
+            tokens: low_types::TokenCount { n: 1, exact: false },
+            shown: Shown::default(),
+        }];
+        let slim = slim_for_summary(&items);
+        assert_eq!(
+            slim[0].content[0],
+            ContentBlock::Text {
+                text: "[A file was attached here: report.pdf (PDF, 12 pages). It is left out of \
+                       this summary request.]"
+                    .into()
+            }
+        );
     }
 
     #[test]

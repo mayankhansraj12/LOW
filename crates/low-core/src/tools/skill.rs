@@ -89,13 +89,17 @@ impl Tool for Recall {
     fn spec(&self, profile: Profile) -> ToolSpec {
         let description = match profile {
             Profile::Lean => {
-                "Read an earlier message or tool result again by its handle (#6 or #6.3)."
+                "Read an earlier message, tool result or attached file again by its handle (#6, \
+                 #6.3, #6.f1, a page as #6.f1:p3)."
             }
             Profile::Full => {
                 "Read an earlier message or tool result again by its handle: `#6` is turn 6 (the \
                  user's message and the answer), `#6.3` the result of its third tool call, and \
-                 `lines` picks lines of that result's full output. Use it instead of running a \
-                 tool again, also after the conversation was compacted."
+                 `lines` picks lines of that result's full output. `#6.f1` is the first file \
+                 attached to turn 6: its text, or the image itself; `#6.f1:p3-5` reads pages 3 \
+                 to 5 of a PDF (slides of a deck, sheets of a workbook) and `lines` lines of its \
+                 text. Use it instead of running a tool again, also after the conversation was \
+                 compacted, when attached files are no longer sent."
             }
         };
         ToolSpec {
@@ -104,8 +108,8 @@ impl Tool for Recall {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "description": "A handle, like #6 or #6.3"},
-                    "lines": {"type": "string", "description": "Lines of the full output, like 120-140"}
+                    "ref": {"type": "string", "description": "A handle, like #6, #6.3, #6.f1 or #6.f1:p3-5"},
+                    "lines": {"type": "string", "description": "Lines of the full output or of a file's text, like 120-140"}
                 },
                 "required": ["ref"]
             }),
@@ -146,17 +150,23 @@ pub fn recall_handle(input: &Value) -> Result<low_types::Handle, ToolError> {
             )));
         }
     };
+    let reference = reference.trim();
+    if !lines.is_empty() && reference.contains(":p") {
+        return Err(ToolError::Invalid(
+            "give pages or lines of a file, not both".into(),
+        ));
+    }
     let text = if lines.is_empty() {
-        reference.trim().to_string()
+        reference.to_string()
     } else {
-        format!("{}:{lines}", reference.trim())
+        format!("{reference}:{lines}")
     };
     let handle: low_types::Handle = text
         .parse()
-        .map_err(|e| ToolError::Invalid(format!("{e}; a handle is like #6 or #6.3")))?;
-    if handle.lines.is_some() && handle.call.is_none() {
+        .map_err(|e| ToolError::Invalid(format!("{e}; a handle is like #6, #6.3 or #6.f1")))?;
+    if handle.lines.is_some() && handle.call.is_none() && handle.file.is_none() {
         return Err(ToolError::Invalid(
-            "lines are of a tool result: name one, like #6.3".into(),
+            "lines are of a tool result or a file: name one, like #6.3 or #6.f1".into(),
         ));
     }
     Ok(handle)
@@ -211,6 +221,13 @@ mod tests {
         assert_eq!(h(json!({"ref": "#6.3", "lines": 7})).unwrap(), "#6.3:7");
         assert!(h(json!({"ref": "#6", "lines": "1-2"})).is_err());
         assert!(h(json!({"ref": "six"})).is_err());
+        assert_eq!(h(json!({"ref": "#6.f1"})).unwrap(), "#6.f1");
+        assert_eq!(h(json!({"ref": "#6.f1:p3-5"})).unwrap(), "#6.f1:p3-5");
+        assert_eq!(
+            h(json!({"ref": "#6.f1", "lines": "10-20"})).unwrap(),
+            "#6.f1:10-20"
+        );
+        assert!(h(json!({"ref": "#6.f1:p3", "lines": "1-2"})).is_err());
         assert_eq!(
             Recall.title(&json!({"ref": "#6.3", "lines": "1-9"})),
             "recall #6.3:1-9"

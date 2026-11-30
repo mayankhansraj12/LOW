@@ -171,6 +171,32 @@ pub struct ContextEngine {
     next_display: ThinkingDisplay,
     next_cache: CachePlan,
     next_server_tools: Arc<[ServerTool]>,
+    /// What the session's model takes of attached files, for the meter's `files_bytes`.
+    inputs: Option<Inputs>,
+}
+
+/// What the session's route takes of files ([`ContextEngine::set_inputs`]).
+#[derive(Clone, Debug)]
+struct Inputs {
+    limits: low_types::InputLimits,
+    pdf: crate::config::PdfSetting,
+    model: String,
+}
+
+/// The share of `m`'s estimated bytes that its attached files are.
+fn files_share(m: &Message) -> f32 {
+    let files: usize = m
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::File(f) => Some(crate::attach::estimate_bytes(f)),
+            _ => None,
+        })
+        .sum();
+    if files == 0 {
+        return 0.0;
+    }
+    (files as f32 / message_bytes(m, false).max(1) as f32).min(1.0)
 }
 
 fn message_bytes(m: &Message, include_thinking: bool) -> usize {
@@ -206,8 +232,10 @@ fn message_bytes(m: &Message, include_thinking: bool) -> usize {
                     + 16
             }
             ContentBlock::Image { .. } => 1500 * 4,
-            // The ENG lane counts a file by its plan (plan-attachments 5.1).
-            ContentBlock::File(_) | ContentBlock::Media { .. } => 1500 * 4,
+            // A file counts by its facts; the engine sets the item's count from its plan
+            // when it is sent (plan-attachments 5.1).
+            ContentBlock::File(f) => crate::attach::estimate_bytes(f),
+            ContentBlock::Media { data, .. } => data.len() * 3 / 4,
             ContentBlock::Opaque { raw, .. } => raw.len() / 2,
         })
         .sum::<usize>()
@@ -258,7 +286,41 @@ impl ContextEngine {
             next_display: ThinkingDisplay::default(),
             next_cache: CachePlan::default(),
             next_server_tools: Arc::from([]),
+            inputs: None,
         }
+    }
+
+    /// What the session's model takes of attached files, so the meter says what the
+    /// epoch's files add to each request (`ContextMeter::files_bytes`).
+    pub fn set_inputs(
+        &mut self,
+        limits: low_types::InputLimits,
+        pdf: crate::config::PdfSetting,
+        model: &str,
+    ) {
+        self.inputs = Some(Inputs {
+            limits,
+            pdf,
+            model: model.to_string(),
+        });
+    }
+
+    /// Bytes the epoch's files add to each request, before base64.
+    pub fn files_bytes(&self) -> u64 {
+        let Some(i) = &self.inputs else {
+            return 0;
+        };
+        self.epoch_items()
+            .iter()
+            .flat_map(|it| &it.message.content)
+            .filter_map(|b| match b {
+                ContentBlock::File(f) => {
+                    let sent = crate::attach::decide(f, &i.limits, i.pdf, &i.model);
+                    Some(crate::attach::sent_bytes(f, &i.limits, &sent))
+                }
+                _ => None,
+            })
+            .sum()
     }
 
     /// The reasoning display and cache plan requests take (`[ui] reasoning`, `[cache]`):
@@ -403,6 +465,32 @@ impl ContextEngine {
         }
         self.take_reminders(&mut content);
         self.push_shown(Origin::User, Message::new(Role::User, content), shown)
+    }
+
+    /// [`Self::push_user_with`] for a message with attached files (and images) first:
+    /// its count is its text's estimate plus `files_tokens`, the files' plans.
+    pub fn push_user_files(
+        &mut self,
+        text: String,
+        blocks: Vec<ContentBlock>,
+        files_tokens: u32,
+        shown: Shown,
+    ) -> TranscriptItem {
+        let mut item = self.push_user_with(text, blocks, shown);
+        let rest = Message::new(
+            Role::User,
+            item.message
+                .content
+                .iter()
+                .filter(|b| !matches!(b, ContentBlock::File(_)))
+                .cloned()
+                .collect(),
+        );
+        item.tokens.n = self.estimate(&rest) + files_tokens;
+        if let Some(last) = self.items.last_mut() {
+            last.tokens = item.tokens;
+        }
+        item
     }
 
     pub fn push_assistant(&mut self, msg: Message) -> TranscriptItem {
@@ -641,7 +729,11 @@ impl ContextEngine {
         for it in self.epoch_items() {
             let n = it.tokens.n;
             match it.origin {
-                Origin::User | Origin::Mention => by.user += n,
+                Origin::User | Origin::Mention => {
+                    let files = (n as f32 * files_share(&it.message)).round() as u32;
+                    by.files += files.min(n);
+                    by.user += n - files.min(n);
+                }
                 Origin::Assistant => {
                     let thinking = if self.policy.echo_reasoning {
                         tokens::estimate(&it.message.thinking(), self.calib.ratio()).min(n)
@@ -675,7 +767,7 @@ impl ContextEngine {
             0
         };
         ContextMeter {
-            files_bytes: 0,
+            files_bytes: self.files_bytes(),
             window: self.policy.window,
             used,
             reserved_output: self.policy.reserved_output,

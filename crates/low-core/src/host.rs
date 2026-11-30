@@ -39,6 +39,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+/// The daily sweep of unused attached files: how often the host looks, how long it must
+/// have been idle, how often a sweep runs, and the file whose age says when one last ran.
+const SWEEP_CHECK: Duration = Duration::from_secs(30);
+const SWEEP_IDLE: Duration = Duration::from_secs(60);
+const SWEEP_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const SWEPT_MARK: &str = "swept";
+
 /// How long a session nobody views stays ready while idle, by default.
 pub const HIBERNATE_AFTER: Duration = Duration::from_secs(10 * 60);
 /// [`HIBERNATE_AFTER`] in low-memory mode.
@@ -810,6 +817,7 @@ impl Host {
         host.forward_gates();
         host.forward_mcp();
         host.warm_sandbox();
+        host.sweep_files_daily();
         (host, rx)
     }
 
@@ -1208,6 +1216,74 @@ impl Host {
     /// The attached files' store (plan-attachments 4.3), shared by every session.
     pub fn files(&self) -> Arc<crate::attach::Store> {
         self.inner.files.clone()
+    }
+
+    /// What the store holds, and how much of it no session log names (`attach.usage`).
+    pub fn files_usage(&self) -> crate::attach::StoreUsage {
+        let live = crate::attach::live_blobs(&self.inner.paths);
+        self.inner.files.usage(&live)
+    }
+
+    /// Remove the stored files no session log names that are older than `keep_days`
+    /// (`attach.sweep`, and once a day by itself).
+    pub fn sweep_files(&self) -> crate::attach::Swept {
+        let live = crate::attach::live_blobs(&self.inner.paths);
+        let swept = self.inner.files.sweep(&live);
+        let _ = std::fs::write(self.inner.paths.files_dir().join(SWEPT_MARK), b"");
+        swept
+    }
+
+    /// Whether no session is working now.
+    fn sessions_idle(&self) -> bool {
+        !self
+            .inner
+            .slots
+            .lock()
+            .unwrap()
+            .values()
+            .any(|s| s.status.is_active())
+    }
+
+    /// The daily sweep of unused files (plan-attachments 4.4): at most once a day, off the
+    /// request path, after the host has been idle for a minute; never with `keep_days = 0`.
+    fn sweep_files_daily(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.inner.files.config().keep_days == 0 {
+            return;
+        }
+        let host = Arc::downgrade(&self.inner);
+        rt.spawn(async move {
+            let mut idle_since: Option<std::time::Instant> = None;
+            loop {
+                tokio::time::sleep(SWEEP_CHECK).await;
+                let Some(inner) = host.upgrade() else { return };
+                let h = Host { inner };
+                if !h.sessions_idle() {
+                    idle_since = None;
+                    continue;
+                }
+                let since = *idle_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() < SWEEP_IDLE {
+                    continue;
+                }
+                let mark = h.inner.paths.files_dir().join(SWEPT_MARK);
+                let due = std::fs::metadata(&mark)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_none_or(|age| age >= SWEEP_EVERY);
+                if due && h.inner.files.root().is_dir() {
+                    let swept = tokio::task::spawn_blocking(move || h.sweep_files()).await;
+                    if let Ok(s) = swept
+                        && s.removed > 0
+                    {
+                        tracing::debug!("swept {} unused files ({} bytes)", s.removed, s.bytes);
+                    }
+                }
+            }
+        });
     }
 
     /// The prices address a test gave ([`HostConfig::prices_url`]).

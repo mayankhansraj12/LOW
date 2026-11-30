@@ -378,6 +378,12 @@ pub fn export_markdown(s: &LoadedSession) -> String {
                 if let Some(t) = text {
                     md.push_str(&format!("## You\n\n{}\n\n", t.trim()));
                 }
+                // Each file attached to the message, under it (plan-attachments 4.4).
+                for b in &it.message.content {
+                    if let low_types::ContentBlock::File(f) = b {
+                        md.push_str(&format!("Attached: {}\n\n", crate::attach::described(f)));
+                    }
+                }
             }
             Origin::Assistant => {
                 let t = it.message.text();
@@ -398,6 +404,44 @@ pub fn export_markdown(s: &LoadedSession) -> String {
         }
     }
     md
+}
+
+/// `low sessions export --files <dir>`: copy each file attached to `s` that the store
+/// still has into `dir`, as `<turn>-<n>-<name>` (`6-1-report.pdf`). Returns what was
+/// written, and the names of the files the store no longer has.
+pub fn export_files(
+    s: &LoadedSession,
+    store: &crate::attach::Store,
+    dir: &Path,
+) -> std::io::Result<(Vec<std::path::PathBuf>, Vec<String>)> {
+    std::fs::create_dir_all(dir)?;
+    let (mut written, mut gone) = (Vec::new(), Vec::new());
+    let mut seen = std::collections::HashSet::new();
+    for it in s.items.iter().filter(|i| i.origin == Origin::User) {
+        for b in &it.message.content {
+            let low_types::ContentBlock::File(f) = b else {
+                continue;
+            };
+            if !seen.insert((it.turn, f.n)) {
+                continue;
+            }
+            match store.bytes(&f.blob) {
+                Ok(bytes) => {
+                    let name = format!(
+                        "{}-{}-{}",
+                        it.turn,
+                        f.n,
+                        low_view::attach::clean_name(&f.name)
+                    );
+                    let path = dir.join(name);
+                    std::fs::write(&path, &bytes[..])?;
+                    written.push(path);
+                }
+                Err(_) => gone.push(f.name.clone()),
+            }
+        }
+    }
+    Ok((written, gone))
 }
 
 #[cfg(test)]
