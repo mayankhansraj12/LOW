@@ -72,7 +72,7 @@ struct TraceStepsTests {
         }
     }
 
-    @Test("titles are first sentences, cut at a word; the chip counts the to-do in progress")
+    @Test("titles are first sentences, cut at a word; a waiting step is spoken as waiting")
     func titles() {
         #expect(
             TranscriptSteps.stepTitle("Checking the lexer. Then tests.") == "Checking the lexer")
@@ -82,16 +82,13 @@ struct TraceStepsTests {
         #expect(TranscriptSteps.stepTitle("e.g. this") == "e.g")
         let long = TranscriptSteps.stepTitle(String(repeating: "word ", count: 30))
         #expect(long.hasSuffix("…") && long.count <= 80)
-        let todos = [
-            Todo(text: "a", status: .done), Todo(text: "b", status: .inProgress),
-            Todo(text: "c", status: .pending),
-        ]
-        #expect(TranscriptSteps.todoChip(todos).map { [$0.0, $0.1] } == [2, 3])
-        #expect(TranscriptSteps.todoChip([Todo(text: "a", status: .done)]) == nil)
         let live = TraceStep(
             narration: nil, cells: [1, 2, 3, 4], title: "x", actions: 4, elapsedMs: 0,
             state: .live)
-        #expect(live.meta(todo: (2, 5)) == "live · 2 of 5")
+        #expect(live.meta() == "live")
+        var waiting = live
+        waiting.state = .waiting
+        #expect(waiting.meta() == "waiting")
         #expect(Array(live.liveRows) == [2, 3, 4])
     }
 }

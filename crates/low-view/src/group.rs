@@ -331,15 +331,21 @@ pub struct Step {
 }
 
 impl Step {
-    /// The line's meta: "live" while it is (with a to-do in progress "live · 2 of 5",
-    /// `todo` from [`todo_chip`]), else "3 actions · 0:08"; "1 action"; the time left out
-    /// under a second.
+    /// The line's meta as it is spoken: "waiting" while one of its calls waits for the
+    /// user (no plan count: the card is the loud thing), "live" while it runs (the
+    /// terminal's "live · 2 of 5" with `todo` from [`todo_chip`]; the apps pass `None`, the
+    /// plan shelf says where the plan is), else "3 actions · 0:08"; "1 action"; the time
+    /// left out under a second. The apps draw nothing for a waiting step.
     pub fn meta(&self, todo: Option<(usize, usize)>) -> String {
-        if self.state.is_live() {
-            return match todo {
-                Some((n, of)) => format!("live · {n} of {of}"),
-                None => "live".into(),
-            };
+        match self.state {
+            StepState::Waiting => return "waiting".into(),
+            StepState::Live => {
+                return match todo {
+                    Some((n, of)) => format!("live · {n} of {of}"),
+                    None => "live".into(),
+                };
+            }
+            StepState::Done | StepState::Failed => {}
         }
         let mut s = match self.actions {
             1 => "1 action".to_string(),
@@ -1451,5 +1457,23 @@ mod tests {
             Some((2, 3))
         );
         assert_eq!(todo_chip(&[todo(Done)]), None);
+    }
+
+    /// One convention in both apps: a waiting step is spoken as waiting, with no plan
+    /// count; the plan's place is the composer shelf's.
+    #[test]
+    fn a_waiting_step_is_spoken_as_waiting() {
+        let step = |state| Step {
+            narration: None,
+            cells: vec![1, 2],
+            title: "Edited tests/parser.rs".into(),
+            actions: 2,
+            elapsed_ms: 8000,
+            state,
+            task: false,
+        };
+        assert_eq!(step(StepState::Waiting).meta(Some((2, 5))), "waiting");
+        assert_eq!(step(StepState::Live).meta(None), "live");
+        assert_eq!(step(StepState::Done).meta(None), "2 actions · 0:08");
     }
 }

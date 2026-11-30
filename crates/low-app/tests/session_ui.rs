@@ -419,8 +419,8 @@ fn the_header_chip_says_review_and_the_number_of_files() {
     assert_eq!(low_app::ui::header::chip_label(&facts), "Review 4");
 }
 
-/// Steps are titled by their calls, not by the prose above them; the waiting step says no
-/// "live" and carries no plan chip; its tool row does not repeat "waiting for approval"
+/// Steps are titled by their calls, not by the prose above them; the waiting step draws no
+/// meta and is spoken as "waiting", with no plan chip; its tool row does not repeat "waiting for approval"
 /// (ui-spec.md 5.20, plan-design-pass 2.3).
 #[test]
 fn steps_are_titled_by_their_calls_and_the_waiting_one_is_quiet() {
@@ -428,7 +428,11 @@ fn steps_are_titled_by_their_calls_and_the_waiting_one_is_quiet() {
     let done = h.get_by_role_and_label(Role::Button, "Edited src/lexer.rs, ran cargo test parser");
     assert_eq!(done.value().as_deref(), Some("2 actions · 0:02"));
     let waiting = h.get_by_role_and_label(Role::Button, "Edited tests/parser.rs");
-    assert_eq!(waiting.value(), None, "no live, no 4 of 5");
+    assert_eq!(
+        waiting.value().as_deref(),
+        Some("waiting"),
+        "spoken as waiting: no live, no 4 of 5"
+    );
     // No step repeats the first sentence of the prose above it.
     assert!(
         h.query_by_role_and_label(

@@ -841,7 +841,13 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     if st.ring {
         focus_ring_inside(&p, hit, t.radius.sm, &look);
     }
-    let (name, value, open) = (f.title.to_string(), f.meta.to_string(), f.open);
+    // A waiting step draws no meta and is spoken as waiting (5.20).
+    let value = if f.state == group::StepState::Waiting {
+        "waiting".to_string()
+    } else {
+        f.meta.to_string()
+    };
+    let (name, open) = (f.title.to_string(), f.open);
     resp.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, true, &name);
         info.current_text_value = (!value.is_empty()).then(|| value.clone());

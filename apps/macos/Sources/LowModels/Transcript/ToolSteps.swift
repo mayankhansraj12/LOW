@@ -542,13 +542,13 @@ public struct TraceStep: Hashable, Sendable {
         self.task = task
     }
 
-    /// The line's meta: "live" while it is (with a to-do in progress "live · 2 of 5"),
-    /// else "3 actions · 0:08", "1 action"; the time left out under a second.
-    public func meta(todo: (Int, Int)? = nil) -> String {
-        if state.isLive {
-            guard let (n, of) = todo else { return "live" }
-            return "live · \(n) of \(of)"
-        }
+    /// The line's meta as it is spoken: "waiting" while one of its calls waits for the user
+    /// (no plan count: the card is the loud thing), "live" while it runs, else "3 actions ·
+    /// 0:08", "1 action"; the time left out under a second. `low_view::group::Step::meta`
+    /// with no to-do. The line draws nothing for a waiting step (`StepLine.meta`).
+    public func meta() -> String {
+        if state == .waiting { return "waiting" }
+        if state.isLive { return "live" }
         var s = actions == 1 ? "1 action" : "\(actions) actions"
         if elapsedMs >= 1000 { s += " · " + TranscriptFormat.elapsed(Double(elapsedMs) / 1000) }
         return s
@@ -602,13 +602,6 @@ public enum TranscriptSteps {
     public static let liveRows = 3
     /// The longest step title (`limits.step_title_chars`).
     public static let titleChars = 80
-
-    /// The chip of the live step while a to-do is in progress: its place and the count
-    /// ("2 of 5"), which opens the Plan tab.
-    public static func todoChip(_ todos: [Todo]) -> (Int, Int)? {
-        guard let at = todos.firstIndex(where: { $0.status == .inProgress }) else { return nil }
-        return (at + 1, todos.count)
-    }
 
     /// A narration's first sentence as a step's title: its first line up to the first `.`,
     /// `!` or `?` followed by a space or the end, without backticks and `**`, a closing `.`

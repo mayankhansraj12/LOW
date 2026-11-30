@@ -61,8 +61,6 @@ import Observation
     /// them (5.20). By row id.
     public private(set) var railFromAbove: Set<Int> = []
     public private(set) var railToBelow: Set<Int> = []
-    /// The to-do in progress and the count, for the live step's meta ("live · 2 of 5").
-    public private(set) var todoChip: TodoChip?
     /// Something for another part of the window to do (the rewind dialog, the inspector,
     /// the composer).
     public private(set) var request: TranscriptRequest? {
@@ -154,7 +152,6 @@ import Observation
         set(\.pending, state.pending)
         updateWaiting()
         set(\.changedPaths, state.changes.map(\.path))
-        set(\.todoChip, TodoChip(state.todos))
         status(state.status)
         if !isLoaded { isLoaded = true }
         regroup()
@@ -222,7 +219,6 @@ import Observation
             updateWaiting()
         }
         if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
-        if let todos = update.todos { set(\.todoChip, TodoChip(todos)) }
         if let status = update.status {
             let wasBusy = busy
             self.status(status)
@@ -529,9 +525,10 @@ import Observation
         stepsOpened[step.key] = !isOpen(step: step)
     }
 
-    /// The meta of a step's line, with the to-do chip while it is live.
+    /// The meta of a step's line as it is spoken: "waiting", "live" or "3 actions · 0:08",
+    /// with no plan count (the composer's shelf says where the plan is).
     public func meta(_ step: TraceStep) -> String {
-        step.meta(todo: todoChip.map { ($0.at, $0.count) })
+        step.meta()
     }
 
     /// Whether the bubble of user message `index` should rise in: it just went out, and
@@ -765,12 +762,6 @@ import Observation
         request = .compose(text: text, plan: plan)
     }
 
-    /// The live step's "2 of 5" chip: the plan in the inspector's Plan tab (plan-frontier
-    /// 3.2).
-    public func showPlan() {
-        request = .showPlan
-    }
-
     /// Take the request, once.
     @discardableResult
     public func takeRequest() -> TranscriptRequest? {
@@ -782,21 +773,6 @@ import Observation
     private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<TranscriptModel, T>, _ value: T)
     {
         if self[keyPath: key] != value { self[keyPath: key] = value }
-    }
-}
-
-/// The live step's chip: the to-do in progress, its place and the count ("2 of 5").
-public struct TodoChip: Hashable, Sendable {
-    public var at: Int
-    public var count: Int
-
-    /// "2 of 5".
-    public var words: String { "\(at) of \(count)" }
-
-    public init?(_ todos: [Todo]) {
-        guard let (at, count) = TranscriptSteps.todoChip(todos) else { return nil }
-        self.at = at
-        self.count = count
     }
 }
 
@@ -827,8 +803,6 @@ public enum TranscriptRequest: Hashable, Sendable {
     /// A new session's suggestion: this text in the composer, not sent; `plan` also
     /// switches to Plan mode (6.12).
     case compose(text: String, plan: Bool)
-    /// The live step's "2 of 5" chip: the inspector's Plan tab (plan-frontier 3.2).
-    case showPlan
 }
 
 /// A focus stop in the transcript (6.1.3): a row, or a code block inside an assistant

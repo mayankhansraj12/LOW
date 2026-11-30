@@ -53,7 +53,7 @@ struct TranscriptOutlineTests {
                 "  text | attached @src/parse.rs (58 of 58 lines)",
                 "  button | Updated the plan | 1 action | collapsed",
                 "  item | LOW | number rejects a leading zero on purpose, but the test expects 007 to parse as 7…",
-                "  button | Edited src/parse.rs | live · 1 of 2 | expanded",
+                "  button | Edited src/parse.rs | waiting | expanded",
                 "  button | edit src/parse.rs | waiting for approval",
                 "  button | Approval needed",
             ])
