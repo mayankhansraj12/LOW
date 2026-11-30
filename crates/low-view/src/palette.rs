@@ -539,7 +539,8 @@ const KEYED: &[(Action, &str, Need)] = &[
     (Action::PreviousMessage, "arrow_up", Need::Session),
     (Action::NextMessage, "arrow_down", Need::Session),
     (Action::CopyReply, "copy", Need::Session),
-    (Action::AttachImage, "image", Need::Session),
+    (Action::Attach, "paperclip", Need::Session),
+    (Action::GotoFiles, "paperclip", Need::Session),
     // A message can be waiting only while a turn runs.
     (Action::SendQueuedNow, "arrow_up", Need::Turn),
     (Action::AllowOnce, "check", Need::Approval),

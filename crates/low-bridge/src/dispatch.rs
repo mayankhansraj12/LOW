@@ -758,6 +758,11 @@ impl Ctx {
             Some(UiCommand::Usage(range)) => (SendAction::Usage, Some(range)),
             Some(UiCommand::Skills) => (SendAction::Skills, None),
             Some(UiCommand::Fork) => (SendAction::Fork, None),
+            // The apps attach from the add menu, a drop or a paste (plan-attachments 7.2).
+            Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => (
+                SendAction::Note,
+                Some("Attach files from the add menu (⇧⌘I), or drop or paste them.".into()),
+            ),
         };
         Reply::ok(&SendResult { action, arg })
     }

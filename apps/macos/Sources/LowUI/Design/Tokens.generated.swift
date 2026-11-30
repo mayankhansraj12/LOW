@@ -50,9 +50,9 @@ public enum Tokens {
 
     /// `[size]`: heights and paddings by density, and sizes that never change.
     public enum Size {
-        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44, settingsRow: 40)
-        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38, settingsRow: 32)
-        public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6, fitBar: 8, loadStage: 4, loadStageGap: 2, loadLabelGap: 4, statTile: 72, stackedBar: 8)
+        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44, settingsRow: 40, fileTile: 48, fileWell: 40, fileCard: 56)
+        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38, settingsRow: 32, fileTile: 40, fileWell: 32, fileCard: 48)
+        public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6, fitBar: 8, loadStage: 4, loadStageGap: 2, loadLabelGap: 4, statTile: 72, stackedBar: 8, fileTileMin: 160, fileTileMax: 240, fileCardW: 280, galleryTile: 120, galleryOneW: 320, galleryOneH: 240, galleryMin: 96)
 
         /// The size table of a density.
         public static func set(_ density: Density) -> SizeSet {
@@ -171,6 +171,18 @@ public enum Tokens {
         public static let reviewNewFileLines: Int = 80
         public static let wrapMaxRows: Int = 6
         public static let wordMarksMaxLines: Int = 8
+        public static let filesPerMessage: Int = 10
+        public static let trayRows: Int = 2
+        public static let galleryTiles: Int = 4
+        public static let fileCards: Int = 4
+        public static let choiceRows: Int = 2
+        public static let thumbPx: Int = 512
+        public static let thumbTextures: Int = 24
+        public static let previewPx: Int = 2576
+        public static let previewLines: Int = 2000
+        public static let pasteFileLines: Int = 60
+        public static let pasteFileChars: Int = 6000
+        public static let stageQuietMs: Int = 300
     }
 
     /// `[motion]`: durations, rates, distances and scales.
@@ -252,6 +264,7 @@ public enum Tokens {
         public static let highlight: Bool = false
         public static let skeletons: Bool = false
         public static let sleepAfterMin: Int = 3
+        public static let thumbnails: Bool = false
     }
 
     /// `[text_scale]`: the steps of the text size setting.
@@ -401,6 +414,7 @@ public enum Tokens {
         "logo": IconPaths(sf: nil, stroke: nil, fill: "M8.75 4.5 L9.043 4.529 L9.324 4.614 L9.583 4.753 L9.811 4.939 L9.997 5.167 L10.136 5.426 L10.221 5.707 L10.25 6 L10.221 6.293 L10.136 6.574 L9.997 6.833 L9.811 7.061 L9.583 7.247 L9.324 7.386 L9.043 7.471 L8.75 7.5 L1.75 7.5 L1.457 7.471 L1.176 7.386 L0.917 7.247 L0.689 7.061 L0.503 6.833 L0.364 6.574 L0.279 6.293 L0.25 6 L0.279 5.707 L0.364 5.426 L0.503 5.167 L0.689 4.939 L0.917 4.753 L1.176 4.614 L1.457 4.529 L1.75 4.5 Z M12.9 11.75 L1.65 11.75 L1.328 11.718 L1.019 11.624 L0.733 11.472 L0.483 11.267 L0.278 11.017 L0.126 10.731 L0.032 10.422 L0 10.1 L0 9.9 L0.032 9.578 L0.126 9.269 L0.278 8.983 L0.483 8.733 L0.733 8.528 L1.019 8.376 L1.328 8.282 L1.65 8.25 L12.9 8.25 Z M16 10 L16 10.1 L15.968 10.422 L15.874 10.731 L15.731 10.999 L14.982 10.567 L15.134 10 Z M15.939 10.519 L15.874 10.731 L15.722 11.017 L15.517 11.267 L15.379 11.379 L14.802 10.802 L15.095 10.293 Z M15.731 10.999 L15.722 11.017 L15.517 11.267 L15.267 11.472 L14.981 11.624 L14.944 11.636 L14.567 10.982 L14.982 10.567 Z M15.379 11.379 L15.267 11.472 L14.981 11.624 L14.672 11.718 L14.466 11.739 L14.293 11.095 L14.802 10.802 Z M14.944 11.636 L14.672 11.718 L14.35 11.75 L14 11.75 L14 11.134 L14.567 10.982 Z M14.466 11.739 L14.35 11.75 L13.531 11.75 L13.707 11.095 L14.293 11.095 Z M14 11.75 L12.99 11.75 L13.433 10.982 L14 11.134 Z M13.707 11.095 L13.531 11.75 L12.25 11.75 L13.198 10.802 Z M13.433 10.982 L12.99 11.75 L11.9 11.75 L11.9 11.212 L13.018 10.567 Z M13.198 10.802 L12.25 11.75 L11.9 11.75 L11.9 10.563 L12.905 10.293 Z M13.018 10.567 L11.9 11.212 L11.9 10 L12.866 10 Z M12.905 10.293 L11.9 10.563 L11.9 9.437 L12.905 9.707 Z M12.866 10 L11.9 10 L11.9 8.788 L13.018 9.433 Z M12.905 9.707 L11.9 9.437 L11.9 8.25 L12.25 8.25 L13.198 9.198 Z M13.018 9.433 L11.9 8.788 L11.9 8.25 L12.99 8.25 L13.433 9.018 Z M13.198 9.198 L12.25 8.25 L13.531 8.25 L13.707 8.905 Z M13.433 9.018 L12.99 8.25 L14 8.25 L14 8.866 Z M14.35 8.25 L14.466 8.261 L14.293 8.905 L13.707 8.905 L13.531 8.25 Z M14.35 8.25 L14.672 8.282 L14.944 8.364 L14.567 9.018 L14 8.866 L14 8.25 Z M14.466 8.261 L14.672 8.282 L14.981 8.376 L15.267 8.528 L15.379 8.621 L14.802 9.198 L14.293 8.905 Z M14.944 8.364 L14.981 8.376 L15.267 8.528 L15.517 8.733 L15.722 8.983 L15.731 9.001 L14.982 9.433 L14.567 9.018 Z M15.379 8.621 L15.517 8.733 L15.722 8.983 L15.874 9.269 L15.939 9.481 L15.095 9.707 L14.802 9.198 Z M15.731 9.001 L15.874 9.269 L15.968 9.578 L16 9.9 L16 10 L15.134 10 L14.982 9.433 Z M15.939 9.481 L15.968 9.578 L16 9.9 L16 10.1 L15.968 10.422 L15.939 10.519 L15.095 10.293 L15.095 9.707 Z"),
         "more": IconPaths(sf: "ellipsis", stroke: nil, fill: "M4.65 8 C4.65 8.64 4.14 9.15 3.5 9.15 C2.86 9.15 2.35 8.64 2.35 8 C2.35 7.36 2.86 6.85 3.5 6.85 C4.14 6.85 4.65 7.36 4.65 8 Z M9.15 8 C9.15 8.64 8.64 9.15 8 9.15 C7.36 9.15 6.85 8.64 6.85 8 C6.85 7.36 7.36 6.85 8 6.85 C8.64 6.85 9.15 7.36 9.15 8 Z M13.65 8 C13.65 8.64 13.14 9.15 12.5 9.15 C11.86 9.15 11.35 8.64 11.35 8 C11.35 7.36 11.86 6.85 12.5 6.85 C13.14 6.85 13.65 7.36 13.65 8 Z"),
         "offline": IconPaths(sf: "wifi.slash", stroke: "M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z M3 14 L13 2.5", fill: nil),
+        "paperclip": IconPaths(sf: "paperclip", stroke: "M10.05 5.13 L6.03 9.15 C5.46 9.72 5.46 10.62 6.03 11.2 C6.61 11.77 7.51 11.77 8.08 11.2 L12.1 7.18 C13.08 6.2 13.08 4.64 12.1 3.65 C11.12 2.67 9.56 2.67 8.57 3.65 L4.23 8 C2.83 9.39 2.83 11.61 4.23 13 C5.62 14.4 7.84 14.4 9.23 13 L12.51 9.72", fill: nil),
         "pause": IconPaths(sf: "pause.fill", stroke: "M6 3.5 L6 12.5 M10 3.5 L10 12.5", fill: nil),
         "pin": IconPaths(sf: "pin", stroke: "M6 2.5 L10 2.5 L9.5 7 L11.5 9.5 L4.5 9.5 L6.5 7 Z M8 9.5 L8 13.5", fill: nil),
         "plan": IconPaths(sf: "checklist", stroke: "M2.5 4.5 L4 6 L6.5 3 M9 4.5 L13.5 4.5 M2.5 10.5 L4 12 L6.5 9 M9 10.5 L13.5 10.5", fill: nil),
@@ -484,8 +498,15 @@ public enum Tokens {
         public let loadLabelGap: CGFloat
         public let statTile: CGFloat
         public let stackedBar: CGFloat
+        public let fileTileMin: CGFloat
+        public let fileTileMax: CGFloat
+        public let fileCardW: CGFloat
+        public let galleryTile: CGFloat
+        public let galleryOneW: CGFloat
+        public let galleryOneH: CGFloat
+        public let galleryMin: CGFloat
 
-        public init(icon: CGFloat, iconSm: CGFloat, iconLg: CGFloat, hitMin: CGFloat, chip: CGFloat, badge: CGFloat, statusGlyph: CGFloat, scrollbar: CGFloat, resizeGrip: CGFloat, progress: CGFloat, meterBarW: CGFloat, meterBarH: CGFloat, fitBar: CGFloat, loadStage: CGFloat, loadStageGap: CGFloat, loadLabelGap: CGFloat, statTile: CGFloat, stackedBar: CGFloat) {
+        public init(icon: CGFloat, iconSm: CGFloat, iconLg: CGFloat, hitMin: CGFloat, chip: CGFloat, badge: CGFloat, statusGlyph: CGFloat, scrollbar: CGFloat, resizeGrip: CGFloat, progress: CGFloat, meterBarW: CGFloat, meterBarH: CGFloat, fitBar: CGFloat, loadStage: CGFloat, loadStageGap: CGFloat, loadLabelGap: CGFloat, statTile: CGFloat, stackedBar: CGFloat, fileTileMin: CGFloat, fileTileMax: CGFloat, fileCardW: CGFloat, galleryTile: CGFloat, galleryOneW: CGFloat, galleryOneH: CGFloat, galleryMin: CGFloat) {
             self.icon = icon
             self.iconSm = iconSm
             self.iconLg = iconLg
@@ -504,6 +525,13 @@ public enum Tokens {
             self.loadLabelGap = loadLabelGap
             self.statTile = statTile
             self.stackedBar = stackedBar
+            self.fileTileMin = fileTileMin
+            self.fileTileMax = fileTileMax
+            self.fileCardW = fileCardW
+            self.galleryTile = galleryTile
+            self.galleryOneW = galleryOneW
+            self.galleryOneH = galleryOneH
+            self.galleryMin = galleryMin
         }
     }
 
@@ -540,8 +568,11 @@ public struct SizeSet: Hashable, Sendable {
     public let reviewHunk: CGFloat
     public let reviewSend: CGFloat
     public let settingsRow: CGFloat
+    public let fileTile: CGFloat
+    public let fileWell: CGFloat
+    public let fileCard: CGFloat
 
-    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat, settingsRow: CGFloat) {
+    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat, settingsRow: CGFloat, fileTile: CGFloat, fileWell: CGFloat, fileCard: CGFloat) {
         self.control = control
         self.controlLg = controlLg
         self.input = input
@@ -565,6 +596,9 @@ public struct SizeSet: Hashable, Sendable {
         self.reviewHunk = reviewHunk
         self.reviewSend = reviewSend
         self.settingsRow = settingsRow
+        self.fileTile = fileTile
+        self.fileWell = fileWell
+        self.fileCard = fileCard
     }
 }
 

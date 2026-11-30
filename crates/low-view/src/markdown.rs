@@ -56,8 +56,9 @@ impl Ref {
 /// block but code.
 ///
 /// What counts as a reference:
-/// - a tool call's handle, `#6.3`, also with lines (`#6.3:120-140`). A bare `#6` does
-///   not: in prose it is far more often an issue or a list number;
+/// - a tool call's handle, `#6.3`, also with lines (`#6.3:120-140`), and an attached
+///   file's, `#6.f1`, also with pages or lines (`#6.f1:p3-5`, `#6.f1:120-140`). A bare
+///   `#6` does not: in prose it is far more often an issue or a list number;
 /// - a file and a line, `src/lexer.rs:40` or `lexer.rs:40-52`: a path of letters,
 ///   digits, `_`, `-`, `.` and `/` with a letter in it, and either a `/` or an extension
 ///   that is not a web domain's (`example.com:443` is not one), then a line or a range.
@@ -147,10 +148,19 @@ fn number_at(bytes: &[u8], i: usize) -> Option<usize> {
 
 /// `:120` or `:120-140` at `i`, when it is there: where it ends.
 fn lines_at(bytes: &[u8], i: usize) -> Option<usize> {
+    range_at(bytes, i, false)
+}
+
+/// `:120-140`, or with `pages` `:p3-5`, at `i`, when it is there: where it ends.
+fn range_at(bytes: &[u8], i: usize, pages: bool) -> Option<usize> {
     if bytes.get(i) != Some(&b':') {
         return None;
     }
-    let end = number_at(bytes, i + 1)?;
+    let first = i + 1 + usize::from(pages);
+    if pages && bytes.get(i + 1) != Some(&b'p') {
+        return None;
+    }
+    let end = number_at(bytes, first)?;
     if bytes.get(end) == Some(&b'-')
         && let Some(to) = number_at(bytes, end + 1)
     {
@@ -170,15 +180,21 @@ fn ends_here(bytes: &[u8], end: usize) -> bool {
     }
 }
 
-/// `#6.3` or `#6.3:120-140` at `i` (a `#`): where it ends.
+/// `#6.3`, `#6.3:120-140`, `#6.f1`, `#6.f1:p3-5` or `#6.f1:120-140` at `i` (a `#`):
+/// where it ends.
 fn handle_at(text: &str, i: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let turn = number_at(bytes, i + 1)?;
     if bytes.get(turn) != Some(&b'.') {
         return None;
     }
-    let call = number_at(bytes, turn + 1)?;
-    let end = lines_at(bytes, call).unwrap_or(call);
+    let file = bytes.get(turn + 1) == Some(&b'f');
+    let call = number_at(bytes, turn + 1 + usize::from(file))?;
+    let range = match file {
+        true => range_at(bytes, call, true).or_else(|| lines_at(bytes, call)),
+        false => lines_at(bytes, call),
+    };
+    let end = range.unwrap_or(call);
     let end = if ends_here(bytes, end) {
         end
     } else if end != call && ends_here(bytes, call) {
@@ -838,9 +854,20 @@ mod tests {
             ),
             ("Mentioned as @src/main.rs:9.", &[("src/main.rs:9", P)]),
             ("**src/a.rs:3** is bold", &[("src/a.rs:3", P)]),
+            (
+                "Page #6.f1:p3, pages #6.f2:p3-5, lines #6.f1:120-140, and #6.f3.",
+                &[
+                    ("#6.f1:p3", H),
+                    ("#6.f2:p3-5", H),
+                    ("#6.f1:120-140", H),
+                    ("#6.f3", H),
+                ],
+            ),
+            ("Then #6.f1: done", &[("#6.f1", H)]),
             // Not references.
             ("Fixes #6, #12 and PR #0.3; C#6.3 and x#1.2", &[]),
             ("#6.3.1 and #6.03 and #06.3", &[]),
+            ("#6.f0 and #6.F1 and #6.f01 and #6.fx and #6.f1:p0", &[]),
             (
                 "https://example.com/src/a.rs:40 and http://localhost:8080/x",
                 &[],

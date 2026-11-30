@@ -437,8 +437,10 @@ actions! {
         mac ["alt+down"], other ["alt+down"];
     CopyReply => "reply.copy", "Copy the last reply", Session, false,
         mac ["cmd+shift+c"], other ["ctrl+shift+c"];
-    AttachImage => "composer.attach_image", "Attach an image", Session, false,
+    Attach => "composer.attach", "Attach files", Session, false,
         mac ["cmd+shift+i"], other ["ctrl+shift+i"];
+    GotoFiles => "composer.files", "Go to the attached files", Session, false,
+        mac [], other [];
     SendQueuedNow => "queued.send_now", "Send the queued message now", Session, false,
         mac [], other [];
     AllowOnce => "approval.allow_once", "Allow once", Approvals, false,
@@ -450,8 +452,14 @@ actions! {
 }
 
 impl Action {
-    /// By its name: `Action::from_name("app.palette")`.
+    /// By its name: `Action::from_name("app.palette")`. An older name still names its
+    /// action, so a user's `[keys]` entry keeps working: `composer.attach_image` is
+    /// `composer.attach`.
     pub fn from_name(name: &str) -> Option<Action> {
+        let name = match name {
+            "composer.attach_image" => "composer.attach",
+            other => other,
+        };
         Action::ALL.iter().copied().find(|a| a.name() == name)
     }
 
@@ -821,12 +829,13 @@ mod tests {
                 &["ctrl+shift+c"],
             ),
             (
-                "composer.attach_image",
+                "composer.attach",
                 Session,
                 false,
                 &["cmd+shift+i"],
                 &["ctrl+shift+i"],
             ),
+            ("composer.files", Session, false, &[], &[]),
             ("queued.send_now", Session, false, &[], &[]),
             (
                 "approval.allow_once",

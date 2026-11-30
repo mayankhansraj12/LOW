@@ -3,6 +3,7 @@
 //! and draw.
 
 pub mod app;
+pub mod attach;
 pub mod brand;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;

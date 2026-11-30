@@ -263,7 +263,7 @@ impl SessionUi {
                 _ => return false,
             },
             // "Attach an image…", with a model that reads them.
-            KeyAction::AttachImage if self.vision() => self.inbox.pick(ctx),
+            KeyAction::Attach if self.vision() => self.inbox.pick(ctx),
             KeyAction::ToggleReasoning => self.toggle_thinking(),
             KeyAction::ToggleLastTool => self.transcript.toggle_last_tool(&self.state),
             KeyAction::JumpToLatest => self.transcript.jump(),
@@ -295,7 +295,7 @@ impl SessionUi {
         }
         const KEYS: [KeyAction; 8] = [
             KeyAction::FocusComposer,
-            KeyAction::AttachImage,
+            KeyAction::Attach,
             KeyAction::SendQueuedNow,
             KeyAction::ToggleReasoning,
             KeyAction::ToggleLastTool,
@@ -665,6 +665,13 @@ impl SessionUi {
                 "the skills list is coming to Settings › Skills",
             ),
             Some(UiCommand::Fork) => self.requests.push(SessionRequest::Fork { item: None }),
+            // The EGUI-DOCK lane attaches files (plan-attachments 7.2).
+            Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => {
+                self.state.note(
+                    Level::Info,
+                    "attach files from the add menu, or drop or paste them",
+                )
+            }
             None => {
                 if self.state.busy {
                     self.state.note(

@@ -59,8 +59,11 @@ pub struct Cell {
     /// The cell's reference (plan-frontier 3.5): `#6` on turn 6's user and answer cells,
     /// `#6.3` on its third tool call. `None` for other cells and for a steered message.
     pub handle: Option<Handle>,
-    /// User cells: how many images the message carried (its image chips).
+    /// User cells: how many images the message carried inline (old sessions' image chips).
     pub images: u32,
+    /// User cells: the files attached to the message (plan-attachments 7.8), in order:
+    /// the group above the bubble. The host fills each card's `thumb` and `state`.
+    pub files: Vec<low_types::FileCard>,
     /// A user cell the user steered the running turn with ("Send now", `Shown.steer`): it
     /// sits after the step's tool results and cannot be rewound to on its own.
     pub steered: bool,
@@ -152,6 +155,7 @@ impl Cell {
             label: None,
             handle: None,
             images: 0,
+            files: Vec::new(),
             steered: false,
             search: None,
             sources: Vec::new(),
@@ -259,6 +263,9 @@ pub struct AppState {
     pub profile: Option<String>,
     /// Whether the model reads images; `None` when not known (offer none).
     pub vision: Option<bool>,
+    /// What the model takes of attached files (`Snapshot::inputs`); `None` when the engine
+    /// does not say.
+    pub inputs: Option<low_types::InputLimits>,
     /// The turn the cells reached, and the ids of its tool calls in the order the model
     /// made them: a call's handle is its place there (`#turn.n`).
     turn: u32,
@@ -302,15 +309,30 @@ pub fn typed_text(item: &low_types::TranscriptItem) -> String {
         .unwrap_or_else(|| user_text(&item.message))
 }
 
-/// The cell of a user message, with its attachments; `None` when it has no text to show.
+/// The cards of the files attached to a user message.
+pub fn file_cards(item: &low_types::TranscriptItem) -> Vec<low_types::FileCard> {
+    item.message
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::File(f) => Some(crate::attach::card(item.turn, f, None)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cell of a user message, with its attachments; `None` when it has neither text nor
+/// files to show.
 fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
     let text = typed_text(item);
-    if text.trim().is_empty() {
+    let files = file_cards(item);
+    if text.trim().is_empty() && files.is_empty() {
         return None;
     }
     let mut c = Cell::new(CellKind::User, text);
     c.attachments = item.shown.attachments.clone();
     c.images = item.shown.images;
+    c.files = files;
     if item.origin == Origin::User {
         c.handle = Some(Handle::turn(item.turn));
     }
@@ -369,6 +391,7 @@ impl AppState {
             price: snap.price.clone(),
             profile: snap.profile.clone(),
             vision: snap.vision,
+            inputs: snap.inputs.clone(),
             turn: 0,
             turn_calls: Vec::new(),
         };
@@ -952,11 +975,12 @@ impl AppState {
                 billing,
                 price,
                 vision,
-                inputs: _,
+                inputs,
             } => {
                 self.model = model.to_string();
                 // The old model's answer is not the new one's: unknown until it is said.
                 self.vision = *vision;
+                self.inputs = inputs.clone();
                 // An engine that says who pays says the price with it.
                 if billing.is_some() {
                     self.billing = *billing;

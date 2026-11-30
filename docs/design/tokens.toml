@@ -526,6 +526,9 @@ review_file = 32
 review_hunk = 24
 review_send = 44
 settings_row = 40      # a row of a settings group (ui-spec.md, 6.4)
+file_tile = 48         # an attached file's tile in the tray, its well, its card (5.26)
+file_well = 40
+file_card = 56
 
 [size.compact]
 control = 24
@@ -551,6 +554,9 @@ review_file = 28
 review_hunk = 22
 review_send = 38
 settings_row = 32
+file_tile = 40
+file_well = 32
+file_card = 48
 
 [size.fixed]
 icon = 16
@@ -571,6 +577,13 @@ load_stage_gap = 2
 load_label_gap = 4      # between the load sequence's words and its stage bar
 stat_tile = 72          # a stat tile's height: label, metric, note (ui-spec.md, 5.10)
 stacked_bar = 8         # a stacked meter or bar; the table's in-row bar is `progress` high
+file_tile_min = 160     # an attached file's tile: its text plus 84, within these (5.26)
+file_tile_max = 240
+file_card_w = 280       # a sent file's card in the transcript
+gallery_tile = 120      # two to four sent images, each this square
+gallery_one_w = 320     # one sent image, within this box, no side under gallery_min
+gallery_one_h = 240
+gallery_min = 96
 
 [layout]
 window_default = [1280, 800]
@@ -681,6 +694,18 @@ review_foot_rows = 16
 review_new_file_lines = 80
 wrap_max_rows = 6               # visual rows of one wrapped diff line (ui-spec.md, 5.23)
 word_marks_max_lines = 8
+files_per_message = 10          # attached files (ui-spec.md, 5.26)
+tray_rows = 2                   # rows of tiles before the tray scrolls
+gallery_tiles = 4               # sent images drawn before "+n"
+file_cards = 4                  # sent files' cards before "Show n more files"
+choice_rows = 2                 # choice rows before "n more files need a choice"
+thumb_px = 512                  # a thumbnail's long side
+thumb_textures = 24             # thumbnail textures alive in the egui app
+preview_px = 2576               # the preview's one texture, long side
+preview_lines = 2000            # lines of text the preview shows before "Show all"
+paste_file_lines = 60           # a longer paste becomes a "Pasted text" file
+paste_file_chars = 6000
+stage_quiet_ms = 300            # a tile shows "Reading…" only past this
 
 # -----------------------------------------------------------------------------------------
 # Elevation and motion
@@ -766,6 +791,7 @@ launch_fade_ms = 200
 highlight = false
 skeletons = false
 sleep_after_min = 3
+thumbnails = false      # attached files show their icon, not a picture
 
 # -----------------------------------------------------------------------------------------
 # Icons: a 16 x 16 grid. `stroke` paths are drawn 1.5 wide with no fill, `fill` paths are
@@ -1005,6 +1031,10 @@ stroke = "M13.25 6.75 L9.25 6.75 L9.25 2.75 M9.25 6.75 L13.5 2.5 M2.75 9.25 L6.7
 [icons.image]
 sf = "photo"
 stroke = "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M2.5 11.5 L6 8 L9 11 L10.5 9.5 L13.5 12.5 M11.5 6 C11.5 6.55 11.05 7 10.5 7 C9.95 7 9.5 6.55 9.5 6 C9.5 5.45 9.95 5 10.5 5 C11.05 5 11.5 5.45 11.5 6 Z"
+
+[icons.paperclip]
+sf = "paperclip"
+stroke = "M10.05 5.13 L6.03 9.15 C5.46 9.72 5.46 10.62 6.03 11.2 C6.61 11.77 7.51 11.77 8.08 11.2 L12.1 7.18 C13.08 6.2 13.08 4.64 12.1 3.65 C11.12 2.67 9.56 2.67 8.57 3.65 L4.23 8 C2.83 9.39 2.83 11.61 4.23 13 C5.62 14.4 7.84 14.4 9.23 13 L12.51 9.72"
 
 [icons.fork]
 sf = "arrow.triangle.branch"

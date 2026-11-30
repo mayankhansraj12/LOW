@@ -1,0 +1,843 @@
+{
+ "about": "Vectors for low_view::attach (plan-attachments 7.3, 7.4, 7.5, 7.7, 7.9): the words the host writes for attached files. Sizes are in units of 1,024.",
+ "size": [
+  [
+   0,
+   "0 KB"
+  ],
+  [
+   1,
+   "1 KB"
+  ],
+  [
+   421888,
+   "412 KB"
+  ],
+  [
+   1047552,
+   "1023 KB"
+  ],
+  [
+   1048576,
+   "1.0 MB"
+  ],
+  [
+   4404019,
+   "4.2 MB"
+  ],
+  [
+   31457280,
+   "30 MB"
+  ],
+  [
+   50331648,
+   "48 MB"
+  ]
+ ],
+ "tok": [
+  [
+   40,
+   "0.1K"
+  ],
+  [
+   400,
+   "0.4K"
+  ],
+  [
+   1560,
+   "1.6K"
+  ],
+  [
+   4784,
+   "4.8K"
+  ],
+  [
+   9100,
+   "9.1K"
+  ],
+  [
+   18000,
+   "18K"
+  ],
+  [
+   41000,
+   "41K"
+  ],
+  [
+   100784,
+   "101K"
+  ],
+  [
+   310000,
+   "310K"
+  ],
+  [
+   1900000,
+   "1.9M"
+  ],
+  [
+   2000000,
+   "2M"
+  ]
+ ],
+ "facts": [
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "screenshot.png",
+    "media_type": "image/png",
+    "kind": "image",
+    "bytes": 1843200,
+    "facts": {
+     "width": 3840,
+     "height": 2160
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "native",
+    "tokens": 1560,
+    "bytes": 421888,
+    "width": 1456,
+    "height": 819
+   },
+   "line": "1456 × 819 · 412 KB · ≈ 1.6K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "report.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 1843200,
+    "facts": {
+     "pages": 12,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "native",
+    "tokens": 41000
+   },
+   "line": "PDF · 12 pages · ≈ 41K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "report.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 1843200,
+    "facts": {
+     "pages": 12,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 9100
+   },
+   "line": "PDF · 12 pages · as text · ≈ 9.1K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "manual.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 9000000,
+    "facts": {
+     "pages": 212,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 96000,
+    "part": {
+     "pages": [
+      1,
+      58
+     ]
+    }
+   },
+   "line": "PDF · pages 1–58 of 212 · as text · ≈ 96K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "scan.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 2000000,
+    "facts": {
+     "pages": 12,
+     "text_layer": false
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "pages",
+    "tokens": 4700,
+    "part": {
+     "pages": [
+      3,
+      5
+     ]
+    }
+   },
+   "line": "PDF · pages 3–5 as images · ≈ 4.7K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "notes.md",
+    "media_type": "text/markdown",
+    "kind": "text",
+    "bytes": 9000,
+    "facts": {
+     "lines": 212
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 2400
+   },
+   "line": "Markdown · 212 lines · ≈ 2.4K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "server.log",
+    "media_type": "text/plain",
+    "kind": "text",
+    "bytes": 900000,
+    "facts": {
+     "lines": 13000
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 52000,
+    "part": {
+     "lines": [
+      9001,
+      13000
+     ]
+    }
+   },
+   "line": "Text · lines 9,001–13,000 of 13,000 · ≈ 52K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "budget.xlsx",
+    "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "kind": "sheet",
+    "bytes": 80000,
+    "facts": {
+     "sheets": 3,
+     "rows": 800
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 18000
+   },
+   "line": "Spreadsheet · 3 sheets · ≈ 18K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "budget.xlsx",
+    "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "kind": "sheet",
+    "bytes": 80000,
+    "facts": {
+     "sheets": 3,
+     "rows": 1204
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 18000
+   },
+   "line": "Spreadsheet · 3 sheets · first 1,000 rows each · ≈ 18K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "brief.docx",
+    "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "kind": "doc",
+    "bytes": 50000,
+    "facts": {},
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 6200
+   },
+   "line": "Word document · ≈ 6.2K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "deck.pptx",
+    "media_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "kind": "slides",
+    "bytes": 500000,
+    "facts": {
+     "pages": 24
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "text",
+    "tokens": 3100
+   },
+   "line": "Slides · 24 slides · ≈ 3.1K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "cat.gif",
+    "media_type": "image/gif",
+    "kind": "image",
+    "bytes": 300000,
+    "facts": {
+     "width": 640,
+     "height": 480,
+     "animated": true
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "native",
+    "tokens": 400,
+    "width": 640,
+    "height": 480
+   },
+   "line": "640 × 480 · first frame only · ≈ 0.4K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "report.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 1843200,
+    "facts": {
+     "pages": 12,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "native",
+    "tokens": 54000
+   },
+   "up_to": true,
+   "line": "PDF · 12 pages · up to 54K tok"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "diagram.png",
+    "media_type": "image/png",
+    "kind": "image",
+    "bytes": 421888,
+    "facts": {
+     "width": 1456,
+     "height": 819
+    },
+    "n": 1
+   },
+   "plan": {
+    "sent": "none",
+    "tokens": 0
+   },
+   "line": "1456 × 819 · 412 KB"
+  }
+ ],
+ "cards": [
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "report.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 1843200,
+    "facts": {
+     "pages": 12,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "text"
+   },
+   "line": "PDF · 12 pages · as text"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "report.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 1843200,
+    "facts": {
+     "pages": 12,
+     "text_layer": true
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "native"
+   },
+   "line": "PDF · 12 pages"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "screenshot.png",
+    "media_type": "image/png",
+    "kind": "image",
+    "bytes": 1843200,
+    "facts": {
+     "width": 3840,
+     "height": 2160
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "native",
+    "width": 1456,
+    "height": 819
+   },
+   "line": "1456 × 819"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "scan.pdf",
+    "media_type": "application/pdf",
+    "kind": "pdf",
+    "bytes": 2000000,
+    "facts": {
+     "pages": 12,
+     "text_layer": false
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "pages",
+    "pages": [
+     3,
+     5
+    ]
+   },
+   "line": "PDF · pages 3–5 as images"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "screenshot.png",
+    "media_type": "image/png",
+    "kind": "image",
+    "bytes": 1843200,
+    "facts": {
+     "width": 3840,
+     "height": 2160
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "left_out",
+    "why": "unread",
+    "model": "bonsai-2.5-27b"
+   },
+   "line": "3840 × 2160 · left out"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "brief.docx",
+    "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "kind": "doc",
+    "bytes": 50000,
+    "facts": {},
+    "n": 1
+   },
+   "sent": null,
+   "line": "Word document"
+  },
+  {
+   "file": {
+    "blob": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+    "name": "notes.md",
+    "media_type": "text/markdown",
+    "kind": "text",
+    "bytes": 9000,
+    "facts": {
+     "lines": 212
+    },
+    "n": 1
+   },
+   "sent": {
+    "as": "text"
+   },
+   "line": "Markdown · 212 lines"
+  }
+ ],
+ "totals": [
+  {
+   "files": 3,
+   "tokens": 45000,
+   "cost_usd": 0.18,
+   "secs": null,
+   "room": null,
+   "line": "3 files · ≈ 45K tokens · about $0.18 to read once"
+  },
+  {
+   "files": 2,
+   "tokens": 100784,
+   "cost_usd": 0.4,
+   "secs": null,
+   "room": null,
+   "line": "2 files · ≈ 101K tokens · about $0.40 to read once"
+  },
+  {
+   "files": 3,
+   "tokens": 45000,
+   "cost_usd": null,
+   "secs": 360.0,
+   "room": null,
+   "line": "3 files · ≈ 45K tokens · about 6 min to read"
+  },
+  {
+   "files": 3,
+   "tokens": 45000,
+   "cost_usd": null,
+   "secs": null,
+   "room": [
+    524288,
+    786432
+   ],
+   "line": "3 files · ≈ 45K tokens · 0.5 of 0.7 MB"
+  },
+  {
+   "files": 1,
+   "tokens": 1560,
+   "cost_usd": null,
+   "secs": null,
+   "room": null,
+   "line": "1 file · ≈ 1.6K tokens"
+  }
+ ],
+ "drops": [
+  {
+   "attach": 1,
+   "mention_files": 0,
+   "mention_folders": 0,
+   "unknown": false,
+   "words": "Drop to attach 1 file"
+  },
+  {
+   "attach": 3,
+   "mention_files": 0,
+   "mention_folders": 0,
+   "unknown": false,
+   "words": "Drop to attach 3 files"
+  },
+  {
+   "attach": 0,
+   "mention_files": 1,
+   "mention_folders": 0,
+   "unknown": false,
+   "words": "Drop to mention 1 file"
+  },
+  {
+   "attach": 0,
+   "mention_files": 0,
+   "mention_folders": 1,
+   "unknown": false,
+   "words": "Drop to mention 1 folder"
+  },
+  {
+   "attach": 2,
+   "mention_files": 1,
+   "mention_folders": 0,
+   "unknown": false,
+   "words": "Drop to attach 2 files and mention 1"
+  },
+  {
+   "attach": 0,
+   "mention_files": 0,
+   "mention_folders": 0,
+   "unknown": true,
+   "words": "Drop to add files"
+  }
+ ],
+ "refused": [
+  {
+   "name": "clip.mp4",
+   "why": {
+    "why": "audio_video",
+    "video": true
+   },
+   "words": "clip.mp4 is a video. LOW does not read audio or video."
+  },
+  {
+   "name": "talk.m4a",
+   "why": {
+    "why": "audio_video",
+    "video": false
+   },
+   "words": "talk.m4a is an audio file. LOW does not read audio or video."
+  },
+  {
+   "name": "archive.zip",
+   "why": {
+    "why": "archive"
+   },
+   "words": "archive.zip is an archive. Unpack it and attach the files you need."
+  },
+  {
+   "name": "notes.pages",
+   "why": {
+    "why": "unknown"
+   },
+   "words": "notes.pages is not a kind of file LOW can read."
+  },
+  {
+   "name": "old.doc",
+   "why": {
+    "why": "old_office",
+    "format": "word"
+   },
+   "words": "old.doc is an old Word format. Save it as .docx and attach it again."
+  },
+  {
+   "name": "old.ppt",
+   "why": {
+    "why": "old_office",
+    "format": "power_point"
+   },
+   "words": "old.ppt is an old PowerPoint format. Save it as .pptx and attach it again."
+  },
+  {
+   "name": "big.pdf",
+   "why": {
+    "why": "too_big",
+    "bytes": 50331648,
+    "limit": 31457280
+   },
+   "words": "big.pdf is 48 MB; the limit is 30 MB."
+  },
+  {
+   "name": "locked.pdf",
+   "why": {
+    "why": "encrypted"
+   },
+   "words": "locked.pdf is password-protected. Remove the password and attach it again."
+  },
+  {
+   "name": "scan.pdf",
+   "why": {
+    "why": "damaged"
+   },
+   "words": "scan.pdf could not be read: the file is damaged."
+  },
+  {
+   "name": "huge.pdf",
+   "why": {
+    "why": "timed_out"
+   },
+   "words": "huge.pdf took too long to read. Try a smaller part of it."
+  },
+  {
+   "name": "photo.heic",
+   "why": {
+    "why": "heic"
+   },
+   "words": "photo.heic can't be read on this system. Export it as JPEG or PNG."
+  },
+  {
+   "name": "invoice.pdf",
+   "why": {
+    "why": "mismatch",
+    "claimed": "pdf",
+    "looks": "zip"
+   },
+   "words": "invoice.pdf is not a PDF (it looks like a ZIP archive)."
+  },
+  {
+   "name": "poster.png",
+   "why": {
+    "why": "too_many_pixels",
+    "width": 12000,
+    "height": 9000
+   },
+   "words": "poster.png is 12000 × 9000; the limit is 50 megapixels."
+  },
+  {
+   "name": "atlas.pdf",
+   "why": {
+    "why": "too_many_pages",
+    "pages": 3000
+   },
+   "words": "atlas.pdf has 3,000 pages; the limit is 2,000."
+  },
+  {
+   "name": "src",
+   "why": {
+    "why": "not_a_file"
+   },
+   "words": "LOW attaches files. Mention a folder with @ instead."
+  }
+ ],
+ "choices": [
+  {
+   "choice": {
+    "kind": "no_vision",
+    "model": "bonsai-2.5-27b"
+   },
+   "sentence": "bonsai-2.5-27b does not read images.",
+   "short": "this model does not read images"
+  },
+  {
+   "choice": {
+    "kind": "scan_no_vision",
+    "name": "scan.pdf",
+    "model": "bonsai-2.5-27b"
+   },
+   "sentence": "scan.pdf has no text, only pictures of pages, and bonsai-2.5-27b does not read images.",
+   "short": "no text; this model does not read images"
+  },
+  {
+   "choice": {
+    "kind": "scan_as_pages",
+    "name": "scan.pdf"
+   },
+   "sentence": "scan.pdf has no text. LOW can send its pages as images.",
+   "short": "no text; send its pages as images"
+  },
+  {
+   "choice": {
+    "kind": "too_long",
+    "name": "manual.pdf",
+    "tokens": 310000,
+    "room": 182000
+   },
+   "sentence": "manual.pdf is about 310K tokens; this chat has room for 182K.",
+   "short": "too long for this chat"
+  },
+  {
+   "choice": {
+    "kind": "too_many_pages",
+    "name": "manual.pdf",
+    "pages": 812,
+    "max": 600,
+    "route": "anthropic"
+   },
+   "sentence": "manual.pdf has 812 pages; Claude reads at most 600 at once.",
+   "short": "too many pages for this model"
+  },
+  {
+   "choice": {
+    "kind": "too_long",
+    "name": "server.log",
+    "tokens": 1900000,
+    "room": 182000
+   },
+   "sentence": "server.log is about 1.9M tokens; this chat has room for 182K.",
+   "short": "too long for this chat"
+  },
+  {
+   "choice": {
+    "kind": "too_big_for_route",
+    "name": "report.pdf",
+    "bytes": 4404019,
+    "room": 786432
+   },
+   "sentence": "report.pdf is 4.2 MB; the ChatGPT plan route takes about 0.7 MB of files per request.",
+   "short": "too big for this route"
+  },
+  {
+   "choice": {
+    "kind": "room_full",
+    "carried": 629145,
+    "room": 786432
+   },
+   "sentence": "This chat already carries 0.6 MB of files; the ChatGPT plan route takes about 0.7 MB.",
+   "short": "too big for this route"
+  },
+  {
+   "choice": {
+    "kind": "no_renderer",
+    "name": "scan.pdf"
+   },
+   "sentence": "scan.pdf has no text, and this build of LOW cannot draw PDF pages.",
+   "short": "no text; LOW cannot draw its pages"
+  }
+ ],
+ "names": [
+  [
+   "report.pdf",
+   "report.pdf"
+  ],
+  [
+   "../../etc/passwd",
+   "passwd"
+  ],
+  [
+   "C:\\\\Users\\\\x\\\\a.txt",
+   "a.txt"
+  ],
+  [
+   "report‮gpj.pdf",
+   "reportgpj.pdf"
+  ],
+  [
+   "a\u0007b.txt",
+   "ab.txt"
+  ],
+  [
+   "",
+   "file"
+  ],
+  [
+   "..",
+   "file"
+  ],
+  [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pdf"
+  ]
+ ],
+ "middle": [
+  [
+   "quarterly-report.pdf",
+   19,
+   "quarterly-rep…t.pdf"
+  ],
+  [
+   "short.pdf",
+   19,
+   "short.pdf"
+  ],
+  [
+   "a-very-long-name-without-a-dot",
+   12,
+   "a-very-lon…t"
+  ]
+ ]
+}

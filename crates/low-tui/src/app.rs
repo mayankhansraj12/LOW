@@ -677,6 +677,11 @@ impl App {
                 self.state.note(Level::Info, text);
             }
             Some(UiCommand::Fork) => self.fork(),
+            // The CLI-TUI lane attaches files (plan-attachments 7.13).
+            Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => {
+                self.state
+                    .note(Level::Info, "attaching files is not built yet");
+            }
             None => {
                 let text = text
                     .strip_prefix('/')

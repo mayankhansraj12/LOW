@@ -44,6 +44,10 @@ pub enum Screen {
     SettingsProviders,
     Models,
     Palette,
+    /// Attached files (plan-attachments 7.14): a sent message with two images and a PDF,
+    /// and a tray with a ready image and a PDF that needs a choice ([`attach_tray`]). Not
+    /// in [`Screen::ALL`] until its outline is proved (`outline-paused.txt`).
+    Attach,
 }
 
 impl Screen {
@@ -64,6 +68,7 @@ impl Screen {
             Screen::SettingsProviders => "settings-providers",
             Screen::Models => "models",
             Screen::Palette => "palette",
+            Screen::Attach => "attach",
         }
     }
 
@@ -71,7 +76,9 @@ impl Screen {
     /// (the panes docked at this width, 4.5).
     pub fn size(self) -> (f32, f32) {
         match self {
-            Screen::Workspace | Screen::Terminal | Screen::Palette => (1440.0, 932.0),
+            Screen::Workspace | Screen::Terminal | Screen::Palette | Screen::Attach => {
+                (1440.0, 932.0)
+            }
             Screen::Models => (1440.0, 960.0),
             Screen::Onboarding | Screen::SettingsProviders => (1200.0, 772.0),
         }
@@ -79,7 +86,10 @@ impl Screen {
 
     /// The session on screen, when there is one.
     pub fn has_session(self) -> bool {
-        matches!(self, Screen::Workspace | Screen::Terminal | Screen::Palette)
+        matches!(
+            self,
+            Screen::Workspace | Screen::Terminal | Screen::Palette | Screen::Attach
+        )
     }
 }
 
@@ -924,6 +934,250 @@ pub fn search_session() -> AppState {
     s
 }
 
+/// A blob id of the attach screen's files: `n` repeated.
+fn blob(n: &str) -> low_types::BlobId {
+    low_types::BlobId(n.repeat(32))
+}
+
+/// The files the attach screen's first message carried: two images and a PDF.
+pub fn attach_files() -> Vec<low_types::FileBlock> {
+    use low_types::{FileBlock, FileFacts, FileForm, FileKind};
+    let file = |n: u32, id: &str, name: &str, media: &str, kind, bytes, facts| FileBlock {
+        blob: blob(id),
+        name: name.into(),
+        media_type: media.into(),
+        kind,
+        bytes,
+        facts,
+        n,
+        form: FileForm::Auto,
+        part: None,
+        edge: None,
+    };
+    vec![
+        file(
+            1,
+            "a1",
+            "screenshot.png",
+            "image/png",
+            FileKind::Image,
+            412_300,
+            FileFacts {
+                width: Some(2576),
+                height: Some(1449),
+                ..FileFacts::default()
+            },
+        ),
+        file(
+            2,
+            "b2",
+            "diagram.png",
+            "image/png",
+            FileKind::Image,
+            96_200,
+            FileFacts {
+                width: Some(1200),
+                height: Some(800),
+                ..FileFacts::default()
+            },
+        ),
+        file(
+            3,
+            "c3",
+            "report.pdf",
+            "application/pdf",
+            FileKind::Pdf,
+            1_843_200,
+            FileFacts {
+                pages: Some(12),
+                text_layer: Some(true),
+                text_bytes: Some(31_880),
+                ..FileFacts::default()
+            },
+        ),
+    ]
+}
+
+/// The attach screen's turn: a question with three files, and an answer that cites the
+/// PDF's page 3 by its handle.
+pub fn attach_events() -> Vec<Event> {
+    let item = |id: u64, origin: Origin, message: Message| TranscriptItem {
+        id: ItemId(id),
+        epoch: 0,
+        turn: 1,
+        origin,
+        message,
+        tokens: Default::default(),
+        shown: Default::default(),
+    };
+    let mut content: Vec<ContentBlock> =
+        attach_files().into_iter().map(ContentBlock::File).collect();
+    content.push(ContentBlock::Text {
+        text: "What changed between these two, and does the report mention it?".into(),
+    });
+    let answer = "The diagram adds a retry step between the client and the queue. The \
+                  report mentions it once, on page 3 (#1.f3:p3), as planned work.";
+    vec![
+        Event::ItemCommitted(item(1, Origin::User, Message::new(Role::User, content))),
+        Event::TurnStarted { turn: 1 },
+        Event::ItemCommitted(item(2, Origin::Assistant, Message::assistant_text(answer))),
+    ]
+}
+
+/// What a Claude model takes of attached files, for the attach screen (plan 4.2).
+pub fn attach_inputs() -> low_types::InputLimits {
+    low_types::InputLimits {
+        route: low_types::Route::Anthropic,
+        vision: true,
+        pdf: true,
+        image_types: ["image/png", "image/jpeg", "image/gif", "image/webp"]
+            .map(String::from)
+            .to_vec(),
+        image_edge: 2576,
+        image_max_bytes: 5 * 1024 * 1024,
+        image_tokens: low_types::ImageTokens::Patch {
+            px: 28,
+            max_tokens: 4784,
+            times_1000: 1000,
+        },
+        max_images: 600,
+        pdf_max_pages: 600,
+        pdf_max_bytes: 8 * 1024 * 1024,
+        pdf_page_tokens: 1568,
+        pdf_detail: false,
+        files_room: None,
+    }
+}
+
+/// The session of the attach screen: [`session_snapshot`] on a Claude model with
+/// [`attach_events`] applied, the turn over.
+pub fn attach_session() -> AppState {
+    let mut snap = session_snapshot();
+    snap.queued = Vec::new();
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    snap.vision = Some(true);
+    snap.inputs = Some(attach_inputs());
+    let mut s = AppState::new(&snap, false);
+    for e in attach_events() {
+        s.apply(&e);
+    }
+    s.busy = false;
+    s.phase = crate::state::Phase::Idle;
+    s
+}
+
+/// The attach screen's tray: a pasted image, ready, and a PDF too long for the chat,
+/// waiting for a choice. Each as `attach.stage` and `attach.plan` would answer it.
+pub fn attach_tray() -> Vec<(low_types::StagedFile, low_types::FilePlan)> {
+    use crate::attach::{self as words, Choice, offer};
+    use low_types::{
+        FileFacts, FileForm, FileKind, FilePart, FilePlan, FileSend, Level, Offer, OfferId, SentAs,
+        StagedFile,
+    };
+    let pasted = StagedFile {
+        blob: blob("d4"),
+        name: "Pasted image".into(),
+        media_type: "image/png".into(),
+        kind: FileKind::Image,
+        bytes: 398_100,
+        facts: FileFacts {
+            width: Some(2576),
+            height: Some(1449),
+            ..FileFacts::default()
+        },
+        thumb: None,
+    };
+    let manual = StagedFile {
+        blob: blob("e5"),
+        name: "manual.pdf".into(),
+        media_type: "application/pdf".into(),
+        kind: FileKind::Pdf,
+        bytes: 9_400_000,
+        facts: FileFacts {
+            pages: Some(212),
+            text_layer: Some(true),
+            text_bytes: Some(380_000),
+            ..FileFacts::default()
+        },
+        thumb: None,
+    };
+    let block = |f: &StagedFile, n: u32| low_types::FileBlock {
+        blob: f.blob.clone(),
+        name: f.name.clone(),
+        media_type: f.media_type.clone(),
+        kind: f.kind,
+        bytes: f.bytes,
+        facts: f.facts.clone(),
+        n,
+        form: FileForm::Auto,
+        part: None,
+        edge: None,
+    };
+    let mut image = FilePlan {
+        sent: SentAs::Native,
+        tokens: 4784,
+        bytes: 398_100,
+        secs: None,
+        width: Some(2576),
+        height: Some(1449),
+        part: None,
+        facts: String::new(),
+        level: Level::Info,
+        note: None,
+        short: None,
+        offers: Vec::new(),
+    };
+    image.facts = words::facts(&block(&pasted, 1), &image, false);
+    let choice = Choice::TooLong {
+        name: manual.name.clone(),
+        tokens: 310_000,
+        room: 182_000,
+    };
+    let send = |form, part| FileSend {
+        form,
+        part,
+        ..FileSend::auto(manual.blob.clone())
+    };
+    let mut pdf = FilePlan {
+        sent: SentAs::Native,
+        tokens: 310_000,
+        bytes: manual.bytes,
+        secs: None,
+        width: None,
+        height: None,
+        part: None,
+        facts: String::new(),
+        level: Level::Warn,
+        note: Some(choice.sentence()),
+        short: Some(choice.short().into()),
+        offers: vec![
+            Offer {
+                id: OfferId::Pages,
+                label: offer::pages([1, 58]),
+                send: Some(send(
+                    FileForm::Native,
+                    Some(FilePart {
+                        pages: Some([1, 58]),
+                        lines: None,
+                    }),
+                )),
+            },
+            Offer {
+                id: OfferId::Text,
+                label: offer::as_text(96_000),
+                send: Some(send(FileForm::Text, None)),
+            },
+            Offer {
+                id: OfferId::Remove,
+                label: offer::REMOVE.into(),
+                send: None,
+            },
+        ],
+    };
+    pdf.facts = words::facts(&block(&manual, 2), &pdf, false);
+    vec![(pasted, image), (manual, pdf)]
+}
+
 /// Set the clock to `unix`.
 fn clock(m: &mut AppModel, unix: i64) {
     m.apply(AppAction::Clock {
@@ -1004,7 +1258,10 @@ pub fn screen(screen: Screen) -> ScreenState {
             project,
             model: DEFAULT_MODEL.into(),
         }));
-        let state = session();
+        let state = match screen {
+            Screen::Attach => attach_session(),
+            _ => session(),
+        };
         m.apply(AppAction::SessionFacts {
             id: id.clone(),
             facts: crate::app::SessionFacts::of(&state),

@@ -302,6 +302,9 @@ html:has(#mono:target) {
   --h-review-hunk: 24px;
   --h-review-send: 44px;
   --h-settings-row: 40px;
+  --h-file-tile: 48px;
+  --h-file-well: 40px;
+  --h-file-card: 56px;
   --w-sidebar: 264px;
   --w-inspector: 360px;
   --w-column: 760px;

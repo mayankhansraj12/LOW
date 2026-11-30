@@ -1021,6 +1021,11 @@ table! {
         review_send: f32,
         /// A row of a settings group.
         settings_row: f32,
+        /// An attached file's tile in the tray, the well its picture or icon sits in, and
+        /// a sent file's card (ui-spec.md, 5.26).
+        file_tile: f32,
+        file_well: f32,
+        file_card: f32,
     }
 }
 
@@ -1051,6 +1056,17 @@ table! {
         stat_tile: f32,
         /// A stacked meter's or bar's height.
         stacked_bar: f32,
+        /// An attached file's tile: its text plus 84, within these.
+        file_tile_min: f32,
+        file_tile_max: f32,
+        /// A sent file's card's width.
+        file_card_w: f32,
+        /// Two to four sent images: each this square.
+        gallery_tile: f32,
+        /// One sent image: within this box, no side under `gallery_min`.
+        gallery_one_w: f32,
+        gallery_one_h: f32,
+        gallery_min: f32,
     }
 }
 
@@ -1205,6 +1221,25 @@ table! {
         wrap_max_rows: usize,
         /// The longest run of paired removed and added lines that gets word marks.
         word_marks_max_lines: usize,
+        /// Attached files (ui-spec.md, 5.26): a message's most; tray rows before it
+        /// scrolls; sent images before "+n"; cards before "Show n more files"; choice rows
+        /// before "n more files need a choice".
+        files_per_message: usize,
+        tray_rows: usize,
+        gallery_tiles: usize,
+        file_cards: usize,
+        choice_rows: usize,
+        /// A thumbnail's long side, and how many thumbnail textures the egui app keeps.
+        thumb_px: usize,
+        thumb_textures: usize,
+        /// The preview's one texture's long side, and the lines of text it shows first.
+        preview_px: usize,
+        preview_lines: usize,
+        /// A paste longer than these becomes a "Pasted text" file.
+        paste_file_lines: usize,
+        paste_file_chars: usize,
+        /// A tile says "Reading…" only when reading takes longer than this.
+        stage_quiet_ms: usize,
     }
 }
 
@@ -1334,6 +1369,8 @@ table! {
         highlight: bool,
         skeletons: bool,
         sleep_after_min: u32,
+        /// Pictures of attached files; without them, the file's icon.
+        thumbnails: bool,
     }
 }
 
@@ -1830,7 +1867,7 @@ mod tests {
     #[test]
     fn every_icon_has_a_symbol_but_the_mark_and_thought() {
         let t = Tokens::get();
-        assert_eq!(t.icons.len(), 61);
+        assert_eq!(t.icons.len(), 62);
         for (name, icon) in &t.icons {
             let drawn = matches!(name.as_str(), "logo" | "thought");
             assert_eq!(icon.sf.is_none(), drawn, "{name}: sf {:?}", icon.sf);

@@ -21,6 +21,14 @@ pub enum UiCommand {
     Skills,
     /// `/fork`: fork this session from its last message and open the fork.
     Fork,
+    /// `/attach <path>… [--text|--original|--pages a-b|--lines a-b|--tail n]`: attach
+    /// files to the next message (plan-attachments 7.13), the arguments as typed; empty:
+    /// list the tray.
+    Attach(String),
+    /// `/detach <n>` takes file `n` of the tray back; `/detach all` (`None`) takes them all.
+    Detach(Option<u32>),
+    /// `/files`: the files in context and their tokens.
+    Files,
 }
 
 /// `(command, arguments, description)` for help and completion.
@@ -64,6 +72,13 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     ("/memory", "reload", "re-read LOW.md / AGENTS.md"),
     ("/skills", "", "the skills this session offers"),
+    (
+        "/attach",
+        "<path>… [--text|--original|--pages a-b|--lines a-b|--tail n]",
+        "attach files to the next message",
+    ),
+    ("/detach", "<n>|all", "take back an attached file"),
+    ("/files", "", "the files in context and their tokens"),
     (
         "/fork",
         "",
@@ -117,6 +132,9 @@ pub const BUILTIN: &[&str] = &[
     "/memory",
     "/skills",
     "/fork",
+    "/attach",
+    "/detach",
+    "/files",
     "/theme",
     "/thinking",
     "/mouse",
@@ -249,6 +267,15 @@ pub fn parse(input: &str) -> Option<UiCommand> {
             command: Command::Stats,
         }),
         "/skills" => Some(UiCommand::Skills),
+        "/attach" => Some(UiCommand::Attach(arg.to_string())),
+        "/detach" => match arg {
+            "all" => Some(UiCommand::Detach(None)),
+            n => match n.parse::<u32>() {
+                Ok(n) if n >= 1 => Some(UiCommand::Detach(Some(n))),
+                _ => Some(UiCommand::Note("usage: /detach <number>|all".into())),
+            },
+        },
+        "/files" => Some(UiCommand::Files),
         "/fork" => Some(UiCommand::Fork),
         "/usage" => match arg {
             "" => Some(UiCommand::Usage("week".into())),
@@ -418,5 +445,22 @@ mod tests {
         assert!(matches!(parse("!"), Some(UiCommand::Note(_))));
         assert!(matches!(parse("!! "), Some(UiCommand::Note(_))));
         assert_eq!(parse("run !this"), None);
+    }
+
+    #[test]
+    fn attach_detach_and_files() {
+        assert_eq!(
+            parse("/attach report.pdf --pages 3-5"),
+            Some(UiCommand::Attach("report.pdf --pages 3-5".into()))
+        );
+        assert_eq!(parse("/attach"), Some(UiCommand::Attach(String::new())));
+        assert_eq!(parse("/detach 2"), Some(UiCommand::Detach(Some(2))));
+        assert_eq!(parse("/detach all"), Some(UiCommand::Detach(None)));
+        assert!(matches!(parse("/detach 0"), Some(UiCommand::Note(_))));
+        assert_eq!(parse("/files"), Some(UiCommand::Files));
+        for c in ["/attach", "/detach", "/files"] {
+            assert!(is_builtin(c), "{c}");
+            assert_eq!(completions(c).len(), 1, "{c}");
+        }
     }
 }
