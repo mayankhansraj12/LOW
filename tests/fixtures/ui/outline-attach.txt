@@ -41,7 +41,6 @@ heading Fix flaky parser test
 radio-group View
   radio Rich
   radio Terminal
-button Review
 toggle Inspector
 menu-button More actions
 
