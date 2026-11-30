@@ -5,7 +5,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use low_types::{
-    BlockKind, ContentBlock, ModelInfo, ProviderKind, StopReason, StreamEvent, Timings, Usage,
+    BlockKind, Capabilities, ContentBlock, InputLimits, ModelInfo, ProviderKind, Route, StopReason,
+    StreamEvent, Timings, Usage,
 };
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -59,6 +60,11 @@ pub struct MockProvider {
     pub cache: CacheKind,
     /// What the next requests report, in order, instead of the rough count.
     usage: Mutex<VecDeque<Usage>>,
+    /// The model reads images, and PDFs (plan-attachments 6.1). Neither by default.
+    pub vision: bool,
+    pub pdf: bool,
+    /// What it takes of attached files, when not the default of [`MockProvider::input_limits`].
+    pub inputs: Option<InputLimits>,
 }
 
 impl MockProvider {
@@ -70,7 +76,23 @@ impl MockProvider {
             context_window: 32_768,
             cache: CacheKind::LocalKv,
             usage: Mutex::new(VecDeque::new()),
+            vision: false,
+            pdf: false,
+            inputs: None,
         }
+    }
+
+    /// A model that reads images and PDFs, with Claude's limits for an unknown model.
+    pub fn with_files(mut self) -> Self {
+        self.vision = true;
+        self.pdf = true;
+        self
+    }
+
+    /// What the model takes of attached files: exactly `limits`.
+    pub fn with_inputs(mut self, limits: InputLimits) -> Self {
+        self.inputs = Some(limits);
+        self
     }
 
     pub fn push(&self, reply: MockReply) {
@@ -115,7 +137,25 @@ impl Provider for MockProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        Ok(vec![ModelInfo::simple("mock-model", self.context_window)])
+        let mut m = ModelInfo::simple("mock-model", self.context_window);
+        m.caps.vision = self.vision;
+        m.caps.pdf = self.pdf;
+        Ok(vec![m])
+    }
+
+    /// [`MockProvider::inputs`] when set; else Claude's limits for a model it does not know
+    /// (1,568 px, 100 pages), with `vision` and `pdf` from `caps` when given, else from the
+    /// mock's own flags.
+    fn input_limits(&self, model: &str, caps: Option<&Capabilities>) -> InputLimits {
+        if let Some(l) = &self.inputs {
+            return l.clone();
+        }
+        let mut l = crate::anthropic::input_limits("claude-mock", None);
+        let _ = model;
+        l.route = Route::Other;
+        l.vision = caps.map_or(self.vision, |c| c.vision);
+        l.pdf = caps.map_or(self.pdf, |c| c.pdf);
+        l
     }
 
     async fn stream(

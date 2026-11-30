@@ -70,9 +70,9 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, CHATGPT_USAGE_URL, CacheTtl, Capabilities, ContentBlock, Control, Message,
-    ModelInfo, ProviderKind, ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role,
-    StopReason, StreamEvent, Timings, Usage, result_text,
+    BlockKind, CHATGPT_USAGE_URL, CacheTtl, Capabilities, ContentBlock, Control, ImageTokens,
+    InputLimits, MediaDetail, Message, ModelInfo, ProviderKind, ProviderNote, ReasoningKind,
+    ReasoningLevel, ResultPart, Role, Route, StopReason, StreamEvent, Timings, Usage, result_text,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,11 +123,28 @@ const OPT_CONFIG_UPDATE: &str = "configuration_update";
 /// per model, so its requests leave the tool out.
 pub const FIELD_WEB_SEARCH: &str = "web_search";
 
+/// The refusals-store field for an `input_file` part (a PDF) a model refused: remembered
+/// per model, and [`OpenAiResponses::input_limits`] then says `pdf: false`, so the engine
+/// sends the PDF's text.
+pub const FIELD_INPUT_FILE: &str = "input_file";
+
+/// The refusals-store field for `detail` on an `input_file` part a model refused:
+/// remembered per model, and the parts go without it.
+pub const FIELD_FILE_DETAIL: &str = "input_file.detail";
+
+/// What the notice says when the plan route refused a PDF for a model.
+pub const INPUT_FILE_REFUSED: &str = "The ChatGPT plan route did not take a PDF for this model; \
+     LOW sends the text of PDFs from now on. Send the message again.";
+
+/// The room a plan-route request keeps for everything but files: [`BODY_LIMIT`] less this
+/// is [`low_types::InputLimits::files_room`].
+pub const TEXT_ROOM: u64 = 256 * 1024;
+
 /// What the notice says when the plan route refused web search for a model.
 pub const SEARCH_REFUSED: &str = "ChatGPT plan: web search is not available for this model.";
 
 /// Every optional field, for reading the refusals store.
-const OPTIONAL_FIELDS: [&str; 7] = [
+const OPTIONAL_FIELDS: [&str; 9] = [
     OPT_INCLUDE,
     OPT_SUMMARY,
     OPT_CACHE_KEY,
@@ -135,6 +152,8 @@ const OPTIONAL_FIELDS: [&str; 7] = [
     OPT_BREAKPOINT,
     OPT_CONFIG_UPDATE,
     FIELD_WEB_SEARCH,
+    FIELD_INPUT_FILE,
+    FIELD_FILE_DETAIL,
 ];
 
 /// A JSON body larger than this goes out zstd-compressed on the plan route.
@@ -163,6 +182,10 @@ pub enum BodyEncoding {
 /// The most explicit breakpoints a request carries: four cache writes per request, and
 /// one kept free as the guide's implicit mode would.
 pub const MAX_BREAKPOINTS: usize = 3;
+
+/// The most an image may weigh on the plan route, as sent and before base64: three fit
+/// its byte room (plan-attachments 3.4, 5.8).
+pub const PLAN_IMAGE_MAX_BYTES: u64 = 250 * 1024;
 
 /// A GPT model id's version, `gpt-6.2-sol` → `(6, 2)`, `gpt-6-luna` → `(6, 0)`.
 pub fn gpt_version(model: &str) -> Option<(u32, u32)> {
@@ -320,6 +343,55 @@ impl OpenAiResponses {
             cache_breakpoints: !dropped.contains(OPT_BREAKPOINT),
             configuration_update: !dropped.contains(OPT_CONFIG_UPDATE),
             web_search: !dropped.contains(FIELD_WEB_SEARCH),
+            file_detail: !dropped.contains(FIELD_FILE_DETAIL),
+        }
+    }
+
+    /// `model` refused `field` of a file part ([`FIELD_INPUT_FILE`], [`FIELD_FILE_DETAIL`]):
+    /// remember it for that model, this run and in the store. `false` when that was already
+    /// known.
+    fn refuse_file_field(&self, model: &str, field: &'static str) -> bool {
+        if self.remembered(model).contains(field) {
+            return false;
+        }
+        self.remembered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(model.to_string())
+            .or_default()
+            .insert(field);
+        self.refusals.remember(&self.id, model, field);
+        true
+    }
+
+    /// What `model` takes of attached files on this route (plan-attachments 4.2, 5.8):
+    /// images at 1,568 px and at most 250 KB each, PDFs as `input_file` where the model
+    /// reads images and has not refused one, `detail` on them unless refused, and, on the
+    /// plan route, [`BODY_LIMIT`] less [`TEXT_ROOM`] of files per request.
+    pub fn input_limits(&self, model: &str, caps: Option<&Capabilities>) -> InputLimits {
+        let refused = self.remembered(model);
+        let vision = caps.is_none_or(|c| c.vision);
+        InputLimits {
+            route: Route::ChatgptPlan,
+            vision,
+            pdf: vision && !refused.contains(FIELD_INPUT_FILE),
+            image_types: crate::openai_chat::IMAGE_TYPES
+                .iter()
+                .map(|t| t.to_string())
+                .collect(),
+            image_edge: 1_568,
+            image_max_bytes: PLAN_IMAGE_MAX_BYTES,
+            image_tokens: ImageTokens::Patch {
+                px: 32,
+                max_tokens: 3_000,
+                times_1000: 1_200,
+            },
+            max_images: 1_500,
+            pdf_max_pages: 600,
+            pdf_max_bytes: low_types::FILE_MAX_BYTES,
+            pdf_page_tokens: crate::openai_chat::pdf_page_tokens(model),
+            pdf_detail: !refused.contains(FIELD_FILE_DETAIL),
+            files_room: self.limit.map(|l| l.saturating_sub(TEXT_ROOM)),
         }
     }
 
@@ -437,6 +509,9 @@ pub struct BodyOptions {
     /// The hosted `web_search` tool, when the request asks for it
     /// ([`ChatRequest::server_tools`]); off once the model refused it.
     pub web_search: bool,
+    /// `detail` on an `input_file` part, where the engine set one; off once the model
+    /// refused it ([`FIELD_FILE_DETAIL`]).
+    pub file_detail: bool,
 }
 
 impl Default for BodyOptions {
@@ -449,6 +524,7 @@ impl Default for BodyOptions {
             cache_breakpoints: true,
             configuration_update: true,
             web_search: true,
+            file_detail: true,
         }
     }
 }
@@ -584,6 +660,41 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
 fn image_part(media_type: &str, data: &str) -> Value {
     json!({"type": "input_image", "image_url": format!("data:{media_type};base64,{data}"),
         "detail": "auto"})
+}
+
+/// `detail` as the route spells it.
+fn detail_word(d: MediaDetail) -> &'static str {
+    match d {
+        MediaDetail::Low => "low",
+        MediaDetail::High => "high",
+        MediaDetail::Auto => "auto",
+    }
+}
+
+/// An attached file's bytes ([`ContentBlock::Media`]): an `input_image` for an image, else
+/// an `input_file` with its name (a PDF), each with the `detail` the engine chose. `detail`
+/// on a file is left out once the model refused it.
+fn media_part(
+    media_type: &str,
+    data: &str,
+    name: Option<&str>,
+    detail: Option<MediaDetail>,
+    opts: &BodyOptions,
+) -> Value {
+    let url = format!("data:{media_type};base64,{data}");
+    let (mut v, detail) = if media_type.starts_with("image/") {
+        (json!({"type": "input_image", "image_url": url}), detail)
+    } else {
+        let mut f = json!({"type": "input_file", "file_data": url});
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            f["filename"] = json!(name);
+        }
+        (f, detail.filter(|_| opts.file_detail))
+    };
+    if let Some(d) = detail {
+        v["detail"] = json!(detail_word(d));
+    }
+    v
 }
 
 /// A reasoning item this adapter saved, to send back as it came. Only with its encrypted
@@ -750,8 +861,10 @@ fn message_items(m: &Message, items: &mut Items) {
             }
         }
         Role::User => {
+            let ordered = crate::anthropic::has_media(m);
             let mut texts: Vec<&str> = Vec::new();
             let mut images: Vec<Value> = Vec::new();
+            let mut parts: Vec<Value> = Vec::new();
             let mut result_images: Vec<Value> = Vec::new();
             for b in &m.content {
                 match b {
@@ -783,6 +896,21 @@ fn message_items(m: &Message, items: &mut Items) {
                             }
                         }
                     }
+                    // A message with a file goes part by part, in block order
+                    // (plan-attachments 5.2); one without, as it always has.
+                    ContentBlock::Text { text } if !text.is_empty() && ordered => {
+                        texts.push(text);
+                        parts.push(json!({"type": "input_text", "text": text}));
+                    }
+                    ContentBlock::Image { media_type, data } if ordered => {
+                        parts.push(image_part(media_type, data))
+                    }
+                    ContentBlock::Media {
+                        media_type,
+                        data,
+                        name,
+                        detail,
+                    } => parts.push(media_part(media_type, data, name.as_deref(), *detail, opts)),
                     ContentBlock::Text { text } if !text.is_empty() => texts.push(text),
                     ContentBlock::Image { media_type, data } => {
                         images.push(image_part(media_type, data))
@@ -795,6 +923,17 @@ fn message_items(m: &Message, items: &mut Items) {
                     json!({"role": "user", "content": result_images}),
                     Slot::Other,
                 );
+            }
+            if ordered {
+                let slot = if texts.is_empty() {
+                    Slot::Other
+                } else {
+                    Slot::UserText
+                };
+                if !parts.is_empty() {
+                    items.push(json!({"role": "user", "content": parts}), slot);
+                }
+                return;
             }
             let slot = if texts.is_empty() {
                 Slot::Other
@@ -1515,6 +1654,63 @@ fn optional_field(param: &str, body: &Value) -> Option<&'static str> {
     }
 }
 
+/// The file part `param` names in the `body` that was sent (`input[3].content[1]`, or
+/// below it), and the rest of the parameter after it (`.detail`).
+fn named_part<'a>(param: &'a str, body: &'a Value) -> Option<(&'a Value, &'a str)> {
+    let rest = param.strip_prefix("input[")?;
+    let (item, rest) = rest.split_once(']')?;
+    let rest = rest.strip_prefix(".content[")?;
+    let (part, rest) = rest.split_once(']')?;
+    let item: usize = item.parse().ok()?;
+    let part: usize = part.parse().ok()?;
+    let v = body.get("input")?.get(item)?.get("content")?.get(part)?;
+    Some((v, rest))
+}
+
+/// Which file field a 400 refuses, when the `body` that was sent has an `input_file` part:
+/// [`FIELD_FILE_DETAIL`] when `error.param` is that part's `detail` (or the message names
+/// `detail` beside a file), else [`FIELD_INPUT_FILE`] when the param is that part (or
+/// below it), or the message names `input_file`, `file_data` or a file input. `None` for a
+/// body without one, and for a refusal of anything else.
+fn refused_file_field(status: u16, text: &str, body: &Value) -> Option<&'static str> {
+    if status != 400 || !body.get("input")?.to_string().contains("\"input_file\"") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let err = v.get("error").unwrap_or(&Value::Null);
+    let param = str_of(err, "param");
+    if let Some((part, rest)) = named_part(param, body) {
+        if str_of(part, "type") != "input_file" {
+            return None;
+        }
+        return Some(if rest.starts_with(".detail") {
+            FIELD_FILE_DETAIL
+        } else {
+            FIELD_INPUT_FILE
+        });
+    }
+    if !param.is_empty() && param != "input" {
+        return None;
+    }
+    let words = format!(
+        "{} {} {}",
+        str_of(err, "code"),
+        str_of(err, "message"),
+        if err.is_null() { text } else { "" }
+    )
+    .to_ascii_lowercase();
+    let file = ["input_file", "file_data", "file input", "file inputs"]
+        .iter()
+        .any(|w| words.contains(w));
+    if !file {
+        None
+    } else if words.contains("detail") {
+        Some(FIELD_FILE_DETAIL)
+    } else {
+        Some(FIELD_INPUT_FILE)
+    }
+}
+
 /// Whether an error answer to a compressed body refuses the encoding: 415, or a 400 that
 /// names it.
 fn refuses_encoding(status: u16, body: &str) -> bool {
@@ -1731,7 +1927,8 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 .is_none_or(|a| a.iter().any(|x| x.as_str() == Some("image")));
             use ReasoningLevel::*;
             info.caps = Capabilities {
-                pdf: false,
+                // A model that reads images reads a PDF's pages (plan-attachments 6.1).
+                pdf: vision,
                 web_search: false,
                 tools: true,
                 parallel_tools: true,
@@ -1877,6 +2074,36 @@ impl Provider for OpenAiResponses {
                 });
                 continue;
             }
+            if let Some(field) = refused_file_field(status, &text, &body)
+                && self.refuse_file_field(&req.model, field)
+            {
+                tracing::warn!(
+                    provider = %self.id,
+                    model = %req.model,
+                    field,
+                    request_id = id.as_deref().unwrap_or(""),
+                    "the ChatGPT plan route refused a file part"
+                );
+                if field == FIELD_FILE_DETAIL {
+                    // The same request again without `detail` on its files, once.
+                    notes.push(ProviderNote {
+                        text: "The ChatGPT plan route does not take `detail` on a PDF for this \
+                               model; LOW sends PDFs without it from now on."
+                            .into(),
+                    });
+                    continue;
+                }
+                // The adapter has only the PDF's bytes: the engine, asking `input_limits`
+                // again, sends its text from now on.
+                return Err(ProviderError::Http {
+                    status,
+                    body: format!(
+                        "{INPUT_FILE_REFUSED}{}",
+                        error_tail(None, "", id.as_deref())
+                    ),
+                    retry_after: None,
+                });
+            }
             if status == 400
                 && let Some(param) = unsupported_param(&text)
                 && let Some(field) = optional_field(&param, &body)
@@ -1986,6 +2213,10 @@ impl Provider for OpenAiResponses {
             rx,
             |mut rx| async move { rx.recv().await.map(|i| (i, rx)) },
         )))
+    }
+
+    fn input_limits(&self, model: &str, caps: Option<&Capabilities>) -> InputLimits {
+        OpenAiResponses::input_limits(self, model, caps)
     }
 
     fn cache_profile(&self) -> CacheProfile {

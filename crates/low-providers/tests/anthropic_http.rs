@@ -232,3 +232,126 @@ async fn started_tells_notes_only_when_updates_were_really_sent() {
     let old = ChatRequest::simple("claude-haiku-4-5", vec![Message::user_text("hi")]);
     assert!(!started_notes(&p, old).await);
 }
+
+// ---------------------------------------------------------------------------------------
+// Attached files (plan-attachments 2.1, 5.4): the server decodes each file's part and finds
+// the bytes that were attached.
+
+/// Standard base64 with padding, both ways (the tests have no base64 crate).
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn unb64(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in s.bytes().filter(|c| *c != b'=') {
+        let v = B64.iter().position(|x| *x == c).expect("a base64 digit") as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    out
+}
+
+/// A few hundred KB that do not repeat, starting as a PDF does.
+fn big_pdf() -> Vec<u8> {
+    let mut v = b"%PDF-1.7\n".to_vec();
+    let mut x: u32 = 0x9e37_79b9;
+    while v.len() < 300 * 1024 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        v.push(x as u8);
+    }
+    v
+}
+
+fn media(media_type: &str, bytes: &[u8], name: &str) -> low_types::ContentBlock {
+    low_types::ContentBlock::Media {
+        media_type: media_type.into(),
+        data: b64(bytes),
+        name: Some(name.into()),
+        detail: None,
+    }
+}
+
+fn text(t: &str) -> low_types::ContentBlock {
+    low_types::ContentBlock::Text { text: t.into() }
+}
+
+#[tokio::test]
+async fn the_server_reads_back_each_attached_file() {
+    let pdf = big_pdf();
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    let files = low_types::Message::new(
+        low_types::Role::User,
+        vec![
+            text("[#1.f1] report.pdf (PDF, 1 page)"),
+            media("application/pdf", &pdf, "report.pdf"),
+            text("[#1.f2] shot.png (image, 1 × 1)"),
+            media("image/png", png, "shot.png"),
+            text("Compare them."),
+        ],
+    );
+    let first = ChatRequest::simple("claude-opus-5-5", vec![files.clone()]);
+    let second = ChatRequest::simple(
+        "claude-opus-5-5",
+        vec![
+            files,
+            low_types::Message::new(low_types::Role::Assistant, vec![text("They match.")]),
+            Message::user_text("Sure?"),
+        ],
+    );
+    let (base, seen) = serve(vec![ok(), ok()]).await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    assert!(notes_of(&p, first).await.unwrap().is_empty());
+    assert!(notes_of(&p, second).await.unwrap().is_empty());
+    let seen = seen.lock().unwrap();
+    for (n, s) in seen.iter().enumerate() {
+        let body = s.json();
+        let parts = body["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(parts[1]["type"], "document");
+        assert_eq!(parts[1]["title"], "report.pdf");
+        assert_eq!(parts[1]["source"]["media_type"], "application/pdf");
+        assert_eq!(unb64(parts[1]["source"]["data"].as_str().unwrap()), pdf);
+        assert_eq!(parts[3]["type"], "image");
+        assert_eq!(unb64(parts[3]["source"]["data"].as_str().unwrap()), png);
+        // BP4 only once the file's message is no longer the last.
+        let marked = parts[4].get("cache_control").cloned();
+        match n {
+            0 => assert_eq!(marked, None),
+            _ => assert_eq!(
+                marked,
+                Some(serde_json::json!({"type": "ephemeral", "ttl": "1h"}))
+            ),
+        }
+        // No beta is needed for files.
+        assert!(
+            s.betas()
+                .iter()
+                .all(|b| !b.contains("files") && !b.contains("pdf")),
+            "{}",
+            s.head
+        );
+    }
+}

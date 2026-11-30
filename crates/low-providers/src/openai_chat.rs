@@ -330,8 +330,28 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         messages.push(json!({"role": "system", "content": &*req.system}));
     }
     let result_images = matches!(dialect, Dialect::OpenAi | Dialect::OpenRouter);
-    for m in req.messages.iter() {
-        convert_message(m, req.echo_reasoning, result_images, &mut messages);
+    // BP4 where Anthropic's markers are mirrored (plan-attachments 5.4).
+    let bp4 = if cached {
+        crate::anthropic::media_breakpoint(&req.messages)
+    } else {
+        None
+    };
+    for (i, m) in req.messages.iter().enumerate() {
+        let at = messages.len();
+        convert_message(m, req.echo_reasoning, result_images, dialect, &mut messages);
+        if bp4 == Some(i)
+            && let Some(part) = messages[at..]
+                .last_mut()
+                .and_then(|v| v.get_mut("content"))
+                .and_then(Value::as_array_mut)
+                .and_then(|a| a.last_mut())
+                .and_then(Value::as_object_mut)
+        {
+            part.insert(
+                "cache_control".into(),
+                crate::anthropic::cache_control(stable),
+            );
+        }
     }
     let level = latest_effort(&req.messages).or(req.reasoning.level);
 
@@ -434,15 +454,27 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
 /// `result_images`: a tool result's images follow the tool messages as a user message
 /// (a `tool` message takes only text). Only where the server is known to take images; a
 /// local or unknown server gets the text alone, as before.
-fn convert_message(m: &Message, echo_reasoning: bool, result_images: bool, out: &mut Vec<Value>) {
+///
+/// A user message that holds an attached file ([`ContentBlock::Media`]) is rendered part
+/// by part in block order (label, file, label, file, the typed text); one without renders
+/// exactly as before: its texts joined, then its images.
+fn convert_message(
+    m: &Message,
+    echo_reasoning: bool,
+    result_images: bool,
+    dialect: Dialect,
+    out: &mut Vec<Value>,
+) {
     if m.is_control() {
         return;
     }
     match m.role {
         Role::System => out.push(json!({"role": "system", "content": m.text()})),
         Role::User => {
+            let ordered = crate::anthropic::has_media(m);
             let mut texts: Vec<&str> = Vec::new();
             let mut images: Vec<(&str, &str)> = Vec::new();
+            let mut parts: Vec<Value> = Vec::new();
             let mut from_results: Vec<Value> = Vec::new();
             for b in &m.content {
                 match b {
@@ -466,6 +498,26 @@ fn convert_message(m: &Message, echo_reasoning: bool, result_images: bool, out: 
                             }
                         }
                     }
+                    ContentBlock::Text { text } if ordered => {
+                        if !text.is_empty() {
+                            parts.push(json!({"type": "text", "text": text}));
+                        }
+                    }
+                    ContentBlock::Image { media_type, data } if ordered => {
+                        parts.push(image_url_part(media_type, data))
+                    }
+                    ContentBlock::Media {
+                        media_type,
+                        data,
+                        name,
+                        detail,
+                    } => {
+                        if let Some(p) =
+                            media_part(media_type, data, name.as_deref(), *detail, dialect)
+                        {
+                            parts.push(p);
+                        }
+                    }
                     ContentBlock::Text { text } => texts.push(text),
                     ContentBlock::Image { media_type, data } => images.push((media_type, data)),
                     _ => {}
@@ -473,6 +525,12 @@ fn convert_message(m: &Message, echo_reasoning: bool, result_images: bool, out: 
             }
             if !from_results.is_empty() {
                 out.push(json!({"role": "user", "content": from_results}));
+            }
+            if ordered {
+                if !parts.is_empty() {
+                    out.push(json!({"role": "user", "content": parts}));
+                }
+                return;
             }
             if images.is_empty() {
                 if !texts.is_empty() {
@@ -529,6 +587,149 @@ fn convert_message(m: &Message, echo_reasoning: bool, result_images: bool, out: 
 /// An image as a Chat Completions content part (a `data:` URL).
 fn image_url_part(media_type: &str, data: &str) -> Value {
     json!({"type": "image_url", "image_url": {"url": format!("data:{media_type};base64,{data}")}})
+}
+
+/// An attached file's bytes ([`ContentBlock::Media`]) as a content part: an image as
+/// `image_url` with the `detail` the engine chose; a PDF as a `file` part with its name, on
+/// every server but llama-server (which takes no files; the engine sends it text). No
+/// `detail` on a file: Chat Completions has none.
+///
+/// `file_data` is a base64 `data:` URL, as OpenAI's file-inputs guide shows for Responses.
+/// The Chat Completions reference calls it "the base64 encoded file data", so which form it
+/// wants is not verified (plan-attachments 2.2, R-A3); see the test
+/// `todo_r_a3_chat_completions_file_data_is_a_data_url`. The bare form is a one-line change
+/// here.
+fn media_part(
+    media_type: &str,
+    data: &str,
+    name: Option<&str>,
+    detail: Option<low_types::MediaDetail>,
+    dialect: Dialect,
+) -> Option<Value> {
+    if media_type.starts_with("image/") {
+        let mut v = image_url_part(media_type, data);
+        if let Some(d) = detail {
+            v["image_url"]["detail"] = json!(match d {
+                low_types::MediaDetail::Low => "low",
+                low_types::MediaDetail::High => "high",
+                low_types::MediaDetail::Auto => "auto",
+            });
+        }
+        return Some(v);
+    }
+    if dialect == Dialect::LlamaServer {
+        return None;
+    }
+    let mut file = json!({"file_data": format!("data:{media_type};base64,{data}")});
+    if let Some(name) = name.filter(|n| !n.is_empty()) {
+        file["filename"] = json!(name);
+    }
+    Some(json!({"type": "file", "file": file}))
+}
+
+/// The image types an OpenAI route takes as they are (non-animated GIF: LOW sends a first
+/// frame).
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/// Whether an OpenAI model counts an image in 512 px tiles (GPT-4o, GPT-4.1, GPT-5,
+/// GPT-5.1 and the o-series) rather than 32 px patches (GPT-5.2 and later).
+pub fn openai_tiles(model: &str) -> bool {
+    let id = model.strip_prefix("openai/").unwrap_or(model);
+    if id.starts_with("gpt-4o") || id.starts_with('o') {
+        return true;
+    }
+    crate::responses::gpt_version(id).is_none_or(|v| v < (5, 2))
+}
+
+/// The image share of a native PDF page on an OpenAI model where LOW cannot choose the
+/// `detail` (Chat Completions): `auto` is `high` from GPT-5.6, 3,000 tokens, and `low`
+/// before, 307 (plan-attachments 5.1).
+pub fn pdf_page_tokens(model: &str) -> u32 {
+    let id = model.strip_prefix("openai/").unwrap_or(model);
+    if crate::responses::gpt_version(id).is_some_and(|v| v >= (5, 6)) {
+        3_000
+    } else {
+        307
+    }
+}
+
+/// What `model` takes of attached files on a `dialect` server (plan-attachments 4.2).
+/// `caps`, when given, says whether it reads images and PDFs (with the configuration's
+/// `vision` and `pdf` overrides applied by the caller); else nothing is known and an OpenAI
+/// model goes by its id ([`openai_vision`]), any other by nothing.
+pub fn input_limits(
+    dialect: Dialect,
+    model: &str,
+    caps: Option<&low_types::Capabilities>,
+) -> low_types::InputLimits {
+    use low_types::{ImageTokens, InputLimits, Route};
+    let types = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match dialect {
+        Dialect::OpenAi => {
+            let vision = caps.map_or_else(|| openai_vision(model), |c| c.vision);
+            let pdf = caps.map_or(vision, |c| c.pdf);
+            InputLimits {
+                route: Route::OpenAi,
+                vision,
+                pdf,
+                image_types: types(&IMAGE_TYPES),
+                image_edge: 2_048,
+                image_max_bytes: 5 * 1024 * 1024,
+                image_tokens: if openai_tiles(model) {
+                    ImageTokens::Tiles {
+                        base: 85,
+                        tile: 170,
+                    }
+                } else {
+                    ImageTokens::Patch {
+                        px: 32,
+                        max_tokens: 3_000,
+                        times_1000: 1_200,
+                    }
+                },
+                max_images: 1_500,
+                pdf_max_pages: 600,
+                pdf_max_bytes: low_types::FILE_MAX_BYTES,
+                pdf_page_tokens: pdf_page_tokens(model),
+                pdf_detail: false,
+                files_room: None,
+            }
+        }
+        Dialect::LlamaServer => InputLimits {
+            route: Route::LlamaServer,
+            vision: caps.is_some_and(|c| c.vision),
+            pdf: false,
+            image_types: types(&["image/png", "image/jpeg"]),
+            image_edge: 1_024,
+            image_max_bytes: 2 * 1024 * 1024,
+            image_tokens: ImageTokens::Flat { tokens: 1_024 },
+            // Pages as images included (plan-attachments 6.4).
+            max_images: 8,
+            pdf_max_pages: 0,
+            pdf_max_bytes: 0,
+            pdf_page_tokens: 0,
+            pdf_detail: false,
+            files_room: None,
+        },
+        Dialect::OpenRouter | Dialect::Ollama | Dialect::Generic => {
+            let pdf = caps.is_some_and(|c| c.pdf);
+            InputLimits {
+                route: Route::Compatible,
+                vision: caps.is_some_and(|c| c.vision),
+                pdf,
+                image_types: types(&IMAGE_TYPES),
+                image_edge: 1_568,
+                image_max_bytes: 5 * 1024 * 1024,
+                image_tokens: ImageTokens::Flat { tokens: 1_500 },
+                max_images: 100,
+                pdf_max_pages: if pdf { 100 } else { 0 },
+                pdf_max_bytes: if pdf { low_types::FILE_MAX_BYTES } else { 0 },
+                pdf_page_tokens: if pdf { 1_500 } else { 0 },
+                pdf_detail: false,
+                files_room: None,
+            }
+        }
+    }
 }
 
 enum Acc {
@@ -898,6 +1099,9 @@ pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<M
                         Dialect::OpenAi => openai_vision(id),
                         _ => listed.unwrap_or(false),
                     };
+                    // OpenAI reads a PDF wherever it reads images; elsewhere only the
+                    // configuration says so (plan-attachments 6.1).
+                    info.caps.pdf = dialect == Dialect::OpenAi && info.caps.vision;
                     Some(info)
                 })
                 .collect()
@@ -1130,6 +1334,14 @@ impl Provider for OpenAiCompat {
                 .and_then(Value::as_str)
                 .map(str::to_string),
         })
+    }
+
+    fn input_limits(
+        &self,
+        model: &str,
+        caps: Option<&low_types::Capabilities>,
+    ) -> low_types::InputLimits {
+        input_limits(self.dialect, model, caps)
     }
 
     fn cache_profile(&self) -> CacheProfile {

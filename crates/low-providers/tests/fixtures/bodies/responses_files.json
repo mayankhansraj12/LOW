@@ -1,0 +1,116 @@
+{
+  "include": [
+    "reasoning.encrypted_content"
+  ],
+  "input": [
+    {
+      "content": [
+        {
+          "text": "You are LOW, a coding agent.\n\nEnvironment: working directory /work; date 2026-11-30.",
+          "type": "input_text"
+        }
+      ],
+      "role": "developer",
+      "type": "message"
+    },
+    {
+      "content": [
+        {
+          "text": "[#6.f1] report.pdf (PDF, 12 pages)",
+          "type": "input_text"
+        },
+        {
+          "detail": "low",
+          "file_data": "data:application/pdf;base64,JVBERi0xLjcKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxlcgo8PCA+PgolJUVPRgo=",
+          "filename": "report.pdf",
+          "type": "input_file"
+        },
+        {
+          "text": "[#6.f2] screenshot.png (image, 1456 × 819)",
+          "type": "input_text"
+        },
+        {
+          "detail": "high",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+          "type": "input_image"
+        },
+        {
+          "text": "What changed between these two?",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "arguments": "{\"path\":\"src/parse.rs\"}",
+      "call_id": "call_1",
+      "name": "read",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_1",
+      "output": "fn parse() {}",
+      "type": "function_call_output"
+    },
+    {
+      "content": "The parser moved.",
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "text": "[#8.f1] diagram.png (image, 800 × 600)",
+          "type": "input_text"
+        },
+        {
+          "detail": "high",
+          "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+          "type": "input_image"
+        },
+        {
+          "text": "And this one?",
+          "type": "input_text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "It shows the same parser.",
+      "role": "assistant"
+    },
+    {
+      "content": "Thanks.",
+      "role": "user"
+    }
+  ],
+  "model": "gpt-6.2-sol",
+  "prompt_cache_key": "low-c94fa9107b12312e",
+  "reasoning": {
+    "summary": "auto"
+  },
+  "store": false,
+  "stream": true,
+  "tools": [
+    {
+      "description": "Tools LOW runs on this computer.",
+      "name": "low",
+      "tools": [
+        {
+          "description": "The read tool.",
+          "name": "read",
+          "parameters": {
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "strict": false,
+          "type": "function"
+        }
+      ],
+      "type": "namespace"
+    }
+  ]
+}

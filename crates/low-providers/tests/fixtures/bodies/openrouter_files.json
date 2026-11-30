@@ -1,0 +1,135 @@
+{
+  "cache_control": {
+    "type": "ephemeral"
+  },
+  "max_tokens": 4096,
+  "messages": [
+    {
+      "content": [
+        {
+          "cache_control": {
+            "ttl": "1h",
+            "type": "ephemeral"
+          },
+          "text": "You are LOW, a coding agent.",
+          "type": "text"
+        },
+        {
+          "cache_control": {
+            "ttl": "1h",
+            "type": "ephemeral"
+          },
+          "text": "Environment: working directory /work; date 2026-11-30.",
+          "type": "text"
+        }
+      ],
+      "role": "system"
+    },
+    {
+      "content": [
+        {
+          "text": "[#6.f1] report.pdf (PDF, 12 pages)",
+          "type": "text"
+        },
+        {
+          "file": {
+            "file_data": "data:application/pdf;base64,JVBERi0xLjcKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxlcgo8PCA+PgolJUVPRgo=",
+            "filename": "report.pdf"
+          },
+          "type": "file"
+        },
+        {
+          "text": "[#6.f2] screenshot.png (image, 1456 × 819)",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+          },
+          "type": "image_url"
+        },
+        {
+          "text": "What changed between these two?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": "{\"path\":\"src/parse.rs\"}",
+            "name": "read"
+          },
+          "id": "call_1",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "content": "fn parse() {}",
+      "role": "tool",
+      "tool_call_id": "call_1"
+    },
+    {
+      "content": "The parser moved.",
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "text": "[#8.f1] diagram.png (image, 800 × 600)",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+          },
+          "type": "image_url"
+        },
+        {
+          "cache_control": {
+            "ttl": "1h",
+            "type": "ephemeral"
+          },
+          "text": "And this one?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "It shows the same parser.",
+      "role": "assistant"
+    },
+    {
+      "content": "Thanks.",
+      "role": "user"
+    }
+  ],
+  "model": "anthropic/claude-opus-5-5",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "tools": [
+    {
+      "function": {
+        "description": "The read tool.",
+        "name": "read",
+        "parameters": {
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}

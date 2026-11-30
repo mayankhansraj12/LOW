@@ -156,7 +156,7 @@ pub fn server_tools_json(req: &ChatRequest) -> Vec<Value> {
 /// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
     let caps = |levels: &[ReasoningLevel]| Capabilities {
-        pdf: false,
+        pdf: true,
         web_search: true,
         tools: true,
         parallel_tools: true,
@@ -194,8 +194,70 @@ pub fn model_info(id: &str) -> ModelInfo {
             m.max_output = 64_000;
             m.caps.sampling = false;
             m.caps.strict_history = true;
+            // Every Claude model reads images and PDFs (plan-attachments 6.1).
+            m.caps.vision = true;
+            m.caps.pdf = true;
             m
         })
+}
+
+/// A Claude model id's version: `claude-opus-5-5` → `(5, 5)`, `claude-fable-5` → `(5, 0)`,
+/// `claude-haiku-4-5-20251001` → `(4, 5)`; an OpenRouter `anthropic/` prefix is skipped.
+/// `None` for an id of another shape (`claude-3-5-sonnet-…`).
+pub fn claude_version(model: &str) -> Option<(u32, u32)> {
+    let id = model.strip_prefix("anthropic/").unwrap_or(model);
+    let mut parts = id.strip_prefix("claude-")?.split(['-', '.']);
+    let family = parts.next()?;
+    if !family.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let short = |p: &str| p.len() <= 2 && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    let major = parts.next().filter(|p| short(p))?.parse().ok()?;
+    let minor = match parts.next() {
+        Some(p) if short(p) => p.parse().ok()?,
+        _ => 0,
+    };
+    Some((major, minor))
+}
+
+/// Whether `model` reads images up to 2,576 px on the long edge and 4,784 tokens: Claude
+/// 4.7 and later (plan-attachments 2.1). Others read 1,568 px and 1,568 tokens.
+pub fn high_res(model: &str) -> bool {
+    claude_version(model).is_some_and(|v| v >= (4, 7))
+}
+
+/// The image types Claude takes as they are.
+pub const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+/// What `model` takes of attached files (plan-attachments 4.2): images up to 2,576 px on
+/// [`high_res`] models, else 1,568; PDFs natively, 600 pages at a 1M window, else 100.
+/// `caps`, when given, says whether it reads images and PDFs (the configuration's
+/// overrides applied); else [`model_info`] does. A user's `image_detail = "standard"` is
+/// the caller's to apply.
+pub fn input_limits(model: &str, caps: Option<&Capabilities>) -> low_types::InputLimits {
+    let info = model_info(model);
+    let caps = caps.unwrap_or(&info.caps);
+    let high = high_res(model);
+    let big = info.context_window >= 1_000_000;
+    low_types::InputLimits {
+        route: low_types::Route::Anthropic,
+        vision: caps.vision,
+        pdf: caps.pdf,
+        image_types: IMAGE_TYPES.iter().map(|t| t.to_string()).collect(),
+        image_edge: if high { 2_576 } else { 1_568 },
+        image_max_bytes: 5 * 1024 * 1024,
+        image_tokens: low_types::ImageTokens::Patch {
+            px: 28,
+            max_tokens: if high { 4_784 } else { 1_568 },
+            times_1000: 1_000,
+        },
+        max_images: if big { 600 } else { 100 },
+        pdf_max_pages: if big { 600 } else { 100 },
+        pdf_max_bytes: low_types::FILE_MAX_BYTES,
+        pdf_page_tokens: 1_568,
+        pdf_detail: false,
+        files_room: None,
+    }
 }
 
 /// Models that accept server-side `fallbacks: "default"`; the server may answer with one
@@ -412,15 +474,54 @@ fn block_json(b: &ContentBlock, role: Role) -> Option<Value> {
             }
             serde_json::from_str(raw).ok()?
         }
-        // The engine expands `File` before a request; `Media` is the PROV lane's
-        // (an `image` or a `document` block).
-        ContentBlock::File(_) | ContentBlock::Media { .. } => return None,
+        ContentBlock::Media {
+            media_type,
+            data,
+            name,
+            ..
+        } => media_json(media_type, data, name.as_deref()),
+        // The engine expands `File` before a request; one that reaches here is left out.
+        ContentBlock::File(_) => return None,
     })
 }
 
-fn messages_json(req: &ChatRequest, controls: bool) -> Vec<Value> {
+/// An attached file's bytes ([`ContentBlock::Media`]): an `image` block for an image, else
+/// a `document` (a PDF) titled with the file's name. No `citations` (plan-attachments 5.6).
+fn media_json(media_type: &str, data: &str, name: Option<&str>) -> Value {
+    let source = json!({"type": "base64", "media_type": media_type, "data": data});
+    if media_type.starts_with("image/") {
+        return json!({"type": "image", "source": source});
+    }
+    let mut v = json!({"type": "document", "source": source});
+    if let Some(name) = name.filter(|n| !n.is_empty()) {
+        v["title"] = json!(name);
+    }
+    v
+}
+
+/// Whether a message carries an attached file's bytes.
+pub(crate) fn has_media(m: &low_types::Message) -> bool {
+    m.content
+        .iter()
+        .any(|b| matches!(b, ContentBlock::Media { .. }))
+}
+
+/// The message BP4 goes on (plan-attachments 5.4): the newest user message that holds a
+/// [`ContentBlock::Media`] block, the request's last message left out. There the tail's
+/// automatic breakpoint already sits on its last block, and an explicit marker on that
+/// block with another lifetime is a 400 (one with the same lifetime would add nothing);
+/// the marker stays on the file before until a later request moves it on.
+pub fn media_breakpoint(messages: &[low_types::Message]) -> Option<usize> {
+    let last = messages.iter().rposition(|m| !m.is_control())?;
+    messages[..last]
+        .iter()
+        .rposition(|m| m.role == Role::User && !m.is_control() && has_media(m))
+}
+
+fn messages_json(req: &ChatRequest, controls: bool, stable: CacheTtl) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(req.messages.len());
-    for m in req.messages.iter() {
+    let bp4 = media_breakpoint(&req.messages);
+    for (i, m) in req.messages.iter().enumerate() {
         if let Some(c) = m.control {
             // Rendered where the model takes it; elsewhere folded into the top level.
             if controls {
@@ -454,6 +555,13 @@ fn messages_json(req: &ChatRequest, controls: bool) -> Vec<Value> {
         }
         if content.is_empty() {
             content.push(json!({"type": "text", "text": "(empty)"}));
+        }
+        // BP4: the newest message with a file, at the stable lifetime, so a long read of
+        // an answer does not make the next question write the file to the cache again.
+        if bp4 == Some(i)
+            && let Some(last) = content.last_mut().and_then(Value::as_object_mut)
+        {
+            last.insert("cache_control".into(), cache_control(stable));
         }
         out.push(json!({"role": role, "content": content}));
     }
@@ -548,7 +656,7 @@ pub fn build_body_with(req: &ChatRequest, fallbacks: bool, opts: &BodyOptions) -
     }
     body.insert(
         "messages".into(),
-        Value::Array(messages_json(req, controls)),
+        Value::Array(messages_json(req, controls, stable)),
     );
     if !req.tools.is_empty() || !req.server_tools.is_empty() {
         let mut tools: Vec<Value> = req
@@ -1233,6 +1341,10 @@ impl Provider for Anthropic {
         Ok(v.get("input_tokens")
             .and_then(Value::as_u64)
             .map(|n| n as u32))
+    }
+
+    fn input_limits(&self, model: &str, caps: Option<&Capabilities>) -> low_types::InputLimits {
+        input_limits(model, caps)
     }
 
     fn cache_profile(&self) -> CacheProfile {

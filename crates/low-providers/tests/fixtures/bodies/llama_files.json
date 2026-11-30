@@ -1,0 +1,111 @@
+{
+  "cache_prompt": true,
+  "max_tokens": 4096,
+  "messages": [
+    {
+      "content": "You are LOW, a coding agent.\n\nEnvironment: working directory /work; date 2026-11-30.",
+      "role": "system"
+    },
+    {
+      "content": [
+        {
+          "text": "[#6.f1] report.pdf (PDF, 12 pages, as text: pictures are left out)",
+          "type": "text"
+        },
+        {
+          "text": "<file>\n--- page 1 ---\nThe parser.\n</file>",
+          "type": "text"
+        },
+        {
+          "text": "[#6.f2] screenshot.png (image, 1456 × 819)",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+          },
+          "type": "image_url"
+        },
+        {
+          "text": "What changed between these two?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": "{\"path\":\"src/parse.rs\"}",
+            "name": "read"
+          },
+          "id": "call_1",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "content": "fn parse() {}",
+      "role": "tool",
+      "tool_call_id": "call_1"
+    },
+    {
+      "content": "The parser moved.",
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "text": "[#8.f1] diagram.png (image, 800 × 600)",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+          },
+          "type": "image_url"
+        },
+        {
+          "text": "And this one?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "It shows the same parser.",
+      "role": "assistant"
+    },
+    {
+      "content": "Thanks.",
+      "role": "user"
+    }
+  ],
+  "model": "bonsai",
+  "parallel_tool_calls": false,
+  "return_progress": true,
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "tools": [
+    {
+      "function": {
+        "description": "The read tool.",
+        "name": "read",
+        "parameters": {
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}

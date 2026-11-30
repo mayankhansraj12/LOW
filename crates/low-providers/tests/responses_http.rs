@@ -978,3 +978,191 @@ async fn a_400_about_lows_own_tools_or_without_search_is_not_a_search_refusal() 
     assert_eq!(seen.lock().unwrap().len(), 2);
     assert!(!p.search_refused("gpt-6.2-sol"));
 }
+
+// ---------------------------------------------------------------------------------------
+// Attached files on the plan route (plan-attachments 2.2, 5.8): the server reads back each
+// file, a refused `detail` on a file is dropped and sent again once, and a refused
+// `input_file` is remembered so the route's limits say `pdf: false` from then on.
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn unb64(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in s.bytes().filter(|c| *c != b'=') {
+        let v = B64.iter().position(|x| *x == c).expect("a base64 digit") as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    out
+}
+
+const SMALL_PDF: &[u8] = b"%PDF-1.7\n%%EOF\n";
+const SMALL_PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 7, 7];
+
+/// A message with a PDF and an image, the PDF at `detail: low` and the image at `high`.
+fn with_files(model: &str) -> ChatRequest {
+    use low_types::{ContentBlock, MediaDetail, Role};
+    let media = |mt: &str, bytes: &[u8], name: &str, d| ContentBlock::Media {
+        media_type: mt.into(),
+        data: b64(bytes),
+        name: Some(name.into()),
+        detail: Some(d),
+    };
+    let text = |t: &str| ContentBlock::Text { text: t.into() };
+    ChatRequest::simple(
+        model,
+        vec![Message::new(
+            Role::User,
+            vec![
+                text("[#1.f1] a.pdf (PDF, 1 page)"),
+                media("application/pdf", SMALL_PDF, "a.pdf", MediaDetail::Low),
+                text("[#1.f2] b.png (image, 1 × 1)"),
+                media("image/png", SMALL_PNG, "b.png", MediaDetail::High),
+                text("What are these?"),
+            ],
+        )],
+    )
+}
+
+/// The bytes of a `data:` URL.
+fn bytes_of(url: &str) -> Vec<u8> {
+    unb64(url.split_once(";base64,").unwrap().1)
+}
+
+#[tokio::test]
+async fn the_plan_route_reads_back_each_attached_file() {
+    let (base, seen) = serve(vec![sse(OK_STREAM)]).await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()));
+    assert!(notes_of(&p, with_files("gpt-6.2-sol")).await.is_empty());
+    let seen = seen.lock().unwrap();
+    let parts = seen[0].json()["input"][0]["content"].clone();
+    assert_eq!(parts[1]["type"], "input_file");
+    assert_eq!(parts[1]["filename"], "a.pdf");
+    assert_eq!(parts[1]["detail"], "low");
+    assert_eq!(bytes_of(parts[1]["file_data"].as_str().unwrap()), SMALL_PDF);
+    assert_eq!(parts[3]["type"], "input_image");
+    assert_eq!(parts[3]["detail"], "high");
+    assert_eq!(bytes_of(parts[3]["image_url"].as_str().unwrap()), SMALL_PNG);
+}
+
+#[tokio::test]
+async fn a_refused_file_detail_is_dropped_sent_again_once_and_remembered() {
+    let store = Arc::new(Remembered::default());
+    let refused = r#"{"error":{"code":"invalid_parameter","message":"Unknown parameter: 'input[0].content[1].detail'.","param":"input[0].content[1].detail"}}"#;
+    let (base, seen) = serve(vec![
+        json_reply("400 Bad Request", refused),
+        sse(OK_STREAM),
+        sse(OK_STREAM),
+    ])
+    .await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    let notes = notes_of(&p, with_files("gpt-6-luna")).await;
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("`detail` on a PDF"), "{notes:?}");
+    let l = low_providers::Provider::input_limits(&p, "gpt-6-luna", None);
+    assert!(l.pdf && !l.pdf_detail);
+    // A new provider value over the same store knows it from the first request.
+    let again = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    assert!(notes_of(&again, with_files("gpt-6-luna")).await.is_empty());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].json()["input"][0]["content"][1]["detail"], "low");
+    for s in &seen[1..] {
+        let parts = s.json()["input"][0]["content"].clone();
+        assert!(parts[1].get("detail").is_none(), "{}", s.body);
+        assert_eq!(parts[3]["detail"], "high", "images keep theirs");
+    }
+    assert_eq!(
+        low_providers::Refusals::load(&*store, "chatgpt", "gpt-6-luna"),
+        [low_providers::responses::FIELD_FILE_DETAIL]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_input_file_is_remembered_and_the_limits_say_text() {
+    let store = Arc::new(Remembered::default());
+    let refused = r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"File inputs are not supported for this model.","param":"input"}}"#;
+    let (base, seen) = serve(vec![json_reply("400 Bad Request", refused)]).await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    let before = low_providers::Provider::input_limits(&p, "gpt-6-luna", None);
+    assert!(before.pdf);
+    let e = p
+        .stream(with_files("gpt-6-luna"), CancellationToken::new())
+        .await
+        .err()
+        .unwrap();
+    assert!(!e.retryable());
+    assert!(
+        e.to_string()
+            .contains(low_providers::responses::INPUT_FILE_REFUSED),
+        "{e}"
+    );
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        1,
+        "the adapter cannot send text itself"
+    );
+    // The engine, asking again, sends the PDF's text; images still go.
+    let after = low_providers::Provider::input_limits(&p, "gpt-6-luna", None);
+    assert!(!after.pdf && after.vision);
+    assert!(low_providers::Provider::input_limits(&p, "gpt-6.2-sol", None).pdf);
+    assert_eq!(
+        low_providers::Refusals::load(&*store, "chatgpt", "gpt-6-luna"),
+        [low_providers::responses::FIELD_INPUT_FILE]
+    );
+    // Remembered across provider values.
+    let again = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store);
+    assert!(!low_providers::Provider::input_limits(&again, "gpt-6-luna", None).pdf);
+}
+
+#[tokio::test]
+async fn a_refusal_of_something_else_is_not_a_file_refusal() {
+    // An image part named, or a 400 that names no file: not remembered as a file refusal.
+    let image = r#"{"error":{"code":"invalid_parameter","message":"Invalid image.","param":"input[0].content[3]"}}"#;
+    let other = r#"{"error":{"code":"invalid_value","message":"Something else.","param":""}}"#;
+    let store = Arc::new(Remembered::default());
+    let (base, _) = serve(vec![
+        json_reply("400 Bad Request", image),
+        json_reply("400 Bad Request", other),
+    ])
+    .await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    for _ in 0..2 {
+        assert!(
+            p.stream(with_files("gpt-6-luna"), CancellationToken::new())
+                .await
+                .is_err()
+        );
+    }
+    let l = low_providers::Provider::input_limits(&p, "gpt-6-luna", None);
+    assert!(l.pdf && l.pdf_detail);
+    assert!(low_providers::Refusals::load(&*store, "chatgpt", "gpt-6-luna").is_empty());
+}
