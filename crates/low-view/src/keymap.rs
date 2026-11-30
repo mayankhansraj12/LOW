@@ -417,6 +417,8 @@ actions! {
         mac ["cmd+0"], other ["ctrl+0"];
     Quit => "app.quit", "Quit", General, true,
         mac ["cmd+q"], other ["ctrl+q"];
+    ForkSession => "session.fork", "Fork this session", General, true,
+        mac [], other [];
     FocusComposer => "composer.focus", "Go to the composer", Session, false,
         mac ["cmd+l"], other ["ctrl+l"];
     StopTurn => "turn.stop", "Stop the turn", Session, false,
@@ -435,6 +437,10 @@ actions! {
         mac ["alt+down"], other ["alt+down"];
     CopyReply => "reply.copy", "Copy the last reply", Session, false,
         mac ["cmd+shift+c"], other ["ctrl+shift+c"];
+    AttachImage => "composer.attach_image", "Attach an image", Session, false,
+        mac ["cmd+shift+i"], other ["ctrl+shift+i"];
+    SendQueuedNow => "queued.send_now", "Send the queued message now", Session, false,
+        mac [], other [];
     AllowOnce => "approval.allow_once", "Allow once", Approvals, false,
         mac ["cmd+enter"], other ["ctrl+enter"];
     AllowAlways => "approval.allow_always", "Always allow", Approvals, false,
@@ -780,6 +786,7 @@ mod tests {
             ("app.zoom_out", General, true, &["cmd+-"], &["ctrl+-"]),
             ("app.zoom_reset", General, true, &["cmd+0"], &["ctrl+0"]),
             ("app.quit", General, true, &["cmd+q"], &["ctrl+q"]),
+            ("session.fork", General, true, &[], &[]),
             ("composer.focus", Session, false, &["cmd+l"], &["ctrl+l"]),
             ("turn.stop", Session, false, &["esc"], &["esc"]),
             ("mode.cycle", Session, false, &["shift+tab"], &["shift+tab"]),
@@ -813,6 +820,14 @@ mod tests {
                 &["cmd+shift+c"],
                 &["ctrl+shift+c"],
             ),
+            (
+                "composer.attach_image",
+                Session,
+                false,
+                &["cmd+shift+i"],
+                &["ctrl+shift+i"],
+            ),
+            ("queued.send_now", Session, false, &[], &[]),
             (
                 "approval.allow_once",
                 Approvals,

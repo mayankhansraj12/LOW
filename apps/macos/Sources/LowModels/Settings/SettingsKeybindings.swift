@@ -76,6 +76,7 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
         SettingsShortcut("app.zoom_out", "Text size: smaller", .general, ["cmd+-"]),
         SettingsShortcut("app.zoom_reset", "Text size: reset", .general, ["cmd+0"]),
         SettingsShortcut("app.quit", "Quit", .general, ["cmd+q"]),
+        SettingsShortcut("session.fork", "Fork this session", .general, []),
         // Session
         SettingsShortcut("composer.focus", "Go to the composer", .session, ["cmd+l"]),
         SettingsShortcut("turn.stop", "Stop the turn", .session, ["esc"]),
@@ -87,6 +88,9 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
             "transcript.prev_user", "Previous message of yours", .session, ["alt+up"]),
         SettingsShortcut("transcript.next_user", "Next message of yours", .session, ["alt+down"]),
         SettingsShortcut("reply.copy", "Copy the last reply", .session, ["cmd+shift+c"]),
+        SettingsShortcut("composer.attach_image", "Attach an image", .session, ["cmd+shift+i"]),
+        SettingsShortcut(
+            "queued.send_now", "Send the queued message now", .session, []),
         // Approvals
         SettingsShortcut("approval.allow_once", "Allow once", .approvals, ["cmd+enter"]),
         SettingsShortcut("approval.allow_always", "Always allow", .approvals, ["cmd+shift+enter"]),

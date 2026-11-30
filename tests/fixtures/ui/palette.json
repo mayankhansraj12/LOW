@@ -116,6 +116,9 @@
               "title": "Stop the turn"
             },
             {
+              "title": "Fork this session"
+            },
+            {
               "title": "Go to the composer"
             },
             {
@@ -129,9 +132,6 @@
             },
             {
               "title": "Copy the last reply"
-            },
-            {
-              "title": "Archive the session"
             }
           ]
         }

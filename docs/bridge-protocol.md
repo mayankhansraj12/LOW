@@ -412,6 +412,8 @@ the app to carry out:
 | `note` | the text | Shows it, e.g. `unknown command /frob (type /help)`. |
 | `quit` | | Closes the session's window or tab. |
 | `switch_ui` | | Switches between the rich view and the terminal view (`/tui`, `/app`, `/gui`). |
+| `skills` | | Shows the skills the session offers (`/skills`; Settings › Skills, `skills.list`). |
+| `fork` | | Forks the session from its last message (`/fork`; `sessions.fork`) and opens the fork. |
 
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and

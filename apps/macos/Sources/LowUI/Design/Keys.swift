@@ -325,6 +325,7 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
     case previousUserMessage = "transcript.prev_user"
     case nextUserMessage = "transcript.next_user"
     case copyReply = "reply.copy"
+    case attachImage = "composer.attach_image"
     case allowOnce = "approval.allow_once"
     case allowAlways = "approval.allow_always"
     case deny = "approval.deny"
@@ -363,6 +364,7 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
         case .previousUserMessage: KeyChord(.up, .option)
         case .nextUserMessage: KeyChord(.down, .option)
         case .copyReply: KeyChord(.character("c"), [.shift, .command])
+        case .attachImage: KeyChord(.character("i"), [.shift, .command])
         case .allowOnce: KeyChord(.enter, .command)
         case .allowAlways: KeyChord(.enter, [.shift, .command])
         case .deny: KeyChord(.backspace, [.shift, .command])

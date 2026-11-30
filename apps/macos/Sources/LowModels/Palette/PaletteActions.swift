@@ -41,6 +41,8 @@ extension PaletteAction {
         PaletteAction("app.zoom_out", "Text size: smaller", icon: "eye", hasShortcut: true),
         PaletteAction("app.zoom_reset", "Text size: reset", icon: "eye", hasShortcut: true),
         PaletteAction("app.quit", "Quit", icon: "close", hasShortcut: true),
+        PaletteAction(
+            "session.fork", "Fork this session", icon: "fork", needs: .session),
         // Session
         PaletteAction(
             "composer.focus", "Go to the composer", icon: "chat", hasShortcut: true,
@@ -66,6 +68,12 @@ extension PaletteAction {
             hasShortcut: true, needs: .session),
         PaletteAction(
             "reply.copy", "Copy the last reply", icon: "copy", hasShortcut: true, needs: .session),
+        PaletteAction(
+            "composer.attach_image", "Attach an image", icon: "image", hasShortcut: true,
+            needs: .session),
+        // A message can be waiting only while a turn runs.
+        PaletteAction(
+            "queued.send_now", "Send the queued message now", icon: "arrow_up", needs: .turn),
         // Approvals
         PaletteAction(
             "approval.allow_once", "Allow once", icon: "check", hasShortcut: true,

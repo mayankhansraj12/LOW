@@ -477,6 +477,15 @@ impl SessionUi {
             }
             Some(UiCommand::Theme(Some(name))) => self.set_theme(&name),
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
+            // Settings › Skills and "Fork from here" come with the app lanes (F5-04, F5-08).
+            Some(UiCommand::Skills) => self.state.note(
+                Level::Info,
+                "the skills list is coming to Settings › Skills",
+            ),
+            Some(UiCommand::Fork) => self.state.note(
+                Level::Info,
+                "forking a session is coming with \"Fork from here\"",
+            ),
             None => {
                 if self.state.busy {
                     self.state.note(

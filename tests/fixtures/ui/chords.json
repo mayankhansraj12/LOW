@@ -6,6 +6,7 @@
   ],
   "chords": [
     {"input": "cmd+k", "canonical": "cmd+k"},
+    {"input": "shift+cmd+i", "canonical": "cmd+shift+i"},
     {"input": "Ctrl+Shift+P", "canonical": "ctrl+shift+p"},
     {"input": "shift+ctrl+tab", "canonical": "ctrl+shift+tab"},
     {"input": "alt+cmd+b", "canonical": "cmd+alt+b"},

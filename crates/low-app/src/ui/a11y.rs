@@ -147,6 +147,25 @@ pub mod names {
     /// Send, while the composer holds a `# ` note.
     pub const REMEMBER: &str = "Remember";
 
+    // The general harness (plan-finish F5).
+    /// A queued row's button that steers the running turn with it.
+    pub const SEND_NOW: &str = "Send now";
+    /// An image chip in the composer or a message.
+    pub const IMAGE: &str = "Image {file name}";
+    /// The composer's add menu entry, with a vision model.
+    pub const ATTACH_IMAGE: &str = "Attach an image";
+    /// A block's handle in the gutter (a click copies it).
+    pub const COPY_REFERENCE: &str = "Copy reference {handle}";
+    /// A reference chip in prose (a link).
+    pub const REFERENCE: &str = "{target}, reference";
+    /// The new-session state's profile choice (a radio group).
+    pub const PROFILE: &str = "Profile";
+    /// The transcript's and the sidebar's menu items.
+    pub const FORK_FROM_HERE: &str = "Fork from here";
+    pub const FORK: &str = "Fork";
+    /// The load sequence (a progress indicator).
+    pub const LOADING: &str = "Loading {model}";
+
     // The Review and Plan tabs and the Usage page (frontier S3).
     /// The hunk bar's Revert.
     pub const REVERT_HUNK: &str = "Revert hunk";
@@ -239,7 +258,7 @@ pub mod names {
     pub const WATERFALL: &str = "Requests of this session";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 144] = [
+    pub const ALL: [&str; 153] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -365,6 +384,15 @@ pub mod names {
         PROVIDER,
         USE_CHATGPT_PLAN,
         REMEMBER,
+        SEND_NOW,
+        IMAGE,
+        ATTACH_IMAGE,
+        COPY_REFERENCE,
+        REFERENCE,
+        PROFILE,
+        FORK_FROM_HERE,
+        FORK,
+        LOADING,
         SPEND,
         TOKENS,
         CACHE,

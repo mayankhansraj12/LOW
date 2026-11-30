@@ -139,8 +139,10 @@ struct SettingsBehaviourTests {
     @Test("the defaults of 7.1 are in one spelling and no two actions share a chord")
     func shortcutDefaults() {
         var seen: [String: String] = [:]
+        // 7.1 leaves these two without a default; the user may give them one.
+        let unbound: Set<String> = ["session.fork", "queued.send_now"]
         for shortcut in SettingsShortcut.all {
-            #expect(!shortcut.defaults.isEmpty, "\(shortcut.action)")
+            #expect(!shortcut.defaults.isEmpty || unbound.contains(shortcut.action), "\(shortcut.action)")
             for chord in shortcut.defaults {
                 #expect(SettingsChord.normalize(chord) == chord, "\(chord)")
                 #expect(seen[chord] == nil, "\(chord): \(shortcut.action) and \(seen[chord] ?? "")")

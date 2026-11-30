@@ -17,6 +17,10 @@ pub enum UiCommand {
     /// `/usage [day|week|month|all|session]`: the apps open the Usage screen on it; the
     /// terminal asks the engine for the text report (`Command::Usage`).
     Usage(String),
+    /// `/skills`: list the skills this session offers (the apps open Settings › Skills).
+    Skills,
+    /// `/fork`: fork this session from its last message and open the fork.
+    Fork,
 }
 
 /// `(command, arguments, description)` for help and completion.
@@ -59,6 +63,12 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "go back n turns, restoring files the agent changed",
     ),
     ("/memory", "reload", "re-read LOW.md / AGENTS.md"),
+    ("/skills", "", "the skills this session offers"),
+    (
+        "/fork",
+        "",
+        "copy this session into a new one and continue there",
+    ),
     ("# <note>", "", "remember a line in this project's LOW.md"),
     (
         "/theme",
@@ -105,6 +115,8 @@ pub const BUILTIN: &[&str] = &[
     "/pin",
     "/unpin",
     "/memory",
+    "/skills",
+    "/fork",
     "/theme",
     "/thinking",
     "/mouse",
@@ -236,6 +248,8 @@ pub fn parse(input: &str) -> Option<UiCommand> {
         "/stats" => op(Op::Command {
             command: Command::Stats,
         }),
+        "/skills" => Some(UiCommand::Skills),
+        "/fork" => Some(UiCommand::Fork),
         "/usage" => match arg {
             "" => Some(UiCommand::Usage("week".into())),
             "day" | "today" => Some(UiCommand::Usage("day".into())),

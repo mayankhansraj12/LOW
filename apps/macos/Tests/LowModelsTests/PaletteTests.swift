@@ -146,9 +146,9 @@ struct PaletteResultsTests {
         #expect(groups.map(\.title) == ["Actions"])
         #expect(
             groups[0].items.map(\.title) == [
-                "Switch theme", "Stop the turn", "Go to the composer", "Rename the session",
-                "Restart the engine", "Open the Review tab", "Copy the last reply",
-                "Archive the session",
+                "Switch theme", "Stop the turn", "Fork this session", "Go to the composer",
+                "Rename the session", "Restart the engine", "Open the Review tab",
+                "Copy the last reply",
             ])
         #expect(groups[0].items[0].matched == [7, 8])
         // More match than the limit shows.
@@ -246,7 +246,10 @@ struct PaletteResultsTests {
     func actionCatalog() {
         let ids = PaletteAction.all.map(\.id)
         #expect(Set(ids).count == ids.count)
-        #expect(PaletteAction.keyboardMap.allSatisfy { $0.hasShortcut })
+        // 7.1 gives these two no default chord, so they show none.
+        let unbound: Set<String> = ["session.fork", "queued.send_now"]
+        #expect(
+            PaletteAction.keyboardMap.allSatisfy { $0.hasShortcut || unbound.contains($0.id) })
         #expect(!PaletteAction.more.contains { $0.hasShortcut })
         #expect(PaletteAction.settingsSections.count == PaletteSetting.sections.count)
         #expect(PaletteSetting.all.first == PaletteSetting("General", "Default view"))

@@ -477,11 +477,74 @@ pub fn token_facts(u: &low_types::Usage) -> Vec<(&'static str, String)> {
     ];
     if u.cache_write > 0 {
         rows.push(("Cache writes", tokens(u.cache_write)));
+    } else if u.cache_write_reported == Some(false) {
+        rows.push(("Cache writes", UNKNOWN.into()));
     }
     if let Some(r) = u.reasoning.filter(|r| *r > 0) {
         rows.push(("Reasoning tokens", tokens(r)));
     }
     rows
+}
+
+/// What a figure reads when nobody knows it: a model's state the host does not report, a
+/// cache write the route does not count. Never 0, never "Stopped".
+pub const UNKNOWN: &str = "—";
+
+/// A count of cache writes: "—" when the route does not report them (`Some(false)`), so
+/// a 0 is not read as none.
+pub fn cache_writes(u: &low_types::Usage) -> String {
+    if u.cache_write == 0 && u.cache_write_reported == Some(false) {
+        UNKNOWN.into()
+    } else {
+        tokens(u.cache_write)
+    }
+}
+
+/// The words of a queued message's button that steers the running turn with it.
+pub const SEND_NOW: &str = "Send now";
+
+/// The words after a figure divided by turns ("4.2K per turn").
+pub const PER_TURN: &str = "per turn";
+
+/// `tokens` over `turns` turns, "4.2K per turn"; `None` without turns.
+pub fn per_turn(total: u64, turns: Option<u64>) -> Option<String> {
+    let turns = turns.filter(|t| *t > 0)?;
+    Some(format!("{} {PER_TURN}", tokens(total / turns)))
+}
+
+/// What a load stage is doing, in the words after the model's name.
+pub fn load_stage_words(stage: low_types::LoadStage) -> &'static str {
+    use low_types::LoadStage as S;
+    match stage {
+        S::Start => "starting the server",
+        S::Read => "reading the model",
+        S::Weights => "loading the weights",
+        S::Setup => "setting up the model",
+        S::Warm => "warming up",
+    }
+}
+
+/// The load sequence's words (ui-spec.md 5.10): "Loading bonsai-2.5-27b · about 9 s left"
+/// when the host knows the time left, else the stage and the time so far ("Loading
+/// bonsai-2.5-27b · reading the model · 3 s"), else only the time so far. `elapsed_secs`
+/// counts from the load's start. `tests/fixtures/ui/load-format.json` has the cases.
+pub fn load_line(
+    model: &str,
+    stage: Option<low_types::LoadStage>,
+    eta_ms: Option<u64>,
+    elapsed_secs: f64,
+) -> String {
+    if let Some(ms) = eta_ms {
+        return format!(
+            "Loading {model} · about {} left",
+            estimate(ms as f64 / 1000.0)
+        );
+    }
+    let so_far = estimate(elapsed_secs.max(0.0));
+    match stage {
+        Some(st) => format!("Loading {model} · {} · {so_far}", load_stage_words(st)),
+        None => format!("Loading {model} · {so_far}"),
+    }
 }
 
 /// The status line for an activity, `elapsed` seconds after it began (`phase_since`).
@@ -1628,6 +1691,60 @@ mod tests {
         let late = 1_794_526_200;
         assert_eq!(relative(now, late, 0), "12 Nov");
         assert_eq!(relative(now, late, 7200), "13 Nov");
+    }
+
+    /// The load sequence's words are `tests/fixtures/ui/load-format.json`'s (the Mac app
+    /// checks the same cases; LOW_BLESS=1 writes the outputs).
+    #[test]
+    fn load_words_are_the_fixture_s() {
+        let path = ui_fixture("load-format.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut wrong = Vec::new();
+        for c in doc["stages"].as_array_mut().unwrap() {
+            let stage: low_types::LoadStage = serde_json::from_value(c["stage"].clone()).unwrap();
+            if bless_or_check(c, "words", load_stage_words(stage).into()) {
+                wrong.push(format!("{stage:?}"));
+            }
+        }
+        for c in doc["lines"].as_array_mut().unwrap() {
+            let stage = serde_json::from_value(c["stage"].clone()).unwrap();
+            let got = load_line(
+                c["model"].as_str().unwrap(),
+                stage,
+                c["eta_ms"].as_u64(),
+                c["elapsed_s"].as_f64().unwrap(),
+            );
+            if bless_or_check(c, "text", got.into()) {
+                wrong.push(c["case"].to_string());
+            }
+        }
+        for c in doc["per_turn"].as_array_mut().unwrap() {
+            let got = per_turn(c["total"].as_u64().unwrap(), c["turns"].as_u64());
+            if bless_or_check(c, "text", serde_json::json!(got)) {
+                wrong.push(c["total"].to_string());
+            }
+        }
+        write_blessed(&path, &doc);
+        assert!(wrong.is_empty(), "differ from load-format.json: {wrong:?}");
+        assert_eq!(SEND_NOW, doc["send_now"]);
+        assert_eq!(UNKNOWN, doc["unknown"]);
+    }
+
+    #[test]
+    fn an_unreported_cache_write_reads_as_unknown() {
+        let mut u = low_types::Usage {
+            input: 10,
+            output: 2,
+            ..Default::default()
+        };
+        assert_eq!(cache_writes(&u), "0");
+        assert!(!token_facts(&u).iter().any(|(k, _)| *k == "Cache writes"));
+        u.cache_write_reported = Some(false);
+        assert_eq!(cache_writes(&u), "—");
+        assert!(token_facts(&u).contains(&("Cache writes", "—".to_string())));
+        u.cache_write = 1_200;
+        assert_eq!(cache_writes(&u), "1.2K");
     }
 
     /// The chat's token words say input, output and cached as usage-format.json does

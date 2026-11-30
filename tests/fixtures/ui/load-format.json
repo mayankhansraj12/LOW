@@ -1,0 +1,99 @@
+{
+  "about": "The load sequence's words (ui-spec.md 5.10; low_view::format::load_line, load_stage_words, per_turn). The Mac app checks the same cases. LOW_BLESS=1 cargo test -p low-view --lib format:: rewrites the outputs.",
+  "lines": [
+    {
+      "case": "a recorded load, nine seconds left",
+      "elapsed_s": 4.0,
+      "eta_ms": 9000,
+      "model": "bonsai-2.5-27b",
+      "stage": "weights",
+      "text": "Loading bonsai-2.5-27b · about 9 s left"
+    },
+    {
+      "case": "a recorded load, under a second left",
+      "elapsed_s": 12.6,
+      "eta_ms": 400,
+      "model": "bonsai-2.5-27b",
+      "stage": "warm",
+      "text": "Loading bonsai-2.5-27b · about 1 s left"
+    },
+    {
+      "case": "a recorded load, over a minute left",
+      "elapsed_s": 1.0,
+      "eta_ms": 95000,
+      "model": "qwen3.6-35b-a3b",
+      "stage": "read",
+      "text": "Loading qwen3.6-35b-a3b · about 1.6 min left"
+    },
+    {
+      "case": "no record: the stage and the time so far",
+      "elapsed_s": 3.2,
+      "eta_ms": null,
+      "model": "bonsai-2.5-27b",
+      "stage": "read",
+      "text": "Loading bonsai-2.5-27b · reading the model · 3 s"
+    },
+    {
+      "case": "no record, device setup",
+      "elapsed_s": 7.0,
+      "eta_ms": null,
+      "model": "granite-4.2-8b",
+      "stage": "setup",
+      "text": "Loading granite-4.2-8b · setting up the model · 7 s"
+    },
+    {
+      "case": "no stage yet",
+      "elapsed_s": 0.4,
+      "eta_ms": null,
+      "model": "granite-4.2-3b",
+      "stage": null,
+      "text": "Loading granite-4.2-3b · 1 s"
+    }
+  ],
+  "per_turn": [
+    {
+      "text": "4.2K per turn",
+      "total": 42000,
+      "turns": 10
+    },
+    {
+      "text": "225 per turn",
+      "total": 900,
+      "turns": 4
+    },
+    {
+      "text": null,
+      "total": 5000,
+      "turns": 0
+    },
+    {
+      "text": null,
+      "total": 5000,
+      "turns": null
+    }
+  ],
+  "send_now": "Send now",
+  "stages": [
+    {
+      "stage": "start",
+      "words": "starting the server"
+    },
+    {
+      "stage": "read",
+      "words": "reading the model"
+    },
+    {
+      "stage": "weights",
+      "words": "loading the weights"
+    },
+    {
+      "stage": "setup",
+      "words": "setting up the model"
+    },
+    {
+      "stage": "warm",
+      "words": "warming up"
+    }
+  ],
+  "unknown": "—"
+}

@@ -114,8 +114,8 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         _ => c.text.clone(),
     };
     Cell {
-        handle: None,
-        images: 0,
+        handle: c.handle.map(|h| h.to_string()),
+        images: c.images,
         index: u32::try_from(index).unwrap_or(u32::MAX),
         version: 0,
         kind,

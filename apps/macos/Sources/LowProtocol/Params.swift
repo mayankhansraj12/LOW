@@ -284,6 +284,10 @@ public enum SendAction: String, WireEnum {
     case switchUi = "switch_ui"
     /// `/usage`: open the Usage screen; `arg` is the range, or `session`.
     case usage
+    /// `/skills`: show the skills the session offers (Settings › Skills).
+    case skills
+    /// `/fork`: fork the session from its last message and open the fork.
+    case fork
     case unknown
 }
 

@@ -171,6 +171,25 @@ public enum A11y {
     /// Send, while the composer holds a `# ` note.
     public static let remember = "Remember"
 
+    // The general harness (plan-finish F5).
+    /// A queued row's button that steers the running turn with it.
+    public static let sendNow = "Send now"
+    /// An image chip in the composer or a message.
+    public static let imageTemplate = "Image {file name}"
+    /// The composer's add menu entry, with a vision model.
+    public static let attachAnImage = "Attach an image"
+    /// A block's handle in the gutter.
+    public static let copyReferenceTemplate = "Copy reference {handle}"
+    /// A reference chip in prose.
+    public static let referenceTemplate = "{target}, reference"
+    /// The new-session state's profile choice.
+    public static let profile = "Profile"
+    /// The transcript's and the sidebar's menu items.
+    public static let forkFromHere = "Fork from here"
+    public static let fork = "Fork"
+    /// The load sequence.
+    public static let loadingTemplate = "Loading {model}"
+
     // The Review and Plan tabs and the Usage page (frontier S3).
     /// The hunk bar's Revert.
     public static let revertHunk = "Revert hunk"
@@ -282,7 +301,9 @@ public enum A11y {
         search, results, terminalView, backToSessions, general, appearance, providers, permissions,
         mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
         stepperTemplate, localModelsView, installed, catalog, downloads, running, thisComputer,
-        modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, spend, tokens, cache,
+        modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow, imageTemplate,
+        attachAnImage, copyReferenceTemplate, referenceTemplate, profile, forkFromHere, fork,
+        loadingTemplate, spend, tokens, cache,
         speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
     ]

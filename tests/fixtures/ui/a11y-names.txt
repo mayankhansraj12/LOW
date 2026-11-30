@@ -123,6 +123,15 @@ This computer
 {provider}
 Use your ChatGPT plan
 Remember
+Send now
+Image {file name}
+Attach an image
+Copy reference {handle}
+{target}, reference
+Profile
+Fork from here
+Fork
+Loading {model}
 Spend
 Tokens
 Cache

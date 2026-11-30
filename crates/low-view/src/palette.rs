@@ -529,6 +529,7 @@ const KEYED: &[(Action, &str, Need)] = &[
     (Action::ZoomOut, "eye", Need::Nothing),
     (Action::ZoomReset, "eye", Need::Nothing),
     (Action::Quit, "close", Need::Nothing),
+    (Action::ForkSession, "fork", Need::Session),
     (Action::FocusComposer, "chat", Need::Session),
     (Action::StopTurn, "stop", Need::Turn),
     (Action::CycleMode, "shield", Need::Session),
@@ -538,6 +539,9 @@ const KEYED: &[(Action, &str, Need)] = &[
     (Action::PreviousMessage, "arrow_up", Need::Session),
     (Action::NextMessage, "arrow_down", Need::Session),
     (Action::CopyReply, "copy", Need::Session),
+    (Action::AttachImage, "image", Need::Session),
+    // A message can be waiting only while a turn runs.
+    (Action::SendQueuedNow, "arrow_up", Need::Turn),
     (Action::AllowOnce, "check", Need::Approval),
     (Action::AllowAlways, "shield", Need::Approval),
     (Action::Deny, "close", Need::Approval),
@@ -1263,7 +1267,8 @@ mod tests {
     fn a_query_after_the_angle_bracket_lists_only_actions() {
         let f = fixture();
         let r = results(&f.sources(Some("s1")), ">th", None);
-        // Seventeen actions match; the eight best are listed, equal scores in their order.
+        // More than eight actions match; the eight best are listed, equal scores in their
+        // order.
         assert_eq!(
             r.outline(),
             [(
@@ -1271,12 +1276,12 @@ mod tests {
                 vec![
                     "Switch theme",
                     "Stop the turn",
+                    "Fork this session",
                     "Go to the composer",
                     "Rename the session",
                     "Restart the engine",
                     "Open the Review tab",
                     "Copy the last reply",
-                    "Archive the session",
                 ]
             )]
         );

@@ -389,8 +389,11 @@ struct ShellViewTests {
         // What the host or another package does, the shell leaves alone.
         #expect(PaletteRoute.of(.session("s1")) == .none)
         // An action with a step never arrives: its choice does.
+        // The finish round's three are routed by the session and shell lanes (plan-finish
+        // F5-05, F5-07, F5-08); until then they are listed and do nothing.
+        let pending: Set<String> = ["session.fork", "composer.attach_image", "queued.send_now"]
         let unserved = PaletteAction.all.filter { $0.step == nil }.map(\.id).filter {
-            PaletteRoute.of(.action($0)) == .none
+            PaletteRoute.of(.action($0)) == .none && !pending.contains($0)
         }
         #expect(unserved.isEmpty)
         #expect(PaletteRoute.of(.action("transcript.prev_user")) == .session(.previousUserMessage))

@@ -346,6 +346,11 @@ fn normalise(v: &mut Value) {
             if o.contains_key("k") && o.contains_key("t") {
                 o.remove("c");
             }
+            // A cell without its handle (`#1`, `#1.2`): handles are checked by
+            // `harness.jsonl` and `low_view::state`'s tests; these fixtures predate them.
+            if o.contains_key("index") && o.contains_key("kind") && o.contains_key("version") {
+                o.remove("handle");
+            }
             // Code: one plain span, whatever classes the host gave it. The classes are tested
             // against the shared vectors in `md.rs`; a fixture's classes show the shape.
             if o.get("kind").and_then(Value::as_str) == Some("code")

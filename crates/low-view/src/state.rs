@@ -3,7 +3,7 @@
 use crate::markdown::{self, MdBlock};
 use low_types::{
     Attachment, BlockKind, Compaction, ContentBlock, ContextMeter, EpochReason, Event,
-    FileChangeSummary, Level, Origin, Pending, PermissionMode, Pin, QueuedMessage,
+    FileChangeSummary, Handle, Level, Origin, Pending, PermissionMode, Pin, QueuedMessage,
     ReadProgressInfo, ReasoningControl, ReasoningLevel, ServerEvent, SessionInfo, SessionStats,
     Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
 };
@@ -56,6 +56,14 @@ pub struct Cell {
     /// Tool cells: what the call does in the model's words (`bash`'s `description`), the
     /// row's label in place of its title's verb and argument. `None` when it has none.
     pub label: Option<String>,
+    /// The cell's reference (plan-frontier 3.5): `#6` on turn 6's user and answer cells,
+    /// `#6.3` on its third tool call. `None` for other cells and for a steered message.
+    pub handle: Option<Handle>,
+    /// User cells: how many images the message carried (its image chips).
+    pub images: u32,
+    /// A user cell the user steered the running turn with ("Send now", `Shown.steer`): it
+    /// sits after the step's tool results and cannot be rewound to on its own.
+    pub steered: bool,
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
     /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
@@ -136,6 +144,9 @@ impl Cell {
             elapsed_ms: None,
             lines: 0,
             label: None,
+            handle: None,
+            images: 0,
+            steered: false,
             open_line: false,
             md_tail: markdown::Tail::default(),
         }
@@ -240,17 +251,27 @@ pub struct AppState {
     pub profile: Option<String>,
     /// Whether the model reads images; `None` when not known (offer none).
     pub vision: Option<bool>,
+    /// The turn the cells reached, and the ids of its tool calls in the order the model
+    /// made them: a call's handle is its place there (`#turn.n`).
+    turn: u32,
+    turn_calls: Vec<String>,
     /// The model's price, when one applies.
     pub price: Option<low_types::Rate>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
 /// server's own projection is read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Loading {
     pub model: String,
     pub needed_mib: Option<u64>,
     pub budget_mib: Option<u64>,
+    /// The stage reached (`ServerEvent::Stage`); `None` before the first.
+    pub stage: Option<low_types::LoadStage>,
+    /// The share of the load done, 0 to 1, against the last recorded load of the model.
+    pub progress: Option<f32>,
+    /// The time left against the same record.
+    pub eta_ms: Option<u64>,
 }
 
 /// First text block of a user message (reminders are separate blocks and not shown).
@@ -281,6 +302,20 @@ fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
     }
     let mut c = Cell::new(CellKind::User, text);
     c.attachments = item.shown.attachments.clone();
+    c.images = item.shown.images;
+    if item.origin == Origin::User {
+        c.handle = Some(Handle::turn(item.turn));
+    }
+    Some(c)
+}
+
+/// The user cell of a message steered into a step ([`low_types::Shown::steer`]).
+fn steered_cell(text: &str) -> Option<Cell> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut c = Cell::new(CellKind::User, text);
+    c.steered = true;
     Some(c)
 }
 
@@ -326,6 +361,8 @@ impl AppState {
             price: snap.price.clone(),
             profile: snap.profile.clone(),
             vision: snap.vision,
+            turn: 0,
+            turn_calls: Vec::new(),
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -394,6 +431,7 @@ impl AppState {
                 "earlier conversation compacted",
             )),
             Origin::Assistant => {
+                self.note_calls(item);
                 let mut timed = item.shown.reasoning_ms.iter().copied();
                 for (at, b) in item.message.content.iter().enumerate() {
                     match b {
@@ -410,7 +448,9 @@ impl AppState {
                             }
                         }
                         ContentBlock::Text { text } if !text.trim().is_empty() => {
-                            self.push(Cell::new(CellKind::Assistant, text.clone()))
+                            let mut c = Cell::new(CellKind::Assistant, text.clone());
+                            c.handle = Some(Handle::turn(item.turn));
+                            self.push(c)
                         }
                         ContentBlock::ToolUse {
                             id, name, input, ..
@@ -425,6 +465,7 @@ impl AppState {
                             );
                             c.summary = kept.map(|t| t.summary.clone());
                             c.label = kept.and_then(|t| t.label.clone());
+                            c.handle = self.call_handle(id);
                             c.call = Some(id.clone());
                             self.push(c);
                         }
@@ -432,9 +473,42 @@ impl AppState {
                     }
                 }
             }
-            Origin::ToolResults => self.attach_results(&item.message),
+            Origin::ToolResults => {
+                self.attach_results(&item.message);
+                if let Some(c) = item.shown.steer.as_deref().and_then(steered_cell) {
+                    self.push(c);
+                }
+            }
             Origin::Reminder | Origin::Pin | Origin::Control => {}
         }
+    }
+
+    /// Learn the tool calls of an answer, in order, for their handles; a new turn starts
+    /// the count again.
+    fn note_calls(&mut self, item: &low_types::TranscriptItem) {
+        if item.turn != self.turn {
+            self.turn = item.turn;
+            self.turn_calls.clear();
+        }
+        for b in &item.message.content {
+            if let ContentBlock::ToolUse { id, .. } = b
+                && !self.turn_calls.contains(id)
+            {
+                self.turn_calls.push(id.clone());
+            }
+        }
+    }
+
+    /// The handle of tool call `call` of the current turn, once its answer is known.
+    fn call_handle(&self, call: &str) -> Option<Handle> {
+        let at = self.turn_calls.iter().position(|c| c == call)?;
+        let n = u32::try_from(at + 1).ok()?;
+        (self.turn > 0).then(|| Handle::call(self.turn, n))
+    }
+
+    /// The handle of an answer cell of the current turn.
+    fn turn_handle(&self) -> Option<Handle> {
+        (self.turn > 0).then(|| Handle::turn(self.turn))
     }
 
     fn attach_results(&mut self, m: &low_types::Message) {
@@ -446,6 +520,12 @@ impl AppState {
             } = b
             {
                 let text = clean(&result_text(content)).into_owned();
+                // The model reads the result's handle on its first line; the cell shows
+                // the result without it.
+                let text = match Handle::strip(&text) {
+                    (Some(_), rest) => rest.to_string(),
+                    (None, _) => text,
+                };
                 if let Some(i) = self
                     .cells
                     .iter()
@@ -518,7 +598,11 @@ impl AppState {
     pub fn apply(&mut self, ev: &Event) {
         self.generation += 1;
         match ev {
-            Event::TurnStarted { .. } => {
+            Event::TurnStarted { turn } => {
+                if *turn != self.turn {
+                    self.turn = *turn;
+                    self.turn_calls.clear();
+                }
                 self.busy = true;
                 self.shell = None;
                 self.set_phase(Phase::Reading);
@@ -560,6 +644,7 @@ impl AppState {
                     BlockKind::Text => {
                         let mut c = Cell::new(CellKind::Assistant, "");
                         c.streaming = true;
+                        c.handle = self.turn_handle();
                         self.push(c);
                         self.set_phase(Phase::Writing);
                     }
@@ -572,6 +657,7 @@ impl AppState {
                     None => {
                         let mut c = Cell::new(CellKind::Assistant, "");
                         c.streaming = true;
+                        c.handle = self.turn_handle();
                         self.push(c);
                         self.cells.len() - 1
                     }
@@ -601,6 +687,7 @@ impl AppState {
                     }
                 }
                 Origin::Assistant => {
+                    self.note_calls(item);
                     // The last answer cell that streamed until now, if any.
                     let mut streamed = None;
                     let mut saw_thinking = false;
@@ -657,10 +744,17 @@ impl AppState {
                         }
                     }
                     if !saw_text && !text.trim().is_empty() {
-                        self.push(Cell::new(CellKind::Assistant, text));
+                        let mut c = Cell::new(CellKind::Assistant, text);
+                        c.handle = Some(Handle::turn(item.turn));
+                        self.push(c);
                     }
                 }
-                Origin::ToolResults => self.attach_results(&item.message),
+                Origin::ToolResults => {
+                    self.attach_results(&item.message);
+                    if let Some(c) = item.shown.steer.as_deref().and_then(steered_cell) {
+                        self.push(c);
+                    }
+                }
                 Origin::Summary => self.push(Cell::new(
                     CellKind::Divider,
                     "earlier conversation compacted",
@@ -691,6 +785,10 @@ impl AppState {
                 let mut c = Cell::new(CellKind::Tool, "");
                 c.title = title.clone();
                 c.label = label.clone();
+                // The user's own `!` command is not one of the turn's calls.
+                if self.shell.as_deref() != Some(call.as_str()) {
+                    c.handle = self.call_handle(call);
+                }
                 c.call = Some(call.clone());
                 c.streaming = true;
                 self.push(c);
@@ -894,6 +992,9 @@ impl AppState {
                     model: model.clone(),
                     needed_mib: None,
                     budget_mib: None,
+                    stage: None,
+                    progress: None,
+                    eta_ms: None,
                 });
             }
             ServerEvent::Projection {
@@ -906,7 +1007,18 @@ impl AppState {
                 }
             }
             ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => self.loading = None,
-            ServerEvent::Log { .. } | ServerEvent::Stage { .. } => {}
+            ServerEvent::Stage {
+                stage,
+                progress,
+                eta_ms,
+            } => {
+                if let Some(l) = &mut self.loading {
+                    l.stage = Some(*stage);
+                    l.progress = *progress;
+                    l.eta_ms = *eta_ms;
+                }
+            }
+            ServerEvent::Log { .. } => {}
         }
     }
 
@@ -1024,6 +1136,163 @@ mod tests {
             tokens: TokenCount::default(),
             shown: Default::default(),
         }
+    }
+
+    fn answer(turn: u32, calls: &[&str]) -> TranscriptItem {
+        let mut content = vec![ContentBlock::Text {
+            text: "Looking.".into(),
+        }];
+        for c in calls {
+            content.push(ContentBlock::ToolUse {
+                id: (*c).into(),
+                name: "read".into(),
+                input: serde_json::json!({"path": "a.rs"}),
+                raw: None,
+            });
+        }
+        let mut it = item(Origin::Assistant, Message::new(Role::Assistant, content));
+        it.turn = turn;
+        it
+    }
+
+    fn results(turn: u32, calls: &[(&str, &str)], steer: Option<&str>) -> TranscriptItem {
+        let content = calls
+            .iter()
+            .map(|(id, text)| ContentBlock::ToolResult {
+                tool_use_id: (*id).into(),
+                content: vec![low_types::ResultPart::text(*text)],
+                is_error: false,
+            })
+            .collect();
+        let mut it = item(Origin::ToolResults, Message::new(Role::User, content));
+        it.turn = turn;
+        it.shown.steer = steer.map(str::to_string);
+        it
+    }
+
+    fn handles(s: &AppState) -> Vec<(CellKind, Option<String>)> {
+        s.cells
+            .iter()
+            .map(|c| (c.kind, c.handle.map(|h| h.to_string())))
+            .collect()
+    }
+
+    #[test]
+    fn replayed_cells_carry_their_handles_and_a_steered_message_follows_its_step() {
+        let mut user = item(Origin::User, Message::user_text("Read the files"));
+        user.turn = 2;
+        user.shown.images = 2;
+        let mut snap = snap();
+        snap.items = vec![
+            user,
+            answer(2, &["c1", "c2"]),
+            results(
+                2,
+                &[("c1", "[#2.1]\nfn main() {}"), ("c2", "no handle here")],
+                Some("Only main, please"),
+            ),
+            answer(2, &["c3"]),
+        ];
+        let s = AppState::new(&snap, false);
+        use CellKind::*;
+        let h = |k, v: Option<&str>| (k, v.map(str::to_string));
+        assert_eq!(
+            handles(&s),
+            [
+                h(User, Some("#2")),
+                h(Assistant, Some("#2")),
+                h(Tool, Some("#2.1")),
+                h(Tool, Some("#2.2")),
+                h(User, None),
+                h(Assistant, Some("#2")),
+                h(Tool, Some("#2.3")),
+            ]
+        );
+        assert_eq!(s.cells[0].images, 2);
+        assert_eq!(
+            s.cells[2].text, "fn main() {}",
+            "the handle line is not shown"
+        );
+        assert_eq!(s.cells[3].text, "no handle here");
+        assert!(s.cells[4].steered && s.cells[4].item.is_none());
+        assert_eq!(s.cells[4].text, "Only main, please");
+    }
+
+    #[test]
+    fn live_cells_get_the_same_handles_and_a_new_turn_counts_again() {
+        let mut s = AppState::new(&snap(), false);
+        let mut user = item(Origin::User, Message::user_text("go"));
+        user.turn = 3;
+        s.apply(&Event::ItemCommitted(user));
+        s.apply(&Event::TurnStarted { turn: 3 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+            note: false,
+        });
+        s.apply(&Event::TextDelta {
+            index: 0,
+            text: "Looking.".into(),
+        });
+        s.apply(&Event::ItemCommitted(answer(3, &["a", "b"])));
+        for call in ["a", "b"] {
+            s.apply(&Event::ToolStarted {
+                call: call.into(),
+                name: "read".into(),
+                title: "read a.rs".into(),
+                label: None,
+            });
+        }
+        s.apply(&Event::ItemCommitted(results(
+            3,
+            &[("a", "[#3.1]\nok"), ("b", "[#3.2]\nok")],
+            Some("and b.rs"),
+        )));
+        s.apply(&Event::TurnStarted { turn: 4 });
+        s.apply(&Event::ItemCommitted(answer(4, &["c"])));
+        s.apply(&Event::ToolStarted {
+            call: "c".into(),
+            name: "read".into(),
+            title: "read c.rs".into(),
+            label: None,
+        });
+        use CellKind::*;
+        let h = |k, v: Option<&str>| (k, v.map(str::to_string));
+        assert_eq!(
+            handles(&s),
+            [
+                h(User, Some("#3")),
+                h(Assistant, Some("#3")),
+                h(Tool, Some("#3.1")),
+                h(Tool, Some("#3.2")),
+                h(User, None),
+                h(Assistant, Some("#4")),
+                h(Tool, Some("#4.1")),
+            ]
+        );
+        assert_eq!(s.cells[2].text, "ok");
+        assert!(s.cells[4].steered);
+    }
+
+    #[test]
+    fn the_profile_and_vision_come_from_the_snapshot_and_a_load_reports_its_stage() {
+        let mut snap = snap();
+        snap.profile = Some("research".into());
+        snap.vision = Some(true);
+        let mut s = AppState::new(&snap, false);
+        assert_eq!(s.profile.as_deref(), Some("research"));
+        assert_eq!(s.vision, Some(true));
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        s.apply(&Event::Server(ServerEvent::Stage {
+            stage: low_types::LoadStage::Weights,
+            progress: Some(0.25),
+            eta_ms: Some(9_000),
+        }));
+        let l = s.loading.clone().unwrap();
+        assert_eq!(l.stage, Some(low_types::LoadStage::Weights));
+        assert_eq!((l.progress, l.eta_ms), (Some(0.25), Some(9_000)));
+        s.apply(&Event::Server(ServerEvent::Ready { ctx: 1, port: 2 }));
+        assert_eq!(s.loading, None);
     }
 
     #[test]
@@ -1774,6 +2043,9 @@ mod tests {
         assert_eq!(
             s.loading,
             Some(Loading {
+                eta_ms: None,
+                progress: None,
+                stage: None,
                 model: "m".into(),
                 needed_mib: None,
                 budget_mib: None

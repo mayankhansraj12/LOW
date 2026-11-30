@@ -649,6 +649,15 @@ impl App {
                 }
             }
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
+            // The terminal's lists of skills and its fork are CLI-TUI's (F4-15, F5-09).
+            Some(UiCommand::Skills) => self.state.note(
+                Level::Info,
+                "the skills list is not in the terminal yet; see Settings › Skills in the app",
+            ),
+            Some(UiCommand::Fork) => self.state.note(
+                Level::Info,
+                "forking is not in the terminal yet; `low sessions fork ID` will do it",
+            ),
             None => {
                 let text = text
                     .strip_prefix('/')

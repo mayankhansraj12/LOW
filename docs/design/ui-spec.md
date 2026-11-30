@@ -4582,7 +4582,6 @@ Braces mark the parts that vary.
 | Profile choice | radio group | Profile | the chosen profile's name |
 | Fork from here, Fork | menu item | Fork from here; Fork | |
 | Load sequence | progress indicator | Loading {model} | "{stage}, about {n} seconds left" or "{stage}, {n} seconds" |
-| Stat tile | group | {label} | "{value}, {note}" |
 | Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric (Speed has none: it opens "Speed by who pays") |
 | The chart's metric | radio group; radios | Chart; Cost, Tokens, Cache, Requests | checked |
 | The chart's stacking | radio group; radios | Stack by; None, Model, Project, Kind | checked |

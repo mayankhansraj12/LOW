@@ -119,12 +119,13 @@ pub(crate) fn style_bits(s: md::SpanStyle) -> u8 {
 }
 
 fn span(s: &md::Span) -> Span {
+    let reference = s.reference.as_ref();
     Span {
         t: s.text.clone(),
-        s: style_bits(s.style),
+        s: style_bits(s.style) | reference.map_or(0, |_| wire::style::REF),
         // Syntax classes are for code blocks only.
         c: None,
-        href: s.href.clone(),
+        href: reference.map(md::Ref::href).or_else(|| s.href.clone()),
     }
 }
 
@@ -211,6 +212,7 @@ mod tests {
             let spans = code
                 .split('\n')
                 .map(|l| md::Span {
+                    reference: None,
                     text: l.to_string(),
                     style: md::SpanStyle::default(),
                     href: None,

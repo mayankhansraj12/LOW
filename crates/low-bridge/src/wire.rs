@@ -864,6 +864,10 @@ pub enum SendAction {
     /// `/usage`: open the Usage screen; `arg` is the range (`day`, `week`, `month`,
     /// `all`) or `session` (this session's drill-down).
     Usage,
+    /// `/skills`: show the skills the session offers (Settings › Skills, `skills.list`).
+    Skills,
+    /// `/fork`: fork the session from its last message (`sessions.fork`) and open it.
+    Fork,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

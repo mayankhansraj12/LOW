@@ -18,6 +18,42 @@ pub struct Span {
     /// Where a link goes, on link text: the destination as written (reference links
     /// resolved), with `mailto:` before an email address written as `<name@host>`.
     pub href: Option<String>,
+    /// A reference in prose (plan-frontier 3.5): `path:line` or `#6.3`, drawn as a chip.
+    /// Found by [`detect_refs`]; never inside code spans or links.
+    pub reference: Option<Ref>,
+}
+
+/// What a reference in prose names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefKind {
+    /// A turn or a tool call of the session: `#6`, `#6.3`.
+    Handle,
+    /// A file, or a line of it: `src/lexer.rs:40`.
+    Path,
+}
+
+/// A reference in prose: its kind and what it names as written (`#6.3`,
+/// `src/lexer.rs:40`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Ref {
+    pub kind: RefKind,
+    pub target: String,
+}
+
+impl Ref {
+    /// The link the wire carries for it: `low:#6.3`, `low:file:src/lexer.rs:40`.
+    pub fn href(&self) -> String {
+        match self.kind {
+            RefKind::Handle => format!("low:{}", self.target),
+            RefKind::Path => format!("low:file:{}", self.target),
+        }
+    }
+}
+
+/// Split the references out of a block's prose spans into spans of their own, with
+/// [`Span::reference`] set (HOST, F5-06). Until then it finds nothing and changes nothing.
+pub fn detect_refs(spans: &mut Vec<Span>) {
+    let _ = spans;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +118,7 @@ fn push_span(spans: &mut Vec<Span>, t: &str, style: SpanStyle, href: &Option<Str
     match spans.last_mut() {
         Some(last) if last.style == style && last.href == *href => last.text.push_str(t),
         _ => spans.push(Span {
+            reference: None,
             text: t.to_string(),
             style,
             href: href.clone(),
@@ -314,6 +351,7 @@ fn code_block(lang: String, code: &str) -> MdBlock {
             .trim_end_matches('\n')
             .split('\n')
             .map(|l| Span {
+                reference: None,
                 text: l.to_string(),
                 style,
                 href: None,

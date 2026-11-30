@@ -755,6 +755,8 @@ impl Ctx {
             Some(UiCommand::Rewind(n)) => (SendAction::Rewind, Some(n.to_string())),
             Some(UiCommand::Note(text)) => (SendAction::Note, Some(text)),
             Some(UiCommand::Usage(range)) => (SendAction::Usage, Some(range)),
+            Some(UiCommand::Skills) => (SendAction::Skills, None),
+            Some(UiCommand::Fork) => (SendAction::Fork, None),
         };
         Reply::ok(&SendResult { action, arg })
     }
