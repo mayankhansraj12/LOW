@@ -293,6 +293,8 @@ struct Inner {
     update_api: Option<String>,
     /// The usage history's reader (`usage.*`).
     pub(crate) usage: Arc<crate::usage::Store>,
+    /// The attached files' store, shared by every session.
+    files: Arc<crate::attach::Store>,
     /// Where "Check for latest prices" asks.
     pub(crate) prices_url: Option<String>,
     /// Whether Allow everything is confirmed, by project folder: one flag each, shared
@@ -775,6 +777,7 @@ impl Host {
         });
         let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
         let usage = Arc::new(crate::usage::Store::open(&cfg.paths));
+        let files = crate::attach::Store::open(&cfg.paths, &config.lock().unwrap().attachments);
         let host = Host {
             inner: Arc::new(Inner {
                 paths: cfg.paths,
@@ -798,6 +801,7 @@ impl Host {
                 shared,
                 update_api: cfg.update_api,
                 usage,
+                files,
                 prices_url: cfg.prices_url,
                 allow_all: Mutex::new(HashMap::new()),
             }),
@@ -1199,6 +1203,11 @@ impl Host {
     /// The usage history's reader (`host_usage.rs`).
     pub fn usage_store(&self) -> Arc<crate::usage::Store> {
         self.inner.usage.clone()
+    }
+
+    /// The attached files' store (plan-attachments 4.3), shared by every session.
+    pub fn files(&self) -> Arc<crate::attach::Store> {
+        self.inner.files.clone()
     }
 
     /// The prices address a test gave ([`HostConfig::prices_url`]).
@@ -1913,6 +1922,7 @@ impl Host {
             models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
             resume_kind,
+            files: Some(self.inner.files.clone()),
             ..wiring::extras(&ec, &self.inner.shared)
         };
         Ok((engine::spawn_with(ec, extras), label, models))

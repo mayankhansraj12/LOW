@@ -69,6 +69,9 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["profiles", "default"] => Value::String(String::new()),
         ["skills", "disabled"] => Value::Array(Vec::new()),
         ["tools", "web_search"] => Value::Bool(true),
+        ["attachments", "image_detail" | "pdf"] => Value::String(String::new()),
+        ["attachments", "strip_metadata"] => Value::Bool(true),
+        ["attachments", "max_file_mb" | "keep_days"] => Value::from(0),
         ["mcp", "servers", ..] => return Err(unknown()),
         _ => {
             let defaults = serde_json::to_value(Config::default()).expect("the config serialises");
@@ -605,6 +608,18 @@ mod tests {
             s("sandbox.network"),
             Ok((Some("sandbox".into()), "network".into(), false))
         );
+        for key in [
+            "image_detail",
+            "pdf",
+            "strip_metadata",
+            "max_file_mb",
+            "keep_days",
+        ] {
+            assert_eq!(
+                s(&format!("attachments.{key}")),
+                Ok((Some("attachments".into()), key.into(), false))
+            );
+        }
         for bad in [
             "mcp.servers.files.command",
             "mcp.servers.files",
@@ -617,6 +632,7 @@ mod tests {
             "default model",
             "local.models.0.id",
             "keys",
+            "attachments.frobnicate",
         ] {
             assert!(locate(bad).is_err(), "{bad}");
         }

@@ -263,6 +263,16 @@ pub trait Provider: Send + Sync {
         Ok(ServerInfo::default())
     }
     fn cache_profile(&self) -> CacheProfile;
+    /// What `model` takes of attached files (plan-attachments 4.2), given what is known of
+    /// its capabilities. The default takes text only.
+    fn input_limits(
+        &self,
+        model: &str,
+        caps: Option<&low_types::Capabilities>,
+    ) -> low_types::InputLimits {
+        let _ = (model, caps);
+        low_types::InputLimits::text_only()
+    }
 }
 
 /// Collect a stream into the final assistant message (used by headless mode and tests).

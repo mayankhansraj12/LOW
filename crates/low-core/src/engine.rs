@@ -175,6 +175,9 @@ pub struct Extras {
     /// Where each finished request's [`low_types::UsageRecord`] goes besides the session
     /// log; `None`: the ledger in `EngineConfig.paths` (`[usage] record` decides).
     pub usage: Option<Arc<dyn crate::usage::UsageSink>>,
+    /// The host's attached-files store ([`crate::host::Host::files`]); `None`: the engine
+    /// opens one under `EngineConfig.paths`.
+    pub files: Option<Arc<crate::attach::Store>>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -4612,6 +4615,7 @@ impl Engine {
         let agents = self.cfg.config.agents.clone();
         let root = self.session_dir.join("agents");
         let extras = Extras {
+            files: None,
             models: self.extras.models.clone(),
             local_events: None,
             resume_kind: ResumeKind::Restart,

@@ -88,6 +88,14 @@ impl Paths {
     pub fn usage_dir(&self) -> PathBuf {
         self.state.join("usage")
     }
+    /// The attached files' store (plan-attachments 4.3): `blobs/`, `forms/`, `tmp/`.
+    pub fn files_dir(&self) -> PathBuf {
+        self.state.join("files")
+    }
+    /// Links to stored files under their own names, for Quick Look and "Open".
+    pub fn preview_dir(&self) -> PathBuf {
+        self.cache.join("preview")
+    }
     pub fn trust_file(&self) -> PathBuf {
         self.state.join("trust.toml")
     }

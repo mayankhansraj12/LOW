@@ -2,6 +2,7 @@
 //! tools, permissions and sessions.
 
 pub mod acks;
+pub mod attach;
 pub mod auth;
 pub mod bench;
 pub mod catalog;

@@ -25,6 +25,10 @@ fn main() -> ExitCode {
     if let Some(code) = low_core::sandbox::probe_child() {
         return code;
     }
+    // Started as a reader of an attached file: do the one job, and nothing else.
+    if let Some(code) = low_attach::worker::child() {
+        return code;
+    }
     let cli = Cli::parse();
     let paths = Paths::resolve();
     if matches!(cli.command, Some(Cmd::Host { .. })) {

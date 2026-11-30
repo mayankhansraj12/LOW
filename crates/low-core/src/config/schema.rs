@@ -67,6 +67,74 @@ pub struct Config {
     /// `[tools]`: tools the provider runs itself. Left out when default.
     #[serde(skip_serializing_if = "ToolsConfig::is_default")]
     pub tools: ToolsConfig,
+    /// `[attachments]`: how attached files are sent and kept (plan-attachments 6.5). Left
+    /// out when default.
+    #[serde(skip_serializing_if = "AttachConfig::is_default")]
+    pub attachments: AttachConfig,
+}
+
+/// `[attachments]` (plan-attachments 6.5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AttachConfig {
+    /// How large an image is sent: up to what the model reads natively, or at most
+    /// 1568 px.
+    pub image_detail: ImageDetail,
+    /// Whether a PDF goes as itself or as its text (`auto`: plan-attachments 5.3).
+    pub pdf: PdfSetting,
+    /// Remove place, camera and time details from images before they are stored.
+    pub strip_metadata: bool,
+    /// The largest file LOW attaches, in MB.
+    pub max_file_mb: u32,
+    /// Remove stored files no chat uses after this many days; 0: only when asked.
+    pub keep_days: u32,
+}
+
+impl Default for AttachConfig {
+    fn default() -> Self {
+        Self {
+            image_detail: ImageDetail::Auto,
+            pdf: PdfSetting::Auto,
+            strip_metadata: true,
+            max_file_mb: 30,
+            keep_days: 7,
+        }
+    }
+}
+
+impl AttachConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `max_file_mb` in bytes.
+    pub fn max_file_bytes(&self) -> u64 {
+        u64::from(self.max_file_mb) * 1024 * 1024
+    }
+}
+
+/// `[attachments] image_detail`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageDetail {
+    /// Up to what the model reads natively: 2576 px on newer Claude models.
+    #[default]
+    Auto,
+    /// At most 1568 px: about a third of the tokens.
+    Standard,
+}
+
+/// `[attachments] pdf`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PdfSetting {
+    /// A small PDF as itself, a large one as its text (plan-attachments 5.3).
+    #[default]
+    Auto,
+    /// Always the PDF itself, where the model reads PDFs.
+    Native,
+    /// Always its text.
+    Text,
 }
 
 /// `[profiles]`: `default = "code"` (or `general`, `research`, or one of the user's
@@ -470,6 +538,12 @@ pub struct ModelEntry {
     pub id: String,
     #[serde(default)]
     pub context_window: Option<u32>,
+    /// The model reads images, where the server does not say (plan-attachments 6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
+    /// The model reads a PDF itself, where the server does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,6 +634,10 @@ pub struct LocalModel {
     /// Measured generation speed.
     #[serde(default)]
     pub gen_tps: Option<f32>,
+    /// The model's projector file, which lets it read images: the server is started with
+    /// `--mmproj <path>` (plan-attachments 6.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1179,6 +1257,46 @@ narrate = "off"
         );
         assert_eq!(c.agent.narrate, Narrate::Off);
         assert!(toml::from_str::<Config>("[cache]\nstable_ttl = \"2h\"").is_err());
+    }
+
+    #[test]
+    fn attachments_parse_and_are_left_out_while_default() {
+        let c: Config = toml::from_str(
+            r#"
+            [attachments]
+            image_detail = "standard"
+            pdf = "text"
+            strip_metadata = false
+            keep_days = 0
+
+            [providers.lab]
+            type = "openai-compatible"
+            base_url = "http://localhost:8080/v1"
+            models = [{ id = "pixtral", vision = true, pdf = false }]
+
+            [[local.models]]
+            id = "gemma"
+            path = "/m/gemma.gguf"
+            mmproj = "/m/mmproj-gemma.gguf"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.attachments.image_detail, ImageDetail::Standard);
+        assert_eq!(c.attachments.pdf, PdfSetting::Text);
+        assert!(!c.attachments.strip_metadata);
+        assert_eq!(
+            (c.attachments.max_file_mb, c.attachments.keep_days),
+            (30, 0)
+        );
+        let m = &c.providers["lab"].models[0];
+        assert_eq!((m.vision, m.pdf), (Some(true), Some(false)));
+        assert_eq!(
+            c.local.models[0].mmproj.as_deref(),
+            Some(std::path::Path::new("/m/mmproj-gemma.gguf"))
+        );
+        let plain = serde_json::to_value(Config::default()).unwrap();
+        assert!(plain.get("attachments").is_none());
+        assert!(toml::from_str::<Config>("[attachments]\npdf = \"always\"").is_err());
     }
 
     #[test]
