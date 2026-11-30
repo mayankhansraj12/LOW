@@ -2,12 +2,13 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The diff view (ui-spec 5.23): one component for the approval preview, edit tool cards
-/// and the Changes tab. Rows are 18 high in `code_small`; the old and new line numbers
-/// stand in two columns 32 wide, or in one column 36 wide when the view is narrower than
-/// 420; a marker column 16 wide; then the code, which scrolls sideways as one while the
-/// numbers and markers stay. Added and removed lines are filled across the whole width.
-/// More than 400 lines show the first 200 and "Show all n lines".
+/// The diff view (ui-spec 5.23): one component for the approval preview and edit tool
+/// cards. Rows are 18 high in `code_small`, drawn by `DiffLinesCanvas`: the old and new
+/// line numbers in two columns, or one below 560 wide; a marker column; then the code,
+/// wrapped for the width with a hanging indent and a continuation mark, so nothing is cut;
+/// changed words of paired lines marked; `[syntax]` colours where the path says the
+/// language. Added and removed lines are filled across the whole width. More than 400
+/// lines show the first 200 and "Show all n lines".
 ///
 ///     DiffView(lines: approval.preview, path: "src/parse.rs", maxVisibleLines: 18)
 ///     DiffView(unified: toolOutput)
@@ -39,7 +40,7 @@ public struct DiffView: View {
             maxVisibleLines: maxVisibleLines)
     }
 
-    /// The one-number form is used below 420 (`layout.diff_one_number_below`).
+    /// The one-number form is used below 560 (`layout.diff_one_number_below`).
     public static func usesOneColumn(width: CGFloat) -> Bool {
         width < Tokens.Layout.diffOneNumberBelow
     }
@@ -103,29 +104,20 @@ public struct DiffView: View {
     }
 
     private func table(_ rows: [DiffRow]) -> some View {
-        // Two number columns when the view is 420 wide or more, else one.
-        ViewThatFits(in: .horizontal) {
-            DiffTable(rows: rows, oneColumn: false)
-                .frame(
-                    minWidth: Tokens.Layout.diffOneNumberBelow,
-                    idealWidth: Tokens.Layout.diffOneNumberBelow, maxWidth: .infinity,
-                    alignment: .leading)
-            DiffTable(rows: rows, oneColumn: true)
-        }
+        DiffViewLines(rows: rows, path: path)
     }
 
     /// At most `max` lines high, then it scrolls; with focus, Up and Down move a line, Page
     /// Up and Page Down a page, N and P to the next and previous hunk (5.23).
     private func scrolling(_ rows: [DiffRow], max: Int) -> some View {
         let lineHeight = look.lineHeight(.codeSmall)
-        let height = rows.reduce(CGFloat(0)) { $0 + DiffTable.height(of: $1, look: look) }
-        let visible = min(height, lineHeight * CGFloat(max))
         let page = Swift.max(1, max - 1)
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                table(rows)
+                DiffViewLines(rows: rows, path: path, anchors: true)
             }
-            .frame(height: visible)
+            .frame(maxHeight: lineHeight * CGFloat(max))
+            .fixedSize(horizontal: false, vertical: true)
             .focusable()
             .focused($isFocused)
             .focusEffectDisabled()
@@ -148,128 +140,81 @@ public struct DiffView: View {
     }
 }
 
-/// The rows of a diff: the numbers and markers at the left, the code scrolling sideways at
-/// the right, and behind both the fills and the hunk headers across the whole width.
-struct DiffTable: View {
+/// The rows of a diff for the diff view: each hunk's header band across the width
+/// (`code_small` in `text_muted` on the `hover` layer, cut with an ellipsis), then its
+/// lines in one Canvas (`DiffLinesCanvas`), wrapped for the width with a hanging indent;
+/// two number columns from 560 wide, else one.
+struct DiffViewLines: View {
     let rows: [DiffRow]
-    let oneColumn: Bool
+    /// The file, for the syntax colours.
+    var path: String?
+    /// Give each line an id the keys scroll to.
+    var anchors = false
+    @State private var width: CGFloat = 0
     @Environment(\.look) private var look
 
-    /// A row's height: 24 for a hunk header, else the line height of `code_small` (18).
-    static func height(of row: DiffRow, look: Look) -> CGFloat {
-        row.kind == .hunk ? look.scaled(24) : look.lineHeight(.codeSmall)
+    /// The rows cut at the hunk headers: each header, and the lines up to the next.
+    static func segments(_ rows: [DiffRow]) -> [(header: DiffRow?, lines: [DiffRow])] {
+        var out: [(header: DiffRow?, lines: [DiffRow])] = []
+        var header: DiffRow?
+        var lines: [DiffRow] = []
+        for row in rows {
+            if row.kind == .hunk {
+                if header != nil || !lines.isEmpty { out.append((header, lines)) }
+                header = row
+                lines = []
+            } else {
+                lines.append(row)
+            }
+        }
+        if header != nil || !lines.isEmpty { out.append((header, lines)) }
+        return out
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { row in band(row) }
-            }
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    // The rows' ids, for the keys: the gutter scrolls only up and down.
-                    ForEach(rows) { row in gutter(row).id(row.id) }
+        let largest = rows.reduce(1) { Swift.max($0, $1.old ?? 0, $1.new ?? 0) }
+        let numbers: DiffNumbers = DiffView.usesOneColumn(width: width) ? .one : .two
+        let metrics = DiffMetrics(
+            look: look, digits: ReviewLayout.digits(largest), numbers: numbers)
+        let cols = metrics.cols(Swift.max(width, 120), scale: look.textScale)
+        let segments = DiffViewLines.segments(rows)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                if let header = segment.header {
+                    Text(header.text)
+                        .lowFont(.codeSmall)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .foregroundStyle(look.color(.textMuted))
+                        .padding(.horizontal, Tokens.Space.sp12)
+                        .frame(maxWidth: .infinity, minHeight: look.scaled(24), alignment: .leading)
+                        .background(look.layer(.hover))
+                        .id(header.id)
                 }
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { row in code(row) }
+                if !segment.lines.isEmpty, width > 0 {
+                    let layout = DiffLayout(
+                        rows: segment.lines, cols: cols, trim: 0, wrap: true,
+                        language: path.flatMap(DiffSyntax.language))
+                    DiffLinesCanvas(
+                        layout: layout, range: 0..<layout.visual.count, metrics: metrics
+                    )
+                    .equatable()
+                    .background(alignment: .topLeading) {
+                        if anchors {
+                            VStack(spacing: 0) {
+                                ForEach(Array(segment.lines.enumerated()), id: \.element.id) {
+                                    i, row in
+                                    Color.clear
+                                        .frame(height: CGFloat(layout.rowCount(of: i)) * metrics.row)
+                                        .id(row.id)
+                                }
+                            }
+                        }
                     }
-                    .textSelection(.enabled)
                 }
-                .scrollIndicators(.automatic)
             }
         }
-        .lowFont(.codeSmall)
-    }
-
-    /// The fill across the whole width, and a hunk header's text, which is cut with an
-    /// ellipsis rather than scrolled.
-    @ViewBuilder private func band(_ row: DiffRow) -> some View {
-        let height = DiffTable.height(of: row, look: look)
-        switch row.kind {
-        case .hunk:
-            Text(row.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(look.color(.textMuted))
-                .padding(.horizontal, Tokens.Space.sp12)
-                .frame(
-                    maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading
-                )
-                .background(look.layer(.hover))
-        case .added:
-            Rectangle().fill(look.layer(.diffAddBg)).frame(height: height)
-        case .removed:
-            Rectangle().fill(look.layer(.diffDelBg)).frame(height: height)
-        case .context, .note:
-            Color.clear.frame(height: height)
-        }
-    }
-
-    /// The number columns and the marker.
-    @ViewBuilder private func gutter(_ row: DiffRow) -> some View {
-        let height = DiffTable.height(of: row, look: look)
-        if row.kind == .hunk {
-            Color.clear.frame(width: gutterWidth, height: height)
-        } else {
-            HStack(spacing: 0) {
-                if oneColumn {
-                    number(row.number, width: look.scaled(36))
-                } else {
-                    number(row.old, width: look.scaled(32))
-                    number(row.new, width: look.scaled(32))
-                }
-                marker(row.kind)
-            }
-            .frame(height: height)
-        }
-    }
-
-    private var gutterWidth: CGFloat {
-        (oneColumn ? look.scaled(36) : look.scaled(32) * 2) + look.scaled(16)
-    }
-
-    /// A number column: right-aligned, 6 before the next column, in `text_disabled`.
-    private func number(_ n: Int?, width: CGFloat) -> some View {
-        Text(n.map(String.init) ?? "")
-            .foregroundStyle(look.color(.textDisabled))
-            .lineLimit(1)
-            .padding(.trailing, Tokens.Space.sp6)
-            .frame(width: width, alignment: .trailing)
-    }
-
-    /// "+" in `diff_add` or "−" in `diff_del`, centred in 16.
-    private func marker(_ kind: DiffRowKind) -> some View {
-        let mark: (String, ColorRole)? =
-            switch kind {
-            case .added: ("+", .diffAdd)
-            case .removed: ("\u{2212}", .diffDel)
-            default: nil
-            }
-        return Text(mark?.0 ?? "")
-            .foregroundStyle(look.color(mark?.1 ?? .textDisabled))
-            .frame(width: look.scaled(16), alignment: .center)
-    }
-
-    /// The code, on one line; "No newline at end of file" in `text_muted` italic.
-    @ViewBuilder private func code(_ row: DiffRow) -> some View {
-        let height = DiffTable.height(of: row, look: look)
-        switch row.kind {
-        case .hunk:
-            Color.clear.frame(width: 1, height: height)
-        case .note:
-            Text(row.text)
-                .italic()
-                .foregroundStyle(look.color(.textMuted))
-                .lineLimit(1)
-                .fixedSize()
-                .frame(height: height)
-        default:
-            Text(row.text.isEmpty ? " " : row.text)
-                .foregroundStyle(look.color(.code))
-                .lineLimit(1)
-                .fixedSize()
-                .frame(height: height)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
