@@ -624,7 +624,7 @@ fn diff_harness(width: f32) -> Harness<'static, Option<bool>> {
 }
 
 #[test]
-fn diff_line_numbers_are_right_and_one_number_is_used_below_420() {
+fn diff_line_numbers_are_right_and_one_number_is_used_below_560() {
     let Shown::Lines { lines, .. } = diff::shown(DIFF, false) else {
         panic!("lines");
     };
@@ -641,7 +641,7 @@ fn diff_line_numbers_are_right_and_one_number_is_used_below_420() {
     );
     let one: Vec<Option<u32>> = lines.iter().map(|l| diff::numbers(l, true)[0]).collect();
     assert_eq!(one, [None, Some(118), Some(119), Some(120), Some(120)]);
-    for (width, want) in [(600.0, false), (440.0, false), (410.0, true), (360.0, true)] {
+    for (width, want) in [(640.0, false), (580.0, false), (540.0, true), (360.0, true)] {
         let mut h = diff_harness(width);
         h.run();
         assert_eq!(*h.state(), Some(want), "{width}");
