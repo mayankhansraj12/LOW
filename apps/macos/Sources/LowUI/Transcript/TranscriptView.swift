@@ -68,6 +68,9 @@ public struct TranscriptView: View {
     /// to the end at once rather than gliding (a session just shown starts still, at its
     /// end).
     var arrivalsAtStart: Int?
+    /// The user's hand is on the scroll view (a drag, a wheel, its momentum or bounce): the
+    /// view is theirs, even past an edge.
+    var userScrolling = false
 
     static let maxPasses = 3
 
@@ -132,7 +135,8 @@ struct TranscriptScroll: View {
             EdgeScroll(model: model, approvals: approvals)
         } else {
             TranscriptScroller(
-                model: model, approvals: approvals, position: BottomAnchored(), glider: nil
+                model: model, approvals: approvals, position: BottomAnchored(), glider: nil,
+                place: nil
             ) {
                 proxy, jump in
                 if jump, let last = model.rows.last?.id {
@@ -178,8 +182,8 @@ extension EnvironmentValues {
 }
 
 /// macOS 15 and later: a jump glides to the bottom edge; a pass after it, when the view
-/// stopped short, scrolls to the space under the last block, which is laid out by then.
-/// The view starts at its end; when the content grows it stays where it is, and while it
+/// stopped short or went past the end, puts the view on the end as measured. The view
+/// starts at its end; when the content grows it stays where it is, and while it
 /// follows, the follow glide takes it to the new end (in the reduced tier the end stays
 /// pinned instead).
 @available(macOS 15, *)
@@ -197,7 +201,7 @@ private struct EdgeScroll: View {
         TranscriptScroller(
             model: model, approvals: approvals,
             position: Positioned(position: $position, pinned: !glides),
-            glider: glides ? glider : nil
+            glider: glides ? glider : nil, place: place
         ) {
             proxy, jump in
             if jump {
@@ -220,11 +224,17 @@ private struct EdgeScroll: View {
                     done()
                 }
             },
-            jump: { y in
-                var t = Transaction(animation: nil)
-                t.disablesAnimations = true
-                withTransaction(t) { position.wrappedValue.scrollTo(y: CGFloat(y)) }
-            })
+            jump: place)
+    }
+
+    /// Puts the view's top at `y` at once, with no animation.
+    private var place: @MainActor (_ y: Double) -> Void {
+        let position = $position
+        return { y in
+            var t = Transaction(animation: nil)
+            t.disablesAnimations = true
+            withTransaction(t) { position.wrappedValue.scrollTo(y: CGFloat(y)) }
+        }
     }
 
     private struct Positioned: ViewModifier {
@@ -244,12 +254,13 @@ private struct EdgeScroll: View {
 
 /// The scroll view, its samples and the pill; `toEnd` scrolls to the end at once, for a
 /// jump (`true`) or for another pass after one (`false`); `glider`, when there is one,
-/// glides instead.
+/// glides instead; `place`, when there is one, puts the view's top at a measured offset.
 private struct TranscriptScroller<Position: ViewModifier>: View {
     let model: TranscriptModel
     let approvals: ApprovalsModel?
     let position: Position
     let glider: Glider?
+    let place: (@MainActor (_ y: Double) -> Void)?
     let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
     @State private var tracker = ScrollTracker()
     /// The dip of a fade-through (1.7 #8): the column is hidden while the view moves.
@@ -273,6 +284,14 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                     .opacity(faded ? 0 : 1)
             }
             .modifier(position)
+            .modifier(
+                HandWatch(tracker: tracker) {
+                    // The user let go past the end: back onto it.
+                    if let sample = tracker.sample, sample.distanceFromEnd < -ScrollSample.epsilon {
+                        measured(proxy)
+                    }
+                }
+            )
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.height
             } action: { height in
@@ -361,10 +380,16 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             tracker.jumpSerial &+= 1
         }
         if sample.distanceFromEnd <= ScrollSample.epsilon {
-            tracker.passes = 0
             tracker.followTarget = nil
             tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
+            if sample.distanceFromEnd < -ScrollSample.epsilon, model.follow.following,
+                !tracker.userScrolling
+            {
+                backOntoEnd(proxy)
+            } else {
+                tracker.passes = 0
+            }
         } else if model.follow.following, !model.follow.gliding, let glider,
             tracker.followGlides < ScrollTracker.maxPasses,
             model.arrivals != tracker.arrivalsAtStart
@@ -372,7 +397,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             follow(sample, glider, proxy)
         } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
             tracker.passes += 1
-            toEnd(proxy, false)
+            pass(proxy)
         } else if model.follow.gliding {
             model.glideEnded()
         }
@@ -402,6 +427,28 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         }
         // A window that does not draw runs no animation and completes none.
         after(Glider.settleSeconds, done)
+    }
+
+    /// The view is past the end, over empty space: a scroll to the end (a jump, a glide, a
+    /// pass) went by the stack's estimate of rows it had not laid out, and they came out
+    /// shorter; or the content shrank under the view. The scroll view keeps an offset past
+    /// its content, so the view goes back onto the end at once.
+    private func backOntoEnd(_ proxy: ScrollViewProxy) {
+        guard place != nil || tracker.passes < ScrollTracker.maxPasses else { return }
+        tracker.passes += 1
+        pass(proxy)
+    }
+
+    /// Another scroll to the end, at once. Where the view can be placed, it goes to the end
+    /// as measured: a scroll to a row goes on resolving as the stack lays rows out, so it
+    /// could take the view back to the end after the user scrolled away. Else to the space
+    /// under the last block.
+    private func pass(_ proxy: ScrollViewProxy) {
+        guard let place, let sample = tracker.sample else {
+            toEnd(proxy, false)
+            return
+        }
+        place(max(0, sample.contentHeight - sample.viewHeight))
     }
 
     /// Runs `body` once, `seconds` from now: a timer, not frames.
@@ -450,7 +497,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         after(Glider.settleSeconds) {
             guard tracker.jumping, tracker.jumpSerial == serial else { return }
             faded = false
-            toEnd(proxy, false)
+            pass(proxy)
             landed(proxy)
         }
         if Glider.fadesThrough(distance: distance, view: sample.viewHeight) {
@@ -480,6 +527,27 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard tracker.jumping else { return }
         tracker.jumping = false
         measured(proxy)
+    }
+}
+
+/// Keeps `ScrollTracker.userScrolling` to the scroll view's phase, on macOS 15 and later:
+/// a drag, a wheel and the momentum and bounce after them are the user's. `released` runs
+/// when the user lets go. On macOS 14, which does not tell, it stays false.
+private struct HandWatch: ViewModifier {
+    let tracker: ScrollTracker
+    let released: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollPhaseChange { _, phase in
+                let user = phase == .tracking || phase == .interacting || phase == .decelerating
+                guard user != tracker.userScrolling else { return }
+                tracker.userScrolling = user
+                if !user { released() }
+            }
+        } else {
+            content
+        }
     }
 }
 
