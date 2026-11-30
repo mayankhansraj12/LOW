@@ -16,13 +16,13 @@ use super::action::Effect;
 use super::model::{AppModel, ModelsView, OpenRow, Route};
 use crate::format;
 use low_types::overview::{
-    CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles, RunningServer,
+    CatalogEntry, Fit, InstalledModel, MemoryPlan, ModelsOverview, RepoFiles, RunningServer,
 };
 use low_types::{
     BenchResult, ContextMeter, JobEvent, JobId, JobSpec, LoadStage, LocalState, ModelRow,
     ModelRowSource, PulledModel, SessionId, SessionStatus, UnfinishedJob,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// A download's first step, before the host names the file. The bridge says the same, so
 /// both apps show it.
@@ -164,8 +164,13 @@ pub struct ModelDownload {
     pub done: u64,
     pub total: u64,
     pub state: PullState,
-    /// Bytes a second, measured over this run.
+    /// Bytes a second: the host's (`JobEvent::Progress.rate`), else measured over this run.
     pub rate: Option<u64>,
+    /// The last [`ModelDownload::RATE_SAMPLES`] rates, oldest first, for the area drawn
+    /// behind Activity's bar (plan-frontier 5.4).
+    pub rates: VecDeque<u64>,
+    /// Its place in Activity's time order: set when it starts, or starts again.
+    pub seq: u64,
     stopping: Option<Stopping>,
     /// The first progress of this run that knew the size: when (app seconds) and how much.
     sample: Option<(f64, u64)>,
@@ -187,10 +192,15 @@ impl ModelDownload {
             total: 0,
             state: PullState::Downloading,
             rate: None,
+            rates: VecDeque::new(),
+            seq: 0,
             stopping: None,
             sample: None,
         }
     }
+
+    /// How many rates Activity's area keeps.
+    pub const RATE_SAMPLES: usize = 60;
 
     /// One left unfinished by an earlier run (or an earlier job of this one): paused, or
     /// failed with its reason.
@@ -320,7 +330,10 @@ impl ModelDownload {
             JobEvent::Started { .. } | JobEvent::OpenUrl { .. } => {}
             JobEvent::Log { line } => self.note = line.clone(),
             JobEvent::Progress {
-                done, total, note, ..
+                done,
+                total,
+                note,
+                rate,
             } => {
                 if *total > 0 {
                     self.total = *total;
@@ -330,7 +343,10 @@ impl ModelDownload {
                     self.file = Some(f);
                 }
                 self.note = note.clone();
-                if self.total > 0 {
+                if let Some(r) = rate.filter(|r| *r > 0) {
+                    // The host smooths its own rate; it is the one to show.
+                    self.rate = Some(r);
+                } else if self.total > 0 {
                     match self.sample {
                         Some((at, from)) if now - at >= 1.0 && self.done > from => {
                             self.rate = Some(((self.done - from) as f64 / (now - at)) as u64);
@@ -338,6 +354,12 @@ impl ModelDownload {
                         Some(_) => {}
                         None => self.sample = Some((now, self.done)),
                     }
+                }
+                if let Some(r) = self.rate {
+                    if self.rates.len() == Self::RATE_SAMPLES {
+                        self.rates.pop_front();
+                    }
+                    self.rates.push_back(r);
                 }
                 self.state = if self.total > 0 && self.done >= self.total {
                     PullState::Verifying
@@ -456,6 +478,104 @@ pub struct ModelsState {
     pub queues: BTreeMap<String, ModelQueue>,
     /// Bench runs of this app run, by model id.
     pub benches: BTreeMap<String, BenchState>,
+    /// Each bench's place in Activity's time order, by model id.
+    pub bench_seq: BTreeMap<String, u64>,
+    /// The loads of local models this run, oldest first (at most [`ModelsState::LOADS_KEPT`]),
+    /// for Activity and the load sequence's time so far.
+    pub loads: Vec<LoadRecord>,
+    /// Reading and writing speeds seen of each local model, by id, for the detail panel's
+    /// sparklines (the last [`ModelsState::SPEED_SAMPLES`]).
+    pub speed_samples: BTreeMap<String, SpeedSamples>,
+    /// The last place given in Activity's time order.
+    seq: u64,
+}
+
+/// A load of a local model (`AppEvent::Server`), from its first `Loading` to how it ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadRecord {
+    pub model: String,
+    pub seq: u64,
+    /// App seconds when it started, and when the host last said where it is.
+    pub started: f64,
+    pub stage_at: f64,
+    /// Seconds it took, once ready.
+    pub took: Option<f64>,
+    /// Why it could not load.
+    pub failed: Option<String>,
+    /// Stopped before it was ready.
+    pub stopped: bool,
+}
+
+impl LoadRecord {
+    /// Still loading.
+    pub fn is_open(&self) -> bool {
+        self.took.is_none() && self.failed.is_none() && !self.stopped
+    }
+
+    /// Activity's line for it: "Loaded in 8.9 s", "Could not load: …", "Stopped while
+    /// loading"; `None` while it loads (the load sequence says it).
+    pub fn words(&self) -> Option<String> {
+        if let Some(e) = &self.failed {
+            return Some(format!("Could not load: {e}"));
+        }
+        if self.stopped {
+            return Some("Stopped while loading".into());
+        }
+        self.took
+            .map(|t| format!("Loaded in {}", format::estimate(t.max(0.0))))
+    }
+}
+
+/// Speeds seen of a local model, oldest first, in tokens a second.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpeedSamples {
+    pub reads: VecDeque<f32>,
+    pub writes: VecDeque<f32>,
+}
+
+/// One row of Activity, in time order: a download, a load or a bench. Exactly one of the
+/// three is set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityItem<'a> {
+    pub seq: u64,
+    pub download: Option<&'a ModelDownload>,
+    pub load: Option<&'a LoadRecord>,
+    /// The model id and its bench.
+    pub bench: Option<(&'a str, &'a BenchState)>,
+}
+
+/// A cloud provider's line under the Library's cards: "Anthropic · 14 models", and its
+/// default model when the default is one of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudLine {
+    /// The group's heading, `ModelRow::group`: "Anthropic", "ChatGPT plan · ada@example.com".
+    pub group: String,
+    pub models: usize,
+    /// The default model's name, when it is in this group.
+    pub default: Option<String>,
+}
+
+impl CloudLine {
+    /// "Anthropic · 14 models".
+    pub fn words(&self) -> String {
+        let n = match self.models {
+            1 => "1 model".to_string(),
+            n => format!("{n} models"),
+        };
+        format!("{} · {n}", self.group)
+    }
+}
+
+/// A row of the composer's model picker (plan-frontier 5.4): the model, whether it is a
+/// recent one, its state or fit word, and its hint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerRow<'a> {
+    pub row: &'a ModelRow,
+    pub recent: bool,
+    /// "Ready", "Loading", "Tight", … for a local model (as [`ModelsState::row_note`]).
+    pub note: Option<&'static str>,
+    /// `ModelRow.hint`, else "Local · 118 tok/s" for a local model.
+    pub hint: Option<String>,
 }
 
 impl ModelsAction {
@@ -613,27 +733,37 @@ impl ModelsState {
         self.downloads.iter().filter(|d| d.is_active())
     }
 
-    /// The counts of the three views: installed models, none, rows that have not
-    /// finished.
+    /// The counts of the three views: installed models, none, and what in Activity has
+    /// not ended (downloads not finished, loads and benches under way).
     pub fn counts(&self) -> [Option<usize>; 3] {
         let o = self.overview.as_ref();
+        let downloads = self.downloads.iter().filter(|d| !d.is_finished()).count();
+        let loads = self.loads.iter().filter(|l| l.is_open()).count();
+        let benches = self.benches.values().filter(|b| b.is_running()).count();
         [
             o.map(|o| o.installed.len()),
             None,
-            Some(self.downloads.iter().filter(|d| !d.is_finished()).count()),
+            Some(downloads + loads + benches),
         ]
     }
 
-    /// How a local model is: its server's state, or what was last asked of it.
+    /// How a local model is: what was last asked of it, its server's state in the
+    /// overview, or that it loads as the host's events say.
     pub fn state_of(&self, id: &str) -> ModelState {
         let running = self
             .overview
             .as_ref()
             .is_some_and(|o| o.running.iter().any(|r| r.model == id));
+        // The host's events say it loads before the overview is read again.
+        let loads = self
+            .row(&format!("local/{id}"))
+            .is_some_and(|r| matches!(r.state, Some(LocalState::Loading { .. })));
         match self.servers.get(id) {
             Some(ServerOp::Starting) => ModelState::Loading,
             Some(ServerOp::Failed(e)) if !running => ModelState::Failed(e.clone()),
             _ if running => ModelState::Running,
+            Some(ServerOp::Stopping) => ModelState::Stopped,
+            _ if loads => ModelState::Loading,
             _ => ModelState::Stopped,
         }
     }
@@ -837,9 +967,11 @@ impl ModelsState {
     /// A pull is about to start (or start again): its row, in the downloading state. A
     /// bench is about to start: it runs.
     pub(crate) fn starting(&mut self, spec: JobSpec) {
+        let seq = self.next_seq();
         if let JobSpec::Bench { model } = &spec {
             self.benches
                 .insert(model.clone(), BenchState::Running { job: None });
+            self.bench_seq.insert(model.clone(), seq);
             return;
         }
         match self.download_mut(&spec) {
@@ -854,11 +986,21 @@ impl ModelsState {
                 d.state = PullState::Downloading;
                 d.stopping = None;
                 d.rate = None;
+                d.rates.clear();
                 d.sample = None;
                 d.note = FINDING.into();
             }
-            None => self.downloads.push(ModelDownload::new(spec)),
+            None => self.downloads.push(ModelDownload::new(spec.clone())),
         }
+        if let Some(d) = self.download_mut(&spec) {
+            d.seq = seq;
+        }
+    }
+
+    /// The next place in Activity's time order.
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
     }
 
     /// The host started the job for a pull or a bench.
@@ -873,6 +1015,7 @@ impl ModelsState {
         } else {
             let mut d = ModelDownload::new(spec.clone());
             d.job = Some(id);
+            d.seq = self.next_seq();
             self.downloads.push(d);
         }
     }
@@ -891,24 +1034,28 @@ impl ModelsState {
 
     /// A job event, and how it ended a pull or a bench, if it did.
     pub(crate) fn job(&mut self, id: JobId, event: &JobEvent, now: f64) -> Option<PullEnd> {
-        if let Some(b) = self
+        let bench = self
             .benches
-            .values_mut()
-            .find(|b| matches!(b, BenchState::Running { job: Some(j) } if *j == id))
-        {
+            .iter()
+            .find(|(_, b)| matches!(b, BenchState::Running { job: Some(j) } if *j == id))
+            .map(|(m, _)| m.clone());
+        if let Some(model) = bench {
             let JobEvent::Finished { ok, message, data } = event else {
                 return None;
             };
             let result = data
                 .clone()
                 .and_then(|d| serde_json::from_value::<BenchResult>(d).ok());
-            return Some(match (ok, result) {
+            let (state, end) = match (ok, result) {
                 (true, Some(r)) => {
-                    *b = BenchState::Done {
-                        read_tps: r.read_tps,
-                        gen_tps: r.gen_tps,
-                    };
-                    PullEnd::Added
+                    self.record_speeds(&model, Some(r.read_tps), Some(r.gen_tps));
+                    (
+                        BenchState::Done {
+                            read_tps: r.read_tps,
+                            gen_tps: r.gen_tps,
+                        },
+                        PullEnd::Added,
+                    )
                 }
                 _ => {
                     let why = if message.is_empty() {
@@ -916,10 +1063,11 @@ impl ModelsState {
                     } else {
                         message.clone()
                     };
-                    *b = BenchState::Failed(why.clone());
-                    PullEnd::Failed(why)
+                    (BenchState::Failed(why.clone()), PullEnd::Failed(why))
                 }
-            });
+            };
+            self.benches.insert(model, state);
+            return Some(end);
         }
         let d = self.by_job(id)?;
         d.apply(event, now);
@@ -953,7 +1101,11 @@ impl ModelsState {
                     d.done = d.done.max(u.done);
                     d.total = d.total.max(u.total);
                 }
-                None => self.downloads.push(ModelDownload::unfinished(u)),
+                None => {
+                    let mut d = ModelDownload::unfinished(u);
+                    d.seq = self.next_seq();
+                    self.downloads.push(d);
+                }
             }
         }
     }
@@ -1196,11 +1348,13 @@ pub(crate) fn rows_loaded(m: &mut AppModel, rows: Vec<ModelRow>) -> Vec<Effect> 
 /// was asked of it is settled. The model manager's overview is read again when it shows
 /// and the server started, failed or stopped.
 pub(crate) fn server_event(m: &mut AppModel, model: String, state: LocalState) -> Vec<Effect> {
+    let now = m.now;
     let s = &mut m.models;
     let id = format!("local/{model}");
     for r in s.rows.iter_mut().filter(|r| r.id == id) {
         r.state = Some(state.clone());
     }
+    s.record_load(&model, &state, now);
     let settled = match &state {
         LocalState::Failed { message } => {
             s.servers
@@ -1300,6 +1454,544 @@ pub fn would_use(m: &InstalledModel) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------------------
+// The model manager of plan-frontier 5.4: Library, Discover, Activity, the detail panel
+// and the composer's picker. Both apps word and order these the same way.
+
+impl ModelsState {
+    /// Loads kept for Activity.
+    pub const LOADS_KEPT: usize = 20;
+    /// Speeds kept of each model: its last 20 turns (or benches).
+    pub const SPEED_SAMPLES: usize = 20;
+    /// Discover's filter chips, by key and label.
+    pub const FILTERS: [(&'static str, &'static str); 4] = [
+        ("fits", "Fits this Mac"),
+        ("small", "Small"),
+        ("coding", "Coding"),
+        ("vision", "Vision"),
+    ];
+    /// A catalog model whose tags say nothing is "Small" when its smallest file is at most
+    /// this many GB.
+    pub const SMALL_GB: f64 = 4.0;
+    /// The context sizes the detail panel offers.
+    pub const CTX_STEPS: [u32; 6] = [4096, 8192, 16384, 32768, 65536, 131_072];
+    /// Recent models the picker lists first.
+    pub const RECENT_PICKS: usize = 3;
+
+    /// A server event's part in the load records.
+    pub(crate) fn record_load(&mut self, model: &str, state: &LocalState, now: f64) {
+        let open = self
+            .loads
+            .iter()
+            .rposition(|l| l.model == model && l.is_open());
+        match (state, open) {
+            (LocalState::Loading { .. }, Some(i)) => self.loads[i].stage_at = now,
+            (LocalState::Loading { .. }, None) => self.push_load(model, now, None),
+            (LocalState::Ready { .. }, Some(i)) => {
+                let l = &mut self.loads[i];
+                l.took = Some((now - l.started).max(0.0));
+            }
+            (LocalState::Failed { message }, Some(i)) => {
+                self.loads[i].failed = Some(message.clone());
+            }
+            (LocalState::Failed { message }, None) => {
+                self.push_load(model, now, Some(message.clone()))
+            }
+            (LocalState::Stopped, Some(i)) => self.loads[i].stopped = true,
+            (LocalState::Ready { .. } | LocalState::Stopped, None) => {}
+        }
+    }
+
+    fn push_load(&mut self, model: &str, now: f64, failed: Option<String>) {
+        let seq = self.next_seq();
+        self.loads.push(LoadRecord {
+            model: model.to_string(),
+            seq,
+            started: now,
+            stage_at: now,
+            took: None,
+            failed,
+            stopped: false,
+        });
+        if self.loads.len() > Self::LOADS_KEPT {
+            self.loads.remove(0);
+        }
+    }
+
+    /// Speeds seen of a local model (a bench, or a turn's reading and writing speeds), for
+    /// the detail panel's sparklines.
+    pub fn record_speeds(&mut self, model: &str, read: Option<f32>, write: Option<f32>) {
+        let samples = self
+            .speed_samples
+            .entry(Self::local_id(model).to_string())
+            .or_default();
+        for (list, v) in [(&mut samples.reads, read), (&mut samples.writes, write)] {
+            if let Some(v) = v.filter(|v| v.is_finite() && *v > 0.0) {
+                if list.len() == Self::SPEED_SAMPLES {
+                    list.pop_front();
+                }
+                list.push_back(v);
+            }
+        }
+    }
+
+    /// Activity: downloads, loads and benches, the newest first.
+    pub fn activity(&self) -> Vec<ActivityItem<'_>> {
+        let none = |seq| ActivityItem {
+            seq,
+            download: None,
+            load: None,
+            bench: None,
+        };
+        let mut items: Vec<ActivityItem<'_>> = Vec::new();
+        items.extend(self.downloads.iter().map(|d| ActivityItem {
+            download: Some(d),
+            ..none(d.seq)
+        }));
+        items.extend(self.loads.iter().map(|l| ActivityItem {
+            load: Some(l),
+            ..none(l.seq)
+        }));
+        items.extend(self.benches.iter().map(|(m, b)| ActivityItem {
+            bench: Some((m.as_str(), b)),
+            ..none(self.bench_seq.get(m).copied().unwrap_or(0))
+        }));
+        items.sort_by_key(|a| std::cmp::Reverse(a.seq));
+        items
+    }
+
+    /// The load sequence of a local model while it loads (`granite` or `local/granite`),
+    /// `now` app seconds: the host's stage, its share and time left carried on from when
+    /// it said them, and the time so far.
+    pub fn load_view_of(&self, id: &str, now: f64) -> Option<LoadView> {
+        let id = Self::local_id(id);
+        let record = self
+            .loads
+            .iter()
+            .rev()
+            .find(|l| l.model == id && l.is_open());
+        let elapsed = record.map_or(0.0, |r| (now - r.started).max(0.0));
+        let since = record.map_or(0.0, |r| (now - r.stage_at).max(0.0));
+        let state = self
+            .row(&format!("local/{id}"))
+            .and_then(|r| r.state.as_ref());
+        match state {
+            Some(LocalState::Loading {
+                stage,
+                progress,
+                eta_ms,
+                parts,
+                ..
+            }) => {
+                let since_ms = (since * 1000.0) as u64;
+                // The time left goes on falling between the host's words; under a second,
+                // the words say the stage and the time so far instead.
+                let eta = eta_ms
+                    .map(|ms| ms.saturating_sub(since_ms))
+                    .filter(|ms| *ms >= 1000);
+                let progress = match (progress, eta_ms) {
+                    (Some(p), Some(ms)) if *ms > 0 => {
+                        Some(p + (1.0 - p) * (since_ms as f32 / *ms as f32).min(1.0))
+                    }
+                    (p, _) => *p,
+                };
+                Some(load_view(id, *stage, progress, eta, elapsed, *parts))
+            }
+            _ if self.state_of(id) == ModelState::Loading => {
+                Some(load_view(id, None, None, None, elapsed, None))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `c` passes a filter chip of [`ModelsState::FILTERS`].
+    pub fn passes(c: &CatalogEntry, filter: &str) -> bool {
+        let tagged = |t: &str| c.tags.iter().any(|x| x.eq_ignore_ascii_case(t));
+        match filter {
+            "fits" => matches!(c.fit, Fit::Fits | Fit::Tight),
+            "small" => tagged("small") || c.smallest_gb <= Self::SMALL_GB,
+            other => tagged(other),
+        }
+    }
+
+    /// Discover's rows: the catalog through the filter chips that are on and the words of
+    /// the search field (name, what it is, its id or repository), the models too big for
+    /// this computer apart.
+    pub fn discover(
+        &self,
+        filters: &[&str],
+        query: &str,
+    ) -> (Vec<&CatalogEntry>, Vec<&CatalogEntry>) {
+        let (fitting, too_big) = self.catalog();
+        let q = query.trim().to_lowercase();
+        let keep = |c: &&CatalogEntry| {
+            filters.iter().all(|f| Self::passes(c, f))
+                && (q.is_empty()
+                    || [&c.name, &c.about, &c.id, &c.repo]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&q))
+                    || Self::hf_address(&q).is_some_and(|a| a.starts_with(&c.repo.to_lowercase())))
+        };
+        (
+            fitting.into_iter().filter(keep).collect(),
+            too_big.into_iter().filter(keep).collect(),
+        )
+    }
+
+    /// A Hugging Face address typed in Discover's search field, as a pull spec:
+    /// `owner/repo` (or a file under it), with or without `https://huggingface.co/`.
+    pub fn hf_address(text: &str) -> Option<String> {
+        let t = text.trim();
+        let bare = t
+            .strip_prefix("https://")
+            .or_else(|| t.strip_prefix("http://"))
+            .unwrap_or(t);
+        let (bare, linked) = match bare
+            .strip_prefix("huggingface.co/")
+            .or_else(|| bare.strip_prefix("hf.co/"))
+        {
+            Some(rest) => (rest, true),
+            None => (bare, false),
+        };
+        let bare = bare.trim_end_matches('/');
+        let mut parts = bare.split('/');
+        let (owner, repo) = (parts.next()?, parts.next()?);
+        let word = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        };
+        (word(owner) && word(repo) && (linked || !t.contains("://"))).then(|| {
+            if linked {
+                bare.to_string()
+            } else {
+                t.to_string()
+            }
+        })
+    }
+
+    /// A Discover row's verdict, first on its second line: "Fits · 64K context",
+    /// "Tight · 32K context", "Too big", "Unknown".
+    pub fn verdict(c: &CatalogEntry) -> String {
+        let word = match c.fit {
+            Fit::Fits => "Fits",
+            Fit::Tight => "Tight",
+            Fit::NoFit => return "Too big".into(),
+            Fit::Unknown => return "Unknown".into(),
+        };
+        match c.ctx {
+            Some(ctx) => format!("{word} · {} context", ctx_k(ctx)),
+            None => word.into(),
+        }
+    }
+
+    /// The share downloaded of a catalog model while a download of it runs (its
+    /// Download button is a ring meanwhile).
+    pub fn catalog_progress(&self, c: &CatalogEntry) -> Option<f32> {
+        self.active()
+            .find(|d| match &d.spec {
+                JobSpec::Pull { spec, .. } => *spec == c.id || spec.starts_with(&c.repo),
+                _ => false,
+            })
+            .map(|d| d.fraction().unwrap_or(0.0))
+    }
+
+    /// The installed model a catalog entry is, when it is installed: by id, else by its
+    /// file's place under the repository.
+    pub fn installed_of(&self, c: &CatalogEntry) -> Option<&InstalledModel> {
+        let o = self.overview.as_ref()?;
+        let marker = format!("/{}/", c.repo);
+        o.installed
+            .iter()
+            .find(|m| m.id == c.id)
+            .or_else(|| o.installed.iter().find(|m| m.path.contains(&marker)))
+    }
+
+    /// The machine line's two parts: "Apple M5 · 16 GB memory · 10.6 GB usable for
+    /// models", and "llama.cpp b6123" when the host says which llama-server it would start.
+    pub fn machine_words(o: &ModelsOverview) -> (String, Option<String>) {
+        let m = &o.machine;
+        let mut parts = Vec::new();
+        if !m.cpu.is_empty() {
+            parts.push(m.cpu.clone());
+        }
+        parts.push(format!("{} GB memory", (m.ram_total_mb + 512) / 1024));
+        parts.push(format!("{} usable for models", format::memory(m.budget_mb)));
+        let version = m
+            .server_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(|v| format!("llama.cpp {v}"));
+        (parts.join(" · "), version)
+    }
+
+    /// The machine line's live memory rail: the budget, and a part per running model (its
+    /// id and the MiB it takes), in the overview's order.
+    pub fn rail(&self) -> Option<(u64, Vec<(String, u64)>)> {
+        let o = self.overview.as_ref()?;
+        let parts = o
+            .running
+            .iter()
+            .filter_map(|r| {
+                let plan = r.memory.as_ref().or_else(|| {
+                    o.installed
+                        .iter()
+                        .find(|m| m.id == r.model)
+                        .and_then(|m| m.plan.as_ref())
+                })?;
+                Some((r.model.clone(), plan.used_mib()))
+            })
+            .collect();
+        Some((o.machine.budget_mb, parts))
+    }
+
+    /// A Library card's meta line: "7.7 GB · Q2_0 · 64K", its size on disk, its
+    /// quantisation from the file name, and the context it runs or would run with.
+    pub fn card_meta(m: &InstalledModel, server: Option<&RunningServer>) -> String {
+        let mut parts = Vec::new();
+        if m.bytes > 0 {
+            parts.push(format::bytes(m.bytes));
+        }
+        if let Some(q) = quant_of(&m.path) {
+            parts.push(q);
+        }
+        let ctx = server
+            .and_then(|r| r.ctx)
+            .or(m.ctx)
+            .or(m.plan.as_ref().map(|p| p.ctx));
+        if let Some(c) = ctx {
+            parts.push(ctx_k(c));
+        }
+        parts.join(" · ")
+    }
+
+    /// A running card's facts: "reads 118 tok/s · writes 12.4 tok/s" and "2 sessions · 1
+    /// waiting", each when known.
+    pub fn card_facts(&self, id: &str, sessions: usize) -> Vec<String> {
+        let (reads, writes) = self.speeds(id);
+        let mut lines = Vec::new();
+        let speeds: Vec<String> = format::speed_facts(reads, writes)
+            .into_iter()
+            .map(|(w, v)| {
+                let w = if w == "Input" { "reads" } else { "writes" };
+                format!("{w} {v}")
+            })
+            .collect();
+        if !speeds.is_empty() {
+            lines.push(speeds.join(" · "));
+        }
+        if sessions > 0 {
+            let n = match sessions {
+                1 => "1 session".to_string(),
+                n => format!("{n} sessions"),
+            };
+            lines.push(match self.waiting_for(id) {
+                0 => n,
+                w => format!("{n} · {w} waiting"),
+            });
+        }
+        lines
+    }
+
+    /// The cloud providers under the Library's cards, one line each in the host's order,
+    /// with the default model when it is theirs.
+    pub fn cloud_lines(&self) -> Vec<CloudLine> {
+        let cloud: Vec<ModelRow> = self
+            .rows
+            .iter()
+            .filter(|r| r.source != ModelRowSource::Local)
+            .cloned()
+            .collect();
+        Self::grouped(&cloud)
+            .into_iter()
+            .map(|(group, rows)| CloudLine {
+                group: group.to_string(),
+                models: rows.len(),
+                default: rows
+                    .iter()
+                    .find(|r| self.default_model.as_deref() == Some(r.id.as_str()))
+                    .map(|r| r.name.clone()),
+            })
+            .collect()
+    }
+
+    /// The verdict of a plan the host made: too big past the budget, tight past 95 % of it
+    /// (the margin the fit planner calls tight).
+    pub fn plan_fit(p: &MemoryPlan) -> Fit {
+        let used = p.used_mib();
+        if p.budget_mib == 0 {
+            Fit::Unknown
+        } else if used > p.budget_mib {
+            Fit::NoFit
+        } else if used * 100 > p.budget_mib * 95 {
+            Fit::Tight
+        } else {
+            Fit::Fits
+        }
+    }
+
+    /// The context sizes the detail panel offers, with the model's own among them.
+    pub fn ctx_steps(current: Option<u32>) -> Vec<u32> {
+        let mut steps = Self::CTX_STEPS.to_vec();
+        if let Some(c) = current.filter(|c| *c > 0 && !steps.contains(c)) {
+            steps.push(c);
+            steps.sort_unstable();
+        }
+        steps
+    }
+
+    /// The detail panel's plan of `id` at `ctx`: the host's answer once it has come, else
+    /// the plan the overview has at the model's own context.
+    pub fn plan_at<'a>(
+        &'a self,
+        asked: Option<&'a super::model::ModelPlan>,
+        id: &str,
+        ctx: Option<u32>,
+    ) -> Option<&'a MemoryPlan> {
+        let id = Self::local_id(id);
+        let own = self
+            .overview
+            .as_ref()?
+            .installed
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.plan.as_ref());
+        match asked {
+            Some(p) if Self::local_id(&p.model) == id && p.ctx == ctx => {
+                p.plan.as_ref().ok().or(own)
+            }
+            _ => own.filter(|p| ctx.is_none_or(|c| c == p.ctx)).or(own),
+        }
+    }
+
+    /// The sidebar foot's transfers row: "2 downloads · 62 %" and the share of the bytes
+    /// done, while downloads run.
+    pub fn transfers(&self) -> Option<(String, Option<f32>)> {
+        let active: Vec<&ModelDownload> = self.active().collect();
+        if active.is_empty() {
+            return None;
+        }
+        let (done, total) = active
+            .iter()
+            .filter(|d| d.total > 0)
+            .fold((0u64, 0u64), |(a, b), d| {
+                (a + d.done.min(d.total), b + d.total)
+            });
+        let n = match active.len() {
+            1 => "1 download".to_string(),
+            n => format!("{n} downloads"),
+        };
+        if total == 0 {
+            return Some((n, None));
+        }
+        let fraction = (done as f64 / total as f64).min(1.0) as f32;
+        let percent = format::percent_value(done as f64, total as f64).min(100);
+        Some((format!("{n} · {percent} %"), Some(fraction)))
+    }
+
+    /// The composer's model picker (plan-frontier 5.4): with no filter, the recent models
+    /// first under "Recent", then the rest by their heading; with one, the models whose
+    /// name, id, heading or hint holds it, by heading. `recents` are model ids, the most
+    /// recent first.
+    pub fn picker_rows<'a>(
+        rows: &'a [ModelRow],
+        recents: &[String],
+        filter: &str,
+    ) -> Vec<(String, Vec<PickerRow<'a>>)> {
+        let notes = ModelsState::default();
+        let f = filter.trim().to_lowercase();
+        let pick = |row: &'a ModelRow, recent: bool| PickerRow {
+            row,
+            recent,
+            note: notes.row_note(row),
+            hint: row.hint.clone().or_else(|| {
+                (row.source == ModelRowSource::Local).then(|| match row.read_tps {
+                    Some(t) if t > 0.0 => format!("Local · {}", format::speed(t)),
+                    _ => "Local".to_string(),
+                })
+            }),
+        };
+        let matching = |p: &PickerRow<'_>| {
+            f.is_empty()
+                || [&p.row.name, &p.row.id, &p.row.group]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&f))
+                || p.hint
+                    .as_ref()
+                    .is_some_and(|h| h.to_lowercase().contains(&f))
+        };
+        let mut out: Vec<(String, Vec<PickerRow<'a>>)> = Vec::new();
+        let recent: Vec<&str> = if f.is_empty() {
+            recents
+                .iter()
+                .filter(|id| rows.iter().any(|r| &r.id == *id))
+                .take(Self::RECENT_PICKS)
+                .map(String::as_str)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !recent.is_empty() {
+            let list = recent
+                .iter()
+                .filter_map(|id| rows.iter().find(|r| r.id == *id))
+                .map(|r| pick(r, true))
+                .collect();
+            out.push(("Recent".to_string(), list));
+        }
+        for (group, list) in Self::grouped(rows) {
+            let list: Vec<PickerRow<'a>> = list
+                .into_iter()
+                .filter(|r| !recent.contains(&r.id.as_str()))
+                .map(|r| pick(r, false))
+                .filter(|p| matching(p))
+                .collect();
+            if !list.is_empty() {
+                out.push((group.to_string(), list));
+            }
+        }
+        out
+    }
+
+    /// The picker of this app's models to choose, with the notes of what was last asked of
+    /// each local model.
+    pub fn picker(&self, recents: &[String], filter: &str) -> Vec<(String, Vec<PickerRow<'_>>)> {
+        let mut out = Self::picker_rows(&self.rows, recents, filter);
+        for (_, list) in &mut out {
+            for p in list.iter_mut() {
+                p.note = self.row_note(p.row);
+            }
+        }
+        out
+    }
+
+    /// The models of the sessions most recently on screen, newest first, for the picker.
+    pub fn recent_models(m: &AppModel) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in &m.recent {
+            if let Some(row) = m.open_row(id)
+                && !row.model.is_empty()
+                && !out.contains(&row.model)
+            {
+                out.push(row.model.clone());
+            }
+        }
+        out
+    }
+}
+
+/// The quantisation in a GGUF file's name: `…-Q4_K_M.gguf` is "Q4_K_M".
+fn quant_of(path: &str) -> Option<String> {
+    let name = std::path::Path::new(path).file_name()?.to_string_lossy();
+    let stem = name.strip_suffix(".gguf").unwrap_or(&name);
+    let last = stem.rsplit(['-', '.']).next()?;
+    let up = last.to_ascii_uppercase();
+    let quant = (up.starts_with('Q') || up.starts_with("IQ") || up.ends_with("F16") || up == "F32")
+        && up.chars().any(|c| c.is_ascii_digit());
+    quant.then_some(up)
+}
+
+// ---------------------------------------------------------------------------------------
 // The load sequence (ui-spec.md 5.10)
 
 /// The four segments the load sequence draws. The host reports five stages; `Weights` and
@@ -1358,6 +2050,8 @@ pub enum SegmentFill {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadView {
     pub model: String,
+    /// The host's stage, when it has said one.
+    pub stage: Option<LoadStage>,
     /// "Loading bonsai-2.5-27b · about 9 s left" (`format::load_line`).
     pub words: String,
     pub segments: [(LoadSegment, SegmentFill); 4],
@@ -1398,6 +2092,7 @@ pub fn load_view(
     });
     LoadView {
         model: model.to_string(),
+        stage,
         words: format::load_line(model, stage, eta_ms, elapsed_secs),
         segments,
         progress,
@@ -1407,6 +2102,53 @@ pub fn load_view(
 }
 
 impl LoadView {
+    /// The words after "Loading {model} · ": "about 9 s left", "reading the model · 3 s",
+    /// for a place that names the model already (the sidebar foot, a card).
+    pub fn short(&self) -> &str {
+        let lead = format!("Loading {} · ", self.model);
+        self.words.strip_prefix(&lead).unwrap_or(&self.words)
+    }
+
+    /// The live segment and how it is filled.
+    pub fn live(&self) -> Option<(LoadSegment, SegmentFill)> {
+        self.segments
+            .iter()
+            .copied()
+            .find(|(_, f)| matches!(f, SegmentFill::Live(_)))
+    }
+
+    /// What the memory-fit bar shows of the model's parts so far (5.10: it fills as the
+    /// stages pass): nothing before the weights; the weights as they load (whole without a
+    /// record to measure against); then the KV cache once set up, and the compute buffers
+    /// while it warms.
+    pub fn filled_parts(&self) -> Option<low_types::LoadParts> {
+        let p = self.parts?;
+        let none = low_types::LoadParts {
+            weights_mib: 0,
+            kv_mib: 0,
+            compute_mib: 0,
+        };
+        Some(match self.stage {
+            None | Some(LoadStage::Start | LoadStage::Read) => none,
+            Some(LoadStage::Weights) => {
+                let share = match self.live() {
+                    Some((_, SegmentFill::Live(Some(f)))) => f,
+                    _ => 1.0,
+                };
+                low_types::LoadParts {
+                    weights_mib: (p.weights_mib as f64 * f64::from(share)).round() as u64,
+                    ..none
+                }
+            }
+            Some(LoadStage::Setup) => low_types::LoadParts {
+                weights_mib: p.weights_mib,
+                kv_mib: p.kv_mib,
+                ..none
+            },
+            Some(LoadStage::Warm) => p,
+        })
+    }
+
     /// The view of a session's loading model (`AppState.loading`).
     pub fn of_session(l: &crate::state::Loading, elapsed_secs: f64) -> LoadView {
         load_view(&l.model, l.stage, l.progress, l.eta_ms, elapsed_secs, None)
@@ -2361,5 +3103,294 @@ mod tests {
         assert!(wrong.is_empty(), "differ from load-format.json: {wrong:?}");
         assert_eq!(LoadSegment::of(Some(LoadStage::Setup)), LoadSegment::Load);
         assert_eq!(LoadSegment::of(None), LoadSegment::Start);
+    }
+
+    // --- plan-frontier 5.4: Library, Discover, Activity, the detail panel, the picker ---
+
+    fn loading(stage: LoadStage, progress: Option<f32>, eta_ms: Option<u64>) -> LocalState {
+        LocalState::Loading {
+            needed_mib: None,
+            budget_mib: None,
+            stage: Some(stage),
+            progress,
+            eta_ms,
+            parts: Some(low_types::LoadParts {
+                weights_mib: 1940,
+                kv_mib: 576,
+                compute_mib: 433,
+            }),
+        }
+    }
+
+    fn tick(m: &mut AppModel, now: f64) {
+        m.apply(crate::app::AppAction::Tick { now });
+    }
+
+    #[test]
+    fn a_load_counts_down_from_what_the_host_said_and_fills_the_memory_bar() {
+        let mut m = AppModel::new(true);
+        m.apply(crate::app::AppAction::Done(crate::app::Outcome::ModelRows(
+            rows(),
+        )));
+        tick(&mut m, 10.0);
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            loading(LoadStage::Read, None, None),
+        );
+        tick(&mut m, 13.0);
+        let v = m
+            .models
+            .load_view_of("local/granite-4.2-3b", m.now)
+            .unwrap();
+        assert_eq!(v.words, "Loading granite-4.2-3b · reading the model · 3 s");
+        assert_eq!(v.short(), "reading the model · 3 s");
+        assert_eq!(
+            v.filled_parts().unwrap().weights_mib,
+            0,
+            "nothing loaded yet"
+        );
+        assert_eq!(m.models.counts()[2], Some(1), "a load under way");
+
+        // The host knows the time left: it goes on falling between its words.
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            loading(LoadStage::Weights, Some(0.6), Some(9000)),
+        );
+        let v = m.models.load_view_of("granite-4.2-3b", m.now).unwrap();
+        assert_eq!(v.words, "Loading granite-4.2-3b · about 9 s left");
+        assert_eq!(
+            v.filled_parts().unwrap().weights_mib,
+            776,
+            "0.4 of the weights"
+        );
+        tick(&mut m, 17.0);
+        let v = m.models.load_view_of("granite-4.2-3b", m.now).unwrap();
+        assert_eq!(v.words, "Loading granite-4.2-3b · about 5 s left");
+        assert!(v.progress.unwrap() > 0.6 && v.progress.unwrap() <= 0.9);
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            loading(LoadStage::Setup, Some(0.8), Some(2000)),
+        );
+        let p = m
+            .models
+            .load_view_of("granite-4.2-3b", m.now)
+            .unwrap()
+            .filled_parts()
+            .unwrap();
+        assert_eq!((p.weights_mib, p.kv_mib, p.compute_mib), (1940, 576, 0));
+
+        // Ready: the record says how long it took, and nothing loads.
+        tick(&mut m, 19.0);
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            LocalState::Ready {
+                port: 1,
+                ctx: 32768,
+                owned: true,
+            },
+        );
+        assert_eq!(m.models.load_view_of("granite-4.2-3b", m.now), None);
+        let items = m.models.activity();
+        let l = items[0].load.unwrap();
+        assert_eq!(l.words().as_deref(), Some("Loaded in 9 s"));
+        assert_eq!(m.models.counts()[2], Some(0));
+    }
+
+    #[test]
+    fn activity_lists_downloads_loads_and_benches_newest_first() {
+        let mut m = AppModel::new(true);
+        m.apply(crate::app::AppAction::Done(crate::app::Outcome::ModelRows(
+            rows(),
+        )));
+        m.models.starting(pull("granite-4.2-8b"));
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            LocalState::Failed {
+                message: "out of memory".into(),
+            },
+        );
+        m.models.starting(JobSpec::Bench {
+            model: "bonsai-2-9b".into(),
+        });
+        let items = m.models.activity();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].bench.map(|(m, _)| m), Some("bonsai-2-9b"));
+        assert_eq!(
+            items[1].load.and_then(LoadRecord::words).as_deref(),
+            Some("Could not load: out of memory")
+        );
+        assert_eq!(
+            items[2].download.map(|d| d.name.as_str()),
+            Some("granite-4.2-8b")
+        );
+        // Started again, a download is the newest.
+        m.models.starting(pull("granite-4.2-8b"));
+        assert!(m.models.activity()[0].download.is_some());
+    }
+
+    #[test]
+    fn a_download_keeps_its_last_rates_and_prefers_the_hosts() {
+        let mut s = ModelsState::default();
+        let spec = pull("granite-4.2-8b");
+        running(&mut s, &spec, 2);
+        for i in 0..70u64 {
+            s.job(
+                JobId(2),
+                &JobEvent::Progress {
+                    rate: Some(1_000_000 + i),
+                    done: i * 10,
+                    total: 1000,
+                    note: String::new(),
+                },
+                i as f64,
+            );
+        }
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.rates.len(), ModelDownload::RATE_SAMPLES);
+        assert_eq!(d.rates.back(), Some(&1_000_069));
+        assert_eq!(d.rate, Some(1_000_069), "the host's rate");
+        assert_eq!(
+            s.transfers(),
+            Some(("1 download · 69 %".to_string(), Some(0.69)))
+        );
+    }
+
+    #[test]
+    fn discover_filters_and_takes_a_hugging_face_address() {
+        let mut s = ModelsState {
+            overview: Some(bridge_overview()),
+            ..Default::default()
+        };
+        let names = |(a, b): (Vec<&CatalogEntry>, Vec<&CatalogEntry>)| {
+            a.iter()
+                .chain(&b)
+                .map(|c| c.id.clone())
+                .collect::<Vec<String>>()
+        };
+        let all = names(s.discover(&[], ""));
+        assert!(all.len() > 4, "{all:?}");
+        let small = names(s.discover(&["small"], ""));
+        assert!(small.contains(&"granite-4.2-3b".to_string()));
+        assert!(
+            small.contains(&"granite-4.2-8b".to_string()),
+            "3.4 GB is small"
+        );
+        let o = s.overview.as_ref().unwrap();
+        assert!(small.iter().all(|id| {
+            o.catalog
+                .iter()
+                .any(|c| &c.id == id && c.smallest_gb <= 4.0)
+        }));
+        let fits = names(s.discover(&["fits"], ""));
+        assert!(fits.contains(&"qwen3.5-4b".to_string()), "tight fits");
+        assert!(!fits.contains(&"granite-4.2-8b".to_string()));
+        assert_eq!(names(s.discover(&[], "bonsai 2 9b")), ["bonsai-2-9b"]);
+        if let Some(o) = s.overview.as_mut() {
+            o.catalog[0].tags = vec!["coding".into()];
+        }
+        assert_eq!(names(s.discover(&["coding"], "")), ["granite-4.2-3b"]);
+
+        assert_eq!(
+            ModelsState::hf_address("ibm-granite/granite-4.2-8b-GGUF").as_deref(),
+            Some("ibm-granite/granite-4.2-8b-GGUF")
+        );
+        assert_eq!(
+            ModelsState::hf_address("https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF/")
+                .as_deref(),
+            Some("ibm-granite/granite-4.2-8b-GGUF")
+        );
+        assert_eq!(ModelsState::hf_address("granite 8b"), None);
+        assert_eq!(ModelsState::hf_address("granite"), None);
+        assert_eq!(ModelsState::hf_address("https://example.com/a/b"), None);
+        // An address finds its own row too.
+        assert_eq!(
+            names(s.discover(
+                &[],
+                "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf"
+            )),
+            ["bonsai-2-9b"]
+        );
+    }
+
+    #[test]
+    fn rows_cards_and_plans_are_worded_like_the_wireframe() {
+        let o = bridge_overview();
+        let m = &o.installed[0];
+        assert_eq!(ModelsState::card_meta(m, None), "2.0 GB · Q4_K_M · 32K");
+        let c = &o.catalog[0];
+        assert_eq!(ModelsState::verdict(c), "Fits");
+        let mut c = c.clone();
+        c.ctx = Some(65536);
+        assert_eq!(ModelsState::verdict(&c), "Fits · 64K context");
+        c.fit = Fit::NoFit;
+        assert_eq!(ModelsState::verdict(&c), "Too big");
+        assert_eq!(
+            ModelsState::machine_words(&o),
+            (
+                "Apple M2 · 8 GB memory · 4.3 GB usable for models".to_string(),
+                Some("llama.cpp b6123".to_string())
+            )
+        );
+        let mut p = m.plan.clone().unwrap();
+        assert_eq!(ModelsState::plan_fit(&p), Fit::Fits);
+        p.kv_mib = 1900;
+        assert_eq!(ModelsState::plan_fit(&p), Fit::Tight);
+        p.kv_mib = 3000;
+        assert_eq!(ModelsState::plan_fit(&p), Fit::NoFit);
+        assert_eq!(
+            ModelsState::ctx_steps(Some(40_000)),
+            [4096, 8192, 16384, 32768, 40_000, 65536, 131_072]
+        );
+        assert_eq!(
+            quant_of("/m/Ternary-Bonsai-2.5-27B-Q2_0.gguf").as_deref(),
+            Some("Q2_0")
+        );
+        assert_eq!(quant_of("/m/model.gguf"), None);
+
+        // The cloud lines, with the default model where it is.
+        let s = ModelsState {
+            rows: rows(),
+            default_model: Some("anthropic/claude-opus-5-5".into()),
+            ..Default::default()
+        };
+        let lines = s.cloud_lines();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].words(), "ChatGPT plan · ada@example.com · 1 model");
+        assert_eq!(lines[1].default.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
+    fn the_picker_puts_recent_models_first_and_filters() {
+        let mut list = rows();
+        list[0].read_tps = Some(118.0);
+        list[2].hint = Some("Plan".into());
+        let recents = vec![
+            "anthropic/claude-opus-5-5".to_string(),
+            "local/gone".to_string(),
+        ];
+        let groups = ModelsState::picker_rows(&list, &recents, "");
+        let heads: Vec<&str> = groups.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(
+            heads,
+            ["Recent", "Local models", "ChatGPT plan · ada@example.com"],
+            "a recent model is not listed twice"
+        );
+        assert_eq!(groups[0].1[0].row.id, "anthropic/claude-opus-5-5");
+        assert!(groups[0].1[0].recent);
+        let local = &groups[1].1[0];
+        assert_eq!(local.hint.as_deref(), Some("Local · 118 tok/s"));
+        assert_eq!(local.note, Some("Stopped"));
+        assert_eq!(groups[2].1[0].hint.as_deref(), Some("Plan"));
+
+        // A filter: no Recent, the matches by heading.
+        let groups = ModelsState::picker_rows(&list, &recents, "plan");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1[0].row.id, "chatgpt/gpt-6.2-sol");
+        assert!(ModelsState::picker_rows(&list, &recents, "nothing").is_empty());
     }
 }

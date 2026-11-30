@@ -7,7 +7,7 @@ use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use low_app::ui::UiCache;
-use low_app::ui::pages::models::{fit_chip, models_page, parts};
+use low_app::ui::pages::models::{ModelsUi, fit_chip, models_page, open_details, parts};
 use low_app::ui::sidebar_foot::sidebar_foot;
 use low_app::ui::theme::{self, Look};
 use low_app::ui::widgets::{FitChip, MemoryParts};
@@ -174,6 +174,54 @@ fn click(h: &mut Harness<'_, Page>, name: &str) {
     h.run();
 }
 
+/// Choose `item` in the `more` menu of the card of `model`.
+fn more(h: &mut Harness<'_, Page>, model: &str, item: &str) {
+    h.state_mut().actions.clear();
+    h.state_mut().effects.clear();
+    {
+        let card = h
+            .query_all_by(|n| n.role() == Role::Group && n.label().as_deref() == Some(model))
+            .next()
+            .unwrap_or_else(|| panic!("no card of `{model}`"));
+        let menu = card
+            .children_recursive()
+            .find(|n| n.accesskit_node().label().as_deref() == Some("More actions"))
+            .expect("the card's More actions");
+        menu.click();
+    }
+    h.run();
+    h.query_all_by(|n| n.role() == Role::MenuItem && n.label().as_deref() == Some(item))
+        .next()
+        .unwrap_or_else(|| panic!("no `{item}` in the menu:\n{:#?}", outline(h)))
+        .click();
+    h.run();
+}
+
+/// The items of the `more` menu of the card of `model`, then the menu closed again.
+fn menu_items(h: &mut Harness<'_, Page>, model: &str) -> Vec<(String, bool)> {
+    {
+        let card = h
+            .query_all_by(|n| n.role() == Role::Group && n.label().as_deref() == Some(model))
+            .next()
+            .unwrap_or_else(|| panic!("no card of `{model}`"));
+        card.children_recursive()
+            .find(|n| n.accesskit_node().label().as_deref() == Some("More actions"))
+            .expect("the card's More actions")
+            .click();
+    }
+    h.run();
+    let items = h
+        .query_all_by(|n| n.role() == Role::MenuItem)
+        .map(|n| {
+            let a = n.accesskit_node();
+            (a.label().unwrap_or_default(), !a.is_disabled())
+        })
+        .collect();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    items
+}
+
 fn tab(h: &mut Harness<'_, Page>, t: ModelsTab) {
     h.state_mut()
         .model
@@ -231,7 +279,8 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         &[
             "Local models",
             "This computer",
-            "8 GB memory · Apple M2 · 4.3 GB usable for models",
+            "Apple M2 · 8 GB memory · 4.3 GB usable for models",
+            "Memory",
             "Check again",
             "No local models yet",
             "Pick one from the catalog. LOW chooses the file that fits this computer.",
@@ -240,13 +289,19 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         ],
     );
     tab(&mut h, ModelsTab::Discover);
+    // The search field and the chips, then the rows, each leading with its verdict.
     assert_outline(
         &h,
         &[
+            "Add a .gguf file…",
+            "Fits this Mac",
+            "Small",
+            "Coding",
+            "Vision",
             "IBM Granite 4.2 3B",
+            "Fits",
             "Apache-2.0",
             "from 1.5 GB",
-            "Fits",
             "Download",
             "PrismML Ternary Bonsai 2 9B",
             "Qwen3.5 4B",
@@ -262,56 +317,71 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
     assert_outline(
         &h,
         &[
-            "No downloads",
-            "Models you download from the catalog appear here.",
-        ],
-    );
-    tab(&mut h, ModelsTab::Library);
-    assert_outline(
-        &h,
-        &[
-            "No model is running",
-            "A local model starts when a session needs it.",
-            "Show installed models",
+            "No activity yet",
+            "Downloads, model loads and benchmarks appear here.",
         ],
     );
 
-    // One model installed, the default, and running.
+    // One model installed, the default, and running: its card, the tile, no cloud.
     let mut h = harness(Page::new(loaded(running, Some("local/granite-4.2-3b"))));
     h.run();
     assert_outline(
         &h,
         &[
             "This computer",
+            "Memory",
             "granite-4.2-3b",
             "Running",
-            "Default",
             "Stop",
-            "Details",
-            "granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context",
-            "Add from Hugging Face…",
-            "Add a .gguf file…",
+            "More actions",
+            "2.0 GB · Q4_K_M · 32K · default",
+            "Memory",
+            "Add a model",
             "Files are kept in ~/.local/share/low/models.",
         ],
     );
     assert_eq!(count(&h, Role::Button, "Run"), 0);
-    tab(&mut h, ModelsTab::Discover);
+    assert_eq!(count(&h, Role::Heading, "Cloud"), 0, "no cloud provider");
+    assert_eq!(
+        menu_items(&mut h, "granite-4.2-3b"),
+        [("Benchmark".into(), true), ("Details".into(), true)],
+        "a running default model: no Make default, no Remove"
+    );
+    // "Add a model" opens Discover, where the installed model runs.
+    click(&mut h, "Add a model");
+    assert_eq!(h.state().model.models.tab, ModelsTab::Discover);
     assert_outline(
         &h,
         &[
             "IBM Granite 4.2 3B",
-            "Installed",
+            "Running",
             "PrismML Ternary Bonsai 2 9B",
         ],
     );
     assert_eq!(count(&h, Role::Button, "Download"), 2);
+    // Its details: the sessions using it and the server's log.
     tab(&mut h, ModelsTab::Library);
-    assert_outline(&h, &["granite-4.2-3b", "Running", "Stop", "Server log"]);
+    more(&mut h, "granite-4.2-3b", "Details");
     assert_eq!(
-        count(&h, Role::Button, "Details"),
-        0,
-        "Running shows no Details"
+        h.state_mut().cache.get::<ModelsUi>().detail.as_deref(),
+        Some("granite-4.2-3b")
     );
+    assert_outline(
+        &h,
+        &[
+            "granite-4.2-3b",
+            "Close details",
+            "Memory",
+            "Context size",
+            "Reading",
+            "Writing",
+            "Server log",
+            "Benchmark",
+        ],
+    );
+    assert_eq!(count(&h, Role::Button, "Remove…"), 0, "it runs");
+    click(&mut h, "Close details");
+    assert_eq!(h.state_mut().cache.get::<ModelsUi>().detail, None);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -357,13 +427,12 @@ fn fit_bar_segments_are_each_part_of_the_budget_rounded() {
     assert_outline(
         &h,
         &[
-            // The bar is drawn under the meta line and read after it (12.5).
+            // The buttons are read before the meta line and the bar (outline-models.txt).
             "granite-4.2-3b",
             "Fits",
             "Run",
-            "Make default",
-            "Remove…",
-            "granite-4.2-3b-Q4_K_M.gguf · 1.9 GB on disk",
+            "More actions",
+            "1.9 GB · Q4_K_M · 64K",
             "Memory",
         ],
     );
@@ -497,7 +566,15 @@ fn each_download_state_follows_from_its_job_events() {
     // The first "Download" is the smallest model's.
     let spec = start_from_catalog(&mut h, 0, 1);
     assert_eq!(spec, pull("granite-4.2-3b", None));
-    assert_outline(&h, &["IBM Granite 4.2 3B", "Downloading"]);
+    // The row's Download is a ring while it downloads.
+    assert_outline(
+        &h,
+        &[
+            "IBM Granite 4.2 3B",
+            "0 %",
+            "Downloading IBM Granite 4.2 3B",
+        ],
+    );
     tab(&mut h, ModelsTab::Activity);
 
     // Downloading: finding the file, then bytes and a speed.
@@ -680,7 +757,7 @@ fn each_download_state_follows_from_its_job_events() {
 
     // Clear finished.
     click(&mut h, "Clear finished");
-    assert_outline(&h, &["No downloads"]);
+    assert_outline(&h, &["No activity yet"]);
 }
 
 #[test]
@@ -702,7 +779,7 @@ fn cancel_stops_the_job_and_the_row_goes_away() {
         },
     );
     assert!(h.state().model.models.download(&spec).is_none());
-    assert_outline(&h, &["No downloads"]);
+    assert_outline(&h, &["No activity yet"]);
 
     // A download left unfinished by an earlier run comes back paused; Cancel forgets it.
     feed(
@@ -729,7 +806,7 @@ fn cancel_stops_the_job_and_the_row_goes_away() {
     );
     click(&mut h, "Cancel");
     assert!(h.state().effects.is_empty(), "nothing runs");
-    assert_outline(&h, &["No downloads"]);
+    assert_outline(&h, &["No activity yet"]);
 }
 
 #[test]
@@ -823,7 +900,16 @@ fn model_buttons_run_stop_and_make_default() {
     let stopped = with_installed(&fresh, vec![planned("granite-4.2-3b", plan, Fit::Fits)]);
     let mut h = harness(Page::new(loaded(stopped.clone(), None)));
     h.run();
-    click(&mut h, "Make default");
+    assert_eq!(
+        menu_items(&mut h, "granite-4.2-3b"),
+        [
+            ("Benchmark".into(), true),
+            ("Make default".into(), true),
+            ("Details".into(), true),
+            ("Remove…".into(), true)
+        ]
+    );
+    more(&mut h, "granite-4.2-3b", "Make default");
     // Through Settings, which writes `default_model` and says what it did.
     let set = |key: &str, value: serde_json::Value| (key.to_string(), value);
     let (key, value) = set("default_model", "local/granite-4.2-3b".into());
@@ -848,15 +934,27 @@ fn model_buttons_run_stop_and_make_default() {
         "granite-4.2-3b is the default for new sessions."
     );
     assert_eq!(toast.action, None, "no session on screen to switch");
-    assert_outline(&h, &["granite-4.2-3b", "Default", "Fits", "Run"]);
-    assert_eq!(count(&h, Role::Button, "Make default"), 0);
+    assert_outline(
+        &h,
+        &[
+            "granite-4.2-3b",
+            "Fits",
+            "Run",
+            "1.9 GB · Q4_K_M · 32K · default",
+        ],
+    );
+    assert!(
+        !menu_items(&mut h, "granite-4.2-3b")
+            .iter()
+            .any(|(l, _)| l == "Make default")
+    );
 
     click(&mut h, "Run");
     assert_eq!(
         h.state().effects,
         [Effect::RunModel("granite-4.2-3b".into())]
     );
-    assert_outline(&h, &["granite-4.2-3b", "Loading", "Default"]);
+    assert_outline(&h, &["granite-4.2-3b", "Loading", "Cancel", "More actions"]);
     assert_eq!(count(&h, Role::Button, "Run"), 0);
     // It could not start: why, and Try again.
     let fx = feed(
@@ -874,7 +972,9 @@ fn model_buttons_run_stop_and_make_default() {
             "granite-4.2-3b",
             "Could not load",
             "Try again",
-            "granite-4.2-3b-Q4_K_M.gguf · 1.9 GB on disk · llama-server not found",
+            "More actions",
+            "1.9 GB · Q4_K_M · 32K · default",
+            "llama-server not found",
         ],
     );
     click(&mut h, "Try again");
@@ -899,12 +999,13 @@ fn model_buttons_run_stop_and_make_default() {
             models_dir: "~/.local/share/low/models".into(),
         }),
     );
-    assert_outline(
-        &h,
-        &["granite-4.2-3b", "Running", "Default", "Stop", "Details"],
+    assert_outline(&h, &["granite-4.2-3b", "Running", "Stop", "More actions"]);
+    more(&mut h, "granite-4.2-3b", "Details");
+    assert_eq!(
+        h.state_mut().cache.get::<ModelsUi>().detail.as_deref(),
+        Some("granite-4.2-3b")
     );
-    click(&mut h, "Details");
-    assert_eq!(h.state().model.models.tab, ModelsTab::Library);
+    click(&mut h, "Close details");
     click(&mut h, "Stop");
     assert_eq!(
         h.state().effects,
@@ -920,20 +1021,23 @@ fn model_buttons_run_stop_and_make_default() {
         live: true,
         title: Some("Fix flaky parser test".into()),
     });
-    let mut h = harness(Page::new(m));
+    let mut page = Page::new(m);
+    open_details(&mut page.cache, "local/granite-4.2-3b");
+    let mut h = harness(page);
     tab(&mut h, ModelsTab::Library);
     assert_outline(
         &h,
         &[
             "granite-4.2-3b",
             "Stop",
-            "Sessions",
-            "1",
+            "More actions",
+            "1 session",
             "Sessions using this model",
             "Fix flaky parser test",
             "Server log",
         ],
     );
+    click(&mut h, "Close details");
     click(&mut h, "Stop");
     assert!(h.state().effects.is_empty(), "asks first");
     assert_outline(
@@ -1117,7 +1221,8 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
         line("Local model granite-4.2-3b", "llama.cpp not found")
     );
 
-    // Downloads: two rows at most, then how many more; each opens Downloads.
+    // Downloads: one transfers row, with a count and the share done of them all; it
+    // opens a tray of them, which leads to Activity.
     for (i, name) in ["granite-4.2-8b", "gemma-4-e4b", "qwen3.5-4b"]
         .iter()
         .enumerate()
@@ -1153,20 +1258,35 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
     }
     assert_outline(
         &h,
+        &["Local model granite-4.2-3b", "Downloads", "Local models"],
+    );
+    let row = h.get_by_role_and_label(Role::Button, "Downloads");
+    assert_eq!(
+        row.accesskit_node().description().as_deref(),
+        Some("3 downloads · 62 %")
+    );
+    assert_eq!(count(&h, Role::Button, "qwen3.5-4b"), 0, "no row each");
+    click(&mut h, "Downloads");
+    assert!(h.state().actions.is_empty(), "the tray needs no route");
+    assert_outline(
+        &h,
         &[
-            "granite-4.2-8b",
-            "gemma-4-e4b",
-            "1 more download",
-            "Local models",
-            "Settings",
+            "granite-4.2-8b.gguf",
+            "62 %",
+            "Pause",
+            "Cancel",
+            "gemma-4-e4b.gguf",
+            "qwen3.5-4b.gguf",
+            "Show in Activity",
         ],
     );
-    assert_eq!(count(&h, Role::Button, "qwen3.5-4b"), 0);
-    let d = h.query_all_by_label("granite-4.2-8b").next().unwrap();
-    assert_eq!(d.accesskit_node().description().as_deref(), Some("62 %"));
-    click(&mut h, "gemma-4-e4b");
+    let pause = h.query_all_by_label("Pause").next().unwrap();
+    pause.click();
+    h.run();
+    assert_eq!(h.state().effects, [Effect::CancelJob(JobId(10))]);
+    click(&mut h, "Show in Activity");
     assert_eq!(h.state().model.models.tab, ModelsTab::Activity);
-    // One finishes: the next takes its place.
+    // One fails: two run.
     host_job(
         &mut h,
         10,
@@ -1176,8 +1296,11 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
             data: None,
         },
     );
-    assert_outline(&h, &["gemma-4-e4b", "qwen3.5-4b", "Local models"]);
-    assert_eq!(count(&h, Role::Button, "1 more download"), 0);
+    let row = h.get_by_role_and_label(Role::Button, "Downloads");
+    assert_eq!(
+        row.accesskit_node().description().as_deref(),
+        Some("2 downloads · 62 %")
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1300,11 +1423,7 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
     let (_, running) = fixture();
     let mut h = harness(Page::new(loaded(running, Some("local/granite-4.2-3b"))));
     h.run();
-    assert_outline(
-        &h,
-        &["granite-4.2-3b", "Running", "Stop", "Benchmark", "Details"],
-    );
-    click(&mut h, "Benchmark");
+    more(&mut h, "granite-4.2-3b", "Benchmark");
     let spec = JobSpec::Bench {
         model: "granite-4.2-3b".into(),
     };
@@ -1315,15 +1434,26 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
             purpose: JobPurpose::Pull(spec.clone()),
         }]
     );
-    // While it measures, Benchmark cannot be pressed again.
-    click(&mut h, "Benchmark");
-    assert!(h.state().effects.is_empty(), "{:?}", h.state().effects);
+    // While it measures, Benchmark cannot be chosen again.
+    assert!(
+        menu_items(&mut h, "granite-4.2-3b").contains(&("Benchmark".into(), false)),
+        "disabled while it measures"
+    );
     feed(
         &mut h,
         AppAction::Done(Outcome::JobStarted {
             id: JobId(5),
             purpose: JobPurpose::Pull(spec.clone()),
         }),
+    );
+    // Activity says it measures.
+    tab(&mut h, ModelsTab::Activity);
+    assert_outline(
+        &h,
+        &[
+            "Benchmark of granite-4.2-3b",
+            "Measuring how fast it reads and writes",
+        ],
     );
     host_job(
         &mut h,
@@ -1336,20 +1466,28 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
             })),
         },
     );
+    assert_outline(
+        &h,
+        &[
+            "Benchmark of granite-4.2-3b",
+            "Input 413 tok/s · Output 18.4 tok/s",
+        ],
+    );
+    // The card's facts, and the detail panel's last speeds.
     tab(&mut h, ModelsTab::Library);
     assert_outline(
         &h,
         &[
             "granite-4.2-3b",
-            "Benchmark",
-            "Input",
-            "413 tok/s",
-            "Output",
-            "18.4 tok/s",
+            "More actions",
+            "reads 413 tok/s · writes 18.4 tok/s",
         ],
     );
-    // Pressed again it measures again.
-    click(&mut h, "Benchmark");
+    more(&mut h, "granite-4.2-3b", "Details");
+    assert_outline(&h, &["Reading", "413 tok/s", "Writing", "18.4 tok/s"]);
+    click(&mut h, "Close details");
+    // Chosen again it measures again.
+    more(&mut h, "granite-4.2-3b", "Benchmark");
     assert_eq!(h.state().effects.len(), 1);
 }
 
@@ -1384,7 +1522,9 @@ fn remove_asks_then_removes_the_model_and_its_file() {
             page,
         );
     h.run();
-    h.get_by_role_and_label(Role::Button, "Remove…").click();
+    h.get_by_label("More actions").click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Remove…").click();
     h.run();
     assert!(h.state().effects.is_empty(), "nothing is removed yet");
     assert!(h.query_by_label("Remove granite-4.2-3b?").is_some());
@@ -1465,4 +1605,335 @@ fn low_memory_mode_warns_on_a_model_that_leaves_less_than_1_gb() {
     let mut h = page(roomy, true);
     h.run();
     assert!(h.query_all_by_role(Role::Alert).next().is_none());
+}
+
+// ---------------------------------------------------------------------------------------
+// The load sequence on a card, Discover's search and chips, the detail panel's plan
+
+fn repaint_delay(h: &Harness<'_, Page>) -> Duration {
+    h.output()
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap_or(Duration::MAX)
+}
+
+fn stage(
+    s: low_types::LoadStage,
+    progress: Option<f32>,
+    eta_ms: Option<u64>,
+) -> low_types::LocalState {
+    low_types::LocalState::Loading {
+        needed_mib: None,
+        budget_mib: None,
+        stage: Some(s),
+        progress,
+        eta_ms,
+        parts: Some(low_types::LoadParts {
+            weights_mib: 1900,
+            kv_mib: 600,
+            compute_mib: 400,
+        }),
+    }
+}
+
+/// The node of the load sequence's words ("Loading granite-4.2-3b") and what it says.
+fn load_words(h: &Harness<'_, Page>) -> Option<String> {
+    h.query_all_by(|n| {
+        n.role() == Role::ProgressIndicator
+            && n.label().as_deref() == Some("Loading granite-4.2-3b")
+    })
+    .next()
+    .map(|n| n.accesskit_node().value().unwrap_or_default())
+}
+
+/// The card's memory bar's spoken value.
+fn card_memory(h: &Harness<'_, Page>) -> String {
+    let card = h
+        .query_all_by(|n| n.role() == Role::Group && n.label().as_deref() == Some("granite-4.2-3b"))
+        .next()
+        .expect("the card");
+    card.children_recursive()
+        .find(|n| n.accesskit_node().role() == Role::Image)
+        .and_then(|n| n.accesskit_node().value())
+        .unwrap_or_default()
+}
+
+/// A scripted load (`AppEvent::Server`): the card shows the stage and the time left, the
+/// memory bar fills as the stages pass, Activity lists it; once Ready nothing loads and
+/// the page asks for no frame.
+#[test]
+fn a_loading_model_shows_its_stage_time_left_and_filling_bar_then_goes_idle() {
+    let (fresh, running) = fixture();
+    let plan = MemoryPlan {
+        weights_mib: 1900,
+        kv_mib: 600,
+        compute_mib: 400,
+        budget_mib: 4437,
+        ctx: 32768,
+        kv: "f16".into(),
+    };
+    let stopped = with_installed(&fresh, vec![planned("granite-4.2-3b", plan, Fit::Fits)]);
+    let mut m = loaded(stopped, None);
+    m.apply(AppAction::Done(Outcome::ModelRows(vec![local_row(
+        "granite-4.2-3b",
+        None,
+    )])));
+    let mut h = harness(Page::new(m));
+    h.run();
+    feed(&mut h, AppAction::Tick { now: 100.0 });
+    let server = |h: &mut Harness<'_, Page>, state| {
+        feed(
+            h,
+            AppAction::Host(low_types::AppEvent::Server {
+                model: "granite-4.2-3b".into(),
+                state,
+            }),
+        )
+    };
+    use low_types::LoadStage as S;
+    server(&mut h, stage(S::Read, None, None));
+    feed(&mut h, AppAction::Tick { now: 102.0 });
+    assert_outline(&h, &["granite-4.2-3b", "Loading", "Cancel", "More actions"]);
+    assert_eq!(load_words(&h).as_deref(), Some("reading the model · 2 s"));
+    assert!(
+        card_memory(&h).starts_with("0.0 of 4.3 gigabytes"),
+        "{}",
+        card_memory(&h)
+    );
+    // It reads its words again at most twice a second while it loads.
+    assert!(repaint_delay(&h) <= Duration::from_millis(500));
+
+    // Against the last recorded load: the time left, and the weights coming in.
+    server(&mut h, stage(S::Weights, Some(0.6), Some(9000)));
+    assert_eq!(load_words(&h).as_deref(), Some("about 9 s left"));
+    assert!(
+        card_memory(&h).contains("Weights 0.7"),
+        "0.4 of the weights: {}",
+        card_memory(&h)
+    );
+    server(&mut h, stage(S::Warm, Some(0.85), Some(1500)));
+    assert!(
+        card_memory(&h).starts_with("2.8 of 4.3 gigabytes"),
+        "{}",
+        card_memory(&h)
+    );
+    tab(&mut h, ModelsTab::Activity);
+    assert_outline(&h, &["granite-4.2-3b", "Loading granite-4.2-3b", "Cancel"]);
+
+    // Ready: it ran for 4 s; the overview says it runs.
+    feed(&mut h, AppAction::Tick { now: 104.0 });
+    server(
+        &mut h,
+        low_types::LocalState::Ready {
+            port: 41231,
+            ctx: 32768,
+            owned: true,
+        },
+    );
+    feed(
+        &mut h,
+        AppAction::Done(Outcome::Models {
+            overview: Ok(Box::new(running)),
+            default_model: None,
+            models_dir: String::new(),
+        }),
+    );
+    assert_outline(&h, &["granite-4.2-3b", "Loaded in 4 s"]);
+    tab(&mut h, ModelsTab::Library);
+    assert_eq!(load_words(&h), None, "nothing loads");
+    assert_outline(&h, &["granite-4.2-3b", "Running", "Stop"]);
+    for _ in 0..4 {
+        h.run();
+    }
+    assert_eq!(repaint_delay(&h), Duration::MAX, "no frame once Ready");
+}
+
+/// Discover's chips filter the rows, and a Hugging Face address in the search field offers
+/// to look it up, then shows its files.
+#[test]
+fn discover_filters_and_looks_up_a_hugging_face_address() {
+    let (fresh, _) = fixture();
+    let mut h = harness(Page::new(loaded(fresh, None)));
+    tab(&mut h, ModelsTab::Discover);
+    assert_eq!(count(&h, Role::Button, "Qwen3.5 4B"), 1);
+    click(&mut h, "Small");
+    assert_eq!(h.state_mut().cache.get::<ModelsUi>().filters, ["small"]);
+    assert_eq!(
+        count(&h, Role::Button, "IBM Granite 4.2 3B"),
+        1,
+        "1.5 GB is small"
+    );
+    click(&mut h, "Coding");
+    assert_outline(&h, &["No model matches", "Clear the filters"]);
+    click(&mut h, "Clear the filters");
+    assert!(h.state_mut().cache.get::<ModelsUi>().filters.is_empty());
+
+    h.state_mut().cache.get::<ModelsUi>().query =
+        "huggingface.co/ibm-granite/granite-4.2-8b-GGUF".into();
+    h.run();
+    click(&mut h, "Look up on Hugging Face");
+    assert_eq!(
+        h.state().effects,
+        [Effect::ListFiles {
+            key: low_view::app::LOOKUP.into(),
+            spec: "ibm-granite/granite-4.2-8b-GGUF".into(),
+        }]
+    );
+    assert_outline(&h, &["Reading the file list"]);
+}
+
+/// The detail panel's context control asks the host for a plan once it stops moving, and
+/// redraws the bar and the verdict from the answer.
+#[test]
+fn the_context_control_asks_for_a_plan_after_its_pause() {
+    let (_, running) = fixture();
+    let mut page = Page::new(loaded(running, None));
+    open_details(&mut page.cache, "granite-4.2-3b");
+    // Frames a 60th of a second apart, so a pause of 150 ms is ten of them.
+    let mut h = Harness::builder()
+        .with_size(vec2(1180.0, 1400.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(60)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(|ui, p: &mut Page| p.show(ui), page);
+    h.run();
+    assert_outline(
+        &h,
+        &["Fits", "at 32K context · KV cache f16", "Context size"],
+    );
+    // Moved twice in quick succession: asked once, 150 ms after the last move.
+    h.state_mut().actions.clear();
+    h.get_by_label("8K").click();
+    h.step();
+    assert!(
+        h.state()
+            .actions
+            .iter()
+            .all(|a| !matches!(a, UiAction::PlanModel { .. }))
+    );
+    h.get_by_label("64K").click();
+    h.run();
+    let asked: Vec<UiAction> = h
+        .state()
+        .actions
+        .iter()
+        .filter(|a| matches!(a, UiAction::PlanModel { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        asked,
+        [UiAction::PlanModel {
+            model: "granite-4.2-3b".into(),
+            ctx: Some(65536)
+        }]
+    );
+    assert_outline(
+        &h,
+        &["Fits", "at 32K context · KV cache f16 · working it out"],
+    );
+    let plan = MemoryPlan {
+        weights_mib: 1940,
+        kv_mib: 2300,
+        compute_mib: 433,
+        budget_mib: 4437,
+        ctx: 65536,
+        kv: "f16".into(),
+    };
+    feed(
+        &mut h,
+        AppAction::Done(Outcome::ModelPlan {
+            model: "granite-4.2-3b".into(),
+            ctx: Some(65536),
+            plan: Ok(plan),
+        }),
+    );
+    assert_outline(&h, &["Too big", "at 64K context · KV cache f16"]);
+}
+
+// ---------------------------------------------------------------------------------------
+// Captures of what the screen list does not show (the lane's comparison with the
+// wireframes of plan-frontier 5.4). Ignored, since it needs a GPU and writes files:
+// `LOW_SCREENS_DIR=<dir> cargo test -p low-app --no-default-features --test models -- --ignored`
+
+fn shot(h: &mut Harness<'_, Page>, name: &str) {
+    let dir = std::path::PathBuf::from(
+        std::env::var("LOW_SCREENS_DIR").unwrap_or_else(|_| "target/screens".into()),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    for _ in 0..4 {
+        h.run();
+    }
+    let image = h.render().unwrap_or_else(|e| panic!("{name}: {e}"));
+    let path = dir.join(format!("egui-{name}.png"));
+    image.save(&path).unwrap();
+    println!("wrote {}", path.display());
+}
+
+#[test]
+#[ignore = "draws the lane's captures: needs a GPU, writes PNGs"]
+fn the_model_manager_states_are_drawn_to_png() {
+    use low_view::fixtures::{self, Screen};
+    let page = |m: AppModel| {
+        Harness::builder()
+            .with_size(vec2(1180.0, 960.0))
+            .with_pixels_per_point(2.0)
+            .with_max_steps(12)
+            .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+            .build_ui_state(|ui, p: &mut Page| p.show(ui), Page::new(m))
+    };
+    let base = || fixtures::screen(Screen::Models).model;
+
+    // The detail panel of the running model.
+    let mut p = Page::new(base());
+    open_details(&mut p.cache, fixtures::LOCAL);
+    let mut h = Harness::builder()
+        .with_size(vec2(1180.0, 960.0))
+        .with_pixels_per_point(2.0)
+        .with_max_steps(12)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(|ui, p: &mut Page| p.show(ui), p);
+    shot(&mut h, "models-detail-panel");
+
+    // granite loads at the weights against a recorded load; a download runs at a rate.
+    let busy = || {
+        let mut m = base();
+        m.apply(AppAction::Tick { now: 50.0 });
+        m.apply(AppAction::Host(low_types::AppEvent::Server {
+            model: "granite-4.2-3b".into(),
+            state: stage(low_types::LoadStage::Weights, Some(0.6), Some(9000)),
+        }));
+        let spec = pull(fixtures::DOWNLOAD, None);
+        m.apply(AppAction::Ui(UiAction::Models(ModelsAction::Resume(
+            spec.clone(),
+        ))));
+        m.apply(AppAction::Done(Outcome::JobStarted {
+            id: JobId(9),
+            purpose: JobPurpose::Pull(spec),
+        }));
+        for i in 0..40u64 {
+            let rate = 12_000_000 + (i * 7919 % 13) * 400_000;
+            m.apply(AppAction::Host(low_types::AppEvent::Job {
+                id: JobId(9),
+                event: JobEvent::Progress {
+                    rate: Some(rate),
+                    done: 2_254_857_830 + i * 20_000_000,
+                    total: 3_650_722_201,
+                    note: "granite-4.2-8b-Q4_K_M.gguf".into(),
+                },
+            }));
+        }
+        m
+    };
+    let mut h = page(busy());
+    shot(&mut h, "models-library-loading");
+    for (tab, name) in [
+        (ModelsTab::Activity, "models-activity-live"),
+        (ModelsTab::Discover, "models-discover-downloading"),
+    ] {
+        let mut m = busy();
+        m.apply(AppAction::Ui(UiAction::Models(ModelsAction::Tab(tab))));
+        let mut h = page(m);
+        shot(&mut h, name);
+    }
 }

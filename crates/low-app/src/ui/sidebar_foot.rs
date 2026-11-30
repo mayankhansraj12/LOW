@@ -3,27 +3,32 @@
 //!
 //! [`sidebar_foot`] draws from [`low_view::app::ModelsState`] (the models to choose, read
 //! at start-up, and the downloads) and reports clicks as [`UiAction`]s. The model row
-//! opens the model manager on Running and a download row on Downloads
-//! ([`ModelsAction::Open`]); a model that runs or loads has a Stop button, which asks first
-//! when sessions use it; "Settings" opens settings. The row of the open
-//! route is selected. The sidebar gives it [`height`].
+//! opens the model manager on Library ([`ModelsAction::Open`]), and while the model loads
+//! says how long is left; a model that runs or loads has a Stop button, which asks first
+//! when sessions use it. While downloads run, one transfers row with a ring and a count
+//! ("2 downloads · 62 %") opens a tray of them, so watching a download needs no route
+//! change (plan-frontier 5.4); the tray's "Show in Activity" opens Activity. "Settings"
+//! opens settings. The row of the open route is selected. The sidebar gives it
+//! [`height`].
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
-use crate::ui::widgets::{Button, IconButton, Keys, NavRow, Popover};
+use crate::ui::widgets::progress::ProgressRing;
+use crate::ui::widgets::{Button, IconButton, Keys, NavRow, Popover, ProgressBar};
 use egui::{Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use low_view::app::usage::UsageAction;
 use low_view::app::{
-    AppModel, FootLine, ModelDownload, ModelsAction, ModelsState, ModelsTab, Route,
-    SettingsSection, UiAction,
+    AppModel, FootLine, ModelsAction, ModelsState, ModelsTab, Route, SettingsSection, UiAction,
 };
 
 /// Padding of the foot and the gap between its rows.
 const PAD: f32 = 8.0;
 const ROW_GAP: f32 = 2.0;
-/// The thin bar of a download row.
-const BAR: f32 = 2.0;
+/// The transfers row's ring.
+const RING: f32 = 16.0;
+/// The name of the transfers row and its tray.
+const DOWNLOADS: &str = "Downloads";
 
 /// How tall the foot is for this model: its rows, the gaps and the padding.
 pub fn height(ui: &Ui, model: &AppModel) -> f32 {
@@ -35,10 +40,8 @@ pub fn height(ui: &Ui, model: &AppModel) -> f32 {
     if s.foot().is_some() {
         rows.push(2.0 * t.space.sp6 + look.line(Type::UiMedium) + ROW_GAP + small);
     }
-    let (downloads, more) = s.foot_downloads();
-    rows.extend(downloads.iter().map(|_| 3.0 * t.space.sp4 + small + BAR));
-    if more > 0 {
-        rows.push(2.0 * t.space.sp4 + small);
+    if s.transfers().is_some() {
+        rows.push(2.0 * t.space.sp6 + small.max(RING));
     }
     2.0 * PAD + rows.iter().sum::<f32>() + ROW_GAP * (rows.len() - 1) as f32
 }
@@ -63,7 +66,16 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
             ui.spacing_mut().item_spacing.y = ROW_GAP;
             if let Some(foot) = s.foot() {
                 let stop = foot.stop.is_some();
-                let row = model_row(ui, &foot.name, foot.line, stop);
+                // While it loads: "Loading · about 9 s left".
+                // Before the host says a stage, only "Loading".
+                let view = s
+                    .load_view_of(&foot.name, model.now)
+                    .filter(|v| v.stage.is_some() || v.eta_ms.is_some());
+                let words = match (foot.line, view) {
+                    (FootLine::Loading, Some(v)) => format!("Loading · {}", v.short()),
+                    (line, _) => line.text(),
+                };
+                let row = model_row(ui, &foot.name, foot.line, &words, stop);
                 if row.clicked() {
                     out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Library)));
                 }
@@ -71,21 +83,9 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                     stop_button(ui, model, row.rect, id, out);
                 }
             }
-            let (rows, more) = s.foot_downloads();
-            for d in rows {
-                if download_row(ui, d).clicked() {
-                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Activity)));
-                }
-            }
-            if more > 0 {
-                let words = if more == 1 {
-                    "1 more download".to_string()
-                } else {
-                    format!("{more} more downloads")
-                };
-                if more_row(ui, &words).clicked() {
-                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Activity)));
-                }
+            if let Some((words, fraction)) = s.transfers() {
+                let row = transfers_row(ui, &words, fraction);
+                tray(ui, s, &row, out);
             }
             let models = NavRow::new(Icon::Chip, names::LOCAL_MODELS)
                 .selected(matches!(model.route, Route::Models(_)));
@@ -171,7 +171,7 @@ fn stop_button(ui: &mut Ui, model: &AppModel, row: Rect, id: &str, out: &mut Vec
 
 /// The local model: the `chip` icon, the name in `ui_medium`, and its state below; room
 /// at the right for Stop when `stop`.
-fn model_row(ui: &mut Ui, name: &str, line: FootLine, stop: bool) -> Response {
+fn model_row(ui: &mut Ui, name: &str, line: FootLine, words: &str, stop: bool) -> Response {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -207,8 +207,8 @@ fn model_row(ui: &mut Ui, name: &str, line: FootLine, stop: bool) -> Response {
         );
         tx += g + t.space.sp4;
     }
-    let words = line.text();
-    let g = look.layout(
+    let words = words.to_string();
+    let g = look.layout_numbers(
         ui.ctx(),
         &words,
         Type::Small,
@@ -223,61 +223,102 @@ fn model_row(ui: &mut Ui, name: &str, line: FootLine, stop: bool) -> Response {
     resp
 }
 
-/// A download: the model's name and "62 % · 4 min", over a thin bar.
-fn download_row(ui: &mut Ui, d: &ModelDownload) -> Response {
+/// The transfers row: a ring with the share of the bytes done, and "2 downloads · 62 %".
+fn transfers_row(ui: &mut Ui, words: &str, fraction: Option<f32>) -> Response {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
-    let pad = t.space.sp4;
-    let line = look.line(Type::Small);
-    let h = pad + line + t.space.sp4 + BAR + pad;
+    let pad = t.space.sp6;
+    let h = 2.0 * pad + look.line(Type::Small).max(RING);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     paint_state(ui, rect, &resp);
-    let p = ui.painter();
-    let x = rect.left() + PAD + t.size.fixed.icon + t.space.sp8;
-    let right = rect.right() - PAD;
-    let short = d.short();
-    let sg = look.layout(ui.ctx(), &short, Type::Small, c.text_muted, Fit::Extend);
-    let sw = sg.size().x;
-    p.galley(pos2(right - sw, rect.top() + pad), sg, c.text_muted);
-    let g = look.layout(
+    let x0 = rect.left() + PAD;
+    ProgressRing::paint(
+        ui,
+        pos2(x0 + t.size.fixed.icon / 2.0, rect.center().y),
+        RING,
+        fraction,
+    );
+    let x = x0 + t.size.fixed.icon + t.space.sp8;
+    let g = look.layout_numbers(
         ui.ctx(),
-        &d.name,
+        words,
         Type::Small,
         c.text,
-        Fit::Truncate((right - sw - t.space.sp8 - x).max(0.0)),
+        Fit::Truncate((rect.right() - PAD - x).max(0.0)),
     );
-    p.galley(pos2(x, rect.top() + pad), g, c.text);
-    let bar = Rect::from_min_max(
-        pos2(x, rect.top() + pad + line + t.space.sp4),
-        pos2(right, rect.top() + pad + line + t.space.sp4 + BAR),
-    );
-    let r = theme::corner(t.radius.pill);
-    p.rect_filled(bar, r, c.border);
-    let filled = (d.fraction().unwrap_or(0.0) * bar.width()).round();
-    if filled > 0.0 {
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(filled, BAR)), r, c.accent);
-    }
-    let label = d.name.clone();
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    ui.painter()
+        .galley(pos2(x, rect.center().y - g.size().y / 2.0), g, c.text);
+    let words = words.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, DOWNLOADS));
     ui.ctx()
-        .accesskit_node_builder(resp.id, |n| n.set_description(short));
+        .accesskit_node_builder(resp.id, |n| n.set_description(words));
     resp
 }
 
-/// "1 more download".
-fn more_row(ui: &mut Ui, words: &str) -> Response {
-    let look = look(ui);
-    let t = look.tokens();
-    let c = look.colors();
-    let h = t.space.sp4 * 2.0 + look.line(Type::Small);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
-    paint_state(ui, rect, &resp);
-    let x = rect.left() + PAD + t.size.fixed.icon + t.space.sp8;
-    let g = look.layout(ui.ctx(), words, Type::Small, c.text_muted, Fit::Extend);
-    ui.painter()
-        .galley(pos2(x, rect.top() + t.space.sp4), g, c.text_muted);
-    let label = words.to_string();
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-    resp
+/// The tray the transfers row opens: each running download with its bar and
+/// "62 % · 4 min", Pause and Cancel, then "Show in Activity".
+fn tray(ui: &mut Ui, s: &ModelsState, row: &Response, out: &mut Vec<UiAction>) {
+    Popover::new(row, DOWNLOADS).show(ui, |ui| {
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        ui.spacing_mut().item_spacing.y = t.space.sp8;
+        for d in s.active() {
+            crate::ui::widgets::group(ui, &d.name, |ui| {
+                ui.horizontal(|ui| {
+                    let g = look.layout(ui.ctx(), d.title(), Type::Small, c.text, Fit::Extend);
+                    let w = ui.available_width();
+                    let short = d.short();
+                    let sw = look.numbers_width(ui.ctx(), &short, Type::Small);
+                    let g = if g.size().x > w - sw - t.space.sp8 {
+                        look.layout(
+                            ui.ctx(),
+                            d.title(),
+                            Type::Small,
+                            c.text,
+                            Fit::Truncate((w - sw - t.space.sp8).max(0.0)),
+                        )
+                    } else {
+                        g
+                    };
+                    ui.label(g);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let g = look.layout_numbers(
+                            ui.ctx(),
+                            short,
+                            Type::Small,
+                            c.text_muted,
+                            Fit::Extend,
+                        );
+                        ui.label(g);
+                    });
+                });
+                if let Some(f) = d.fraction() {
+                    ui.add(ProgressBar::new(format!("Downloading {}", d.name), f));
+                }
+                ui.horizontal(|ui| {
+                    for b in d.buttons() {
+                        let a = match b {
+                            low_view::app::PullButton::Pause => ModelsAction::Pause(d.spec.clone()),
+                            low_view::app::PullButton::Cancel => {
+                                ModelsAction::Cancel(d.spec.clone())
+                            }
+                            _ => continue,
+                        };
+                        if ui.add(Button::new(b.label()).small()).clicked() {
+                            out.push(UiAction::Models(a));
+                        }
+                    }
+                });
+            });
+        }
+        if ui
+            .add(Button::new("Show in Activity").ghost().small())
+            .clicked()
+        {
+            out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Activity)));
+            Popover::close(ui.ctx(), row.id);
+        }
+    });
 }

@@ -1,24 +1,33 @@
-//! The model manager's Catalog view (ui-spec.md 6.5): the suggested models smallest
-//! first, each row opening on its files and how each would run here; the models too big
-//! for this computer folded into a last row.
+//! The model manager's Discover (plan-frontier 5.4, ui-spec.md 6.5): the catalog. A
+//! search field that also takes a Hugging Face address, the filter chips (Fits this Mac,
+//! Small, Coding, Vision), then the suggested models smallest first. A row leads with its
+//! verdict; opening it shows its files and how each would run here. Its Download button
+//! becomes a ring while it downloads, then "Run". The models too big for this computer are
+//! folded into a last row.
 
-use super::{fit_chip, text};
+use super::{ModelsUi, fit_chip, text};
+use crate::ui::UiCache;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit as TextFit, Type, look};
-use crate::ui::widgets::{Button, Card, Chip, FitChip, Spinner};
+use crate::ui::widgets::progress::ProgressRing;
+use crate::ui::widgets::{Button, Card, Chip, EmptyState, FitChip, Spinner, TextField};
 use egui::{
     Align, Frame, Layout, Margin, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo,
     pos2, vec2,
 };
 use low_types::overview::{CatalogEntry, Fit};
-use low_view::app::{FileList, ModelsAction, ModelsState, UiAction, file_fit, recommended_because};
+use low_view::app::{
+    AppModel, FileList, LOOKUP, ModelState, ModelsAction, ModelsState, UiAction, file_fit,
+    recommended_because,
+};
 use low_view::format;
 
 /// Row heights: models 48, the folded row 40, the file table's rows 28.
 const ROW: f32 = 48.0;
 const FOLDED: f32 = 40.0;
 const FILE_ROW: f32 = 28.0;
-/// The columns after the name: licence, size, fit and action, 12 apart.
+/// The columns: disclosure and verdict before the name; licence, size and action after,
+/// 12 apart.
 const DISCLOSURE_W: f32 = 16.0;
 const LICENCE_W: f32 = 80.0;
 const SIZE_W: f32 = 84.0;
@@ -30,9 +39,93 @@ const TABLE_LEFT: f32 = 40.0;
 
 /// Why a model that is too big cannot be downloaded.
 const TOO_BIG: &str = "It needs more memory than this computer has.";
+/// The search field's name and placeholder.
+const SEARCH: &str = "Search the catalog";
+const SEARCH_HINT: &str = "Search, or paste a Hugging Face address";
 
-pub fn show(ui: &mut Ui, s: &ModelsState, out: &mut Vec<UiAction>) {
-    let (fitting, too_big) = s.catalog();
+pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    let s = &model.models;
+    let look = look(ui);
+    let c = look.colors();
+    let st = cache.get::<ModelsUi>();
+    // The search field and "Add a .gguf file…"; the chips under them.
+    ui.horizontal(|ui| {
+        let add = Button::new("Add a .gguf file…").small();
+        let add_w = add.width(ui) + ui.spacing().item_spacing.x;
+        ui.allocate_ui(
+            vec2((ui.available_width() - add_w).max(120.0), 32.0),
+            |ui| {
+                ui.add(
+                    TextField::new(&mut st.query, SEARCH)
+                        .search()
+                        .placeholder(SEARCH_HINT)
+                        .full_width(),
+                );
+            },
+        );
+        if ui.add(add).clicked() {
+            out.push(UiAction::Models(ModelsAction::AddFile));
+        }
+    });
+    ui.horizontal(|ui| {
+        for (key, label) in ModelsState::FILTERS {
+            let on = st.filters.contains(&key);
+            if ui.add(Chip::new(label).clickable().selected(on)).clicked() {
+                if on {
+                    st.filters.retain(|f| *f != key);
+                } else {
+                    st.filters.push(key);
+                }
+            }
+        }
+    });
+    let query = st.query.clone();
+    let filters = st.filters.clone();
+    // A Hugging Face address: its files, looked up.
+    if let Some(spec) = ModelsState::hf_address(&query) {
+        Card::new().show(ui, |ui| {
+            Frame::new()
+                .inner_margin(Margin::same(GAP as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let shown = s.files.contains_key(LOOKUP) && s.lookup == spec;
+                    ui.horizontal(|ui| {
+                        super::icon(ui, Icon::Download, c.text_muted);
+                        text(ui, &spec, Type::Code, c.text);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if !shown
+                                && ui
+                                    .add(Button::new("Look up on Hugging Face").small())
+                                    .clicked()
+                            {
+                                out.push(UiAction::Models(ModelsAction::LookUp(spec.clone())));
+                            }
+                        });
+                    });
+                    if shown {
+                        file_table(ui, s, LOOKUP, &spec, out);
+                    }
+                });
+        });
+    }
+    let (fitting, too_big) = s.discover(&filters, &query);
+    if fitting.is_empty() && too_big.is_empty() {
+        if s.overview.is_some() && (!filters.is_empty() || !query.trim().is_empty()) {
+            let mut clear = false;
+            ui.add(
+                EmptyState::new("No model matches")
+                    .icon(Icon::Search)
+                    .text("Try other words, or fewer filters.")
+                    .secondary("Clear the filters", &mut clear),
+            );
+            if clear {
+                let st = cache.get::<ModelsUi>();
+                st.filters.clear();
+                st.query.clear();
+            }
+        }
+        return;
+    }
     Card::new().show(ui, |ui| {
         let mut first = true;
         let mut sep = |ui: &mut Ui| {
@@ -41,14 +134,14 @@ pub fn show(ui: &mut Ui, s: &ModelsState, out: &mut Vec<UiAction>) {
             }
             first = false;
         };
-        for c in &fitting {
+        for e in &fitting {
             sep(ui);
-            entry(ui, s, c, false, out);
+            entry(ui, s, e, false, out);
         }
         if s.show_too_big {
-            for c in &too_big {
+            for e in &too_big {
                 sep(ui);
-                entry(ui, s, c, true, out);
+                entry(ui, s, e, true, out);
             }
         } else if !too_big.is_empty() {
             sep(ui);
@@ -74,6 +167,7 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, ROW), Sense::hover());
     let inner = rect.shrink2(vec2(GAP, 0.0));
+    // From the right: action, size, licence.
     let mut x = inner.right();
     let mut column = |width: f32| {
         let r = Rect::from_min_max(pos2(x - width, inner.top()), pos2(x, inner.bottom()));
@@ -81,9 +175,13 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
         r
     };
     let action = column(ACTION_W);
-    let fit = column(FIT_W);
     let size = column(SIZE_W);
     let licence = column(LICENCE_W);
+    // From the left: the disclosure, the verdict, then the name.
+    let fit = Rect::from_min_max(
+        pos2(inner.left() + DISCLOSURE_W + GAP, inner.top()),
+        pos2(inner.left() + DISCLOSURE_W + GAP + FIT_W, inner.bottom()),
+    );
     let name = Rect::from_min_max(inner.min, pos2(x, inner.bottom()));
 
     // The disclosure and the name open the row.
@@ -106,7 +204,7 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
         look.tokens().size.fixed.icon,
         col.text_muted,
     );
-    let tx = name.left() + DISCLOSURE_W + GAP;
+    let tx = fit.right() + GAP;
     let tw = (name.right() - tx).max(0.0);
     let title = look.layout(
         ui.ctx(),
@@ -115,9 +213,13 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
         col.text,
         TextFit::Truncate(tw),
     );
+    let second = match c.ctx {
+        Some(ctx) => format!("{} context · {}", low_view::app::ctx_k(ctx), c.about),
+        None => c.about.clone(),
+    };
     let about = look.layout(
         ui.ctx(),
-        &c.about,
+        &second,
         Type::Small,
         col.text_muted,
         TextFit::Truncate(tw),
@@ -137,9 +239,12 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
         );
     }
     let label = c.name.clone();
+    let verdict = ModelsState::verdict(c);
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-    ui.ctx()
-        .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
+    ui.ctx().accesskit_node_builder(resp.id, |n| {
+        n.set_expanded(open);
+        n.set_description(verdict);
+    });
     if resp.clicked() {
         out.push(UiAction::Models(ModelsAction::ToggleRow(c.id.clone())));
     }
@@ -150,13 +255,6 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
     };
     let left = Layout::left_to_right(Align::Center);
     let right = Layout::right_to_left(Align::Center);
-    cell(licence, left, &mut |ui| {
-        ui.add(Chip::new(c.license.as_str()).quiet());
-    });
-    cell(size, right, &mut |ui| {
-        let gb = format::bytes((c.smallest_gb * 1e9).round() as u64);
-        text(ui, &format!("from {gb}"), Type::Small, col.text_muted);
-    });
     cell(fit, left, &mut |ui| {
         let chip = match s.files.get(&c.id) {
             Some(FileList::Reading) => FitChip::Checking,
@@ -164,24 +262,14 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
         };
         ui.add(chip);
     });
-    cell(action, right, &mut |ui| {
-        if c.installed {
-            text(ui, "Installed", Type::Small, col.text_muted);
-            super::icon(ui, Glyph::Check, col.success);
-        } else if s.downloading(c) {
-            text(ui, "Downloading", Type::Small, col.text_muted);
-            ui.add(Spinner::row());
-        } else {
-            let b = Button::new("Download").small();
-            let b = if too_big { b.disabled(TOO_BIG) } else { b };
-            if ui.add(b).clicked() {
-                out.push(UiAction::Models(ModelsAction::Download {
-                    spec: c.id.clone(),
-                    file: None,
-                }));
-            }
-        }
+    cell(licence, left, &mut |ui| {
+        ui.add(Chip::new(c.license.as_str()).quiet());
     });
+    cell(size, right, &mut |ui| {
+        let gb = format::bytes((c.smallest_gb * 1e9).round() as u64);
+        text(ui, &format!("from {gb}"), Type::Small, col.text_muted);
+    });
+    cell(action, right, &mut |ui| action_cell(ui, s, c, too_big, out));
 
     if open {
         Frame::new()
@@ -194,6 +282,65 @@ fn entry(ui: &mut Ui, s: &ModelsState, c: &CatalogEntry, too_big: bool, out: &mu
             .show(ui, |ui| {
                 file_table(ui, s, &c.id, &c.repo, out);
             });
+    }
+}
+
+/// A row's action: "Download"; a ring and the percentage while it downloads; "Run" once
+/// it is installed and stopped; else what it is doing.
+fn action_cell(
+    ui: &mut Ui,
+    s: &ModelsState,
+    c: &CatalogEntry,
+    too_big: bool,
+    out: &mut Vec<UiAction>,
+) {
+    let look = look(ui);
+    let col = look.colors();
+    if let Some(f) = s.catalog_progress(c) {
+        text(
+            ui,
+            &format!("{} %", (f * 100.0).round()),
+            Type::Small,
+            col.text_muted,
+        );
+        ui.add(ProgressRing::new(
+            format!("Downloading {}", c.name),
+            Some(f),
+        ));
+        return;
+    }
+    let installed = s.installed_of(c).map(|m| (m.id.clone(), s.state_of(&m.id)));
+    match installed {
+        Some((id, ModelState::Stopped | ModelState::Failed(_))) => {
+            if ui
+                .add(Button::new("Run").small().icon(Icon::Play))
+                .clicked()
+            {
+                out.push(UiAction::Models(ModelsAction::Run(id)));
+            }
+        }
+        Some((_, ModelState::Loading)) => {
+            text(ui, "Loading", Type::Small, col.text_muted);
+            ui.add(Spinner::row());
+        }
+        Some((_, ModelState::Running)) => {
+            text(ui, "Running", Type::Small, col.text_muted);
+            super::icon(ui, Glyph::RingDot, col.success);
+        }
+        None if c.installed => {
+            text(ui, "Installed", Type::Small, col.text_muted);
+            super::icon(ui, Glyph::Check, col.success);
+        }
+        None => {
+            let b = Button::new("Download").small();
+            let b = if too_big { b.disabled(TOO_BIG) } else { b };
+            if ui.add(b).clicked() {
+                out.push(UiAction::Models(ModelsAction::Download {
+                    spec: c.id.clone(),
+                    file: None,
+                }));
+            }
+        }
     }
 }
 

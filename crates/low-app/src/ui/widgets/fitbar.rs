@@ -8,7 +8,10 @@
 //! ```
 //!
 //! The segments ease to new sizes on the `smooth` spring, and the bar pulses once in
-//! `error` (`pulse_ms`) when the model goes over the budget (plan-frontier 1.7 #16).
+//! `error` (`pulse_ms`) when the model goes over the budget (plan-frontier 1.7 #16). The
+//! parts are in the ink ramp; a running model's weights are `accent` (3.3 rule 8).
+//!
+//! [`MemoryRail`] is the machine line's bar: the budget with a part per running model.
 
 use super::chip::Chip;
 use super::painter;
@@ -113,12 +116,20 @@ fn pulse(ui: &Ui, id: egui::Id, bar: Rect, over: bool, color: egui::Color32) {
 pub struct FitBar<'a> {
     parts: MemoryParts,
     plan: Option<&'a str>,
+    live: bool,
+    legend: bool,
 }
 
 impl<'a> FitBar<'a> {
-    /// The full form: label row, bar and legend.
+    /// The full form of a running model: label row, bar (its weights in `accent`) and
+    /// legend.
     pub fn new(parts: MemoryParts) -> Self {
-        Self { parts, plan: None }
+        Self {
+            parts,
+            plan: None,
+            live: true,
+            legend: true,
+        }
     }
 
     /// The thin form for a model that is not running: segments at 60 %, no legend, one
@@ -127,8 +138,87 @@ impl<'a> FitBar<'a> {
         Self {
             parts,
             plan: Some(text),
+            live: false,
+            legend: false,
         }
     }
+
+    /// Whether the model runs, so its weights are `accent` (a plan, a load not done yet:
+    /// the ink ramp only).
+    pub fn live(mut self, live: bool) -> Self {
+        self.live = live;
+        self
+    }
+
+    /// The label row and the bar, without the legend (a Library card).
+    pub fn compact(mut self) -> Self {
+        self.legend = false;
+        self
+    }
+
+    /// How tall the bar is drawn, by its form.
+    pub fn height(&self, ui: &Ui) -> f32 {
+        let look = look(ui);
+        let t = look.tokens();
+        let small = look.line(Type::Small);
+        if self.plan.is_some() {
+            return THIN + t.space.sp4 + small;
+        }
+        let over = if self.parts.over() {
+            t.space.sp4 + small
+        } else {
+            0.0
+        };
+        let legend = if self.legend {
+            let rows = legend_places(ui, &self.parts, ui.available_width()).1;
+            t.space.sp8 + rows as f32 * small + (rows - 1) as f32 * t.space.sp4
+        } else {
+            0.0
+        };
+        small + t.space.sp4 + BAR + legend + over
+    }
+}
+
+/// The legend's items: name and MiB.
+fn legend_items(parts: &MemoryParts) -> [(&'static str, u64); 4] {
+    [
+        ("Weights", parts.weights),
+        ("KV cache", parts.kv_cache),
+        ("Compute", parts.compute),
+        ("Free", parts.free()),
+    ]
+}
+
+/// Where each legend item starts (x from the left, and its row) in `w`, and how many rows
+/// it takes: an item that would cross the right edge starts the next row.
+fn legend_places(ui: &Ui, parts: &MemoryParts, w: f32) -> ([(f32, usize); 4], usize) {
+    let look = look(ui);
+    let t = look.tokens();
+    let mut places = [(0.0, 0); 4];
+    let (mut x, mut row) = (0.0f32, 0usize);
+    for (k, (name, mib)) in legend_items(parts).into_iter().enumerate() {
+        let iw = SQUARE
+            + t.space.sp4
+            + look.text_width(ui.ctx(), name, Type::Small)
+            + t.space.sp4
+            + look.numbers_width(ui.ctx(), &format::memory(mib), Type::Small);
+        if x > 0.0 && x + iw > w {
+            row += 1;
+            x = 0.0;
+        }
+        places[k] = (x, row);
+        x += iw + t.space.sp16;
+    }
+    (places, row + 1)
+}
+
+/// The colours of the three parts: the ink ramp, with a running model's weights in
+/// `accent`.
+fn part_colors(ui: &Ui, live: bool) -> [egui::Color32; 3] {
+    let look = look(ui);
+    let c = look.colors();
+    let weights = if live { c.accent } else { look.ink_ramp(0) };
+    [weights, look.ink_ramp(1), look.ink_ramp(2)]
 }
 
 impl Widget for FitBar<'_> {
@@ -142,7 +232,16 @@ impl Widget for FitBar<'_> {
         let thin = self.plan.is_some();
         let bar_h = if thin { THIN } else { BAR };
         let label_h = if thin { 0.0 } else { small + t.space.sp4 };
-        let legend_h = if thin { 0.0 } else { t.space.sp8 + small };
+        let (places, rows) = if self.legend && !thin {
+            legend_places(ui, &parts, w)
+        } else {
+            ([(0.0, 0); 4], 1)
+        };
+        let legend_h = if thin || !self.legend {
+            0.0
+        } else {
+            t.space.sp8 + rows as f32 * small + (rows - 1) as f32 * t.space.sp4
+        };
         let plan_h = if thin { t.space.sp4 + small } else { 0.0 };
         let over_text = parts.over().then(|| {
             format!(
@@ -183,7 +282,8 @@ impl Widget for FitBar<'_> {
                 p.rect_filled(bar, r, c.border);
             }
             let alpha = if thin { 0.6 } else { 1.0 };
-            let colors = [c.accent, c.user, c.tool].map(|col| col.gamma_multiply(alpha));
+            let inks = part_colors(ui, self.live);
+            let colors = inks.map(|col| col.gamma_multiply(alpha));
             let gap = t.stroke.hairline;
             // Rounded only at the bar's ends.
             let rr = (bar_h / 2.0).round() as u8;
@@ -240,16 +340,14 @@ impl Widget for FitBar<'_> {
             if let Some(text) = self.plan {
                 let g = look.layout(ui.ctx(), text, Type::Small, c.text_muted, Fit::Truncate(w));
                 p.galley(pos2(rect.left(), y + t.space.sp4), g, c.text_muted);
-            } else {
+            } else if self.legend {
                 y += t.space.sp8;
-                let mut x = rect.left();
-                let legend = [
-                    ("Weights", parts.weights, c.accent),
-                    ("KV cache", parts.kv_cache, c.user),
-                    ("Compute", parts.compute, c.tool),
-                    ("Free", parts.free(), c.border),
-                ];
-                for (name, mib, col) in legend {
+                let inks4 = [inks[0], inks[1], inks[2], c.border];
+                for (k, (name, mib)) in legend_items(&parts).into_iter().enumerate() {
+                    let col = inks4[k];
+                    let (dx, row) = places[k];
+                    let mut x = rect.left() + dx;
+                    let y = y + row as f32 * (small + t.space.sp4);
                     let sq = Rect::from_min_size(
                         pos2(x, y + (small - SQUARE) / 2.0),
                         vec2(SQUARE, SQUARE),
@@ -267,11 +365,9 @@ impl Widget for FitBar<'_> {
                         c.text,
                         Fit::Extend,
                     );
-                    let gw = g.size().x;
                     p.galley(pos2(x, y), g, c.text);
-                    x += gw + t.space.sp16;
                 }
-                y += small;
+                y += rows as f32 * small + (rows - 1) as f32 * t.space.sp4;
                 if let Some(text) = &over_text {
                     let g = look.layout(
                         ui.ctx(),
@@ -282,9 +378,112 @@ impl Widget for FitBar<'_> {
                     );
                     p.galley(pos2(rect.left(), y + t.space.sp4), g, c.error);
                 }
+            } else if let Some(text) = &over_text {
+                let g = look.layout(
+                    ui.ctx(),
+                    text.as_str(),
+                    Type::Small,
+                    c.error,
+                    Fit::Truncate(w),
+                );
+                p.galley(pos2(rect.left(), y + t.space.sp4), g, c.error);
             }
         }
         let spoken = parts.spoken();
+        resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Memory"));
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_value(spoken));
+        resp
+    }
+}
+
+/// The machine line's memory rail (plan-frontier 5.4): the budget as one bar with a part
+/// per running model, all live, and what they take at its right ("7.9 of 10.6 GB").
+pub struct MemoryRail<'a> {
+    budget: u64,
+    parts: &'a [(String, u64)],
+}
+
+impl<'a> MemoryRail<'a> {
+    /// `parts`: each running model's id and the MiB it takes.
+    pub fn new(budget_mib: u64, parts: &'a [(String, u64)]) -> Self {
+        Self {
+            budget: budget_mib,
+            parts,
+        }
+    }
+
+    fn used(&self) -> u64 {
+        self.parts.iter().map(|(_, m)| m).sum()
+    }
+
+    /// What a screen reader says: "7.9 of 10.6 gigabytes. bonsai-2.5-27b 7.9".
+    pub fn spoken(&self) -> String {
+        let gb = |mib: u64| format!("{:.1}", mib as f64 / 1024.0);
+        let mut s = format!("{} of {} gigabytes", gb(self.used()), gb(self.budget));
+        for (name, mib) in self.parts {
+            s.push_str(&format!(". {name} {}", gb(*mib)));
+        }
+        s
+    }
+}
+
+impl Widget for MemoryRail<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        let w = ui.available_width();
+        let used = self.used();
+        let total = format::memory_of(used, self.budget);
+        let g = look.layout_numbers(ui.ctx(), total, Type::Small, c.text_muted, Fit::Extend);
+        let h = g.size().y.max(BAR);
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let p = painter(ui);
+            let gw = g.size().x;
+            p.galley(
+                pos2(rect.right() - gw, rect.center().y - g.size().y / 2.0),
+                g,
+                c.text_muted,
+            );
+            let bw = (w - gw - t.space.sp8).max(0.0);
+            let bar = Rect::from_min_size(
+                pos2(rect.left(), rect.center().y - BAR / 2.0),
+                vec2(bw, BAR),
+            );
+            let r = theme::corner(BAR / 2.0);
+            if look.palette.high_contrast {
+                p.rect_stroke(
+                    bar,
+                    r,
+                    Stroke::new(t.stroke.hairline, c.border),
+                    StrokeKind::Inside,
+                );
+            } else {
+                p.rect_filled(bar, r, c.border);
+            }
+            let mut x = bar.left();
+            let over = used > self.budget;
+            for (k, (_, mib)) in self.parts.iter().enumerate() {
+                let share = if self.budget == 0 {
+                    0.0
+                } else {
+                    (*mib as f64 / self.budget as f64 * f64::from(bw)).round() as f32
+                };
+                let id = resp.id.with(("low-rail", k));
+                let sw = Motion::spring(ui.ctx(), id, share, Spring::smooth(), Settle::POINTS)
+                    .round()
+                    .min(bar.right() - x);
+                if sw <= 0.0 {
+                    continue;
+                }
+                let seg = Rect::from_min_size(pos2(x, bar.top()), vec2(sw, BAR));
+                p.rect_filled(seg, r, if over { c.error } else { c.accent });
+                x += sw + t.stroke.hairline;
+            }
+        }
+        let spoken = self.spoken();
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Memory"));
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_value(spoken));
