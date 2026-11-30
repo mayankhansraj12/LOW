@@ -59,7 +59,7 @@ struct ReviewHunkView: View {
             if header {
                 ReviewHunkHeader(
                     model: model, path: path, hunk: hunk, open: open, hot: isHot || focused,
-                    trim: trim(rows), first: first)
+                    trim: trim(rows), first: first, widthClass: geometry.widthClass)
             }
             if open && !queued {
                 Group {
@@ -128,6 +128,8 @@ struct ReviewHunkHeader: View {
     let hot: Bool
     let trim: Int
     let first: Bool
+    /// The narrowest class shows the label and the buttons only (1.12).
+    var widthClass = ReviewWidth.s
     @Environment(\.look) private var look
 
     static let keptWords = "kept"
@@ -150,12 +152,14 @@ struct ReviewHunkHeader: View {
                             )
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text(hunk.range)
-                            .lowFont(.small, tabular: true)
-                            .foregroundStyle(look.color(.quiet))
-                            .lineLimit(1)
-                            .fixedSize()
-                        if trim > 0 && !kept {
+                        if widthClass > .xs {
+                            Text(hunk.range)
+                                .lowFont(.small, tabular: true)
+                                .foregroundStyle(look.color(.quiet))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        if trim > 0 && !kept && widthClass > .xs {
                             Text("\u{21e5}\(trim)")
                                 .lowFont(.micro, tabular: true)
                                 .foregroundStyle(look.color(.textDisabled))
@@ -189,7 +193,7 @@ struct ReviewHunkHeader: View {
                         .lowFont(.small)
                         .foregroundStyle(look.color(.textMuted))
                         .fixedSize()
-                } else {
+                } else if widthClass > .xs {
                     ReviewCounts(added: hunk.added, removed: hunk.removed)
                 }
                 HunkIconButton(

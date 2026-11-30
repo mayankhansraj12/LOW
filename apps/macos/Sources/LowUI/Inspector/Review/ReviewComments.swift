@@ -21,6 +21,28 @@ struct ReviewCommentEditor: View {
         return c.side == .old ? "\(lines), removed" : lines
     }
 
+    private func actions(place: Bool, keycap: Bool) -> some View {
+        HStack(spacing: Tokens.Space.sp6) {
+            if place {
+                Text(ReviewCommentEditor.place(comment))
+                    .lowFont(.micro)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+            LowButton("Cancel", variant: .ghost, size: .small) { model.discardComment() }
+                .accessibilityLabel(Text(A11y.discardComment))
+                .help("Drop these words")
+                .fixedSize()
+            if keycap { Keycap(.text("\u{2318}\u{21a9}")) }
+            LowButton("Add comment", variant: .secondary, size: .small) { model.saveComment() }
+                .accessibilityLabel(Text(A11y.saveComment))
+                .help("Add comment (\u{2318}\u{21a9})")
+                .fixedSize()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TextField(
@@ -44,21 +66,11 @@ struct ReviewCommentEditor: View {
                 return .handled
             }
             .onExitCommand { model.escapeComment() }
-            HStack(spacing: Tokens.Space.sp6) {
-                Text(ReviewCommentEditor.place(comment))
-                    .lowFont(.micro)
-                    .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                LowButton("Cancel", variant: .ghost, size: .small) { model.discardComment() }
-                    .accessibilityLabel(Text(A11y.discardComment))
-                    .help("Drop these words")
-                Keycap(.text("\u{2318}\u{21a9}"))
-                LowButton("Add comment", variant: .secondary, size: .small) {
-                    model.saveComment()
-                }
-                .accessibilityLabel(Text(A11y.saveComment))
-                .help("Add comment (\u{2318}\u{21a9})")
+            // Narrow, the keycap and then the place give way to the buttons.
+            ViewThatFits(in: .horizontal) {
+                actions(place: true, keycap: true)
+                actions(place: true, keycap: false)
+                actions(place: false, keycap: false)
             }
             .padding(.horizontal, Tokens.Space.sp6)
             .frame(height: look.scaled(28))

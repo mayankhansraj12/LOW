@@ -30,12 +30,15 @@ struct ReviewSendBar: View {
             .help("\(A11y.sendComments) (\u{2318}\u{21a9})")
             Spacer(minLength: Tokens.Space.sp8)
             if model.busy && width < CGFloat(ReviewMeasure.keepAllFrom) {
-                Text(ReviewSendBar.duringTurn)
-                    .lowFont(.small)
-                    .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .layoutPriority(-1)
+                ViewThatFits(in: .horizontal) {
+                    Text(ReviewSendBar.duringTurn)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .fixedSize()
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .help("Sent when the turn ends")
             } else if !model.drafts.isEmpty {
                 LowButton(
                     "\(model.drafts.count) \(model.drafts.count == 1 ? "draft" : "drafts")",

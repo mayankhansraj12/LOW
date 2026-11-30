@@ -590,6 +590,10 @@ struct InspectorViewTests {
             .write(to: folder.appendingPathComponent("review-mode-split-editor.png"))
         try png(InspectorView(model: model.inspector), 300, 640)?
             .write(to: folder.appendingPathComponent("inspector-changes-300.png"))
+        model.inspector.reviewPrefs.wrap = false
+        try png(InspectorView(model: model.inspector), 360, 640)?
+            .write(to: folder.appendingPathComponent("inspector-changes-nowrap.png"))
+        model.inspector.reviewPrefs.wrap = true
     }
 
     private func png(_ view: some View, _ width: CGFloat, _ height: CGFloat) -> Data? {
