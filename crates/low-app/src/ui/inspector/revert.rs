@@ -172,6 +172,7 @@ mod tests {
             added: 18,
             removed: 4,
             edits: 1,
+            ..Default::default()
         }
     }
 

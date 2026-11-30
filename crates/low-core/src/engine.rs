@@ -1139,6 +1139,9 @@ impl Engine {
                     created: s.created,
                     added: s.added,
                     removed: s.removed,
+                    hunks: s.hunks,
+                    deleted: s.deleted,
+                    binary: s.binary,
                 });
             }
         }
@@ -6732,12 +6735,15 @@ mod tests {
         removed: u32,
         edits: u32,
     ) -> low_types::FileChangeSummary {
+        // Every change these tests make is one hunk.
         low_types::FileChangeSummary {
             path: path.into(),
             created,
             added,
             removed,
             edits,
+            hunks: Some(1),
+            ..Default::default()
         }
     }
 
@@ -6872,6 +6878,7 @@ mod tests {
                     created,
                     added,
                     removed,
+                    ..
                 } => Some((path.clone(), call.clone(), *created, *added, *removed)),
                 _ => None,
             })

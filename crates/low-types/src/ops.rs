@@ -609,6 +609,17 @@ pub struct FileChangeSummary {
     pub removed: u32,
     /// Tool calls that changed the file since the baseline.
     pub edits: u32,
+    /// The `@@` hunks of the file's diff from the baseline to now (0 for a binary file).
+    /// `None` from a host that does not count them; the apps then count the hunks of the
+    /// diffs they have loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunks: Option<u32>,
+    /// The file existed at the baseline and does not now, so reverting it restores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// The file is binary at the baseline or now: its diff has no lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
 }
 
 // A session has a few of these at most, so the size spread does not matter.
@@ -843,13 +854,20 @@ pub enum Event {
     },
     /// A tool changed a file. `created`, `added` and `removed` compare the file now with its
     /// content before the session first changed it, the same numbers as its
-    /// [`Snapshot::changes`] entry, so a frontend can replace its row.
+    /// [`Snapshot::changes`] entry, so a frontend can replace its row; so are `hunks`,
+    /// `deleted` and `binary` ([`FileChangeSummary`]), left out by an older engine.
     FileChanged {
         path: String,
         call: ToolCallId,
         created: bool,
         added: u32,
         removed: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hunks: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        deleted: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        binary: bool,
     },
     /// The user reverted a file ([`Op::RevertFile`]); it is no longer among the changes.
     FileReverted {
@@ -920,6 +938,7 @@ mod tests {
             added: 3,
             removed: 1,
             edits: 2,
+            ..Default::default()
         };
         for e in [
             Event::FileChanged {
@@ -928,6 +947,9 @@ mod tests {
                 created: true,
                 added: 4,
                 removed: 0,
+                hunks: None,
+                deleted: false,
+                binary: false,
             },
             Event::FileReverted {
                 path: "src/a.rs".into(),

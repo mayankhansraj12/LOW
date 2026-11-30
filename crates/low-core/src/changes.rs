@@ -73,19 +73,43 @@ pub fn summary(
 
 fn summarize(f: &Changed, store: &Path, cwd: &Path) -> FileChangeSummary {
     // A lost saved copy counts as empty, so the row still shows.
-    let before = stored(store, f.base.as_deref())
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let now = current(&f.path).unwrap_or_default();
-    let (added, removed) = line_counts(&before, &now);
+    let before = stored(store, f.base.as_deref()).ok().flatten();
+    let now = current(&f.path);
+    let before = before.or_else(|| f.base.as_ref().map(|_| Vec::new()));
+    let mut s = measure(before.as_deref(), now.as_deref());
+    s.path = display(&f.path, cwd);
+    s.edits = f.edits;
+    s
+}
+
+/// A summary's measures of the change from `old` to `new` (`None`: no file): whether it
+/// was created or deleted, its line counts, its hunks as [`unified_diff`] makes them, and
+/// whether it is binary. The path and the edits are left to the caller.
+pub fn measure(old: Option<&[u8]>, new: Option<&[u8]>) -> FileChangeSummary {
+    let (a, b) = (old.unwrap_or_default(), new.unwrap_or_default());
+    let (added, removed) = line_counts(a, b);
+    let binary = is_binary(a) || is_binary(b);
     FileChangeSummary {
-        path: display(&f.path, cwd),
-        created: f.base.is_none(),
+        created: old.is_none(),
+        deleted: old.is_some() && new.is_none(),
         added,
         removed,
-        edits: f.edits,
+        hunks: Some(if binary { 0 } else { hunk_count(a, b) }),
+        binary,
+        ..FileChangeSummary::default()
     }
+}
+
+/// The `@@` hunks of [`unified_diff`] from `old` to `new`.
+fn hunk_count(old: &[u8], new: &[u8]) -> u32 {
+    if old == new {
+        return 0;
+    }
+    let (a, b) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
+    let diff = TextDiff::configure()
+        .timeout(DIFF_TIMEOUT)
+        .diff_lines(a.as_ref(), b.as_ref());
+    u32::try_from(diff.grouped_ops(3).len()).unwrap_or(u32::MAX)
 }
 
 /// A file a rewind changes, with what it puts back (`None`: the file did not exist then, so
@@ -153,17 +177,10 @@ pub fn rewind_preview(
         .0
         .iter()
         .map(|r| {
-            let (added, removed) = line_counts(
-                r.then.as_deref().unwrap_or_default(),
-                r.now.as_deref().unwrap_or_default(),
-            );
-            FileChangeSummary {
-                path: display(&r.path, cwd),
-                created: r.then.is_none(),
-                added,
-                removed,
-                edits: r.edits,
-            }
+            let mut s = measure(r.then.as_deref(), r.now.as_deref());
+            s.path = display(&r.path, cwd);
+            s.edits = r.edits;
+            s
         })
         .collect()
 }
@@ -574,5 +591,36 @@ mod tests {
         std::fs::write(store.join(&hash), "tampered").unwrap();
         let err = stored(&store, Some(&hash)).unwrap_err();
         assert!(err.to_string().contains("damaged"), "{err}");
+    }
+
+    /// `hunks` is the count of `@@` hunks `unified_diff` makes; a file gone now is
+    /// `deleted`; a NUL byte makes it `binary`, with no hunks.
+    #[test]
+    fn summaries_count_hunks_and_say_deleted_and_binary() {
+        let old: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        let new = old
+            .replace("line 2\n", "line two\n")
+            .replace("line 28\n", "line twenty-eight\n");
+        let s = measure(Some(old.as_bytes()), Some(new.as_bytes()));
+        let diff = unified_diff("a", Some(old.as_bytes()), Some(new.as_bytes()));
+        assert_eq!(
+            diff.matches("\n@@ ").count() + usize::from(diff.starts_with("@@")),
+            2
+        );
+        assert_eq!((s.hunks, s.added, s.removed), (Some(2), 2, 2));
+        assert!(!s.created && !s.deleted && !s.binary);
+
+        let gone = measure(Some(b"a\nb\n"), None);
+        assert_eq!((gone.deleted, gone.created, gone.removed), (true, false, 2));
+        assert_eq!(gone.hunks, Some(1));
+        let made = measure(None, Some(b"a\n"));
+        assert_eq!(
+            (made.created, made.deleted, made.hunks),
+            (true, false, Some(1))
+        );
+
+        let bin = measure(Some(b"\x00\x01"), Some(b"\x00\x02"));
+        assert_eq!((bin.binary, bin.hunks), (true, Some(0)));
+        assert_eq!(measure(Some(b"same"), Some(b"same")).hunks, Some(0));
     }
 }

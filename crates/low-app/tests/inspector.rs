@@ -43,6 +43,7 @@ fn file(path: &str, created: bool, added: u32, removed: u32) -> FileChangeSummar
         added,
         removed,
         edits: 1,
+        ..Default::default()
     }
 }
 
@@ -184,6 +185,9 @@ fn changed(path: &str, created: bool, added: u32, removed: u32) -> Event {
         created,
         added,
         removed,
+        hunks: None,
+        deleted: false,
+        binary: false,
     }
 }
 

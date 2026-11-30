@@ -489,6 +489,7 @@ pub fn session_events() -> Vec<Event> {
         added,
         removed,
         edits: 1,
+        ..Default::default()
     };
     let todo = |id: u32, text: &str, status: TodoStatus| Todo {
         id,

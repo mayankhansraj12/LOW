@@ -2599,6 +2599,9 @@ mod tests {
             created: false,
             added: 1,
             removed: 0,
+            hunks: None,
+            deleted: false,
+            binary: false,
         };
         let approval = |title: &str| {
             Event::ApprovalRequested(low_types::ApprovalRequest {

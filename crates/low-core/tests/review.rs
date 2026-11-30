@@ -181,6 +181,7 @@ mod review {
         serde_json::to_string(&*reqs.last().unwrap().messages).unwrap()
     }
 
+    /// A row of one hunk, as what is left after reverting the other is.
     fn row(path: &str, added: u32, removed: u32, edits: u32) -> FileChangeSummary {
         FileChangeSummary {
             path: path.into(),
@@ -188,6 +189,8 @@ mod review {
             added,
             removed,
             edits,
+            hunks: Some(1),
+            ..Default::default()
         }
     }
 

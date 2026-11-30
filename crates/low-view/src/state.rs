@@ -814,6 +814,9 @@ impl AppState {
                 created,
                 added,
                 removed,
+                hunks,
+                deleted,
+                binary,
                 ..
             } => {
                 match self.changes.iter_mut().find(|c| c.path == *path) {
@@ -821,6 +824,9 @@ impl AppState {
                         c.created = *created;
                         c.added = *added;
                         c.removed = *removed;
+                        c.hunks = *hunks;
+                        c.deleted = *deleted;
+                        c.binary = *binary;
                         c.edits += 1;
                     }
                     None => self.changes.push(FileChangeSummary {
@@ -829,6 +835,9 @@ impl AppState {
                         added: *added,
                         removed: *removed,
                         edits: 1,
+                        hunks: *hunks,
+                        deleted: *deleted,
+                        binary: *binary,
                     }),
                 }
                 self.drop_stale(path);
@@ -1363,6 +1372,7 @@ mod tests {
             added,
             removed,
             edits,
+            ..Default::default()
         };
         let mut sn = snap();
         sn.changes = vec![row("a.rs", false, 1, 1, 1)];
@@ -1374,6 +1384,9 @@ mod tests {
             created,
             added,
             removed,
+            hunks: None,
+            deleted: false,
+            binary: false,
         };
         s.apply(&changed("a.rs", false, 3, 1));
         s.apply(&changed("new.rs", true, 4, 0));
