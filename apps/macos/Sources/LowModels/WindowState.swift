@@ -224,6 +224,8 @@ public struct WindowState: Codable, Hashable, Sendable {
     public var views: [String: ViewMode] = [:]
     /// Each session's unsent text.
     public var drafts: [String: String] = [:]
+    /// The Review tab's view prefs: wrapping, trimming, review mode's layout.
+    public var review = ReviewPrefs()
 
     /// How many sessions `recent` keeps (the switcher shows nine).
     public static let recentLimit = 20
@@ -242,6 +244,7 @@ public struct WindowState: Codable, Hashable, Sendable {
         case recent
         case views
         case drafts
+        case review
     }
 
     /// Fields that are missing or unreadable keep their defaults, so a file from an older or
@@ -263,6 +266,7 @@ public struct WindowState: Codable, Hashable, Sendable {
         recent = value(.recent, d.recent)
         views = value(.views, d.views)
         drafts = value(.drafts, d.drafts)
+        review = value(.review, d.review)
     }
 }
 
@@ -284,6 +288,8 @@ public struct WindowState: Codable, Hashable, Sendable {
     public private(set) var focusRequest: (pane: Pane, serial: Int)?
     /// The width the window should grow to (the inspector opened in a narrow window).
     public private(set) var growRequest: (width: Double, serial: Int)?
+    /// The Review tab's view prefs (the view menu's W and trim, review mode's layout).
+    public private(set) var review: ReviewPrefs
 
     /// What the shell measured; read once, for the panes' first width.
     @ObservationIgnored public private(set) var sidebarWidth: Double
@@ -298,10 +304,14 @@ public struct WindowState: Codable, Hashable, Sendable {
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     @ObservationIgnored private let defaults: any Defaults
 
-    public init(defaults: any Defaults) {
+    /// - Parameter width: the window's content width before its first frame, when known: the
+    ///   pane rule of 4.5 then holds from the first frame, so a window that opens narrow
+    ///   shows one pane (design pass, bug 3). Without it the panes follow `resized(to:)`.
+    public init(defaults: any Defaults, width: Double? = nil) {
         self.defaults = defaults
         let s = defaults.value(WindowState.self, forKey: WindowModel.key) ?? WindowState()
         panes = s.panes
+        review = s.review
         sidebarWidth = min(max(s.sidebarWidth, PaneRule.sidebarMin), PaneRule.sidebarMax)
         inspectorWidth = min(max(s.inspectorWidth, PaneRule.inspectorMin), PaneRule.inspectorMax)
         inspectorTab = s.inspectorTab
@@ -312,6 +322,10 @@ public struct WindowState: Codable, Hashable, Sendable {
         recent = s.recent
         views = s.views
         drafts = s.drafts
+        if let width, width > 0 {
+            self.width = width
+            panes.resize(to: width)
+        }
     }
 
     /// Everything as it would be saved now.
@@ -328,6 +342,7 @@ public struct WindowState: Codable, Hashable, Sendable {
         s.recent = recent
         s.views = views
         s.drafts = drafts
+        s.review = review
         return s
     }
 
@@ -382,6 +397,13 @@ public struct WindowState: Codable, Hashable, Sendable {
         }
         // After the user closes it, it never opens by itself (4.4).
         if !open { autoOpenDone = true }
+        save()
+    }
+
+    /// The Review tab's view prefs changed (W, the view menu, "Unified | Split").
+    public func setReview(_ prefs: ReviewPrefs) {
+        guard prefs != review else { return }
+        review = prefs
         save()
     }
 
