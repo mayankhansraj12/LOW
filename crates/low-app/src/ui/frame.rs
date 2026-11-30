@@ -731,6 +731,8 @@ fn inspector_body(
         // What the user noted in Review (kept hunks, comment drafts) and review mode.
         input.review = model.review.of(&s.view.state.session.id);
         input.review_mode = model.review.mode;
+        // The saved view prefs (wrap, trim, split), so the tab opens as it was left.
+        input.prefs = model.review.prefs;
         if input.local {
             input.server = server_info(model, &s.view.state);
             input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();
