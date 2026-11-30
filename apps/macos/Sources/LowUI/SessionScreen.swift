@@ -10,6 +10,12 @@ import SwiftUI
 /// One session: the transcript with a pending approval as its last block, the composer and
 /// the status bar, or the terminal view in their place; the inspector on the side.
 ///
+/// Review mode (4.5, `InspectorModel.reviewMode`) puts `ReviewModeView` in place of the
+/// transcript and the composer, and closes the inspector meanwhile. The transcript stays in
+/// the tree, hidden, so its scroll position survives; the status line stays, so a running
+/// turn shows. A card that starts waiting brings the "Approval needed" pill, which returns
+/// to the chat.
+///
 /// The workspace builds a session's screen afresh on each switch but keeps one inspector
 /// for every session (`SessionInspector`, outside the screen's identity): a new inspector
 /// is a new split view, whose setup lays out everything beside it again.
@@ -19,10 +25,24 @@ public struct SessionScreen: View {
     var inspector = true
     @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.keymap) private var keymap
+    @Environment(\.look) private var look
 
     public init(model: SessionModel, inspector: Bool = true) {
         self.model = model
         self.inspector = inspector
+    }
+
+    /// Review mode is on: the Review tab has the chat's place.
+    var reviewing: Bool { model.viewMode == .rich && model.inspector.reviewMode }
+
+    /// A card waits while the chat is hidden: the pill returns to it.
+    @ViewBuilder private var approvalPill: some View {
+        if model.approvals.pending.contains(where: {
+            if case .approval = $0 { true } else { false }
+        }) {
+            JumpPillButton(pill: .approval) { model.inspector.setReviewMode(false) }
+                .padding(.bottom, Tokens.Space.sp12)
+        }
     }
 
     public var body: some View {
@@ -30,12 +50,25 @@ public struct SessionScreen: View {
             switch model.viewMode {
             case .rich:
                 VStack(spacing: 0) {
-                    // A card that waits is the transcript's last block (5.21).
-                    TranscriptView(model: model.transcript, approvals: model.approvals)
-                    if let block = model.problemBlock {
-                        ProblemBlockView(block: block) { [model] in model.onProblem?($0) }
+                    ZStack {
+                        VStack(spacing: 0) {
+                            // A card that waits is the transcript's last block (5.21).
+                            TranscriptView(model: model.transcript, approvals: model.approvals)
+                            if let block = model.problemBlock {
+                                ProblemBlockView(block: block) { [model] in model.onProblem?($0) }
+                            }
+                            ComposerView(model: model.composer)
+                        }
+                        .opacity(reviewing ? 0 : 1)
+                        .allowsHitTesting(!reviewing)
+                        .accessibilityHidden(reviewing)
+                        if reviewing {
+                            ReviewModeView(model: model.inspector)
+                                .overlay(alignment: .bottom) { approvalPill }
+                                .transition(.opacity)
+                        }
                     }
-                    ComposerView(model: model.composer)
+                    .animation(look.animation(.slow), value: reviewing)
                     StatusBarView(model: model.status)
                 }
                 .background(ApprovalWindowKeys(model: model.approvals))
@@ -128,10 +161,21 @@ public struct SessionInspector: ViewModifier {
     }
 
     /// Whether the window has the inspector open, read here so that a change the window
-    /// makes itself (a narrow window where only one pane fits) shows at once.
+    /// makes itself (a narrow window where only one pane fits) shows at once. Closed while
+    /// review mode has the chat's place, giving its room back.
     private var shown: Binding<Bool> {
-        guard let window else { return $showInspector }
-        let open = window.inspectorOpen
-        return Binding(get: { open }, set: { window.setInspector($0) })
+        let reviewing = session?.inspector.reviewMode == true
+        guard let window else {
+            return Binding(
+                get: { showInspector && !reviewing }, set: { showInspector = $0 })
+        }
+        let open = window.inspectorOpen && !reviewing
+        return Binding(
+            get: { open },
+            set: { on in
+                // Closing it in review mode leaves the mode, not the window's choice.
+                if reviewing { return }
+                window.setInspector(on)
+            })
     }
 }

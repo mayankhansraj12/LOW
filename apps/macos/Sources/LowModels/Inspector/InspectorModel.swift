@@ -55,6 +55,8 @@ public enum DiffLoad: Equatable, Sendable {
     public private(set) var tab: InspectorTab
     /// The inspector is on screen.
     public private(set) var isShown = false
+    /// The views showing it now: the inspector's, review mode's.
+    @ObservationIgnored private var hosts = 0
 
     // MARK: Review
 
@@ -315,13 +317,16 @@ public enum DiffLoad: Equatable, Sendable {
         {
             tab = saved
         }
+        hosts += 1
         isShown = true
         prepare()
     }
 
-    /// The inspector left the screen.
+    /// The inspector left the screen. Review mode shows the tab too while the inspector is
+    /// closed: it is shown while either is.
     public func disappeared() {
-        isShown = false
+        hosts = max(0, hosts - 1)
+        isShown = hosts > 0
     }
 
     /// Wait for the work this model started (a diff, the key's source) to end. For tests

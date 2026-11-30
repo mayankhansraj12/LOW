@@ -825,3 +825,24 @@ final class Lines: @unchecked Sendable {
         set { lock.withLock { lines = newValue } }
     }
 }
+
+/// Review mode shows the Review tab while the inspector is closed (design pass, 1.13): the
+/// model counts both hosts, so it is shown while either is.
+@MainActor
+@Suite("Inspector hosts")
+struct InspectorHostsTests {
+    @Test("the inspector is shown while the inspector's view or review mode's is")
+    func twoHosts() {
+        let inspector = InspectorModel(session: "a", client: FakeHost(), env: .testing())
+        inspector.appeared()
+        inspector.setReviewMode(true)
+        inspector.appeared()
+        inspector.disappeared()
+        #expect(inspector.isShown && inspector.reviewMode)
+        inspector.disappeared()
+        #expect(!inspector.isShown)
+        inspector.disappeared()
+        inspector.appeared()
+        #expect(inspector.isShown)
+    }
+}

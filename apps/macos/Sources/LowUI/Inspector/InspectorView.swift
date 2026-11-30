@@ -4,8 +4,8 @@ import SwiftUI
 
 /// The inspector (ui-spec 6.1.5): four tabs, Review, Plan, Context and Model, over the
 /// selected tab's panel. Narrower than 340 the tabs show their icons only. On Review the
-/// tab bar ends in the "Review mode" toggle, which opens the tab at the window's size (the
-/// diff side by side from 900 wide); Esc returns. The rewind dialog (6.10) is presented
+/// tab bar ends in the "Review mode" toggle, which puts the tab in place of the chat
+/// (`ReviewModeView`, hosted by `SessionScreen`); Esc returns. The rewind dialog (6.10) is presented
 /// from here while it is open.
 public struct InspectorView: View {
     let model: InspectorModel
@@ -58,7 +58,7 @@ public struct InspectorView: View {
                     iconsOnly: width < Tokens.Layout.inspectorIconTabsBelow)
                 if InspectorView.hasReviewMode(model) {
                     IconButton(
-                        .inspector, name: A11y.reviewMode,
+                        .expand, name: A11y.reviewMode,
                         isOn: Binding(
                             get: { model.reviewMode }, set: { model.setReviewMode($0) }),
                         size: .small
@@ -91,12 +91,6 @@ public struct InspectorView: View {
         }
         .background(look.color(.background))
         .background(WidthReader(width: $width))
-        .sheet(
-            isPresented: Binding(
-                get: { model.reviewMode && model.isShown }, set: { model.setReviewMode($0) })
-        ) {
-            ReviewModeSheet(model: model)
-        }
         .onAppear { show(model) }
         .onChange(of: ObjectIdentifier(model)) { show(model) }
         .onDisappear {
@@ -109,43 +103,6 @@ public struct InspectorView: View {
         if shown !== model { shown?.disappeared() }
         shown = model
         model.appeared()
-    }
-}
-
-/// Review mode (plan-frontier 5.2): the Review tab at the window's size, side by side from
-/// 900 wide. Esc and the toggle return.
-struct ReviewModeSheet: View {
-    let model: InspectorModel
-    @State private var width: CGFloat = 1000
-    @Environment(\.look) private var look
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Tokens.Space.sp8) {
-                LowIcon(.diff, size: .small).foregroundStyle(look.color(.textMuted))
-                Text(A11y.review)
-                    .lowFont(.uiStrong)
-                    .foregroundStyle(look.color(.textStrong))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: Tokens.Space.sp8)
-                Text("Esc returns")
-                    .lowFont(.small)
-                    .foregroundStyle(look.color(.quiet))
-                IconButton(
-                    .inspector, name: A11y.reviewMode,
-                    isOn: Binding(get: { model.reviewMode }, set: { model.setReviewMode($0) }),
-                    size: .small)
-            }
-            .padding(.horizontal, Tokens.Space.sp12)
-            .frame(height: look.scaled(40))
-            .overlay(alignment: .bottom) { CardDivider() }
-            ChangesPanel(model: model, width: width, isReviewMode: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .frame(minWidth: 720, idealWidth: 1100, minHeight: 480, idealHeight: 760)
-        .background(look.color(.background))
-        .background(WidthReader(width: $width))
-        .onExitCommand { model.setReviewMode(false) }
     }
 }
 

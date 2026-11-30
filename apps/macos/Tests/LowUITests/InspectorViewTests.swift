@@ -184,8 +184,8 @@ struct InspectorViewTests {
         inspector.beginComment("src/lexer.rs", line: 73, code: "fn scan")
         #expect(renders(InspectorView(model: inspector)))
         _ = hosted(InspectorView(model: inspector), width: 640)
-        #expect(renders(ReviewModeSheet(model: inspector), width: 1000, height: 640))
-        _ = hosted(ReviewModeSheet(model: inspector), width: 1000, height: 640)
+        #expect(renders(ReviewModeView(model: inspector), width: 1000, height: 640))
+        _ = hosted(ReviewModeView(model: inspector), width: 1000, height: 640)
         inspector.askRevert("tests/lexer_peek.rs")
         await inspector.confirmRevert()
         #expect(inspector.queuedReverts == ["tests/lexer_peek.rs"])
@@ -432,7 +432,7 @@ struct InspectorViewTests {
         try png(
             InspectorView(model: model.inspector).look(Look(theme: "low-light")!), 360, 640)?
             .write(to: folder.appendingPathComponent("inspector-changes-light.png"))
-        try png(ReviewModeSheet(model: model.inspector), 1100, 700)?
+        try png(ReviewModeView(model: model.inspector), 1100, 700)?
             .write(to: folder.appendingPathComponent("review-mode.png"))
     }
 
