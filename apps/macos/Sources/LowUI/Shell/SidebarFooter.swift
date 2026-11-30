@@ -6,7 +6,8 @@ import SwiftUI
 /// rows. The local model row, shown while a server runs or loads or when the default model
 /// is local, opens the model manager on Running, and has a Stop button while the model runs
 /// or loads; a row for each of the first two downloads under way (then "1 more download")
-/// opens it on Downloads; then the navigation rows "Local models" and "Settings".
+/// opens it on Downloads; then the navigation rows "Local models", "Usage" and "Settings",
+/// their chords in their tooltips rather than in keycaps at rest.
 /// (Package S7.)
 ///
 /// The foot reads the models to choose (`models.list`) and the jobs; it never asks for the
@@ -48,15 +49,15 @@ public struct SidebarFooter: View {
             NavRow(A11y.localModels, icon: .chip, isSelected: app?.route == .models) {
                 open(nil)
             }
-            NavRow(
-                A11y.usage, icon: .usage, isSelected: app?.route == .usage,
-                trailing: .keycap(.usage)
-            ) {
+            // No keycaps at rest in the sidebar: the chords are in the tooltips (2.2, 5.8).
+            NavRow(A11y.usage, icon: .usage, isSelected: app?.route == .usage) {
                 app?.openUsage()
             }
-            NavRow(A11y.settings, icon: .settings, trailing: .keycap(.settings)) {
+            .lowHelp(A11y.usage, shortcut: .usage)
+            NavRow(A11y.settings, icon: .settings) {
                 openSettings()
             }
+            .lowHelp(A11y.settings, shortcut: .settings)
         }
         .padding(Tokens.Space.sp8)
         .frame(maxWidth: .infinity, alignment: .leading)

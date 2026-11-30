@@ -150,10 +150,11 @@ struct SidebarTop: View {
                     LowIcon(.plus)
                     Text(A11y.newSession).lineLimit(1)
                     Spacer(minLength: Tokens.Space.sp8)
-                    Keycap(.newSession)
                 }
             }
             .lowButtonStyle(.secondary)
+            // No keycap at rest in the sidebar: the chord is in the tooltip (2.2, 5.8).
+            .lowHelp(A11y.newSession, shortcut: .newSession)
             .disabled(!enabled)
             .accessibility(SidebarTop.newSessionDescriptor(keymap, enabled: enabled))
             .background {
