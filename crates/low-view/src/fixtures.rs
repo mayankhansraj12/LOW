@@ -884,7 +884,8 @@ mod tests {
             ]
         );
         assert_eq!(s.pending.len(), 1);
-        assert_eq!(s.changes.len(), 2);
+        // A changed, a new, a deleted and a binary file (the design pass's kinds).
+        assert_eq!(s.changes.len(), 4);
         assert_eq!(s.todos.len(), 5);
         assert!(s.busy);
     }

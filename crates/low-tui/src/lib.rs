@@ -1450,9 +1450,10 @@ mod tests {
             s.contains("● I'll look at the lexer first. Then the tests."),
             "{s}"
         );
-        assert!(s.contains("  ✗ I'll look at the lexer first"), "{s}");
+        // The step is titled from its calls: the prose above already says its sentence.
+        assert!(s.contains("  ✗ Explored 1 file, ran cargo test"), "{s}");
         assert!(s.contains("2 actions"), "{s}");
-        let row = s.lines().position(|l| l.contains("  ✗ I'll")).unwrap();
+        let row = s.lines().position(|l| l.contains("  ✗ Explored")).unwrap();
         assert_eq!(
             term.backend().buffer()[(2, row as u16)].fg,
             tui.app.pal.error_quiet().fg.unwrap()
