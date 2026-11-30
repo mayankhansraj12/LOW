@@ -578,7 +578,9 @@ pub fn hunk_label<'a>(context: &str, body: impl IntoIterator<Item = &'a str>, li
     for l in body {
         let mut chars = l.chars();
         let mark = chars.next();
-        if let Some(name) = item(chars.as_str().trim()).filter(|_| matches!(mark, Some(' ' | '+' | '-'))) {
+        if let Some(name) =
+            item(chars.as_str().trim()).filter(|_| matches!(mark, Some(' ' | '+' | '-')))
+        {
             inner = Some(name);
         }
         if matches!(mark, Some('+' | '-')) {
