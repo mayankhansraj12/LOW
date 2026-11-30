@@ -52,6 +52,10 @@ import Observation
     public private(set) var fullTextState: FullTextState = .none
     /// When the app first saw the cell streaming: a running tool's time counts from it.
     public private(set) var startedAt: Date?
+    /// What a view made of the cell to draw it (a message's markdown cut into segments),
+    /// kept with the model so drawing it again, after a switch back to the session too,
+    /// does not make it again. The view checks what it was made from.
+    @ObservationIgnored public var drawn: AnyObject?
 
     public enum FullTextState: Hashable, Sendable {
         case none
@@ -133,7 +137,7 @@ import Observation
         return step
     }
 
-    /// The words of the text so far.
+    /// The words of the text so far (reasoning cells; 0 for the others).
     public var wordCount: Int { words }
 
     public func put(_ cell: Cell, now: Date? = nil) {
@@ -167,11 +171,13 @@ import Observation
             text = Self.tail(text + more, maxBytes: toolTextTail)
             // The whole output grows by the lines that came.
             if let lines { set(\.lines, lines + more.utf8.count { $0 == UInt8(ascii: "\n") }) }
-        } else {
+        } else if kind == .thinking {
             text += more
             let counted = Self.countWords(more, continuing: endsInWord)
             words += counted.words
             endsInWord = counted.endsInWord
+        } else {
+            text += more
         }
         dirty = true
     }
@@ -233,7 +239,13 @@ import Observation
         cachedStep = nil
     }
 
+    /// Only reasoning shows its words; a long reply or output is not counted for nothing.
     private func recountWords() {
+        guard kind == .thinking else {
+            words = 0
+            endsInWord = false
+            return
+        }
         let counted = Self.countWords(text, continuing: false)
         words = counted.words
         endsInWord = counted.endsInWord
@@ -246,8 +258,9 @@ import Observation
     {
         var count = 0
         var inWord = continuing
+        let spaces = CharacterSet.whitespacesAndNewlines
         for ch in text.unicodeScalars {
-            let space = CharacterSet.whitespacesAndNewlines.contains(ch)
+            let space = spaces.contains(ch)
             if !space && !inWord { count += 1 }
             inWord = !space
         }

@@ -72,6 +72,9 @@ import Observation
     @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
+    /// Counts the updates that brought new content (a cell, or text of one). Not observed:
+    /// the view reads it to tell content that arrived from rows it only laid out.
+    @ObservationIgnored public private(set) var arrivals = 0
     /// The user message that just went out: its bubble rises from the composer once
     /// (1.7 #5). Not observed; the bubble takes it as it first appears.
     @ObservationIgnored private var freshUser: Int?
@@ -146,7 +149,7 @@ import Observation
         let now = env.clock.now()
         cancelWaiting()
         totalCells = state.totalCells
-        cells = state.cells.map { CellModel($0, now: now) }
+        adopt(state.cells, now: now)
         cwd = state.cwd
         set(\.pending, state.pending)
         updateWaiting()
@@ -226,9 +229,33 @@ import Observation
             if wasBusy != busy { structure = true }
         }
         if sent { messageSent() }
-        if content { handle(.contentArrived) }
+        if content {
+            arrivals &+= 1
+            handle(.contentArrived)
+        }
         if structure { regroup() }
         redraw(changed: changed, grown: grown, now: now)
+    }
+
+    /// The cells of a full state. A cell held already keeps its model when the state has
+    /// it unchanged, or takes the new content in place: going back to a session kept in
+    /// memory redraws only what changed, and what the user opened stays open.
+    private func adopt(_ new: [Cell], now: Date) {
+        let held = Dictionary(cells.map { ($0.index, $0) }) { first, _ in first }
+        var changed: [CellModel] = []
+        let models = new.map { cell -> CellModel in
+            guard let model = held[cell.index] else { return CellModel(cell, now: now) }
+            if model.cell != cell {
+                model.put(cell, now: now)
+                changed.append(model)
+            }
+            return model
+        }
+        let same =
+            models.count == cells.count
+            && zip(models, cells).allSatisfy { $0 === $1 }
+        if !same { cells = models }
+        for model in changed { model.publish(now: now) }
     }
 
     private func truncate(_ n: Int) {
