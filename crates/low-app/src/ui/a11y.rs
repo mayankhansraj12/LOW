@@ -239,7 +239,7 @@ pub mod names {
     pub const WATERFALL: &str = "Requests of this session";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 146] = [
+    pub const ALL: [&str; 144] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
