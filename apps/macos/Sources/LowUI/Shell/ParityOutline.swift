@@ -14,6 +14,7 @@ public enum ParityOutline {
     /// The six mockup screens, by the names of their outline files.
     public static let screens = [
         "workspace", "terminal", "onboarding", "settings-providers", "models", "palette",
+        "attach",
     ]
 
     /// The canonical roles (`low_view::outline::ROLES`).

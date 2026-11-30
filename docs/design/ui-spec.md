@@ -957,6 +957,7 @@ Icons take the colour of the text they sit with: `text_muted` at rest in icon bu
 | `thought` | Reasoning | (path) |
 | `key`, `shield`, `keyboard`, `contrast`, `eye`, `eye_off`, `clock` | Keys; permissions; keybindings; appearance; show or hide a secret; queued | `key`, `shield`, `keyboard`, `circle.lefthalf.filled`, `eye`, `eye.slash`, `clock` |
 | `image`, `fork`, `skill`, `globe` | An image in a message; fork a session; a skill; web search | `photo`, `arrow.triangle.branch`, `book.closed`, `globe` |
+| `paperclip` | Attach files (5.26): the add menu's first item, the drop target | `paperclip` |
 | `logo` | LOW's mark | (path) |
 
 **The mark.** LOW's mark is two bars and a light: an upper pill, a wider lower bar, and a
@@ -1756,15 +1757,12 @@ small soft "Send now" (`queued.send_now`), which steers the running turn with th
 current step's tool results, in one step. The words are
 `low_view::format::SEND_NOW`.
 
-**Images** (F5). With a model that has vision (`Snapshot.vision`, `AppState.vision`),
-the add menu offers "Attach an image…" (`composer.attach_image`), and a PNG or JPEG pasted
-or dropped on the box becomes an image chip above the text: a 40 x 40 thumbnail, radius
-`r.xs`, the file name in `small`, and a `close` icon button. At most 5 MB each, not resized;
-a larger or other file is refused with the reason in the status line ("This image is
-6.2 MB; the limit is 5 MB"). A pasted image is first written to `<cache>/paste/`, and
-`session.send` carries paths (`images: [{ path }]`); the host reads and checks the file.
-Without vision nothing offers images, and a drop of one says "This model does not read
-images". The sent message shows its images as the same chips.
+**Attached files** (5.26). "Attach files…" is the add menu's first item, with every model
+(`composer.attach`, ⇧⌘I), followed by a separator; a drop anywhere on the chat area and a
+paste attach too (7.4, 5.26). The files go in the tray, inside the box under the plan
+shelf and above the text: tiles that say what each file will cost. (The image chips of F5,
+offered only with vision, gave way to it; `session.send`'s `images` still works for older
+clients.)
 
 **References** (F5). `#` after a space (or at the start of a word) completes turns and
 tool results by their handle (`complete.refs`): rows "#6 Fix the flaky parser test",
@@ -1935,7 +1933,8 @@ gain "Copy reference" and "Quote in reply" (7.5).
 (`Shown.steer`) is a user bubble placed where the engine took it, between the step's tool
 results and what follows, with "Steered" in `micro` `text_muted` above its first line.
 
-**Images** in a user message are chips (5.17) at the bubble's top, before the text.
+**Attached files** of a user message are a group above its bubble (5.26): its images as a
+gallery, then its other files as cards; a message of files alone has no bubble.
 
 On hover or keyboard focus, small icon buttons appear to the left of the bubble, level
 with its first line: `copy` ("Copy message") and `undo` ("Rewind to here"). In a compact
@@ -2471,6 +2470,104 @@ overscroll bounce at the end. `tests/fixtures/ui/follow.json` (events in; `follo
 
 A click, Enter on it, or the "Jump to latest" key (End; 7.1) glides to the end in at most
 `page_ms` (farther than three views, a 120 ms fade-through instead) and follows again.
+
+### 5.26 Attachments
+
+Any supported file can go with a message (plan-attachments): an image, a PDF, text or code,
+a Word document, a spreadsheet, slides. The host keeps one private copy, says what it will
+cost before it is sent, and writes every word the apps show of it (`low_view::attach`,
+`tests/fixtures/ui/attach-format.json`), so the two apps and the terminal cannot drift.
+The mockup is `research/mockup-attachments.html` of the planning notes.
+
+**Stance.** A file is content, not chrome: it gets a picture only where the picture is the
+content (an image; a PDF's first page where the system draws it), else the `file` icon and
+words. Cost before commit: every tile carries its tokens, the meter shows what the draft
+adds, a local model shows minutes. Say what the model will get ("as text", "pages 3–5 as
+images", "left out"); never a silent conversion. One shape: a tile in the composer, a card
+in the transcript, a row in the Context tab, the same parts in the same order. Still: no
+spinner on a tile, a bounded number of thumbnails, none in low-memory mode.
+
+**The add menu.** "Attach files…" first, with the `paperclip` at 14 and its keycap, then a
+`border_subtle` separator, then "Mention a file", "Command", "Remember a note in LOW.md".
+Offered with every model. The Add button's tooltip is "Add files, mentions and commands".
+The picker: title "Attach files", button "Attach", several files, no folders; the Mac's
+`NSOpenPanel` has no type filter (LOW decides by content) and says "Images, PDFs,
+documents, spreadsheets, text and code"; egui's filters are "Supported files", "Images",
+"PDF", "Documents", "All files". The idle hint of the status line (5.18) gains a last part,
+the first to go when space is short: "· drop or paste files".
+
+**The tray** sits inside the composer box, under the plan shelf and above the text:
+`composer_pad` from the top and sides, `sp8` [6] above the text. Tiles flow from the left,
+`sp6` apart, and wrap; `limits.tray_rows` (2) show, then the tray scrolls inside itself.
+At most `limits.files_per_message` (10) files a message.
+
+**The tile** (`size.file_tile` 48 [40] high; its text plus 84 wide, within
+`file_tile_min` 160 and `file_tile_max` 240):
+
+| Part | Drawn as |
+|---|---|
+| Box | Radius `r.md`, fill `surface`, 1 pt `border_subtle`. Hover: the `hover` layer and a `border_strong` outline. Focus: the ring. A press scales to `press_scale` |
+| Well | `size.file_well` 40 [32], 4 from the box's edges, radius `r.xs`, fill `background`. An image: its thumbnail, filled and clipped. A PDF on the Mac: its first page, fitted, on white. Otherwise the icon at 16 in `text_muted`: `image` for a picture without a thumbnail, else `file` |
+| Name | `ui_medium`, `text`, one line, an ellipsis in the middle that keeps the extension; the tooltip has it whole |
+| Facts | `small`, `text_muted`, tabular, one line, parts joined by " · "; the token part is last and never cut |
+| Remove | A small `close` icon button (target 24, icon 12): `quiet` at rest, `text` when the tile is hovered or focused; always drawn |
+
+| State | Well | Facts line | Mark |
+|---|---|---|---|
+| Reading (only past `limits.stage_quiet_ms`, 300 ms) | A skeleton | "Reading…", then "Reading page 37 of 120" | A 2 pt bar on the bottom edge, inside the corners, track `border`, fill `accent`, where a count exists |
+| Ready | Picture or icon | The facts | None |
+| Converted | The same | The facts say the form ("as text"); the tooltip says why | None |
+| Needs a choice | The same | The short reason in `text` ("too long for this chat") | An `alert` glyph 12 in `warning` before it |
+| Cannot go as it is | The icon in `text_disabled` | The reason in `text` | An `error` glyph 12 in `error`; the name in `text_muted` |
+
+Colour stays on the glyph; the outline does not change with the state. A tile arrives
+rising `rise` and fading in over `base_ms`; a removed one fades over `fast_ms` and its
+neighbours close up on `snappy` (both at once in the reduced tier). Its menu: Preview ·
+Send as (a PDF: Automatic, The original, Text only, Pages as images…) · Choose pages… ·
+Image size (an image: Automatic, Standard 1568 px, Small 1024 px) · Show in the file
+manager · Remove. While a tile reads or needs a choice, Send is off and its tooltip says
+which ("Waiting for report.pdf", "Choose how to send manual.pdf").
+
+**The choice row.** A file that can go only after a choice gets a banner between the tray
+and the text: radius `r.sm`, fill `warning_soft` (`error_soft` when nothing but removing it
+or another model helps), padding 6 x 8; `alert` at 14 and the sentence in `small` `text`,
+at most two lines; then at most three small soft buttons, 6 apart, "Remove" last as a ghost
+button. Each applies at once; the row fades over `fast_ms`. At most `limits.choice_rows`
+(2), then "2 more files need a choice" in `small` `text_muted`. The sentences and buttons
+are `low_view::attach::Choice` and `offer`.
+
+**Dropping and pasting** (7.4). A paste of an image without text becomes a tile named
+"Pasted image"; file references paste as a drop; text of at most `limits.paste_file_lines`
+(60) lines and `paste_file_chars` (6,000) characters is inserted, longer text becomes a
+"Pasted text" tile. A file LOW cannot read is not added; the status line gives the reason
+for the last one at the `warn` level, and a toast counts the others.
+
+**The status line and the meter.** With files in the tray the idle text is the total
+(`low_view::attach::total_line`): "3 files · ≈ 45K tokens · about $0.18 to read once", or
+"about 6 min to read" for a local model, or "0.5 of 0.7 MB" on the ChatGPT plan route. The
+meter shows the pending share after the used fill, the same colour at 40 % (stripes 2 apart
+in high contrast), labelled "18.2K + 45K / 1M"; when used plus pending reaches
+`compact_at` the share is `meter_warn` and the label ends "· compacts first".
+
+**In the transcript.** A message's files are a group above its bubble, at the column's
+right edge, 6 above it. Images: one at its own shape within `gallery_one_w` x
+`gallery_one_h` (320 x 240), no side under `gallery_min` (96); two to four as squares of
+`gallery_tile` (120), `sp6` apart; five or more as three and a "+2" tile (`ui_strong` on
+`surface`). Other files are cards stacked `sp6` apart: `file_card_w` (280) wide,
+`size.file_card` 56 [48] high, the well 8 from the edges; the facts say the form sent, no
+tokens. More than `limits.file_cards` (4): three, then a ghost "Show 3 more files". A file
+that is gone shows its icon in `text_disabled`, its name in `text_muted` and "Removed" or
+"No longer on this computer". The card's menu: Preview · Copy reference · Quote in reply ·
+Attach again · Save a copy… · Remove from LOW…. The handle (`#6.f1`) shows in the gutter on
+hover. In low-memory mode an image is a card with the `image` icon.
+
+**Thumbnails** are textures of JPEGs the host wrote (`limits.thumb_px`, 512), never the
+user's bytes; the egui app keeps at most `limits.thumb_textures` (24), decoded off the UI
+thread; the Mac makes `CGImageSource` thumbnails off the main actor and a PDF's first page
+with `QLThumbnailGenerator`. None in low-memory mode (`low_memory.thumbnails`).
+
+**Names** are in 8.3 ("{file name}, attachment", "Remove {file name}", "Attachments",
+"{file name} needs a choice"); the parity outline is `outline-attach.txt`.
 
 ## 6. Screens
 
@@ -4191,6 +4288,32 @@ project, a dialog (4.3):
 | End of turn | One notice: "Allow everything: 14 actions ran without asking, 2 of them flagged (runs as administrator; writes outside the workspace)" |
 | Terminal | Header block ` ALLOW ALL ` in `warning`, reversed; the composer's border in `warning`; a modal with the same three lines, `y` confirms |
 
+### 6.16 Preview
+
+Opened by a click, Enter or Space on a tile, a card or a gallery image, and by "Preview" in
+their menus.
+
+**On the Mac: Quick Look** (`QLPreviewPanel`): its items are the files of that message, or
+of the tray; the arrow keys move between them; Space and Esc close it. The app asks the host
+for a path under the file's own name (`attach.preview`).
+
+**In the egui app: the preview sheet**, at the `modal` level over the `scrim`:
+`min(960, window − 64)` by `min(720, window − 64)`, radius `r.xl`, fill `overlay`, 1 pt
+`border`, the `modal` shadow, arriving at `palette_scale` with a fade over `base_ms`.
+
+| Part | Drawn as |
+|---|---|
+| Head, 44 | The name in `heading`; the facts in `small` `text_muted`; a ghost "Open" (the system's application) and a `close` icon button |
+| Body: an image | Fitted, on `background`; a click switches between fitted and actual size |
+| Body: a PDF | With the renderer, the page as an image, drawn on demand, one texture at a time (`limits.preview_px`); without it, the page's text in `body` |
+| Body: text, a sheet, Word, slides | The text in `code_small` with line numbers in `text_disabled`; the first `limits.preview_lines` (2,000) lines, then "Show all 13,000 lines" |
+| Foot, 28 | Where it is ("Page 3 of 12", "2 of 5", "Lines 1–2,000 of 13,000") and the keys, in `micro` `text_muted` with keycaps |
+| Keys | Left and Right: the page of a PDF, else the next file. Up, Down, Page Up, Page Down, Home, End scroll. Space and Esc close; focus returns to what opened it |
+
+In low-memory mode the sheet shows text only; an image goes to "Open". Its names are in
+8.3 ("Preview of {file name}", "Previous", "Next", "Open in the default app", "Close
+preview").
+
 ## 7. Interaction
 
 ### 7.1 Keyboard map
@@ -4242,7 +4365,8 @@ keyboards.
 | `transcript.latest` Jump to latest | End, ⌘↓ | End, Ctrl+End |
 | `transcript.prev_user`, `transcript.next_user` Previous, next message of yours | ⌥↑, ⌥↓ | Alt+Up, Alt+Down |
 | `reply.copy` Copy the last reply | ⇧⌘C | Ctrl+Shift+C |
-| `composer.attach_image` Attach an image (vision models) | ⇧⌘I | Ctrl+Shift+I |
+| `composer.attach` Attach files (`composer.attach_image` still names it in `[keys]`) | ⇧⌘I | Ctrl+Shift+I |
+| `composer.files` Go to the attached files | none | none |
 | `queued.send_now` Send the first queued message now (steer) | none | none |
 
 **Composer**: Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty
@@ -4331,15 +4455,22 @@ terminal program's (6.2).
 |---|---|---|
 | A folder | The sidebar, or a workspace with no project | It becomes a project, opened in the sidebar; a toast "Added api-server" offers "New session". |
 | A folder | Step 3 of onboarding | It is the chosen folder. |
-| Files or folders | The chat area | `@path` mentions are inserted at the caret, relative to the project when inside it, absolute otherwise. Ten at most; beyond that a toast says how many were left out. |
+| An image, a PDF, an Office file, or a text file outside the project | The chat area | Attached: tiles in the composer's tray (5.26). Ten at most; beyond that a toast: "A message takes at most 10 files; 3 were left out". |
+| A text file inside the project | The chat area | An `@path` mention at the caret, as before. |
+| A folder | The chat area | An `@path/` mention. |
+| A mix | The chat area | Each by its rule: "Drop to attach 2 files and mention 1". |
 | A `.gguf` file | Anywhere outside the composer; the model manager | The "Add this model" dialog (6.5). |
 | Text | The composer | Inserted at the caret. |
 | Files | The terminal view | Pasted as `@path` mentions. |
-| A PNG or JPEG | The composer, with a vision model | An image chip (5.17), at most 5 MB; without vision, refused with the reason. |
+| A file LOW cannot read (audio, video, an archive, 48 MB) | The chat area | Not added; the status line says why (5.26). |
 
 While something that can be dropped is over a target, the target has a 2 pt dashed
 `accent` outline 4 inside its edge, and the status line (or, outside the workspace, a
-neutral chip centred in the target) says what will happen: "Drop to mention 2 files".
+neutral chip centred in the target) says what will happen: "Drop to mention 2 files". For
+files over the chat area the drop target is the whole chat area and the visible target is
+the composer (5.26): its content fades to 40 %, and the `paperclip` and the words
+("Drop to attach 2 files", `low_view::attach::drop_words`) sit centred in it. Nothing is
+drawn over the transcript, and nothing is read until the drop.
 Nothing inside the app is dragged in version 1: lists are not reordered by hand.
 
 ### 7.5 Context menus
@@ -4739,7 +4870,7 @@ Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden
    under scrolling content.
 3. **Images, illustrations, avatars, animated pictures** besides the mark and its launch
    animation (3.9, 6.14). Icons are vectors of a few points. Gradients only as 3.7 allows
-   (two stops, 3 %).
+   (two stops, 3 %). A file the user attached is content: 5.26 bounds how it is drawn.
 4. **Decorative pointer-following**: no spotlight, parallax or magnification. A pointer
    effect must carry information (the chart's crosshair, the diff gutter's comment
    button).
@@ -4771,6 +4902,12 @@ Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden
 | Cells kept per session on screen | 200, plus pages the user asked for | n/a |
 | Sessions kept ready for instant return | 3 | n/a |
 | Frame build time, 95th percentile, 10,000-cell session | 4 ms; a frame that only animates (nothing laid out) 2 ms | n/a |
+| Thumbnail textures alive in the egui app | 24, each at most 512 px on its long side, decoded off the UI thread from the host's own JPEG, dropped when their cell leaves the kept window | `limits.thumb_textures`, `limits.thumb_px` |
+| The preview's texture | one, at most 2,576 px, while the sheet is open | `limits.preview_px` |
+| Thumbnails in low-memory mode | none | `low_memory.thumbnails` |
+| Frames while a tray and a gallery are on screen and nothing changes | 0 | n/a |
+| Frames after a drag leaves the window | 0 once `settle_ms` has passed | `motion.settle_ms` |
+| Reading an attached file | never on the UI thread; the tile appears at once and fills in | `limits.stage_quiet_ms` |
 
 Measured figures and the method are in `docs/app-perf.md`.
 
@@ -4817,7 +4954,8 @@ them; the sum is in 12.7).
 - Icons and glyphs are tessellated once per size and colour and reused. Gradients are
   `Shape::gradient_rect` (two stops); there are no radial ones.
 - A closed pane or a covered route is not laid out at all.
-- No images and no textures besides the font atlas.
+- Textures: the font atlas, and thumbnails of attached files within the budget of 5.26
+  and 10.2 (none in low-memory mode).
 
 **SwiftUI.**
 
@@ -5186,7 +5324,7 @@ with the app that changes. Everything else here is what both apps do already.
 | Queued message (5.17) | Its remove button is named "Take back" (8.3, D9). |
 | Machine line (6.5) | "16 GB memory · Apple M5 · 10.6 GB usable for models": installed memory in whole GB; then "· llama.cpp b6123" when the host reports the server's version (`server_version` of `models.overview`'s machine). Nothing else about llama.cpp when it is found; the warning row when it is not. |
 | Model inspector tab, "Input tokens" (6.1.5) | All the input the model took: uncached input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} cached". |
-| Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images. |
+| Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images, Attached files. |
 | Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). |
 | Open elsewhere (6.11) | "It is in use by {program} (process {pid})." where {program} is "low in a terminal" (the lock says `terminal`, or from older versions `interactive` or `headless`), "the LOW app" (`app`), or "another LOW process" (anything else, or nothing). |
 | Sidebar filter's value (8.3) | "Grouped by project" or "Most recent first", then ", archived shown" when archived sessions are shown: "Grouped by project, archived shown". |
@@ -5311,12 +5449,12 @@ sub-agent makes.
 | Where | Words |
 |---|---|
 | The new-session state's profile choice (5.17) | Another profile in a session that has had no message starts over: a new session opens in that profile, and the empty one closes and leaves the sidebar, in both apps. Later new sessions start in it too; the choice is fixed once the first message is sent. |
-| A queued message (5.17) | "Send now" steers the running turn with it (`queued.send_now`); the user cell it becomes is marked steered. ⇧⌘I (Ctrl+Shift+I) is "Attach an image" (`composer.attach_image`) with a vision model. |
+| A queued message (5.17) | "Send now" steers the running turn with it (`queued.send_now`); the user cell it becomes is marked steered. ⇧⌘I (Ctrl+Shift+I) was "Attach an image" (`composer.attach_image`) with a vision model. |
 | The Review tab's changes pill (D2-18) | "1 file changed · Show", "3 files changed · Show"; named the same (8.3, `{files} changed · Show`). |
 | The model detail panel | Its close is "Close details" in both apps (the Mac said "Close the details"). |
 | A settings row's info button (D2-11) | Named "About {label}", the row's label ("About Theme"); the Mac said "More about this setting". |
 | The sidebar foot's transfers row | Named "Downloads"; its value is the count and the share done, "2 downloads, 62 percent". |
-| An image chip's close | "Remove image" (the Mac used "Take back"). |
+| An image chip's close | Was "Remove image" (the Mac used "Take back"); with attachments a tile's close is "Remove {file name}" (5.26). |
 | Models › Activity, empty | "No activity yet", then "Downloads, model loads and benchmarks appear here." |
 | A model card's meta | Ends "· default" for the default model. |
 | Settings › Providers, a card's state | "Connected · tested today, 420 ms", "Not working · the last test failed yesterday", "Never tested", "No key", from the last key test. |

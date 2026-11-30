@@ -549,6 +549,10 @@ impl Driver {
                         if case == Case::Review {
                             self.screens.review_widths(&mut report, shell);
                         }
+                        if case == Case::Attach {
+                            let n = crate::ui::thumbs::Thumbs::of(ctx).len();
+                            self.screens.thumb_textures = Some(n as u32);
+                        }
                         self.reports.push(report);
                         self.begin_case(i + 1, now, ctx);
                     }
@@ -707,6 +711,7 @@ impl Driver {
             switch_ms: None,
             // The Mac keeps the last three session screens (L-04); egui keeps its own.
             switch_back_ms: None,
+            thumb_textures: self.screens.thumb_textures,
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };
@@ -755,6 +760,8 @@ pub struct Screens {
     pub background: Option<SessionId>,
     /// When [`Case::Launch`] started the launch animation.
     pub launch_started: Option<Instant>,
+    /// Thumbnail textures alive at the end of [`Case::Attach`].
+    pub thumb_textures: Option<u32>,
     /// How long it ran, in milliseconds, once it ended.
     pub launch_ms: Option<f64>,
     /// What was still live once the launch case's screen had settled.
@@ -772,6 +779,7 @@ impl Screens {
             first: None,
             background: None,
             launch_started: None,
+            thumb_textures: None,
             launch_ms: None,
             launch_live: None,
             review_from: None,
@@ -821,7 +829,9 @@ impl Screens {
                 | Case::Background
                 | Case::Settle
                 | Case::Review
-                | Case::Launch,
+                | Case::Launch
+                | Case::Attach
+                | Case::AttachDrop,
                 0,
             ) => {
                 if !on_workspace {
@@ -916,6 +926,11 @@ impl Screens {
             }
             (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);
+                (shows_first && first_view == ViewMode::Rich).then_some(true)
+            }
+            // Stubs until the dock and transcript lanes draw a tray, a gallery and a drop
+            // (plan-attachments 10): the workspace, held still.
+            (Case::Attach | Case::AttachDrop, _) => {
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }
             (Case::Terminal, _) => {

@@ -1,7 +1,7 @@
 //! The parity outlines (ui-spec.md 12.4): what each mockup screen holds for assistive
 //! technology, one element a line, in reading order, which both apps must produce.
 //!
-//! `tests/fixtures/ui/outline-<screen>.txt` (the six screens of [`SCREENS`]) holds one
+//! `tests/fixtures/ui/outline-<screen>.txt` (the seven screens of [`SCREENS`]) holds one
 //! element a line: two spaces of indent for each level it is nested in, a canonical role of
 //! [`ROLES`], one space, and its accessible name (ui-spec.md 8.3). No values and no states:
 //! those differ by platform and by moment. A line that only one app has starts with
@@ -12,14 +12,16 @@
 //! `menu-button`; SwiftUI's `.isToggle` button is `toggle`) and prints its tree in this
 //! form; [`parse`] and [`for_platform`] give the lines to compare it with.
 
-/// The six mockup screens, by the names of their outline files.
-pub const SCREENS: [&str; 6] = [
+/// The mockup screens, by the names of their outline files; `attach` is attached files
+/// (plan-attachments 7.14).
+pub const SCREENS: [&str; 7] = [
     "workspace",
     "terminal",
     "onboarding",
     "settings-providers",
     "models",
     "palette",
+    "attach",
 ];
 
 /// Outlines of a page or a panel rather than a mockup screen: the Usage page

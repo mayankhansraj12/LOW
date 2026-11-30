@@ -137,3 +137,17 @@ extension SelfTest {
         return Double(doc.frame.height - clip.height - clip.origin.y)
     }
 }
+
+// Attached files (plan-attachments 10): a tray of three files and a sent message's gallery
+// held still (`attach`), and a drag of files that enters the chat area and leaves
+// (`attach_drop`). Stubs until MAC-DOCK and MAC-CHAT draw them: the workspace stands in,
+// held still the same way.
+extension SelfTest {
+    func attachCase(_ session: SessionModel) async -> SelfTestCase {
+        await workspaceCase(session)
+    }
+
+    func attachDropCase(_ session: SessionModel) async -> SelfTestCase {
+        await workspaceCase(session)
+    }
+}

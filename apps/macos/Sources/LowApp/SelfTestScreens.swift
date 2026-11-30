@@ -88,6 +88,8 @@ extension SelfTest {
             case "settle": result = await settleCase(session)
             case "review": result = await reviewCase(session)
             case "launch": result = await launchCase(session)
+            case "attach": result = await attachCase(session)
+            case "attach_drop": result = await attachDropCase(session)
             case "switch": result = await switchCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")
             }

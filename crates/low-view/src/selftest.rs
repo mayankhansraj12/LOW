@@ -70,11 +70,18 @@ pub enum Case {
     Review,
     /// The workspace as the launch animation leaves it.
     Launch,
+    /// Attached files (plan-attachments 10): a tray of three files and a sent message's
+    /// gallery on screen, held still. The egui app also reports `thumb_textures`. Until
+    /// the dock and transcript lanes draw them, the workspace stands in.
+    Attach,
+    /// A drag of files enters the chat area and leaves it; `settle_ms` later nothing is
+    /// drawn. Until the dock lanes take drops, the workspace stands in.
+    AttachDrop,
 }
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 9] = [
+    pub const ALL: [Case; 11] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
@@ -84,6 +91,8 @@ impl Case {
         Case::Settle,
         Case::Review,
         Case::Launch,
+        Case::Attach,
+        Case::AttachDrop,
     ];
 
     /// Its name on the command line (`--case terminal`) and in the report.
@@ -98,6 +107,8 @@ impl Case {
             Case::Settle => "settle",
             Case::Review => "review",
             Case::Launch => "launch",
+            Case::Attach => "attach",
+            Case::AttachDrop => "attach_drop",
         }
     }
 
@@ -117,6 +128,8 @@ impl Case {
             Case::Settle => "the workspace after a side pane opened and closed",
             Case::Review => "the Review tab after its edge moved and review mode came and went",
             Case::Launch => "the workspace as the launch animation leaves it",
+            Case::Attach => "a tray of three files and a sent message's gallery",
+            Case::AttachDrop => "the chat area after a drag of files entered and left",
         }
     }
 }
@@ -236,6 +249,10 @@ pub struct Report {
     /// [`SWITCH_BACK_MAX_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_back_ms: Option<f64>,
+    /// Thumbnail textures alive after [`Case::Attach`] (egui); at most
+    /// `limits.thumb_textures`, and 0 in low-memory mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb_textures: Option<u32>,
     /// The cases that ran, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<CaseReport>,
@@ -294,6 +311,12 @@ impl Report {
             && n > 0
         {
             out.push(format!("{n} animations still live after the launch"));
+        }
+        if let Some(n) = self.thumb_textures {
+            let budget = crate::Tokens::get().limits.thumb_textures;
+            if n as usize > budget {
+                out.push(format!("{n} thumbnail textures alive (at most {budget})"));
+            }
         }
         if let Some(ms) = self.switch_ms
             && ms > SWITCH_MAX_MS
@@ -385,6 +408,7 @@ mod tests {
         r.launch_live = Some(1);
         r.switch_ms = Some(180.0);
         r.switch_back_ms = Some(160.0);
+        r.thumb_textures = Some(25);
         let review = r.cases.iter_mut().find(|c| c.case == "review").unwrap();
         review.inspector_max = Some(270.0);
         review.inspector_moved = Some(0.0);
@@ -404,6 +428,7 @@ mod tests {
                 "2 shadows drawn in low-memory mode",
                 "the launch took 2300 ms (at most 2200)",
                 "1 animations still live after the launch",
+                "25 thumbnail textures alive (at most 24)",
                 "a switch to the biggest session took 180 ms (at most 150)",
                 "a switch back to a kept session took 160 ms (at most 150)",
             ]

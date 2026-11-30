@@ -310,3 +310,23 @@ fn the_search_step_is_drawn_to_png() {
     }
     LIGHT.store(false, Ordering::Relaxed);
 }
+
+/// Attached files (plan-attachments 10, the review against `mockup-attachments.html`): the
+/// attach screen (`Screen::Attach`, a message with two images and a PDF) as
+/// `egui-attach-composer.png`, `egui-attach-choice.png` and `egui-attach-transcript.png`,
+/// and their `light-` forms. The tray of `fixtures::attach_tray` and its choice row come
+/// with EGUI-DOCK, the group above the bubble with EGUI-CHAT; until then all three show
+/// the screen as it is.
+#[test]
+#[ignore = "draws the attachment captures: needs a GPU, writes PNGs (see the header)"]
+fn the_attach_screens_are_drawn_to_png() {
+    for light in [false, true] {
+        LIGHT.store(light, Ordering::Relaxed);
+        let prefix = if light { "light-" } else { "" };
+        for name in ["attach-composer", "attach-choice", "attach-transcript"] {
+            let mut h = harness(Screen::Attach, |_| {});
+            write(&mut h, &format!("{prefix}{name}"));
+        }
+    }
+    LIGHT.store(false, Ordering::Relaxed);
+}

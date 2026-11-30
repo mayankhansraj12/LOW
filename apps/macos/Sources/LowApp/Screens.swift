@@ -266,6 +266,24 @@ enum Screens {
                     return (AnyView(RootView(model: app)), true)
                 })
         }
+        // 14. Attached files (plan-attachments 10): the attach screen's replay, a message
+        // with two images and a PDF, and the tray `attach.stage` and `attach.plan` gave.
+        // The tray and its choice row come with MAC-DOCK, the group above the bubble with
+        // MAC-CHAT; until then the three show the screen as it is.
+        for name in [
+            "mac-attach-composer", "mac-attach-choice", "mac-attach-transcript",
+            "mac-light-attach-composer", "mac-light-attach-choice", "mac-light-attach-transcript",
+        ] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: window, band: band(theme)) {
+                    let app = try await screen("attach", theme: theme)
+                    app.window.setSidebar(true)
+                    app.window.setInspector(false)
+                    app.windowResized(to: Double(window.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
         return out
     }
 

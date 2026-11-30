@@ -430,6 +430,13 @@ fn the_palette_outline() {
     check(Screen::Palette);
 }
 
+/// Attached files (plan-attachments 7.14): paused in `outline-paused.txt` until the dock
+/// and transcript lanes draw the tray, the choice row and the group above the bubble.
+#[test]
+fn the_attach_outline() {
+    check(Screen::Attach);
+}
+
 /// The palette's groups and rows, as the egui palette shows them on the palette screen for
 /// each query of `tests/fixtures/ui/palette.json` (ui-spec.md 12.4, E9): group heads and
 /// rows in order, each row's title and subtitle.

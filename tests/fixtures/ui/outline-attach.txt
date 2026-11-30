@@ -1,0 +1,73 @@
+# The attach screen (plan-attachments 7.14; docs/design/mockups at the review against
+# research/mockup-attachments.html) as assistive technology reads it in both apps: the
+# workspace with a sent message that carried two images and a PDF, and a tray with a
+# pasted image, ready, and a PDF that waits for a choice. 1440 x 932.
+# State: low_view::fixtures::screen(Screen::Attach), the tray of fixtures::attach_tray;
+# bridge form: screens/attach.jsonl. Format: low_view::outline (see outline-workspace.txt).
+#
+# Target of the attachments round (paused in outline-paused.txt until EGUI-DOCK,
+# EGUI-CHAT, MAC-DOCK and MAC-CHAT prove it): a message's files are a group above its
+# bubble (images, then cards); the tray is a group inside the composer, each tile and its
+# close; a file that waits for a choice has its choice row, a group named for it, with
+# its buttons named by their labels ("to" for a dash). No session waits for an approval
+# and nothing is queued; the inspector is closed.
+
+# Sidebar
+status LOW
+button New session
+text-field Search sessions
+menu-button Filter sessions
+list Sessions
+  row api-server, project
+  row Fix flaky parser test
+  row Add retry to the fetch client
+  row Document the config options
+  row Upgrade dependencies
+  row notes-site, project
+  row Draft the 0.4 changelog
+  row Check for dead links
+button Local model bonsai-2.5-27b
+button Stop model
+button Local models
+button Usage
+button Settings
+[egui] splitter Resize sidebar
+[egui] splitter Resize inspector
+
+# Header
+toggle Sidebar
+menu-button api-server
+heading Fix flaky parser test
+radio-group View
+  radio Rich
+  radio Terminal
+button Review
+toggle Inspector
+menu-button More actions
+
+# Chat area: the message with its files, the answer, then the dock with the tray and the
+# choice row.
+list Conversation
+  item You
+    group Attachments
+      button screenshot.png, image
+      button diagram.png, image
+      button report.pdf, attachment
+  item LOW
+group Attachments
+  button Pasted image, attachment
+  button Remove Pasted image
+  button manual.pdf, attachment
+  button Remove manual.pdf
+group manual.pdf needs a choice
+  button Send pages 1 to 58
+  button Send as text
+  button Remove
+text-field Message
+menu-button Add
+menu-button Permission mode
+menu-button Model
+menu-button Reasoning effort
+button Send
+status Choose how to send manual.pdf
+button Context
