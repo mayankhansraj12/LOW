@@ -735,8 +735,8 @@ pub struct StepFacts<'a> {
 }
 
 /// A step's node on the rail, centred on `at`: a ring when done, filled `accent` while
-/// live, `warning` while it waits for the user, a cross in `error_quiet` when its last
-/// action failed.
+/// live, the `diamond_filled` glyph in `warning` while one of its calls waits for the user,
+/// a cross in `error_quiet` when its last action failed (ui-spec.md 5.20).
 pub fn paint_node(p: &egui::Painter, at: egui::Pos2, state: group::StepState, c: &Colors32) {
     use group::StepState as S;
     let r = NODE / 2.0;
@@ -748,7 +748,7 @@ pub fn paint_node(p: &egui::Painter, at: egui::Pos2, state: group::StepState, c:
             p.circle_filled(at, r, c.accent);
         }
         S::Waiting => {
-            p.circle_filled(at, r, c.warning);
+            icons::paint(p, Glyph::DiamondFilled, at, WAITING_NODE, c.warning);
         }
         S::Failed => {
             let d = r * 0.8;
@@ -759,9 +759,24 @@ pub fn paint_node(p: &egui::Painter, at: egui::Pos2, state: group::StepState, c:
     }
 }
 
+/// The waiting node's diamond: the size of a status glyph.
+const WAITING_NODE: f32 = 12.0;
+
+/// A step line's meta (ui-spec.md 5.20): "live" while it runs, nothing while it waits (the
+/// card below is the loud thing), else "3 actions · 0:08". The live step carries no plan
+/// chip ("live · 4 of 5"): the plan shelf says where the plan is.
+pub fn step_meta(step: &group::Step) -> String {
+    match step.state {
+        group::StepState::Live => "live".into(),
+        group::StepState::Waiting => String::new(),
+        _ => step.meta(None),
+    }
+}
+
 /// Draw a step line in `rect` (`tool_row` high): the node on the rail, the title in
-/// `ui_medium` (`text_muted`; `text` while live or lifted), the meta in `micro`
-/// `text_muted`, and a chevron. A button named by its title, its value the meta. Returns
+/// `ui_medium` (`text_muted`; `text` while live or lifted), then its meta in `micro`
+/// `text_muted` and the chevron right after it, not at the column's far edge. The whole row
+/// takes the `hover` layer. A button named by its title, its value the meta. Returns
 /// whether it was clicked or used with Enter or Space.
 pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bool {
     let look = theme::look(ui);
@@ -781,14 +796,15 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     let y = rect.center().y;
     paint_node(&p, pos2(rect.left() + RAIL_X, y), f.state, &c);
     let x = rect.left() + STEP_INDENT;
-    let right = rect.right() - CHEVRON - t.space.sp8;
     let meta = look.layout(ui.ctx(), f.meta, Type::Micro, c.text_muted, Fit::Extend);
-    let title_room = (right - x - meta.size().x - t.space.sp12).max(0.0);
-    let lifted = if f.state.is_live() || f.state == group::StepState::Waiting {
-        1.0
+    let meta_w = if f.meta.is_empty() {
+        0.0
     } else {
-        f.lift
+        t.space.sp8 + meta.size().x
     };
+    let tail = meta_w + t.space.sp6 + CHEVRON;
+    let title_room = (rect.right() - x - tail).max(0.0);
+    let lifted = if f.state.is_live() { 1.0 } else { f.lift };
     let ink = crate::ui::motion::mix(c.text_muted, c.text, lifted);
     let title = look.layout(
         ui.ctx(),
@@ -797,12 +813,17 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
         ink,
         Fit::Truncate(title_room),
     );
+    let mut after = x + title.size().x;
     p.galley(pos2(x, y - title.size().y / 2.0), title, ink);
-    p.galley(
-        pos2(right - meta.size().x, y - meta.size().y / 2.0),
-        meta,
-        c.text_muted,
-    );
+    if !f.meta.is_empty() {
+        after += t.space.sp8;
+        p.galley(
+            pos2(after, y - meta.size().y / 2.0),
+            meta.clone(),
+            c.text_muted,
+        );
+        after += meta.size().x;
+    }
     let turn = Motion::tween(
         ui.ctx(),
         id.with("low-chevron"),
@@ -812,7 +833,7 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     );
     paint_chevron(
         &p,
-        pos2(rect.right() - CHEVRON / 2.0, y),
+        pos2(after + t.space.sp6 + CHEVRON / 2.0, y),
         CHEVRON,
         c.text_disabled,
         turn,
@@ -823,7 +844,7 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     let (name, value, open) = (f.title.to_string(), f.meta.to_string(), f.open);
     resp.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, true, &name);
-        info.current_text_value = Some(value.clone());
+        info.current_text_value = (!value.is_empty()).then(|| value.clone());
         info
     });
     ui.ctx()

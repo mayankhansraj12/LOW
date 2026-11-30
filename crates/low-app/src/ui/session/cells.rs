@@ -529,6 +529,23 @@ pub fn notice_layout(
     }
 }
 
+/// Lay out a note row: a progress note with no call after it (ui-spec.md 5.20), one line in
+/// `small` `quiet` that wraps when long. It is drawn as an information notice.
+pub fn note_layout(ctx: &Context, look: &Look, text: &str, width: f32) -> NoticeLayout {
+    let g = look.layout(
+        ctx,
+        text,
+        Type::Small,
+        look.colors().quiet,
+        Fit::Wrap(width),
+    );
+    NoticeLayout {
+        level: Level::Info,
+        height: g.size().y,
+        galley: g,
+    }
+}
+
 /// Draw a notice; an error block offers "Copy details". Returns whether it was used.
 pub fn notice_paint(ui: &mut Ui, rect: Rect, l: &NoticeLayout, id: Id) -> bool {
     let look = theme::look(ui);
@@ -604,7 +621,8 @@ pub fn notice_paint(ui: &mut Ui, rect: Rect, l: &NoticeLayout, id: Id) -> bool {
 // ---------------------------------------------------------------------------------------
 // Dividers
 
-/// A label in `micro` `text_muted` between two `border_subtle` lines.
+/// A seam in time (a compaction, a cleared context): a label in `small` `quiet` between two
+/// `border_subtle` lines (plan-design-pass 2.3).
 pub struct DividerLayout {
     pub galley: Arc<Galley>,
     pub height: f32,
@@ -612,8 +630,8 @@ pub struct DividerLayout {
 
 pub fn divider_layout(ctx: &Context, look: &Look, text: &str) -> DividerLayout {
     let c = look.colors();
-    let galley = look.layout(ctx, text, Type::Micro, c.text_muted, Fit::Extend);
-    let height = galley.size().y.max(look.line(Type::Micro));
+    let galley = look.layout(ctx, text, Type::Small, c.quiet, Fit::Extend);
+    let height = galley.size().y.max(look.line(Type::Small));
     DividerLayout { galley, height }
 }
 

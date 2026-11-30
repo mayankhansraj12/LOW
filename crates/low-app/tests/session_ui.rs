@@ -361,3 +361,82 @@ fn the_model_picker_switches_the_session_in_place() {
         [SessionRequest::ManageModels]
     );
 }
+
+/// The workspace mockup as the shell draws it (as `tests/outline.rs` builds it).
+struct Workspace {
+    model: low_view::app::AppModel,
+    cache: low_app::ui::UiCache,
+    session: (SessionUi, low_app::ui::inspector::InspectorUi),
+    actions: Vec<low_app::ui::inspector::InspectorAction>,
+}
+
+fn workspace(width: f32) -> Harness<'static, Workspace> {
+    let st = low_view::fixtures::screen(low_view::fixtures::Screen::Workspace);
+    let state = st.session.expect("the workspace has a session");
+    let mut view = SessionUi::new(&snapshot(true), Box::new(Recorder::default()), options());
+    view.set_embedded(true);
+    view.state = state;
+    let app = Workspace {
+        model: st.model,
+        cache: Default::default(),
+        session: (view, Default::default()),
+        actions: Vec::new(),
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(width, 932.0))
+        .with_max_steps(20)
+        .build_ui_state(
+            |ui, app: &mut Workspace| {
+                let (view, inspector) = &mut app.session;
+                let on = low_app::ui::frame::OnScreen {
+                    view,
+                    term: None,
+                    inspector,
+                    actions: &mut app.actions,
+                    server_log: None,
+                };
+                let _ = low_app::ui::frame(ui, &mut app.model, &mut app.cache, Some(on));
+                low_app::ui::end_frame(ui.ctx());
+            },
+            app,
+        );
+    h.run_ok();
+    h
+}
+
+/// The header's chip is the neutral "Review 4" (the files changed), its counts in words in
+/// its value and tooltip, never in colour in the chrome (ui-spec.md 6.1.2, D6).
+#[test]
+fn the_header_chip_says_review_and_the_number_of_files() {
+    let h = workspace(1440.0);
+    let chip = h.get_by_role_and_label(Role::Button, "Review");
+    assert_eq!(
+        chip.value().as_deref(),
+        Some("4 files, 42 added, 90 removed")
+    );
+    let id = h.state().model.active.clone().expect("a session on screen");
+    let facts = h.state().model.facts(&id);
+    assert_eq!(low_app::ui::header::chip_label(&facts), "Review 4");
+}
+
+/// Steps are titled by their calls, not by the prose above them; the waiting step says no
+/// "live" and carries no plan chip; its tool row does not repeat "waiting for approval"
+/// (ui-spec.md 5.20, plan-design-pass 2.3).
+#[test]
+fn steps_are_titled_by_their_calls_and_the_waiting_one_is_quiet() {
+    let h = workspace(1440.0);
+    let done = h.get_by_role_and_label(Role::Button, "Edited src/lexer.rs, ran cargo test parser");
+    assert_eq!(done.value().as_deref(), Some("2 actions · 0:02"));
+    let waiting = h.get_by_role_and_label(Role::Button, "Edited tests/parser.rs");
+    assert_eq!(waiting.value(), None, "no live, no 4 of 5");
+    // No step repeats the first sentence of the prose above it.
+    assert!(
+        h.query_by_role_and_label(
+            Role::Button,
+            "The fix works: the newline now comes before the next identifier"
+        )
+        .is_none()
+    );
+    let row = h.get_by_role_and_label(Role::Button, "edit tests/parser.rs");
+    assert_eq!(row.value().as_deref(), Some("waiting for approval"));
+}

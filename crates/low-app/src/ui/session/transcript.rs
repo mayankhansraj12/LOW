@@ -1186,12 +1186,16 @@ impl Transcript {
             .min(self.rows.len().saturating_sub(1))
     }
 
-    /// The space above row `k`.
+    /// The space above row `k` (plan-design-pass 2.2): `turn_gap` before a user message,
+    /// `step_gap` between the steps of one run, `block_gap` around the run and elsewhere.
+    /// Prose, then a tight cluster of steps, then prose.
     fn gap(&self, k: usize, look: &Look) -> f32 {
         if k == 0 {
             0.0
         } else if self.rows[k].user {
-            look.size.turn_gap
+            turn_gap(look)
+        } else if self.rows[k].rail_above {
+            STEP_GAP
         } else {
             look.size.block_gap
         }
@@ -1322,10 +1326,8 @@ impl Transcript {
                     CellKind::Notice(level) => {
                         Laid::Notice(cells::notice_layout(ctx, look, level, &c.text, w))
                     }
-                    // A progress note, as a quiet line until steps title with it (F2).
-                    CellKind::Note => {
-                        Laid::Notice(cells::notice_layout(ctx, look, Level::Info, &c.text, w))
-                    }
+                    // A progress note no step titles with: a note row (5.20).
+                    CellKind::Note => Laid::Notice(cells::note_layout(ctx, look, &c.text, w)),
                     CellKind::Report => Laid::Report(cells::report_layout(
                         ctx,
                         look,
@@ -2114,7 +2116,7 @@ impl Transcript {
                         ui.painter().vline(x, (node + tool::NODE / 2.0)..=to, rail);
                     }
                 }
-                let meta = st.meta(group::todo_chip(&state.todos));
+                let meta = tool::step_meta(st);
                 let facts = tool::StepFacts {
                     title: &st.title,
                     meta: &meta,
@@ -2198,6 +2200,19 @@ struct PaintPlan<'a> {
     col_left: f32,
     id: Id,
     focused: bool,
+}
+
+/// The space between two steps that follow one another (plan-design-pass 2.2 `step_gap`;
+/// not in `tokens.toml` yet).
+const STEP_GAP: f32 = 2.0;
+
+/// The space above a user message (plan-design-pass 2.2: `turn_gap` 32, 20 when compact;
+/// `tokens.toml` still says 24 and 16).
+fn turn_gap(look: &Look) -> f32 {
+    match look.density {
+        low_view::Density::Comfortable => 32.0,
+        low_view::Density::Compact => 20.0,
+    }
 }
 
 /// The space kept above a block scrolled to the top of the view.
@@ -2356,6 +2371,8 @@ fn tool_paint(
                 .request_repaint_after_secs((1.0 - secs.fract()).max(0.05) as f32);
             group::tool_details(cell, st, secs)
         }
+        // Waiting says nothing: the card is directly below (ui-spec.md 5.20).
+        ToolState::Waiting => String::new(),
         _ => group::tool_details(cell, st, 0.0),
     };
     let name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
