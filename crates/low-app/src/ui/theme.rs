@@ -259,7 +259,20 @@ impl Look {
         if self.weights && !ty.token().mono {
             f.coords.push(b"wght", f32::from(ty.token().weight));
         }
+        if ty.token().tabular && !fonts::has_tabular_figures() {
+            f.font_id.family = FontFamily::Monospace;
+            f.coords.clear();
+        }
         f
+    }
+
+    /// The ink ramp (ui-spec.md 3.3): `text` at falling opacities, for the category
+    /// segments of a stacked meter, largest share first. Index past the end repeats the last.
+    pub fn ink_ramp(&self, i: usize) -> Color32 {
+        let ramp = &self.tokens().chart.ink_ramp;
+        let alpha = ramp.get(i).or(ramp.last()).copied().unwrap_or(1.0);
+        let text = self.palette.base.text;
+        layer(tokens::Layer { color: text, alpha })
     }
 
     /// Lay out one run of text in a step and colour.
@@ -391,6 +404,8 @@ pub enum Elevation {
 /// The steps of the type scale (`[type]`, ui-spec.md 3.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
+    /// The onboarding title (`display`).
+    Display,
     Title,
     Heading,
     Subheading,
@@ -404,11 +419,14 @@ pub enum Type {
     Micro,
     Code,
     CodeSmall,
+    /// Stat tiles and the Context total, with tabular figures (`metric`).
+    Metric,
     Term,
 }
 
 impl Type {
-    pub const ALL: [Type; 14] = [
+    pub const ALL: [Type; 16] = [
+        Type::Display,
         Type::Title,
         Type::Heading,
         Type::Subheading,
@@ -422,12 +440,14 @@ impl Type {
         Type::Micro,
         Type::Code,
         Type::CodeSmall,
+        Type::Metric,
         Type::Term,
     ];
 
     /// The key in `[type]`.
     pub fn name(self) -> &'static str {
         match self {
+            Type::Display => "display",
             Type::Title => "title",
             Type::Heading => "heading",
             Type::Subheading => "subheading",
@@ -441,6 +461,7 @@ impl Type {
             Type::Micro => "micro",
             Type::Code => "code",
             Type::CodeSmall => "code_small",
+            Type::Metric => "metric",
             Type::Term => "term",
         }
     }
@@ -449,6 +470,7 @@ impl Type {
     pub fn token(self) -> tokens::TextStyle {
         let t = &Tokens::get().type_scale;
         match self {
+            Type::Display => t.display,
             Type::Title => t.title,
             Type::Heading => t.heading,
             Type::Subheading => t.subheading,
@@ -462,6 +484,7 @@ impl Type {
             Type::Micro => t.micro,
             Type::Code => t.code,
             Type::CodeSmall => t.code_small,
+            Type::Metric => t.metric,
             Type::Term => t.term,
         }
     }

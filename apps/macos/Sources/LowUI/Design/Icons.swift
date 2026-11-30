@@ -61,6 +61,10 @@ public enum Icon: String, CaseIterable, Hashable, Sendable {
     case trash
     case undo
     case usage
+    case image
+    case fork
+    case skill
+    case globe
 
     /// The token entry: the SF Symbol and the path data.
     public var paths: IconPaths {

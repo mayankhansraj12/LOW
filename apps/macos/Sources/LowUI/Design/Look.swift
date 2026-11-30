@@ -72,7 +72,8 @@ public struct Look: Hashable, Sendable {
             paletteRow: h(s.paletteRow), bodyLine: h(s.bodyLine), blockGap: s.blockGap,
             turnGap: s.turnGap, stepGap: s.stepGap, composerPad: s.composerPad, cardPad: s.cardPad,
             reviewSummary: h(s.reviewSummary), reviewIndexRow: h(s.reviewIndexRow),
-            reviewFile: h(s.reviewFile), reviewHunk: h(s.reviewHunk), reviewSend: h(s.reviewSend))
+            reviewFile: h(s.reviewFile), reviewHunk: h(s.reviewHunk), reviewSend: h(s.reviewSend),
+            settingsRow: h(s.settingsRow))
     }
 
     /// A length that grows with the text (a control's height, an icon), at a text scale.
@@ -95,7 +96,9 @@ public struct Look: Hashable, Sendable {
             hitMin: scaled(f.hitMin), chip: scaled(f.chip), badge: scaled(f.badge),
             statusGlyph: scaled(f.statusGlyph), scrollbar: f.scrollbar,
             resizeGrip: f.resizeGrip, progress: f.progress, meterBarW: f.meterBarW,
-            meterBarH: f.meterBarH)
+            meterBarH: f.meterBarH, fitBar: f.fitBar, loadStage: f.loadStage,
+            loadStageGap: f.loadStageGap, loadLabelGap: f.loadLabelGap,
+            statTile: scaled(f.statTile), stackedBar: f.stackedBar)
     }
 
     /// Floating surfaces cast their shadow (3.7): not in the high-contrast profile and not

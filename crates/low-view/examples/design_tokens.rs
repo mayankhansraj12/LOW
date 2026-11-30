@@ -403,12 +403,13 @@ pub fn swift(t: &Tokens) -> String {
     for (name, s) in t.type_scale.entries() {
         let _ = writeln!(
             o,
-            "        public static let {} = TextStyle(size: {}, line: {}, weight: {}, mono: {})",
+            "        public static let {} = TextStyle(\n            size: {}, line: {}, weight: {}, mono: {}, tabular: {})",
             camel(name),
             s.size,
             s.line,
             s.weight,
-            s.mono
+            s.mono,
+            s.tabular
         );
     }
     o.push_str("    }\n\n");
@@ -448,6 +449,13 @@ pub fn swift(t: &Tokens) -> String {
          \x20   public static let chartOther = {}\n",
         series.join(", "),
         quoted(&t.chart.other)
+    );
+    let ramp: Vec<String> = t.chart.ink_ramp.iter().map(|a| a.to_string()).collect();
+    let _ = writeln!(
+        o,
+        "    /// `[chart] ink_ramp`: the opacities of `text` for a stacked meter's categories.\n\
+         \x20   public static let inkRamp: [Double] = [{}]\n",
+        ramp.join(", ")
     );
     o.push_str(
         "    /// `[chart.themes]`: each built-in theme's own series colours, in order, and the\n\
@@ -508,6 +516,7 @@ pub fn swift(t: &Tokens) -> String {
          \x20       public let line: CGFloat\n\
          \x20       public let weight: Int\n\
          \x20       public let mono: Bool\n\
+         \x20       public let tabular: Bool\n\
          \x20   }\n\n\
          \x20   /// How a session state is drawn: a colour role and a glyph, or none.\n\
          \x20   public struct StatusStyle: Hashable, Sendable {\n\

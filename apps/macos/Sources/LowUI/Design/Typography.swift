@@ -4,6 +4,7 @@ import SwiftUI
 /// A step of the type scale (ui-spec 3.5), by its name in the token file. The interface
 /// font is SF Pro and the monospace font SF Mono, both through `Font.system`.
 public enum TypeRole: String, CaseIterable, Hashable, Sendable {
+    case display
     case title
     case heading
     case subheading
@@ -17,11 +18,13 @@ public enum TypeRole: String, CaseIterable, Hashable, Sendable {
     case micro
     case code
     case codeSmall = "code_small"
+    case metric
     case term
 
     /// The step's size, line height, weight and family.
     public var style: Tokens.TextStyle {
         switch self {
+        case .display: Tokens.TypeScale.display
         case .title: Tokens.TypeScale.title
         case .heading: Tokens.TypeScale.heading
         case .subheading: Tokens.TypeScale.subheading
@@ -35,6 +38,7 @@ public enum TypeRole: String, CaseIterable, Hashable, Sendable {
         case .micro: Tokens.TypeScale.micro
         case .code: Tokens.TypeScale.code
         case .codeSmall: Tokens.TypeScale.codeSmall
+        case .metric: Tokens.TypeScale.metric
         case .term: Tokens.TypeScale.term
         }
     }
@@ -68,7 +72,8 @@ extension Look {
     }
 
     /// The font of a step: SF Pro or SF Mono at the step's size and weight, or at `weight`
-    /// where a component's anatomy states another ("`small` at weight 500").
+    /// where a component's anatomy states another ("`small` at weight 500"). A step whose
+    /// token sets `tabular` (`metric`) always has tabular figures.
     public func font(_ role: TypeRole, weight: Font.Weight? = nil, tabular: Bool = false)
         -> Font
     {
@@ -76,7 +81,7 @@ extension Look {
         let font = Font.system(
             size: fontSize(role), weight: weight ?? Font.Weight(tokenWeight: style.weight),
             design: style.mono ? .monospaced : .default)
-        return tabular ? font.monospacedDigit() : font
+        return tabular || style.tabular ? font.monospacedDigit() : font
     }
 
     /// The space SwiftUI adds between lines so that lines of a step are `lineHeight` apart.

@@ -371,6 +371,18 @@ roles of `[chart] series` (`accent`, `success`, `warning`, `error`, `code`) and 
 6. **Colour means state, and state is quiet.** Hue only on small marks: a glyph up to
    14 pt, a 2 pt rail, counts. Never a fill behind text larger than a chip, except a banner.
    Work the agent handled is log, not alarm: its glyphs take the `*_quiet` roles.
+7. **At most one outline per nesting level**: a card or its children, not both. A card
+   with an outline holds soft (filled) or ghost controls; an outlined control sits on a
+   plain surface.
+8. **`accent` marks what is live, selected or focused.** It is not a data colour unless the
+   datum is live: a running model's weights, the plan's live step, the hovered bar. Data
+   at rest is `ink`, and categories of one whole are the ink ramp.
+
+**The ink ramp** (`[chart] ink_ramp`): `text` at 0.85, 0.65, 0.5, 0.38, 0.28 and 0.2, drawn
+over the surface, for the category segments of one stacked meter (the Context tab's
+categories, a model's memory parts), largest share first; a seventh category repeats the
+last step. Its swatches in a legend use the same layers. `low_view::tokens::ChartTokens::
+ink_ramp`, egui `Look::ink_ramp(i)`, Swift `Tokens.inkRamp`.
 
 ### 3.4 Contrast
 
@@ -641,7 +653,8 @@ bold face being wider.
 
 | Token | Size / line | Weight | Used for |
 |---|---|---|---|
-| `title` | 20 / 28 | 600 | Page and onboarding titles. |
+| `display` | 28 / 34 | 600 | The onboarding title: a page's one typographic anchor. |
+| `title` | 20 / 28 | 600 | Page titles. |
 | `heading` | 16 / 24 | 600 | Dialog titles, settings group titles, markdown `#`. |
 | `subheading` | 14 / 20 | 600 | Card titles, the approval question, markdown `##`. |
 | `body` | 14 / 22 [20] | 400 | The transcript, the composer. |
@@ -654,8 +667,10 @@ bold face being wider.
 | `micro` | 11 / 14 | 500 | Badges, keycaps, relative times, group heads in menus. |
 | `code` | 13 / 20 | 400, mono | Code blocks, inline code, commands in approval cards. |
 | `code_small` | 12 / 18 | 400, mono | Tool output, diffs, paths, tool verbs and arguments. |
+| `metric` | 22 / 28 | 600, tabular | The value of a stat tile, the Context tab's total. |
 | `term` | 13 / font row height | 400, mono | The terminal grid. |
 
+`metric` is the one step whose token sets `tabular`: it always has tabular figures.
 Numbers that change in place (tokens, percentages, sizes, times) use tabular figures:
 `.monospacedDigit()` in SwiftUI; in egui the `tnum` feature of the bundled font, or the
 monospace family where the font has none.
@@ -682,11 +697,13 @@ value is allowed, except where a component's anatomy in section 5 states one.
 | `r.xs` | 4 | Inline code, keycaps, chips, checkboxes, the selected segment, diff word marks. |
 | `r.sm` | 6 | Buttons, icon buttons, pickers, fields, rows in lists and menus, tooltips. |
 | `r.md` | 8 | Cards, code blocks, tool cards, banners inside content, radio cards. |
-| `r.lg` | 10 | Menus, popovers, the completion popup, toasts, the approval card. |
-| `r.xl` | 12 | The composer, the user bubble, dialogs, the command palette. |
+| `r.lg` | 12 | Menus, popovers, the completion popup, toasts, the approval card. |
+| `r.xl` | 14 | The composer, the user bubble, dialogs, the command palette. |
 | `r.pill` | 999 | Badges, the "Jump to latest" pill, toggles, progress tracks. |
 
-The window itself keeps the platform's own corners.
+The window itself keeps the platform's own corners. **Nested radii:** an inner shape's
+radius is the outer radius minus the padding between them, never under 4 (`r.xs`). Two
+steps of the scale are 2 pt apart at most below `r.md` and 2 above, so a nesting reads.
 
 **Strokes** (`[stroke]`): lines and outlines are 1 pt (`hairline`), drawn inside the
 element's bounds. The focus ring is 2 pt of `accent`, outside the element, 1 pt away from
@@ -719,10 +736,14 @@ its edge, with the element's radius plus 3. Icons are stroked 1.5 pt. The text c
 | `review_file` | 32 | 28 | A file section's sticky header. |
 | `review_hunk` | 24 | 22 | A hunk header. |
 | `review_send` | 44 | 38 | The Review tab's send bar. |
+| `settings_row` | 40 | 32 | A row of a settings group (6.4). |
 
 Fixed in both densities: icons 16 (`icon`), small icons 14, large 20; status glyphs 12;
 chips 20 high; badges 16 high; the smallest pointer target 24 x 24 (`hit_min`); scrollbars
-8 wide; progress bars 4 high; the meter bar 56 x 6.
+8 wide; progress bars 4 high; the meter bar 56 x 6; the memory-fit bar 8 high
+(`fit_bar`); the load sequence's stage bar 4 high with 2 between stages and 4 between it
+and its words (`load_stage`, `load_stage_gap`, `load_label_gap`); a stat tile 72 high
+(`stat_tile`); a stacked meter 8 high (`stacked_bar`).
 
 **Density.** "Comfortable" is the default. "Compact" swaps the size table, nothing else:
 colours, radii, type sizes (except the `body` line height) and pane widths are the same.
@@ -735,7 +756,7 @@ Panes are separated by fills and 1 pt lines. Three levels are raised above them
 
 | Level | Surfaces | Drawn as |
 |---|---|---|
-| `raised` | The composer, cards, the step being opened | fill `raised`, 1 pt `border_subtle`, 1 pt `highlight` on the top edge, shadow 0 / 1, blur 3, at half the `shadow` layer's strength (`strength = 0.5`) |
+| `raised` | The composer, cards, the step being opened, the waiting card (with the `overlay` shadow and no outline: the one thing that needs the user is the one lifted thing) | fill `raised`, 1 pt `border_subtle`, 1 pt `highlight` on the top edge, shadow 0 / 1, blur 3, at half the `shadow` layer's strength (`strength = 0.5`) |
 | `overlay` | Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill | fill `overlay`, 1 pt `border`, 1 pt `highlight` on the top edge, shadow 0 / 4, blur 12, colour `shadow` |
 | `modal` | The command palette, dialogs | as `overlay`, shadow 0 / 8, blur 24, over `scrim` |
 
@@ -886,7 +907,7 @@ Other rules:
 
 ### 3.9 Icons and glyphs
 
-**One icon set, two renderings.** The set has 57 icons, each defined once in
+**One icon set, two renderings.** The set has 61 icons, each defined once in
 `[icons.<name>]`.
 
 - **macOS** shows the SF Symbol named in the icon's `sf` key (`Image(systemName:)`, weight
@@ -935,6 +956,7 @@ Icons take the colour of the text they sit with: `text_muted` at rest in icon bu
 | `expand`, `collapse` | Enter and leave review mode (6.1.5) | `arrow.up.left.and.arrow.down.right`, `arrow.down.right.and.arrow.up.left` |
 | `thought` | Reasoning | (path) |
 | `key`, `shield`, `keyboard`, `contrast`, `eye`, `eye_off`, `clock` | Keys; permissions; keybindings; appearance; show or hide a secret; queued | `key`, `shield`, `keyboard`, `circle.lefthalf.filled`, `eye`, `eye.slash`, `clock` |
+| `image`, `fork`, `skill`, `globe` | An image in a message; fork a session; a skill; web search | `photo`, `arrow.triangle.branch`, `book.closed`, `globe` |
 | `logo` | LOW's mark | (path) |
 
 **The mark.** LOW's mark is two bars and a light: an upper pill, a wider lower bar, and a
@@ -1200,7 +1222,7 @@ Radius `r.sm`. In a dialog's action row a button is at least 72 wide.
 
 | Variant | Default | Hover | Pressed | Disabled |
 |---|---|---|---|---|
-| secondary (the default) | fill `surface`, 1 pt `border`, text `text` | outline `border_strong`, `hover` layer | `pressed` layer | no fill, outline `border_subtle`, text `text_disabled` |
+| secondary (the default), soft | fill `control`, no outline, text `text`; in the high-contrast profile a 1 pt `border_strong` outline stays | `hover` layer | `pressed` layer | fill `control` at half, text `text_disabled` |
 | primary | fill `primary` (paper on ink, ink on paper), text `on_primary` at weight 600, a two-stop gradient of 3 % | `hover` layer | `pressed` layer, scale 0.97 | fill `surface`, outline `border_subtle`, text `text_disabled` |
 | ghost | no fill, no outline, text `text` | `hover` layer | `pressed` layer | text `text_disabled` |
 | danger | ghost with text `error` | `error_soft` layer | `error_soft` and `pressed` layers | text `text_disabled` |
@@ -1209,6 +1231,10 @@ Radius `r.sm`. In a dialog's action row a button is at least 72 wide.
 Focused: the focus ring. Loading: the `spinner` glyph before the label, text
 `text_muted`, not clickable. A button with a menu ends in `chevron_down` at 12. `accent`
 is not a button fill: it is the light (3.2).
+
+The soft secondary keeps rule 7 of 3.3: a card's buttons have no outline of their own,
+so a card is the one outline of its level. Primary, soft secondary and ghost are the only
+three weights a row of buttons uses, in that order of loudness.
 
 Keys: Space or Enter activates.
 
@@ -1254,6 +1280,10 @@ ellipsis. Hover or open: `hover` layer.
 padding 0 8 0 10, label in `ui`; width set by the form (220 by default). Hover: outline
 `border_strong`.
 
+**Placeholder.** A picker with no value shows its placeholder in `text_muted`, never an
+empty label: "Choose a model", "Sign in to list models", "No models yet". It is the
+picker's accessible value too.
+
 **Menu.** Opens below the picker's left edge, 4 away; above when there is no room, and
 always above for pickers in the composer. Width: the anchor's width or more, 180 to 320.
 Padding 4, radius `r.lg`, fill `overlay`, 1 pt `border`, `overlay` shadow.
@@ -1261,7 +1291,7 @@ Padding 4, radius `r.lg`, fill `overlay`, 1 pt `border`, `overlay` shadow.
 | Part | Spec |
 |---|---|
 | Item | Height `row`, side padding 8, radius `r.sm`, 8 between parts: a 12 `check` glyph column in `accent` (shown on the current value, empty otherwise) or an icon 16; label `ui`; at the right a keycap, or a value in `small` `text_muted`. |
-| Item with description | Height 44: label, and below it a line in `small` `text_muted`. |
+| Item with description | At least 44 high: label, and below it the description in `small` `text_muted`, wrapping to two lines at most (then an ellipsis). The mode picker's menu is 320 wide (`picker_w`), so no description is cut. |
 | Group head | Height 24, side padding 8, `micro`, `text_muted`. |
 | Separator | 1 pt `border_subtle`, 4 above and below. |
 | Filter field | A small search field at the top, when the menu has more than 12 items. |
@@ -1353,6 +1383,10 @@ button's text colour (`on_primary`) at 0.7 on a 1 pt outline of it at 0.25, so i
 legible without a second box. On macOS a chord is one keycap ("⌘K"); on the
 other platforms each key is its own keycap, 2 apart ("Ctrl" "K").
 
+**Where keycaps go.** In tooltips, menus, the command palette, and on the primary action
+of a waiting card. Not at rest in navigation rows or the sidebar: a shortcut there is in
+the row's tooltip. Fewer boxes.
+
 ### 5.9 Status glyphs and the spinner
 
 A session is in exactly one of nine states. Each has a glyph, a colour role and a word.
@@ -1401,7 +1435,8 @@ only when a point is gained. When the fraction is unknown there is no bar: show 
 spinner glyph and words. Paused: fill `text_muted`. Failed: fill `error`. In the
 high-contrast profile the track has no fill and a 1 pt `border` outline. The line of facts
 beside or below it is `small`, `text_muted`, tabular: "2.1 of 3.4 GB · 14 MB/s · about
-4 min left".
+4 min left". The rate is `JobEvent::Progress.rate` (bytes a second, smoothed by the host);
+without it the line leaves the rate out.
 
 **Memory-fit bar.** What a local model takes of this machine's memory budget.
 
@@ -1413,8 +1448,8 @@ Memory                                                        7.9 of 10.6 GB
 
 - Label row: "Memory" in `small` at weight 500; the total at the right, tabular.
 - Bar: height 8, radius 4, track `border`. The full width is the budget (GPU memory free
-  minus the headroom). Segments in this order, 1 pt apart: weights in `accent`, KV cache
-  in `user`, compute buffers in `tool`. What is left of the track is free memory.
+  minus the headroom). Segments in this order, 1 pt apart, in the ink ramp: weights, KV
+  cache, compute buffers; a running model's weights are `accent` (3.3 rule 8). What is left of the track is free memory.
 - Legend, 8 below: for each part an 8 x 8 square (radius 2) in its colour, the name in
   `small` `text_muted`, the value in `small` at weight 500, tabular. "Free" has a
   `border`-coloured square.
@@ -1424,6 +1459,42 @@ Memory                                                        7.9 of 10.6 GB
   ("needs 11.2 GB, 0.6 GB more than this computer has for models").
 - In `mono` the segments differ only by their order and the gaps; the legend carries the
   meaning. In the high-contrast profile the track is an outline.
+
+**Load sequence.** One component for a local model that is loading: the status line, the
+model card, the sidebar foot and the new-session state draw it (`loadbar.rs`,
+`LoadSequence.swift`; the stage mapping is `low_view::app::models`').
+
+```
+ Loading bonsai-2.5-27b · about 9 s left                                  [Cancel]
+ [ Start ####|# Read ####|## Load ###......|.. Warm .... ]
+```
+
+- Words: "Loading {model}", then the time left when the host knows it ("about 9 s
+  left", `low_view::format::load_line`), else the stage's word and the elapsed time
+  ("Reading the model · 3 s"). `small`, tabular, `text_muted`, the model in `text`.
+- The stage bar, `load_stage` (4) high, four segments `load_stage_gap` (2) apart: Start,
+  Read, Load, Warm. The host reports five stages (`LoadStage::Start`, `Read`, `Weights`,
+  `Setup`, `Warm`); `Weights` and `Setup` are both drawn as Load, one shared function.
+  Passed stages are `ink`, the live one `accent` filled to `progress` (or pulsing at rest
+  in the reduced tier: no pulse, a still fill), the rest `border`.
+- With a recorded load of the same model, `progress` and `eta_ms` come with the stage; the
+  bar eases towards 0.9 and never passes it before Ready. Without one there is no fraction:
+  the live segment is filled whole in `accent_soft` and the words carry the elapsed time.
+- The memory-fit bar below it fills as the stages pass (`LocalState::Loading.parts`).
+- Words change at most twice a second (`load_events_ms`). Ready ends it; nothing is drawn
+  afterwards.
+
+**Stat tile.** A figure with its label: `stat_tile` (72) high, padding 12, fill `surface`,
+radius `r.md`, no outline (3.3 rule 7). The label in `small` `text_muted`, the value in
+`metric`, the note in `small` `text_muted` on exactly two lines (the model gives two
+strings, so tiles in a row line up). An unknown value is "—", never 0. As a selector
+(Usage) the chosen tile has a 2 pt `accent` underline, not an outline.
+
+**Stacked bar.** One whole split into parts: `stacked_bar` (8) high, radius 4, segments
+1 pt apart, in the ink ramp (3.3), no segment under 2 pt; a live part may be `accent`. A
+legend row each: an 8 x 8 swatch (radius 2), the label in `small` `text_muted`, the value
+and share at the right, tabular. Inside a table row the bar is 120 wide and `progress` (4)
+high.
 
 **Fit chip.** The verdict of the fit planner as a chip: "Fits" (ok, `check`), "Tight"
 (warn, `alert`), "Too big" (err, `cross`). While a file's header is being read: quiet chip
@@ -1530,9 +1601,12 @@ folders in `text_muted` and the name in `text`, cut in the middle; the line coun
 Hover: a small `undo` icon button ("Revert this file") appears before the counts. A
 reviewed file shows a `check` glyph in `text_muted` after the counts.
 
-**Settings row.** In a card, rows separated by `border_subtle`. At least 48 high, padding
-8 x 12. Left: a label in `ui_medium` `text`, and 2 below it a description in `small`
-`text_muted`. Right: one control. A row with a toggle is one target.
+**Settings row.** In a card, rows separated by `border_subtle`. At least `settings_row`
+(40 [32]) high, padding 8 x 12. Left: a label in `ui_medium` `text`, and 2 below it a one-line description in `small`
+`text_muted` (more goes behind an `info` popover, 6.4). Right: one control. A row with a toggle is one target.
+
+**Second lines** of session rows are `text_muted` whatever the state, except "Needs
+approval", which stays `warning`: the glyph carries the state, once.
 
 **List row** (model lists, provider lists, found folders). At least 40 high, padding
 6 x 12, 10 between parts, separated by `border_subtle` inside a card. With a radio or
@@ -1676,8 +1750,31 @@ the box's top edge, 12 in from each side: track `border`, fill `accent`, value
 takes it, it is listed above the composer: a row 28 high with radius `r.md`, a 1 pt
 dashed `border` outline, the `clock` glyph in `text_muted`, the message's first line, and
 "Queued" in `small` `text_muted` at the right. Three rows at most, then "2 more queued".
-The row goes away when the message appears in the transcript. Once steering lands (F5),
-each row also offers "Send now", which steers the running turn (`Op::Steer`).
+The row goes away when the message appears in the transcript. Each row also offers a
+small soft "Send now" (`queued.send_now`), which steers the running turn with that message:
+`Op::Steer { text, queued: Some(id) }` takes it out of the queue and appends it after the
+current step's tool results, in one step. The words are
+`low_view::format::SEND_NOW`.
+
+**Images** (F5). With a model that has vision (`Snapshot.vision`, `AppState.vision`),
+the add menu offers "Attach an image…" (`composer.attach_image`), and a PNG or JPEG pasted
+or dropped on the box becomes an image chip above the text: a 40 x 40 thumbnail, radius
+`r.xs`, the file name in `small`, and a `close` icon button. At most 5 MB each, not resized;
+a larger or other file is refused with the reason in the status line ("This image is
+6.2 MB; the limit is 5 MB"). A pasted image is first written to `<cache>/paste/`, and
+`session.send` carries paths (`images: [{ path }]`); the host reads and checks the file.
+Without vision nothing offers images, and a drop of one says "This model does not read
+images". The sent message shows its images as the same chips.
+
+**References** (F5). `#` after a space (or at the start of a word) completes turns and
+tool results by their handle (`complete.refs`): rows "#6 Fix the flaky parser test",
+"#6.3 bash cargo test -p parser"; Enter inserts `#6.3`. `# ` with a space at the start of a
+line stays "remember a note".
+
+**New-session state** (6.12) shows the profile choice above the composer: a segmented
+control of the profiles (`profiles.list`: Code, General, Research and the user's own;
+"Code" by default or `[profiles] default`). It is fixed once the first message is sent;
+`OpenSession::New.profile` carries it.
 
 **Special first characters.** `/` at the start opens command completion. `@` at the start
 or after a space opens file completion. A line starting with `# ` is a note for `LOW.md`:
@@ -1828,6 +1925,18 @@ typed with line breaks kept. `@path` mentions are drawn as file chips, and text 
 backticks in the mono font. More than 12 lines: the first 10, then a small ghost button
 "Show all 48 lines".
 
+**Handles** (F5). Every block has a handle (`Cell.handle`: `#6` for turn 6's user message
+and answer, `#6.3` for its third tool call). On hover or focus it shows in the gutter at
+the block's left, level with its first line, in `micro` `text_disabled`; a click copies
+it ("Copied #6.3" for `copied_ms`). Showing it asks for no frame afterwards. Context menus
+gain "Copy reference" and "Quote in reply" (7.5).
+
+**Steered messages.** A message the user sent with "Send now" while a turn ran
+(`Shown.steer`) is a user bubble placed where the engine took it, between the step's tool
+results and what follows, with "Steered" in `micro` `text_muted` above its first line.
+
+**Images** in a user message are chips (5.17) at the bubble's top, before the text.
+
 On hover or keyboard focus, small icon buttons appear to the left of the bubble, level
 with its first line: `copy` ("Copy message") and `undo` ("Rewind to here"). In a compact
 window, where the bubble may fill the column, they sit on a small `overlay` capsule over
@@ -1850,6 +1959,7 @@ type and the `assistant` colour:
 | Table | 1 pt `border_subtle` grid; header row in `body_strong` on `surface`; cells padded 6 x 10; wider than the column: it scrolls sideways. |
 | Code block | 5.22 |
 | Image | Not drawn; its link is shown. |
+| A reference in prose | `path:line` and `#6.3` (`Inline::Ref`; never inside code spans or links) become a neutral chip in `code_small`: a path opens Review when the session changed that file, else the file; a handle scrolls to its block and opens it. In the wire form a `Span` with `style::REF` and `href` (`low:#6.3`, `low:file:src/x.rs:40`). |
 
 While a reply streams, its text is laid out at most 30 times a second and an ink edge
 (a 48 pt veil over the newest text) glides to the new end between layouts; it is gone 160
@@ -2319,8 +2429,17 @@ during a turn.
 | in progress | `todo_progress` in `accent` | `text` at weight 500 |
 | done | `check` in `success` | `text_muted` |
 
-Done items are not struck through. Above the list: "3 of 5 done" in `small` `text_muted`
-and a progress bar.
+Done items are not struck through. Above the list: "Step 4 of 5" for position and "3 done"
+for progress, in `small` `text_muted` (never "4 of 5" unlabelled), and a 4 pt bar: done in
+`ink`, the live step in `accent`.
+
+- **Activity as rows.** A step that ran lists what it did under its title, indented 20:
+  its tool groups as rows in `small` `text_muted` ("Explored 2 files, 1 search", "edit
+  tests/parser.rs"); the live step shows its last three trace rows. A 1 pt rail in
+  `border_subtle` joins the glyph centres. A click on a row scrolls the transcript there.
+- **Pending rows** reorder by drag and by ⌥↑ and ⌥↓, edit on Enter or a double click, and
+  carry a drag handle and the `more` button, both quiet at rest (`text_disabled`, `text`
+  on hover); nothing is hover-only.
 
 ### 5.25 "Jump to latest"
 
@@ -2755,16 +2874,39 @@ removed: self.skip_trivia();".
 
 Keys are in 7.1. Reverting and commenting are described in 6.9.
 
-**Plan.** Interactive. "3 of 5 done" and a progress bar (padding 12), then the to-do list
-(5.24) with each step's time and action count from the steps that ran while it was in
-progress; a click on a row scrolls the transcript there; hover offers Edit, Skip, Move up,
+**Plan.** An outline of the session, interactive.
+
+```
++------------------------------------------------------------+
+| Step 4 of 5                                       3 done   |  40
+| ====================------                                 |  4 high: done in ink, live in accent
++------------------------------------------------------------+
+| v  Reproduce the failure                     0:41 · 6   >  |  32  a click opens what it did
+| |    Explored 2 files, 1 search                            |
+| v  Find the cause                            1:12 · 9   >  |
+| @  Update the parser test's expectation      live · 0:18   |  the live step, its last 3 trace rows
+| |    edit  tests/parser.rs                                 |
+| o  Run the whole suite                           ::  [...] |  pending: drag handle and menu, quiet
+|    + Add a step…                                           |
++------------------------------------------------------------+
+| [Ask LOW to revise the plan…]                              |  44, pinned at the foot in both apps
++------------------------------------------------------------+
+```
+
+The head (40, padding 12), then the to-do list (5.24) with each step's time and action
+count from the steps that ran while it was in progress, and its activity as rows; a click on a row scrolls the transcript there; hover offers Edit, Skip, Move up,
 Move down, Remove; "+ Add a step…" adds one; "Ask LOW to revise the plan…" at the foot.
 Edits send `Op::EditTodos`. In plan mode the tab also shows the plan card's two approve
 buttons, and a neutral line under the list: "Plan mode: nothing is changed until you
 approve a plan." Empty: the `plan` icon, "No plan yet", "When LOW makes a to-do list for a
 task, it appears here."
 
-**Context.** What fills the model's window, and what reading it costs.
+**Context.** What fills the model's window, and what reading it costs. The total is in
+`metric`; the bar is one stacked meter, 8 high, its category segments in the ink ramp
+(3.3) with the two marks; each category is a row of a swatch, a label, a value and a
+share. "epoch 0" is not shown; from the first compaction the head reads "Compacted 2
+times". One soft button, "Compact…", and a `more` menu: Clear…, Reload memory files, Full
+report. The drawing below is the content; the rule here wins where they differ.
 
 ```
 Context                                         epoch 2
@@ -2809,7 +2951,12 @@ Pins
 - While a turn runs these commands wait for it to end; the buttons show that in their
   tooltip.
 
-**Model.** What the session runs on.
+**Model.** What the session runs on. What is not known reads "—", never 0 and never
+"Stopped" (the tab falls back to the app's model overview before it says "—"). "This
+session" is a 2 x 2 grid of stat tiles (5.10): turns, requests, input (with the cached
+share as a 4 pt bar under its value) and output; below it one 6 pt time bar split into
+reading, writing and tools, with a legend. Both actions ("Copy resume command", "Open in
+Usage") are ghost buttons of the same shape.
 
 - Card "Model": the name in `ui_strong`; a quiet chip with the provider; the effort. For a
   local model: a state chip ("Ready", "Loading", "Stopped", "Could not load"); a line in
@@ -2924,6 +3071,14 @@ methods, wide characters and selection work but are simpler than in a terminal e
 
 Shown on the first launch without a config, in the main window, with no sidebar. Three
 steps: Welcome, Model, Project.
+
+**The material of the pages (D2).** The welcome shows the brand lockup from `[brand.mark]`
+in `text_strong`, 40 pt wide, never the mark in `accent` beside the word "LOW" in type.
+Each step's title is in `display` (28/34). The catalog's models that do not fit fold into
+one row, "5 larger models need more memory than this computer has · Show", as the
+catalog does. Below 560 pt (`suggested_wrap_below`) the Suggested row puts its Download
+button on its own second line, so its description is never cut. The Model picker shows
+its placeholder (5.5): "Sign in to list models" or "Choose a model".
 
 ```
 +--------------------------------------------------------------------------------+
@@ -3073,6 +3228,13 @@ the composer is disabled until one is.
 Below 720 of width the three choice cards stack.
 
 ### 6.4 Settings
+
+**Groups and rows (D2).** Each card of a page has a group title in `heading` ("Start",
+"Notifications", "The low command"). Rows are `settings_row` (40 [32]) high. A row's note
+is one line in `small` `text_muted` ("The rich view is the accessible one."); anything
+longer moves behind an `info` icon button that opens a popover. The provider cards below
+take their state line from `KeyStatus.checked` ("tested today, 420 ms"; "never tested"
+without it) and their "Models" menu writes `[providers.<id>] hide`.
 
 ```
 +----------------------+---------------------------------------------------------+
@@ -3274,6 +3436,14 @@ the licences of bundled components.
 
 ### 6.5 Model manager
 
+**Sizes (F4).** Library cards are at least `model_card_min` (280) wide, three across at
+880. A card opens the detail panel, `model_detail_w` (420) wide, from the right. Its
+context control asks the host for a fit plan (`models.plan { model, ctx, kv }` →
+`MemoryPlan`) `plan_debounce_ms` (150) after the last move and redraws the fit bar and the
+verdict from the answer. The composer's model picker is `picker_w` (320) wide; a row's
+hint is `ModelRow.hint`. A provider's hidden models (`[providers.<id>] hide`) are left out
+of the picker, not of this page.
+
 The `models` route (4.2). The sidebar stays; the page takes the rest. Three views:
 **Library** (what is installed and what runs, together), **Discover** (the catalog) and
 **Activity** (downloads, loads and benchmarks in time order).
@@ -3437,6 +3607,11 @@ Keys: Mod+Shift+M opens the route; Left and Right on the view switch; Esc return
 workspace.
 
 ### 6.6 Command palette
+
+**D2 fixes.** A session row leads with its status glyph (5.9), not a shared chat icon;
+its meta (project, state) is right-aligned. The field shows a placeholder in `text_muted`
+in both apps ("Search sessions, actions and settings"). The list's height is a whole
+number of rows, so the last row is never half under the footer.
 
 Mod+K, or Mod+Shift+P. A modal (4.3): 600 wide, at most 440 high, 96 below the top of the
 window's content, radius `r.xl`, fill `overlay`, 1 pt `border`, `modal` shadow, over
@@ -3707,6 +3882,10 @@ buttons.
 - In the very first session only, one more line: "LOW asks before it edits files or runs
   commands. The mode picker changes that."
 
+- Above the composer, the profile choice (5.17). A session without a project (General or
+  Research, started from "No project") works in a scratch folder under `<data>/scratch/`
+  (`projects.scratch`), listed under "No project" in the sidebar.
+
 After onboarding was skipped: a neutral app banner, "No model is set up.", with "Set up a
 model".
 
@@ -3717,6 +3896,28 @@ host answers from its usage history (bridge-protocol.md 7.7); the page never ask
 provider.
 
 **Route.** `usage`, a peer of `models`: the sidebar stays and the page takes the rest.
+
+**D2 rules**, which win over the drawing and the text below where they differ:
+- The tiles are the one metric selector: the chosen tile has a 2 pt `accent` underline;
+  the segmented "Cost | Tokens | Cache | Requests" control goes. The chart's title names
+  the metric ("Cost by day").
+- No sparkline for a series with fewer than three distinct values. A tile's note is two
+  lines from the model (5.10).
+- Bars are `clamp(slot × 0.6, 6, 40)` wide with 2 pt top corners. Three gridlines (0,
+  half, max) in `border_subtle`, labelled in `micro` `text_disabled`. A date under every
+  bar up to 14 bars ("Mon 23"), every nth beyond.
+- A single series is `ink`, the hovered bar `accent`. The legend lists only series above
+  zero in the metric; a footnote says what is left out ("3 models have no cost here:
+  plan, local, no price").
+- Cache health: cached is `accent`, uncached `ink`, avoidable misses `warning`.
+- The billing lines are one strip titled "Not in the total", with "Add a price…".
+- The drill-down: a 120 pt stacked bar inside each table row (5.10); columns with no value
+  in any row are hidden; Model at least 120 wide without the vendor prefix, Kind at least
+  84; "Open session" and "Copy resume command" have the same shape. The table has "Per
+  turn" (`UsageTotals.turns`); a cache write the route does not report reads "—"
+  (`Usage.cache_write_reported`).
+- On the Mac the title, the range and "Export…" are in the window toolbar; the in-page
+  head goes.
 
 - Reached by the navigation row "Usage" (`usage` icon) in the sidebar foot, between
   "Local models" and "Settings"; by Mod+Shift+U (`app.usage`); by the palette; by "Open in
@@ -4023,6 +4224,7 @@ program sees them.
 | `app.pane_next`, `app.pane_prev` Next, previous pane | F6, ⇧F6 | F6, Shift+F6 | G |
 | `app.zoom_in`, `app.zoom_out`, `app.zoom_reset` Text size | ⌘=, ⌘−, ⌘0 | Ctrl+=, Ctrl+−, Ctrl+0 | G |
 | `app.quit` Quit | ⌘Q | Ctrl+Q | G |
+| `session.fork` Fork this session (from its last message) | none | none | G |
 
 The inspector's other tabs have no default key; they are in the palette and can be given
 one. No default uses Ctrl+Alt with a letter or digit, because that is AltGr on many
@@ -4040,6 +4242,8 @@ keyboards.
 | `transcript.latest` Jump to latest | End, ⌘↓ | End, Ctrl+End |
 | `transcript.prev_user`, `transcript.next_user` Previous, next message of yours | ⌥↑, ⌥↓ | Alt+Up, Alt+Down |
 | `reply.copy` Copy the last reply | ⇧⌘C | Ctrl+Shift+C |
+| `composer.attach_image` Attach an image (vision models) | ⇧⌘I | Ctrl+Shift+I |
+| `queued.send_now` Send the first queued message now (steer) | none | none |
 
 **Composer**: Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty
 box recalls; Tab accepts a completion (5.17).
@@ -4131,6 +4335,7 @@ terminal program's (6.2).
 | A `.gguf` file | Anywhere outside the composer; the model manager | The "Add this model" dialog (6.5). |
 | Text | The composer | Inserted at the caret. |
 | Files | The terminal view | Pasted as `@path` mentions. |
+| A PNG or JPEG | The composer, with a vision model | An image chip (5.17), at most 5 MB; without vision, refused with the reason. |
 
 While something that can be dropped is over a target, the target has a 2 pt dashed
 `accent` outline 4 inside its edge, and the status line (or, outside the workspace, a
@@ -4143,13 +4348,19 @@ Opened with the secondary button, the menu key, or Shift+F10 on the focused item
 
 | On | Items |
 |---|---|
-| Session row | Open · Rename · Copy resume command · Archive · Delete… |
+| Session row | Open · Rename · Fork · Copy resume command · Archive · Delete… |
 | Project row | New session here · Show in the file manager · Copy path · Pin (Unpin) · Remove from LOW… |
-| User message | Copy · Rewind to here… |
-| Assistant message | Copy selection · Copy reply |
+| User message | Copy · Copy reference · Quote in reply · Fork from here · Rewind to here… |
+| Assistant message | Copy selection · Copy reply · Copy reference · Quote in reply · Fork from here |
 | Link | Open link · Copy link |
 | Code block | Copy code · Wrap lines |
-| Tool row or card | Open (Close) · Copy command, or Copy path · Copy output · Show all output |
+| Tool row or card | Open (Close) · Copy command, or Copy path · Copy output · Show all output · Copy reference · Quote in reply |
+| Reference chip | Go to · Copy reference |
+
+"Copy reference" copies the handle (`#6.3`); "Quote in reply" inserts it with the block's
+first line as a quote in the composer. "Fork from here" sends `sessions.fork { project,
+id, at }` with the block's item and opens the fork. Its first request reads the parent's
+cache: the log is copied up to that item with the same model and bytes.
 | File chip | Open · Show in the file manager · Copy path · Mention in the composer |
 | File header (Review) | Open the file · Copy path · Keep file · Revert this file… |
 | Diff | Copy · Comment on this hunk |
@@ -4363,6 +4574,15 @@ Braces mark the parts that vary.
 | Provider row (6.4), named by its provider (ChatGPT plan, Anthropic, OpenAI, OpenRouter, a server's name); the ChatGPT offer card | group | {provider}; Use your ChatGPT plan | its status line, "Key in the keychain" |
 | An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
 | Send, for a `# ` note | button | Remember | |
+| Queued row's Send now | button | Send now | "{first line}" |
+| Image chip | button | Image {file name} | "{size}"; its `close` is "Remove image" |
+| Attach an image | button | Attach an image | |
+| A block's handle | button | Copy reference {handle} | |
+| Reference chip | link | {target}, reference | "{handle or path:line}" |
+| Profile choice | radio group | Profile | the chosen profile's name |
+| Fork from here, Fork | menu item | Fork from here; Fork | |
+| Load sequence | progress indicator | Loading {model} | "{stage}, about {n} seconds left" or "{stage}, {n} seconds" |
+| Stat tile | group | {label} | "{value}, {note}" |
 | Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric (Speed has none: it opens "Speed by who pays") |
 | The chart's metric | radio group; radios | Chart; Cost, Tokens, Cache, Requests | checked |
 | The chart's stacking | radio group; radios | Stack by; None, Model, Project, Kind | checked |

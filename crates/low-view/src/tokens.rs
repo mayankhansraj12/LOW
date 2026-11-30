@@ -724,6 +724,9 @@ impl Syntax {
 pub struct ChartTokens {
     pub series: Vec<String>,
     pub other: String,
+    /// The opacities of `text` for the category segments of a stacked meter, largest
+    /// share first (ui-spec.md, 3.3).
+    pub ink_ramp: Vec<f32>,
     /// `[chart.themes.<name>]`, by theme name.
     #[serde(default)]
     pub themes: std::collections::BTreeMap<String, ChartColors>,
@@ -751,6 +754,18 @@ impl ChartTokens {
             self.series.iter().map(|r| role(r)).collect(),
             role(&self.other),
         )
+    }
+
+    /// The ink ramp of the palette `p`: `text` at each opacity of `ink_ramp`, as layers
+    /// drawn over the surface. A stack with more categories than steps repeats the last.
+    pub fn ink_ramp(&self, p: &Palette) -> Vec<Layer> {
+        self.ink_ramp
+            .iter()
+            .map(|&alpha| Layer {
+                color: p.base.text,
+                alpha,
+            })
+            .collect()
     }
 }
 
@@ -866,6 +881,9 @@ pub struct TextStyle {
     /// Set in the monospace family.
     #[serde(default)]
     pub mono: bool,
+    /// Set with tabular figures (`metric`).
+    #[serde(default)]
+    pub tabular: bool,
 }
 
 /// `[type]` (ui-spec.md, 3.5). In compact density `body` and `body_strong` take the line
@@ -873,6 +891,8 @@ pub struct TextStyle {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct TypeScale {
+    /// The onboarding title.
+    pub display: TextStyle,
     pub title: TextStyle,
     pub heading: TextStyle,
     pub subheading: TextStyle,
@@ -887,13 +907,16 @@ pub struct TypeScale {
     pub code: TextStyle,
     pub code_small: TextStyle,
     pub note: TextStyle,
+    /// Stat tiles and the Context total, with tabular figures.
+    pub metric: TextStyle,
     pub term: TextStyle,
 }
 
 impl TypeScale {
     /// Every style by name, in the order of the token file.
-    pub fn entries(&self) -> [(&'static str, TextStyle); 15] {
+    pub fn entries(&self) -> [(&'static str, TextStyle); 17] {
         [
+            ("display", self.display),
             ("title", self.title),
             ("heading", self.heading),
             ("subheading", self.subheading),
@@ -908,6 +931,7 @@ impl TypeScale {
             ("code", self.code),
             ("code_small", self.code_small),
             ("note", self.note),
+            ("metric", self.metric),
             ("term", self.term),
         ]
     }
@@ -995,6 +1019,8 @@ table! {
         review_file: f32,
         review_hunk: f32,
         review_send: f32,
+        /// A row of a settings group.
+        settings_row: f32,
     }
 }
 
@@ -1014,6 +1040,17 @@ table! {
         progress: f32,
         meter_bar_w: f32,
         meter_bar_h: f32,
+        /// The memory-fit bar's height (its thin form is `progress` high).
+        fit_bar: f32,
+        /// The load sequence: its stage bar's height, the gap between stages, and the gap
+        /// between its words and the bar.
+        load_stage: f32,
+        load_stage_gap: f32,
+        load_label_gap: f32,
+        /// A stat tile's height: label, metric and a two-line note.
+        stat_tile: f32,
+        /// A stacked meter's or bar's height.
+        stacked_bar: f32,
     }
 }
 
@@ -1099,6 +1136,14 @@ table! {
         grip_snap: f32,
         approval_wrap_below: f32,
         onboarding_stack_below: f32,
+        /// The model manager's Library cards are at least this wide.
+        model_card_min: f32,
+        /// The model detail panel's width.
+        model_detail_w: f32,
+        /// The composer's model picker and the mode picker.
+        picker_w: f32,
+        /// Below this, onboarding's Suggested row puts its button on its own line.
+        suggested_wrap_below: f32,
     }
 }
 
@@ -1246,6 +1291,10 @@ table! {
         toast_ms: u32,
         copied_ms: u32,
         completion_debounce_ms: u32,
+        /// The model detail panel asks for a fit plan this long after the last move.
+        plan_debounce_ms: u32,
+        /// A load's or download's words change at most this often.
+        load_events_ms: u32,
         /// The pointer rests on a pane grip this long before it lights.
         grip_dwell_ms: u32,
         follow_max_speed: f32,
@@ -1781,7 +1830,7 @@ mod tests {
     #[test]
     fn every_icon_has_a_symbol_but_the_mark_and_thought() {
         let t = Tokens::get();
-        assert_eq!(t.icons.len(), 57);
+        assert_eq!(t.icons.len(), 61);
         for (name, icon) in &t.icons {
             let drawn = matches!(name.as_str(), "logo" | "thought");
             assert_eq!(icon.sf.is_none(), drawn, "{name}: sf {:?}", icon.sf);

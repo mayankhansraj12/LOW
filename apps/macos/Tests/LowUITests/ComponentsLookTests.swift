@@ -126,6 +126,7 @@ struct ComponentsLookTests {
             "small": Tokens.TypeScale.small, "small_strong": Tokens.TypeScale.smallStrong,
             "micro": Tokens.TypeScale.micro, "code": Tokens.TypeScale.code,
             "code_small": Tokens.TypeScale.codeSmall, "term": Tokens.TypeScale.term,
+            "display": Tokens.TypeScale.display, "metric": Tokens.TypeScale.metric,
         ]
         return all[name]!
     }

@@ -34,8 +34,8 @@ public enum Tokens {
         public static let xs: CGFloat = 4
         public static let sm: CGFloat = 6
         public static let md: CGFloat = 8
-        public static let lg: CGFloat = 10
-        public static let xl: CGFloat = 12
+        public static let lg: CGFloat = 12
+        public static let xl: CGFloat = 14
         public static let pill: CGFloat = 999
     }
 
@@ -50,9 +50,9 @@ public enum Tokens {
 
     /// `[size]`: heights and paddings by density, and sizes that never change.
     public enum Size {
-        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44)
-        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38)
-        public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6)
+        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44, settingsRow: 40)
+        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38, settingsRow: 32)
+        public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6, fitBar: 8, loadStage: 4, loadStageGap: 2, loadLabelGap: 4, statTile: 72, stackedBar: 8)
 
         /// The size table of a density.
         public static func set(_ density: Density) -> SizeSet {
@@ -121,6 +121,10 @@ public enum Tokens {
         public static let gripSnap: CGFloat = 8
         public static let approvalWrapBelow: CGFloat = 520
         public static let onboardingStackBelow: CGFloat = 720
+        public static let modelCardMin: CGFloat = 280
+        public static let modelDetailW: CGFloat = 420
+        public static let pickerW: CGFloat = 320
+        public static let suggestedWrapBelow: CGFloat = 560
     }
 
     /// `[limits]`: how much of long content is shown before the user asks for more.
@@ -194,6 +198,8 @@ public enum Tokens {
         public static let toastMs: Int = 5000
         public static let copiedMs: Int = 1200
         public static let completionDebounceMs: Int = 80
+        public static let planDebounceMs: Int = 150
+        public static let loadEventsMs: Int = 500
         public static let gripDwellMs: Int = 150
         public static let followMaxSpeed: CGFloat = 3000
         public static let jumpViews: Int = 3
@@ -256,21 +262,40 @@ public enum Tokens {
 
     /// `[type]`: the type scale. A `line` of 0 is the font's own row height.
     public enum TypeScale {
-        public static let title = TextStyle(size: 20, line: 28, weight: 600, mono: false)
-        public static let heading = TextStyle(size: 16, line: 24, weight: 600, mono: false)
-        public static let subheading = TextStyle(size: 14, line: 20, weight: 600, mono: false)
-        public static let body = TextStyle(size: 14, line: 22, weight: 400, mono: false)
-        public static let bodyStrong = TextStyle(size: 14, line: 22, weight: 600, mono: false)
-        public static let ui = TextStyle(size: 13, line: 18, weight: 400, mono: false)
-        public static let uiMedium = TextStyle(size: 13, line: 18, weight: 500, mono: false)
-        public static let uiStrong = TextStyle(size: 13, line: 18, weight: 600, mono: false)
-        public static let small = TextStyle(size: 12, line: 16, weight: 400, mono: false)
-        public static let smallStrong = TextStyle(size: 12, line: 16, weight: 600, mono: false)
-        public static let micro = TextStyle(size: 11, line: 14, weight: 500, mono: false)
-        public static let code = TextStyle(size: 13, line: 20, weight: 400, mono: true)
-        public static let codeSmall = TextStyle(size: 12, line: 18, weight: 400, mono: true)
-        public static let note = TextStyle(size: 13, line: 20, weight: 400, mono: false)
-        public static let term = TextStyle(size: 13, line: 0, weight: 400, mono: true)
+        public static let display = TextStyle(
+            size: 28, line: 34, weight: 600, mono: false, tabular: false)
+        public static let title = TextStyle(
+            size: 20, line: 28, weight: 600, mono: false, tabular: false)
+        public static let heading = TextStyle(
+            size: 16, line: 24, weight: 600, mono: false, tabular: false)
+        public static let subheading = TextStyle(
+            size: 14, line: 20, weight: 600, mono: false, tabular: false)
+        public static let body = TextStyle(
+            size: 14, line: 22, weight: 400, mono: false, tabular: false)
+        public static let bodyStrong = TextStyle(
+            size: 14, line: 22, weight: 600, mono: false, tabular: false)
+        public static let ui = TextStyle(
+            size: 13, line: 18, weight: 400, mono: false, tabular: false)
+        public static let uiMedium = TextStyle(
+            size: 13, line: 18, weight: 500, mono: false, tabular: false)
+        public static let uiStrong = TextStyle(
+            size: 13, line: 18, weight: 600, mono: false, tabular: false)
+        public static let small = TextStyle(
+            size: 12, line: 16, weight: 400, mono: false, tabular: false)
+        public static let smallStrong = TextStyle(
+            size: 12, line: 16, weight: 600, mono: false, tabular: false)
+        public static let micro = TextStyle(
+            size: 11, line: 14, weight: 500, mono: false, tabular: false)
+        public static let code = TextStyle(
+            size: 13, line: 20, weight: 400, mono: true, tabular: false)
+        public static let codeSmall = TextStyle(
+            size: 12, line: 18, weight: 400, mono: true, tabular: false)
+        public static let note = TextStyle(
+            size: 13, line: 20, weight: 400, mono: false, tabular: false)
+        public static let metric = TextStyle(
+            size: 22, line: 28, weight: 600, mono: false, tabular: true)
+        public static let term = TextStyle(
+            size: 13, line: 0, weight: 400, mono: true, tabular: false)
     }
 
     /// `[font.macos]` and `[font.weight]`.
@@ -298,6 +323,9 @@ public enum Tokens {
     /// rest.
     public static let chartSeries: [String] = ["accent", "success", "warning", "error", "code"]
     public static let chartOther = "border_strong"
+
+    /// `[chart] ink_ramp`: the opacities of `text` for a stacked meter's categories.
+    public static let inkRamp: [Double] = [0.85, 0.65, 0.5, 0.38, 0.28, 0.2]
 
     /// `[chart.themes]`: each built-in theme's own series colours, in order, and the
     /// rest's, `#rrggbb`.
@@ -362,6 +390,9 @@ public enum Tokens {
         "file": IconPaths(sf: "doc", stroke: "M4 2.5 L9.5 2.5 L12.5 5.5 L12.5 13.5 L4 13.5 Z M9.5 2.5 L9.5 5.5 L12.5 5.5", fill: nil),
         "filter": IconPaths(sf: "line.3.horizontal.decrease", stroke: "M2.5 4.5 L13.5 4.5 M4.5 8 L11.5 8 M6.5 11.5 L9.5 11.5", fill: nil),
         "folder": IconPaths(sf: "folder", stroke: "M2.5 4 L6.5 4 L8 5.75 L13.5 5.75 L13.5 12.5 L2.5 12.5 Z", fill: nil),
+        "fork": IconPaths(sf: "arrow.triangle.branch", stroke: "M6.25 3.5 C6.25 4.19 5.69 4.75 5 4.75 C4.31 4.75 3.75 4.19 3.75 3.5 C3.75 2.81 4.31 2.25 5 2.25 C5.69 2.25 6.25 2.81 6.25 3.5 Z M6.25 12.5 C6.25 13.19 5.69 13.75 5 13.75 C4.31 13.75 3.75 13.19 3.75 12.5 C3.75 11.81 4.31 11.25 5 11.25 C5.69 11.25 6.25 11.81 6.25 12.5 Z M12.25 3.5 C12.25 4.19 11.69 4.75 11 4.75 C10.31 4.75 9.75 4.19 9.75 3.5 C9.75 2.81 10.31 2.25 11 2.25 C11.69 2.25 12.25 2.81 12.25 3.5 Z M5 4.75 L5 11.25 M11 4.75 L11 6 C11 8 9.5 9 5 10", fill: nil),
+        "globe": IconPaths(sf: "globe", stroke: "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M10.5 8 C10.5 11.18 9.38 13.75 8 13.75 C6.62 13.75 5.5 11.18 5.5 8 C5.5 4.82 6.62 2.25 8 2.25 C9.38 2.25 10.5 4.82 10.5 8 Z M2.25 8 L13.75 8", fill: nil),
+        "image": IconPaths(sf: "photo", stroke: "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M2.5 11.5 L6 8 L9 11 L10.5 9.5 L13.5 12.5 M11.5 6 C11.5 6.55 11.05 7 10.5 7 C9.95 7 9.5 6.55 9.5 6 C9.5 5.45 9.95 5 10.5 5 C11.05 5 11.5 5.45 11.5 6 Z", fill: nil),
         "info": IconPaths(sf: "info.circle", stroke: "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 7.5 L8 11", fill: "M8.8 5.25 C8.8 5.69 8.44 6.05 8 6.05 C7.56 6.05 7.2 5.69 7.2 5.25 C7.2 4.81 7.56 4.45 8 4.45 C8.44 4.45 8.8 4.81 8.8 5.25 Z"),
         "inspector": IconPaths(sf: "sidebar.right", stroke: "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M10 3 L10 13", fill: nil),
         "key": IconPaths(sf: "key", stroke: "M8.25 10.5 C8.25 12.02 7.02 13.25 5.5 13.25 C3.98 13.25 2.75 12.02 2.75 10.5 C2.75 8.98 3.98 7.75 5.5 7.75 C7.02 7.75 8.25 8.98 8.25 10.5 Z M7.5 8.5 L13 3 M11 5 L12.75 6.75 M9.25 6.75 L10.5 8", fill: nil),
@@ -382,6 +413,7 @@ public enum Tokens {
         "settings": IconPaths(sf: "gearshape", stroke: "M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11", fill: nil),
         "shield": IconPaths(sf: "shield", stroke: "M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z", fill: nil),
         "sidebar": IconPaths(sf: "sidebar.left", stroke: "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M6 3 L6 13", fill: nil),
+        "skill": IconPaths(sf: "book.closed", stroke: "M3 3.5 C5 3 6.75 3.25 8 4.25 C9.25 3.25 11 3 13 3.5 L13 12.5 C11 12 9.25 12.25 8 13.25 C6.75 12.25 5 12 3 12.5 Z M8 4.25 L8 13.25", fill: nil),
         "stop": IconPaths(sf: "stop.fill", stroke: nil, fill: "M5.75 4.25 L10.25 4.25 C11.08 4.25 11.75 4.92 11.75 5.75 L11.75 10.25 C11.75 11.08 11.08 11.75 10.25 11.75 L5.75 11.75 C4.92 11.75 4.25 11.08 4.25 10.25 L4.25 5.75 C4.25 4.92 4.92 4.25 5.75 4.25 Z"),
         "terminal": IconPaths(sf: "terminal", stroke: "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M4.75 6.25 L6.75 8 L4.75 9.75 M8.25 9.75 L11 9.75", fill: nil),
         "thought": IconPaths(sf: nil, stroke: nil, fill: "M9.3 4.5 C9.3 5.22 8.72 5.8 8 5.8 C7.28 5.8 6.7 5.22 6.7 4.5 C6.7 3.78 7.28 3.2 8 3.2 C8.72 3.2 9.3 3.78 9.3 4.5 Z M5.8 11 C5.8 11.72 5.22 12.3 4.5 12.3 C3.78 12.3 3.2 11.72 3.2 11 C3.2 10.28 3.78 9.7 4.5 9.7 C5.22 9.7 5.8 10.28 5.8 11 Z M12.8 11 C12.8 11.72 12.22 12.3 11.5 12.3 C10.78 12.3 10.2 11.72 10.2 11 C10.2 10.28 10.78 9.7 11.5 9.7 C12.22 9.7 12.8 10.28 12.8 11 Z"),
@@ -423,6 +455,7 @@ public enum Tokens {
         public let line: CGFloat
         public let weight: Int
         public let mono: Bool
+        public let tabular: Bool
     }
 
     /// How a session state is drawn: a colour role and a glyph, or none.
@@ -445,8 +478,14 @@ public enum Tokens {
         public let progress: CGFloat
         public let meterBarW: CGFloat
         public let meterBarH: CGFloat
+        public let fitBar: CGFloat
+        public let loadStage: CGFloat
+        public let loadStageGap: CGFloat
+        public let loadLabelGap: CGFloat
+        public let statTile: CGFloat
+        public let stackedBar: CGFloat
 
-        public init(icon: CGFloat, iconSm: CGFloat, iconLg: CGFloat, hitMin: CGFloat, chip: CGFloat, badge: CGFloat, statusGlyph: CGFloat, scrollbar: CGFloat, resizeGrip: CGFloat, progress: CGFloat, meterBarW: CGFloat, meterBarH: CGFloat) {
+        public init(icon: CGFloat, iconSm: CGFloat, iconLg: CGFloat, hitMin: CGFloat, chip: CGFloat, badge: CGFloat, statusGlyph: CGFloat, scrollbar: CGFloat, resizeGrip: CGFloat, progress: CGFloat, meterBarW: CGFloat, meterBarH: CGFloat, fitBar: CGFloat, loadStage: CGFloat, loadStageGap: CGFloat, loadLabelGap: CGFloat, statTile: CGFloat, stackedBar: CGFloat) {
             self.icon = icon
             self.iconSm = iconSm
             self.iconLg = iconLg
@@ -459,6 +498,12 @@ public enum Tokens {
             self.progress = progress
             self.meterBarW = meterBarW
             self.meterBarH = meterBarH
+            self.fitBar = fitBar
+            self.loadStage = loadStage
+            self.loadStageGap = loadStageGap
+            self.loadLabelGap = loadLabelGap
+            self.statTile = statTile
+            self.stackedBar = stackedBar
         }
     }
 
@@ -494,8 +539,9 @@ public struct SizeSet: Hashable, Sendable {
     public let reviewFile: CGFloat
     public let reviewHunk: CGFloat
     public let reviewSend: CGFloat
+    public let settingsRow: CGFloat
 
-    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat) {
+    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat, settingsRow: CGFloat) {
         self.control = control
         self.controlLg = controlLg
         self.input = input
@@ -518,6 +564,7 @@ public struct SizeSet: Hashable, Sendable {
         self.reviewFile = reviewFile
         self.reviewHunk = reviewHunk
         self.reviewSend = reviewSend
+        self.settingsRow = settingsRow
     }
 }
 

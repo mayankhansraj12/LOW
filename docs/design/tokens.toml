@@ -394,6 +394,10 @@ other = "border_strong"
 #   mono:                 one grey ramp, light to dark (an ordinal ramp: monotone, each
 #                         step >= 0.06 L apart, the darkest 3.2:1); identity comes from the
 #                         legend's order and the 2 pt gaps between segments
+# The ink ramp: category segments of a stacked meter (Context, the model's memory bar),
+# `text` at these opacities over the surface, largest share first (ui-spec.md, 3.3).
+ink_ramp = [0.85, 0.65, 0.5, 0.38, 0.28, 0.2]
+
 [chart.themes.low-dark]
 series = ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"]
 other = "#6a6a76"
@@ -441,8 +445,10 @@ regular = 400
 medium = 500
 semibold = 600
 
-# size / line height / weight. `mono = true` uses the monospace family.
+# size / line height / weight. `mono = true` uses the monospace family; `tabular = true` uses
+# tabular figures.
 [type]
+display = { size = 28, line = 34, weight = 600 }                # the onboarding title (ui-spec.md, 3.5)
 title = { size = 20, line = 28, weight = 600 }
 heading = { size = 16, line = 24, weight = 600 }
 subheading = { size = 14, line = 20, weight = 600 }
@@ -457,6 +463,7 @@ micro = { size = 11, line = 14, weight = 500 }
 code = { size = 13, line = 20, weight = 400, mono = true }
 code_small = { size = 12, line = 18, weight = 400, mono = true }
 note = { size = 13, line = 20, weight = 400 }
+metric = { size = 22, line = 28, weight = 600, tabular = true }  # stat tiles, the Context total
 term = { size = 13, line = 0, weight = 400, mono = true }   # line 0: the font's own row height
 
 [text_scale]
@@ -484,8 +491,8 @@ sp64 = 64
 xs = 4
 sm = 6
 md = 8
-lg = 10
-xl = 12
+lg = 12
+xl = 14
 pill = 999
 
 [stroke]
@@ -518,6 +525,7 @@ review_index_row = 28
 review_file = 32
 review_hunk = 24
 review_send = 44
+settings_row = 40      # a row of a settings group (ui-spec.md, 6.4)
 
 [size.compact]
 control = 24
@@ -542,6 +550,7 @@ review_index_row = 24
 review_file = 28
 review_hunk = 22
 review_send = 38
+settings_row = 32
 
 [size.fixed]
 icon = 16
@@ -556,6 +565,12 @@ resize_grip = 6
 progress = 4
 meter_bar_w = 56
 meter_bar_h = 6
+fit_bar = 8             # the memory-fit bar; its thin form is `progress` high (ui-spec.md, 5.10)
+load_stage = 4          # the load sequence's stage bar, and the gap between its segments
+load_stage_gap = 2
+load_label_gap = 4      # between the load sequence's words and its stage bar
+stat_tile = 72          # a stat tile's height: label, metric, note (ui-spec.md, 5.10)
+stacked_bar = 8         # a stacked meter or bar; the table's in-row bar is `progress` high
 
 [layout]
 window_default = [1280, 800]
@@ -617,6 +632,10 @@ review_track_w_wide = 144
 grip_snap = 8                   # a pane let go this near its default width glides to it
 approval_wrap_below = 520
 onboarding_stack_below = 720
+model_card_min = 280            # the model manager's Library cards (ui-spec.md, 6.5)
+model_detail_w = 420            # the model detail panel
+picker_w = 320                  # the composer's model picker and the mode picker
+suggested_wrap_below = 560      # onboarding's Suggested row puts its button on a second line
 
 # How much of long content is shown before the user asks for more (ui-spec.md, 7.7).
 [limits]
@@ -708,6 +727,8 @@ tooltip_delay_ms = 600
 toast_ms = 5000
 copied_ms = 1200
 completion_debounce_ms = 80
+plan_debounce_ms = 150  # the model detail panel asks for a fit plan this long after the last move
+load_events_ms = 500    # a load or download repaints its words at most this often
 grip_dwell_ms = 150      # the pointer rests on a grip this long before it lights
 follow_max_speed = 3000 # points a second: the follow glide's fastest
 jump_views = 3          # farther than this many views, "Jump to latest" fades through
@@ -980,6 +1001,22 @@ stroke = "M9.25 2.75 L13.25 2.75 L13.25 6.75 M13.25 2.75 L9 7 M6.75 13.25 L2.75 
 [icons.collapse]
 sf = "arrow.down.right.and.arrow.up.left"
 stroke = "M13.25 6.75 L9.25 6.75 L9.25 2.75 M9.25 6.75 L13.5 2.5 M2.75 9.25 L6.75 9.25 L6.75 13.25 M6.75 9.25 L2.5 13.5"
+
+[icons.image]
+sf = "photo"
+stroke = "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M2.5 11.5 L6 8 L9 11 L10.5 9.5 L13.5 12.5 M11.5 6 C11.5 6.55 11.05 7 10.5 7 C9.95 7 9.5 6.55 9.5 6 C9.5 5.45 9.95 5 10.5 5 C11.05 5 11.5 5.45 11.5 6 Z"
+
+[icons.fork]
+sf = "arrow.triangle.branch"
+stroke = "M6.25 3.5 C6.25 4.19 5.69 4.75 5 4.75 C4.31 4.75 3.75 4.19 3.75 3.5 C3.75 2.81 4.31 2.25 5 2.25 C5.69 2.25 6.25 2.81 6.25 3.5 Z M6.25 12.5 C6.25 13.19 5.69 13.75 5 13.75 C4.31 13.75 3.75 13.19 3.75 12.5 C3.75 11.81 4.31 11.25 5 11.25 C5.69 11.25 6.25 11.81 6.25 12.5 Z M12.25 3.5 C12.25 4.19 11.69 4.75 11 4.75 C10.31 4.75 9.75 4.19 9.75 3.5 C9.75 2.81 10.31 2.25 11 2.25 C11.69 2.25 12.25 2.81 12.25 3.5 Z M5 4.75 L5 11.25 M11 4.75 L11 6 C11 8 9.5 9 5 10"
+
+[icons.skill]
+sf = "book.closed"
+stroke = "M3 3.5 C5 3 6.75 3.25 8 4.25 C9.25 3.25 11 3 13 3.5 L13 12.5 C11 12 9.25 12.25 8 13.25 C6.75 12.25 5 12 3 12.5 Z M8 4.25 L8 13.25"
+
+[icons.globe]
+sf = "globe"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M10.5 8 C10.5 11.18 9.38 13.75 8 13.75 C6.62 13.75 5.5 11.18 5.5 8 C5.5 4.82 6.62 2.25 8 2.25 C9.38 2.25 10.5 4.82 10.5 8 Z M2.25 8 L13.75 8"
 
 [icons.logo]
 sf = ""

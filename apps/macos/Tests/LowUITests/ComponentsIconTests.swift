@@ -11,7 +11,7 @@ struct ComponentsIconTests {
     func names() {
         #expect(Icon.allCases.map(\.rawValue).sorted() == Tokens.icons.keys.sorted())
         #expect(Glyph.allCases.map(\.rawValue).sorted() == Tokens.glyphs.keys.sorted())
-        #expect(Icon.allCases.count == 57)
+        #expect(Icon.allCases.count == 61)
         #expect(LowIcon(name: "search") != nil)
         #expect(LowIcon(name: "not-an-icon") == nil)
     }
