@@ -22,8 +22,20 @@ struct SelfTestCase {
     var causes: [String] = []
     /// Why the case could not be measured.
     var problem: String?
+    /// The review case: the inspector's split item's narrowest and widest, its width at the
+    /// end, and how far moving its divider by `reviewMove` changed it.
+    var inspector: (min: Double, max: Double, width: Double, moved: Double)?
 
-    var ok: Bool { problem == nil && idle == 0 }
+    var ok: Bool { problem == nil && idle == 0 && inspectorOK }
+
+    /// The review case's widths are 4.4's and the move took the whole 200 pt.
+    var inspectorOK: Bool {
+        guard name == "review" else { return true }
+        guard let i = inspector else { return false }
+        return abs(i.min - Double(Tokens.Layout.inspectorMin)) < 0.5
+            && abs(i.max - Double(Tokens.Layout.inspectorMax)) < 0.5
+            && abs(i.moved - SelfTest.reviewMove) <= 1
+    }
 
     /// Its object in the report, in the field order of `CaseReport`.
     func json(quoted: (String) -> String) -> String {
@@ -34,6 +46,13 @@ struct SelfTestCase {
             fields.append(("idle_causes", "[" + causes.map(quoted).joined(separator: ",") + "]"))
         }
         if let problem { fields.append(("problem", quoted(problem))) }
+        if let i = inspector {
+            func n(_ v: Double) -> String { String(format: "%.1f", v) }
+            fields += [
+                ("inspector_min", n(i.min)), ("inspector_max", n(i.max)),
+                ("inspector_w", n(i.width)), ("inspector_moved", n(i.moved)),
+            ]
+        }
         return "{" + fields.map { "\(quoted($0.0)):\($0.1)" }.joined(separator: ",") + "}"
     }
 }
@@ -55,6 +74,7 @@ extension SelfTest {
             case "background": result = await backgroundCase(session)
             case "usage": result = await usageCase()
             case "settle": result = await settleCase(session)
+            case "review": result = await reviewCase(session)
             case "launch": result = await launchCase(session)
             case "switch": result = await switchCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")
