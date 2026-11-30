@@ -378,13 +378,26 @@ public enum UsageWords {
     }
 
     /// The drill-down's line under the session's title: "24 requests · 586K input · 62 %
-    /// cached · 9.1K output · 3 min · $0.743".
+    /// cached · 9.1K output · 3 min · $0.743", then "· 3 web searches" when the provider ran
+    /// any.
     public static func sessionTotals(_ t: UsageTotals, billing: Billing?) -> String {
-        [
+        var parts = [
             requests(t.requests), "\(compact(read(t.usage))) input",
             "\(cachedShare(t)) cached", "\(compact(t.usage.output)) output",
             duration(ms: t.wallMs), costCell(t, billing: billing).long,
-        ].joined(separator: " · ")
+        ]
+        if let searches = webSearches(t.usage.webSearches ?? 0) { parts.append(searches) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The web searches the provider ran: "1 web search", "3 web searches"; nil for 0
+    /// (`low_view::usage::web_searches_words`).
+    public static func webSearches(_ n: Int) -> String? {
+        switch n {
+        case ...0: nil
+        case 1: "1 web search"
+        default: "\(n) web searches"
+        }
     }
 
     /// A total's figures in full, as its hover lists them (`low_view::usage::total_details`):

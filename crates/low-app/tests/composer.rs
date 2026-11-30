@@ -775,6 +775,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
             reason: StopReason::EndTurn,
             stats: TurnStats {
                 usage: Usage {
+                    web_searches: 0,
                     cache_write_reported: None,
                     input: 200,
                     cache_read: 7900,

@@ -641,13 +641,15 @@ public enum TranscriptSteps {
     }
 
     /// A step's title from its calls, in the order each kind was first done: "Explored 2
-    /// files, 1 search", "edited src/lexer.rs", "ran cargo test" (a command's label when it
-    /// is the only one), "updated the plan", "used 2 tools", joined by commas, then cut.
+    /// files, 1 search", "searched the web" ("searched the web 3 times"), "edited
+    /// src/lexer.rs", "ran cargo test" (a command's label when it is the only one), "updated
+    /// the plan", "used 2 tools", joined by commas, then cut.
     public static func callsTitle(_ cells: [StepCell], calls: [Int]) -> String {
-        enum Part { case explored, edited, ran, used }
+        enum Part { case explored, searched, edited, ran, used }
         var order: [Part] = []
         var paths: [String] = []
         var searches = 0
+        var searched = 0
         var pages = 0
         var edited: [String] = []
         var ran: [StepCell] = []
@@ -667,6 +669,9 @@ public enum TranscriptSteps {
             case "fetch":
                 pages += 1
                 part = .explored
+            case WebSearchWords.verb:
+                searched += 1
+                part = .searched
             case "edit", "write":
                 if !edited.contains(arg) { edited.append(arg) }
                 part = .edited
@@ -687,6 +692,9 @@ public enum TranscriptSteps {
             switch part {
             case .explored:
                 return "Explored \(explored.counts)"
+            case .searched:
+                let words = WebSearchWords.searched
+                return searched == 1 ? words : "\(words) \(searched) times"
             case .edited:
                 return edited.count == 1 ? "Edited \(edited[0])" : "Edited \(edited.count) files"
             case .ran:

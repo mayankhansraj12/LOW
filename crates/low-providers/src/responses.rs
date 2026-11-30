@@ -23,9 +23,18 @@
 //!   replayed from its encrypted content;
 //! - function tools sit inside a namespace. A hosted tool is sent only when the request
 //!   asks for one ([`ChatRequest::server_tools`]: web search as the built-in
-//!   `{"type": "web_search"}`, after the namespace), which the engine never does on the
-//!   plan route. Its `web_search_call` items come back as [`ContentBlock::Opaque`] and
-//!   replay as they came.
+//!   `{"type": "web_search"}`, after the namespace), which the engine does on the plan
+//!   route only when `[providers.<id>] web_search = true`. Its `web_search_call` items
+//!   come back as [`ContentBlock::Opaque`] and replay as they came; the answer's
+//!   `url_citation` annotations become [`StreamEvent::Sources`], for display only.
+//!
+//! Web search refused (`refuses_search`): a 400 to a body that carried the search tool,
+//! whose `error.param` is `tools` or the search tool's own `tools[i]`, or whose code or
+//! message names `web_search`, "web search" or a "hosted tool", drops the tool and sends
+//! the same request again, once. The refusal is remembered per provider id and model
+//! ([`FIELD_WEB_SEARCH`] in the refusals store), so later requests and processes leave
+//! the tool out, and a note says "ChatGPT plan: web search is not available for this
+//! model."
 //!
 //! Body size (L-01): the plan route refuses an uncompressed body over about 1 MiB and
 //! decodes zstd. So on [`OpenAiResponses::plan_route`] a JSON body over [`COMPRESS_OVER`]
@@ -110,14 +119,22 @@ const OPT_CACHE_OPTIONS: &str = "prompt_cache_options";
 const OPT_BREAKPOINT: &str = "prompt_cache_breakpoint";
 const OPT_CONFIG_UPDATE: &str = "configuration_update";
 
+/// The refusals-store field for the hosted web search tool a model refused: remembered
+/// per model, so its requests leave the tool out.
+pub const FIELD_WEB_SEARCH: &str = "web_search";
+
+/// What the notice says when the plan route refused web search for a model.
+pub const SEARCH_REFUSED: &str = "ChatGPT plan: web search is not available for this model.";
+
 /// Every optional field, for reading the refusals store.
-const OPTIONAL_FIELDS: [&str; 6] = [
+const OPTIONAL_FIELDS: [&str; 7] = [
     OPT_INCLUDE,
     OPT_SUMMARY,
     OPT_CACHE_KEY,
     OPT_CACHE_OPTIONS,
     OPT_BREAKPOINT,
     OPT_CONFIG_UPDATE,
+    FIELD_WEB_SEARCH,
 ];
 
 /// A JSON body larger than this goes out zstd-compressed on the plan route.
@@ -302,7 +319,30 @@ impl OpenAiResponses {
             cache_options: !dropped.contains(OPT_CACHE_OPTIONS),
             cache_breakpoints: !dropped.contains(OPT_BREAKPOINT),
             configuration_update: !dropped.contains(OPT_CONFIG_UPDATE),
+            web_search: !dropped.contains(FIELD_WEB_SEARCH),
         }
+    }
+
+    /// `model` refused the hosted web search tool: leave it out of that model's requests
+    /// from now on, and remember it in the store. `false` when that was already known.
+    fn refuse_search(&self, model: &str) -> bool {
+        if self.remembered(model).contains(FIELD_WEB_SEARCH) {
+            return false;
+        }
+        self.remembered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(model.to_string())
+            .or_default()
+            .insert(FIELD_WEB_SEARCH);
+        self.refusals.remember(&self.id, model, FIELD_WEB_SEARCH);
+        true
+    }
+
+    /// Whether `model`'s requests leave the hosted web search tool out: it refused it, this
+    /// run or as remembered.
+    pub fn search_refused(&self, model: &str) -> bool {
+        self.remembered(model).contains(FIELD_WEB_SEARCH)
     }
 
     /// Leave `field` out from now on. `false` when it already was.
@@ -394,6 +434,9 @@ pub struct BodyOptions {
     /// Control messages as `configuration_update` items, on [`configuration_updates`]
     /// models; off, the latest effort change replaces the top-level effort.
     pub configuration_update: bool,
+    /// The hosted `web_search` tool, when the request asks for it
+    /// ([`ChatRequest::server_tools`]); off once the model refused it.
+    pub web_search: bool,
 }
 
 impl Default for BodyOptions {
@@ -405,6 +448,7 @@ impl Default for BodyOptions {
             cache_options: true,
             cache_breakpoints: true,
             configuration_update: true,
+            web_search: true,
         }
     }
 }
@@ -485,7 +529,10 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
     // The route's own tools after LOW's namespace: the same place in every request.
     for t in req.server_tools.iter() {
         match t {
-            crate::ServerTool::WebSearch { .. } => tools.push(json!({"type": "web_search"})),
+            crate::ServerTool::WebSearch { .. } if opts.web_search => {
+                tools.push(json!({"type": "web_search"}))
+            }
+            crate::ServerTool::WebSearch { .. } => {}
         }
     }
     if !tools.is_empty() {
@@ -853,6 +900,9 @@ pub struct ResponsesStream {
     request_id: Option<String>,
     sent_at: Instant,
     first_at: Option<Instant>,
+    /// The pages the answer cited (`url_citation` annotations), once per URL: told in
+    /// [`StreamEvent::Sources`] before the end.
+    sources: Vec<low_types::WebSource>,
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -903,6 +953,17 @@ impl ResponsesStream {
             request_id: None,
             sent_at: Instant::now(),
             first_at: None,
+            sources: Vec::new(),
+        }
+    }
+
+    /// Keep an annotation's page, when it is a `url_citation`.
+    fn cite(&mut self, a: &Value) {
+        if str_of(a, "type") == "url_citation" {
+            low_types::search::add_source(
+                &mut self.sources,
+                low_types::WebSource::new(str_of(a, "url"), str_of(a, "title")),
+            );
         }
     }
 
@@ -929,6 +990,7 @@ impl ResponsesStream {
         let writes = n("/input_tokens_details/cache_write_tokens").unwrap_or(0);
         let long = n("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens");
         self.usage = Usage {
+            web_searches: 0,
             // The plan route leaves the count out: a 0 there is "unknown" (L-03).
             cache_write_reported: Some(
                 u.pointer("/input_tokens_details/cache_write_tokens")
@@ -1010,13 +1072,23 @@ impl ResponsesStream {
                     Some(Open::Text { text, started }) => (text, started),
                     _ => (String::new(), false),
                 };
-                if text.is_empty() {
-                    for part in item
-                        .get("content")
+                let parts = item
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for part in &parts {
+                    for a in part
+                        .get("annotations")
                         .and_then(Value::as_array)
                         .into_iter()
                         .flatten()
                     {
+                        self.cite(a);
+                    }
+                }
+                if text.is_empty() {
+                    for part in &parts {
                         text.push_str(str_of(part, "text"));
                         text.push_str(str_of(part, "refusal"));
                     }
@@ -1197,6 +1269,11 @@ impl ResponsesStream {
             cache_n: self.usage.cache_read as u32,
             ttft_ms: Some((first - self.sent_at).as_secs_f64() * 1000.0),
         };
+        if !self.sources.is_empty() {
+            out.push(StreamEvent::Sources {
+                sources: std::mem::take(&mut self.sources),
+            });
+        }
         out.push(StreamEvent::Finished {
             stop,
             usage: std::mem::take(&mut self.usage),
@@ -1272,6 +1349,11 @@ impl ResponsesStream {
             }
             "response.output_text.delta" | "response.refusal.delta" => {
                 self.text_delta(index_of(event), str_of(event, "delta"), out);
+            }
+            "response.output_text.annotation.added" => {
+                if let Some(a) = event.get("annotation") {
+                    self.cite(a);
+                }
             }
             "response.reasoning_summary_text.delta" => {
                 let part = event
@@ -1452,6 +1534,41 @@ fn refuses_encoding(status: u16, body: &str) -> bool {
     ]
     .iter()
     .any(|w| lower.contains(w))
+}
+
+/// Whether a 400 answer refuses the hosted web search tool of the `body` that was sent:
+/// its `error.param` is `tools` or names the search tool's own entry (`tools[1]`,
+/// `tools[1].type`), or its code or message names `web_search`, "web search" or a "hosted
+/// tool". A body without the tool is never refused for it, and a parameter naming LOW's
+/// own namespace (`tools[0]`) is not the search tool.
+fn refuses_search(status: u16, text: &str, body: &Value) -> bool {
+    let tools = body.get("tools").and_then(Value::as_array);
+    let at = tools.and_then(|t| t.iter().position(|v| str_of(v, "type") == "web_search"));
+    let Some(at) = at else {
+        return false;
+    };
+    if status != 400 {
+        return false;
+    }
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let err = v.get("error").unwrap_or(&Value::Null);
+    let param = str_of(err, "param");
+    if param == "tools" {
+        return true;
+    }
+    if let Some(rest) = param.strip_prefix("tools[") {
+        return rest.split(']').next().and_then(|i| i.parse::<usize>().ok()) == Some(at);
+    }
+    let words = format!(
+        "{} {} {}",
+        str_of(err, "code"),
+        str_of(err, "message"),
+        if err.is_null() { text } else { "" }
+    )
+    .to_ascii_lowercase();
+    ["web_search", "web search", "hosted tool", "hosted_tool"]
+        .iter()
+        .any(|w| words.contains(w))
 }
 
 /// What leaving `field` out changes, for the notice that says it was refused.
@@ -1780,6 +1897,20 @@ impl Provider for OpenAiResponses {
                          for it ({}).",
                         dropped_meaning(field)
                     ),
+                });
+                continue;
+            }
+            if refuses_search(status, &text, &body) && self.refuse_search(&req.model) {
+                // The same request again without the tool, once; the model's later
+                // requests leave it out too, so its prefix changes only here.
+                tracing::warn!(
+                    provider = %self.id,
+                    model = %req.model,
+                    request_id = id.as_deref().unwrap_or(""),
+                    "the ChatGPT plan route refused web search; sending without it"
+                );
+                notes.push(ProviderNote {
+                    text: SEARCH_REFUSED.into(),
                 });
                 continue;
             }

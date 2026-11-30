@@ -221,6 +221,23 @@ pub async fn run(
                 if !t.trim().is_empty() {
                     last_text = t;
                 }
+                // The web searches the provider ran, and the pages the answer cited.
+                if fmt == OutputFormat::Text {
+                    for (_, s) in low_types::search::web_searches(&item.message.content) {
+                        eprintln!("{dim}{}{reset}", low_view::search::tui_line(&s));
+                    }
+                    let domains: Vec<&str> = low_view::search::source_domains(&item.shown.sources)
+                        .into_iter()
+                        .map(|(d, _)| d)
+                        .collect();
+                    if !domains.is_empty() {
+                        eprintln!(
+                            "{dim}{} · {}{reset}",
+                            low_view::search::SOURCES,
+                            domains.join(" · ")
+                        );
+                    }
+                }
             }
             Event::TurnFinished { reason, stats } => {
                 finished = Some((reason.clone(), stats.clone()));

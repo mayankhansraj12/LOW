@@ -449,6 +449,19 @@ pub struct ProviderConfig {
     /// How large request bodies are sent (the ChatGPT plan route).
     #[serde(default, skip_serializing_if = "BodyEncoding::is_auto")]
     pub body_encoding: BodyEncoding,
+    /// Whether this provider's own web search is offered ([`ProviderConfig::offers_search`]).
+    /// Left out: on for the providers that have one, off for a ChatGPT plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_search: Option<bool>,
+}
+
+impl ProviderConfig {
+    /// `[providers.<id>] web_search`: whether the provider's own web search may be offered
+    /// (`[tools] web_search`, the profile, the rules and the model still decide). A ChatGPT
+    /// plan is off until it is set to true; any other provider is on until set to false.
+    pub fn offers_search(pc: Option<&ProviderConfig>, chatgpt: bool) -> bool {
+        pc.and_then(|p| p.web_search).unwrap_or(!chatgpt)
+    }
 }
 
 /// Per-model facts a server does not report, e.g. `{ id = "my-model", context_window = 32768 }`.

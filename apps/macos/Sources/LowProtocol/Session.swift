@@ -195,6 +195,12 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// sits after the step's tool results and says "Steered" above its bubble. Left out of
     /// the wire when false.
     public var steered: Bool
+    /// Tool cells: a web search the provider ran itself (its row says "Searched the web"
+    /// and opens to the results); `nil` for other cells. It comes with the `put`.
+    public var search: WebSearch?
+    /// Assistant cells: the pages the answer cited, once per URL in the order first cited
+    /// (the "Sources" row under it); `nil` when none. It comes with the `put`.
+    public var sources: [WebSource]?
 
     public var id: Int { index }
 
@@ -203,7 +209,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
-        handle: String? = nil, images: Int? = nil, steered: Bool = false
+        handle: String? = nil, images: Int? = nil, steered: Bool = false,
+        search: WebSearch? = nil, sources: [WebSource]? = nil
     ) {
         self.index = index
         self.version = version
@@ -223,6 +230,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.handle = handle
         self.images = images
         self.steered = steered
+        self.search = search
+        self.sources = sources
     }
 
     enum CodingKeys: String, CodingKey {
@@ -244,6 +253,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case handle
         case images
         case steered
+        case search
+        case sources
     }
 
     public init(from decoder: any Decoder) throws {
@@ -267,6 +278,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         images = try c.decodeIfPresent(Int.self, forKey: .images)
         // A host from before F5-05 leaves it out.
         steered = try c.decodeIfPresent(Bool.self, forKey: .steered) ?? false
+        // A host from before web searches leaves both out.
+        search = try c.decodeIfPresent(WebSearch.self, forKey: .search)
+        sources = try c.decodeIfPresent([WebSource].self, forKey: .sources)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -289,6 +303,84 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(handle, forKey: .handle)
         try c.encodeIfPresent(images, forKey: .images)
         if steered { try c.encode(true, forKey: .steered) }
+        try c.encodeIfPresent(search, forKey: .search)
+        try c.encodeIfPresent(sources, forKey: .sources)
+    }
+}
+
+/// A page: one of a search's results, or a source an answer cited.
+public struct WebSource: Codable, Hashable, Sendable {
+    public var url: String
+    /// The page's title; empty when the provider gave none (left out of the wire then).
+    public var title: String
+
+    public init(url: String, title: String = "") {
+        self.url = url
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case url
+        case title
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = try c.decode(String.self, forKey: .url)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(url, forKey: .url)
+        if !title.isEmpty { try c.encode(title, forKey: .title) }
+    }
+}
+
+/// A web search the provider ran itself (Anthropic's `web_search` server tool, the
+/// ChatGPT plan's built-in `web_search`), for display only.
+public struct WebSearch: Codable, Hashable, Sendable {
+    /// The provider's id of the call (`srvtoolu_…`, `ws_…`).
+    public var id: String
+    /// What was searched for; empty when the provider did not say.
+    public var query: String
+    /// The results, in the provider's order; `nil` when the provider did not list them.
+    public var results: [WebSource]?
+    /// Why it failed (`search limit reached`), `""` when no reason was given; `nil` when it
+    /// worked.
+    public var error: String?
+
+    public init(id: String, query: String = "", results: [WebSource]? = nil, error: String? = nil) {
+        self.id = id
+        self.query = query
+        self.results = results
+        self.error = error
+    }
+
+    /// The search failed.
+    public var failed: Bool { error != nil }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case query
+        case results
+        case error
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
+        results = try c.decodeIfPresent([WebSource].self, forKey: .results)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        if !query.isEmpty { try c.encode(query, forKey: .query) }
+        try c.encodeIfPresent(results, forKey: .results)
+        try c.encodeIfPresent(error, forKey: .error)
     }
 }
 

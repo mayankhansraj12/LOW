@@ -43,7 +43,8 @@ pub(crate) struct Sent {
 
 #[derive(Clone, Debug)]
 struct Held {
-    /// Kind, level, title, item and attachments: anything that only a `Put` can change.
+    /// Kind, level, title, item, attachments, a search and sources: anything that only a
+    /// `Put` can change.
     head: u64,
     text_len: u32,
     /// The host's full text (tool output before the tail is cut).
@@ -235,6 +236,9 @@ fn head_hash(cell: &Cell) -> u64 {
     // A label (`bash`'s description) comes with the call; one that changes puts the cell.
     cell.label.hash(&mut h);
     cell.item.hash(&mut h);
+    // A search and an answer's sources come whole, with the answer.
+    cell.search.hash(&mut h);
+    cell.sources.hash(&mut h);
     for a in &cell.attachments {
         a.path.hash(&mut h);
         a.range.hash(&mut h);
@@ -365,6 +369,8 @@ mod tests {
 
     fn cell(index: u32, kind: CellKind, text: &str) -> Cell {
         Cell {
+            search: None,
+            sources: Box::default(),
             handle: None,
             images: 0,
             steered: false,
@@ -719,14 +725,38 @@ mod property {
                 },
                 11 => {
                     self.next_item += 1;
-                    let blocks = if self.rng.bool() {
+                    let mut blocks = if self.rng.bool() {
                         vec![ContentBlock::Text {
                             text: text(&mut self.rng),
                         }]
                     } else {
                         Vec::new()
                     };
-                    Event::ItemCommitted(item(self.next_item, Origin::Assistant, assistant(blocks)))
+                    // Sometimes a web search before the text, and pages it cited.
+                    let searched = self.rng.u8(..3) == 0;
+                    if searched {
+                        let id = format!("srvtoolu_{}", self.next_item);
+                        let call = serde_json::json!({"type": "server_tool_use", "id": id,
+                            "name": "web_search", "input": {"query": text(&mut self.rng)}});
+                        let result = serde_json::json!({"type": "web_search_tool_result",
+                            "tool_use_id": id, "content": [{"type": "web_search_result",
+                            "url": "https://example.com/a", "title": text(&mut self.rng)}]});
+                        for (at, raw) in [call, result].into_iter().enumerate() {
+                            blocks.insert(
+                                at,
+                                ContentBlock::Opaque {
+                                    origin: low_types::ProviderKind::Anthropic,
+                                    raw: raw.to_string(),
+                                },
+                            );
+                        }
+                    }
+                    let mut it = item(self.next_item, Origin::Assistant, assistant(blocks));
+                    if searched {
+                        it.shown.sources =
+                            vec![low_types::WebSource::new("https://example.com/a", "A")];
+                    }
+                    Event::ItemCommitted(it)
                 }
                 12 => {
                     let c = format!("c{}", self.calls.len());

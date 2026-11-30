@@ -1,6 +1,6 @@
 //! The Responses adapter against a scripted server on 127.0.0.1: headers, renewing the
 //! token on a 401, the error answers, dropping an unsupported optional field once, a
-//! cut-off stream and the model list.
+//! cut-off stream, the model list, and web search (accepted, refused and remembered).
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -800,4 +800,181 @@ async fn an_absent_cache_write_count_reads_as_zero() {
         (usage.cache_read, usage.cache_write, usage.input),
         (1024, 0, 176)
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Web search on the plan route: accepted, refused (dropped and sent again once, with a
+// note), and remembered by provider id and model across provider values.
+
+/// Refusals kept in memory, as `refusals.toml` keeps them across processes.
+#[derive(Default)]
+struct Remembered(Mutex<Vec<(String, String, String)>>);
+
+impl low_providers::Refusals for Remembered {
+    fn load(&self, provider: &str, model: &str) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, m, _)| p == provider && m == model)
+            .map(|(_, _, f)| f.clone())
+            .collect()
+    }
+
+    fn remember(&self, provider: &str, model: &str, field: &str) {
+        let mut v = self.0.lock().unwrap();
+        let entry = (provider.to_string(), model.to_string(), field.to_string());
+        if !v.contains(&entry) {
+            v.push(entry);
+        }
+    }
+}
+
+fn searching(model: &str) -> ChatRequest {
+    let mut r = ChatRequest::simple(model, vec![Message::user_text("What is new in Rust?")]);
+    r.server_tools = Arc::from([low_providers::ServerTool::WebSearch { max_uses: None }]);
+    r
+}
+
+fn has_search(s: &Seen) -> bool {
+    s.json()["tools"]
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["type"] == "web_search"))
+}
+
+/// A search, then an answer that cites two pages (one twice).
+const SEARCH_STREAM: &str = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"model\":\"gpt-6.2-sol\"}}\n\n\
+event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_1\",\"status\":\"completed\",\"action\":{\"type\":\"search\",\"query\":\"rust news\"}}}\n\n\
+event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"content_index\":0,\"delta\":\"Rust 2027 is out.\"}\n\n\
+event: response.output_text.annotation.added\ndata: {\"type\":\"response.output_text.annotation.added\",\"output_index\":1,\"content_index\":0,\"annotation_index\":0,\"annotation\":{\"type\":\"url_citation\",\"url\":\"https://blog.rust-lang.org/2027\",\"title\":\"Rust 2027\",\"start_index\":0,\"end_index\":16}}\n\n\
+event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Rust 2027 is out.\",\"annotations\":[{\"type\":\"url_citation\",\"url\":\"https://blog.rust-lang.org/2027\",\"title\":\"Rust 2027\"},{\"type\":\"url_citation\",\"url\":\"https://lwn.net/rust\",\"title\":\"LWN\"}]}]}}\n\n\
+event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":3}}}\n\n";
+
+const HOSTED_REFUSED: &str = r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"Hosted tools are not supported for this model.","param":"tools"}}"#;
+
+/// Run one request to its end: its events.
+async fn events_of(p: &OpenAiResponses, req: ChatRequest) -> Vec<StreamEvent> {
+    let mut stream = p.stream(req, CancellationToken::new()).await.unwrap();
+    let mut out = Vec::new();
+    while let Some(ev) = stream.next().await {
+        out.push(ev.unwrap());
+    }
+    out
+}
+
+#[tokio::test]
+async fn an_accepted_search_is_sent_kept_and_its_citations_told() {
+    let (base, seen) = serve(vec![sse(SEARCH_STREAM)]).await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()));
+    let events = events_of(&p, searching("gpt-6.2-sol")).await;
+    let seen = seen.lock().unwrap();
+    assert!(has_search(&seen[0]), "{}", seen[0].body);
+    let kept = events.iter().any(|e| {
+        matches!(e, StreamEvent::BlockStop { block: low_types::ContentBlock::Opaque { raw, .. }, .. }
+            if raw.contains("web_search_call"))
+    });
+    assert!(kept, "the call is kept to replay");
+    let sources = events.iter().find_map(|e| match e {
+        StreamEvent::Sources { sources } => Some(sources.clone()),
+        _ => None,
+    });
+    let sources = sources.expect("the citations are told");
+    let urls: Vec<&str> = sources.iter().map(|s| s.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        ["https://blog.rust-lang.org/2027", "https://lwn.net/rust"]
+    );
+    assert_eq!(sources[0].title, "Rust 2027");
+    // Told before the end, with no note.
+    assert!(matches!(events.last(), Some(StreamEvent::Finished { notes, .. }) if notes.is_empty()));
+}
+
+#[tokio::test]
+async fn a_refused_search_is_dropped_sent_again_once_and_remembered() {
+    let store = Arc::new(Remembered::default());
+    let (base, seen) = serve(vec![
+        json_reply("400 Bad Request", HOSTED_REFUSED),
+        sse(OK_STREAM),
+        // The model's next turn leaves it out from the start.
+        sse(OK_STREAM),
+        // Another model still asks for it.
+        sse(OK_STREAM),
+    ])
+    .await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    let notes = notes_of(&p, searching("gpt-6-luna")).await;
+    assert_eq!(
+        notes,
+        ["ChatGPT plan: web search is not available for this model."]
+    );
+    assert!(p.search_refused("gpt-6-luna"));
+    assert!(notes_of(&p, searching("gpt-6-luna")).await.is_empty());
+    assert!(notes_of(&p, searching("gpt-6.2-sol")).await.is_empty());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    assert!(has_search(&seen[0]));
+    assert!(!has_search(&seen[1]), "sent again without it");
+    // The same request otherwise: only the hosted tool went.
+    let (mut a, b) = (seen[0].json(), seen[1].json());
+    a["tools"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|t| t["type"] != "web_search");
+    if a["tools"].as_array().unwrap().is_empty() {
+        a.as_object_mut().unwrap().remove("tools");
+    }
+    assert_eq!(a, b);
+    assert!(!has_search(&seen[2]));
+    assert!(has_search(&seen[3]), "another model is asked as before");
+    assert_eq!(
+        low_providers::Refusals::load(&*store, "chatgpt", "gpt-6-luna"),
+        [low_providers::responses::FIELD_WEB_SEARCH]
+    );
+}
+
+#[tokio::test]
+async fn a_remembered_refusal_leaves_search_out_from_the_first_request() {
+    let store = Arc::new(Remembered::default());
+    low_providers::Refusals::remember(
+        &*store,
+        "chatgpt",
+        "gpt-6-luna",
+        low_providers::responses::FIELD_WEB_SEARCH,
+    );
+    let (base, seen) = serve(vec![sse(OK_STREAM), sse(OK_STREAM)]).await;
+    // A new provider value over the same store, as a later process has.
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()))
+        .with_refusals(store.clone());
+    assert!(notes_of(&p, searching("gpt-6-luna")).await.is_empty());
+    // Another slot of the plan keeps its own.
+    let other = OpenAiResponses::plan_route("chatgpt-work", &base, Arc::new(Tokens::default()))
+        .with_refusals(store);
+    assert!(notes_of(&other, searching("gpt-6-luna")).await.is_empty());
+    let seen = seen.lock().unwrap();
+    assert!(!has_search(&seen[0]));
+    assert!(has_search(&seen[1]));
+}
+
+#[tokio::test]
+async fn a_400_about_lows_own_tools_or_without_search_is_not_a_search_refusal() {
+    let own = r#"{"error":{"code":"invalid_request_error","message":"bad schema","param":"tools[0].tools[1].parameters"}}"#;
+    let (base, seen) = serve(vec![
+        json_reply("400 Bad Request", own),
+        json_reply("400 Bad Request", HOSTED_REFUSED),
+    ])
+    .await;
+    let p = OpenAiResponses::plan_route("chatgpt", &base, Arc::new(Tokens::default()));
+    let mut req = searching("gpt-6-luna");
+    req.tools = Arc::from([low_types::ToolSpec {
+        name: "read".into(),
+        description: "Read a file.".into(),
+        input_schema: serde_json::json!({"type": "object"}),
+    }]);
+    assert!(p.stream(req, CancellationToken::new()).await.is_err());
+    assert!(!p.search_refused("gpt-6-luna"));
+    // A body without the tool is never refused for it.
+    assert!(p.stream(hello(), CancellationToken::new()).await.is_err());
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert!(!p.search_refused("gpt-6.2-sol"));
 }

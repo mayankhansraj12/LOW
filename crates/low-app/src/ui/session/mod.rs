@@ -19,6 +19,7 @@ pub mod plan_strip;
 pub mod png;
 pub mod queued;
 pub mod reasoning;
+pub mod search;
 pub mod status_line;
 pub mod terminal;
 pub mod tool;

@@ -1337,17 +1337,24 @@ impl Transcript {
                         c.images,
                         c.steered,
                     )),
-                    CellKind::Assistant => Laid::Assistant(md::layout(
-                        ctx,
-                        look,
-                        &c.md,
-                        md::MdParams {
-                            width: w,
-                            streaming: c.streaming,
-                            wrap_code: cx.settings.wrap_code,
-                        },
-                        &|b| self.blocks.whole.contains(&(i, b)),
-                    )),
+                    CellKind::Assistant => {
+                        let mut l = md::layout(
+                            ctx,
+                            look,
+                            &c.md,
+                            md::MdParams {
+                                width: w,
+                                streaming: c.streaming,
+                                wrap_code: cx.settings.wrap_code,
+                            },
+                            &|b| self.blocks.whole.contains(&(i, b)),
+                        );
+                        // The pages it cited: the Sources row under it.
+                        if !c.sources.is_empty() {
+                            l.height += super::search::sources_height(look);
+                        }
+                        Laid::Assistant(l)
+                    }
                     CellKind::Thinking => Laid::Reasoning(reasoning::layout(
                         ctx,
                         look,
@@ -2113,6 +2120,16 @@ impl Transcript {
                     &mut outs,
                 );
                 ink_edge(&ui, body.min, l, i, blocks, look);
+                let sources = &state.cells[i].sources;
+                if !sources.is_empty() {
+                    let h = super::search::sources_height(look);
+                    let top = body.top() + l.height - h;
+                    let r = Rect::from_min_max(
+                        pos2(body.left(), top),
+                        pos2(body.right(), body.top() + l.height),
+                    );
+                    super::search::paint_sources(&mut ui, r, sources, rid.with("sources"));
+                }
                 for o in outs {
                     match o {
                         md::MdOutcome::CopyCode(b, text) => {
@@ -2500,15 +2517,26 @@ fn tool_paint(
         ToolState::Waiting => String::new(),
         _ => group::tool_details(cell, st, 0.0),
     };
-    let name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
+    let mut name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
         .trim()
         .to_string();
     let word = tool::state_word(st);
-    let value = if details.is_empty() || details == word {
+    let mut value = if details.is_empty() || details == word {
         word.to_string()
     } else {
         format!("{word}, {details}")
     };
+    let mut details = details;
+    // A web search says what it found, or why it failed (`low_view::search`).
+    if let Some(s) = &cell.search {
+        details = low_view::search::details(s);
+        name = low_view::search::a11y_row(s);
+        value = match (&s.error, details.is_empty()) {
+            (Some(_), true) => "failed".into(),
+            (Some(_), false) => format!("failed, {details}"),
+            (None, _) => details.clone(),
+        };
+    }
     let path = matches!(l.verb.as_str(), "read" | "write" | "edit");
     let facts = tool::RowFacts {
         glyph: st,
@@ -2521,6 +2549,7 @@ fn tool_paint(
         name: &name,
         value: &value,
         lift,
+        prose: cell.search.is_some(),
     };
     tool::paint(ui, rect, l, &facts, id)
 }

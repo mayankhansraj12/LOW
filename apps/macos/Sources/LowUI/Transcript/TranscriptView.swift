@@ -812,6 +812,10 @@ struct CellView: View {
         case .assistant:
             VStack(alignment: .leading, spacing: 0) {
                 AssistantMessageView(model: model, cell: cell)
+                // The pages the answer cited, under it (web search).
+                if let sources = cell.sources, !sources.isEmpty {
+                    SourcesRow(sources: sources)
+                }
                 if model.replyEnds.contains(cell.index) {
                     ReplyLine(
                         model: model, end: cell.index, latest: model.latestReplyEnd == cell.index)

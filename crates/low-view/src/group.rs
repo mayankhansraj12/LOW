@@ -419,7 +419,8 @@ pub fn cut_title(s: &str) -> String {
 }
 
 /// A step's title from its calls, in the order each kind was first done: what was
-/// explored ("Explored 2 files, 1 search", as a group row counts), edited ("Edited
+/// explored ("Explored 2 files, 1 search", as a group row counts), searched on the web
+/// ("Searched the web", "Searched the web 3 times"), edited ("Edited
 /// src/lexer.rs", "Edited 3 files"), run ("Ran cargo test", a command's label when it is
 /// the only one, "Ran 3 commands") and used ("Updated the plan", "Asked a question", "Used
 /// mcp__docs__search", "Used 2 tools"), joined by commas, then cut to
@@ -428,6 +429,7 @@ pub fn calls_title(cells: &[Cell], calls: &[usize]) -> String {
     #[derive(PartialEq)]
     enum Part {
         Explored,
+        Searched,
         Edited,
         Ran,
         Used,
@@ -444,6 +446,7 @@ pub fn calls_title(cells: &[Cell], calls: &[usize]) -> String {
     let mut paths: Vec<&str> = Vec::new();
     let (mut edited, mut ran, mut used): (Vec<&str>, Vec<&Cell>, Vec<&str>) =
         (Vec::new(), Vec::new(), Vec::new());
+    let mut searched = 0usize;
     for &i in calls {
         let c = &cells[i];
         let (verb, arg) = verb_and_argument(&c.title);
@@ -462,6 +465,10 @@ pub fn calls_title(cells: &[Cell], calls: &[usize]) -> String {
             "fetch" => {
                 explored.pages += 1;
                 Part::Explored
+            }
+            crate::search::VERB => {
+                searched += 1;
+                Part::Searched
             }
             "edit" | "write" => {
                 if !edited.contains(&arg) {
@@ -494,6 +501,10 @@ pub fn calls_title(cells: &[Cell], calls: &[usize]) -> String {
         .iter()
         .map(|part| match part {
             Part::Explored => format!("Explored {}", explored.counts()),
+            Part::Searched => match searched {
+                1 => crate::search::SEARCHED.to_string(),
+                n => format!("{} {n} times", crate::search::SEARCHED),
+            },
             Part::Edited => match edited.as_slice() {
                 [one] => format!("Edited {one}"),
                 many => format!("Edited {} files", many.len()),

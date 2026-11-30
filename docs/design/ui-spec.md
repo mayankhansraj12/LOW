@@ -4602,6 +4602,8 @@ Braces mark the parts that vary.
 | A settings row's info button, and its popover | button | About {label} | |
 | The Providers page's add tiles | group | Add a provider | |
 | A Discover model's look-up of its files | button | Look up on Hugging Face | |
+| A web search's row in the transcript, the results it opens to (links) | button, expandable; link | Web search: {query}; {title}, {domain} | "5 results", or "failed, search limit reached"; expanded or collapsed |
+| The pages an answer cited, and each (one per domain) | group; link | Sources; Source {domain} | |
 
 **The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
 

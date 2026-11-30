@@ -740,6 +740,7 @@ mod tests {
             )
             .unwrap();
         let u = Usage {
+            web_searches: 0,
             cache_write_reported: None,
             input: 1_000_000,
             cache_read: 1_000_000,
@@ -942,6 +943,7 @@ mod tests {
         };
         let mut cfg = Config::default();
         let provider = |kind, base_url: Option<&str>| ProviderConfig {
+            web_search: None,
             body_encoding: Default::default(),
             hide: Vec::new(),
             kind,

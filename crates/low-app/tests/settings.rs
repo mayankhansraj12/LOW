@@ -1353,6 +1353,7 @@ fn a_chatgpt_account_signs_in_and_out_from_providers() {
     assert_eq!(h.state().opened(), [START, START]);
     // Signed in: the card gives way to the account's row.
     h.state_mut().accounts = vec![AccountRow {
+        search_refused: Vec::new(),
         provider: "chatgpt".into(),
         account: ada(SignInState::SignedIn, true),
         stored: Some(KeyFrom::Keychain),
@@ -1379,6 +1380,35 @@ fn a_chatgpt_account_signs_in_and_out_from_providers() {
     assert_eq!(
         h.state().opened().last().map(String::as_str),
         Some(low_types::CHATGPT_USAGE_URL)
+    );
+    // Web search on the plan: off by default, a toggle that writes the provider's setting
+    // (its type first, a built-in slot having no table yet).
+    assert!(
+        h.query_by_label("Uses ChatGPT's own web search. Off by default.")
+            .is_some()
+    );
+    h.get_by_label("Let ChatGPT search the web").click();
+    h.run();
+    for (key, value) in [
+        ("providers.chatgpt.type", json!("chatgpt")),
+        ("providers.chatgpt.web_search", json!(true)),
+    ] {
+        assert!(
+            h.state()
+                .effects
+                .contains(&Effect::Settings(SettingsEffect::Set {
+                    key: key.into(),
+                    value,
+                })),
+            "{key}"
+        );
+    }
+    // A model that refused it, as refusals.toml remembers: the card says so.
+    h.state_mut().model.settings.accounts[0].search_refused = vec!["gpt-6-luna".into()];
+    h.run();
+    assert!(
+        h.query_by_label("ChatGPT plan: web search is not available for gpt-6-luna.")
+            .is_some()
     );
     // Sign out: OpenAI does not confirm, so the row says so; the account stays listed.
     h.get_by_role_and_label(Role::Button, "Sign out").click();
@@ -1470,11 +1500,13 @@ fn chatgpt_rows_offer_what_their_state_needs() {
     m.apply(AppAction::Done(Outcome::Settings(
         SettingsOutcome::Accounts(vec![
             AccountRow {
+                search_refused: Vec::new(),
                 provider: "chatgpt".into(),
                 account: ada(SignInState::SignedIn, false),
                 stored: Some(KeyFrom::File),
             },
             AccountRow {
+                search_refused: Vec::new(),
                 provider: "chatgpt-work".into(),
                 account: AccountInfo {
                     label: Some("ada@work.example (chatgpt-work)".into()),
@@ -1578,6 +1610,7 @@ fn another_chatgpt_account_is_added_from_providers() {
     let mut h = harness();
     // What the host reads back once the slot is in config.toml.
     h.state_mut().accounts = vec![AccountRow {
+        search_refused: Vec::new(),
         provider: "chatgpt-work".into(),
         account: AccountInfo::default(),
         stored: None,

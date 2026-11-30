@@ -428,6 +428,8 @@ struct Streamed {
     wall_ms: u64,
     /// From the start of the attempt that answered to its first block.
     ttft_ms: Option<u64>,
+    /// The pages the answer cited (`StreamEvent::Sources`), for [`Shown::sources`].
+    sources: Vec<low_types::WebSource>,
 }
 
 struct Engine {
@@ -2666,9 +2668,11 @@ impl Engine {
                     retries: attempt,
                     wall_ms: first_attempt.elapsed().as_millis() as u64,
                     ttft_ms,
+                    sources: Vec::new(),
                 }
             };
         }
+        let mut sources: Vec<low_types::WebSource> = Vec::new();
         loop {
             tokio::select! {
                 ev = stream.next() => match ev {
@@ -2731,6 +2735,11 @@ impl Engine {
                             }
                             blocks.insert(index, block);
                         }
+                        StreamEvent::Sources { sources: cited } => {
+                            for s in cited {
+                                low_types::search::add_source(&mut sources, s);
+                            }
+                        }
                         StreamEvent::Finished { stop, usage, timings, notes } => {
                             thought(&mut thinking_since, &mut reasoning_ms);
                             if let Some(h) = held.take() {
@@ -2742,9 +2751,13 @@ impl Engine {
                             self.live = None;
                             let message = Message::new(Role::Assistant, blocks.into_values().collect());
                             let wall_ms = first_attempt.elapsed().as_millis() as u64;
+                            // The searches the provider ran, counted from the answer itself.
+                            let mut usage = usage;
+                            usage.web_searches = low_types::search::web_searches(&message.content).len() as u32;
                             return Ok(Streamed {
                                 message, stop, usage, timings, reasoning_ms,
                                 served, notes: notes_on, retries: attempt, wall_ms, ttft_ms,
+                                sources,
                             });
                         }
                     },
@@ -3091,6 +3104,7 @@ impl Engine {
             let begun = Instant::now();
             let mut s = provider.stream(req, c).await.ok()?;
             let mut done = Streamed {
+                sources: Vec::new(),
                 message: Message::new(Role::Assistant, Vec::new()),
                 stop: StopReason::Interrupted,
                 usage: Usage::default(),
@@ -3570,8 +3584,15 @@ impl Engine {
     }
 
     /// The provider's own tools the session offers: web search where `[tools]
-    /// web_search`, the profile, the permission rules and the model allow it. Never to a
-    /// local model, and not on the ChatGPT plan route until its terms are known.
+    /// web_search`, `[providers.<id>] web_search`, the profile, the permission rules and
+    /// the model allow it. Never to a local model. Fixed for the epoch (the request's
+    /// tools are part of its cached prefix).
+    ///
+    /// The ChatGPT plan route is off until `[providers.<id>] web_search = true`, and then
+    /// rests on that setting instead of the model's capability: its model list says
+    /// nothing about hosted tools, and LOW asks for it only when images need it. A model
+    /// that refuses the tool has it dropped by the provider, once, and remembered
+    /// (`low_providers::responses` and `refusals.toml`).
     fn server_tools(&self) -> Vec<ServerTool> {
         let cfg = &self.cfg;
         let tools = &cfg.profile.info.tools;
@@ -3579,12 +3600,18 @@ impl Engine {
             Rule::parse(r)
                 .is_some_and(|r| r.pattern.is_none() && (r.tool == WEB_SEARCH || r.tool == "*"))
         });
+        let plan = cfg.kind == ProviderKind::OpenAiResponses;
+        let provider = crate::config::ProviderConfig::offers_search(
+            cfg.config.providers.get(&cfg.model_ref.provider),
+            plan,
+        );
+        let model = plan || self.caps.as_ref().is_some_and(|c| c.web_search);
         let offered = cfg.config.tools.web_search
             && !cfg.kind.is_local()
-            && cfg.kind != ProviderKind::OpenAiResponses
+            && provider
             && (tools.is_empty() || tools.iter().any(|t| t == WEB_SEARCH))
             && !denied
-            && self.caps.as_ref().is_some_and(|c| c.web_search);
+            && model;
         if offered {
             vec![ServerTool::WebSearch { max_uses: None }]
         } else {
@@ -3805,6 +3832,7 @@ impl Engine {
             let shown = Shown {
                 reasoning_ms: streamed.reasoning_ms,
                 notes,
+                sources: streamed.sources,
                 ..Default::default()
             };
             let item = self.ctx.push_assistant_shown(message, shown);
@@ -6620,6 +6648,7 @@ mod tests {
             c.config.providers.insert(
                 "router".into(),
                 ProviderConfig {
+                    web_search: None,
                     body_encoding: Default::default(),
                     hide: Vec::new(),
                     kind: ProviderType::Openrouter,
@@ -6632,6 +6661,7 @@ mod tests {
             c.config.providers.insert(
                 "lab".into(),
                 ProviderConfig {
+                    web_search: None,
                     body_encoding: Default::default(),
                     hide: Vec::new(),
                     kind: ProviderType::OpenaiCompatible,
@@ -10202,7 +10232,8 @@ mod tests {
             engine(&|c| c.profile = research.clone()).server_tools(),
             search
         );
-        // Never local, nor on the ChatGPT plan route, whatever the model says it takes.
+        // Never local, nor on the ChatGPT plan route by default, whatever the model says it
+        // takes.
         for kind in [ProviderKind::LlamaServer, ProviderKind::OpenAiResponses] {
             let mut e = engine(&|c| c.kind = kind);
             e.caps = Some(Capabilities {
@@ -10211,6 +10242,79 @@ mod tests {
             });
             assert!(e.server_tools().is_empty(), "{kind:?}");
         }
+        // The plan route with `[providers.chatgpt] web_search = true`: offered on the
+        // setting alone (its models say nothing of hosted tools), the rest still applying.
+        let plan = |edit: &dyn Fn(&mut EngineConfig)| {
+            engine(&|c| {
+                c.kind = ProviderKind::OpenAiResponses;
+                c.model = "gpt-6-luna".into();
+                c.model_ref = ModelRef::new("chatgpt", "gpt-6-luna");
+                c.config.providers.insert(
+                    "chatgpt".into(),
+                    crate::config::ProviderConfig {
+                        kind: crate::config::ProviderType::Chatgpt,
+                        base_url: None,
+                        api_key_env: None,
+                        headers: Default::default(),
+                        models: Vec::new(),
+                        hide: Vec::new(),
+                        body_encoding: Default::default(),
+                        web_search: Some(true),
+                    },
+                );
+                edit(c);
+            })
+        };
+        let on = plan(&|_| {});
+        assert_eq!(on.server_tools(), search, "opted in");
+        assert_eq!(*on.ctx.epoch().server_tools, *search, "for the epoch");
+        assert!(
+            plan(&|c| c.config.tools.web_search = false)
+                .server_tools()
+                .is_empty()
+        );
+        assert!(
+            plan(&|c| c.config.permissions.deny = vec!["web_search".into()])
+                .server_tools()
+                .is_empty()
+        );
+        assert!(
+            plan(&|c| c.profile = lean.clone())
+                .server_tools()
+                .is_empty(),
+            "a profile without it"
+        );
+        assert!(
+            plan(&|c| c.config.providers.get_mut("chatgpt").unwrap().web_search = Some(false))
+                .server_tools()
+                .is_empty()
+        );
+        assert!(
+            plan(&|c| c.model_ref = ModelRef::new("chatgpt-work", "gpt-6-luna"))
+                .server_tools()
+                .is_empty(),
+            "another slot keeps its own setting"
+        );
+        // Any other provider can turn it off.
+        assert!(
+            engine(&|c| {
+                c.config.providers.insert(
+                    "anthropic".into(),
+                    crate::config::ProviderConfig {
+                        kind: crate::config::ProviderType::Anthropic,
+                        base_url: None,
+                        api_key_env: None,
+                        headers: Default::default(),
+                        models: Vec::new(),
+                        hide: Vec::new(),
+                        body_encoding: Default::default(),
+                        web_search: Some(false),
+                    },
+                );
+            })
+            .server_tools()
+            .is_empty()
+        );
         // A model LOW knows nothing of is offered none.
         assert!(
             engine(&|c| c.model = "claude-unknown".into())
@@ -10262,6 +10366,107 @@ mod tests {
         assert!(
             matches!(&b[a.len()].content[0], ContentBlock::Opaque { raw, .. } if raw.contains("server_tool_use"))
         );
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The mock, telling the pages its answers cite just before each ends, as a provider
+    /// that reads citations does.
+    struct Citing(Arc<MockProvider>);
+
+    #[async_trait::async_trait]
+    impl Provider for Citing {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            self.0.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            use futures_util::StreamExt;
+            let events: Vec<_> = self.0.stream(req, cancel).await?.collect().await;
+            let mut out = Vec::new();
+            for e in events {
+                if matches!(e, Ok(StreamEvent::Finished { .. })) {
+                    out.push(Ok(StreamEvent::Sources {
+                        sources: vec![
+                            low_types::WebSource::new("https://blog.rust-lang.org/a", "Rust"),
+                            low_types::WebSource::new("https://lwn.net/b", "LWN"),
+                        ],
+                    }));
+                }
+                out.push(e);
+            }
+            Ok(Box::pin(futures_util::stream::iter(out)))
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.0.cache_profile()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_keeps_its_cited_pages_and_counts_its_searches() {
+        let dir = tmp("cited");
+        let search = |raw: &str| ContentBlock::Opaque {
+            origin: ProviderKind::Anthropic,
+            raw: raw.into(),
+        };
+        let mock = Arc::new(MockProvider::new([MockReply {
+            blocks: vec![
+                search(
+                    r#"{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"rust news"}}"#,
+                ),
+                search(
+                    r#"{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]}"#,
+                ),
+                ContentBlock::Text {
+                    text: "Rust 2027 is out.".into(),
+                },
+            ],
+            stop: StopReason::EndTurn,
+        }]));
+        let handle = spawn(config(
+            Arc::new(Citing(mock.clone())),
+            dir.clone(),
+            true,
+            PermissionMode::Ask,
+        ));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("what is new in rust?"));
+        let events = until(&mut rx, |e| matches!(e, Event::TurnFinished { .. })).await;
+        let answer = events
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::Assistant => {
+                    Some(i.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let urls: Vec<&str> = answer
+            .shown
+            .sources
+            .iter()
+            .map(|s| s.url.as_str())
+            .collect();
+        assert_eq!(urls, ["https://blog.rust-lang.org/a", "https://lwn.net/b"]);
+        // The message itself is the provider's, unchanged.
+        assert_eq!(answer.message.content.len(), 3);
+        let searches: Vec<u32> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Usage { usage, .. } => Some(usage.web_searches),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(searches, [1]);
         handle.send(Op::Shutdown);
         let _ = std::fs::remove_dir_all(&dir);
     }

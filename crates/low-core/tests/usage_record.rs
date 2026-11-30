@@ -442,6 +442,7 @@ mod usage_record {
                 Step::Reply(
                     MockReply::text("Report: notes.txt"),
                     Some(Usage {
+                        web_searches: 0,
                         cache_write_reported: None,
                         input: 300,
                         cache_read: 1000,
@@ -793,6 +794,7 @@ mod usage_record {
         let model = Arc::new(Scripted::new([Step::Reply(
             MockReply::text("ok"),
             Some(Usage {
+                web_searches: 0,
                 cache_write_reported: None,
                 input: 1000,
                 cache_read: 4000,

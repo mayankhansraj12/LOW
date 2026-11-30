@@ -16,6 +16,7 @@ pub mod motion;
 pub mod outline;
 pub mod palette;
 pub mod prefs;
+pub mod search;
 pub mod selftest;
 pub mod slash;
 pub mod state;

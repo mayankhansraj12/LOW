@@ -142,3 +142,52 @@ fn a_web_search_keeps_its_streamed_input_and_its_result_for_replay() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn cited_pages_are_told_once_before_the_end_and_the_text_stays_plain() {
+    use low_providers::anthropic::AnthropicStream;
+    use low_types::{ContentBlock, StreamEvent};
+    use serde_json::json;
+    let mut st = AnthropicStream::new("claude-opus-5-5");
+    let mut out = Vec::new();
+    let cite = |url: &str, title: &str| {
+        json!({"type": "web_search_result_location", "url": url, "title": title,
+            "cited_text": "…", "encrypted_index": "x"})
+    };
+    for e in [
+        json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block":
+            {"type": "text", "text": "", "citations": [cite("https://a.example/x", "A")]}}),
+        json!({"type": "content_block_delta", "index": 0, "delta":
+            {"type": "citations_delta", "citation": cite("https://b.example/y", "B")}}),
+        json!({"type": "content_block_delta", "index": 0, "delta":
+            {"type": "text_delta", "text": "Cited."}}),
+        json!({"type": "content_block_delta", "index": 0, "delta":
+            {"type": "citations_delta", "citation": cite("https://a.example/x", "A again")}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 3}}),
+    ] {
+        st.on_event(&e, &mut out).unwrap();
+    }
+    st.finish(&mut out);
+    let n = out.len();
+    match &out[n - 2] {
+        StreamEvent::Sources { sources } => {
+            let urls: Vec<&str> = sources.iter().map(|s| s.url.as_str()).collect();
+            assert_eq!(urls, ["https://a.example/x", "https://b.example/y"]);
+            assert_eq!(sources[0].title, "A");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(out[n - 1], StreamEvent::Finished { .. }));
+    let text = out.iter().find_map(|e| match e {
+        StreamEvent::BlockStop { block, .. } => Some(block.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        text,
+        Some(ContentBlock::Text {
+            text: "Cited.".into()
+        })
+    );
+}

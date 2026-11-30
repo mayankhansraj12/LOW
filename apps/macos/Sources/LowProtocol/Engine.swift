@@ -350,6 +350,8 @@ public struct Usage: Codable, Hashable, Sendable {
     /// `false`: the route does not report cache writes, so a `cacheWrite` of 0 is unknown
     /// ("—"). `nil`: reported, as before.
     public var cacheWriteReported: Bool?
+    /// Web searches the provider ran itself; `nil` when none.
+    public var webSearches: Int?
 
     public init() {}
 
@@ -361,6 +363,7 @@ public struct Usage: Codable, Hashable, Sendable {
         case reasoning
         case cacheWriteLong = "cache_write_long"
         case cacheWriteReported = "cache_write_reported"
+        case webSearches = "web_searches"
     }
 }
 

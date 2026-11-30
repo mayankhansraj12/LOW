@@ -142,8 +142,9 @@ body_encoding = "none"   # never compress (the default is "auto")
 ## Refusals kept
 
 When a route refuses an optional field (`include`, `reasoning.summary`,
-`prompt_cache_key`, the cache options, `configuration_update`, Anthropic's progress
-notes or per-message effort, the compressed body), LOW leaves it out from then on, with
+`prompt_cache_key`, the cache options, `configuration_update`, the plan's hosted web
+search, Anthropic's progress notes or per-message effort, the compressed body), LOW
+leaves it out from then on, with
 one notice. It also writes it to `<state>/refusals.toml`, by provider, model and field,
 so the next session and the next process start without it and spend no failed request.
 The file carries LOW's version: after an update every field is asked for once more.

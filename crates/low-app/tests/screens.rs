@@ -15,6 +15,7 @@
 
 use egui::vec2;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use low_app::TerminalView;
 use low_app::term::TuiOptions;
 use low_app::ui::UiCache;
@@ -279,6 +280,32 @@ fn the_screens_are_drawn_to_png() {
     for screen in [Screen::Workspace, Screen::Models, Screen::SettingsProviders] {
         let mut h = harness(screen, |_| {});
         write(&mut h, &format!("light-{}", screen.name()));
+    }
+    LIGHT.store(false, Ordering::Relaxed);
+}
+
+/// The search step (`low_view::fixtures::search_session` on the workspace screen), its step
+/// and first search opened: `egui-search-step.png` and `egui-light-search-step.png`.
+#[test]
+#[ignore = "draws a capture: needs a GPU, writes PNGs (see the header)"]
+fn the_search_step_is_drawn_to_png() {
+    for (light, name) in [(false, "search-step"), (true, "light-search-step")] {
+        LIGHT.store(light, Ordering::Relaxed);
+        let mut h = harness_with(
+            Screen::Workspace,
+            |_| {},
+            |s| *s = fixtures::search_session(),
+        );
+        h.get_by_label("Searched the web 2 times").click();
+        h.run_ok();
+        h.get_by_label("Web search: rust 2027 edition release")
+            .click();
+        // Long enough for the messages to finish rising in.
+        for _ in 0..240 {
+            h.step();
+        }
+        h.run_ok();
+        write(&mut h, name);
     }
     LIGHT.store(false, Ordering::Relaxed);
 }

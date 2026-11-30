@@ -310,6 +310,14 @@ public enum A11y {
     public static let addAProvider = "Add a provider"
     /// A Discover model's look-up of its files.
     public static let lookUpOnHuggingFace = "Look up on Hugging Face"
+    /// A web search's row in a step (a disclosure): "Web search: rust 2027 edition".
+    public static let webSearchTemplate = "Web search: {query}"
+    /// One of a search's results (a link): "Announcing Rust 2027, blog.rust-lang.org".
+    public static let webResultTemplate = "{title}, {domain}"
+    /// The row of pages an answer cited (a group).
+    public static let sources = "Sources"
+    /// One of an answer's sources (a link): "Source lwn.net".
+    public static let sourceTemplate = "Source {domain}"
 
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
@@ -339,7 +347,7 @@ public enum A11y {
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
         removeImage, copyLink, copyReply, copyOutput, moreContextActions, filesChangedTemplate,
         addAModel, downloads, closeDetails, contextSize, aboutRowTemplate, addAProvider,
-        lookUpOnHuggingFace,
+        lookUpOnHuggingFace, webSearchTemplate, webResultTemplate, sources, sourceTemplate,
     ]
 
     /// A project row: "api-server, project".
@@ -440,6 +448,21 @@ public enum A11y {
     /// A settings row's info button: "About Theme".
     public static func aboutRow(_ label: String) -> String {
         fill(aboutRowTemplate, ["label": label])
+    }
+
+    /// A web search's row: "Web search: rust 2027 edition".
+    public static func webSearch(_ query: String) -> String {
+        fill(webSearchTemplate, ["query": query])
+    }
+
+    /// A search result's link: "Announcing Rust 2027, blog.rust-lang.org".
+    public static func webResult(_ title: String, domain: String) -> String {
+        fill(webResultTemplate, ["title": title, "domain": domain])
+    }
+
+    /// A source's link under an answer: "Source lwn.net".
+    public static func source(_ domain: String) -> String {
+        fill(sourceTemplate, ["domain": domain])
     }
 
     /// Replaces each `{part}` of a template with its value; other text stays.

@@ -2119,3 +2119,65 @@ fn a_steered_message_says_so_and_images_are_tiles() {
     assert_eq!(h.query_all_by_label("Image").count(), 2);
     assert!(h.query_by_label("Steered").is_none());
 }
+
+// ---------------------------------------------------------------------------------------
+// Web searches
+
+#[test]
+fn a_web_search_is_a_step_whose_results_and_sources_are_links() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    for e in low_view::fixtures::search_events() {
+        h.state_mut().apply(&e);
+    }
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: low_types::StopReason::EndTurn,
+        stats: Default::default(),
+    });
+    h.run_ok();
+    // A finished step of two searches, the second failed; the answer after it as prose.
+    let rows = outline(&h);
+    assert_eq!(rows[0], "item You");
+    assert!(
+        rows[1].starts_with("button Searched the web 2 times"),
+        "{rows:?}"
+    );
+    // Open the step: its two searches, as the steps say them.
+    let step = rows[1]["button ".len()..]
+        .split(" = ")
+        .next()
+        .unwrap()
+        .to_string();
+    h.get_by_role_and_label(Role::Button, &step).click();
+    h.run_ok();
+    let found = h.get_by_role_and_label(Role::Button, "Web search: rust 2027 edition release");
+    assert_eq!(found.accesskit_node().value().as_deref(), Some("5 results"));
+    let failed = h.get_by_role_and_label(Role::Button, "Web search: rust 2027 gen blocks");
+    assert_eq!(
+        failed.accesskit_node().value().as_deref(),
+        Some("failed, search limit reached")
+    );
+    // Open the first: its results are links with their domain.
+    found.click();
+    h.run_ok();
+    let link = h.get_by_role_and_label(Role::Link, "Announcing Rust 2027, blog.rust-lang.org");
+    assert_eq!(
+        link.accesskit_node().value().as_deref(),
+        Some("https://blog.rust-lang.org/2027/02/20/Rust-2027.html")
+    );
+    assert_eq!(
+        h.query_all_by_role(Role::Link)
+            .filter(|n| n.accesskit_node().label().is_some_and(|l| l.contains(", ")))
+            .count(),
+        5
+    );
+    // Under the answer: its sources, one link per domain.
+    assert!(h.query_by_role_and_label(Role::Group, "Sources").is_some());
+    for d in ["blog.rust-lang.org", "lwn.net"] {
+        assert!(
+            h.query_by_role_and_label(Role::Link, &format!("Source {d}"))
+                .is_some(),
+            "{d}"
+        );
+    }
+}

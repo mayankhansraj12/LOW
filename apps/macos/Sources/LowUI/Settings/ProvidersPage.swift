@@ -72,6 +72,9 @@ struct ProvidersPage: View {
             for label in accountButtons(model, account) {
                 out.append(Line(depth: 1, role: "button", name: label))
             }
+            if model.offersPlanSearch(account) {
+                out.append(Line(depth: 1, role: "toggle", name: ProviderWords.planSearch))
+            }
         }
         for provider in model.providers {
             out.append(Line(depth: 0, role: "group", name: provider.name))
@@ -310,6 +313,9 @@ private struct AccountsCard: View {
             ForEach(model.accounts) { provider in
                 CardDivider()
                 AccountRow(model: model, provider: provider)
+                if model.offersPlanSearch(provider) {
+                    PlanSearchRow(model: model, provider: provider.id)
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -434,6 +440,36 @@ private struct AccountRow: View {
             }
         }
         .fixedSize()
+    }
+}
+
+/// A ChatGPT plan account's "Let ChatGPT search the web" (`providers.<id>.web_search`, off
+/// by default) with its note, and, when models refused the plan's web search, a line in
+/// `warning` that says which.
+private struct PlanSearchRow: View {
+    let model: SettingsModel
+    let provider: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let id = provider
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsToggleRow(
+                ProviderWords.planSearch, detail: ProviderWords.planSearchNote,
+                isOn: Binding(
+                    get: { model.planSearch(id) },
+                    set: { on in Task { await model.setPlanSearch(id, on) } }))
+            if let refused = model.planSearchRefused(id) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp6) {
+                    LowIcon(.alert, size: .small)
+                    Text(refused).lowFont(.small).fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(look.color(.warning))
+                .padding(.horizontal, Tokens.Space.sp12)
+                .padding(.bottom, Tokens.Space.sp8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 

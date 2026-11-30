@@ -674,6 +674,9 @@ pub struct AnthropicStream {
     /// Whether the request that answered asked for progress notes
     /// (`thinking.display: "updates"`): told in `Started.notes`.
     pub updates: bool,
+    /// The pages the text cited (`citations` of a web search result), once per URL: told
+    /// in [`StreamEvent::Sources`] before the end. Shown only; text replays without them.
+    sources: Vec<low_types::WebSource>,
 }
 
 impl AnthropicStream {
@@ -690,7 +693,17 @@ impl AnthropicStream {
             first_at: None,
             notes: Vec::new(),
             updates: false,
+            sources: Vec::new(),
         }
+    }
+
+    /// Keep a citation's page, when it names one (a web search result's location).
+    fn cite(&mut self, c: &Value) {
+        let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+        low_types::search::add_source(
+            &mut self.sources,
+            low_types::WebSource::new(s("url"), s("title")),
+        );
     }
 
     fn acc(&mut self, index: u32) -> Option<&mut Acc> {
@@ -763,6 +776,14 @@ impl AnthropicStream {
                 }
                 let acc = match kind {
                     "text" => {
+                        for c in cb
+                            .get("citations")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                        {
+                            self.cite(c);
+                        }
                         out.push(StreamEvent::BlockStart {
                             index,
                             kind: BlockKind::Text,
@@ -840,6 +861,11 @@ impl AnthropicStream {
                         .unwrap_or("")
                         .to_string()
                 };
+                if dty == "citations_delta"
+                    && let Some(c) = delta.get("citation")
+                {
+                    self.cite(c);
+                }
                 match (dty, self.acc(index)) {
                     ("text_delta", Some(Acc::Text(t))) => {
                         let piece = s("text");
@@ -1020,6 +1046,11 @@ impl AnthropicStream {
             cache_n: self.usage.cache_read as u32,
             ttft_ms: Some((first - self.sent_at).as_secs_f64() * 1000.0),
         };
+        if !self.sources.is_empty() {
+            out.push(StreamEvent::Sources {
+                sources: std::mem::take(&mut self.sources),
+            });
+        }
         out.push(StreamEvent::Finished {
             stop,
             usage: self.usage,

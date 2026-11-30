@@ -141,6 +141,81 @@ struct ChatGPTPlanTests {
         // Only the new account signs in: nothing moves to it on its own.
         #expect(model.isSigningIn("work") && !model.isSigningIn("chatgpt"))
     }
+
+    @Test(
+        "Let ChatGPT search the web: off by default, written per account, the built-in slot's type first"
+    )
+    func planSearch() async throws {
+        let host = FakeHost()
+        host.reply(RPC.SettingsSet.self, with: Empty())
+        host.reply(
+            RPC.KeysStatus.self,
+            with: KeyList(keys: [
+                KeyStatus(
+                    provider: "chatgpt", source: .keychain, account: Self.ada,
+                    searchRefused: ["gpt-6-luna", "gpt-6.2-sol"]),
+                KeyStatus(
+                    provider: "work", source: .keychain,
+                    account: Account(state: .expired, label: "ada@work.example")),
+                KeyStatus(provider: "anthropic", source: .keychain),
+            ]))
+        let model = SettingsModel(client: host, env: .testing())
+        await model.load()
+        #expect(model.accounts.map(\.id) == ["chatgpt", "work"])
+        #expect(model.accounts.allSatisfy(model.offersPlanSearch))
+        #expect(!model.providers.contains(where: model.offersPlanSearch))
+        #expect(!model.planSearch("chatgpt") && !model.planSearch("work"))
+        #expect(
+            model.planSearchRefused("chatgpt")
+                == "ChatGPT plan: web search is not available for gpt-6-luna and gpt-6.2-sol.")
+        #expect(model.planSearchRefused("work") == nil)
+
+        await model.setPlanSearch("chatgpt", true)
+        #expect(model.planSearch("chatgpt"))
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "providers.chatgpt.type", "value": "chatgpt"],
+                ["key": "providers.chatgpt.web_search", "value": true],
+            ])
+        host.clearCalls()
+        await model.setPlanSearch("chatgpt", false)
+        #expect(!model.planSearch("chatgpt"))
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "providers.chatgpt.web_search", "value": false]
+            ])
+        host.clearCalls()
+        // Another account has its type already.
+        await model.setPlanSearch("work", true)
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "providers.work.web_search", "value": true]
+            ])
+    }
+
+    @Test("the slot nobody signed in to offers no web search")
+    func planSearchBeforeSignIn() async {
+        let host = FakeHost()
+        host.reply(RPC.KeysStatus.self, with: KeyList(keys: []))
+        let model = SettingsModel(client: host, env: .testing())
+        await model.load()
+        #expect(model.accounts.map(\.id) == ["chatgpt"])
+        #expect(!model.accounts.contains(where: model.offersPlanSearch))
+    }
+
+    @Test("the models a plan's web search was refused for, as its card lists them")
+    func searchRefusedLine() {
+        #expect(ProviderWords.searchRefused([]) == nil)
+        #expect(
+            ProviderWords.searchRefused(["a"])
+                == "ChatGPT plan: web search is not available for a.")
+        #expect(
+            ProviderWords.searchRefused(["a", "b"])
+                == "ChatGPT plan: web search is not available for a and b.")
+        #expect(
+            ProviderWords.searchRefused(["a", "b", "c"])
+                == "ChatGPT plan: web search is not available for a, b and c.")
+    }
 }
 
 /// A value shared with a FakeHost handler.

@@ -135,18 +135,31 @@ public struct KeyStatus: Codable, Hashable, Sendable, Identifiable {
     public var account: Account?
     /// The last key check the user ran ("tested today, 420 ms"); `nil` when none.
     public var checked: KeyChecked?
+    /// A ChatGPT plan account: the models whose plan refused web search, sorted; `nil`
+    /// when none did.
+    public var searchRefused: [String]?
 
     public var id: String { provider }
 
     public init(
         provider: String, source: KeySource, env: String? = nil, account: Account? = nil,
-        checked: KeyChecked? = nil
+        checked: KeyChecked? = nil, searchRefused: [String]? = nil
     ) {
         self.provider = provider
         self.source = source
         self.env = env
         self.account = account
         self.checked = checked
+        self.searchRefused = searchRefused
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case source
+        case env
+        case account
+        case checked
+        case searchRefused = "search_refused"
     }
 }
 

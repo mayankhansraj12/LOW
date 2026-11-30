@@ -1036,6 +1036,18 @@ pub struct Cell {
     /// own. Left out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steered: bool,
+    /// Tool cells: a web search the provider ran (`title` is `web_search <query>`): its
+    /// `id`, `query`, `results` (`url` and `title` each; left out when the provider did not
+    /// list them) and `error` (why it failed, maybe empty; left out when it worked). For
+    /// display only: the answer's own blocks are what goes back to the provider. Left out
+    /// for other cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<Box<low_types::WebSearch>>,
+    /// Assistant cells: the pages the answer cited (`url`, and `title` when known), once
+    /// per URL, for its "Sources" row. Left out when there are none.
+    /// (A boxed slice, not a `Vec`: it keeps `CellPatch::Put` small.)
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub sources: Box<[low_types::WebSource]>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -1918,6 +1930,11 @@ pub struct KeyStatus {
     /// The last key check the user ran ("tested today, 420 ms"); left out when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<KeyChecked>,
+    /// ChatGPT plan accounts: the models that refused the plan's web search, as
+    /// `refusals.toml` remembers them (sorted), so the plan's card says so. Left out when
+    /// none did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search_refused: Vec<String>,
 }
 
 /// When a provider's key was last checked, and how it went.

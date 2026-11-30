@@ -821,6 +821,108 @@ pub fn session() -> AppState {
     s
 }
 
+/// A turn that searched the web, for the search step's captures (`ui_fixtures` writes it
+/// as `screens/search.jsonl`, the workspace screen with this session on it): a question,
+/// an answer that searched twice (five results, then a search that failed) and cites two
+/// pages, as Claude's blocks come.
+pub fn search_events() -> Vec<Event> {
+    let item =
+        |id: u64, origin: Origin, message: Message, shown: low_types::Shown| TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn: 1,
+            origin,
+            message,
+            tokens: Default::default(),
+            shown,
+        };
+    let opaque = |raw: Value| ContentBlock::Opaque {
+        origin: low_types::ProviderKind::Anthropic,
+        raw: raw.to_string(),
+    };
+    let results = [
+        (
+            "https://blog.rust-lang.org/2027/02/20/Rust-2027.html",
+            "Announcing Rust 2027",
+        ),
+        (
+            "https://doc.rust-lang.org/edition-guide/rust-2027/index.html",
+            "Rust 2027 - The Rust Edition Guide",
+        ),
+        (
+            "https://github.com/rust-lang/rust/releases",
+            "Releases · rust-lang/rust",
+        ),
+        (
+            "https://lwn.net/Articles/1010101/",
+            "What's new in Rust 2027 [LWN.net]",
+        ),
+        (
+            "https://www.reddit.com/r/rust/comments/2027/",
+            "Rust 2027 is out : r/rust",
+        ),
+    ];
+    let answer = "Rust 2027 is out. The edition makes `gen` blocks stable, lets closures \
+                  capture by move per field, and turns the lexer's `peek()` lint on by \
+                  default.";
+    let blocks = vec![
+        opaque(json!({"type": "server_tool_use", "id": "srvtoolu_01",
+            "name": "web_search", "input": {"query": "rust 2027 edition release"}})),
+        opaque(
+            json!({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_01",
+            "content": results.iter().map(|(url, title)| json!({"type": "web_search_result",
+                "url": url, "title": title, "encrypted_content": "…"})).collect::<Vec<_>>()}),
+        ),
+        opaque(json!({"type": "server_tool_use", "id": "srvtoolu_02",
+            "name": "web_search", "input": {"query": "rust 2027 gen blocks"}})),
+        opaque(
+            json!({"type": "web_search_tool_result", "tool_use_id": "srvtoolu_02",
+            "content": {"type": "web_search_tool_result_error",
+                "error_code": "max_uses_exceeded"}}),
+        ),
+        ContentBlock::Text {
+            text: answer.into(),
+        },
+    ];
+    let shown = low_types::Shown {
+        sources: vec![
+            low_types::WebSource::new(results[0].0, results[0].1),
+            low_types::WebSource::new(results[3].0, results[3].1),
+        ],
+        ..Default::default()
+    };
+    vec![
+        Event::ItemCommitted(item(
+            1,
+            Origin::User,
+            Message::user_text("What changed in the Rust 2027 edition?"),
+            Default::default(),
+        )),
+        Event::TurnStarted { turn: 1 },
+        Event::ItemCommitted(item(
+            2,
+            Origin::Assistant,
+            Message::new(Role::Assistant, blocks),
+            shown,
+        )),
+    ]
+}
+
+/// The session of the search step's captures: [`session_snapshot`] with
+/// [`search_events`] applied, the turn over.
+pub fn search_session() -> AppState {
+    let mut snap = session_snapshot();
+    snap.queued = Vec::new();
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    let mut s = AppState::new(&snap, false);
+    for e in search_events() {
+        s.apply(&e);
+    }
+    s.busy = false;
+    s.phase = crate::state::Phase::Idle;
+    s
+}
+
 /// Set the clock to `unix`.
 fn clock(m: &mut AppModel, unix: i64) {
     m.apply(AppAction::Clock {

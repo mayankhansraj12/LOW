@@ -21,6 +21,10 @@ pub struct Usage {
     /// `cache_write` of 0 is unknown, not none ("—"). `None`: as before, reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_reported: Option<bool>,
+    /// Web searches the provider ran for the request (its own `web_search` tool), counted
+    /// from the answer. Left out when 0, so older records read the same.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub web_searches: u32,
 }
 
 impl Usage {
@@ -33,6 +37,7 @@ impl Usage {
         self.cache_read += other.cache_read;
         self.cache_write += other.cache_write;
         self.output += other.output;
+        self.web_searches += other.web_searches;
         if let Some(r) = other.reasoning {
             *self.reasoning.get_or_insert(0) += r;
         }

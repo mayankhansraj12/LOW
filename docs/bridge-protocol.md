@@ -1007,6 +1007,8 @@ Rules:
 | `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam), always with its `#`; left out when it has none. |
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 | `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
+| `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
+| `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 
 What `text` holds:
 
@@ -1028,6 +1030,14 @@ transcript and look as they did live: a tool cell has the title and the summary 
 session attached while an answer's calls run, the call that runs (or waits for its approval)
 is a tool cell with `streaming`, and the answer's later calls get their cells when they
 start.
+
+**Web searches.** A search comes with the answer that made it, as a finished `tool` cell
+just before the answer's text (`search` set, `summary.detail` "5 results" or why it failed),
+so it joins the steps like any call: "Searched the web · rust 2027 edition · 5 results",
+which opens to the results as links with their domain; a failed one reads "Web search failed
+· search limit reached". The answer's text arrives in one cell even when the provider splits
+it around searches and citations, and its `sources` come with its `put`. Both fields come
+only with `put` and do not change.
 
 **Handles and images** (finish seam). `handle` is the cell's reference: `#6` on turn 6's
 user cell and its answer, `#6.3` on its third tool call (`tests/fixtures/ui/refs.json` has

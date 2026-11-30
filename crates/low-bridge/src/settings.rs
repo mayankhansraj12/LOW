@@ -375,6 +375,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                 KeyOrigin::Missing => (KeySource::Missing, None),
             };
             KeyStatus {
+                search_refused: Vec::new(),
                 checked: checked(ctx, &s.provider),
                 provider: s.provider,
                 source,
@@ -394,6 +395,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                     };
                     KeyStatus {
                         checked: checked(ctx, &provider),
+                        search_refused: settings::search_refused(ctx.keys.paths(), &provider),
                         provider,
                         source,
                         env,

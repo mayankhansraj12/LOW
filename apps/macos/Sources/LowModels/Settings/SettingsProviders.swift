@@ -573,6 +573,20 @@ public enum ProviderWords {
         return c.latencyMs.map { "tested \(when), \($0) ms" } ?? "tested \(when)"
     }
 
+    /// A ChatGPT plan account's toggle (`providers.<id>.web_search`), and its note.
+    public static let planSearch = "Let ChatGPT search the web"
+    public static let planSearchNote = "Uses ChatGPT's own web search. Off by default."
+
+    /// What a plan's card says when models refused its web search: "ChatGPT plan: web
+    /// search is not available for gpt-6-luna." ("a and b", "a, b and c"); nil when none did
+    /// (`low_view::app::settings::search_refused_line`).
+    public static func searchRefused(_ models: [String]) -> String? {
+        guard let last = models.last else { return nil }
+        let list =
+            models.count == 1 ? last : "\(models.dropLast().joined(separator: ", ")) and \(last)"
+        return "ChatGPT plan: web search is not available for \(list)."
+    }
+
     /// The provider's monogram: its name's first letter.
     public static func monogram(_ name: String) -> String {
         name.first.map { String($0).uppercased() } ?? "?"
@@ -654,6 +668,39 @@ extension SettingsModel {
             "providers.\(provider).hide",
             hidden.isEmpty ? .null : .array(hidden.map { .string($0) }))
         modelList.refresh()
+    }
+
+    // MARK: The plan's web search
+
+    /// Whether an account's row offers "Let ChatGPT search the web": a ChatGPT plan account
+    /// someone registered (signed in, signed out or expired), not the slot nobody signed in
+    /// to yet.
+    public func offersPlanSearch(_ provider: SettingsProvider) -> Bool {
+        guard case .account(let account, _) = provider.kind else { return false }
+        return account.state != .none
+    }
+
+    /// Whether a ChatGPT plan account lets ChatGPT search the web
+    /// (`providers.<id>.web_search`, off by default).
+    public func planSearch(_ provider: String) -> Bool {
+        bool("providers.\(provider).web_search")
+    }
+
+    /// "Let ChatGPT search the web": `providers.<id>.web_search`. The built-in slot has no
+    /// table until something is set in it, so its `type` goes first, since a table without
+    /// one does not load.
+    public func setPlanSearch(_ provider: String, _ on: Bool) async {
+        let kind = "providers.\(provider).type"
+        if provider == SignIn.provider, string(kind) == nil {
+            await set(kind, .string(SignIn.provider))
+        }
+        await set("providers.\(provider).web_search", .bool(on))
+    }
+
+    /// What an account's card says of the models whose plan refused web search, if any did.
+    public func planSearchRefused(_ provider: String) -> String? {
+        ProviderWords.searchRefused(
+            keys.first { $0.provider == provider }?.searchRefused ?? [])
     }
 
     /// One of "Add a provider"'s tiles.

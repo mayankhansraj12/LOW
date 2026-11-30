@@ -1792,6 +1792,7 @@ mod tests {
     fn stats() -> TurnStats {
         TurnStats {
             usage: Usage {
+                web_searches: 0,
                 cache_write_reported: None,
                 input: 200,
                 cache_read: 7900,

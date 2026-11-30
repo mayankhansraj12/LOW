@@ -14,12 +14,14 @@
 use super::{Page, gap, rows_of, small, subheading, table_card};
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
-use crate::ui::widgets::{self, Button, Card, Chip, Menu, MenuEntry, MenuItem, Spinner, TextField};
+use crate::ui::widgets::{
+    self, Button, Card, Chip, Menu, MenuEntry, MenuItem, Spinner, TextField, Toggle,
+};
 use egui::{Align, Color32, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_types::KeyCheck;
 use low_types::{AccountInfo, SignInState, UsageRange};
 use low_view::app::settings::{
-    Draft, KeyFrom, KeyTest, ProviderRow, Section, SettingsAction, provider_name,
+    self, Draft, KeyFrom, KeyTest, ProviderRow, Section, SettingsAction, provider_name,
 };
 use low_view::app::usage::UsageAction;
 use low_view::app::{ApiKey, UiAction, chatgpt};
@@ -217,6 +219,11 @@ fn provider_card(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
                             );
                             test_result(ui, p, row);
                         }
+                    }
+                    if let ProviderRow::Account { id, account, .. } = row
+                        && account.state != SignInState::None
+                    {
+                        plan_search(ui, p, id);
                     }
                     if editing.is_none() {
                         ui.horizontal_wrapped(|ui| {
@@ -532,6 +539,32 @@ fn account_form(ui: &mut Ui, p: &mut Page) {
 }
 
 /// What the last sign-in or sign-out said, under the account.
+/// A ChatGPT plan's "Let ChatGPT search the web" (`[providers.<id>] web_search`), its note,
+/// and what it says when models refused the plan's search (`refusals.toml`).
+fn plan_search(ui: &mut Ui, p: &mut Page, id: &str) {
+    let c = look(ui).colors();
+    let mut on = p.s.plan_search(id);
+    if ui
+        .add(Toggle::new(&mut on, settings::PLAN_SEARCH))
+        .changed()
+    {
+        p.send(SettingsAction::PlanSearch {
+            provider: id.to_string(),
+            on,
+        });
+    }
+    super::text(
+        ui,
+        settings::PLAN_SEARCH_NOTE,
+        Type::Small,
+        c.text_muted,
+        420.0,
+    );
+    if let Some(line) = p.s.plan_search_refused(id) {
+        super::text(ui, &line, Type::Small, c.warning, 420.0);
+    }
+}
+
 fn account_note(ui: &mut Ui, p: &Page, id: &str) {
     let c = look(ui).colors();
     if let Some(n) = p.s.account_notes.get(id) {

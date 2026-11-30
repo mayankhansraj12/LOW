@@ -2325,9 +2325,10 @@ pub fn row_spoken(t: &UsageTotals, billing: Option<Billing>, reprice: bool) -> S
 }
 
 /// The drill-down's line under the session's title: "24 requests · 586K input · 62 %
-/// cached · 9.1K output · 3 min · $0.743".
+/// cached · 9.1K output · 3 min · $0.743", then "· 3 web searches" when the provider ran
+/// any.
 pub fn session_totals(t: &UsageTotals, billing: Option<Billing>) -> String {
-    format!(
+    let mut line = format!(
         "{} · {} input · {} cached · {} output · {} · {}",
         requests_words(t.requests),
         tokens(t.usage.prompt_total()),
@@ -2335,7 +2336,21 @@ pub fn session_totals(t: &UsageTotals, billing: Option<Billing>) -> String {
         tokens(t.usage.output),
         duration(t.wall_ms),
         cost_cell(billing, t).long
-    )
+    );
+    if let Some(searches) = web_searches_words(t.usage.web_searches) {
+        line.push_str(" · ");
+        line.push_str(&searches);
+    }
+    line
+}
+
+/// The web searches the provider ran: "1 web search", "3 web searches"; `None` for 0.
+pub fn web_searches_words(n: u32) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 web search".into()),
+        n => Some(format!("{n} web searches")),
+    }
 }
 
 /// A request's row of the drill-down, each figure exact, in [`REQUEST_COLUMNS`] order.

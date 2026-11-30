@@ -34,7 +34,14 @@ pub struct Setting {
 }
 
 /// The fields of a `[providers.<id>]` table that take one value.
-const PROVIDER_FIELDS: [&str; 5] = ["type", "base_url", "api_key_env", "hide", "body_encoding"];
+const PROVIDER_FIELDS: [&str; 6] = [
+    "type",
+    "base_url",
+    "api_key_env",
+    "hide",
+    "body_encoding",
+    "web_search",
+];
 
 /// Check `key` against the schema: every key of the default configuration, a provider's
 /// fields, its headers (`providers.lab.headers.x-team`), and an MCP server's `enabled`
@@ -53,6 +60,7 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         return Err(unknown());
     }
     let leaf = match parts.as_slice() {
+        ["providers", _, "web_search"] => Value::Bool(false),
         ["providers", _, field] if PROVIDER_FIELDS.contains(field) => Value::String(String::new()),
         ["providers", _, "headers", _] => Value::String(String::new()),
         ["providers", ..] => return Err(unknown()),
@@ -383,6 +391,14 @@ pub fn account_status(
         }
     }
     out
+}
+
+/// The models a ChatGPT plan slot refused web search for, as `refusals.toml` remembers
+/// them (sorted): the Providers page says so on the plan's card instead of failing
+/// silently. Empty when none did, or for this version of LOW none was remembered yet.
+pub fn search_refused(paths: &Paths, provider: &str) -> Vec<String> {
+    crate::refusals::FileRefusals::new(paths)
+        .models_refusing(provider, low_providers::responses::FIELD_WEB_SEARCH)
 }
 
 /// The kind of a provider: as `[providers]` configures it, else the built-in one.

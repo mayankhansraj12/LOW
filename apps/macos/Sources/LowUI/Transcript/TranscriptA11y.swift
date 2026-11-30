@@ -48,12 +48,39 @@ public enum TranscriptA11y {
     /// A tool row: "{verb} {argument}", its value "{state}, {details}"; expandable when
     /// there is output to show.
     public static func tool(_ row: ToolRowInfo) -> A11yDescriptor {
+        if let search = row.search { return webSearch(search, row) }
         var parts = [row.state.word]
         if !row.details.isEmpty && row.details != row.state.word { parts.append(row.details) }
         let state: A11yState = row.hasOutput ? (row.isOpen ? .expanded : .collapsed) : []
         return A11yDescriptor(
             .button, A11y.tool(row.verb, row.argument), value: parts.joined(separator: ", "),
             state: state)
+    }
+
+    /// A web search's row: "Web search: {query}", its value "5 results" or "failed,
+    /// search limit reached"; expandable when it lists results.
+    static func webSearch(_ search: WebSearch, _ row: ToolRowInfo) -> A11yDescriptor {
+        let state: A11yState = row.hasOutput ? (row.isOpen ? .expanded : .collapsed) : []
+        return A11yDescriptor(
+            .button, A11y.webSearch(search.query.trimmingCharacters(in: .whitespaces)),
+            value: WebSearchWords.spoken(search), state: state)
+    }
+
+    /// One of a search's results: a link (a button with the link trait) named "{title},
+    /// {domain}".
+    public static func webResult(_ page: WebSource) -> A11yDescriptor {
+        A11yDescriptor(
+            .button,
+            A11y.webResult(WebSearchWords.title(page), domain: WebSearchWords.domain(page.url)))
+    }
+
+    /// The row of pages an answer cited: a group named "Sources".
+    public static let sources = A11yDescriptor(.group, A11y.sources)
+
+    /// One of an answer's sources: a link (a button with the link trait) named "Source
+    /// {domain}".
+    public static func source(_ domain: String) -> A11yDescriptor {
+        A11yDescriptor(.button, A11y.source(domain))
     }
 
     /// A group row: "Explored", its value "4 files, 2 searches".
@@ -165,10 +192,23 @@ public struct ToolRowInfo: Hashable, Sendable {
     public var counts: DiffCounts?
     public var hasOutput: Bool
     public var isOpen: Bool
+    /// A web search's row: its name ("Searched the web") in place of the verb, the query
+    /// as the argument, and opened, its results as links.
+    public var search: WebSearch?
 
     /// The row of a tool cell, its running time read at `now`.
     @MainActor public init?(_ model: TranscriptModel, _ cell: CellModel, now: Date) {
         guard let step = cell.step, let state = model.toolState(cell) else { return nil }
+        if let search = cell.search {
+            verb = WebSearchWords.name(search)
+            argument = WebSearchWords.query(search)
+            self.state = state
+            details = WebSearchWords.details(search)
+            hasOutput = !(search.results ?? []).isEmpty
+            isOpen = hasOutput && model.isOpen(cell)
+            self.search = search
+            return
+        }
         verb = step.verb
         argument = step.argument
         self.state = state

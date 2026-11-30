@@ -105,6 +105,7 @@ mod usage_store {
             price: None,
             api_equiv_usd: Some(0.02),
             usage: Usage {
+                web_searches: 0,
                 cache_write_reported: None,
                 input: 500,
                 cache_read: 0,

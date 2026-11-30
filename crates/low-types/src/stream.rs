@@ -93,6 +93,12 @@ pub enum StreamEvent {
         index: u32,
         block: ContentBlock,
     },
+    /// The pages the answer cited (Anthropic's `citations` on text, OpenAI's
+    /// `url_citation` annotations), once per URL, sent just before `Finished` when there
+    /// are any. For display only ([`crate::Shown::sources`]); nothing is sent back.
+    Sources {
+        sources: Vec<crate::WebSource>,
+    },
     Finished {
         stop: StopReason,
         usage: Usage,

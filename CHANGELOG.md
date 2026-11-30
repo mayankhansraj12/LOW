@@ -138,6 +138,13 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Web search on the ChatGPT plan, and every web search shown.** `[providers.chatgpt]
+  web_search = true` (Settings › Providers › "Let ChatGPT search the web", off by default)
+  offers the plan's own web search; a model that refuses it is sent the turn again once
+  without it and remembered in `refusals.toml`. Searches from any provider now show as a
+  step ("Searched the web · query · 5 results") that opens to the results as links, a
+  failed one as "Web search failed · reason", and a cited answer gets a "Sources" row, in
+  both apps and the terminal; usage records count `web_searches`.
 - **Profiles: Code, General and Research.** A session starts in a profile that says who
   LOW is, the rules that fit the work, its tools and the mode it starts in; Research
   changes no files and writes only under `notes/`. Pick one in the new-session view or with

@@ -47,6 +47,10 @@ struct ToolLine: View {
     /// What a command does (`bash`'s `description`): said in place of the verb, the
     /// command after it (5.20).
     var label: String?
+    /// A web search's row: the argument is words (its query), in `small` rather than code,
+    /// and the parts are joined by ` · ` ("Searched the web · rust 2027 edition · 5
+    /// results").
+    var prose = false
     @Environment(\.look) private var look
     /// The step this row is in is hovered: the argument lifts (1.7 #20).
     @Environment(\.tracePulled) private var pulled
@@ -68,16 +72,18 @@ struct ToolLine: View {
                     .lineLimit(1)
                     .fixedSize()
             }
+            if prose && !argument.isEmpty { dot }
             if !argument.isEmpty {
                 // The trace recedes: the argument in `quiet` (5.20, level 3); in a hovered
                 // step, `text_muted`.
                 Text(argument)
-                    .lowFont(.codeSmall)
+                    .lowFont(prose ? .small : .codeSmall)
                     .foregroundStyle(look.color(pulled ? .textMuted : .quiet))
                     .lineLimit(1)
                     .truncationMode(middle ? .middle : .tail)
                     .layoutPriority(-1)
             }
+            if prose && !details.isEmpty && state != .waiting && state != .running { dot }
             detailsView
                 .lowFont(.small, tabular: true)
                 .lineLimit(1)
@@ -89,6 +95,16 @@ struct ToolLine: View {
             }
         }
         .help(argument.isEmpty ? verb : "\(verb) \(argument)")
+    }
+
+    /// The ` · ` between a search row's parts, in `quiet`.
+    private var dot: some View {
+        Text("\u{00b7}")
+            .lowFont(.small)
+            .foregroundStyle(look.color(.quiet))
+            .fixedSize()
+            .padding(.horizontal, -Tokens.Space.sp4)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var detailsView: some View {
@@ -152,6 +168,13 @@ struct ToolCellView: View {
         if row.hasOutput {
             entries.append(.item(MenuItem(row.isOpen ? "Close" : "Open") { model.toggle(cell) }))
         }
+        if row.search != nil {
+            // A search has no command or path to copy; its results are its output.
+            if row.hasOutput {
+                entries.append(.item(MenuItem(TranscriptA11y.copyOutput) { model.copy(cell.text) }))
+            }
+            return BlockMenu.after(entries, model, cell)
+        }
         if !row.argument.isEmpty {
             entries.append(.item(MenuItem(copyLabel(verb: row.verb)) { model.copy(row.argument) }))
         }
@@ -182,7 +205,7 @@ extension ToolLine {
             startedAt: cell.startedAt, now: model.now,
             middle: ToolStep.pathVerbs.contains(row.verb),
             runningPrefix: row.verb == ToolStep.task ? ToolDetails.taskStep(cell.text) : nil,
-            label: cell.label)
+            label: row.search != nil ? row.verb : cell.label, prose: row.search != nil)
     }
 }
 
@@ -242,7 +265,12 @@ struct ToolCard: View {
             .padding(.horizontal, reach)
             .lowContextMenu(ToolCellView.menu(model, cell, row))
             CardDivider()
-            if row.verb == "edit" || row.verb == "write", ToolDetails.diffCounts(text) != nil {
+            if let search = row.search {
+                // A search shows its results as links, not its text (5.20).
+                SearchResults(results: search.results ?? [])
+            } else if row.verb == "edit" || row.verb == "write",
+                ToolDetails.diffCounts(text) != nil
+            {
                 // `edit` and `write` show their diff in the diff view (5.20, 5.23).
                 DiffView(
                     unified: text, path: row.argument,
@@ -258,7 +286,7 @@ struct ToolCard: View {
             } else {
                 SidewaysScroll { outputText(lines) }
             }
-            if let foot = ToolCard.foot(cell) {
+            if row.search == nil, let foot = ToolCard.foot(cell) {
                 CardDivider()
                 footRow(foot, lines: lines.count)
             }

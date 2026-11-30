@@ -299,6 +299,24 @@ pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click."
 pub const PROFILE_HELP: &str = "Each new session can choose its own before its first message.";
 
 /// The line under "Let cloud models search the web".
+/// The ChatGPT plan card's toggle (`[providers.<id>] web_search`), and its note.
+pub const PLAN_SEARCH: &str = "Let ChatGPT search the web";
+pub const PLAN_SEARCH_NOTE: &str = "Uses ChatGPT's own web search. Off by default.";
+
+/// What the plan's card says when models refused its web search (remembered in
+/// `refusals.toml`): "ChatGPT plan: web search is not available for gpt-6-luna." `None`
+/// when none did.
+pub fn search_refused_line(models: &[String]) -> Option<String> {
+    let list = match models {
+        [] => return None,
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!(
+        "ChatGPT plan: web search is not available for {list}."
+    ))
+}
+
 pub const WEB_SEARCH_HELP: &str =
     "Each search asks first unless you allow it. Local models never search.";
 
@@ -1436,6 +1454,9 @@ pub struct AccountRow {
     pub provider: String,
     pub account: AccountInfo,
     pub stored: Option<KeyFrom>,
+    /// The models that refused the plan's web search, as `refusals.toml` remembers them
+    /// (`low_core::settings::search_refused`): the card says so ([`search_refused_line`]).
+    pub search_refused: Vec<String>,
 }
 
 /// The open row of "Add another ChatGPT account": the name of its `[providers]` slot.
@@ -1949,6 +1970,18 @@ impl Settings {
         }
     }
 
+    /// Whether a ChatGPT plan slot lets ChatGPT search the web (`[providers.<id>]
+    /// web_search`, off by default).
+    pub fn plan_search(&self, provider: &str) -> bool {
+        self.bool(&format!("providers.{provider}.web_search"))
+    }
+
+    /// What the plan's card says of models that refused its web search, if any did.
+    pub fn plan_search_refused(&self, provider: &str) -> Option<String> {
+        let row = self.accounts.iter().find(|a| a.provider == provider)?;
+        search_refused_line(&row.search_refused)
+    }
+
     /// The models a provider leaves out of the pickers (`[providers.<id>] hide`).
     pub fn hidden_models(&self, provider: &str) -> Vec<String> {
         match self.value(&format!("providers.{provider}.hide")) {
@@ -2370,6 +2403,12 @@ pub enum SettingsAction {
     /// "Retry" under Default model: read a signed-in ChatGPT plan's models again, which
     /// could not be read.
     RetryPlanModels(String),
+    /// The ChatGPT plan card's "Let ChatGPT search the web": `[providers.<id>]
+    /// web_search` (a built-in slot gets its `type` first, as for `hide`).
+    PlanSearch {
+        provider: String,
+        on: bool,
+    },
     /// A provider's "Models" menu: show `model` in the pickers or not
     /// (`[providers.<id>] hide`; plan-frontier 5.4).
     HideModel {
@@ -2993,6 +3032,19 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             })],
             None => Vec::new(),
         },
+        A::PlanSearch { provider, on } => {
+            let kind = format!("providers.{provider}.type");
+            let mut out = Vec::new();
+            if s.str(&kind).is_none() && BUILT_IN_TYPES.contains(&provider.as_str()) {
+                out.extend(set(m, kind, Value::String(provider.clone())));
+            }
+            out.extend(set(
+                m,
+                format!("providers.{provider}.web_search"),
+                Value::Bool(on),
+            ));
+            out
+        }
         A::HideModel {
             provider,
             model,
@@ -3150,6 +3202,7 @@ fn put_account(s: &mut Settings, provider: &str, account: AccountInfo) {
     match s.accounts.iter_mut().find(|a| a.provider == provider) {
         Some(row) => row.account = account,
         None => s.accounts.push(AccountRow {
+            search_refused: Vec::new(),
             provider: provider.to_string(),
             account,
             stored: None,
@@ -4271,6 +4324,7 @@ mod tests {
     }
     fn chatgpt_row(state: SignInState, plan: bool) -> AccountRow {
         AccountRow {
+            search_refused: Vec::new(),
             provider: CHATGPT.into(),
             account: ada(state, plan),
             stored: (state == SignInState::SignedIn).then_some(KeyFrom::Keychain),
@@ -4337,6 +4391,60 @@ mod tests {
         assert!(!m.settings.can_register_again(CHATGPT));
     }
 
+    #[test]
+    fn the_plan_cards_search_toggle_writes_its_setting_and_says_what_was_refused() {
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        assert!(!m.settings.plan_search(CHATGPT), "off by default");
+        assert_eq!(m.settings.plan_search_refused(CHATGPT), None);
+        let fx = act(
+            &mut m,
+            SettingsAction::PlanSearch {
+                provider: CHATGPT.into(),
+                on: true,
+            },
+        );
+        // The built-in slot gets its type first, as `hide` does.
+        assert_eq!(
+            fx,
+            [
+                Effect::Settings(SettingsEffect::Set {
+                    key: "providers.chatgpt.type".into(),
+                    value: json!("chatgpt"),
+                }),
+                Effect::Settings(SettingsEffect::Set {
+                    key: "providers.chatgpt.web_search".into(),
+                    value: json!(true),
+                }),
+            ]
+        );
+        assert!(m.settings.plan_search(CHATGPT), "shown at once");
+        let fx = act(
+            &mut m,
+            SettingsAction::PlanSearch {
+                provider: CHATGPT.into(),
+                on: false,
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: "providers.chatgpt.web_search".into(),
+                value: json!(false),
+            })]
+        );
+        let mut row = chatgpt_row(SignInState::SignedIn, true);
+        row.search_refused = vec!["gpt-6-luna".into()];
+        let m = with_account(row);
+        assert_eq!(
+            m.settings.plan_search_refused(CHATGPT).as_deref(),
+            Some("ChatGPT plan: web search is not available for gpt-6-luna.")
+        );
+        assert_eq!(
+            search_refused_line(&["a".into(), "b".into(), "c".into()]).as_deref(),
+            Some("ChatGPT plan: web search is not available for a, b and c.")
+        );
+    }
+
     /// Each state of an account row says what the plan says.
     #[test]
     fn every_account_state_has_its_line() {
@@ -4367,6 +4475,7 @@ mod tests {
         out(
             &mut m,
             SettingsOutcome::Accounts(vec![AccountRow {
+                search_refused: Vec::new(),
                 provider: "chatgpt-work".into(),
                 account: AccountInfo {
                     label: Some("ada@work.example (chatgpt-work)".into()),

@@ -59,6 +59,21 @@ impl FileRefusals {
 
     /// What the file holds for this version of LOW; empty when it is missing, does not
     /// parse or was written by another version.
+    /// The models `provider` refused `field` for (not the route-wide `*`), sorted.
+    pub fn models_refusing(&self, provider: &str, field: &str) -> Vec<String> {
+        self.read()
+            .refused
+            .get(provider)
+            .map(|models| {
+                models
+                    .iter()
+                    .filter(|(m, f)| m.as_str() != "*" && f.contains(field))
+                    .map(|(m, _)| m.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     fn read(&self) -> Store {
         read(&self.path)
             .filter(|s| s.version == VERSION)
@@ -148,6 +163,19 @@ mod tests {
         assert!(b.load("chatgpt", "gpt-6.2-sol").is_empty());
         let text = std::fs::read_to_string(b.path()).unwrap();
         assert!(text.contains(&format!("version = \"{VERSION}\"")), "{text}");
+    }
+
+    #[test]
+    fn the_models_that_refused_a_field_are_listed() {
+        let p = paths("models");
+        let s = FileRefusals::new(&p);
+        assert!(s.models_refusing("chatgpt", "web_search").is_empty());
+        s.remember("chatgpt", "gpt-6-luna", "web_search");
+        s.remember("chatgpt", "gpt-6.2-sol", "include");
+        s.remember("chatgpt", "*", "web_search");
+        s.remember("work", "gpt-6.2-sol", "web_search");
+        assert_eq!(s.models_refusing("chatgpt", "web_search"), ["gpt-6-luna"]);
+        assert_eq!(s.models_refusing("work", "web_search"), ["gpt-6.2-sol"]);
     }
 
     #[test]

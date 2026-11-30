@@ -423,6 +423,11 @@ pub struct Shown {
     /// A user message's attached images, counted: the bubble's image chips.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub images: u32,
+    /// An answer's cited pages (Anthropic's `citations`, OpenAI's `url_citation`
+    /// annotations), once per URL in the order first cited: the "Sources" row under it.
+    /// Never sent back to the provider.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::WebSource>,
 }
 
 impl Shown {
@@ -434,6 +439,7 @@ impl Shown {
             && self.notes.is_empty()
             && self.steer.is_none()
             && self.images == 0
+            && self.sources.is_empty()
     }
 
     /// The content block at `index` is a progress note.

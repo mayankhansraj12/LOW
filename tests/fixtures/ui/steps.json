@@ -790,6 +790,91 @@
           }
         }
       ]
+    },
+    {
+      "about": "Searches the provider ran come as finished tool cells titled `web_search <query>` before the answer's text: a step titled \"Searched the web\" (\"Searched the web 2 times\"), the answer after it as prose.",
+      "cells": [
+        {
+          "kind": "user",
+          "text": "What changed in the Rust 2027 edition?"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "5 results",
+            "ok": true
+          },
+          "title": "web_search rust 2027 edition release"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "search limit reached",
+            "ok": false
+          },
+          "title": "web_search rust 2027 gen blocks"
+        },
+        {
+          "kind": "assistant",
+          "text": "Rust 2027 is out."
+        },
+        {
+          "kind": "user",
+          "text": "And one more?"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "1 result",
+            "ok": true
+          },
+          "title": "web_search rust 2027 closures"
+        },
+        {
+          "kind": "assistant",
+          "text": "Closures capture by field."
+        }
+      ],
+      "name": "web searches",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 2,
+            "cells": [
+              1,
+              2
+            ],
+            "elapsed_ms": 0,
+            "meta": "2 actions",
+            "state": "failed",
+            "title": "Searched the web 2 times"
+          }
+        },
+        {
+          "cell": 3
+        },
+        {
+          "cell": 4
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              5
+            ],
+            "elapsed_ms": 0,
+            "meta": "1 action",
+            "state": "done",
+            "title": "Searched the web"
+          }
+        },
+        {
+          "cell": 6
+        }
+      ]
     }
   ]
 }

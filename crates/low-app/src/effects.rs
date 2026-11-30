@@ -719,6 +719,7 @@ fn account_rows(cfg: &low_core::config::Config, keys: &low_core::secrets::Keys) 
     settings::account_status(cfg, keys)
         .into_iter()
         .map(|(provider, account, source)| AccountRow {
+            search_refused: settings::search_refused(keys.paths(), &provider),
             provider,
             account,
             stored: source.map(|s| match s {

@@ -252,7 +252,33 @@ enum Screens {
             $0.window.setSidebar(true)
             $0.window.setInspector(true)
         }
+        // 13. A turn that searched the web: its step and its first search opened, so the
+        // results show as links, and the answer's Sources under it.
+        for name in ["mac-search-step", "mac-light-search-step"] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: window, band: band(theme)) {
+                    let app = try await screen("search", theme: theme)
+                    app.window.setSidebar(true)
+                    app.window.setInspector(false)
+                    try openSearch(app)
+                    app.windowResized(to: Double(window.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
         return out
+    }
+
+    /// Open the step of the session's first web search, and that search's row.
+    static func openSearch(_ app: AppModel) throws {
+        let id = try require(app.selection, "a session on screen")
+        let transcript = try require(app.sessions.model(for: id)?.transcript, "its transcript")
+        let search = try require(
+            transcript.cells.first { $0.search != nil }, "a web search in the transcript")
+        for case .step(let step) in transcript.rows where step.cells.contains(search.index) {
+            if !transcript.isOpen(step: step) { transcript.toggle(step: step) }
+        }
+        transcript.setOpen(search, true)
     }
 
     /// A built-in theme's `background`, the header band's fill.

@@ -2332,6 +2332,59 @@
       ],
       "session_totals": "12 requests · 120K input · 0 % cached · 4K output · 2 min · No price for this model",
       "spoken": "Requests 12, Input 120,000, Cached 0 %, Output 4,000, Time 2 min, Cost no price"
+    },
+    {
+      "case": "a session that searched the web",
+      "summary": "by_model",
+      "row": 0,
+      "patch": {
+        "rows": [
+          {
+            "usage": {
+              "web_searches": 3
+            }
+          },
+          null,
+          null,
+          null
+        ]
+      },
+      "reprice": false,
+      "merged": false,
+      "cells": [
+        {
+          "column": "Requests",
+          "recorded": null,
+          "text": "289"
+        },
+        {
+          "column": "Input",
+          "recorded": null,
+          "text": "3,281,000"
+        },
+        {
+          "column": "Cached",
+          "recorded": null,
+          "text": "94 %"
+        },
+        {
+          "column": "Output",
+          "recorded": null,
+          "text": "52,000"
+        },
+        {
+          "column": "Time",
+          "recorded": null,
+          "text": "58 min"
+        },
+        {
+          "column": "Cost",
+          "recorded": null,
+          "text": "$2.45"
+        }
+      ],
+      "session_totals": "289 requests · 3.3M input · 94 % cached · 52K output · 58 min · $2.45 · 3 web searches",
+      "spoken": "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45"
     }
   ],
   "request_cells": [

@@ -64,6 +64,12 @@ pub struct Cell {
     /// A user cell the user steered the running turn with ("Send now", `Shown.steer`): it
     /// sits after the step's tool results and cannot be rewound to on its own.
     pub steered: bool,
+    /// Tool cells: a web search the provider ran ([`crate::search`]), drawn as "Searched the
+    /// web · query · 5 results" with its results as links. `None` for other cells.
+    pub search: Option<low_types::WebSearch>,
+    /// Assistant cells: the pages the answer cited (`Shown.sources`), the "Sources" row
+    /// under it. Empty for other cells.
+    pub sources: Vec<low_types::WebSource>,
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
     /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
@@ -147,6 +153,8 @@ impl Cell {
             handle: None,
             images: 0,
             steered: false,
+            search: None,
+            sources: Vec::new(),
             open_line: false,
             md_tail: markdown::Tail::default(),
         }
@@ -430,6 +438,11 @@ impl AppState {
                 CellKind::Divider,
                 "earlier conversation compacted",
             )),
+            Origin::Assistant
+                if !low_types::search::web_searches(&item.message.content).is_empty() =>
+            {
+                self.replay_searched(item)
+            }
             Origin::Assistant => {
                 self.note_calls(item);
                 let mut timed = item.shown.reasoning_ms.iter().copied();
@@ -450,6 +463,7 @@ impl AppState {
                         ContentBlock::Text { text } if !text.trim().is_empty() => {
                             let mut c = Cell::new(CellKind::Assistant, text.clone());
                             c.handle = Some(Handle::turn(item.turn));
+                            c.sources = item.shown.sources.clone();
                             self.push(c)
                         }
                         ContentBlock::ToolUse {
@@ -481,6 +495,68 @@ impl AppState {
             }
             Origin::Reminder | Origin::Pin | Origin::Control => {}
         }
+    }
+
+    /// An answer with web searches, replayed as it was shown live: its reasoning, notes and
+    /// calls in order, and its text in one cell (the provider splits it around the searches
+    /// and their citations), the searches just before it, the sources on it.
+    fn replay_searched(&mut self, item: &low_types::TranscriptItem) {
+        self.note_calls(item);
+        let mut searches: Vec<low_types::WebSearch> =
+            low_types::search::web_searches(&item.message.content)
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect();
+        let mut timed = item.shown.reasoning_ms.iter().copied();
+        let mut text = String::new();
+        let flush = |me: &mut Self, text: &mut String, searches: &mut Vec<low_types::WebSearch>| {
+            for s in searches.drain(..) {
+                me.push(crate::search::cell(&s));
+            }
+            let t = std::mem::take(text);
+            if !t.trim().is_empty() {
+                let mut c = Cell::new(CellKind::Assistant, t);
+                c.handle = Some(Handle::turn(item.turn));
+                c.sources = item.shown.sources.clone();
+                me.push(c);
+            }
+        };
+        for (at, b) in item.message.content.iter().enumerate() {
+            match b {
+                ContentBlock::Text { text: t } => text.push_str(t),
+                ContentBlock::Opaque { .. } => {}
+                ContentBlock::Thinking { text: t, .. } => {
+                    let ms = timed.next();
+                    if !t.trim().is_empty() {
+                        let kind = match item.shown.is_note(at) {
+                            true => CellKind::Note,
+                            false => CellKind::Thinking,
+                        };
+                        let mut c = Cell::new(kind, t.clone());
+                        c.elapsed_ms = ms;
+                        self.push(c);
+                    }
+                }
+                ContentBlock::ToolUse {
+                    id, name, input, ..
+                } => {
+                    flush(self, &mut text, &mut searches);
+                    let kept = item.shown.tools.iter().find(|t| t.call == *id);
+                    let mut c = Cell::new(CellKind::Tool, "");
+                    c.title = kept.map_or_else(
+                        || low_types::tool_title(name, input),
+                        |t| t.summary.title.clone(),
+                    );
+                    c.summary = kept.map(|t| t.summary.clone());
+                    c.label = kept.and_then(|t| t.label.clone());
+                    c.handle = self.call_handle(id);
+                    c.call = Some(id.clone());
+                    self.push(c);
+                }
+                _ => {}
+            }
+        }
+        flush(self, &mut text, &mut searches);
     }
 
     /// Learn the tool calls of an answer, in order, for their handles; a new turn starts
@@ -641,6 +717,16 @@ impl AppState {
                         self.push(c);
                         self.set_phase(Phase::Thinking);
                     }
+                    // The answer's text goes on in the cell it streams into when nothing came
+                    // between (a provider splits it around web searches and citations).
+                    BlockKind::Text
+                        if self
+                            .cells
+                            .last()
+                            .is_some_and(|c| c.kind == CellKind::Assistant && c.streaming) =>
+                    {
+                        self.set_phase(Phase::Writing)
+                    }
                     BlockKind::Text => {
                         let mut c = Cell::new(CellKind::Assistant, "");
                         c.streaming = true;
@@ -743,10 +829,29 @@ impl AppState {
                             self.push(Cell::new(CellKind::Note, note));
                         }
                     }
+                    // The searches the provider ran, as steps just before the answer's text.
+                    let searches = low_types::search::web_searches(&item.message.content);
+                    if !searches.is_empty() {
+                        let last = streamed.filter(|&i| i + 1 == self.cells.len());
+                        let moved = last.map(|_| self.cells.pop().expect("the last cell"));
+                        for (_, s) in &searches {
+                            self.push(crate::search::cell(s));
+                        }
+                        if let Some(c) = moved {
+                            self.push(c);
+                            streamed = Some(self.cells.len() - 1);
+                        }
+                    }
                     if !saw_text && !text.trim().is_empty() {
                         let mut c = Cell::new(CellKind::Assistant, text);
                         c.handle = Some(Handle::turn(item.turn));
+                        c.sources = item.shown.sources.clone();
                         self.push(c);
+                    } else if let Some(i) = streamed
+                        && !item.shown.sources.is_empty()
+                    {
+                        self.cells[i].sources = item.shown.sources.clone();
+                        self.bump(i);
                     }
                 }
                 Origin::ToolResults => {
@@ -2302,5 +2407,115 @@ mod tests {
         s.apply(&Event::ItemCommitted(narrated()));
         let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
         assert_eq!(kinds, [CellKind::Thinking, CellKind::Note]);
+    }
+
+    /// An Anthropic answer that searched once: text before, the call and its two results,
+    /// then the text in two blocks (split at a citation), citing two pages.
+    fn searched() -> TranscriptItem {
+        let opaque = |raw: serde_json::Value| ContentBlock::Opaque {
+            origin: low_types::ProviderKind::Anthropic,
+            raw: raw.to_string(),
+        };
+        let mut it = item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![
+                    ContentBlock::Text {
+                        text: "Let me check. ".into(),
+                    },
+                    opaque(
+                        serde_json::json!({"type": "server_tool_use", "id": "srvtoolu_1",
+                        "name": "web_search", "input": {"query": "rust 2027 edition"}}),
+                    ),
+                    opaque(serde_json::json!({"type": "web_search_tool_result",
+                        "tool_use_id": "srvtoolu_1", "content": [
+                            {"type": "web_search_result", "url": "https://blog.rust-lang.org/a",
+                             "title": "Rust 2027"},
+                            {"type": "web_search_result", "url": "https://lwn.net/b",
+                             "title": "LWN"}]})),
+                    ContentBlock::Text {
+                        text: "Rust 2027 is out".into(),
+                    },
+                    ContentBlock::Text {
+                        text: ", with a new edition.".into(),
+                    },
+                ],
+            ),
+        );
+        it.shown.sources = vec![low_types::WebSource::new(
+            "https://blog.rust-lang.org/a",
+            "Rust 2027",
+        )];
+        it
+    }
+
+    fn shape(s: &AppState) -> Vec<(CellKind, String)> {
+        s.cells
+            .iter()
+            .map(|c| {
+                let what = match &c.search {
+                    Some(w) => crate::search::line(w),
+                    None => c.text.clone(),
+                };
+                (c.kind, what)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_web_search_is_a_step_before_the_answer_live_and_replayed() {
+        let expected = vec![
+            (
+                CellKind::Tool,
+                "Searched the web · rust 2027 edition · 2 results".to_string(),
+            ),
+            (
+                CellKind::Assistant,
+                "Let me check. Rust 2027 is out, with a new edition.".to_string(),
+            ),
+        ];
+        // Live: the text blocks stream into one cell; the search comes with the answer.
+        let mut live = AppState::new(&snap(), false);
+        live.apply(&Event::TurnStarted { turn: 1 });
+        for (index, text) in [
+            (0, "Let me check. "),
+            (3, "Rust 2027 is out"),
+            (4, ", with a new edition."),
+        ] {
+            live.apply(&Event::BlockStart {
+                index,
+                kind: BlockKind::Text,
+                note: false,
+            });
+            live.apply(&Event::TextDelta {
+                index,
+                text: text.into(),
+            });
+        }
+        assert_eq!(live.cells.len(), 1, "one answer cell while it streams");
+        live.apply(&Event::ItemCommitted(searched()));
+        assert_eq!(shape(&live), expected);
+        let answer = live.cells.last().unwrap();
+        assert!(!answer.streaming);
+        assert_eq!(answer.sources.len(), 1);
+        // Replayed from the session log: the same.
+        let mut snapshot = snap();
+        snapshot.items = vec![searched()];
+        let replayed = AppState::new(&snapshot, false);
+        assert_eq!(shape(&replayed), expected);
+        assert_eq!(replayed.cells[1].sources, answer.sources);
+        let search = replayed.cells[0].search.as_ref().unwrap();
+        assert_eq!(search.results.as_ref().unwrap()[1].domain(), "lwn.net");
+        // In the Steps view it is a step of its own, then the answer as prose.
+        let rows = crate::group::steps(&live.cells, None, false);
+        match &rows[0] {
+            crate::group::StepRow::Step(step) => {
+                assert_eq!(step.title, "Searched the web");
+                assert_eq!(step.cells, [0]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(rows[1], crate::group::StepRow::Cell(1));
     }
 }

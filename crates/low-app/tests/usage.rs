@@ -1130,6 +1130,7 @@ fn the_status_line_and_the_inspector_say_who_pays() {
     // Input tokens with the cached part, cache writes and reasoning when there are some.
     let mut st = stats(0.042, 0);
     st.usage = low_types::Usage {
+        web_searches: 0,
         cache_write_reported: None,
         input: 900,
         cache_read: 48_000,

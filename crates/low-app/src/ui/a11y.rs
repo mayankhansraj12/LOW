@@ -284,9 +284,17 @@ pub mod names {
     pub const ADD_A_PROVIDER: &str = "Add a provider";
     /// A Discover model's look-up of its files.
     pub const LOOK_UP_HF: &str = "Look up on Hugging Face";
+    /// A web search's row in the transcript (`low_view::search`).
+    pub const WEB_SEARCH: &str = low_view::search::A11Y_ROW;
+    /// One of a web search's results, a link.
+    pub const WEB_RESULT: &str = low_view::search::A11Y_RESULT;
+    /// The pages an answer cited (a group).
+    pub const SOURCES: &str = low_view::search::A11Y_SOURCES;
+    /// One of them, a link.
+    pub const SOURCE: &str = low_view::search::A11Y_SOURCE;
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 167] = [
+    pub const ALL: [&str; 171] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -454,6 +462,10 @@ pub mod names {
         ABOUT_ROW,
         ADD_A_PROVIDER,
         LOOK_UP_HF,
+        WEB_SEARCH,
+        WEB_RESULT,
+        SOURCES,
+        SOURCE,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is

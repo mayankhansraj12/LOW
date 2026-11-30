@@ -318,9 +318,30 @@ ignored, so the sign-in's token only ever goes to OpenAI. `models` is honoured: 
 (`http://127.0.0.1:<port>/auth/callback`). Without it the system picks a free one. The
 sign-in waits ten minutes for the browser.
 
+**Web search on the plan** is off until you turn it on for the provider (the app's
+Settings › Providers › "Let ChatGPT search the web" writes it):
+
+```toml
+[providers.chatgpt]
+web_search = true    # offer ChatGPT's own web search; the default is false
+```
+
+Then LOW offers the plan's built-in `web_search` tool where `[tools] web_search`, the
+session's profile and your permission rules allow it, as for other cloud models. The plan's
+model list does not say which models take hosted tools, so the setting alone decides. If
+the plan route refuses the tool for a model (an HTTP 400 that names `tools`,
+`web_search` or a hosted tool), LOW sends the same turn again once without it, notes
+"ChatGPT plan: web search is not available for this model.", and remembers that per
+provider and model in `<state>/refusals.toml`, so later requests and sessions leave it out
+(the plan's card in Settings says so). Like `[tools] web_search` it is fixed for a context
+epoch. Each search shows in the transcript as a step ("Searched the web · query"), and the
+answer's cited pages as a "Sources" row. Any other provider takes `web_search = false` to
+turn its search off.
+
 **Limits of the plan route.** No output cap, sampling settings or exact token counting
 (context use is an estimate); no server-side conversation state or background mode;
-no hosted tools (web search, file search, code interpreter and the like); no audio,
+no hosted tools but web search, which is opt-in (file search, code interpreter and the
+like); no audio,
 video or file uploads; no cost display; effort levels low, medium and high only (higher
 levels send high); and no sign-in on a computer without a browser.
 
@@ -562,9 +583,14 @@ web_search = true   # offer the provider's own web search to cloud models
 ```
 
 Only to cloud models that offer it and whose profile allows it, never to local models,
-and not on the ChatGPT plan route for now; a `deny = ["web_search"]` rule also turns it
-off. It is fixed for a context epoch, so a change takes effect from the next one (a
-compaction, `/clear`, a change of model) and the cache is kept ([context.md](context.md)).
+and on the ChatGPT plan route only with `[providers.<id>] web_search = true` (see [ChatGPT
+plan](#chatgpt-plan)); `[providers.<id>] web_search = false` turns it off for any other
+provider, and a `deny = ["web_search"]` rule turns it off everywhere. It is fixed for a
+context epoch, so a change takes effect from the next one (a compaction, `/clear`, a change
+of model) and the cache is kept ([context.md](context.md)). Every search the provider runs
+shows in the transcript as a step ("Searched the web · rust 2027 edition · 5 results",
+which opens to the results as links), and the pages an answer cited as a "Sources" row
+under it; the usage record counts them (`web_searches`).
 
 ## `[usage]` and `[[prices]]`
 

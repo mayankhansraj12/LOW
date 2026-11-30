@@ -22,6 +22,9 @@
 //!   changed file, which the Changes tab opens on. Terminal adds `term.open` (a frame with
 //!   the session's header row only).
 //! - settings-providers: `settings.get` and `keys.status`.
+//! - search (`search.jsonl`, not a mockup screen): the workspace screen with
+//!   `low_view::fixtures::search_session()` attached instead, a turn that searched the
+//!   web, for the captures of the search step.
 //!
 //! What the user does on a screen is not a message, and each app does it itself after the
 //! replay: open the inspector on Changes (all three session screens), switch to the
@@ -147,6 +150,8 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
     };
     let assistant = kind == CellKind::Assistant;
     Cell {
+        search: c.search.clone().map(Box::new),
+        sources: c.sources.clone().into_boxed_slice(),
         // `#1`, `#1.2`: as the host's session view writes them (`state.rs` handles).
         handle: c.handle.map(|h| h.to_string()),
         images: c.images,
@@ -335,8 +340,20 @@ fn value<T: serde::Serialize>(t: &T) -> Value {
 }
 
 /// What `screen` holds, in bridge form.
+/// The workspace screen with the search step's session on it
+/// (`low_view::fixtures::search_session`): `screens/search.jsonl`, for the captures of a
+/// web search in both apps.
+pub const SEARCH: &str = "search";
+
 fn lines(screen: Screen) -> Vec<Value> {
-    let state = fixtures::screen(screen);
+    lines_of(screen, None)
+}
+
+fn lines_of(screen: Screen, session: Option<AppState>) -> Vec<Value> {
+    let mut state = fixtures::screen(screen);
+    if let Some(s) = session {
+        state.session = Some(s);
+    }
     let m = &state.model;
     let mut out = Vec::new();
     let mut id = 0u64;
@@ -503,8 +520,20 @@ fn lines(screen: Screen) -> Vec<Value> {
 }
 
 fn text(screen: Screen) -> String {
+    text_of(lines(screen))
+}
+
+/// `screens/search.jsonl`: the workspace screen with the search step's session.
+fn search_text() -> String {
+    text_of(lines_of(
+        Screen::Workspace,
+        Some(fixtures::search_session()),
+    ))
+}
+
+fn text_of(lines: Vec<Value>) -> String {
     let mut s = String::new();
-    for l in lines(screen) {
+    for l in lines {
         // `dir`, then `note`, then `msg`, as the bridge fixtures write them.
         let note = l
             .get("note")
@@ -520,13 +549,22 @@ fn text(screen: Screen) -> String {
 
 /// The files in `dir` that are not what the generator writes.
 pub fn differences(dir: &Path) -> Vec<String> {
-    Screen::ALL
+    files(dir)
         .into_iter()
-        .map(|screen| dir.join(format!("{}.jsonl", screen.name())))
-        .zip(Screen::ALL.map(text))
         .filter(|(file, want)| std::fs::read_to_string(file).ok().as_deref() != Some(want))
         .map(|(file, _)| file.display().to_string())
         .collect()
+}
+
+/// Every file written, and what it holds.
+fn files(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out: Vec<(PathBuf, String)> = Screen::ALL
+        .into_iter()
+        .map(|screen| dir.join(format!("{}.jsonl", screen.name())))
+        .zip(Screen::ALL.map(text))
+        .collect();
+    out.push((dir.join(format!("{SEARCH}.jsonl")), search_text()));
+    out
 }
 
 /// Where the files are kept.
@@ -556,10 +594,8 @@ fn main() -> ExitCode {
         }
     }
     if !check {
-        for screen in Screen::ALL {
-            let file = out.join(format!("{}.jsonl", screen.name()));
-            let written =
-                std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, text(screen)));
+        for (file, text) in files(&out) {
+            let written = std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, text));
             if let Err(e) = written {
                 eprintln!("ui_fixtures: {}: {e}", file.display());
                 return ExitCode::FAILURE;

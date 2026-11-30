@@ -385,6 +385,22 @@ fn trace_tool(
     pal: &Palette,
     out: &mut Vec<Line<'static>>,
 ) {
+    // A web search: one line, "⌕ searched the web · query · 5 results"; opened (Ctrl+O),
+    // its results.
+    if let Some(search) = &cell.search {
+        let st = if search.failed() {
+            pal.error_quiet()
+        } else {
+            pal.muted()
+        };
+        let line = low_view::search::tui_line(search);
+        out.push(Line::from(vec![
+            s(RAIL, pal.border_subtle()),
+            s(clip(&line, width.saturating_sub(RAIL.width())), st),
+        ]));
+        output_lines(cell, width, pal, RAIL_OUT, out);
+        return;
+    }
     let state = match group::tool_state(cell, None) {
         ToolState::Running if waiting => ToolState::Waiting,
         state => state,
@@ -552,6 +568,18 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
             } else {
                 out.extend(md_lines(&cell.md, width, pal));
             }
+            // The pages it cited, by domain.
+            let domains: Vec<&str> = low_view::search::source_domains(&cell.sources)
+                .into_iter()
+                .map(|(d, _)| d)
+                .collect();
+            if !domains.is_empty() {
+                let line = format!("{} · {}", low_view::search::SOURCES, domains.join(" · "));
+                out.push(Line::from(vec![
+                    s("  ", pal.muted()),
+                    s(clip(&line, width.saturating_sub(2)), pal.muted()),
+                ]));
+            }
         }
         CellKind::Thinking => {
             let words = cell.text.split_whitespace().count();
@@ -589,6 +617,27 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
                 vec![s("  ", pal.muted())],
                 vec![s("  ", pal.muted())],
             ));
+        }
+        CellKind::Tool if cell.search.is_some() => {
+            let search = cell.search.as_ref().expect("a search");
+            let st = if search.failed() {
+                pal.error_quiet()
+            } else {
+                pal.muted()
+            };
+            let line = low_view::search::tui_line(search);
+            out.push(Line::from(vec![
+                s("  ", st),
+                s(clip(&line, width.saturating_sub(2)), st),
+            ]));
+            if cell.expanded {
+                for l in cell.text.lines() {
+                    out.push(Line::from(vec![
+                        s("    ", pal.quiet()),
+                        s(clip(l, width.saturating_sub(4)), pal.quiet()),
+                    ]));
+                }
+            }
         }
         CellKind::Tool => {
             let title_style = pal.tool();
@@ -1752,6 +1801,51 @@ mod tests {
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect()
+    }
+
+    #[test]
+    fn a_web_search_is_one_line_and_an_answer_names_its_sources() {
+        let pal = Palette::new(low_view::theme::low_dark());
+        use low_types::{WebSearch, WebSource};
+        let found = WebSearch {
+            id: "s1".into(),
+            query: "rust 2027 edition release".into(),
+            results: Some(
+                (0..5)
+                    .map(|i| WebSource::new(format!("https://a{i}.org/"), "A"))
+                    .collect(),
+            ),
+            error: None,
+        };
+        let failed = WebSearch {
+            id: "s2".into(),
+            query: "rust 2027 gen blocks".into(),
+            results: None,
+            error: Some("search limit reached".into()),
+        };
+        let mut out = Vec::new();
+        for s in [&found, &failed] {
+            trace_tool(&low_view::search::cell(s), false, 100, &pal, &mut out);
+        }
+        assert_eq!(
+            text(&out),
+            [
+                "  │ ⌕ searched the web · rust 2027 edition release · 5 results",
+                "  │ ⌕ web search failed · search limit reached",
+            ]
+        );
+        let mut answer = Cell::new(CellKind::Assistant, "Rust 2027 is out.");
+        answer.md = low_view::markdown::parse(&answer.text);
+        answer.sources = vec![
+            WebSource::new("https://blog.rust-lang.org/a", "A"),
+            WebSource::new("https://www.lwn.net/b", "B"),
+            WebSource::new("https://blog.rust-lang.org/c", "C"),
+        ];
+        let lines = text(&own_lines(&answer, 100, &pal, false));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("  Sources · blog.rust-lang.org · lwn.net")
+        );
     }
 
     #[test]

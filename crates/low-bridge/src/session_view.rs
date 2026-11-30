@@ -139,6 +139,8 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         lines: (kind == CellKind::Tool && !streaming(c, ov) && c.text.len() > TOOL_TEXT_TAIL)
             .then_some(c.lines),
         label: c.label.clone(),
+        search: c.search.clone().map(Box::new),
+        sources: c.sources.clone().into_boxed_slice(),
     }
 }
 
@@ -1431,6 +1433,91 @@ mod tests {
                 (CellKind::Tool, None, Some("Run the tests")),
             ]
         );
+    }
+
+    #[test]
+    fn a_web_search_goes_out_as_a_tool_cell_before_its_answer_with_the_sources() {
+        let opaque = |raw: serde_json::Value| ContentBlock::Opaque {
+            origin: ProviderKind::Anthropic,
+            raw: raw.to_string(),
+        };
+        let mut a = answer(
+            1,
+            vec![
+                opaque(
+                    serde_json::json!({"type": "server_tool_use", "id": "srvtoolu_1",
+                    "name": "web_search", "input": {"query": "rust 2027"}}),
+                ),
+                opaque(serde_json::json!({"type": "web_search_tool_result",
+                    "tool_use_id": "srvtoolu_1", "content": [{"type": "web_search_result",
+                    "url": "https://blog.rust-lang.org/a", "title": "Rust 2027"}]})),
+                ContentBlock::Text {
+                    text: "Rust 2027 is out.".into(),
+                },
+            ],
+            Vec::new(),
+        );
+        a.shown.sources = vec![low_types::WebSource::new(
+            "https://blog.rust-lang.org/a",
+            "Rust 2027",
+        )];
+        // Live: the answer streams, then comes whole with its search.
+        let (mut v, _) = SessionView::new(&snapshot(Vec::new()), 100);
+        v.apply(&Event::TurnStarted { turn: 1 });
+        v.apply(&Event::BlockStart {
+            index: 2,
+            kind: low_types::BlockKind::Text,
+            note: false,
+        });
+        v.apply(&Event::TextDelta {
+            index: 2,
+            text: "Rust 2027 is out.".into(),
+        });
+        let _ = v.update();
+        v.apply(&Event::ItemCommitted(a.clone()));
+        let u = v.update().expect("an update");
+        let puts: Vec<&Cell> = u
+            .cells
+            .iter()
+            .filter_map(|p| match p {
+                CellPatch::Put { cell } => Some(cell),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(puts.len(), 2, "{:?}", u.cells);
+        assert_eq!(puts[0].index, 0);
+        assert_eq!(puts[0].kind, CellKind::Tool);
+        assert_eq!(puts[0].title, "web_search rust 2027");
+        let search = puts[0].search.as_ref().unwrap();
+        assert_eq!(
+            search.results.as_ref().unwrap()[0].url,
+            "https://blog.rust-lang.org/a"
+        );
+        assert_eq!(puts[1].index, 1);
+        assert_eq!(puts[1].kind, CellKind::Assistant);
+        assert_eq!(*puts[1].sources, *a.shown.sources);
+        assert!(!puts[1].streaming);
+        let live = v.wire_cells();
+        // Replayed: the same cells.
+        let (mut r, _) = SessionView::new(&snapshot(vec![a]), 100);
+        let replayed = r.wire_cells();
+        let strip = |cells: Vec<Cell>| -> Vec<Cell> {
+            cells
+                .into_iter()
+                .map(|mut c| {
+                    c.version = 0;
+                    c.handle = None;
+                    c
+                })
+                .collect()
+        };
+        assert_eq!(strip(live), strip(replayed));
+        // On the wire, the fields as the protocol names them.
+        let json = serde_json::to_value(puts[0]).unwrap();
+        assert_eq!(json["search"]["query"], "rust 2027");
+        assert_eq!(json["search"]["results"][0]["title"], "Rust 2027");
+        assert!(json["search"].get("error").is_none());
+        assert!(json.get("sources").is_none());
     }
 
     #[test]

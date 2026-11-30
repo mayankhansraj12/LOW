@@ -170,6 +170,8 @@ pub struct ToolLayout {
     pub foot: Option<Foot>,
     pub height: f32,
     pub output: bool,
+    /// A web search opened: its results, drawn as links, and how high their list is.
+    pub results: Option<(Vec<low_types::WebSource>, f32)>,
 }
 
 /// The output of an `edit` or `write`: a unified diff.
@@ -204,7 +206,28 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
         foot: None,
         height: row,
         output,
+        results: None,
     };
+    // A web search: "Searched the web · query · 5 results", which opens to its results.
+    if let Some(s) = &cell.search {
+        let results = s.results.clone().unwrap_or_default();
+        out.verb = low_view::search::name(s).to_string();
+        out.argument = if s.failed() {
+            String::new()
+        } else {
+            s.query.trim().to_string()
+        };
+        out.output = !results.is_empty();
+        if open.is_open() && out.output {
+            let line = look.tokens().stroke.hairline;
+            let h = super::search::results_height(look, results.len());
+            out.height = line + HEADER + line + BODY_TOP + h + BODY_BOTTOM + line;
+            out.results = Some((results, h));
+        } else {
+            out.open = Open::Closed;
+        }
+        return out;
+    }
     if !open.is_open() {
         return out;
     }
@@ -380,6 +403,9 @@ pub struct RowFacts<'a> {
     /// The focus pull (plan-frontier 1.2): 0 at rest, 1 while its step is hovered or
     /// focused, when the argument lifts from `quiet` to `text_muted`.
     pub lift: f32,
+    /// Words, not a command (a web search, "Searched the web · query · 5 results"): the
+    /// verb in `small` and the parts joined by " · ".
+    pub prose: bool,
 }
 
 /// Draw a tool row (or a card's header, `header`) in `rect`. Returns whether it was used to
@@ -417,9 +443,25 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
     let gs = t.size.fixed.status_glyph;
     paint_glyph(ui, &p, id, f.glyph, pos2(left + GLYPH_COL / 2.0, y), gs);
     let mut x = left + GLYPH_COL + t.space.sp8;
-    let verb = look.layout(ui.ctx(), f.verb, Type::CodeSmall, c.tool, Fit::Extend);
-    p.galley(pos2(x, y - verb.size().y / 2.0), verb.clone(), c.tool);
+    let (verb_type, verb_ink) = if f.prose {
+        (Type::Small, c.text)
+    } else {
+        (Type::CodeSmall, c.tool)
+    };
+    let verb = look.layout(ui.ctx(), f.verb, verb_type, verb_ink, Fit::Extend);
+    p.galley(pos2(x, y - verb.size().y / 2.0), verb.clone(), verb_ink);
     x += verb.size().x + t.space.sp8;
+    // Prose rows put a quiet " · " between their parts.
+    let dot = |x: &mut f32| {
+        if f.prose {
+            let g = look.layout(ui.ctx(), "·", Type::Small, c.quiet, Fit::Extend);
+            p.galley(pos2(*x, y - g.size().y / 2.0), g.clone(), c.quiet);
+            *x += g.size().x + t.space.sp8;
+        }
+    };
+    if !f.argument.is_empty() || !f.details.is_empty() {
+        dot(&mut x);
+    }
     let end = if f.chevron {
         right - CHEVRON - t.space.sp8
     } else {
@@ -433,16 +475,24 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
         f.argument.to_string()
     };
     let quiet = crate::ui::motion::mix(c.quiet, c.text_muted, f.lift);
+    let (arg_type, arg_ink) = if f.prose {
+        (Type::Small, c.text_muted)
+    } else {
+        (Type::CodeSmall, quiet)
+    };
     let arg = look.layout(
         ui.ctx(),
         arg_text,
-        Type::CodeSmall,
-        quiet,
+        arg_type,
+        arg_ink,
         Fit::Truncate(arg_room),
     );
-    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), quiet);
+    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), arg_ink);
     if !f.argument.is_empty() {
         x += arg.size().x + t.space.sp8;
+        if !f.details.is_empty() {
+            dot(&mut x);
+        }
     }
     p.galley(
         pos2(x, y - details.size().y / 2.0),
@@ -597,6 +647,16 @@ pub fn paint(
                 .hline(rect.x_range(), body.bottom() + line / 2.0, stroke);
             out = foot_paint(ui, r, foot, id.with("foot")).or(out);
         }
+    }
+    if let Some((results, h)) = &l.results {
+        let inner = Rect::from_min_size(
+            pos2(
+                rect.left() + line + BODY_LEFT,
+                head.bottom() + line + BODY_TOP,
+            ),
+            vec2(rect.width() - 2.0 * line - BODY_LEFT - BODY_RIGHT, *h),
+        );
+        super::search::paint_results(ui, inner, results, id.with("results"));
     }
     if let Some((galley, view)) = &l.body {
         let body = Rect::from_min_size(
