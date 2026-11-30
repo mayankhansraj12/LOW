@@ -298,21 +298,27 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
             "Small",
             "Coding",
             "Vision",
+            "InternVL3 2B Instruct",
+            "Fits",
+            "from 1.1 GB",
+            "Download",
             "IBM Granite 4.2 3B",
             "Fits",
             "Apache-2.0",
             "from 1.5 GB",
             "Download",
             "PrismML Ternary Bonsai 2 9B",
+            "Qwen3-VL 4B Instruct",
+            "Fits",
             "Qwen3.5 4B",
             "Tight",
             "Download",
-            "10 larger models are hidden: they need more memory than this computer has.",
+            "11 larger models are hidden: they need more memory than this computer has.",
             "Show",
             "Too big",
         ],
     );
-    assert_eq!(count(&h, Role::Button, "Download"), 3);
+    assert_eq!(count(&h, Role::Button, "Download"), 5);
     tab(&mut h, ModelsTab::Activity);
     assert_outline(
         &h,
@@ -358,7 +364,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
             "PrismML Ternary Bonsai 2 9B",
         ],
     );
-    assert_eq!(count(&h, Role::Button, "Download"), 2);
+    assert_eq!(count(&h, Role::Button, "Download"), 4);
     // Its details: the sessions using it and the server's log.
     tab(&mut h, ModelsTab::Library);
     more(&mut h, "granite-4.2-3b", "Details");
@@ -529,7 +535,7 @@ fn verdicts_map_to_the_three_chips() {
         .query_all_by_label("Download")
         .filter(|n| n.accesskit_node().is_disabled())
         .count();
-    assert_eq!(disabled, 10);
+    assert_eq!(disabled, 11);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -563,8 +569,8 @@ fn each_download_state_follows_from_its_job_events() {
     let (fresh, _) = fixture();
     let mut h = harness(Page::new(loaded(fresh, None)));
     tab(&mut h, ModelsTab::Discover);
-    // The first "Download" is the smallest model's.
-    let spec = start_from_catalog(&mut h, 0, 1);
+    // The second "Download" is granite's (the first, InternVL3 2B's, reads images).
+    let spec = start_from_catalog(&mut h, 1, 1);
     assert_eq!(spec, pull("granite-4.2-3b", None));
     // The row's Download is a ring while it downloads.
     assert_outline(
@@ -696,7 +702,8 @@ fn each_download_state_follows_from_its_job_events() {
 
     // Failed: the host's reason; Retry starts it again, Remove forgets it and its part.
     tab(&mut h, ModelsTab::Discover);
-    let other = start_from_catalog(&mut h, 1, 3);
+    let other = start_from_catalog(&mut h, 2, 3);
+    assert_eq!(other, pull("bonsai-2-9b", None));
     tab(&mut h, ModelsTab::Activity);
     host_job(
         &mut h,
@@ -765,7 +772,7 @@ fn cancel_stops_the_job_and_the_row_goes_away() {
     let (fresh, _) = fixture();
     let mut h = harness(Page::new(loaded(fresh, None)));
     tab(&mut h, ModelsTab::Discover);
-    let spec = start_from_catalog(&mut h, 0, 7);
+    let spec = start_from_catalog(&mut h, 1, 7);
     tab(&mut h, ModelsTab::Activity);
     click(&mut h, "Cancel");
     assert_eq!(h.state().effects, [Effect::CancelJob(JobId(7))]);
@@ -1073,7 +1080,7 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
     });
     let mut h = harness(Page::new(m));
     tab(&mut h, ModelsTab::Discover);
-    start_from_catalog(&mut h, 0, 1);
+    start_from_catalog(&mut h, 1, 1);
     tab(&mut h, ModelsTab::Activity);
     let data = serde_json::json!({"model": "local/granite-4.2-3b", "path": "/m/g.gguf",
         "bytes": 2_000_000_000u64, "fetched": 2_000_000_000u64, "source": "x"});

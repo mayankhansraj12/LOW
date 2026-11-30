@@ -611,9 +611,12 @@ pub fn install_command() -> &'static str {
 /// context and the rest of the machine (speed matters more than size on small machines).
 pub fn default_pick(fitting: &[&CatalogModel], budget_mib: u64) -> Option<usize> {
     let room = budget_mib as f64 * 0.6 * 1024.0 * 1024.0 / 1e9;
+    // A model for images is offered, never the default suggestion.
+    let text = |m: &&CatalogModel| !m.tags.iter().any(|t| t == "vision");
     fitting
         .iter()
-        .rposition(|m| m.smallest_gb <= room)
+        .rposition(|m| m.smallest_gb <= room && text(m))
+        .or_else(|| fitting.iter().position(text))
         .or((!fitting.is_empty()).then_some(0))
 }
 
@@ -660,6 +663,12 @@ mod tests {
         assert_eq!(pick(4_700).as_deref(), Some("bonsai-2-9b"));
         // 32 GB.
         assert_eq!(pick(21_000).as_deref(), Some("gpt-oss-20b"));
+        // A model for images is never the suggestion while a text model fits: internvl3-2b
+        // is the smallest, granite-4.2-3b the one suggested.
+        assert_eq!(pick(3_200).as_deref(), Some("granite-4.2-3b"));
+        assert_eq!(local_suggestions(3_200).fitting[0].id, "internvl3-2b");
+        // Alone, it is still offered.
+        assert_eq!(pick(2_700).as_deref(), Some("internvl3-2b"));
         assert_eq!(default_pick(&[], 1000), None);
         let tiny = local_suggestions(0);
         assert!(tiny.fitting.is_empty() && tiny.default.is_none());

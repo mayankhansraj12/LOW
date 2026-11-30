@@ -11,7 +11,7 @@ use crate::config::{Config, ConfigError, Paths};
 use crate::local;
 use anyhow::bail;
 use low_local::fit::{self, FitPlan, Verdict};
-use low_local::hf::{self, Candidate, Hub, Progress};
+use low_local::hf::{self, Candidate, Hub, Progress, RepoFile};
 use low_local::shape::{KvType, ModelShape, TemplateInfo};
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
@@ -67,6 +67,16 @@ pub struct Listed {
     pub commit: String,
     /// Smallest first; only those matching a `:QUANT` or file in the spec.
     pub candidates: Vec<Candidate>,
+    /// Every file of the repo at `commit`, where a vision model's projector is found.
+    pub listing: Vec<RepoFile>,
+}
+
+impl Listed {
+    /// The image projector to download with `c`, when the repo has one (plan-attachments
+    /// 6.4).
+    pub fn projector(&self, c: &Candidate) -> Option<RepoFile> {
+        hf::projector_for(&self.listing, c)
+    }
 }
 
 /// List the model files of a catalog id, `owner/name`, `owner/name:QUANT`, `owner/name:FILE`
@@ -105,6 +115,7 @@ pub async fn find(hub: &Hub, input: &str, rev: Option<&str>) -> anyhow::Result<L
         repo: spec.repo,
         commit,
         candidates,
+        listing: listing.files,
     })
 }
 
@@ -150,7 +161,8 @@ pub async fn judge(
             let mut s = shape.clone();
             s.file_size = c.size();
             s.gpu_weights_bytes = (c.size() as f64 * ratio) as u64;
-            fit::plan(&s, machine.free_mib, &prefs)
+            let projector = listed.projector(c).map_or(0, |f| f.size);
+            fit::plan_with(&s, machine.free_mib, &prefs, projector)
         })
         .collect();
     let target_ctx = fit::default_target(&shape, None);
@@ -207,9 +219,13 @@ pub fn recommend(cands: &[Candidate], a: &Assessment) -> Option<usize> {
 pub struct PullChoice {
     /// `file.gguf`, or `first-part.gguf (3 parts)`.
     pub label: String,
+    /// Bytes to download: the model's files and its projector.
     pub size: u64,
     /// Repo paths of its files.
     pub files: Vec<String>,
+    /// A vision model's image projector, downloaded with it.
+    #[serde(skip)]
+    pub projector: Option<RepoFile>,
     /// How it would run here; `None` when the fit could not be judged.
     pub fit: Option<FitPlan>,
     #[serde(skip)]
@@ -242,14 +258,18 @@ pub async fn assess(cfg: &Config, hub: &Hub, listed: Listed, machine: Option<Mac
         .and_then(|a| recommend(&listed.candidates, a));
     let choices = listed
         .candidates
-        .into_iter()
+        .iter()
         .enumerate()
-        .map(|(i, c)| PullChoice {
-            label: c.label(),
-            size: c.size(),
-            files: c.files.iter().map(|f| f.path.clone()).collect(),
-            fit: assessment.as_ref().map(|a| a.plans[i].clone()),
-            candidate: c,
+        .map(|(i, c)| {
+            let projector = listed.projector(c);
+            PullChoice {
+                label: c.label(),
+                size: c.size() + projector.as_ref().map_or(0, |f| f.size),
+                files: c.files.iter().map(|f| f.path.clone()).collect(),
+                projector,
+                fit: assessment.as_ref().map(|a| a.plans[i].clone()),
+                candidate: c.clone(),
+            }
         })
         .collect();
     PullPlan {
@@ -392,12 +412,14 @@ fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     clean.then(|| root.join(p))
 }
 
-/// Where the files of a choice will be saved (their `.part` files sit beside them).
+/// Where the files of a choice will be saved, its projector last (their `.part` files sit
+/// beside them).
 pub fn destinations(paths: &Paths, plan: &PullPlan, choice: usize) -> Vec<PathBuf> {
     let root = model_dir(paths, &plan.repo);
-    plan.choices[choice]
-        .files
+    let c = &plan.choices[choice];
+    c.files
         .iter()
+        .chain(c.projector.as_ref().map(|f| &f.path))
         .filter_map(|f| safe_join(&root, f))
         .collect()
 }
@@ -423,7 +445,7 @@ pub fn bytes_on_disk(path: &Path) -> u64 {
 /// Download progress.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PullProgress {
-    /// Starting file `index` (from 0) of `parts`.
+    /// Starting file `index` (from 0) of `parts`: the model's files, then its projector.
     File {
         index: usize,
         parts: usize,
@@ -449,6 +471,9 @@ pub struct Pulled {
     /// The model file (the first part of a split model).
     pub path: PathBuf,
     pub files: Vec<PathBuf>,
+    /// A vision model's image projector, saved beside it.
+    pub mmproj: Option<PathBuf>,
+    /// Bytes of the model's files and its projector.
     pub size: u64,
     /// Bytes fetched by this call.
     pub fetched: u64,
@@ -458,9 +483,9 @@ pub struct Pulled {
     pub suggested_id: String,
 }
 
-/// Download every file of `plan.choices[choice]`, resuming `.part` files left by an
-/// earlier attempt and checking each against its SHA-256. Dropping the future (to cancel)
-/// keeps what was fetched, so the next call resumes.
+/// Download every file of `plan.choices[choice]`, and its projector when it has one,
+/// resuming `.part` files left by an earlier attempt and checking each against its SHA-256.
+/// Dropping the future (to cancel) keeps what was fetched, so the next call resumes.
 pub async fn download(
     paths: &Paths,
     hub: &Hub,
@@ -473,10 +498,11 @@ pub async fn download(
     };
     let cand = &c.candidate;
     let root = model_dir(paths, &plan.repo);
-    let parts = cand.files.len();
+    let all: Vec<&RepoFile> = cand.files.iter().chain(&c.projector).collect();
+    let parts = all.len();
     let mut files = Vec::with_capacity(parts);
     let mut fetched = 0;
-    for (index, f) in cand.files.iter().enumerate() {
+    for (index, f) in all.into_iter().enumerate() {
         progress(PullProgress::File {
             index,
             parts,
@@ -499,10 +525,12 @@ pub async fn download(
         });
         files.push(got.path);
     }
+    let mmproj = c.projector.is_some().then(|| files.pop()).flatten();
     Ok(Pulled {
         repo: plan.repo.clone(),
         path: files[0].clone(),
-        size: cand.size(),
+        mmproj,
+        size: c.size,
         fetched,
         source: format!(
             "{}/{}/blob/{}/{}",
@@ -516,9 +544,70 @@ pub async fn download(
     })
 }
 
-/// Add a downloaded model to config.toml as `local/<id>` (comments kept).
+/// Add a downloaded model to config.toml as `local/<id>` (comments kept), with its
+/// projector as `mmproj`. A model configured before gets the projector when its entry has
+/// none.
 pub fn register(paths: &Paths, id: &str, pulled: &Pulled) -> Result<Added, ConfigError> {
-    edit::add_local_model(paths, id, &pulled.path, Some(&pulled.source))
+    let added = edit::add_local_model(paths, id, &pulled.path, Some(&pulled.source))?;
+    if let Some(mmproj) = &pulled.mmproj {
+        let (Added::New(id) | Added::Existing(id)) = &added;
+        set_mmproj(paths, id, mmproj)?;
+    }
+    Ok(added)
+}
+
+/// The `[[local.models]]` entry [`register`] writes, for adding it by hand.
+pub fn entry_text(id: &str, pulled: &Pulled) -> String {
+    let mut b = edit::local_model_block(id, &pulled.path, Some(&pulled.source));
+    if let Some(p) = &pulled.mmproj {
+        b.push_str(&mmproj_line(p));
+    }
+    b
+}
+
+fn mmproj_line(path: &Path) -> String {
+    let value = toml::Value::String(path.to_string_lossy().into_owned());
+    format!("mmproj = {value}\n")
+}
+
+/// Give local model `id`'s entry `mmproj = <path>` after its own keys, unless it names a
+/// projector already (the user's choice stays).
+fn set_mmproj(paths: &Paths, id: &str, mmproj: &Path) -> Result<(), ConfigError> {
+    let file = std::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
+    let shown = file.display().to_string();
+    let io = |source| ConfigError::Io {
+        path: shown.clone(),
+        source,
+    };
+    let text = std::fs::read_to_string(&file).map_err(&io)?;
+    let before = crate::config::parse(&text, &file)?;
+    if before.local_model(id).is_none_or(|m| m.mmproj.is_some()) {
+        return Ok(());
+    }
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let unchanged = || ConfigError::Parse {
+        path: shown.clone(),
+        message: format!("could not add `mmproj` to the entry of {id}; add it by hand"),
+    };
+    let (start, keys_end, _) = local_model_span(&lines, id).ok_or_else(&unchanged)?;
+    // After its last key, before the blank lines and comments that lead to the next table.
+    let at = (start + 1..keys_end)
+        .rev()
+        .find(|&j| !bare(lines[j]).is_empty())
+        .map_or(start + 1, |j| j + 1);
+    let mut new: String = lines[..at].concat();
+    if !new.ends_with('\n') {
+        new.push('\n');
+    }
+    new.push_str(&mmproj_line(mmproj));
+    new.push_str(&lines[at..].concat());
+    let after = crate::config::parse(&new, &file)?;
+    if after.local_model(id).and_then(|m| m.mmproj.as_deref()) != Some(mmproj)
+        || after.local.models.len() != before.local.models.len()
+    {
+        return Err(unchanged());
+    }
+    replace_file(&file, &new).map_err(io)
 }
 
 fn scan(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
@@ -537,8 +626,15 @@ fn scan(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
         }
         let n = p.to_string_lossy().to_string();
         let later_part = hf::split_part(&n).is_some_and(|(_, k, _)| k > 1);
+        // A projector is part of its model, not a model.
+        let projector = e
+            .file_name()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("mmproj");
         if (n.ends_with(".gguf") || n.ends_with(".gguf.part"))
             && !later_part
+            && !projector
             && let Ok(md) = e.metadata()
         {
             out.push((p, md.len()));
@@ -547,7 +643,7 @@ fn scan(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
 }
 
 /// GGUF files under the models folder, and partial downloads (`.gguf.part`), with their
-/// sizes, sorted by path. Later parts of split models are left out.
+/// sizes, sorted by path. Later parts of split models and projectors are left out.
 pub fn downloads(paths: &Paths) -> Vec<(PathBuf, u64)> {
     let mut found = Vec::new();
     scan(&paths.models_dir(), 0, &mut found);
@@ -731,26 +827,42 @@ pub fn remove_local_model(
             message: format!("the entry of {id} could not be removed; remove it by hand"),
         });
     }
-    let tmp = file.with_extension("toml.tmp");
-    let write = || -> std::io::Result<()> {
-        std::fs::write(&tmp, &new)?;
-        if let Ok(meta) = std::fs::metadata(&file) {
-            let _ = std::fs::set_permissions(&tmp, meta.permissions());
-        }
-        std::fs::rename(&tmp, &file)
-    };
-    write().map_err(|source| ConfigError::Io {
+    replace_file(&file, &new).map_err(|source| ConfigError::Io {
         path: shown,
         source,
     })?;
     Ok(entry)
 }
 
+/// Write `text` to `file` through a temporary file beside it, keeping its permissions.
+fn replace_file(file: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = file.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    if let Ok(meta) = std::fs::metadata(file) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    std::fs::rename(&tmp, file)
+}
+
+/// A line of TOML without its comment, trimmed.
+fn bare(l: &str) -> String {
+    l.split('#').next().unwrap_or(l).trim().to_string()
+}
+
 /// `text` without the `[[local.models]]` block whose `id` is `id`: from its header to the
 /// next table that is not one of its own. `None` when there is no such block.
 fn without_local_model(text: &str, id: &str) -> Option<String> {
-    let bare = |l: &str| l.split('#').next().unwrap_or(l).trim().to_string();
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let (start, _, end) = local_model_span(&lines, id)?;
+    let mut out: String = lines[..start].concat();
+    out.push_str(&lines[end..].concat());
+    Some(out)
+}
+
+/// Where the `[[local.models]]` block whose `id` is `id` sits in `lines`: its header, the
+/// end of its own keys (its first own table, or its end), and its end (the next table that
+/// is not one of its own).
+fn local_model_span(lines: &[&str], id: &str) -> Option<(usize, usize, usize)> {
     let header = |l: &str| bare(l).starts_with('[');
     let entry = |l: &str| bare(l).replace(' ', "") == "[[local.models]]";
     let own = |l: &str| {
@@ -777,9 +889,7 @@ fn without_local_model(text: &str, id: &str) -> Option<String> {
         // Its id is among its own keys, before any of its tables.
         let keys_end = (i + 1..end).find(|&j| header(lines[j])).unwrap_or(end);
         if lines[i + 1..keys_end].iter().any(|l| wanted(l)) {
-            let mut out: String = lines[..i].concat();
-            out.push_str(&lines[end..].concat());
-            return Some(out);
+            return Some((i, keys_end, end));
         }
         i = end;
     }
@@ -1042,6 +1152,169 @@ mod tests {
             "resumed with a range request"
         );
         assert!(partial_files(&dest).iter().all(|p| !p.exists()));
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
+    /// `org/Vision-GGUF` at commit `beef`: one model file and two projectors.
+    async fn vision_hub() -> (testserver::TestServer, Vec<u8>, Vec<u8>) {
+        use testserver::{Request, Response};
+        let model = testserver::model_bytes(0);
+        let q8 = vec![7u8; 3_000];
+        let f16 = vec![9u8; 6_000];
+        let sha = |b: &[u8]| {
+            use sha2::{Digest, Sha256};
+            let d = Sha256::digest(b);
+            d.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        };
+        let entry = |name: &str, data: &[u8]| {
+            format!(
+                r#"{{"rfilename":"{name}","size":{n},"lfs":{{"sha256":"{s}","size":{n}}}}}"#,
+                n = data.len(),
+                s = sha(data)
+            )
+        };
+        let listing = format!(
+            r#"{{"sha":"beef","siblings":[{},{},{}]}}"#,
+            entry("Vision-Q4_K.gguf", &model),
+            entry("mmproj-Vision-F16.gguf", &f16),
+            entry("mmproj-Vision-Q8_0.gguf", &q8)
+        );
+        let (m, p, g) = (model.clone(), q8.clone(), f16.clone());
+        let server = testserver::serve(move |req: &Request| {
+            let file = match req.path.as_str() {
+                "/api/models/org/Vision-GGUF/revision/main?blobs=true" => {
+                    return Response::json(&listing);
+                }
+                "/org/Vision-GGUF/resolve/beef/Vision-Q4_K.gguf" => &m,
+                "/org/Vision-GGUF/resolve/beef/mmproj-Vision-Q8_0.gguf" => &p,
+                "/org/Vision-GGUF/resolve/beef/mmproj-Vision-F16.gguf" => &g,
+                _ => return Response::status(404),
+            };
+            let len = file.len();
+            match req.header("range").and_then(|r| r.strip_prefix("bytes=")) {
+                Some(r) => {
+                    let (a, b) = r.split_once('-').unwrap_or((r, ""));
+                    let start: usize = a.parse().unwrap_or(0);
+                    let end = b.parse().unwrap_or(len - 1).min(len - 1);
+                    Response::new(206, file[start..=end].to_vec())
+                        .header("content-range", format!("bytes {start}-{end}/{len}"))
+                }
+                None => Response::new(200, file.to_vec()),
+            }
+        })
+        .await;
+        (server, model, q8)
+    }
+
+    #[tokio::test]
+    async fn a_vision_model_downloads_and_registers_its_projector() {
+        let (server, model, q8) = vision_hub().await;
+        let hub = Hub::new(&server.url, None);
+        let paths = scratch("vision");
+        let machine = Machine {
+            free_mib: 16_000,
+            about: "a test machine".into(),
+        };
+        let plan = plan(
+            &Config::default(),
+            &hub,
+            "org/Vision-GGUF",
+            None,
+            Some(machine),
+        )
+        .await
+        .unwrap();
+        // Projectors are not models; the Q4_K file gets the Q8_0 projector, whose size is
+        // part of the download.
+        let labels: Vec<&str> = plan.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Vision-Q4_K.gguf"]);
+        let c = &plan.choices[0];
+        assert_eq!(
+            c.projector.as_ref().map(|f| f.path.as_str()),
+            Some("mmproj-Vision-Q8_0.gguf")
+        );
+        assert_eq!(c.size, (model.len() + q8.len()) as u64);
+        assert_eq!(repo_files(&plan).files[0].size, c.size);
+        let dest = destinations(&paths, &plan, 0);
+        assert_eq!(dest.len(), 2);
+        assert!(dest[1].ends_with("mmproj-Vision-Q8_0.gguf"));
+
+        let mut events = Vec::new();
+        let pulled = download(&paths, &hub, &plan, 0, &mut |e| events.push(e))
+            .await
+            .unwrap();
+        let starts: Vec<(usize, usize, String)> = events
+            .iter()
+            .filter_map(|e| match e {
+                PullProgress::File {
+                    index, parts, name, ..
+                } => Some((*index, *parts, name.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                (0, 2, "Vision-Q4_K.gguf".to_string()),
+                (1, 2, "mmproj-Vision-Q8_0.gguf".to_string())
+            ]
+        );
+        assert_eq!(pulled.path, dest[0]);
+        assert_eq!(pulled.files, [dest[0].clone()]);
+        assert_eq!(pulled.mmproj.as_deref(), Some(dest[1].as_path()));
+        assert_eq!(std::fs::read(&dest[1]).unwrap(), q8);
+        assert_eq!(pulled.size, c.size);
+        assert_eq!(pulled.fetched, c.size);
+        // The models folder lists the model, not its projector.
+        assert_eq!(
+            downloads(&paths),
+            vec![(dest[0].clone(), model.len() as u64)]
+        );
+        assert!(entry_text("v", &pulled).contains("mmproj = "));
+
+        // A model configured before without its projector gets it; one with a projector
+        // keeps its own.
+        let bare_pull = Pulled {
+            mmproj: None,
+            ..pulled.clone()
+        };
+        assert_eq!(
+            register(&paths, "v", &bare_pull).unwrap(),
+            Added::New("v".into())
+        );
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        std::fs::write(
+            paths.config_file(),
+            format!("{text}\n# next\n[providers.x]\ntype = \"ollama\"\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            register(&paths, "other", &pulled).unwrap(),
+            Added::Existing("v".into())
+        );
+        let cfg = crate::config::load_user(&paths).unwrap();
+        let m = cfg.local_model("v").unwrap();
+        assert_eq!(m.mmproj.as_deref(), Some(dest[1].as_path()));
+        assert!(cfg.providers.contains_key("x"));
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(
+            text.contains(&format!("{}\"\nmmproj = ", pulled.source)),
+            "after its own keys: {text}"
+        );
+        let mine = Pulled {
+            mmproj: Some("/elsewhere/mmproj.gguf".into()),
+            ..pulled.clone()
+        };
+        register(&paths, "v", &mine).unwrap();
+        let cfg = crate::config::load_user(&paths).unwrap();
+        assert_eq!(
+            cfg.local_model("v").unwrap().mmproj.as_deref(),
+            Some(dest[1].as_path())
+        );
+
+        // Again: nothing is fetched.
+        let again = download(&paths, &hub, &plan, 0, &mut |_| {}).await.unwrap();
+        assert_eq!(again.fetched, 0);
         let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
     }
 

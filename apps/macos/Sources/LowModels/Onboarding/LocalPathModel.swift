@@ -155,9 +155,14 @@ extension OnboardingModel {
                     LocalPath.likelyFits(gb: $0.smallestGb, budgetMb: overview.machine.budgetMb)
                 }
                 .sorted { $0.smallestGb < $1.smallestGb }
-            return LocalPath.defaultPick(
-                fitting.map(\.smallestGb), budgetMb: overview.machine.budgetMb
-            ).map { fitting[$0].id }
+            // A model for images is offered, never the suggestion while a text model fits.
+            let text = fitting.filter { !$0.tags.contains("vision") }
+            if let i = LocalPath.defaultPick(
+                text.map(\.smallestGb), budgetMb: overview.machine.budgetMb)
+            {
+                return text[i].id
+            }
+            return fitting.first?.id
         }
 
         /// Nothing in the list can be chosen: the sentence shown in its place.

@@ -154,6 +154,7 @@ fn dollars(v: f64) -> String {
 /// The picker's hint for a row (F4-05): the API price, input then output per million
 /// tokens ("$4 / $20"); "Plan" for a ChatGPT plan; "Local · 118 tok/s" for a local model,
 /// with its measured reading speed when known. A server or an unpriced model has none.
+/// See [`with_images`] for a model that reads images.
 fn hint(
     book: &crate::pricing::PriceBook,
     cfg: &Config,
@@ -175,6 +176,26 @@ fn hint(
         }
         _ => None,
     }
+}
+
+/// `hint` with "reads images" after it (or alone) when `vision`.
+fn with_images(hint: Option<String>, vision: bool) -> Option<String> {
+    use low_view::app::READS_IMAGES;
+    match (hint, vision) {
+        (Some(h), true) => Some(format!("{h} · {READS_IMAGES}")),
+        (None, true) => Some(READS_IMAGES.to_string()),
+        (h, false) => h,
+    }
+}
+
+/// Whether config.toml says `model` of `provider` reads images
+/// (`[[providers.<id>.models]] vision = true`).
+fn vision(cfg: &Config, provider: &str, model: &str) -> bool {
+    cfg.providers
+        .get(provider)
+        .and_then(|pc| pc.models.iter().find(|m| m.id == model))
+        .and_then(|m| m.vision)
+        .unwrap_or(false)
 }
 
 /// Whether config.toml hides `model` of `provider` from the pickers (`[providers.<id>]
@@ -204,7 +225,10 @@ fn push_group(
             continue;
         }
         out.push(ModelRow {
-            hint: hint(book, cfg, source, provider, &m.id, None),
+            hint: with_images(
+                hint(book, cfg, source, provider, &m.id, None),
+                vision(cfg, provider, &m.id),
+            ),
             id: format!("{provider}/{}", m.id),
             name: m.name.filter(|n| !n.is_empty()).unwrap_or(m.id),
             provider: provider.to_string(),
@@ -260,15 +284,16 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
     let (book, _) = crate::pricing::PriceBook::for_config(cfg);
     if !cfg.providers.contains_key("local") {
         for m in &cfg.local.models {
+            let local = hint(
+                &book,
+                cfg,
+                ModelRowSource::Local,
+                "local",
+                &m.id,
+                m.read_tps,
+            );
             out.push(ModelRow {
-                hint: hint(
-                    &book,
-                    cfg,
-                    ModelRowSource::Local,
-                    "local",
-                    &m.id,
-                    m.read_tps,
-                ),
+                hint: with_images(local, m.mmproj.is_some()),
                 id: format!("local/{}", m.id),
                 name: m.id.clone(),
                 provider: "local".into(),
@@ -987,9 +1012,20 @@ read_tps = 118.4
 id = "new"
 path = "/m/new.gguf"
 
+[[local.models]]
+id = "eyes"
+path = "/m/eyes.gguf"
+mmproj = "/m/mmproj-eyes.gguf"
+read_tps = 90
+
 [providers.anthropic]
 type = "anthropic"
 hide = ["claude-haiku-5-5", "claude-sonnet-5-5"]
+
+[providers.box]
+type = "openai-compatible"
+base_url = "http://127.0.0.1:9/v1"
+models = [{ id = "pixtral", vision = true }, { id = "plain" }]
 
 [providers.chatgpt]
 type = "chatgpt"
@@ -1012,6 +1048,12 @@ hide = ["gpt-6.1-sol"]
         };
         assert_eq!(hint("local/fast").as_deref(), Some("Local · 118 tok/s"));
         assert_eq!(hint("local/new").as_deref(), Some("Local"));
+        assert_eq!(
+            hint("local/eyes").as_deref(),
+            Some("Local · 90 tok/s · reads images")
+        );
+        assert_eq!(hint("box/pixtral").as_deref(), Some("reads images"));
+        assert_eq!(hint("box/plain"), None);
         assert_eq!(hint("chatgpt/gpt-6.2-sol").as_deref(), Some("Plan"));
         assert_eq!(
             hint("anthropic/claude-opus-5-5").as_deref(),

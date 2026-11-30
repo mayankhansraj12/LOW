@@ -42,8 +42,8 @@ pub use model::{
 pub use models::{
     ActivityItem, BenchState, CloudLine, FINDING, FileList, FootLine, FootModel, LOOKUP,
     LoadRecord, LoadSegment, LoadView, ModelDownload, ModelQueue, ModelState, ModelsAction,
-    ModelsState, ModelsTab, PickerRow, PullButton, PullState, QueueNote, SegmentFill, ServerOp,
-    SpeedSamples, cache_note, ctx_k, file_fit, load_view, machine_line, queue_note,
+    ModelsState, ModelsTab, PickerRow, PullButton, PullState, QueueNote, READS_IMAGES, SegmentFill,
+    ServerOp, SpeedSamples, cache_note, ctx_k, file_fit, load_view, machine_line, queue_note,
     recommended_because, would_use,
 };
 pub use notify::{NotifyKind, NotifySettings, NotifyState, Standing, duration};

@@ -7,8 +7,28 @@
 #
 # `tags` are the Discover page's filter chips: `coding` for the models LOW suggests for
 # agentic coding (tool calls with reasoning). `small` is added for any model whose smallest
-# file is at most 4 GB. `vision` is left out until LOW downloads a model's projector file.
+# file is at most 4 GB. `vision` marks a model whose repository ships an image projector
+# (`mmproj`), which llama-server needs to read images: `mmproj` names the one LOW picks for
+# the smallest file (`Q8_0` where there is no projector of the model's own quantisation)
+# and `mmproj_gb` its size, which the download adds.
 # `ctx` is the context LOW suggests starting with, in tokens; the fit plan may lower it.
+
+# Checked 2026-11-30 from each repository's listing and the smallest file's GGUF header:
+# Apache-2.0, not gated, `tokenizer.chat_template` with a tools block.
+# ggml-org/InternVL3-2B-Instruct-GGUF @ f763aa88: InternVL3-2B-Instruct-Q4_K_M.gguf
+# 1,116,758,816 bytes (Q8_0 1,893,671,520; f16 3,558,801,120); mmproj Q8_0 337,012,000,
+# f16 628,237,600; trained context 32,768.
+[[model]]
+id = "internvl3-2b"
+repo = "ggml-org/InternVL3-2B-Instruct-GGUF"
+name = "InternVL3 2B Instruct"
+about = "2B, reads images"
+license = "Apache-2.0"
+smallest_gb = 1.1
+tags = ["vision"]
+ctx = 32768
+mmproj = "mmproj-InternVL3-2B-Instruct-Q8_0.gguf"
+mmproj_gb = 0.34
 
 [[model]]
 id = "granite-4.2-3b"
@@ -29,6 +49,21 @@ license = "Apache-2.0"
 smallest_gb = 2.0
 tags = []
 ctx = 32768
+
+# Qwen/Qwen3-VL-4B-Instruct-GGUF @ 1cd86afb: Qwen3VL-4B-Instruct-Q4_K_M.gguf 2,497,281,664
+# bytes (Q8_0 4,280,406,144; F16 8,051,286,144); mmproj Q8_0 453,974,304, F16 836,180,256;
+# trained context 262,144.
+[[model]]
+id = "qwen3-vl-4b"
+repo = "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+name = "Qwen3-VL 4B Instruct"
+about = "dense 4B, reads images"
+license = "Apache-2.0"
+smallest_gb = 2.5
+tags = ["vision"]
+ctx = 32768
+mmproj = "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
+mmproj_gb = 0.45
 
 [[model]]
 id = "qwen3.5-4b"
@@ -59,6 +94,21 @@ license = "Apache-2.0"
 smallest_gb = 4.6
 tags = []
 ctx = 65536
+
+# Qwen/Qwen3-VL-8B-Instruct-GGUF @ f982a075: Qwen3VL-8B-Instruct-Q4_K_M.gguf 5,027,784,800
+# bytes (Q8_0 8,709,519,456; F16 16,388,044,896); mmproj Q8_0 752,289,728, F16
+# 1,159,029,824; trained context 262,144.
+[[model]]
+id = "qwen3-vl-8b"
+repo = "Qwen/Qwen3-VL-8B-Instruct-GGUF"
+name = "Qwen3-VL 8B Instruct"
+about = "dense 8B, reads images"
+license = "Apache-2.0"
+smallest_gb = 5.0
+tags = ["vision"]
+ctx = 65536
+mmproj = "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"
+mmproj_gb = 0.75
 
 [[model]]
 id = "ministral-3-8b"

@@ -554,7 +554,12 @@ async fn models_overview_describes_the_machine_the_models_and_the_servers() {
         .collect();
     assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
     // The catalog's tags and context size are the local models' own (their tests pin them).
-    let mut first = catalog[0].clone();
+    // internvl3-2b (1.1 GB) now sorts first; the pinned entry is found by id.
+    let mut first = catalog
+        .iter()
+        .find(|e| e["id"] == "granite-4.2-3b")
+        .unwrap()
+        .clone();
     for k in ["tags", "ctx"] {
         first.as_object_mut().unwrap().remove(k);
     }

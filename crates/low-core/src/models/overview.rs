@@ -648,6 +648,8 @@ mod tests {
             smallest_gb: gb,
             tags: Vec::new(),
             ctx: None,
+            mmproj: None,
+            mmproj_gb: None,
         };
         // An 8 GB Mac: 5461 MiB for the GPU, 1024 of it kept free.
         let (free, budget) = (5461, 4437);

@@ -211,7 +211,12 @@ pub async fn prepare(
         headroom_mib: cfg.local.gpu_headroom_mib,
         flash_attn: true,
     };
-    let plan = fit::plan(&shape, gpu_free_mib, &prefs);
+    // A vision model's projector takes GPU memory beside the weights (plan-attachments 6.4).
+    let projector = mc
+        .and_then(|c| c.mmproj.as_deref())
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map_or(0, |m| m.len());
+    let plan = fit::plan_with(&shape, gpu_free_mib, &prefs, projector);
     Ok(Prepared {
         model,
         shape,
@@ -384,9 +389,17 @@ pub async fn start_watched(
         }
         return Err(LocalSetupError::NoFit(text));
     }
-    let mut args = prepared
-        .plan
-        .server_args(&prepared.model.path, Some(&prepared.probe));
+    // `--mmproj <path>`; a missing file is the manager's start error, in plain words.
+    let mmproj = prepared
+        .model
+        .config
+        .as_ref()
+        .and_then(|c| c.mmproj.clone());
+    let mut args = prepared.plan.server_args_with(
+        &prepared.model.path,
+        mmproj.as_deref(),
+        Some(&prepared.probe),
+    );
     if let Some(extra) = prepared.model.config.as_ref().map(|c| c.extra_args.clone()) {
         args.extend(extra);
     }

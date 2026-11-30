@@ -115,13 +115,17 @@ struct ModelsViewTests {
         #expect(
             outline(models, .discover)
                 == head("Discover") + machine + discoverHead + [
+                    "row | InternVL3 2B Instruct | Fits · 32K context, 2B, reads images, Apache-2.0, from 1.1 GB",
+                    "button | Download",
                     "row | IBM Granite 4.2 3B | Fits · 32K context, dense 3B, thinking on request, Apache-2.0, from 1.5 GB",
                     "button | Download",
                     "row | PrismML Ternary Bonsai 2 9B | Fits · 32K context, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     "button | Download",
+                    "row | Qwen3-VL 4B Instruct | Fits · 32K context, dense 4B, reads images, Apache-2.0, from 2.5 GB",
+                    "button | Download",
                     "row | Qwen3.5 4B | Tight · 32K context, 4B, hybrid attention, Apache-2.0, from 3.0 GB",
                     "button | Download",
-                    "text | 10 larger models are hidden: they need more memory than this computer has.",
+                    "text | 11 larger models are hidden: they need more memory than this computer has.",
                     "button | Show",
                     files,
                 ])
@@ -142,9 +146,11 @@ struct ModelsViewTests {
                 ])
         let discoverRows = head("Discover").count + machine.count + discoverHead.count
         #expect(
-            outline(models, .discover).prefix(discoverRows + 2)
+            outline(models, .discover).prefix(discoverRows + 4)
                 == ArraySlice(
                     head("Discover") + machineRunning + discoverHead + [
+                        "row | InternVL3 2B Instruct | Fits · 32K context, 2B, reads images, Apache-2.0, from 1.1 GB",
+                        "button | Download",
                         "row | IBM Granite 4.2 3B | Fits · 32K context, dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Running",
                         "row | PrismML Ternary Bonsai 2 9B | Fits · 32K context, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     ]))
@@ -307,9 +313,9 @@ struct ModelsViewTests {
         #expect([A11y.fits, A11y.tight, A11y.tooBig] == ["Fits", "Tight", "Too big"])
         let (_, models) = try await manager()
         let words = models.overview?.catalog.map { FitVerdict($0.fit).word } ?? []
-        #expect(words.filter { $0 == "Fits" }.count == 2)
+        #expect(words.filter { $0 == "Fits" }.count == 4)
         #expect(words.filter { $0 == "Tight" }.count == 1)
-        #expect(words.filter { $0 == "Too big" }.count == 10)
+        #expect(words.filter { $0 == "Too big" }.count == 11)
     }
 
     @Test("the sidebar foot follows jobs and servers")

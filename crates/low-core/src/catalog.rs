@@ -19,6 +19,12 @@ pub struct CatalogModel {
     /// The context LOW suggests starting with, in tokens.
     #[serde(default)]
     pub ctx: Option<u32>,
+    /// A `vision` model's image projector: the file LOW picks for the smallest model file,
+    /// and its size in GB.
+    #[serde(default)]
+    pub mmproj: Option<String>,
+    #[serde(default)]
+    pub mmproj_gb: Option<f64>,
 }
 
 /// A model whose smallest file is at most this many GB is `small`.
@@ -92,6 +98,15 @@ mod tests {
             for t in x.tags() {
                 assert!(["small", "coding", "vision"].contains(&t.as_str()), "{t}");
             }
+        }
+        // A vision model names its projector.
+        for x in m.iter().filter(|x| x.tags.iter().any(|t| t == "vision")) {
+            assert!(
+                x.mmproj.as_deref().is_some_and(|p| p.contains("mmproj")),
+                "{}",
+                x.id
+            );
+            assert!(x.mmproj_gb.is_some_and(|g| g > 0.0), "{}", x.id);
         }
         assert_eq!(find("granite-4.2-3b").unwrap().tags(), ["small"]);
         assert_eq!(find("bonsai-2.5-27b").unwrap().tags(), ["coding"]);

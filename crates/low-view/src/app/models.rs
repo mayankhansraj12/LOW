@@ -28,6 +28,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// both apps show it.
 pub const FINDING: &str = "finding the file that fits this machine";
 
+/// A model row's hint for a model that reads images: a local model with a projector, or
+/// one config.toml says has vision.
+pub const READS_IMAGES: &str = "reads images";
+
 /// The model manager's three views (plan-frontier 5.4): the route's [`ModelsView`], by
 /// the name this module uses.
 pub type ModelsTab = ModelsView;
