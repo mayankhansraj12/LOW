@@ -23,9 +23,14 @@ pub const SCREENS: [&str; 6] = [
 ];
 
 /// Outlines of a page or a panel rather than a mockup screen: the Usage page
-/// (`outline-usage.txt`) and the workspace's Plan tab (`outline-plan.txt`, the tab panel
-/// alone).
-pub const PAGES: [&str; 2] = ["usage", "plan"];
+/// (`outline-usage.txt`), and the workspace's Plan and Review tabs (`outline-plan.txt`,
+/// `outline-review.txt`: the tab panel alone).
+pub const PAGES: [&str; 3] = ["usage", "plan", "review"];
+
+/// The workspace's Review tab panel, compared on its own with `outline-review.txt`:
+/// [`without_subtree`] leaves it out of the workspace's outline, so the two apps' Review
+/// tabs can change one at a time (the design pass, wave D1).
+pub const REVIEW_PANEL: &str = "tab-panel Review";
 
 /// The canonical roles, with the words of 8.3's role column they stand for.
 pub const ROLES: [(&str, &str); 23] = [
@@ -136,9 +141,61 @@ pub fn for_platform(lines: &[Line], platform: Platform) -> String {
         .join("\n")
 }
 
+/// An outline as text without what nests under its first line that is `head` (role and
+/// name, without indent): the line itself stays. Unchanged when no line is.
+pub fn without_subtree(text: &str, head: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let depth = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let Some(at) = lines.iter().position(|l| l.trim_start() == head) else {
+        return text.to_string();
+    };
+    let d = depth(lines[at]);
+    let end = lines[at + 1..]
+        .iter()
+        .position(|l| depth(l) <= d)
+        .map_or(lines.len(), |n| at + 1 + n);
+    lines[..=at]
+        .iter()
+        .chain(&lines[end..])
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The subtree [`without_subtree`] leaves out, with its head, moved to depth 0; empty when
+/// there is none.
+pub fn subtree(text: &str, head: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let depth = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let Some(at) = lines.iter().position(|l| l.trim_start() == head) else {
+        return String::new();
+    };
+    let d = depth(lines[at]);
+    std::iter::once(lines[at])
+        .chain(lines[at + 1..].iter().copied().take_while(|l| depth(l) > d))
+        .map(|l| &l[d..])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subtree_is_left_out_or_taken_alone() {
+        let text = "list A\n  tab-panel Review\n    button X\n      text Y\n  button Z\nbutton W";
+        assert_eq!(
+            without_subtree(text, REVIEW_PANEL),
+            "list A\n  tab-panel Review\n  button Z\nbutton W"
+        );
+        assert_eq!(
+            subtree(text, REVIEW_PANEL),
+            "tab-panel Review\n  button X\n    text Y"
+        );
+        assert_eq!(without_subtree("button W", REVIEW_PANEL), "button W");
+        assert_eq!(subtree("button W", REVIEW_PANEL), "");
+    }
 
     fn fixture(name: &str) -> String {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

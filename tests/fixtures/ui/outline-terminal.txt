@@ -46,7 +46,8 @@ menu-button More actions
 # Chat area: the terminal grid in place of the transcript and the dock (8.4)
 text-area Terminal view
 
-# Inspector: the Review tab, as in outline-workspace.txt (frontier S3).
+# Inspector: the Review tab, as in outline-workspace.txt (frontier S3); its panel's
+# contents are outline-review.txt's, compared on their own.
 tab-list Inspector
   tab Review
   tab Plan
@@ -54,21 +55,3 @@ tab-list Inspector
   tab Model
 toggle Review mode
 tab-panel Review
-  button Next hunk to review
-  button Keep all
-  button Revert all
-  group src/lexer.rs
-    button Open src/lexer.rs
-    toggle Added lines
-    toggle Removed lines
-    button Keep file
-    button Revert this file
-    group Hunk at line 40
-      button Keep hunk
-      button Revert hunk
-      text-area Diff of src/lexer.rs
-  group tests/lexer_peek.rs
-    button Open tests/lexer_peek.rs
-    toggle Added lines
-    button Keep file
-    button Delete this file

@@ -590,8 +590,26 @@ pub fn session_events() -> Vec<Event> {
     ));
     ev.push(Event::Changes {
         files: vec![
-            change("src/lexer.rs", false, 18, 4),
-            change("tests/lexer_peek.rs", true, 24, 0),
+            // The design pass's kinds (plan-design-pass 1.9): a changed file of two
+            // hunks, one with long lines; a new file; a deleted file; a binary file.
+            FileChangeSummary {
+                hunks: Some(2),
+                ..change("src/lexer.rs", false, 18, 4)
+            },
+            FileChangeSummary {
+                hunks: Some(1),
+                ..change("tests/lexer_peek.rs", true, 24, 0)
+            },
+            FileChangeSummary {
+                hunks: Some(1),
+                deleted: true,
+                ..change("src/old_tokens.rs", false, 0, 86)
+            },
+            FileChangeSummary {
+                hunks: Some(0),
+                binary: true,
+                ..change("assets/logo.png", false, 0, 0)
+            },
         ],
     });
     ev.extend(tool(
@@ -659,7 +677,8 @@ pub fn session_events() -> Vec<Event> {
     ev
 }
 
-/// The diff of src/lexer.rs the Changes tab shows (`session.diff`).
+/// The diff of src/lexer.rs the Changes tab shows (`session.diff`): two hunks, the second
+/// with a line too long for the panel at 360 (plan-design-pass 1.2).
 pub const LEXER_DIFF: &str = "--- a/src/lexer.rs
 +++ b/src/lexer.rs
 @@ -40,8 +40,8 @@ impl Lexer {
@@ -672,6 +691,21 @@ pub const LEXER_DIFF: &str = "--- a/src/lexer.rs
          }
          self.buf.front()
      }
+@@ -58,10 +58,11 @@ impl Lexer {
+     pub fn next(&mut self) -> Option<Token> {
+         if let Some(tok) = self.buf.pop_front() {
+             return Some(tok);
+         }
+-        self.skip_trivia();
+-        let start = self.pos;
+-        self.read_token(start)
++        // scan() skips trivia once, so a comment that ends a chunk is not skipped a second time.
++        let tok = self.scan()?;
++        self.last = Some(tok.kind);
++        Some(tok)
+     }
+\x20
+     fn scan(&mut self) -> Option<Token> {
 ";
 
 /// The session on screen: [`session_snapshot`] with [`session_events`] applied.

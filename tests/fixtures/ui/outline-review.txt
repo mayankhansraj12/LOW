@@ -1,0 +1,33 @@
+# The workspace's Review tab panel alone (ui-spec.md 6.1.5 and 8.3, the design pass of wave
+# D1): what both apps' Review tabs must give for the workspace screen's changes, in reading
+# order. It is compared on its own; outline-workspace.txt leaves the panel's contents out.
+# The file index lists the four files; each file section names its parts; a binary or a
+# deleted file has no hunk group until it is opened; only the first file's diff is loaded.
+tab-panel Review
+  button Next hunk to review
+  menu-button Review options
+  list Files
+    row src/lexer.rs
+    row tests/lexer_peek.rs
+    row src/old_tokens.rs
+    row assets/logo.png
+  group src/lexer.rs
+    button Open src/lexer.rs
+    menu-button File actions
+    group Hunk at line 40
+      button Keep hunk
+      button Revert hunk
+      text-area Diff of src/lexer.rs
+    group Hunk at line 58
+      button Keep hunk
+      button Revert hunk
+      text-area Diff of src/lexer.rs
+  group tests/lexer_peek.rs
+    button Open tests/lexer_peek.rs
+    menu-button File actions
+  group src/old_tokens.rs
+    button Open src/old_tokens.rs
+    menu-button File actions
+  group assets/logo.png
+    button Open assets/logo.png
+    menu-button File actions

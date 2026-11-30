@@ -51,9 +51,9 @@ list Conversation
   item You
   button Explored 2 files, 1 search
   item LOW
-  button The lexer's peek() calls next() to fill its buffer, and next() skips a comment…
+  button Edited src/lexer.rs, ran cargo test parser
   item LOW
-  button The fix works: the newline now comes before the next identifier
+  button Edited tests/parser.rs
   button edit tests/parser.rs
   group Approval needed: edit tests/parser.rs
     text-area Diff of tests/parser.rs
@@ -71,13 +71,10 @@ button Stop
 status Waiting for your approval
 button Context
 
-# Inspector: the Review tab (ui-spec.md 6.1.5, 8.3). The summary's buttons, then one scroll
-# of file sections: src/lexer.rs with its diff (one hunk, from line 40; the hunk bar's
-# buttons are in the tree though drawn on hover and focus), then tests/lexer_peek.rs, which
-# the session created, whose diff is not asked for until its section nears the view. No
-# comment is drafted, so there is no Send button; a line's comment button is in the tree
-# only for the line with the pointer or focus. Review mode's toggle sits in the tab bar.
-# The Plan tab of the same screen is outline-plan.txt.
+# Inspector: the Review tab (ui-spec.md 6.1.5, 8.3). The tab panel's contents are
+# outline-review.txt's, compared on their own (low_view::outline::without_subtree), so the
+# two apps' Review tabs can be redone one at a time in wave D1. Review mode's toggle sits in
+# the tab bar. The Plan tab of the same screen is outline-plan.txt.
 tab-list Inspector
   tab Review
   tab Plan
@@ -85,21 +82,3 @@ tab-list Inspector
   tab Model
 toggle Review mode
 tab-panel Review
-  button Next hunk to review
-  button Keep all
-  button Revert all
-  group src/lexer.rs
-    button Open src/lexer.rs
-    toggle Added lines
-    toggle Removed lines
-    button Keep file
-    button Revert this file
-    group Hunk at line 40
-      button Keep hunk
-      button Revert hunk
-      text-area Diff of src/lexer.rs
-  group tests/lexer_peek.rs
-    button Open tests/lexer_peek.rs
-    toggle Added lines
-    button Keep file
-    button Delete this file

@@ -313,6 +313,8 @@ fn check(screen: Screen) {
         return;
     }
     let want = outline::for_platform(&lines, Platform::Egui);
+    // The Review tab's contents are outline-review.txt's (`the_review_tab_outline`).
+    let got = outline::without_subtree(&got, outline::REVIEW_PANEL);
     assert!(
         want == got,
         "{}: the egui outline differs from outline-{}.txt at {}\n--- the app's\n{got}",
@@ -363,6 +365,26 @@ fn the_plan_tab_outline() {
     assert!(
         want == got,
         "the Plan tab differs from outline-plan.txt at {}\n--- the app's\n{got}",
+        first_difference(&want, &got)
+    );
+}
+
+/// The workspace screen's Review tab panel equals `outline-review.txt` (the design pass,
+/// wave D1). REVIEW-EGUI takes the `ignore` off when its Review tab is redone.
+#[test]
+#[ignore = "REVIEW-EGUI: the redone Review tab (plan-design-pass 1.17)"]
+fn the_review_tab_outline() {
+    let mut h = harness(Screen::Workspace);
+    h.run_ok();
+    let got = outline::subtree(&egui_outline(&h), outline::REVIEW_PANEL);
+    if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
+        eprintln!("--- review (egui)\n{got}\n");
+    }
+    let lines = outline::parse(&fixture("review")).expect("outline-review.txt");
+    let want = outline::for_platform(&lines, Platform::Egui);
+    assert!(
+        want == got,
+        "the Review tab differs from outline-review.txt at {}\n--- the app's\n{got}",
         first_difference(&want, &got)
     );
 }
