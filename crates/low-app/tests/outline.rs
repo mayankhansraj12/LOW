@@ -372,7 +372,6 @@ fn the_plan_tab_outline() {
 /// The workspace screen's Review tab panel equals `outline-review.txt` (the design pass,
 /// wave D1). REVIEW-EGUI takes the `ignore` off when its Review tab is redone.
 #[test]
-#[ignore = "REVIEW-EGUI: the redone Review tab (plan-design-pass 1.17)"]
 fn the_review_tab_outline() {
     let mut h = harness(Screen::Workspace);
     h.run_ok();
