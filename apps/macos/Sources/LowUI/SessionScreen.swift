@@ -107,26 +107,31 @@ public struct SessionInspector: ViewModifier {
                     if drawn != nil { try? await Task.sleep(for: Self.afterTranscript) }
                     if !Task.isCancelled { drawn = session.id }
                 }
-                // 300, 360 and 640 (4.4); the ideal is the width the window remembers.
+                .onGeometryChange(for: Double.self) {
+                    Double($0.size.width)
+                } action: {
+                    window?.setInspectorWidth($0)
+                }
+                // 300, 360 and 640 (4.4); the ideal is the width the window remembers. The
+                // outermost modifier, for the split view to read it: wrapped in another, the
+                // column falls back to a fixed width that no drag changes.
                 .inspectorColumnWidth(
                     min: Tokens.Layout.inspectorMin,
                     ideal: window.map { CGFloat($0.inspectorWidth) }
                         ?? Tokens.Layout.inspectorDefault,
                     max: Tokens.Layout.inspectorMax
                 )
-                .onGeometryChange(for: Double.self) {
-                    Double($0.size.width)
-                } action: {
-                    window?.setInspectorWidth($0)
-                }
             }
         } else {
             content
         }
     }
 
+    /// Whether the window has the inspector open, read here so that a change the window
+    /// makes itself (a narrow window where only one pane fits) shows at once.
     private var shown: Binding<Bool> {
         guard let window else { return $showInspector }
-        return Binding(get: { window.inspectorOpen }, set: { window.setInspector($0) })
+        let open = window.inspectorOpen
+        return Binding(get: { open }, set: { window.setInspector($0) })
     }
 }

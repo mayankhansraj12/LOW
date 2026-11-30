@@ -26,14 +26,16 @@ public struct WorkspaceView: View {
                 set: { window.setSidebar($0 != .detailOnly) })
         ) {
             SidebarView(model: model)
-                .navigationSplitViewColumnWidth(
-                    min: PaneRule.sidebarMin, ideal: window.sidebarWidth, max: PaneRule.sidebarMax
-                )
+                // Before the column's width, which must be the outermost modifier for the
+                // split view to read it: wrapped, the column falls back to a fixed width.
                 .onGeometryChange(for: Double.self) {
                     Double($0.size.width)
                 } action: {
                     window.setSidebarWidth($0)
                 }
+                .navigationSplitViewColumnWidth(
+                    min: PaneRule.sidebarMin, ideal: window.sidebarWidth, max: PaneRule.sidebarMax
+                )
         } detail: {
             WorkspaceDetail(model: model)
         }
