@@ -57,42 +57,12 @@ pub enum StatusAction {
 /// `secs` after the phase began.
 pub fn line_at(props: &StatusProps<'_>, secs: f64) -> StatusLine {
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    let l = waited(activity, format::status_line(activity, secs), secs);
-    allow_all(props, activity, l)
+    allow_all(props, activity, format::status_line(activity, secs))
 }
 
 /// The line's left side now.
 pub fn line(props: &StatusProps<'_>) -> StatusLine {
     line_at(props, props.state.phase_since.elapsed().as_secs_f64())
-}
-
-/// How long the user has kept an approval waiting, from the phase's start, in calm words
-/// that change once a minute: "just now" under a minute, then "4 min", then "1 h 2 min"
-/// (plan-design-pass 2.3, bug 5; the Mac's `DockFormat.waited`). Nothing is scheduled while
-/// the session waits, so the words are brought up to date by the next frame drawn.
-pub fn wait_words(secs: f64) -> String {
-    let s = if secs.is_finite() {
-        secs.clamp(0.0, 1e12).floor() as u64
-    } else {
-        0
-    };
-    match s {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min", s / 60),
-        _ => format::elapsed(s as f64),
-    }
-}
-
-/// "Waiting for your approval · 4 min": the wait counts from the phase's start, so it is not
-/// "this turn".
-fn waited(activity: Activity<'_>, l: StatusLine, secs: f64) -> StatusLine {
-    if !matches!(activity, Activity::Approval) {
-        return l;
-    }
-    StatusLine {
-        detail: format!(" · {}", wait_words(secs)),
-        ..l
-    }
 }
 
 /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
@@ -312,21 +282,4 @@ pub fn status_line(
     }
 
     resp
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wait_is_said_in_minutes_not_as_a_clock() {
-        assert_eq!(wait_words(0.0), "just now");
-        assert_eq!(wait_words(59.9), "just now");
-        assert_eq!(wait_words(f64::NAN), "just now");
-        assert_eq!(wait_words(60.0), "1 min");
-        assert_eq!(wait_words(250.0), "4 min");
-        assert_eq!(wait_words(3599.0), "59 min");
-        assert_eq!(wait_words(3720.0), "1 h 2 min");
-        assert_eq!(wait_words(226_000.0), "62 h 46 min");
-    }
 }

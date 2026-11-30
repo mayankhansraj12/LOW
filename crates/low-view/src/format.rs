@@ -155,6 +155,23 @@ pub fn elapsed(secs: f64) -> String {
     }
 }
 
+/// How long something has waited for the user, from the phase's start, in calm words that
+/// change once a minute: "just now" under a minute, then "4 min", then as [`elapsed`] from
+/// an hour ("1 h 2 min"). A clock that ticks seconds at the user is a nag (bug 5 of the
+/// design pass); the Mac's `StatusFormat.waited` is the same.
+pub fn waited(secs: f64) -> String {
+    let s = if secs.is_finite() {
+        secs.clamp(0.0, 1e12).floor() as u64
+    } else {
+        0
+    };
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min", s / 60),
+        _ => elapsed(s as f64),
+    }
+}
+
 /// How long something took, from milliseconds: `3.2 s` below a minute, then `1:05`.
 pub fn took(ms: u64) -> String {
     let tenths = (ms + 50) / 100;
@@ -531,7 +548,7 @@ pub fn status_line(activity: Activity<'_>, elapsed_secs: f64) -> StatusLine {
         Activity::Approval => line(
             Some(LineGlyph::Approval),
             "Waiting for your approval".into(),
-            format!("{clock} this turn"),
+            format!(" · {}", waited(elapsed_secs)),
             false,
         ),
         Activity::Question => line(
@@ -1521,6 +1538,25 @@ mod tests {
         assert_eq!(text_width("e\u{301}"), 1);
     }
 
+    /// Bug 5 of the design pass: a wait ticking seconds at the user is a nag.
+    #[test]
+    fn a_wait_is_said_in_minutes_not_as_a_clock() {
+        for (s, want) in [
+            (0.0, "just now"),
+            (59.9, "just now"),
+            (f64::NAN, "just now"),
+            (60.0, "1 min"),
+            (250.0, "4 min"),
+            (3599.0, "59 min"),
+            (3720.0, "1 h 2 min"),
+            (226_000.0, "62 h 46 min"),
+        ] {
+            assert_eq!(waited(s), want, "{s}");
+        }
+        let l = status_line(Activity::Approval, 250.0);
+        assert_eq!(l.detail, " · 4 min");
+    }
+
     /// Bug 5 of the design pass: "62:46:42 this turn" read as a time of day.
     #[test]
     fn elapsed_says_hours_in_words() {
@@ -1745,7 +1781,7 @@ mod tests {
                 42.0,
                 Some(Approval),
                 "Waiting for your approval",
-                " · 0:42 this turn",
+                " · just now",
                 false,
             ),
             (
