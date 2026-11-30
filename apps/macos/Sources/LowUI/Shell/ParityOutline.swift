@@ -257,6 +257,7 @@ public enum ParityOutline {
                     let d = TranscriptA11y.descriptor(model, cell, now), d.role != .text
                 else { continue }
                 out.append(Line(depth: 1, role: canonical(d.role), name: d.name))
+                out += files(model, cell.files ?? [])
             case .group(let group):
                 let first = group.cells.lowerBound
                 let d = TranscriptA11y.group(group, isOpen: model.isOpen(group: first))
@@ -283,6 +284,38 @@ public enum ParityOutline {
         if let pending = session.approvals.current { out += card(pending, session.approvals) }
         if model.pill != nil, let pill = model.pill {
             out.append(Line(depth: 1, role: "button", name: TranscriptA11y.pill(pill).name))
+        }
+        return out
+    }
+
+    /// A message's files (plan-attachments 7.14), nested in its item: the group, the
+    /// gallery's images (and "Show 2 more images"), then the cards (and "Show 3 more
+    /// files").
+    @MainActor static func files(_ model: TranscriptModel, _ files: [FileCard]) -> [Line] {
+        guard !files.isEmpty else { return [] }
+        var out = [Line(depth: 2, role: "group", name: A11y.attachments)]
+        let split = FileWords.split(files, lowMemory: model.lowMemory)
+        let tiles = ImageGallery.tiles
+        let images =
+            split.images.count > tiles ? Array(split.images.prefix(tiles - 1)) : split.images
+        for card in images {
+            out.append(Line(depth: 3, role: "button", name: A11y.fileImage(card.name)))
+        }
+        if images.count < split.images.count {
+            out.append(
+                Line(
+                    depth: 3, role: "button",
+                    name: FileWords.moreImages(split.images.count - images.count)))
+        }
+        let cards = MessageFiles.shown(split.cards, all: false)
+        for card in cards {
+            out.append(Line(depth: 3, role: "button", name: A11y.fileTile(card.name)))
+        }
+        if cards.count < split.cards.count {
+            out.append(
+                Line(
+                    depth: 3, role: "button",
+                    name: FileWords.moreFiles(split.cards.count - cards.count)))
         }
         return out
     }

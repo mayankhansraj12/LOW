@@ -352,6 +352,7 @@ public struct ContextSummary: Hashable, Sendable {
             ("Memory and summary", by.memory), ("Pinned notes", by.pins),
             ("Your messages", by.user), ("Replies", by.assistant), ("Reasoning", by.thinking),
             ("Tool results", by.toolResults), ("Images", by.images),
+            ("Attached files", by.files ?? 0),
         ]
     }
 

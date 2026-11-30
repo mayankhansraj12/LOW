@@ -144,6 +144,7 @@ public struct ContextFacts: Equatable, Sendable {
             ("Memory and summary", by.memory), ("Pinned notes", by.pins),
             ("Your messages", by.user), ("Replies", by.assistant), ("Reasoning", by.thinking),
             ("Tool results", by.toolResults), ("Images", by.images),
+            ("Attached files", by.files ?? 0),
         ]
     }
 
@@ -175,5 +176,84 @@ public struct ContextFacts: Equatable, Sendable {
 
     private static func capitalized(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+/// One file of the Context tab's list (plan-attachments 7.12): its icon, its name, its
+/// facts with the form it was sent in, and its tokens in the model's context now.
+public struct ContextFileRow: Hashable, Sendable, Identifiable {
+    public var card: FileCard
+    /// The tokens it takes now; `nil` until `attach.plan` answered, or for a file gone.
+    public var tokens: Int?
+
+    public var id: String { card.handle }
+
+    /// "9.1K", or nothing.
+    public var tokensText: String { tokens.map(StatusFormat.tokens) ?? "" }
+
+    /// The facts, or why it is gone.
+    public var facts: String {
+        switch card.state {
+        case .removed: "Removed"
+        case .missing: "No longer on this computer"
+        case .unknown, nil: card.facts
+        }
+    }
+
+    /// The row's value for assistive technology: "PDF, 12 pages, sent as text, 9.1K tokens".
+    public var spoken: String {
+        var words = facts.replacingOccurrences(of: " · ", with: ", ")
+            .replacingOccurrences(of: ", as ", with: ", sent as ")
+        if let tokens { words += ", \(StatusFormat.tokens(tokens)) tokens" }
+        return words
+    }
+}
+
+/// The Context tab's "Files in context" (plan-attachments 7.12).
+public struct ContextFiles: Hashable, Sendable {
+    public var rows: [ContextFileRow]
+    /// Their tokens in all, "33.5K".
+    public var total: String
+    /// The line under the list: what the files cost again with every request.
+    public var fact: String?
+
+    public static let heading = "Files in context"
+
+    /// The list of `cards`, their tokens from `plans` (in order) and the fact from `total`:
+    /// metered, "Sent again with every request: 2.1 MB. Cached input makes repeats cheap.";
+    /// local, "Reading them again takes about 1.2 min."; the plan route, "0.5 of the 0.7 MB
+    /// the ChatGPT plan route takes per request."
+    public static func of(
+        _ cards: [FileCard], plans: [FilePlan]?, total: FileTotal?, filesBytes: Int?,
+        local: Bool, inputs: InputLimits?
+    ) -> ContextFiles {
+        let live = cards.filter { $0.state == nil }
+        var tokens: [String: Int] = [:]
+        if let plans {
+            for (card, plan) in zip(live, plans) { tokens[card.handle] = plan.tokens }
+        }
+        let rows = cards.map { ContextFileRow(card: $0, tokens: tokens[$0.handle]) }
+        let sum = rows.compactMap(\.tokens).reduce(0, +)
+        let bytes = filesBytes ?? total?.bytes ?? 0
+        var fact: String?
+        if local {
+            if let secs = total?.secs, secs > 0 {
+                fact = "Reading them again takes about \(StatusFormat.estimate(secs))."
+            }
+        } else if inputs?.route == .chatgptPlan, let room = inputs?.filesRoom, room > 0 {
+            fact =
+                "\(megabytes(bytes)) of the \(megabytes(room)) MB the ChatGPT plan route takes "
+                + "per request."
+        } else if bytes > 0 {
+            fact =
+                "Sent again with every request: \(megabytes(bytes)) MB. Cached input makes "
+                + "repeats cheap."
+        }
+        return ContextFiles(rows: rows, total: StatusFormat.tokens(sum), fact: fact)
+    }
+
+    /// Bytes in MB with one decimal, "2.1".
+    static func megabytes(_ bytes: Int) -> String {
+        String(format: "%.1f", Double(bytes) / 1_000_000)
     }
 }

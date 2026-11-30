@@ -5,7 +5,8 @@ import SwiftUI
 /// The Context tab (ui-spec 6.1.5, D2-08): what fills the model's window and what reading
 /// it costs. The total in `metric`, then one stacked meter, 8 high, its categories'
 /// segments in the ink ramp with the two marks; each category a row of a swatch, a label,
-/// a value and a share; the facts; the pins; one soft "Compact…" and a `more` menu with
+/// a value and a share; the facts; the files in context (plan-attachments 7.12); the pins;
+/// one soft "Compact…" and a `more` menu with
 /// Clear…, Reload memory files and Full report. "Compact…" and "Clear…" ask first in a
 /// popover.
 struct ContextPanel: View {
@@ -30,6 +31,9 @@ struct ContextPanel: View {
                     if !facts.categories.isEmpty { categories(facts) }
                     VStack(spacing: Tokens.Space.sp4) {
                         ForEach(facts.facts) { FactRow(fact: $0) }
+                    }
+                    if let files = model.contextFiles, !files.rows.isEmpty {
+                        ContextFilesList(model: model, files: files)
                     }
                     pins
                     commands
@@ -309,5 +313,119 @@ struct ContextPrompt: View {
                 }
             }
         }
+    }
+}
+
+/// "Files in context" (plan-attachments 7.12): the head with the total, a row per file of
+/// the chat (its icon, name, facts and tokens), and the fact under them. A row scrolls the
+/// transcript to its message; its menu has Preview, Go to the message, Remove from LOW….
+struct ContextFilesList: View {
+    let model: InspectorModel
+    let files: ContextFiles
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(ContextFiles.heading)
+                    .lowFont(.uiStrong)
+                    .foregroundStyle(look.color(.textStrong))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: Tokens.Space.sp8)
+                Text(files.total)
+                    .lowFont(.small, tabular: true)
+                    .foregroundStyle(look.color(.text))
+            }
+            .padding(.bottom, Tokens.Space.sp4)
+            ForEach(files.rows) { row in
+                ContextFileRowView(model: model, row: row)
+            }
+            if let fact = files.fact {
+                Text(fact)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Tokens.Space.sp6)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibility(A11yDescriptor(.list, A11y.filesInContext), grouping: .contain)
+    }
+}
+
+/// One file of the Context tab, `row` high: an icon at 14, the name with a middle ellipsis,
+/// the facts in `small` `text_muted`, the tokens at the right.
+struct ContextFileRowView: View {
+    let model: InspectorModel
+    let row: ContextFileRow
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let card = row.card
+        Button {
+            model.goToMessage(card)
+        } label: {
+            Interactive { state in
+                HStack(spacing: Tokens.Space.sp8) {
+                    LowIcon(card.kind == .image ? .image : .file, size: .small)
+                        .foregroundStyle(look.color(.textMuted))
+                    Text(card.name)
+                        .lowFont(.ui)
+                        .foregroundStyle(look.color(card.state == nil ? .text : .textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    Text(row.facts)
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.tokensText)
+                        .lowFont(.small, tabular: true)
+                        .foregroundStyle(look.color(.text))
+                }
+                .padding(.horizontal, Tokens.Space.sp6)
+                .frame(height: look.size.row)
+                .contentShape(Rectangle())
+                .background {
+                    if state.isHovered || state.isFocused {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                            .fill(look.layer(.hover))
+                    }
+                }
+                .focusRing(state.isFocused, corner: Tokens.Radius.sm)
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .help(card.name)
+        .lowContextMenu(menu(card))
+        .accessibility(A11yDescriptor(.button, card.name, value: row.spoken))
+    }
+
+    private func menu(_ card: FileCard) -> [MenuEntry] {
+        var out: [MenuEntry] = []
+        if card.state == nil {
+            out.append(
+                .item(
+                    MenuItem("Preview") {
+                        Task {
+                            let items = await model.previewItems()
+                            let index = items.firstIndex { $0.card.handle == card.handle } ?? 0
+                            QuickLook.shared.show(items.map(\.url), at: index)
+                        }
+                    }))
+        }
+        out.append(.item(MenuItem("Go to the message") { model.goToMessage(card) }))
+        if card.state == nil {
+            out.append(
+                .item(
+                    MenuItem("Remove from LOW…", isDestructive: true) {
+                        if MessageFileCard.confirmRemove(card.name) {
+                            Task { await model.removeFromLow(card) }
+                        }
+                    }))
+        }
+        return out
     }
 }

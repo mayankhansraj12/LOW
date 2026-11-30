@@ -39,6 +39,14 @@ public struct TranscriptView: View {
         )
         .onAppear { model.streamFps = look.streamFps }
         .onChange(of: look.streamFps) { _, fps in model.streamFps = fps }
+        // A file reference's text (plan-attachments 7.8).
+        .lowPopover(
+            isPresented: Binding(
+                get: { model.filePeek != nil }, set: { if !$0 { model.closePeek() } }),
+            arrowEdge: .top
+        ) {
+            if let peek = model.filePeek { FilePeekView(model: model, peek: peek) }
+        }
         .accessibility(TranscriptA11y.conversation, grouping: .contain)
         // Another session is another scroll view, which starts at its end.
         .id(ObjectIdentifier(model))

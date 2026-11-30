@@ -514,3 +514,119 @@ struct TranscriptViewTests {
     }
 
 }
+
+/// A sent message's files (plan-attachments 7.8): the group above the bubble.
+extension TranscriptViewTests {
+    static func card(_ n: Int, _ name: String, _ kind: AttachKind, state: FileState? = nil)
+        -> FileCard
+    {
+        FileCard(
+            n: n, handle: "#1.f\(n)", blob: String(repeating: "\(n % 10)", count: 64), name: name,
+            kind: kind, facts: kind == .image ? "1456 × 819" : "PDF · 12 pages · as text",
+            width: kind == .image ? 1456 : nil, height: kind == .image ? 819 : nil, state: state)
+    }
+
+    static func session(files: [FileCard], text: String = "Compare them") -> SessionModel {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 1,
+                cells: [
+                    Cell(
+                        index: 0, version: 1, kind: .user, text: text, item: 1, handle: "#1",
+                        files: files)
+                ], status: Status(model: "anthropic/claude-opus-5-5")))
+        return session
+    }
+
+    @Test("a message's files draw above the bubble: a gallery, cards, and the more buttons")
+    func messageFiles() {
+        let images = (1...6).map { Self.card($0, "shot-\($0).png", .image) }
+        let pdfs = (7...12).map { Self.card($0, "report-\($0).pdf", .pdf) }
+        let session = Self.session(files: images + pdfs)
+        let model = session.transcript
+        #expect(rendersContent(MessageFiles(model: model, files: images + pdfs)))
+        #expect(rendersContent(UserMessageView(model: model, cell: model.cells[0])))
+        // Five images or more: three and "Show 3 more images"; more than four cards: three
+        // and "Show 3 more files".
+        let lines = ParityOutline.files(model, images + pdfs).map(\.description)
+        #expect(
+            lines == [
+                "    group Attachments", "      button shot-1.png, image",
+                "      button shot-2.png, image", "      button shot-3.png, image",
+                "      button Show 3 more images", "      button report-7.pdf, attachment",
+                "      button report-8.pdf, attachment", "      button report-9.pdf, attachment",
+                "      button Show 3 more files",
+            ])
+        // A file that is gone is a card; in low-memory mode every image is.
+        let gone = Self.card(1, "old.png", .image, state: .removed)
+        #expect(FileWords.split([gone], lowMemory: false).cards == [gone])
+        #expect(FileWords.split(images, lowMemory: true).images.isEmpty)
+        // Files alone: no bubble, still drawn.
+        let alone = Self.session(files: [images[0]], text: "").transcript
+        #expect(rendersContent(UserMessageView(model: alone, cell: alone.cells[0])))
+    }
+
+    @Test("one image keeps its shape within 320 x 240, no side under 96")
+    func oneImage() {
+        let look = Look()
+        #expect(
+            ImageGallery.size(Self.card(1, "a.png", .image), look)
+                == CGSize(width: 320, height: 180))
+        var tall = Self.card(1, "b.png", .image)
+        tall.width = 100
+        tall.height = 2000
+        #expect(ImageGallery.size(tall, look) == CGSize(width: 96, height: 240))
+        var small = Self.card(1, "c.png", .image)
+        small.width = 200
+        small.height = 150
+        #expect(ImageGallery.size(small, look) == CGSize(width: 200, height: 150))
+    }
+
+    @Test("a file reference shows what the model was given; the card menu asks again")
+    func fileReference() async throws {
+        let host = FakeHost()
+        host.replyAttach()
+        host.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
+        let session = SessionModel(id: "s", client: host, env: .testing())
+        var report = Self.card(1, "report.pdf", .pdf)
+        report.blob = FakeHost.demoFiles[0].blob
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 1,
+                cells: [
+                    Cell(
+                        index: 0, version: 1, kind: .user, text: "Read it", item: 1,
+                        handle: "#1", files: [report])
+                ], status: Status(model: "anthropic/claude-opus-5-5")))
+        let model = session.transcript
+        model.open(try #require(URL(string: "low:#1.f1:p3")))
+        #expect(model.filePeek?.title == "report.pdf · page 3")
+        #expect(model.filePeek?.name == "report.pdf, page 3")
+        for _ in 0..<100 where model.filePeek?.text == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.filePeek?.text?.hasPrefix("3. Findings") == true)
+        #expect(
+            host.params(of: "attach.text").last?["pages"]
+                == (try? Wire.decode(JSONValue.self, from: Data("[3,3]".utf8))))
+        let peek = try #require(model.filePeek)
+        #expect(rendersContent(FilePeekView(model: model, peek: peek), width: 480))
+        model.closePeek()
+        #expect(model.filePeek == nil)
+        let titles = MessageFileCard.menu(model, report, [report]).compactMap { entry in
+            if case .item(let item) = entry { return item.title }
+            return nil
+        }
+        #expect(
+            titles == [
+                "Preview", "Copy reference", "Quote in reply", "Attach again", "Save a copy…",
+                "Remove from LOW…",
+            ])
+        // "Attach again" puts the stored file in the tray.
+        model.attachAgain(report)
+        await session.settle()
+        #expect(session.composer.files.map(\.name) == ["report.pdf"])
+        #expect(FileWords.removeTitle("report.pdf") == "Remove report.pdf from LOW?")
+    }
+}

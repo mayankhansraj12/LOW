@@ -122,7 +122,7 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         }
         on(RPC.AttachAgain.self) { params in
             guard let file = files.first(where: { $0.blob == params.blob }) else {
-                throw RPCError(.badParams, "That file is no longer on this computer.")
+                throw RPCError(.badParams, "The file is no longer on this computer.")
             }
             return file
         }

@@ -278,6 +278,31 @@ public enum SettingsCatalog {
         SettingRow(
             "app.notify.sound", .general, label: "Play a sound", control: .bool,
             store: .config("app.notify.sound")),
+        // Attached files (plan-attachments 7.12).
+        SettingRow(
+            "attachments.image_detail", .general, group: "Attached files", label: "Image detail",
+            detail:
+                "Automatic sends up to what the model reads, 2576 px on newer Claude models. "
+                + "Standard stops at 1568 px and uses about a third of the tokens.",
+            control: .picker([
+                SettingChoice("auto", "Automatic"), SettingChoice("standard", "Standard"),
+            ]),
+            store: .config("attachments.image_detail"), defaultValue: "auto"),
+        SettingRow(
+            "attachments.pdf", .general, group: "Attached files", label: "PDFs",
+            detail: "Automatic sends a small PDF as it is and a large one as its text.",
+            control: .picker([
+                SettingChoice("auto", "Automatic"), SettingChoice("native", "Always the original"),
+                SettingChoice("text", "Always as text"),
+            ]),
+            store: .config("attachments.pdf"), defaultValue: "auto"),
+        SettingRow(
+            "attachments.strip_metadata", .general, group: "Attached files",
+            label: "Remove location and camera details from images", control: .bool,
+            store: .config("attachments.strip_metadata"), defaultValue: true),
+        SettingRow(
+            "attachments.storage", .general, group: "Attached files", label: "Storage",
+            control: .actions, store: .none),
         SettingRow(
             "general.low_command", .general, label: "The low command", control: .fact,
             store: .none),

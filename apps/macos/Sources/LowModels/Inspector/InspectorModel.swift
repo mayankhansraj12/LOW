@@ -46,6 +46,12 @@ public enum DiffLoad: Equatable, Sendable {
     public private(set) var status: Status?
     /// The pinned notes; `nil` while the host does not send them (11.4, D7).
     public private(set) var pins: [Pin]?
+    /// The Context tab's files, once the tab has shown with files in the chat.
+    public internal(set) var contextFiles: ContextFiles?
+    /// The files the conversation's messages carried, oldest first.
+    public internal(set) var fileCards: [FileCard] = []
+    /// Set by the session: scroll the transcript to a block, by its handle.
+    @ObservationIgnored public var onReveal: (@MainActor (String) -> Void)?
     /// The project folder.
     public private(set) var cwd = ""
 
@@ -384,7 +390,8 @@ public enum DiffLoad: Equatable, Sendable {
         case .model:
             loadKey()
             loadOverview()
-        case .plan, .context: break
+        case .context: loadContextFiles()
+        case .plan: break
         }
     }
 
@@ -625,6 +632,7 @@ public enum DiffLoad: Equatable, Sendable {
             lastToolCell, state.cells.filter { $0.kind == .tool }.map(\.index).max() ?? -1)
         status = state.status
         pins = state.pins
+        takeFiles(state.cells, reset: true)
         rebuildPlan(state)
         queuedReverts = []
         follow(state.changes)
@@ -644,6 +652,7 @@ public enum DiffLoad: Equatable, Sendable {
             if local != wasLocal, local != nil, isShown, tab == .model { loadOverview() }
         }
         followPlan(update)
+        takeFiles(update.cells.compactMap { if case .put(let c) = $0 { c } else { nil } })
         if let todos = update.todos { self.todos = todos }
         if let pins = update.pins { self.pins = pins }
         if let changes = update.changes { follow(changes) }

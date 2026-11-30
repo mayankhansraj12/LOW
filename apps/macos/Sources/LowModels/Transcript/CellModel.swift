@@ -36,6 +36,8 @@ import Observation
     public private(set) var handle: String?
     /// User cells: how many images the message carried.
     public private(set) var images: Int?
+    /// User cells: the files attached to the message (plan-attachments 7.8).
+    public private(set) var files: [FileCard]?
     /// User cells: sent with "Send now" while a turn ran ("Steered" above the bubble).
     public private(set) var steered: Bool
     /// Tool cells: the web search the provider ran, for the search's row and its links.
@@ -102,6 +104,7 @@ import Observation
         label = cell.label
         handle = cell.handle
         images = cell.images
+        files = cell.files
         steered = cell.steered
         search = cell.search
         sources = cell.sources
@@ -116,7 +119,8 @@ import Observation
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
             elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label,
-            handle: handle, images: images, steered: steered, search: search, sources: sources)
+            handle: handle, images: images, steered: steered, search: search, sources: sources,
+            files: files)
     }
 
     /// What the transcript's steps read of the cell (5.20): an assistant message gives only
@@ -174,6 +178,7 @@ import Observation
         set(\.label, cell.label)
         set(\.handle, cell.handle)
         set(\.images, cell.images)
+        set(\.files, cell.files)
         set(\.steered, cell.steered)
         set(\.search, cell.search)
         set(\.sources, cell.sources)

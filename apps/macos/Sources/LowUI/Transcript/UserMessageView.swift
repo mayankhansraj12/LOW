@@ -8,7 +8,9 @@ import SwiftUI
 /// font and the files they attached as chips under it. More than 12 lines: the first 10,
 /// then "Show all 48 lines". On hover or keyboard focus, `copy` and `undo` buttons appear
 /// to its left, level with its first line. A message sent with "Send now" says "Steered"
-/// above the bubble, in `micro` `text_muted`, 2 above it (F5-05).
+/// above the bubble, in `micro` `text_muted`, 2 above it (F5-05). The files it carried are
+/// a group above the bubble, 6 above it (plan-attachments 7.8); with no text there is no
+/// bubble.
 struct UserMessageView: View {
     let model: TranscriptModel
     let cell: CellModel
@@ -57,13 +59,20 @@ struct UserMessageView: View {
         let long = user.lines.count > Tokens.Limits.userMessageLines && !cell.showsAllLines
         let typed = long ? user.head(Tokens.Limits.userMessageHead) : user.typed
         let showButtons = hovering || focus != nil
+        let files = cell.files ?? []
         VStack(alignment: .trailing, spacing: Tokens.Space.sp2) {
             if cell.steered {
                 Text(UserMessageView.steered)
                     .lowFont(.micro)
                     .foregroundStyle(look.color(.textMuted))
             }
-            bubbleRow(user, typed: typed, long: long, showButtons: showButtons)
+            if !files.isEmpty {
+                MessageFiles(model: model, files: files)
+                    .padding(.bottom, Tokens.Space.sp6 - Tokens.Space.sp2)
+            }
+            if !user.typed.isEmpty || files.isEmpty || (cell.images ?? 0) > 0 {
+                bubbleRow(user, typed: typed, long: long, showButtons: showButtons)
+            }
         }
         .onHover { hovering = $0 }
         // Just sent: it rises from the composer (1.7 #5).

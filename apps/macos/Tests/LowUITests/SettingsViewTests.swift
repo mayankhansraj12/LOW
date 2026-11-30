@@ -277,3 +277,28 @@ struct SettingsViewTests {
         }
     }
 }
+
+/// Settings › General › Attached files (plan-attachments 7.12).
+extension SettingsViewTests {
+    @Test("General has the attached files group, and Storage says what the store holds")
+    func attachedFiles() async throws {
+        let (host, model) = try await settingsModel { $0.replyAttach() }
+        model.open(.general)
+        let rows = SettingsCatalog.rows(in: .general).map(\.label)
+        #expect(
+            rows.contains("Image detail") && rows.contains("PDFs")
+                && rows.contains("Remove location and camera details from images")
+                && rows.contains("Storage"))
+        #expect(
+            SettingsCatalog.row("attachments.pdf")?.choices.map(\.label) == [
+                "Automatic", "Always the original", "Always as text",
+            ])
+        await model.loadAttachUsage()
+        let usage = try #require(model.attachUsage)
+        #expect(SettingsModel.storageLine(usage) == "214 MB in 37 files · 12 are in no chat")
+        #expect(SettingsModel.sweepQuestion(usage) == "Remove 12 files that no chat uses (80 MB)?")
+        #expect(image(SettingsWindow(model: model).look(Look())) != nil)
+        await model.sweepFiles()
+        #expect(host.params(of: "attach.sweep").count == 1)
+    }
+}

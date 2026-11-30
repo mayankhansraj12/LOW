@@ -392,7 +392,26 @@ enum Screens {
             ])
             composer.edited("Compare the two and list what changed.", caret: 38)
         default:
-            break
+            // The message's images with pictures of the case's own, and the Context tab.
+            let shots = try SelfTest.attachFiles(
+                named: ["screenshot.png", "report.pdf", "diagram.png"], folder: "screens")
+            if let cell = session.transcript.cells.first(where: { $0.files != nil })?.cell {
+                var put = cell
+                put.version += 1
+                put.files = cell.files?.map { card in
+                    var card = card
+                    if card.name == "screenshot.png" { card.thumb = shots[0].path }
+                    if card.name == "diagram.png" { card.thumb = shots[2].path }
+                    return card
+                }
+                host.emit(.session(SessionUpdate(id: id, seq: session.seq + 1, cells: [.put(put)])))
+                await host.settle()
+            }
+            app.window.setInspector(true)
+            app.window.setTab(.context, for: id)
+            session.inspector.show(.context)
+            session.inspector.appeared()
+            await session.inspector.settle()
         }
         await composer.settle()
         if state == "drop" {

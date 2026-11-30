@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › General (6.4): the default view, what LOW does when it starts, the send key,
-/// notifications, the `low` command and update checks.
+/// notifications, attached files (plan-attachments 7.12), the `low` command and update
+/// checks.
 struct GeneralPage: View {
     let model: SettingsModel
 
@@ -11,6 +12,7 @@ struct GeneralPage: View {
     static let start = "Start"
     static let notifications = "Notifications"
     static let lowCommand = "The low command"
+    static let attachedFiles = "Attached files"
 
     var body: some View {
         SettingsGroupTitle(GeneralPage.start)
@@ -48,12 +50,49 @@ struct GeneralPage: View {
             CardDivider()
             CatalogRow(model, "app.notify.sound")
         }
+        SettingsGroupTitle(GeneralPage.attachedFiles)
+        Card {
+            CatalogRow(model, "attachments.image_detail")
+            CardDivider()
+            CatalogRow(model, "attachments.pdf")
+            CardDivider()
+            CatalogRow(model, "attachments.strip_metadata")
+            CardDivider()
+            StorageRow(model: model)
+        }
         SettingsGroupTitle(GeneralPage.lowCommand)
         Card {
             LowCommandRow(model: model)
             CardDivider()
             UpdatesRow(model: model)
         }
+    }
+}
+
+/// "Storage" (plan-attachments 7.12): what the attached files' store holds, and "Clean
+/// up…", which asks first and removes the files no chat uses.
+private struct StorageRow: View {
+    let model: SettingsModel
+    @State private var asking = false
+
+    static let cleanUp = "Clean up…"
+
+    var body: some View {
+        let usage = model.attachUsage
+        SettingsRow("Storage", detail: usage.map(SettingsModel.storageLine) ?? "…") {
+            LowButton(StorageRow.cleanUp) { asking = true }
+                .fixedSize()
+                .disabled((usage?.unusedFiles ?? 0) == 0)
+                .confirmationDialog(
+                    usage.map(SettingsModel.sweepQuestion) ?? "", isPresented: $asking,
+                    titleVisibility: .visible
+                ) {
+                    Button("Remove", role: .destructive) { Task { await model.sweepFiles() } }
+                }
+        }
+        .task { await model.loadAttachUsage() }
+        .settingsHighlight(model.isHighlighted("attachments.storage"))
+        .id("attachments.storage")
     }
 }
 

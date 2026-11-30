@@ -477,13 +477,15 @@ extension SelfTest {
     }
 
     /// What `low host --mock` reads: JSON lines, first the model sessions open (the
-    /// config's default), then one reply per model request: the answer the test waits
+    /// config's default, which reads images and PDFs), then one reply per model request: the answer the test waits
     /// for, then the background case's, which streams for about three seconds and answers
     /// any later request too.
     static func mockScript() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        let model = try encoder.encode(["model": "mock/self-test"])
+        // It reads images and PDFs, for the attach case's message (plan-attachments 10).
+        let model = Data(
+            #"{"model":"mock/self-test","pdf":true,"vision":true,"window":200000}"#.utf8)
         let reply = try encoder.encode(["text": mockReply])
         let story = String(repeating: "Once there was a parser that read numbers. ", count: 12)
         let slow = try encoder.encode(

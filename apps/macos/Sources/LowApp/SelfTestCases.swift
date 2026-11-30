@@ -143,37 +143,112 @@ extension SelfTest {
 // FakeHost the `attach.*` methods answer as attach.jsonl does; on the real host the files
 // are written for the case into a folder of its own.
 extension SelfTest {
-    /// The tray: an image, a PDF and a Markdown file, staged and planned, then two idle
-    /// seconds with the composer focused.
+    /// A sent message's gallery and a tray of three files: two images and a PDF go with a
+    /// message (on the demo's FakeHost the message's cell is put as the host would), then
+    /// an image, a PDF and a Markdown file wait in the tray; two idle seconds follow with
+    /// the composer focused.
     func attachCase(_ session: SessionModel) async -> SelfTestCase {
         model.route = .workspace
         model.setView(.rich, for: session.id)
-        if let fake = model.client as? FakeHost { fake.replyAttach() }
+        let fake = model.client as? FakeHost
+        fake?.replyAttach()
         let files: [URL]
+        let sent: [URL]
         do {
             files = try Self.attachFiles()
+            sent = try Self.attachFiles(
+                named: ["before.png", "spec.pdf", "after.png"], folder: "sent")
         } catch {
             return SelfTestCase(name: "attach", problem: "cannot write the files: \(error)")
         }
         let composer = session.composer
-        composer.attach(files)
-        let limit = Date().addingTimeInterval(20)
-        while composer.files.count == files.count && composer.files.contains(where: \.holds),
-            Date() < limit
-        {
-            try? await Task.sleep(for: .milliseconds(50))
+        var sending = sent.count
+        if let fake {
+            fake.emit(.session(Self.sentCell(session, sent)))
+        } else {
+            if let problem = await stageAll(composer, sent) {
+                return SelfTestCase(name: "attach", problem: "sending: " + problem)
+            }
+            // A file the model cannot take as it is waits for a choice: it stays behind.
+            for file in composer.files where file.choice != nil { composer.removeFile(file.id) }
+            await composer.settle()
+            sending = composer.files.count
+            composer.edited("Compare the two pictures.", caret: 25)
+            let before = session.transcript.cells.count
+            do {
+                try await composer.send()
+            } catch {
+                return SelfTestCase(name: "attach", problem: "session.send failed: \(error)")
+            }
+            let limit = Date().addingTimeInterval(30)
+            while Date() < limit
+                && (session.composer.busy || session.transcript.cells.count <= before + 1)
+            {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         }
-        guard composer.files.count == files.count, composer.fileTotal != nil else {
-            let left = composer.files.map(\.name).joined(separator: ", ")
+        func carried() -> Bool {
+            session.transcript.cells.contains { ($0.files ?? []).count == sending }
+        }
+        let shown = Date().addingTimeInterval(5)
+        while !carried() && Date() < shown { try? await Task.sleep(for: .milliseconds(20)) }
+        guard carried() else {
             return SelfTestCase(
-                name: "attach",
-                problem: "the tray holds \(left.isEmpty ? "nothing" : left): "
-                    + (composer.statusHint ?? "no words"))
+                name: "attach", problem: "no message carried the \(sending) files sent")
+        }
+        if let problem = await stageAll(composer, files) {
+            return SelfTestCase(name: "attach", problem: problem)
         }
         model.window.requestFocus(.composer)
         composer.requestFocus()
         try? await Task.sleep(for: Self.settle)
         return await hold()
+    }
+
+    /// Stage `files` in the composer's tray and wait until each is read and planned (ready,
+    /// or waiting for a choice); why not, else.
+    func stageAll(_ composer: ComposerModel, _ files: [URL]) async -> String? {
+        composer.attach(files)
+        func waiting() -> Bool {
+            composer.files.contains { $0.staged == nil || $0.plan == nil }
+        }
+        let limit = Date().addingTimeInterval(20)
+        while composer.files.count == files.count && waiting(), Date() < limit {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard composer.files.count == files.count, composer.fileTotal != nil, !waiting(),
+            composer.files.contains(where: { !$0.holds })
+        else {
+            let left = composer.files.map(\.name).joined(separator: ", ")
+            let note =
+                composer.files.map {
+                    "\($0.name): \($0.state) \($0.plan?.short ?? $0.plan?.facts ?? "")"
+                }.joined(separator: "; ") as String?
+            return "the tray holds \(left.isEmpty ? "nothing" : left): "
+                + (composer.statusHint ?? "no words") + (note.map { " (\($0))" } ?? "")
+        }
+        return nil
+    }
+
+    /// The update a host sends for a message that carried `files` (FakeHost only).
+    static func sentCell(_ session: SessionModel, _ files: [URL]) -> SessionUpdate {
+        let index = (session.transcript.cells.map(\.index).max() ?? -1) + 1
+        let cards = files.enumerated().map { i, url -> FileCard in
+            let image = url.pathExtension == "png"
+            return FileCard(
+                n: i + 1, handle: "#90.f\(i + 1)", blob: String(repeating: "\(i)", count: 64),
+                name: url.lastPathComponent, kind: image ? .image : .pdf,
+                facts: image ? "640 × 400" : "PDF · 12 pages", thumb: image ? url.path : nil,
+                width: image ? 640 : nil, height: image ? 400 : nil)
+        }
+        return SessionUpdate(
+            id: session.id, seq: session.seq + 1,
+            cells: [
+                .put(
+                    Cell(
+                        index: index, version: 1, kind: .user, text: "Compare the two pictures.",
+                        handle: "#90", files: cards))
+            ])
     }
 
     /// A drag of two files enters the chat area, as its drop target reports it, then
@@ -198,17 +273,23 @@ extension SelfTest {
 
     /// The case's files, written afresh into a folder of the case's own under the
     /// temporary folder: `shot.png` (640 x 400), `report.pdf` (two pages) and `notes.md`.
-    static func attachFiles(named names: [String] = ["shot.png", "report.pdf", "notes.md"])
-        throws -> [URL]
-    {
+    static func attachFiles(
+        named names: [String] = ["shot.png", "report.pdf", "notes.md"], folder: String = "tray"
+    ) throws -> [URL] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "low-selftest-attach-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            "low-selftest-attach-\(ProcessInfo.processInfo.processIdentifier)-\(folder)",
+            isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let png = dir.appendingPathComponent(names[0])
         let pdf = dir.appendingPathComponent(names[1])
         let md = dir.appendingPathComponent(names[2])
         try picture(640, 400).write(to: png)
+        if md.pathExtension == "png" {
+            try picture(400, 640).write(to: md)
+            try document(pages: 12).write(to: pdf)
+            return [png, pdf, md]
+        }
         try document(pages: 12).write(to: pdf)
         try Data(
             (["# Notes", ""] + (1...40).map { "- Item \($0): the parser keeps its place." })
@@ -248,7 +329,11 @@ extension SelfTest {
         for page in 1...pages {
             ctx.beginPDFPage(nil)
             let text = NSAttributedString(
-                string: "Report, page \(page)\n\nThe retry step cut failed uploads by a third.",
+                string: "Report, page \(page)\n\n"
+                    + String(
+                        repeating: "The retry step cut failed uploads by a third. Each client "
+                            + "now waits before it sends a chunk again, and the queue keeps "
+                            + "its place. ", count: 8),
                 attributes: [.font: NSFont.systemFont(ofSize: 18)])
             let line = CTFramesetterCreateWithAttributedString(text)
             let frame = CTFramesetterCreateFrame(

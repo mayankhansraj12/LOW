@@ -172,6 +172,7 @@ public enum AttachState: Equatable, Sendable {
         // "Comment to the agent": the reference, then the user's words.
         inspector.onComment = { [weak composer] in composer?.insertText($0 + " ") }
         inspector.onRewound = { [weak self] in self?.restore($0) }
+        inspector.onReveal = { [weak self] in self?.reveal(handle: $0) }
         // A Plan row's "Show in the conversation": the transcript scrolls to the cell.
         inspector.onShowCell = { [weak self] cell in
             self?.run { [weak self] in await self?.transcript.reveal(cell: cell) }
@@ -212,6 +213,8 @@ public enum AttachState: Equatable, Sendable {
             env.clipboard.copy(handle)
         case .reveal(let handle):
             reveal(handle: handle)
+        case .attachAgain(let blob, let name):
+            composer.attachAgain(blob: blob, name: name)
         }
     }
 

@@ -547,6 +547,39 @@ import Observation
     private var releasesSet: Bool?
     /// A check runs.
     public private(set) var checkingUpdates = false
+    /// What the attached files' store holds (`attach.usage`), for Settings › General.
+    public private(set) var attachUsage: AttachUsage?
+
+    /// Ask the store what it holds.
+    public func loadAttachUsage() async {
+        attachUsage = try? await client.attachUsage()
+    }
+
+    /// "Clean up…", once the user said so: remove the stored files no chat uses.
+    public func sweepFiles() async {
+        _ = try? await client.sweepFiles()
+        await loadAttachUsage()
+    }
+
+    /// The storage row's words: "214 MB in 37 files · 12 are in no chat".
+    public static func storageLine(_ u: AttachUsage) -> String {
+        var line = "\(megabytes(u.bytes)) MB in \(u.files) " + (u.files == 1 ? "file" : "files")
+        if u.unusedFiles > 0 {
+            line += " · \(u.unusedFiles) " + (u.unusedFiles == 1 ? "is" : "are") + " in no chat"
+        }
+        return line
+    }
+
+    /// "Clean up…"'s question: "Remove 12 files that no chat uses (80 MB)?".
+    public static func sweepQuestion(_ u: AttachUsage) -> String {
+        "Remove \(u.unusedFiles) " + (u.unusedFiles == 1 ? "file" : "files")
+            + " that no chat uses (\(megabytes(u.unusedBytes)) MB)?"
+    }
+
+    /// Bytes in whole MB (MiB, as the host counts).
+    static func megabytes(_ bytes: Int) -> String {
+        "\(Int((Double(bytes) / 1_048_576).rounded()))"
+    }
     /// What the last check found.
     public private(set) var updates: SettingsUpdateCheck?
 

@@ -51,6 +51,9 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("app.notify.downloads", .toggle(false), false),
         .set("app.notify.background_only", .toggle(false), false),
         .set("app.notify.sound", .toggle(true), true),
+        .set("attachments.image_detail", .choose("Standard"), "standard"),
+        .set("attachments.pdf", .choose("Always as text"), "text"),
+        .set("attachments.strip_metadata", .toggle(false), false),
         // Appearance
         RowCase("theme", .value("low-light"), "prefs.set", ["theme": "low-light"]),
         .set("ui.follow_system", .toggle(true), true),

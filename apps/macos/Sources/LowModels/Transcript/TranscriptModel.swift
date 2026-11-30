@@ -63,7 +63,9 @@ import Observation
     public private(set) var railToBelow: Set<Int> = []
     /// Something for another part of the window to do (the rewind dialog, the inspector,
     /// the composer).
-    public private(set) var request: TranscriptRequest? {
+    /// A file reference's text, while its popover is open (plan-attachments 7.8).
+    public internal(set) var filePeek: FilePeek?
+    public internal(set) var request: TranscriptRequest? {
         didSet { if request != nil { onRequest?() } }
     }
     /// Told each time a request is made; `SessionModel` takes it at once.
@@ -98,9 +100,9 @@ import Observation
     /// Cells "Show earlier" asks for (`[limits] transcript_page`, 50 in low-memory mode).
     public var pageSize: Int { env.info.lowMemory ? 50 : 100 }
 
-    @ObservationIgnored private let session: SessionID
-    @ObservationIgnored private let client: any LowClient
-    @ObservationIgnored private let env: AppEnvironment
+    @ObservationIgnored let session: SessionID
+    @ObservationIgnored let client: any LowClient
+    @ObservationIgnored let env: AppEnvironment
     @ObservationIgnored private var throttle = StreamThrottle()
     /// Cells whose growth waits for the next redraw.
     @ObservationIgnored private var waiting: Set<Int> = []
@@ -719,9 +721,11 @@ import Observation
     }
 
     /// A link in a message. A reference chip's `low:` link stays in the window: a handle
-    /// scrolls to its block, a `path:line` opens the file as a file chip does (F5-06).
+    /// scrolls to its block, a file's handle (`#6.f1:p3`) shows what the model was given
+    /// of it, a `path:line` opens the file as a file chip does (F5-06).
     public func open(_ url: URL) {
         switch TranscriptRef.of(url) {
+        case .handle(let handle)? where Handle(handle)?.file != nil: peek(handle)
         case .handle(let handle)?: request = .reveal(handle: handle)
         case .file(let path, _)?: openFile(path)
         case nil: env.urls.open(url)
@@ -892,6 +896,8 @@ public enum TranscriptRequest: Hashable, Sendable {
     case copyReference(String)
     /// A reference chip or a link's `#6.3`: scroll to the block and open it.
     case reveal(handle: String)
+    /// "Attach again" on a sent file's card: the stored file, in the tray.
+    case attachAgain(blob: String, name: String)
 }
 
 /// A focus stop in the transcript (6.1.3): a row, or a code block inside an assistant

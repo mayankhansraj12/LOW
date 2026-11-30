@@ -709,3 +709,54 @@ struct InspectorViewTests {
         return rep.representation(using: .png, properties: [:])
     }
 }
+
+/// The Context tab's files (plan-attachments 7.12).
+extension InspectorViewTests {
+    @Test("the Context tab lists the chat's files with their tokens and what they cost")
+    func contextFiles() async throws {
+        let host = FakeHost()
+        host.replyAttach()
+        let inspector = InspectorModel(session: "s", client: host, env: .testing())
+        var meter = ContextMeter()
+        meter.window = 200_000
+        meter.used = 30_000
+        meter.filesBytes = 2_100_000
+        let files = [
+            FileCard(
+                n: 1, handle: "#1.f1", blob: String(repeating: "9f2c", count: 16),
+                name: "report.pdf", kind: .pdf, facts: "PDF · 12 pages · as text"),
+            FileCard(
+                n: 2, handle: "#1.f2", blob: "gone", name: "old.png", kind: .image,
+                facts: "640 × 400", state: .removed),
+        ]
+        inspector.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 1,
+                cells: [
+                    Cell(index: 0, version: 1, kind: .user, text: "", handle: "#1", files: files)
+                ], status: Status(model: "anthropic/claude-opus-5-5", meter: meter)))
+        var revealed: [String] = []
+        inspector.onReveal = { revealed.append($0) }
+        inspector.show(.context)
+        inspector.appeared()
+        await inspector.settle()
+        let list = try #require(inspector.contextFiles)
+        #expect(list.rows.map(\.card.name) == ["report.pdf", "old.png"])
+        #expect(list.rows[0].tokensText == "1.6K" && list.rows[1].tokens == nil)
+        #expect(list.rows[0].spoken == "PDF, 12 pages, sent as text, 1.6K tokens")
+        #expect(list.rows[1].facts == "Removed")
+        #expect(list.total == "1.6K")
+        #expect(
+            list.fact == "Sent again with every request: 2.1 MB. Cached input makes repeats cheap.")
+        #expect(renders(ContextPanel(model: inspector)))
+        inspector.goToMessage(files[0])
+        #expect(revealed == ["#1"])
+        // A local model says what reading them again takes.
+        let local = ContextFiles.of(
+            files, plans: nil,
+            total: FileTotal(files: 1, tokens: 1, bytes: 1, secs: 72, line: "", fits: true),
+            filesBytes: nil, local: true, inputs: nil)
+        #expect(local.fact == "Reading them again takes about 1.2 min.")
+        #expect(ContextFacts.named(Categories()).last?.name == "Attached files")
+    }
+}
