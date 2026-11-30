@@ -114,12 +114,28 @@ pub struct UserLayout {
     /// The window is compact: the bubble may fill the column, and its buttons sit on a
     /// capsule over its corner.
     pub compact: bool,
+    /// The images the message carried: their tiles at the bubble's top, before the text.
+    pub images: u32,
+    /// "Steered" above the bubble: the user sent it with "Send now" while a turn ran.
+    pub steered: Option<Arc<Galley>>,
 }
+
+/// The space the image tiles take above a message's text.
+fn tiles_h(images: u32) -> f32 {
+    if images == 0 {
+        0.0
+    } else {
+        super::images::TILE + low_view::tokens::Tokens::get().space.sp4
+    }
+}
+
+/// The word above a steered message (ui-spec.md 5.19).
+pub const STEERED: &str = "Steered";
 
 impl UserLayout {
     /// Where the text starts in the block.
     pub fn text_at(&self) -> Vec2 {
-        self.bubble.min.to_vec2() + vec2(BUBBLE_PAD_X, BUBBLE_PAD_Y)
+        self.bubble.min.to_vec2() + vec2(BUBBLE_PAD_X, BUBBLE_PAD_Y + tiles_h(self.images))
     }
 }
 
@@ -182,6 +198,8 @@ pub fn bubble_runs(text: &str, attachments: &[Attachment]) -> Vec<Run> {
 }
 
 /// Lay out a user message for a column `width` wide. `whole`: "Show all" was used.
+/// `images`: how many images it carried; `steered`: it was sent with "Send now".
+#[allow(clippy::too_many_arguments)]
 pub fn user_layout(
     ctx: &Context,
     look: &Look,
@@ -190,6 +208,8 @@ pub fn user_layout(
     width: f32,
     compact: bool,
     whole: bool,
+    images: u32,
+    steered: bool,
 ) -> UserLayout {
     let t = look.tokens();
     let c = look.colors();
@@ -265,17 +285,25 @@ pub fn user_layout(
         .collect();
     let more_w =
         cut.map(|n| look.text_width(ctx, &show_all_label(n), Type::Small) + 2.0 * SMALL_BUTTON_PAD);
+    let tiles = tiles_h(images);
     let inner = vec2(
-        galley.size().x.max(more_w.unwrap_or(0.0)),
-        galley.size().y + more_w.map_or(0.0, |_| t.space.sp4 + SMALL_BUTTON),
+        galley
+            .size()
+            .x
+            .max(more_w.unwrap_or(0.0))
+            .max(super::images::sent_width(images)),
+        tiles + galley.size().y + more_w.map_or(0.0, |_| t.space.sp4 + SMALL_BUTTON),
     );
+    let steered =
+        steered.then(|| look.layout(ctx, STEERED, Type::Micro, c.text_muted, Fit::Extend));
+    let above = steered.as_ref().map_or(0.0, |g| g.size().y + t.space.sp2);
     let size = inner + 2.0 * vec2(BUBBLE_PAD_X, BUBBLE_PAD_Y);
-    let bubble = Rect::from_min_size(pos2((width - size.x).max(0.0), 0.0), size);
+    let bubble = Rect::from_min_size(pos2((width - size.x).max(0.0), above), size);
     let more = more_w.map(|w| {
         Rect::from_min_size(
             pos2(
                 bubble.left() + BUBBLE_PAD_X,
-                bubble.top() + BUBBLE_PAD_Y + galley.size().y + t.space.sp4,
+                bubble.top() + BUBBLE_PAD_Y + tiles + galley.size().y + t.space.sp4,
             ),
             vec2(w, SMALL_BUTTON),
         )
@@ -287,8 +315,10 @@ pub fn user_layout(
         code_bg,
         cut,
         more,
-        height: size.y,
+        height: above + size.y,
         compact,
+        images,
+        steered,
     }
 }
 
@@ -303,10 +333,87 @@ pub enum UserOutcome {
     Rewind,
     ShowAll,
     Chip(ChipAction, String),
+    /// An item of its menu that every block shares.
+    Block(BlockItem),
+}
+
+/// An item of a block's menu (ui-spec.md 7.5) beyond its own Copy and Rewind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockItem {
+    /// An answer's "Copy reply".
+    CopyReply,
+    /// A tool call's "Copy output".
+    CopyOutput,
+    /// Copy the block's handle (`#6.3`).
+    CopyReference,
+    /// Put the handle and the block's first line in the composer, as a quote.
+    QuoteInReply,
+    /// A new session from the log up to this block (`sessions.fork`).
+    ForkFromHere,
+    /// `low://session/<id>#6.3`.
+    CopyLink,
+}
+
+impl BlockItem {
+    pub fn label(self) -> &'static str {
+        use crate::ui::a11y::names;
+        match self {
+            BlockItem::CopyReply => "Copy reply",
+            BlockItem::CopyOutput => "Copy output",
+            BlockItem::CopyReference => names::COPY_REFERENCE_ITEM,
+            BlockItem::QuoteInReply => names::QUOTE_IN_REPLY,
+            BlockItem::ForkFromHere => names::FORK_FROM_HERE,
+            BlockItem::CopyLink => "Copy link",
+        }
+    }
+}
+
+/// The shared items of a block's menu, in the order of 7.5: a user message's after its Copy
+/// (and before Rewind); an answer's with "Copy reply" first; a tool call's with "Copy
+/// output" first. Reference items need a handle, "Fork from here" a transcript item.
+pub fn block_items(cell: &low_view::Cell) -> Vec<BlockItem> {
+    use low_view::CellKind;
+    let mut v = Vec::new();
+    match cell.kind {
+        CellKind::Assistant => v.push(BlockItem::CopyReply),
+        CellKind::Tool => v.push(BlockItem::CopyOutput),
+        _ => {}
+    }
+    if cell.handle.is_some() {
+        v.push(BlockItem::CopyReference);
+        v.push(BlockItem::QuoteInReply);
+    }
+    if cell.item.is_some() && matches!(cell.kind, CellKind::User | CellKind::Assistant) {
+        v.push(BlockItem::ForkFromHere);
+    }
+    if cell.handle.is_some() {
+        v.push(BlockItem::CopyLink);
+    }
+    v
+}
+
+/// "Quote in reply": the block's first line as a quote with its handle, then a blank line
+/// for the reply: `> cargo test -p parser (#6.3)`.
+pub fn quote(handle: &low_types::Handle, cell: &low_view::Cell) -> String {
+    use low_view::CellKind;
+    let first = match cell.kind {
+        CellKind::Tool => cell.label.clone().unwrap_or_else(|| cell.title.clone()),
+        _ => cell
+            .text
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    };
+    format!("> {first} ({handle})\n\n")
 }
 
 /// Draw a user message in its block `rect`. `buttons`: the pointer is over the block or it
-/// has focus, so Copy and Rewind show. `rewind`: the message has a checkpoint.
+/// has focus, so Copy and Rewind show. `rewind`: the message has a checkpoint (and so it
+/// can be forked from). `handle`: it has a handle, so its menu offers references.
+#[allow(clippy::too_many_arguments)]
 pub fn user_paint(
     ui: &mut Ui,
     rect: Rect,
@@ -314,6 +421,7 @@ pub fn user_paint(
     id: Id,
     buttons: bool,
     rewind: bool,
+    handle: bool,
     out: &mut Vec<UserOutcome>,
 ) {
     let look = theme::look(ui);
@@ -321,8 +429,23 @@ pub fn user_paint(
     let c = look.colors();
     let o = rect.min.to_vec2();
     let bubble = l.bubble.translate(o);
+    if let Some(g) = &l.steered {
+        ui.painter().galley(
+            pos2(bubble.right() - g.size().x, rect.top()),
+            g.clone(),
+            c.text_muted,
+        );
+    }
     ui.painter()
         .rect_filled(bubble, theme::corner(t.radius.xl), c.user_bubble);
+    if l.images > 0 {
+        super::images::sent_tiles(
+            ui,
+            bubble.min + vec2(BUBBLE_PAD_X, BUBBLE_PAD_Y),
+            l.images,
+            id.with("images"),
+        );
+    }
     let text_at = rect.min + l.text_at();
     for r in &l.code_bg {
         ui.painter().rect_filled(
@@ -361,14 +484,35 @@ pub fn user_paint(
     }
     // Copy and Rewind: beside the bubble, level with its first line; in a compact window
     // on a capsule over its top right corner.
-    let mut entries = vec![MenuEntry::from(MenuItem::new("Copy"))];
-    if rewind {
-        entries.push(MenuItem::new("Rewind to here…").into());
+    // Copy · Copy reference · Quote in reply · Fork from here · Copy link · Rewind to
+    // here… (7.5).
+    let mut items = vec![UserOutcome::Copy];
+    if handle {
+        items.push(UserOutcome::Block(BlockItem::CopyReference));
+        items.push(UserOutcome::Block(BlockItem::QuoteInReply));
     }
-    match Menu::new(&entries).context(ui, &label) {
-        Some(0) => out.push(UserOutcome::Copy),
-        Some(1) => out.push(UserOutcome::Rewind),
-        _ => {}
+    if rewind {
+        items.push(UserOutcome::Block(BlockItem::ForkFromHere));
+    }
+    if handle {
+        items.push(UserOutcome::Block(BlockItem::CopyLink));
+    }
+    if rewind {
+        items.push(UserOutcome::Rewind);
+    }
+    let entries: Vec<MenuEntry> = items
+        .iter()
+        .map(|o| {
+            MenuEntry::from(MenuItem::new(match o {
+                UserOutcome::Copy => "Copy",
+                UserOutcome::Rewind => "Rewind to here…",
+                UserOutcome::Block(b) => b.label(),
+                _ => "",
+            }))
+        })
+        .collect();
+    if let Some(k) = Menu::new(&entries).context(ui, &label) {
+        out.push(items[k].clone());
     }
     if !buttons {
         return;

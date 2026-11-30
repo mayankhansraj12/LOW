@@ -590,6 +590,7 @@ fn preview(ui: &mut Ui, look: &Look, props: &CardProps<'_>, r: &ApprovalRequest)
             ui.add(
                 DiffView::new(text, path)
                     .max_lines(limits.approval_diff_lines)
+                    .wrap()
                     .id_salt(("low-approval-diff", r.id.0)),
             );
         }

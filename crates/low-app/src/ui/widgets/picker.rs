@@ -187,6 +187,8 @@ pub struct Menu<'a> {
     checks: Vec<(usize, bool)>,
     placement: Placement,
     name: Option<Cow<'a, str>>,
+    /// A fixed width (the mode picker's `picker_w`), else as wide as its contents.
+    width: Option<f32>,
 }
 
 impl<'a> Menu<'a> {
@@ -197,7 +199,15 @@ impl<'a> Menu<'a> {
             checks: Vec::new(),
             placement: Placement::Below,
             name: None,
+            width: None,
         }
+    }
+
+    /// The menu is this wide whatever its contents: descriptions wrap to two lines in it
+    /// (the composer's pickers are `picker_w`, 320, ui-spec.md 5.5).
+    pub fn width(mut self, w: f32) -> Self {
+        self.width = Some(w);
+        self
     }
 
     /// Entry `k` switches something on or off: a `check` marks it while `on`, and it reads
@@ -647,9 +657,12 @@ impl<'a> Menu<'a> {
             0.0
         };
         let max_w = t.layout.menu_max_w.max(anchor.rect.width());
-        let w = (self.content_width(look, ui) + chrome)
-            .max(anchor.rect.width())
-            .clamp(t.layout.menu_min_w, max_w);
+        let w = match self.width {
+            Some(w) => w.max(anchor.rect.width()),
+            None => (self.content_width(look, ui) + chrome)
+                .max(anchor.rect.width())
+                .clamp(t.layout.menu_min_w, max_w),
+        };
         let entries_h: f32 = shown
             .iter()
             .map(|&k| self.entry_height(look, ui, &self.entries[k], w - chrome))
@@ -1020,6 +1033,7 @@ pub struct Picker<'a> {
     reason: Option<Cow<'a, str>>,
     full_width: bool,
     preview: Option<Preview>,
+    menu_width: Option<f32>,
 }
 
 impl<'a> Picker<'a> {
@@ -1044,7 +1058,14 @@ impl<'a> Picker<'a> {
             reason: None,
             full_width: false,
             preview: None,
+            menu_width: None,
         }
+    }
+
+    /// Its menu is this wide ([`Menu::width`]).
+    pub fn menu_width(mut self, w: f32) -> Self {
+        self.menu_width = Some(w);
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -1222,11 +1243,14 @@ impl Widget for Picker<'_> {
             ..WidgetInfo::new(Role::Button)
         });
         if enabled {
-            let chosen = Menu::new(self.entries)
+            let mut menu = Menu::new(self.entries)
                 .current(Some(*self.value))
                 .placement(self.placement)
-                .name(self.name.clone())
-                .show(ui, &resp);
+                .name(self.name.clone());
+            if let Some(w) = self.menu_width {
+                menu = menu.width(w);
+            }
+            let chosen = menu.show(ui, &resp);
             if let Some(k) = chosen
                 && k != *self.value
             {

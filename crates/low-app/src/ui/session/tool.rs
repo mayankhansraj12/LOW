@@ -190,36 +190,6 @@ fn unified_of(text: &str) -> &str {
     text
 }
 
-/// How high the diff view draws a diff at most `lines` lines high: its rows (hunk headers
-/// 24, lines 18), then a foot 28 high when the diff is cut (ui-spec.md 5.23). `None` for a
-/// binary or too large diff, which is shown as text.
-fn diff_height(unified: &str, lines: usize, line_h: f32) -> Option<f32> {
-    use crate::ui::widgets::diff::{Shown, shown};
-    const HUNK: f32 = 24.0;
-    const FOOT: f32 = 28.0;
-    match shown(unified, false) {
-        Shown::Lines {
-            lines: rows,
-            hidden,
-            ..
-        } => {
-            let content: f32 = rows
-                .iter()
-                .map(|l| {
-                    if l.kind == low_view::format::DiffKind::Hunk {
-                        HUNK
-                    } else {
-                        line_h
-                    }
-                })
-                .sum();
-            let view = content.min(lines as f32 * line_h);
-            Some(view + if hidden > 0 { FOOT } else { 0.0 })
-        }
-        _ => None,
-    }
-}
-
 /// Lay out a tool cell for a width.
 pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -> ToolLayout {
     let (verb, arg) = group::verb_and_argument(&cell.title);
@@ -258,10 +228,17 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
             .and_then(|s| s.spilled.clone())
             .map(Foot::Capped)
     });
-    let line_h = look.line(Type::CodeSmall);
     if matches!(verb, "edit" | "write") && is_diff(text) {
         let unified = unified_of(text).to_string();
-        if let Some(h) = diff_height(&unified, t.limits.tool_output_lines, line_h) {
+        // The card's diff wraps inside it (D2-20), so its height is the width's.
+        let diff_w = (width - 2.0 * line).max(1.0);
+        if let Some(h) = crate::ui::widgets::diff::wrapped_height(
+            ctx,
+            look,
+            &unified,
+            diff_w,
+            t.limits.tool_output_lines,
+        ) {
             let capped = cell
                 .summary
                 .as_ref()
@@ -609,6 +586,7 @@ pub fn paint(
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         DiffView::new(unified, l.argument.as_str())
             .max_lines(t.limits.tool_output_lines)
+            .wrap()
             .show(&mut child);
         if let Some(foot) = &l.foot {
             let r = Rect::from_min_size(

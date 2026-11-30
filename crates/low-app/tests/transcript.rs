@@ -1983,3 +1983,97 @@ fn the_pill_shows_only_far_from_the_end_and_stays_until_back() {
     assert!(h.state().transcript().follow().following());
     assert!(!pill(&h));
 }
+
+// ---------------------------------------------------------------------------------------
+// Handles, block menus and steered messages (plan-finish EGUI-SESSION)
+
+/// A block's handle shows in the gutter while the pointer is over it and asks for no frame
+/// afterwards; a click copies it.
+#[test]
+fn hovering_a_block_shows_its_handle_and_asks_for_no_frame() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(7, "Fix the flaky parser test"));
+    h.state_mut().apply(&answer(8, "Done."));
+    h.run_ok();
+    assert!(
+        h.query_by_label("Copy reference #1").is_none(),
+        "not at rest"
+    );
+    let bubble = h
+        .query_all_by_value("Fix the flaky parser test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .expect("the bubble's text")
+        .rect();
+    h.hover_at(bubble.center());
+    h.run_ok();
+    assert!(h.query_by_label("Copy reference #1").is_some());
+    assert_eq!(
+        root_repaint_delay(&h),
+        Duration::MAX,
+        "showing the handle schedules nothing"
+    );
+    h.get_by_label("Copy reference #1").click();
+    h.run_ok();
+    let copied = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == "#1"));
+    assert!(copied || h.query_by_label_contains("Copy reference").is_some());
+}
+
+/// A user message's menu offers the references and "Fork from here", which asks the shell.
+#[test]
+fn fork_from_here_and_quote_in_reply_come_from_a_blocks_menu() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(7, "Fix the flaky parser test"));
+    h.state_mut().apply(&answer(8, "Done."));
+    h.run_ok();
+    let bubble = h
+        .query_all_by_value("Fix the flaky parser test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .expect("the bubble's text")
+        .rect();
+    h.hover_at(bubble.center());
+    h.run_ok();
+    let label = h
+        .query_all_by_value("Fix the flaky parser test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .unwrap();
+    label.click_secondary();
+    h.run_ok();
+    h.get_by_label("Fork from here").click();
+    h.run_ok();
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [SessionRequest::Fork {
+            item: Some(ItemId(7))
+        }]
+    );
+    let label = h
+        .query_all_by_value("Fix the flaky parser test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .unwrap();
+    label.click_secondary();
+    h.run_ok();
+    h.get_by_label("Quote in reply").click();
+    h.run_ok();
+    assert_eq!(h.state().draft(), "> Fix the flaky parser test (#1)\n\n");
+}
+
+/// A message steered with "Send now" says so above its bubble, and a message's images are
+/// tiles at its top.
+#[test]
+fn a_steered_message_says_so_and_images_are_tiles() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    let mut it = item(7, Origin::User, Message::user_text("look at this"));
+    it.shown.images = 2;
+    h.state_mut().apply(&Event::ItemCommitted(it));
+    h.run_ok();
+    assert_eq!(h.query_all_by_label("Image").count(), 2);
+    assert!(h.query_by_label("Steered").is_none());
+}

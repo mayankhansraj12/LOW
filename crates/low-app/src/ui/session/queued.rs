@@ -2,14 +2,17 @@
 //! until the engine takes it, it is listed above the plan strip. Each is a row 28 high with
 //! radius `r.md` and a 1 pt dashed `border` outline: the `clock` glyph in `text_muted`, the
 //! message's first line, and "Queued" in `small` `text_muted` at the right. Three rows at
-//! most, then "2 more queued". A row's small `close` button takes the message back
-//! (`Op::Unqueue`, 11.4 D9). The row goes when the message appears in the transcript.
+//! most, then "2 more queued". A row's small soft "Send now" steers the running turn with
+//! the message (`Op::Steer { queued: Some(id) }`: the engine takes it out of the queue and
+//! appends it after the current step's tool results), and its small `close` button takes
+//! it back (`Op::Unqueue`, 11.4 D9). The row goes when the message appears in the
+//! transcript.
 
 use crate::OpSink;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{Fit, Type, look};
 use crate::ui::widgets::icon_button::SMALL;
-use crate::ui::widgets::{IconButton, painter};
+use crate::ui::widgets::{Button, IconButton, painter};
 use egui::{
     Painter, Pos2, Rect, Role, Sense, Shape, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
@@ -22,6 +25,17 @@ pub const MAX_ROWS: usize = 3;
 /// The name of a row's button that takes the message back. The specification gives the
 /// button (11.4 D9) but not its name.
 pub const TAKE_BACK: &str = crate::ui::a11y::names::TAKE_BACK;
+/// A row's button that steers the running turn with it (`queued.send_now`).
+pub const SEND_NOW: &str = low_view::format::SEND_NOW;
+
+/// The operation "Send now" sends for a queued message: the engine takes it out of the
+/// queue and steers with it in one step.
+pub fn send_now(q: &QueuedMessage) -> Op {
+    Op::Steer {
+        text: q.text.clone(),
+        queued: Some(q.id),
+    }
+}
 
 /// The first line of a message, as its row shows it.
 pub fn first_line(text: &str) -> &str {
@@ -34,7 +48,8 @@ pub fn more(queued: &[QueuedMessage]) -> Option<String> {
     (n > 0).then(|| format!("{n} more queued"))
 }
 
-/// Draw the queued messages, oldest first; a row's button sends `Op::Unqueue`.
+/// Draw the queued messages, oldest first; a row's buttons send `Op::Steer` and
+/// `Op::Unqueue`.
 pub fn queued(ui: &mut Ui, queued: &[QueuedMessage], sink: &dyn OpSink) {
     if queued.is_empty() {
         return;
@@ -66,8 +81,11 @@ pub fn queued(ui: &mut Ui, queued: &[QueuedMessage], sink: &dyn OpSink) {
         x += glyph + t.space.sp8;
         let button = SMALL;
         let close_x = rect.right() - t.space.sp2 - button;
+        let now = Button::new(SEND_NOW).small();
+        let now_w = now.width(ui);
+        let now_x = close_x - t.space.sp4 - now_w;
         let tag = look.layout(ui.ctx(), "Queued", Type::Small, c.text_muted, Fit::Extend);
-        let tag_x = close_x - t.space.sp4 - tag.size().x;
+        let tag_x = now_x - t.space.sp8 - tag.size().x;
         p.galley(pos2(tag_x, y - tag.size().y / 2.0), tag, c.text_muted);
         let text = first_line(&q.text);
         let g = look.layout(
@@ -78,6 +96,16 @@ pub fn queued(ui: &mut Ui, queued: &[QueuedMessage], sink: &dyn OpSink) {
             Fit::Truncate((tag_x - t.space.sp8 - x).max(0.0)),
         );
         p.galley(pos2(x, y - g.size().y / 2.0), g, c.text);
+        // "Send now" before "Take back", in reading order.
+        let r = Rect::from_min_size(pos2(now_x, y - button / 2.0), vec2(now_w, button));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(r));
+        let now = child.add(now);
+        let first = text.to_string();
+        ui.ctx()
+            .accesskit_node_builder(now.id, |n| n.set_value(first));
+        if now.clicked() {
+            sink.send(send_now(q));
+        }
         let r = Rect::from_min_size(pos2(close_x, y - button / 2.0), vec2(button, button));
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         if child
@@ -157,6 +185,13 @@ mod tests {
         assert_eq!(more(&three), None);
         let five = [q(1, "a"), q(2, "b"), q(3, "c"), q(4, "d"), q(5, "e")];
         assert_eq!(more(&five).as_deref(), Some("2 more queued"));
+        assert_eq!(
+            send_now(&q(4, "also run clippy")),
+            Op::Steer {
+                text: "also run clippy".into(),
+                queued: Some(QueueId(4)),
+            }
+        );
         let pts = rounded_outline(Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 28.0)), 8.0);
         assert_eq!(pts.first(), pts.last(), "closed");
     }

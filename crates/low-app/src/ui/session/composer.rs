@@ -18,6 +18,7 @@
 //! 2.3), and the queued messages.
 
 use super::completion::{self, CommandItem, Completion, FileItem, KeyAction};
+use super::images::{self, Attached};
 use super::pickers::{self, AddAction, AddChoice, ModelAction, ModelChoice, Place};
 use super::status_line::{self, StatusAction, StatusProps};
 use super::{plan_strip, queued};
@@ -115,6 +116,11 @@ pub struct ComposerProps<'a> {
     /// Commands run inside the OS sandbox (`None`: not known): "Allow everything · sandbox
     /// on" on the idle status line.
     pub sandbox: Option<bool>,
+    /// The images attached to the message being written: chips above the text.
+    pub images: &'a [Attached],
+    /// Why an image was refused ("This image is 6.2 MB; the limit is 5 MB"), said on the
+    /// status line in place of its own line until the draft or the images change.
+    pub refusal: Option<&'a str>,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -136,7 +142,15 @@ impl<'a> ComposerProps<'a> {
             plan: false,
             note: None,
             sandbox: None,
+            images: &[],
+            refusal: None,
         }
+    }
+
+    /// The model reads images (`AppState.vision`): the add menu offers them, and a paste
+    /// or a drop of one attaches it.
+    pub fn vision(&self) -> bool {
+        self.state.vision == Some(true)
     }
 
     fn local(&self) -> bool {
@@ -148,8 +162,14 @@ impl<'a> ComposerProps<'a> {
         self.state.stats.turns > 0 || self.state.cells.iter().any(|c| c.kind == CellKind::User)
     }
 
-    /// The situation of 5.17 for this draft.
+    /// The situation of 5.17 for this draft. A message of images alone may be sent: with
+    /// images attached, an empty draft counts as written.
     pub fn situation<'b>(&'b self, draft: &'b str) -> ComposerState<'b> {
+        let draft = if draft.trim().is_empty() && !self.images.is_empty() {
+            IMAGES_ONLY
+        } else {
+            draft
+        };
         ComposerState {
             new_session: !self.has_turns(),
             running: self.state.busy,
@@ -200,6 +220,9 @@ pub fn place_of(state: &AppState) -> Place {
     }
 }
 
+/// What stands for the text of a message of images alone, so it may be sent.
+const IMAGES_ONLY: &str = "\u{fffc}";
+
 /// What the user did in the dock that the session carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DockAction {
@@ -219,6 +242,10 @@ pub enum DockAction {
     /// The mode picker's Allow everything: its confirmation first
     /// (`UiAction::Permissions(Choose)`, plan-frontier 3.1.3).
     AllowEverything,
+    /// "Attach an image…": the file picker.
+    AttachImage,
+    /// An image chip's `close`: the image at this place goes.
+    RemoveImage(usize),
 }
 
 /// The transcript's column for a chat area this wide (ui-spec.md 4.4): min(760, width − 48),
@@ -259,7 +286,10 @@ pub fn dock(
             let sp = StatusProps {
                 state: props.state,
                 activity: props.activity,
-                hint: hint.as_deref().or(props.note.filter(|_| !props.state.busy)),
+                hint: props
+                    .refusal
+                    .or(hint.as_deref())
+                    .or(props.note.filter(|_| !props.state.busy)),
                 local: props.local(),
                 auto_compact: props.auto_compact,
                 sandbox: props.sandbox,
@@ -347,7 +377,13 @@ pub fn composer_area(
     let border = t.stroke.hairline;
     let line = look.line(Type::Body);
     let ctl_h = look.size.control;
-    let chrome = 2.0 * border + look.size.composer_pad + 2.0 * inner_gap + ctl_h;
+    // The image chips, a row above the text.
+    let chips_h = if props.images.is_empty() {
+        0.0
+    } else {
+        images::TILE + inner_gap
+    };
+    let chrome = 2.0 * border + look.size.composer_pad + 2.0 * inner_gap + ctl_h + chips_h;
 
     // How many lines the text may take: 10, or what 40 % of the chat area allows.
     let l = &t.layout;
@@ -596,11 +632,24 @@ pub fn composer_area(
         child.add(ProgressBar::new("Reading the prompt", frac).thin());
     }
 
-    // The text.
+    // The image chips, then the text.
+    let chips_at = pos2(
+        text_box.left() + border + TEXT_PAD,
+        text_box.top() + border + look.size.composer_pad,
+    );
+    let mut x = chips_at.x;
+    for (k, a) in props.images.iter().enumerate() {
+        let w = images::chip_width(ui, a, true);
+        let (_, act) = images::chip(ui, pos2(x, chips_at.y), a, id.with(("image", k)), enabled);
+        if act == Some(images::ChipAction::Remove) {
+            out.push(DockAction::RemoveImage(k));
+        }
+        x += w + t.space.sp8;
+    }
     let text_rect = Rect::from_min_size(
         pos2(
             text_box.left() + border + TEXT_PAD,
-            text_box.top() + border + look.size.composer_pad,
+            text_box.top() + border + look.size.composer_pad + chips_h,
         ),
         vec2(text_w, text_h),
     );
@@ -677,12 +726,13 @@ pub fn composer_area(
     } else {
         None
     };
-    let (_, add) = pickers::add_menu(&mut row, effort_in_add, enabled);
+    let (_, add) = pickers::add_menu(&mut row, props.vision(), effort_in_add, enabled);
     match add {
         Some(AddAction::Insert(choice)) => {
             insert_start(draft, choice, &ctx, id);
             walk.at = None;
         }
+        Some(AddAction::AttachImage) => out.push(DockAction::AttachImage),
         Some(AddAction::Effort(level)) => sink.send(Op::SetReasoning { level }),
         None => {}
     }
@@ -761,7 +811,7 @@ pub fn composer_area(
     completion.set_caret(caret);
     let files = props.files;
     let shown = if enabled && !submit {
-        completion.update(&ctx, draft, caret, files, props.commands)
+        completion.update(&ctx, draft, caret, files, props.commands, &state.cells)
     } else {
         completion.close();
         None

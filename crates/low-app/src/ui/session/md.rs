@@ -16,7 +16,7 @@ use egui::{
     Color32, Context, CursorIcon, Galley, Id, Label, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
     pos2, vec2,
 };
-use low_view::markdown::{BlockKind, MdBlock, Span, SpanStyle};
+use low_view::markdown::{BlockKind, MdBlock, Ref, Span, SpanStyle};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -108,6 +108,9 @@ pub struct Prose {
     pub spans: Vec<SpanRange>,
     /// The fills behind inline code, relative to the galley.
     pub code_bg: Vec<Rect>,
+    /// The reference chips (`#6.3`, `src/lexer.rs:40`), relative to the galley, with what
+    /// each names.
+    pub refs: Vec<(Rect, Ref)>,
 }
 
 /// A span of a prose galley.
@@ -116,7 +119,11 @@ pub struct SpanRange {
     pub chars: Range<usize>,
     pub style: SpanStyle,
     pub href: Option<String>,
+    pub reference: Option<Ref>,
 }
+
+/// A reference chip's padding at each side of its text.
+const REF_PAD_X: f32 = 6.0;
 
 /// A table: a grid of cells, as wide as its columns (it scrolls sideways when wider than
 /// the message).
@@ -432,6 +439,23 @@ pub(crate) fn prose(
     let mut pad_next = 0.0;
     for s in spans.iter().filter(|s| !s.text.is_empty()) {
         let st = s.style;
+        // A reference is a neutral chip in `code_small` (ui-spec.md 5.19).
+        if s.reference.is_some() {
+            let mut f = look.format(Type::CodeSmall, c.text);
+            f.line_height = look.line_height(style.ty);
+            f.valign = egui::Align::Center;
+            job.append(&s.text, pad_next + REF_PAD_X, f);
+            pad_next = REF_PAD_X;
+            let n = s.text.chars().count();
+            ranges.push(SpanRange {
+                chars: chars..chars + n,
+                style: st,
+                href: None,
+                reference: s.reference.clone(),
+            });
+            chars += n;
+            continue;
+        }
         let ty = if st.code {
             Type::Code
         } else if st.bold && style.ty == Type::Body {
@@ -465,6 +489,7 @@ pub(crate) fn prose(
             chars: chars..chars + n,
             style: st,
             href: s.href.clone(),
+            reference: None,
         });
         chars += n;
     }
@@ -483,6 +508,22 @@ pub(crate) fn prose(
         .filter(|r| r.style.code)
         .flat_map(|r| code_rects(&galley, r.chars.clone()))
         .collect();
+    let chip_h = look.tokens().size.fixed.chip;
+    let refs = ranges
+        .iter()
+        .filter_map(|r| {
+            let reference = r.reference.clone()?;
+            let first = *char_rects(&galley, r.chars.clone()).first()?;
+            let y = first.center().y;
+            Some((
+                Rect::from_min_max(
+                    pos2(first.left() - REF_PAD_X, y - chip_h / 2.0),
+                    pos2(first.right() + REF_PAD_X, y + chip_h / 2.0),
+                ),
+                reference,
+            ))
+        })
+        .collect();
     Prose {
         kind: style.kind,
         galley,
@@ -490,6 +531,7 @@ pub(crate) fn prose(
         marker: None,
         spans: ranges,
         code_bg,
+        refs,
     }
 }
 
@@ -655,6 +697,8 @@ pub enum MdOutcome {
     CopyCode(usize, String),
     /// A code block's "Show all n lines".
     ShowAll(usize),
+    /// A reference chip: go to the block it names, or open the file.
+    Ref(Ref),
 }
 
 /// Draw a layout with its top left at `origin`. `copied(block)` says whether a code block's
@@ -691,7 +735,9 @@ pub fn paint(
                     ui.painter()
                         .galley(pos2(origin.x + mx, top), m.clone(), c.text_muted);
                 }
-                prose_paint(ui, pos2(origin.x + p.x, top), p, pid, c.surface);
+                if let Some(r) = prose_paint(ui, pos2(origin.x + p.x, top), p, pid, c.surface) {
+                    out.push(MdOutcome::Ref(r));
+                }
             }
             PieceKind::Rule => {
                 ui.painter().hline(
@@ -717,8 +763,15 @@ pub fn paint(
 
 /// Draw a prose galley at `pos`: the fills of its inline code, the text as a selectable
 /// label, and its links (underlined under the pointer, with the address in a tooltip; a
-/// click opens it in the browser). `fill` is what inline code sits on.
-pub(crate) fn prose_paint(ui: &mut Ui, pos: Pos2, p: &Prose, id: Id, code_fill: Color32) {
+/// click opens it in the browser). `fill` is what inline code sits on. Its reference chips
+/// are links of their own: returns the one clicked.
+pub(crate) fn prose_paint(
+    ui: &mut Ui,
+    pos: Pos2,
+    p: &Prose,
+    id: Id,
+    code_fill: Color32,
+) -> Option<Ref> {
     let look = theme::look(ui);
     let c = look.colors();
     let radius = theme::corner(look.tokens().radius.xs);
@@ -726,12 +779,42 @@ pub(crate) fn prose_paint(ui: &mut Ui, pos: Pos2, p: &Prose, id: Id, code_fill: 
         ui.painter()
             .rect_filled(r.translate(pos.to_vec2()), radius, code_fill);
     }
+    for (r, _) in &p.refs {
+        let r = r.translate(pos.to_vec2());
+        ui.painter().rect(
+            r,
+            theme::corner(look.tokens().radius.sm),
+            c.control,
+            Stroke::new(look.tokens().stroke.hairline, c.border_subtle),
+            egui::StrokeKind::Inside,
+        );
+    }
     let rect = Rect::from_min_size(pos, p.galley.size());
     let resp = ui
         .new_child(UiBuilder::new().max_rect(rect).id_salt(id))
         .add(Label::new(p.galley.clone()).selectable(true));
+    let mut went = None;
+    for (k, (r, reference)) in p.refs.iter().enumerate() {
+        let r = r.translate(pos.to_vec2());
+        let chip = ui.interact(r, id.with(("ref", k)), Sense::click());
+        let name = crate::ui::a11y::names::REFERENCE.replace("{target}", &reference.target);
+        let target = reference.target.clone();
+        chip.widget_info(|| egui::WidgetInfo {
+            label: Some(name.clone()),
+            current_text_value: Some(target.clone()),
+            ..egui::WidgetInfo::new(egui::Role::Link)
+        });
+        if chip.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            ui.painter()
+                .rect_filled(r, theme::corner(look.tokens().radius.sm), c.hover);
+        }
+        if chip.clicked() {
+            went = Some(reference.clone());
+        }
+    }
     if p.spans.iter().all(|s| s.href.is_none()) {
-        return;
+        return went;
     }
     // Under the pointer: the hand, the underline and the address.
     let hover = ui
@@ -760,6 +843,7 @@ pub(crate) fn prose_paint(ui: &mut Ui, pos: Pos2, p: &Prose, id: Id, code_fill: 
     {
         ui.ctx().open_url(egui::OpenUrl::new_tab(href));
     }
+    went
 }
 
 /// Draw a table: header cells on `surface`, a hairline grid, scrolling sideways when wider
@@ -785,7 +869,7 @@ fn table_paint(ui: &mut Ui, rect: Rect, table: &Table, id: Id) {
                 let w = table.cols[ci];
                 if let Some(p) = cell {
                     let fill = if row.header { c.hover } else { c.surface };
-                    prose_paint(
+                    let _ = prose_paint(
                         ui,
                         pos2(x + CELL_PAD_X, y + CELL_PAD_Y + line),
                         p,

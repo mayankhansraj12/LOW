@@ -19,6 +19,7 @@ use crate::ui::problems::{self, ProblemAction};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
+use crate::ui::session::images;
 use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look};
@@ -92,6 +93,19 @@ pub struct SessionUi {
     keymap: Keymap,
     /// Files dragged over the chat area this frame.
     dragged: usize,
+    /// The images attached to the message being written (ui-spec.md 5.17).
+    images: Vec<images::Attached>,
+    /// Why an image was refused, and the draft it was refused at: said on the status line
+    /// until the draft changes or another image comes.
+    refusal: Option<(String, String)>,
+    /// Where picked and pasted images arrive from their threads.
+    inbox: images::Inbox,
+    /// Where pasted images are written (`<cache>/paste/`).
+    paste_dir: PathBuf,
+    /// The profiles a new session may start in (`profiles.list`) and the default's id; the
+    /// built-in ones until the shell says.
+    profiles: Vec<low_types::ProfileInfo>,
+    default_profile: String,
 }
 
 /// What the session view asks of the shell around it.
@@ -143,7 +157,86 @@ impl SessionUi {
             log_open: false,
             keymap: Keymap::new(Platform::current()),
             dragged: 0,
+            images: Vec::new(),
+            refusal: None,
+            inbox: images::Inbox::default(),
+            paste_dir: images::paste_dir(),
+            profiles: low_core::profiles::builtin()
+                .into_iter()
+                .map(|p| p.info)
+                .collect(),
+            default_profile: low_core::profiles::DEFAULT.to_string(),
         }
+    }
+
+    /// The profiles a new session may start in, and the default's id (`AppModel.profiles`,
+    /// `default_profile`): the new-session state's choice.
+    pub fn set_profiles(&mut self, profiles: &[low_types::ProfileInfo], default: &str) {
+        if !profiles.is_empty() {
+            self.profiles = profiles.to_vec();
+        }
+        if !default.is_empty() {
+            self.default_profile = default.to_string();
+        }
+    }
+
+    /// Where pasted images are written (tests keep them in a temporary folder).
+    pub fn set_paste_dir(&mut self, dir: PathBuf) {
+        self.paste_dir = dir;
+    }
+
+    /// The images attached to the message being written.
+    pub fn images(&self) -> &[images::Attached] {
+        &self.images
+    }
+
+    /// What the status line says of the last image refused, while it says it.
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_ref().map(|(r, _)| r.as_str())
+    }
+
+    /// The model reads images (`AppState.vision`).
+    fn vision(&self) -> bool {
+        self.state.vision == Some(true)
+    }
+
+    /// Attach images that arrived (picked, pasted, dropped), or say why one was refused.
+    fn take_images(&mut self, ctx: &egui::Context, came: Vec<Result<images::Attached, String>>) {
+        for r in came {
+            match r {
+                Ok(_) if !self.vision() => self.refuse(images::NO_VISION.to_string()),
+                Ok(a) => {
+                    if !self.images.iter().any(|b| b.path == a.path) {
+                        self.images.push(a);
+                    }
+                    self.refusal = None;
+                }
+                Err(e) => self.refuse(e),
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn refuse(&mut self, why: String) {
+        self.refusal = Some((why, self.input.clone()));
+    }
+
+    /// Attach image files as a drop or the file picker gives them (checked here: a PNG or
+    /// JPEG of at most 5 MB).
+    pub fn attach_images(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+        let came = paths.iter().map(|p| images::check(p)).collect();
+        self.take_images(ctx, came);
+    }
+
+    /// A pasted image: written as a PNG off the UI thread, then attached; without vision,
+    /// refused.
+    pub fn paste_image(&mut self, ctx: &egui::Context, image: std::sync::Arc<egui::ColorImage>) {
+        if !self.vision() {
+            self.refuse(images::NO_VISION.to_string());
+            ctx.request_repaint();
+            return;
+        }
+        self.inbox.paste(ctx, image, self.paste_dir.clone());
     }
 
     /// The keyboard map the session's own keys follow (`[keys]` of config.toml).
@@ -161,6 +254,15 @@ impl SessionUi {
                     self.sink.send(Op::Interrupt);
                 }
             }
+            // "Send now" on the first queued message: steer the running turn with it.
+            KeyAction::SendQueuedNow => match self.state.queued.first() {
+                Some(q) if self.state.busy => {
+                    self.sink.send(crate::ui::session::queued::send_now(q))
+                }
+                _ => return false,
+            },
+            // "Attach an image…", with a model that reads them.
+            KeyAction::AttachImage if self.vision() => self.inbox.pick(ctx),
             KeyAction::ToggleReasoning => self.toggle_thinking(),
             KeyAction::ToggleLastTool => self.transcript.toggle_last_tool(&self.state),
             KeyAction::JumpToLatest => self.transcript.jump(),
@@ -190,8 +292,10 @@ impl SessionUi {
         if ctx.memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
-        const KEYS: [KeyAction; 6] = [
+        const KEYS: [KeyAction; 8] = [
             KeyAction::FocusComposer,
+            KeyAction::AttachImage,
+            KeyAction::SendQueuedNow,
             KeyAction::ToggleReasoning,
             KeyAction::ToggleLastTool,
             KeyAction::PreviousMessage,
@@ -323,11 +427,35 @@ impl SessionUi {
         self.transcript.reveal(cell);
     }
 
+    /// Scroll the transcript to the block a handle names (`#6.3`, a link's `at`,
+    /// `AppModel.reveal`). `false` when no cell has it.
+    pub fn reveal_handle(&mut self, handle: &str) -> bool {
+        match crate::ui::session::transcript::cell_of(&self.state, handle) {
+            Some(cell) => {
+                self.transcript.reveal(cell);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Put a reference (`@src/lexer.rs:40-49`) at the composer's caret and move the focus
     /// there, leaving the sentence to the user (the inspector's "Comment to the agent").
     pub fn mention(&mut self, ctx: &egui::Context, reference: &str) {
         let id = composer::text_id(&self.state.session.id.0);
         composer::insert_at_caret(ctx, id, &mut self.input, reference);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    /// "Quote in reply": the quote on lines of its own at the end of the draft, the caret
+    /// after it.
+    pub fn quote(&mut self, ctx: &egui::Context, quote: &str) {
+        let id = composer::text_id(&self.state.session.id.0);
+        if !self.input.is_empty() && !self.input.ends_with('\n') {
+            self.input.push('\n');
+        }
+        self.input.push_str(quote);
+        composer::set_caret(ctx, id, self.input.chars().count());
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
@@ -360,6 +488,18 @@ impl SessionUi {
             self.applied = self.theme.name.clone();
         }
         self.session_keys(&ctx);
+        let came = self.inbox.take();
+        if !came.is_empty() {
+            self.take_images(&ctx, came);
+        }
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|(_, draft)| *draft != self.input)
+        {
+            self.refusal = None;
+        }
+        self.pastes(&ctx);
         self.drops(ui);
         let look = theme::look(ui);
         let bg = look.colors().background;
@@ -382,9 +522,30 @@ impl SessionUi {
         self.transcript_area(&mut area);
     }
 
+    /// An image pasted while the session is on screen (egui hands one when the clipboard
+    /// holds pixels and no text).
+    fn pastes(&mut self, ctx: &egui::Context) {
+        let pasted: Vec<std::sync::Arc<egui::ColorImage>> = ctx.input_mut(|i| {
+            let mut out = Vec::new();
+            i.events.retain(|e| match e {
+                egui::Event::PasteImage(img) => {
+                    out.push(img.clone());
+                    false
+                }
+                _ => true,
+            });
+            out
+        });
+        for img in pasted {
+            self.paste_image(ctx, img);
+        }
+    }
+
     /// Files and folders dropped on the chat area become `@path` mentions at the caret,
     /// relative to the session's folder when inside it, ten at most (ui-spec.md 7.4); while
-    /// they are dragged over it, the composer is outlined and says what a drop does.
+    /// they are dragged over it, the composer is outlined and says what a drop does. A PNG
+    /// or JPEG is an image chip instead, with a model that reads images; without one it is
+    /// refused ("This model does not read images").
     fn drops(&mut self, ui: &egui::Ui) {
         let ctx = ui.ctx().clone();
         let area = ui.max_rect();
@@ -404,6 +565,19 @@ impl SessionUi {
         if dropped.is_empty() {
             return;
         }
+        let (pictures, dropped): (Vec<PathBuf>, Vec<PathBuf>) =
+            dropped.into_iter().partition(|p| images::is_image_path(p));
+        if !pictures.is_empty() {
+            if self.vision() {
+                self.attach_images(&ctx, &pictures);
+            } else {
+                self.refuse(images::NO_VISION.to_string());
+                ctx.request_repaint();
+            }
+        }
+        if dropped.is_empty() {
+            return;
+        }
         let cwd = std::path::Path::new(&self.state.session.cwd);
         let paths = mention_paths(&dropped, cwd);
         let id = composer::text_id(&self.state.session.id.0);
@@ -417,6 +591,10 @@ impl SessionUi {
 
     fn submit(&mut self, ctx: &egui::Context, text: String) {
         if text.trim().is_empty() {
+            // A message of images alone.
+            if !self.images.is_empty() {
+                self.send_message(text);
+            }
             return;
         }
         if let Some(Pending::Ask(q)) = self.state.pending.front().cloned() {
@@ -493,11 +671,34 @@ impl SessionUi {
                         "queued: it will be sent when the current turn finishes",
                     );
                 }
-                // Sending a message follows the transcript again (ui-spec.md 7.6).
-                self.transcript.jump();
-                self.sink.send(Op::user(text));
+                self.send_message(text);
             }
         }
+    }
+
+    /// Send a message with the images attached, read now (a PNG or JPEG of at most 5 MB);
+    /// a refusal keeps the message in the composer and says why.
+    fn send_message(&mut self, text: String) {
+        let mut sent = Vec::new();
+        if !self.images.is_empty() && !self.vision() {
+            self.input = text;
+            self.refuse(images::NO_VISION.to_string());
+            return;
+        }
+        for a in &self.images {
+            match low_core::images::read(&a.path) {
+                Ok(img) => sent.push(img),
+                Err(e) => {
+                    self.input = text;
+                    self.refuse(e);
+                    return;
+                }
+            }
+        }
+        self.images.clear();
+        // Sending a message follows the transcript again (ui-spec.md 7.6).
+        self.transcript.jump();
+        self.sink.send(Op::UserMessage { text, images: sent });
     }
 
     /// Ask the shell for an action of the app's.
@@ -529,6 +730,25 @@ impl SessionUi {
     /// The transcript, with the card that waits for the user as its last block, and what
     /// the user did in it.
     fn transcript_area(&mut self, ui: &mut egui::Ui) {
+        if self.state.cells.is_empty() {
+            let (profiles, chosen) = crate::ui::session::new_session::profile_choice(
+                &self.profiles,
+                self.state.profile.as_deref(),
+                &self.default_profile,
+            );
+            let since = self.state.phase_since.elapsed().as_secs_f64();
+            let loading = self
+                .state
+                .loading
+                .as_ref()
+                .map(|l| crate::ui::session::new_session::Load::of(l, since));
+            self.transcript
+                .set_new_session(crate::ui::session::new_session::Extras {
+                    profiles,
+                    chosen,
+                    loading,
+                });
+        }
         let Self {
             transcript,
             state,
@@ -600,6 +820,20 @@ impl SessionUi {
                     )));
                 }
             }
+            // Another profile for a session that has had no message: it starts over in
+            // that one, and the empty session goes.
+            Action::Profile(id) => {
+                let old = self.state.session.id.clone();
+                self.requests
+                    .push(SessionRequest::Ui(UiAction::SetNewProfile(Some(id))));
+                self.requests
+                    .push(SessionRequest::Ui(UiAction::NewSession(None)));
+                self.requests
+                    .push(SessionRequest::Ui(UiAction::CloseSession(old)));
+            }
+            Action::Quote(text) => self.quote(ctx, &text),
+            Action::Fork(item) => self.requests.push(SessionRequest::Fork { item }),
+            Action::CopyLink(h) => ctx.copy_text(session_link(&self.state.session.id, &h)),
             Action::RevealFile(path) => {
                 let full = std::path::Path::new(&self.state.session.cwd).join(&path);
                 let folder = full
@@ -645,6 +879,8 @@ impl SessionUi {
         props.sandbox = self.sandbox;
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();
+        props.images = &self.images;
+        props.refusal = self.refusal.as_ref().map(|(r, _)| r.as_str());
         composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
         for a in out {
             match a {
@@ -656,6 +892,13 @@ impl SessionUi {
                 }
                 DockAction::WantFiles => self.want_files = true,
                 DockAction::AllowEverything => self.ask(&ctx, allow_everything(&self.state)),
+                DockAction::AttachImage => self.inbox.pick(&ctx),
+                DockAction::RemoveImage(k) => {
+                    if k < self.images.len() {
+                        self.images.remove(k);
+                    }
+                    self.refusal = None;
+                }
                 DockAction::Model(ModelAction::Use { model }) => self.use_model(&model),
                 DockAction::Model(ModelAction::Manage) => {
                     self.requests.push(SessionRequest::ManageModels);
@@ -693,6 +936,12 @@ impl SessionUi {
             Err(e) => self.state.note(Level::Warn, e),
         }
     }
+}
+
+/// The link to a block of a session (F5-11): `low://session/<id>#6.3`, which opens the
+/// session and scrolls to the block.
+pub fn session_link(id: &low_types::SessionId, handle: &low_types::Handle) -> String {
+    format!("low://session/{}{handle}", id.0)
 }
 
 /// Dropped paths as mentions name them: relative to `cwd` when inside it, else absolute,

@@ -1322,3 +1322,33 @@ fn allow_everything_is_last_and_asks_first() {
         status(&h)
     );
 }
+
+/// A pasted image's PNG decodes to the same pixels (the `image` crate reads it back).
+#[test]
+fn a_pasted_image_is_written_as_a_png_that_decodes_to_its_pixels() {
+    use low_app::ui::session::png;
+    let (w, h) = (37u32, 23u32);
+    let mut rgba = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            // Runs and gradients, as a screenshot has.
+            let v = if (x / 8) % 2 == 0 {
+                30
+            } else {
+                (x * 7 + y * 3) as u8
+            };
+            rgba.extend_from_slice(&[v, v.wrapping_add(40), 200, 255]);
+        }
+    }
+    let bytes = png::encode(w, h, &rgba);
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .expect("a PNG")
+        .to_rgba8();
+    assert_eq!(img.dimensions(), (w, h));
+    assert_eq!(img.into_raw(), rgba);
+    // A flat image, 480 KB of pixels, compresses to a few KB.
+    let flat = png::encode(400, 300, &vec![128u8; 4 * 400 * 300]);
+    assert!(flat.len() < 8_000, "{} bytes", flat.len());
+    let back = image::load_from_memory(&flat).unwrap().to_rgba8();
+    assert!(back.pixels().all(|p| p.0 == [128, 128, 128, 128]));
+}

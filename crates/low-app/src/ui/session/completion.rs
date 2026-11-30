@@ -1,7 +1,9 @@
 //! The composer's completion popup (ui-spec.md 5.17).
 //!
 //! `/` at the start of the text completes a command; `@` at the start or after a space
-//! completes a file. The popup opens above the composer, 6 away, aligned to its left edge,
+//! completes a file; `#` at the start of a word completes a turn or a tool call by its
+//! handle (`#6`, `#6.3`, plan-frontier 3.5), except a bare `#` at the start of a line,
+//! where `# ` stays "remember a note". The popup opens above the composer, 6 away, aligned to its left edge,
 //! min(480, column) wide: padding 4, radius `r.lg`, `overlay`, a `border` outline and the
 //! overlay shadow. Items are `row` high; the current one has the `selected` layer and the
 //! pointer moves it. At most 8 show, then the list scrolls; with no match one disabled item
@@ -57,6 +59,8 @@ impl FileItem {
 pub enum Kind {
     Commands,
     Files,
+    /// Turns and tool calls, by their handles.
+    Refs,
 }
 
 /// The word being completed: where it is in the text (character offsets, its first
@@ -86,9 +90,13 @@ pub fn token_at(text: &str, caret: usize) -> Option<Token> {
         .map_or(chars.len(), |i| caret + i);
     let first = *chars.get(start)?;
     let query: String = chars[(start + 1).min(caret)..caret].iter().collect();
+    let line_start = start == 0 || chars[start - 1] == '\n';
     let kind = match first {
         '/' if start == 0 && chars.get(1) != Some(&'/') => Kind::Commands,
         '@' => Kind::Files,
+        // `# note` at a line's start is a note: a handle there needs its first digit.
+        '#' if line_start && caret == start + 1 => return None,
+        '#' if chars.get(start + 1) != Some(&'#') => Kind::Refs,
         _ => return None,
     };
     (caret > start).then_some(Token {
@@ -182,11 +190,85 @@ pub fn match_files(files: &[FileItem], query: &str) -> Vec<FileItem> {
         .collect()
 }
 
+/// A turn or a tool call `#` completion offers: "#6 Fix the flaky parser test", "#6.3
+/// bash cargo test -p parser".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefItem {
+    /// `#6.3`.
+    pub handle: String,
+    /// The user's message's first line, or the call's title.
+    pub title: String,
+}
+
+/// At most this many references are offered.
+pub const REF_LIMIT: usize = 50;
+
+/// The references of a session's cells, newest first: each turn once (its user message's
+/// first line, else its answer's), and each tool call.
+pub fn refs_of(cells: &[low_view::Cell]) -> Vec<RefItem> {
+    use low_view::CellKind;
+    let mut out: Vec<RefItem> = Vec::new();
+    for c in cells {
+        let Some(h) = &c.handle else { continue };
+        let handle = h.to_string();
+        let title = match c.kind {
+            CellKind::Tool => c.label.clone().unwrap_or_else(|| c.title.clone()),
+            _ => c
+                .text
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+        };
+        if out.iter().any(|r| r.handle == handle) {
+            continue;
+        }
+        out.push(RefItem { handle, title });
+    }
+    out.reverse();
+    out
+}
+
+/// The references for a query (typed after `#`): handles that start with it when it is
+/// a number (`6`, `6.3`), else the titles the shared fuzzy scorer ranks; best 50.
+pub fn match_refs(refs: &[RefItem], query: &str) -> Vec<RefItem> {
+    if query.is_empty() {
+        return refs.iter().take(REF_LIMIT).cloned().collect();
+    }
+    if query
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.' || c == ':' || c == '-')
+    {
+        let want = format!("#{query}");
+        let mut hits: Vec<RefItem> = refs
+            .iter()
+            .filter(|r| r.handle == want || r.handle.starts_with(&format!("{want}.")))
+            .cloned()
+            .collect();
+        hits.extend(
+            refs.iter()
+                .filter(|r| r.handle.starts_with(&want) && !hits.contains(r))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        hits.truncate(REF_LIMIT);
+        return hits;
+    }
+    low_view::fuzzy::rank(query, refs, |r| r.title.as_str())
+        .into_iter()
+        .take(REF_LIMIT)
+        .map(|r| r.item.clone())
+        .collect()
+}
+
 /// An item of the popup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Command(CommandItem),
     File(FileItem),
+    Ref(RefItem),
 }
 
 impl Item {
@@ -195,6 +277,7 @@ impl Item {
         match self {
             Item::Command(c) => format!("{} ", c.name),
             Item::File(f) => format!("@{} ", f.path),
+            Item::Ref(r) => format!("{} ", r.handle),
         }
     }
 
@@ -203,6 +286,7 @@ impl Item {
         match self {
             Item::Command(c) => &c.name,
             Item::File(f) => &f.path,
+            Item::Ref(r) => &r.handle,
         }
     }
 }
@@ -226,6 +310,7 @@ pub fn no_match(kind: Kind) -> &'static str {
     match kind {
         Kind::Commands => "No commands match",
         Kind::Files => "No files match",
+        Kind::Refs => "No turns or tool calls match",
     }
 }
 
@@ -329,8 +414,9 @@ impl Completion {
     }
 
     /// The token and items for the text and caret now; `files` is what file completion
-    /// searches (`None`: not known yet), `user` the user's own commands. Waits 80 ms after
-    /// a change of the file query.
+    /// searches (`None`: not known yet), `user` the user's own commands, `cells` the
+    /// session's cells, whose handles `#` completes. Waits 80 ms after a change of the file
+    /// query.
     pub fn update(
         &mut self,
         ctx: &Context,
@@ -338,6 +424,7 @@ impl Completion {
         caret: Option<usize>,
         files: Option<&[FileItem]>,
         user: &[CommandItem],
+        cells: &[low_view::Cell],
     ) -> Option<(Token, Vec<Item>)> {
         let token = caret.and_then(|c| token_at(text, c));
         let Some(token) = token else {
@@ -355,6 +442,10 @@ impl Completion {
             Kind::Commands => match_commands(&token.query, user)
                 .into_iter()
                 .map(Item::Command)
+                .collect(),
+            Kind::Refs => match_refs(&refs_of(cells), &token.query)
+                .into_iter()
+                .map(Item::Ref)
                 .collect(),
             Kind::Files => {
                 let now = ctx.input(|i| i.time);
@@ -564,6 +655,25 @@ impl Completion {
                 let g = ctx.fonts_mut(|f| f.layout_job(job));
                 p.galley(pos2(rect.left() + pad, y - g.size().y / 2.0), g, c.text);
             }
+            Item::Ref(r) => {
+                let handle =
+                    look.layout(&ctx, &r.handle, Type::CodeSmall, c.text_muted, Fit::Extend);
+                let hw = handle.size().x;
+                p.galley(
+                    pos2(rect.left() + pad, y - handle.size().y / 2.0),
+                    handle,
+                    c.text_muted,
+                );
+                let x = rect.left() + pad + hw.max(36.0) + gap;
+                let g = look.layout(
+                    &ctx,
+                    &r.title,
+                    Type::Ui,
+                    c.text,
+                    Fit::Truncate((rect.right() - pad - x).max(0.0)),
+                );
+                p.galley(pos2(x, y - g.size().y / 2.0), g, c.text);
+            }
             Item::File(f) => {
                 let icon = t.size.fixed.icon_sm;
                 let mark = if f.dir { Icon::Folder } else { Icon::File };
@@ -719,6 +829,45 @@ pub fn walk(root: &std::path::Path) -> Vec<FileItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hash_completes_handles_but_a_note_stays_a_note() {
+        let tok = |t: &str| token_at(t, t.chars().count()).map(|k| (k.kind, k.query));
+        assert_eq!(tok("see #"), Some((Kind::Refs, String::new())));
+        assert_eq!(tok("see #6.3"), Some((Kind::Refs, "6.3".into())));
+        assert_eq!(tok("#"), None, "a bare # at a line's start waits");
+        assert_eq!(tok("#6"), Some((Kind::Refs, "6".into())));
+        assert_eq!(tok("# remember"), None, "a note");
+        assert_eq!(tok("first\n#"), None);
+        assert_eq!(tok("## heading"), None);
+        let refs = vec![
+            RefItem {
+                handle: "#6.3".into(),
+                title: "bash cargo test -p parser".into(),
+            },
+            RefItem {
+                handle: "#6".into(),
+                title: "Fix the flaky parser test".into(),
+            },
+            RefItem {
+                handle: "#12".into(),
+                title: "Tidy the lexer".into(),
+            },
+        ];
+        let handles = |q: &str| -> Vec<String> {
+            match_refs(&refs, q).into_iter().map(|r| r.handle).collect()
+        };
+        assert_eq!(handles("6"), ["#6.3", "#6"]);
+        assert_eq!(handles("6.3"), ["#6.3"]);
+        assert_eq!(handles("1"), ["#12"]);
+        assert_eq!(handles("lexer"), ["#12"]);
+        assert_eq!(handles("").len(), 3);
+        let mut text = "see #6".to_string();
+        let token = token_at(&text, 6).unwrap();
+        let caret = insert(&mut text, &token, &Item::Ref(refs[0].clone()));
+        assert_eq!(text, "see #6.3 ");
+        assert_eq!(caret, 9);
+    }
 
     #[test]
     fn tokens_start_with_a_slash_at_the_start_or_an_at_after_a_space() {

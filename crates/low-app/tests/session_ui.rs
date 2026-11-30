@@ -447,3 +447,215 @@ fn steps_are_titled_by_their_calls_and_the_waiting_one_is_quiet() {
     let row = h.get_by_role_and_label(Role::Button, "edit tests/parser.rs");
     assert_eq!(row.value().as_deref(), Some("waiting for approval"));
 }
+
+// ---------------------------------------------------------------------------------------
+// The general harness in the session view (plan-finish EGUI-SESSION)
+
+/// A folder of its own for a test.
+fn scratch(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("low-app-ui-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A small PNG file.
+fn png_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    let png = low_app::ui::session::png::encode(2, 2, &[200; 16]);
+    std::fs::write(&path, png).unwrap();
+    path
+}
+
+fn vision(on: bool, rec: &Recorder) -> Harness<'static, SessionUi> {
+    let mut snap = snapshot(false);
+    snap.vision = Some(on);
+    let ui = SessionUi::new(&snap, Box::new(rec.clone()), options());
+    Harness::builder()
+        .with_size(egui::vec2(1100.0, 720.0))
+        .build_ui_state(|ui, s: &mut SessionUi| s.show(ui), ui)
+}
+
+/// The add menu offers images only with a model that has vision; a dropped PNG is then a
+/// chip, and the message carries it.
+#[test]
+fn images_are_offered_only_with_vision_and_go_with_the_message() {
+    let rec = Recorder::default();
+    let mut h = vision(false, &rec);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    h.run();
+    assert!(h.query_by_label("Mention a file").is_some());
+    assert!(h.query_by_label("Attach an image…").is_none(), "no vision");
+    // A drop of an image says why it is refused.
+    let dir = scratch("drop");
+    let shot = png_file(&dir, "shot.png");
+    h.key_press(egui::Key::Escape);
+    h.input_mut().dropped_files = vec![Arc::new(Dropped(shot.clone()))];
+    h.run();
+    assert_eq!(
+        h.state().refusal(),
+        Some(low_app::ui::session::images::NO_VISION)
+    );
+    assert!(h.query_by_label("Image shot.png").is_none());
+    assert_eq!(h.state().draft(), "", "an image is no mention");
+
+    let rec = Recorder::default();
+    let mut h = vision(true, &rec);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    h.run();
+    assert!(h.query_by_label("Attach an image…").is_some());
+    h.key_press(egui::Key::Escape);
+    h.input_mut().dropped_files = vec![Arc::new(Dropped(shot))];
+    h.run();
+    let chip = h.get_by_label("Image shot.png");
+    assert!(
+        chip.accesskit_node()
+            .value()
+            .is_some_and(|v| v.ends_with("KB"))
+    );
+    assert!(h.query_by_label("Remove image").is_some());
+    // Images alone may be sent.
+    assert!(!h.get_by_label("Send").accesskit_node().is_disabled());
+    h.get_by_label("Send").click();
+    h.run();
+    let ops = rec.0.lock().unwrap();
+    assert!(
+        matches!(&ops[..], [Op::UserMessage { text, images }]
+            if text.is_empty() && images.len() == 1 && images[0].media_type == "image/png"),
+        "{ops:?}"
+    );
+    drop(ops);
+    assert!(h.state().images().is_empty());
+    assert!(h.query_by_label("Image shot.png").is_none());
+}
+
+/// A pasted image larger than 5 MB as a PNG is refused with the reason on the status line.
+#[test]
+fn a_pasted_six_megabyte_image_is_refused_with_the_reason() {
+    let rec = Recorder::default();
+    let mut h = vision(true, &rec);
+    h.state_mut().set_paste_dir(scratch("paste"));
+    h.run();
+    // Noise does not compress: 1,260 x 1,260 RGBA is about 6.1 MB as a PNG.
+    let side = 1260;
+    let mut seed = 0x2545_f491u32;
+    let pixels = (0..side * side)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            egui::Color32::from_rgb(r, g, b)
+        })
+        .collect();
+    let image = Arc::new(egui::ColorImage::new([side, side], pixels));
+    h.input_mut().events.push(egui::Event::PasteImage(image));
+    let start = std::time::Instant::now();
+    while h.state().refusal().is_none() && start.elapsed() < Duration::from_secs(60) {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let why = h.state().refusal().expect("refused").to_string();
+    assert!(
+        why.starts_with("This image is ") && why.ends_with("; the limit is 5 MB"),
+        "{why}"
+    );
+    h.run();
+    assert!(h.query_by_label_contains("the limit is 5 MB").is_some());
+    assert!(h.state().images().is_empty());
+    assert!(rec.0.lock().unwrap().is_empty());
+}
+
+/// A queued message's "Send now" steers the running turn with it; "Take back" follows it.
+#[test]
+fn send_now_steers_the_running_turn_with_the_queued_message() {
+    let rec = Recorder::default();
+    let mut snap = snapshot(true);
+    snap.queued = vec![low_types::QueuedMessage {
+        id: low_types::QueueId(3),
+        text: "Also run clippy once the tests pass".into(),
+    }];
+    let ui = SessionUi::new(&snap, Box::new(rec.clone()), options());
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100.0, 720.0))
+        .build_ui_state(|ui, s: &mut SessionUi| s.show(ui), ui);
+    h.step();
+    h.step();
+    let now = h.get_by_role_and_label(Role::Button, "Send now");
+    assert_eq!(
+        now.accesskit_node().value().as_deref(),
+        Some("Also run clippy once the tests pass")
+    );
+    now.click();
+    h.step();
+    h.step();
+    assert_eq!(
+        rec.0.lock().unwrap().as_slice(),
+        [Op::Steer {
+            text: "Also run clippy once the tests pass".into(),
+            queued: Some(low_types::QueueId(3)),
+        }]
+    );
+}
+
+/// A new session offers its profiles; choosing another starts the session over in it.
+#[test]
+fn the_new_session_state_offers_the_profiles() {
+    use low_app::session_ui::SessionRequest;
+    use low_view::app::UiAction;
+    let rec = Recorder::default();
+    let mut h = harness(false, &rec);
+    h.run();
+    let group = h.get_by_role_and_label(Role::RadioGroup, "Profile");
+    let _ = group;
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Code")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::RadioButton, "Research")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [
+            SessionRequest::Ui(UiAction::SetNewProfile(Some("research".into()))),
+            SessionRequest::Ui(UiAction::NewSession(None)),
+            SessionRequest::Ui(UiAction::CloseSession(SessionId("test-session".into()))),
+        ]
+    );
+    // Once the session has a message, the choice is gone.
+    h.state_mut()
+        .apply(&Event::ItemCommitted(low_types::TranscriptItem {
+            id: low_types::ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: low_types::Origin::User,
+            message: low_types::Message::user_text("hello"),
+            tokens: Default::default(),
+            shown: Default::default(),
+        }));
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::RadioGroup, "Profile")
+            .is_none()
+    );
+}
+
+/// The mode menu is 320 wide, so its descriptions wrap instead of being cut.
+#[test]
+fn the_mode_menu_is_the_pickers_width() {
+    let rec = Recorder::default();
+    let mut h = harness(false, &rec);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Permission mode")
+        .click();
+    h.run();
+    // An item is the menu's width less its padding and outline (2 x 5).
+    let w = h
+        .get_by_role_and_label(Role::MenuItemRadio, "Accept edits")
+        .rect()
+        .width();
+    assert!((w - 310.0).abs() < 1.5, "an item is {w} wide");
+}

@@ -20,12 +20,14 @@ use super::{cells, filechip, jump, md, new_session, reasoning, tool};
 use crate::ui::a11y::names;
 use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Look};
-use crate::ui::widgets::focus_ring;
+use crate::ui::widgets::{Menu, MenuEntry, MenuItem, focus_ring};
+use cells::BlockItem;
 use egui::{
     Context, EventFilter, Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, pos2,
     vec2,
 };
 use low_core::config::{AppConfig, ToolSteps};
+use low_types::Handle;
 use low_types::{ItemId, Level, Op, Pending, PermissionMode};
 use low_view::group::{self, Step, StepRow, ToolState};
 use low_view::motion::{Curve, Settle, Spring, SpringState};
@@ -87,6 +89,14 @@ pub enum Action {
     OpenFile(String),
     /// A file chip's "Show in the file manager".
     RevealFile(String),
+    /// The new-session state's profile choice: start the session over in this profile.
+    Profile(String),
+    /// "Quote in reply": put this quote at the composer's caret.
+    Quote(String),
+    /// "Fork from here": a new session from this one's log up to and including the item.
+    Fork(Option<ItemId>),
+    /// "Copy link": `low://session/<id>#6.3` (the session view knows its id).
+    CopyLink(Handle),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -390,6 +400,8 @@ pub struct FrameStats {
 enum Copied {
     Reply(usize),
     Code(usize, usize),
+    /// A block's handle in the gutter, by its cell.
+    Handle(usize),
 }
 
 /// A reasoning cell seen streaming: since when, when last, and how long it ran once it
@@ -421,6 +433,9 @@ struct Blocks {
     started: HashMap<usize, f64>,
     /// The ink edges of streaming replies, by cell.
     edges: HashMap<usize, Edge>,
+    /// The block menu open (a right click on an answer or a tool call): its row's first
+    /// cell and the cell it is for.
+    menu: Option<(usize, usize)>,
 }
 
 /// A streaming reply's ink edge (1.7 #6): where the text ends, where the veil's leading
@@ -458,6 +473,7 @@ impl Blocks {
         self.started.retain(|k, _| *k < len);
         self.edges.retain(|k, _| *k < len);
         self.copied = None;
+        self.menu = None;
     }
 }
 
@@ -532,6 +548,8 @@ pub struct Transcript {
     card: Option<CardSpot>,
     fold: Option<(CardSpot, u32)>,
     folds: u32,
+    /// The new-session state's profile choice and load sequence.
+    extras: new_session::Extras,
 }
 
 /// Where an approval card was drawn: in which pass, for which call, and its place in the
@@ -605,7 +623,14 @@ impl Transcript {
             card: None,
             fold: None,
             folds: 0,
+            extras: new_session::Extras::default(),
         }
+    }
+
+    /// What the new-session state shows beyond the project and model: the profile choice
+    /// and a loading model's load sequence.
+    pub fn set_new_session(&mut self, extras: new_session::Extras) {
+        self.extras = extras;
     }
 
     /// The transcript's one Tab stop, once drawn (F6 moves the focus to it).
@@ -687,13 +712,17 @@ impl Transcript {
             self.follow = Follow::new();
             let project = new_session::project_name(&state.session.cwd);
             let model = new_session::model_line(&state.model, &state.meter);
-            if let Some(s) = new_session::show(ui, area, project, &model, id.with("new")) {
+            let o = new_session::show(ui, area, project, &model, &self.extras, id.with("new"));
+            if let Some(s) = o.suggestion {
                 out.push(Action::Compose(s.text().to_string()));
                 if s.plans() {
                     out.push(Action::Op(Op::SetMode {
                         mode: PermissionMode::Plan,
                     }));
                 }
+            }
+            if let Some(p) = o.profile {
+                out.push(Action::Profile(p));
             }
             return out;
         }
@@ -1302,6 +1331,8 @@ impl Transcript {
                         w,
                         cx.compact,
                         self.blocks.whole.contains(&(i, usize::MAX)),
+                        c.images,
+                        c.steered,
                     )),
                     CellKind::Assistant => Laid::Assistant(md::layout(
                         ctx,
@@ -2015,15 +2046,27 @@ impl Transcript {
         let body = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - foot_h));
         let hovered = ui.rect_contains_pointer(rect.expand2(vec2(48.0, 0.0)));
         let is_focus = focused && self.focus == Some(r.first);
-        let Transcript { cache, blocks, .. } = self;
+        let Transcript {
+            cache,
+            blocks,
+            reveal: reveal_to,
+            ..
+        } = self;
         let Some(cached) = cache.get(&r.first) else {
             return;
         };
         let copied = blocks.copied.map(|c| c.0);
+        let mut self_reveal: Option<usize> = None;
+        // The handles in the gutter, each level with its block's first line: (cell, y).
+        let mut handles: Vec<(usize, f32)> = Vec::new();
+        let first_line = look.size.body_line / 2.0;
         match (&cached.laid, &r.row) {
             (Laid::User(l), RowKind::Cell(i)) => {
                 let i = *i;
                 let cell = &state.cells[i];
+                if hovered || is_focus {
+                    handles.push((i, body.top() + l.text_at().y + first_line));
+                }
                 let mut outs = Vec::new();
                 cells::user_paint(
                     &mut ui,
@@ -2032,11 +2075,13 @@ impl Transcript {
                     rid,
                     hovered || is_focus,
                     cell.item.is_some(),
+                    cell.handle.is_some(),
                     &mut outs,
                 );
                 for o in outs {
                     match o {
                         cells::UserOutcome::Copy => ui.ctx().copy_text(cell.text.clone()),
+                        cells::UserOutcome::Block(b) => block_action(&ui, cell, b, out),
                         cells::UserOutcome::Rewind => {
                             if let Some(item) = cell.item {
                                 out.push(Action::Rewind(item));
@@ -2052,6 +2097,9 @@ impl Transcript {
             }
             (Laid::Assistant(l), RowKind::Cell(i)) => {
                 let i = *i;
+                if hovered || is_focus {
+                    handles.push((i, body.top() + first_line));
+                }
                 let mut outs = Vec::new();
                 md::paint(
                     &mut ui,
@@ -2072,6 +2120,7 @@ impl Transcript {
                             blocks.whole.insert((i, b));
                             blocks.bump(i);
                         }
+                        md::MdOutcome::Ref(r) => go_to_ref(state, r, out, &mut self_reveal),
                     }
                 }
             }
@@ -2080,6 +2129,9 @@ impl Transcript {
             }
             (Laid::Tool(l), RowKind::Cell(i)) => {
                 let i = *i;
+                if hovered || is_focus {
+                    handles.push((i, body.top() + look.size.tool_row / 2.0));
+                }
                 let o = tool_paint(&mut ui, body, l, state, i, blocks, now, 0.0, rid);
                 if let Some(o) = o {
                     tool_outcome(&ui, blocks, i, l.open, o);
@@ -2127,11 +2179,26 @@ impl Transcript {
                 if tool::step_line_paint(&mut ui, line, &facts, rid.with("step")) {
                     blocks.set_step_open(r.first, !l.open);
                 }
+                // The step line shows its first call's handle; an open step's calls their own.
+                let gutter = |r: Rect| r.expand2(vec2(48.0, 0.0)).with_max_x(r.right());
+                if (ui.rect_contains_pointer(gutter(line)) || (is_focus && !l.open))
+                    && let Some(&c0) = st.cells.iter().find(|&&c| state.cells[c].handle.is_some())
+                {
+                    handles.push((c0, line.center().y));
+                }
                 for (i, y, trace) in &l.rows {
                     let tr = Rect::from_min_size(
                         pos2(body.left() + tool::STEP_INDENT, body.top() + y),
                         vec2(body.width() - tool::STEP_INDENT, trace.height()),
                     );
+                    if matches!(trace, Trace::Tool(_))
+                        && ui.rect_contains_pointer(
+                            tr.with_min_x(body.left() - 48.0)
+                                .with_max_y(tr.top() + look.size.tool_row),
+                        )
+                    {
+                        handles.push((*i, tr.top() + look.size.tool_row / 2.0));
+                    }
                     let tid = rid.with(("trace", *i));
                     match trace {
                         Trace::Tool(tl) => {
@@ -2158,6 +2225,74 @@ impl Transcript {
                 blocks.set_open(*i, !l.open);
             }
             _ => {}
+        }
+        for (i, y) in handles {
+            let Some(h) = state.cells[i].handle.as_ref() else {
+                continue;
+            };
+            let copied_here = copied == Some(Copied::Handle(i));
+            if gutter_handle(
+                &mut ui,
+                rect.left(),
+                y,
+                h,
+                rid.with(("handle", i)),
+                copied_here,
+            ) {
+                ui.ctx().copy_text(h.to_string());
+                blocks.copied = Some((Copied::Handle(i), now));
+            }
+        }
+        // The block menu of an answer or a tool call: a right click opens it (7.5). A
+        // user message's is its text's own (cells::user_paint).
+        if !r.user {
+            let pointer = ui.input(|i| {
+                i.pointer
+                    .secondary_clicked()
+                    .then(|| i.pointer.interact_pos())
+                    .flatten()
+            });
+            let anchor = ui.response();
+            if let Some(at) = pointer.filter(|p| body.contains(*p)) {
+                let target = match &r.row {
+                    RowKind::Cell(i) => Some(*i),
+                    RowKind::Step(_) => match &cached.laid {
+                        Laid::Step(l) => l
+                            .rows
+                            .iter()
+                            .filter(|(_, _, t)| matches!(t, Trace::Tool(_)))
+                            .find(|(_, y, t)| {
+                                let top = body.top() + y;
+                                at.y >= top && at.y < top + t.height()
+                            })
+                            .map(|(i, _, _)| *i),
+                        _ => None,
+                    },
+                };
+                if let Some(i) = target.filter(|&i| {
+                    matches!(state.cells[i].kind, CellKind::Assistant | CellKind::Tool)
+                }) {
+                    blocks.menu = Some((r.first, i));
+                    Menu::open_at(ui.ctx(), anchor.id, at);
+                }
+            }
+            if let Some((_, i)) = blocks.menu.filter(|(f, _)| *f == r.first) {
+                let cell = &state.cells[i];
+                let items = cells::block_items(cell);
+                let entries: Vec<MenuEntry> = items
+                    .iter()
+                    .map(|b| MenuEntry::from(MenuItem::new(b.label())))
+                    .collect();
+                if let Some(k) = Menu::new(&entries).context(&mut ui, &anchor) {
+                    block_action(&ui, cell, items[k], out);
+                }
+                if !Menu::is_open(ui.ctx(), anchor.id) {
+                    blocks.menu = None;
+                }
+            }
+        }
+        if let Some(cell) = self_reveal {
+            *reveal_to = Some(cell);
         }
         if let Some(foot) = r.foot {
             let fr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - foot_h), rect.max);
@@ -2532,6 +2667,110 @@ fn tool_outcome(ui: &Ui, blocks: &mut Blocks, i: usize, open: tool::Open, o: too
 /// A step's first and end cells: the span its row stands for. A step titled by text
 /// starts after that text (the text is a row of its own before it), even when reasoning
 /// before the text belongs to it; rows stay in the order of their first cells.
+/// A block's handle in the gutter at the left of the column, level with its first line at
+/// `y`: `micro` in `text_disabled` (`text_muted` under the pointer), "Copied #6.3" for a
+/// moment after a click. Drawn only while the block is hovered or focused, so it asks for
+/// no frame of its own. Returns whether it was clicked.
+fn gutter_handle(ui: &mut Ui, col_left: f32, y: f32, h: &Handle, id: Id, copied: bool) -> bool {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let handle = h.to_string();
+    let text = if copied {
+        format!("Copied {handle}")
+    } else {
+        handle.clone()
+    };
+    let g = look.layout(
+        ui.ctx(),
+        &text,
+        crate::ui::theme::Type::Micro,
+        egui::Color32::PLACEHOLDER,
+        crate::ui::theme::Fit::Extend,
+    );
+    let size = g.size() + vec2(2.0 * t.space.sp2, 2.0 * t.space.sp2);
+    let rect = Rect::from_min_size(
+        pos2(col_left - t.space.sp8 - size.x, y - size.y / 2.0),
+        size,
+    );
+    let resp = ui.interact(rect, id, Sense::click());
+    let ink = if resp.hovered() {
+        c.text_muted
+    } else {
+        c.text_disabled
+    };
+    ui.painter().galley(
+        pos2(rect.left() + t.space.sp2, rect.top() + t.space.sp2),
+        g,
+        ink,
+    );
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let name = names::COPY_REFERENCE.replace("{handle}", &handle);
+    resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &name));
+    resp.clicked()
+}
+
+/// What a block's menu item does (ui-spec.md 7.5).
+fn block_action(ui: &Ui, cell: &Cell, item: BlockItem, out: &mut Vec<Action>) {
+    match item {
+        BlockItem::CopyReply | BlockItem::CopyOutput => ui.ctx().copy_text(cell.text.clone()),
+        BlockItem::CopyReference => {
+            if let Some(h) = &cell.handle {
+                ui.ctx().copy_text(h.to_string());
+            }
+        }
+        BlockItem::QuoteInReply => {
+            if let Some(h) = &cell.handle {
+                out.push(Action::Quote(cells::quote(h, cell)));
+            }
+        }
+        BlockItem::ForkFromHere => out.push(Action::Fork(cell.item)),
+        BlockItem::CopyLink => {
+            if let Some(h) = &cell.handle {
+                out.push(Action::CopyLink(*h));
+            }
+        }
+    }
+    ui.ctx().request_repaint();
+}
+
+/// A reference chip in prose: a handle scrolls to its block; a path opens Review when the
+/// session changed that file, else the file (`Action::OpenFile` decides).
+fn go_to_ref(
+    state: &AppState,
+    r: low_view::markdown::Ref,
+    out: &mut Vec<Action>,
+    reveal: &mut Option<usize>,
+) {
+    use low_view::markdown::RefKind;
+    match r.kind {
+        RefKind::Handle => {
+            if let Some(i) = cell_of(state, &r.target) {
+                *reveal = Some(i);
+            }
+        }
+        RefKind::Path => {
+            let path = r
+                .target
+                .split_once(':')
+                .map_or(r.target.as_str(), |(p, _)| p);
+            out.push(Action::OpenFile(path.to_string()));
+        }
+    }
+}
+
+/// The cell a handle names (`#6.3`, also with lines), if the transcript holds it.
+pub fn cell_of(state: &AppState, handle: &str) -> Option<usize> {
+    let h: Handle = handle.parse().ok()?;
+    let want = Handle { lines: None, ..h };
+    state
+        .cells
+        .iter()
+        .position(|c| c.handle.as_ref() == Some(&want))
+}
+
 fn step_span(st: &Step) -> (usize, usize) {
     let after = match st.narration {
         Some(group::Narration::Text(n)) => st.cells.iter().copied().filter(|&i| i > n).min(),

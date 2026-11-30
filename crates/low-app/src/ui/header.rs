@@ -432,8 +432,10 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         out.push(UiAction::ToggleInspector);
     }
     let more = r.add(IconButton::new(Icon::More, names::MORE_ACTIONS).menu());
+    // Fork: a new session from all of this one's log (ui-spec.md 7.5, F5-08).
     let entries = [
         MenuEntry::item("Rename"),
+        MenuEntry::item(names::FORK),
         MenuEntry::item("Copy resume command"),
         MenuEntry::item("Archive"),
     ];
@@ -442,8 +444,12 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         .show(&mut r, &more)
     {
         Some(0) => rename(cache, &id, &title_text),
-        Some(1) => out.push(UiAction::CopyResumeCommand(id.clone())),
-        Some(2) => frame::archive(model, cache, id, out),
+        Some(1) => out.push(UiAction::ForkSession {
+            id: id.clone(),
+            at: None,
+        }),
+        Some(2) => out.push(UiAction::CopyResumeCommand(id.clone())),
+        Some(3) => frame::archive(model, cache, id, out),
         _ => {}
     }
 }

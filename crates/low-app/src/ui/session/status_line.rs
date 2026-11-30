@@ -7,6 +7,9 @@
 //! of a cloud one in the words of who pays (dropped first when space is short), then the
 //! context meter.
 //!
+//! While the session's local model loads, the left side is its load sequence (`loadbar`,
+//! ui-spec.md 5.10): the words with the time left, and the stage bar.
+//!
 //! The working indicator of this line is the one ambient motion (3.8), with the session's
 //! turn as its cause: it stops when the turn ends or the session leaves the screen. Times
 //! count from `phase_since` and change once a second; while the session waits for the user
@@ -18,7 +21,7 @@ use crate::OpSink;
 use crate::ui::icons::{self, Glyph};
 use crate::ui::theme::{Fit, Type, layout_format, look};
 use crate::ui::widgets::chip::{KEYCAP, keycaps_width};
-use crate::ui::widgets::{Keycap, Keys, Spinner};
+use crate::ui::widgets::{Keycap, Keys, LoadSequence, Spinner};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Key, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use low_types::Billing;
@@ -221,6 +224,27 @@ pub fn status_line(
             ui.painter().galley(at, g, c.text_muted);
             right_edge = at.x - gap;
         }
+    }
+
+    // A loading model: its load sequence in place of the words.
+    if props.hint.is_none()
+        && matches!(activity, Activity::Loading { .. })
+        && let Some(l) = props.state.loading.as_ref()
+    {
+        let r = Rect::from_min_max(
+            pos2(rect.left() + pad, rect.top()),
+            pos2(right_edge.max(rect.left() + pad), rect.bottom()),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(r));
+        let since = props.state.phase_since.elapsed().as_secs_f64();
+        LoadSequence::new(l.model.as_str())
+            .stage(l.stage, l.progress, l.eta_ms)
+            .elapsed(since)
+            .detail(detail.as_str())
+            .show(&mut child);
+        let next = 1.0 - since.fract();
+        ctx.request_repaint_after(Duration::from_secs_f64(next.max(0.05)));
+        return resp;
     }
 
     let mut x = rect.left() + pad;

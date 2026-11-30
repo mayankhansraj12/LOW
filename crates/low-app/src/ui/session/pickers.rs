@@ -51,6 +51,12 @@ pub const MODES: [(PermissionMode, &str, &str); 5] = [
     ),
 ];
 
+/// The width of the mode and model menus (`picker_w`, 320): a description wraps to two
+/// lines in it and is never cut (ui-spec.md 5.5, plan-design-pass bug 21).
+pub fn picker_w() -> f32 {
+    low_view::tokens::Tokens::get().layout.picker_w
+}
+
 /// The mode menu's last line.
 pub const MODE_NOTE: &str = "Shift+Tab cycles";
 
@@ -153,6 +159,7 @@ pub fn mode_picker(
             .icon(Icon::Shield)
             .tone(mode_tone(mode))
             .above()
+            .menu_width(picker_w())
             .enabled(enabled),
     );
     if icon_only {
@@ -226,6 +233,9 @@ pub struct ModelChoice<'a> {
     pub price: Option<Cow<'a, str>>,
     /// A local model's prompt-reading speed, for the price.
     pub read_tps: Option<f32>,
+    /// Its second line when switching costs nothing to say: `ModelRow.hint`, or "Local ·
+    /// 118 tok/s" (`low_view::app::ModelsState::picker_rows`).
+    pub hint: Option<Cow<'a, str>>,
 }
 
 impl<'a> ModelChoice<'a> {
@@ -240,7 +250,22 @@ impl<'a> ModelChoice<'a> {
             state: None,
             price: None,
             read_tps: None,
+            hint: None,
         }
+    }
+
+    /// A row of the picker's list (`ModelsState::picker`, a `PickerRow`): under its heading
+    /// ("Recent", "Local models", "ChatGPT plan · ada@example.com"), with its note and hint.
+    pub fn of_picker(
+        group: &str,
+        row: &low_types::ModelRow,
+        note: Option<&str>,
+        hint: Option<&str>,
+    ) -> ModelChoice<'static> {
+        let mut m = ModelChoice::of_row(row, note);
+        m.group = Cow::Owned(group.to_string());
+        m.hint = hint.map(|h| Cow::Owned(h.to_string()));
+        m
     }
 
     /// A row of `models.list`, with what the picker says at its right.
@@ -259,6 +284,7 @@ impl<'a> ModelChoice<'a> {
             state: state.map(|s| Cow::Owned(s.to_string())),
             price: None,
             read_tps: row.read_tps,
+            hint: row.hint.clone().map(Cow::Owned),
         }
     }
 
@@ -319,6 +345,8 @@ fn model_entries<'a>(
                 && let Some(p) = &m.price
             {
                 item = item.description(p.to_string());
+            } else if let Some(h) = &m.hint {
+                item = item.description(h.to_string());
             }
             entries.push(item.into());
             models.push(Some(Cow::Owned(m.id.to_string())));
@@ -356,6 +384,7 @@ pub fn model_picker(
         Picker::new(names::MODEL, label, &entries, &mut value)
             .icon(place.icon())
             .above()
+            .menu_width(picker_w())
             .enabled(enabled),
     );
     if icon_only {
@@ -485,14 +514,21 @@ pub const ADD_ITEMS: [(&str, &str, AddChoice); 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddAction {
     Insert(AddChoice),
+    /// "Attach an image…" (a model with vision): the file picker.
+    AttachImage,
     /// In a compact window the effort levels are in this menu (ui-spec.md 4.5).
     Effort(Option<ReasoningLevel>),
 }
 
-/// The add button and its menu. `effort` puts the effort levels in it (a compact window):
-/// the current one, the levels offered, and the price line.
+/// The add menu's image item, offered with a model that has vision (ui-spec.md 5.17).
+pub const ATTACH_IMAGE_ITEM: &str = "Attach an image…";
+
+/// The add button and its menu. `images`: the model has vision, so "Attach an image…" is
+/// offered after the three characters. `effort` puts the effort levels in it (a compact
+/// window): the current one, the levels offered, and the price line.
 pub fn add_menu(
     ui: &mut Ui,
+    images: bool,
     effort: Option<(Option<ReasoningLevel>, Vec<ReasoningLevel>, Option<&str>)>,
     enabled: bool,
 ) -> (Response, Option<AddAction>) {
@@ -509,6 +545,14 @@ pub fn add_menu(
         .iter()
         .map(|(_, _, c)| Some(AddAction::Insert(*c)))
         .collect();
+    if images {
+        let keys = egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::I,
+        );
+        entries.push(MenuItem::new(ATTACH_IMAGE_ITEM).keys(Keys::of(keys)).into());
+        actions.push(Some(AddAction::AttachImage));
+    }
     let mut current = None;
     if let Some((level, levels, price)) = &effort {
         entries.push(MenuEntry::Separator);

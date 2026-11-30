@@ -9,7 +9,9 @@
 //!   the `hover` layer, cut with an ellipsis. File headers are left out.
 //! - [`DiffView`] lines do not wrap: the code column scrolls sideways as one while numbers
 //!   and markers stay, and a veil to the row's fill shows where a line goes on. A selection
-//!   copies the code only.
+//!   copies the code only. Inside a card (the approval preview, an edit's tool card;
+//!   plan-design-pass D2-20) [`DiffView::wrap`] wraps each line at the code column with the
+//!   shared rule (`low_view::format::wrap_code`) and a hanging indent instead.
 //! - More than 400 lines: the first 200 and "Show all n lines". A binary file and one larger
 //!   than 1 MB say so instead.
 //! - Keys with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
@@ -160,6 +162,72 @@ pub struct DiffView<'a> {
     max_lines: Option<usize>,
     fill: bool,
     id_salt: Option<IdSalt>,
+    wrap: bool,
+}
+
+/// The visual rows of each line of a view `width` wide that wraps: code lines at the code
+/// column with the shared rule, the others one row.
+pub fn wrap_rows(
+    ctx: &egui::Context,
+    look: &Look,
+    lines: &[DiffLine<'_>],
+    width: f32,
+) -> Vec<Vec<WrapRow>> {
+    let one_column = format::diff_one_column(width);
+    let gutter = if one_column {
+        ONE_NUMBER_W
+    } else {
+        2.0 * NUMBER_W
+    };
+    let char_w = code_advance(ctx, look);
+    let code_w = (width - gutter - MARKER_W - review::CODE_PAD_RIGHT).max(char_w);
+    let cols = ((code_w / char_w).floor() as u16).max(1);
+    let max_rows = Tokens::get().limits.wrap_max_rows.clamp(1, 255) as u8;
+    lines
+        .iter()
+        .map(|l| {
+            if is_code(l.kind) {
+                let mut r = format::wrap_code(&display(l.text), cols, 0, max_rows);
+                if r.is_empty() {
+                    r.push(WrapRow::default());
+                }
+                r
+            } else {
+                vec![WrapRow::default()]
+            }
+        })
+        .collect()
+}
+
+/// How high a view that wraps draws `unified` in `width`, at most `max_lines` lines high,
+/// with its foot when cut; `None` for a binary or too large diff.
+pub fn wrapped_height(
+    ctx: &egui::Context,
+    look: &Look,
+    unified: &str,
+    width: f32,
+    max_lines: usize,
+) -> Option<f32> {
+    match shown(unified, false) {
+        Shown::Lines { lines, hidden, .. } => {
+            let line_h = look.line(Type::CodeSmall);
+            let rows = wrap_rows(ctx, look, &lines, width);
+            let content: f32 = lines
+                .iter()
+                .zip(&rows)
+                .map(|(l, r)| {
+                    if l.kind == DiffKind::Hunk {
+                        HUNK_H
+                    } else {
+                        r.len() as f32 * line_h
+                    }
+                })
+                .sum();
+            let view = content.min(max_lines as f32 * line_h);
+            Some(view + if hidden > 0 { FOOT_H } else { 0.0 })
+        }
+        _ => None,
+    }
 }
 
 impl<'a> DiffView<'a> {
@@ -171,7 +239,15 @@ impl<'a> DiffView<'a> {
             max_lines: None,
             fill: false,
             id_salt: None,
+            wrap: false,
         }
+    }
+
+    /// Long lines wrap at the code column with a hanging indent, instead of scrolling
+    /// sideways (inside cards).
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
     }
 
     /// At most `n` lines high, then it scrolls (the approval card shows 18).
@@ -249,15 +325,16 @@ impl<'a> DiffView<'a> {
     ) -> Response {
         let line_h = look.line(Type::CodeSmall);
         let w = ui.available_width();
+        let wraps = self.wrap.then(|| wrap_rows(ui.ctx(), look, lines, w));
         // Where each row starts, from the top of the content; the last is the end.
         let mut tops = Vec::with_capacity(lines.len() + 1);
         let mut y = 0.0;
-        for l in lines {
+        for (k, l) in lines.iter().enumerate() {
             tops.push(y);
             y += if l.kind == DiffKind::Hunk {
                 HUNK_H
             } else {
-                line_h
+                line_h * wraps.as_ref().map_or(1, |w| w[k].len()) as f32
             };
         }
         let content_h = y;
@@ -285,7 +362,11 @@ impl<'a> DiffView<'a> {
             .max()
             .unwrap_or(0) as f32
             * char_w;
-        let max_sideways = (widest - code_w).max(0.0);
+        let max_sideways = if self.wrap {
+            0.0
+        } else {
+            (widest - code_w).max(0.0)
+        };
 
         let (view, resp) = ui.allocate_exact_size(vec2(w, view_h), Sense::click());
         if resp.clicked() {
@@ -361,6 +442,8 @@ impl<'a> DiffView<'a> {
             code_x,
             sideways: st.sideways,
             one_column,
+            char_w,
+            line_h,
         };
         let mut child = ui.new_child(UiBuilder::new().max_rect(view));
         st.offset = scrolled(&mut child, look, area, |ui| {
@@ -385,7 +468,8 @@ impl<'a> DiffView<'a> {
                     pos2(content.left(), content.top() + tops[k]),
                     vec2(w, tops[k + 1] - tops[k]),
                 );
-                draw_line(&mut code_ui, &p, look, &lines[k], row, &cols);
+                let wrap = wraps.as_ref().map(|w| w[k].as_slice());
+                draw_line(&mut code_ui, &p, look, &lines[k], row, &cols, wrap);
             }
         });
 
@@ -422,6 +506,9 @@ struct Columns {
     /// How far the code is scrolled sideways.
     sideways: f32,
     one_column: bool,
+    /// The code font's advance, and a line's height.
+    char_w: f32,
+    line_h: f32,
 }
 
 /// Lines with numbers and code (not a hunk header or a note).
@@ -463,7 +550,8 @@ fn scrolled(ui: &mut Ui, look: &Look, area: ScrollArea, add: impl FnOnce(&mut Ui
     .inner
 }
 
-/// Draw one row: its fill, numbers, marker and code; or a hunk header, or the note.
+/// Draw one row: its fill, numbers, marker and code; or a hunk header, or the note. `wrap`:
+/// the line's visual rows, when the view wraps.
 fn draw_line(
     code_ui: &mut Ui,
     p: &Painter,
@@ -471,11 +559,16 @@ fn draw_line(
     l: &DiffLine<'_>,
     row: Rect,
     cols: &Columns,
+    wrap: Option<&[WrapRow]>,
 ) {
     let t = look.tokens();
     let c = look.colors();
     let ctx = code_ui.ctx().clone();
-    let y = row.center().y;
+    // Numbers and the marker sit level with the first visual row.
+    let y = match wrap {
+        Some(_) => row.top() + cols.line_h / 2.0,
+        None => row.center().y,
+    };
     match l.kind {
         DiffKind::Hunk => {
             p.rect_filled(row, 0.0, c.hover);
@@ -540,7 +633,26 @@ fn draw_line(
                 p.galley(pos2(x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
             }
             let text = display(l.text);
-            if !text.is_empty() {
+            if let Some(rows) = wrap.filter(|_| !text.is_empty()) {
+                for (r, w) in rows.iter().enumerate() {
+                    let end = w.end.min(text.len());
+                    let start = w.start.min(end);
+                    let mut piece = text[start..end].to_string();
+                    if w.cut {
+                        piece.push('…');
+                    }
+                    let g = look.layout(&ctx, piece, Type::CodeSmall, c.code, Fit::Extend);
+                    let top = row.top() + r as f32 * cols.line_h;
+                    let at = Rect::from_min_size(
+                        pos2(
+                            row.left() + cols.code_x + f32::from(w.indent) * cols.char_w,
+                            top + (cols.line_h - g.size().y) / 2.0,
+                        ),
+                        g.size(),
+                    );
+                    code_ui.put(at, Label::new(g).selectable(true));
+                }
+            } else if !text.is_empty() {
                 let g = look.layout(
                     &ctx,
                     text.into_owned(),
