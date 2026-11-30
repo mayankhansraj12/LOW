@@ -449,6 +449,8 @@ fn catalog_entries(
     catalog::models()
         .iter()
         .map(|m| CatalogEntry {
+            ctx: None,
+            tags: Vec::new(),
             id: m.id.clone(),
             name: m.name.clone(),
             about: m.about.clone(),

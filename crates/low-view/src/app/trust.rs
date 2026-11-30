@@ -124,6 +124,7 @@ mod tests {
 
     fn project(id: &str, pending: bool) -> Project {
         Project {
+            scratch: false,
             id: ProjectId(id.into()),
             path: format!("/w/{id}").into(),
             name: id.into(),
@@ -216,6 +217,7 @@ mod tests {
         let fx = hold(
             &mut m,
             vec![Effect::Open(OpenSession::New {
+                profile: None,
                 project: pid("w"),
                 model: Some("m".into()),
             })],

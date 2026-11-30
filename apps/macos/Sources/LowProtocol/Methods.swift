@@ -76,6 +76,44 @@ public enum RPC {
         public static let name = "sessions.archive"
     }
 
+    /// The new session; open it with `session.open`. 60 s: it copies the log.
+    public enum SessionsFork: RPCMethod {
+        public typealias Params = ForkParams
+        public typealias Result = SessionRow
+        public static let name = "sessions.fork"
+        public static var timeout: Duration { .seconds(60) }
+    }
+
+    public enum ProjectsScratch: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Project
+        public static let name = "projects.scratch"
+    }
+
+    public enum ProfilesList: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = ProfileList
+        public static let name = "profiles.list"
+    }
+
+    public enum SkillsList: RPCMethod {
+        public typealias Params = SkillsQuery
+        public typealias Result = SkillList
+        public static let name = "skills.list"
+    }
+
+    public enum CompleteRefs: RPCMethod {
+        public typealias Params = RefsQuery
+        public typealias Result = RefList
+        public static let name = "complete.refs"
+    }
+
+    public enum ModelsPlan: RPCMethod {
+        public typealias Params = PlanParams
+        public typealias Result = MemoryParts
+        public static let name = "models.plan"
+    }
+
     /// 180 s: opening may ask a provider or server about the model, and resuming reads
     /// the log. It never waits for a local model to load.
     public enum SessionOpen: RPCMethod {
@@ -443,14 +481,16 @@ public enum RPC {
     public static let all: [any RPCMethod.Type] = [
         Hello.self, Shutdown.self, UIVisible.self,
         ProjectsList.self, ProjectsAdd.self, ProjectsRemove.self, ProjectsUpdate.self,
-        SessionsList.self, SessionsRename.self, SessionsArchive.self,
+        ProjectsScratch.self,
+        SessionsList.self, SessionsRename.self, SessionsArchive.self, SessionsFork.self,
         SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
         SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
-        SessionSeen.self, SessionDiff.self, CompleteFiles.self,
+        SessionSeen.self, SessionDiff.self, CompleteFiles.self, CompleteRefs.self,
+        ProfilesList.self, SkillsList.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
         JobsStart.self, JobsCancel.self, JobsList.self, JobsDiscard.self, ModelsOverview.self,
         ModelsList.self, ModelsRun.self, ModelsStop.self, ModelsDelete.self, ModelsAddFile.self,
-        ModelsFiles.self, ServerLog.self,
+        ModelsFiles.self, ModelsPlan.self, ServerLog.self,
         SettingsGet.self, SettingsSet.self, SettingsUnset.self, ConfigReload.self, PrefsSet.self,
         ThemesList.self,
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,

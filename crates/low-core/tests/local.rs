@@ -263,6 +263,7 @@ impl Rig {
     async fn open(&self, model: Option<&str>) -> low_core::host::SessionHandle {
         self.host
             .open(OpenSession::New {
+                profile: None,
                 project: self.project.clone(),
                 model: model.map(str::to_string),
             })
@@ -288,10 +289,7 @@ impl Rig {
 
     /// Send a message and wait until its turn ends; the statuses' words on the way.
     async fn turn(&mut self, id: &SessionId, text: &str) -> (SessionStatus, Option<String>) {
-        self.host
-            .engine(id)
-            .unwrap()
-            .send(Op::UserMessage { text: text.into() });
+        self.host.engine(id).unwrap().send(Op::user(text));
         let id = id.clone();
         match self
             .wait_for(|e| {
@@ -406,8 +404,8 @@ async fn two_sessions_that_send_at_once_share_one_load() {
     *r.fake.load.lock().unwrap() = Duration::from_millis(400);
     let a = r.open(None).await;
     let b = r.open(None).await;
-    a.engine.send(Op::UserMessage { text: "one".into() });
-    b.engine.send(Op::UserMessage { text: "two".into() });
+    a.engine.send(Op::user("one"));
+    b.engine.send(Op::user("two"));
     let mut done = 0;
     while done < 2 {
         if let AppEvent::Status { status, .. } = r
@@ -469,7 +467,8 @@ async fn run_returns_once_the_load_started_and_stop_cancels_a_load() {
             AppEvent::Server {
                 state: LocalState::Loading {
                     needed_mib: Some(2949),
-                    budget_mib: Some(4437)
+                    budget_mib: Some(4437),
+                    ..
                 },
                 ..
             }
@@ -517,7 +516,7 @@ async fn a_session_answering_when_its_model_is_stopped_ends_its_turn_and_the_nex
     let mut r = rig("stop-answer", "", quick()).await;
     let s = r.open(None).await;
     r.delay.store(5_000, Ordering::SeqCst);
-    s.engine.send(Op::UserMessage { text: "hi".into() });
+    s.engine.send(Op::user("hi"));
     r.wait_for(|e| {
         matches!(
             e,

@@ -139,6 +139,12 @@ pub struct CatalogEntry {
     pub smallest_gb: f64,
     pub fit: Fit,
     pub installed: bool,
+    /// Filter tags: `small`, `coding`, `vision`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The context size the catalog suggests, in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u32>,
 }
 
 /// Whether a model fits this machine.

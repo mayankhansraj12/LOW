@@ -565,7 +565,7 @@ impl App {
                     "queued: it will be sent when the current turn finishes",
                 );
             }
-            h.send(Op::UserMessage { text: expanded });
+            h.send(Op::user(expanded));
             return;
         }
         if let Some(on) = mouse_command(&text) {
@@ -661,7 +661,7 @@ impl App {
                         "queued: it will be sent when the current turn finishes",
                     );
                 }
-                h.send(Op::UserMessage { text });
+                h.send(Op::user(text));
             }
         }
     }

@@ -453,6 +453,10 @@ public struct UsageTotals: Codable, Hashable, Sendable {
     public var ttftMs: Int?
     /// Output tokens per second of writing.
     public var outTps: Double?
+    /// Turns, counted where a session's turn number changes; the base of "per turn".
+    public var turns: Int?
+    /// Requests whose route does not report cache writes: their cache writes are unknown.
+    public var cacheWriteUnreported: Int?
 
     public init() {}
 
@@ -473,6 +477,8 @@ public struct UsageTotals: Codable, Hashable, Sendable {
         case savedUsd = "saved_usd"
         case ttftMs = "ttft_ms"
         case outTps = "out_tps"
+        case turns
+        case cacheWriteUnreported = "cache_write_unreported"
     }
 }
 

@@ -176,6 +176,14 @@ pub struct UsageTotals {
     /// over the requests that report a first token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_tps: Option<f64>,
+    /// Turns: a turn is counted when a session's `turn` number changes as the records are
+    /// folded, so older records count too. The base of "per turn".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u64>,
+    /// Requests whose route does not report cache writes (`cache_write_reported` false):
+    /// their cache writes are unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_unreported: Option<u64>,
 }
 
 /// The totals of one billing class ([`UsageSummary::billing`]).

@@ -69,7 +69,7 @@ mod narration {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         text: &str,
     ) -> Vec<Event> {
-        handle.send(Op::UserMessage { text: text.into() });
+        handle.send(Op::user(text));
         let mut seen = Vec::new();
         tokio::time::timeout(PATIENCE, async {
             while let Some(e) = rx.recv().await {
@@ -190,9 +190,7 @@ mod narration {
         cfg.headless = false;
         let handle = spawn(cfg);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "clean up".into(),
-        });
+        handle.send(Op::user("clean up"));
         let asked = tokio::time::timeout(PATIENCE, async {
             while let Some(e) = rx.recv().await {
                 if let Event::ApprovalRequested(r) = e {

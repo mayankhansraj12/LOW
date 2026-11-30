@@ -26,6 +26,8 @@ use std::cell::RefCell;
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("scroll".into()),
             cwd: "/work/parser".into(),

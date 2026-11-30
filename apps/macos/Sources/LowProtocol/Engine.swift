@@ -161,10 +161,14 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// The folder is not there any more: its sessions show the folder-missing banner.
     /// Left out on the wire when false.
     public var missing: Bool
+    /// A scratch folder (`projects.scratch`) for a session without a project: listed under
+    /// "No project". Left out on the wire when false.
+    public var scratch: Bool
 
     public init(
         id: ProjectID, path: String, name: String, lastOpened: Int, pinned: Bool = false,
-        trusted: Bool = false, trustPending: Bool = false, missing: Bool = false
+        trusted: Bool = false, trustPending: Bool = false, missing: Bool = false,
+        scratch: Bool = false
     ) {
         self.id = id
         self.path = path
@@ -174,6 +178,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trusted = trusted
         self.trustPending = trustPending
         self.missing = missing
+        self.scratch = scratch
     }
 
     enum CodingKeys: String, CodingKey {
@@ -185,6 +190,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         case trusted
         case trustPending = "trust_pending"
         case missing
+        case scratch
     }
 
     public init(from decoder: any Decoder) throws {
@@ -197,6 +203,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trusted = try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? false
         trustPending = try c.decodeIfPresent(Bool.self, forKey: .trustPending) ?? false
         missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
+        scratch = try c.decodeIfPresent(Bool.self, forKey: .scratch) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -209,6 +216,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try c.encode(trusted, forKey: .trusted)
         if trustPending { try c.encode(true, forKey: .trustPending) }
         if missing { try c.encode(true, forKey: .missing) }
+        if scratch { try c.encode(true, forKey: .scratch) }
     }
 }
 
@@ -226,10 +234,15 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
     public var status: SessionStatus
     /// A few words about what an open session is doing (from `app.event` `status`).
     public var detail: String?
+    /// The profile it ran with; `nil` for `code` and older logs.
+    public var profile: String?
+    /// The session it was forked from (`sessions.fork`).
+    public var forkedFrom: SessionID?
 
     public init(
         id: SessionID, title: String, model: String, turns: Int, updated: Int,
-        costUsd: Double = 0, status: SessionStatus = .idle
+        costUsd: Double = 0, status: SessionStatus = .idle, profile: String? = nil,
+        forkedFrom: SessionID? = nil
     ) {
         self.id = id
         self.title = title
@@ -238,6 +251,8 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
         self.updated = updated
         self.costUsd = costUsd
         self.status = status
+        self.profile = profile
+        self.forkedFrom = forkedFrom
     }
 
     enum CodingKeys: String, CodingKey {
@@ -249,6 +264,8 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
         case costUsd = "cost_usd"
         case status
         case detail
+        case profile
+        case forkedFrom = "forked_from"
     }
 }
 
@@ -330,6 +347,9 @@ public struct Usage: Codable, Hashable, Sendable {
     public var reasoning: Int?
     /// The part of `cacheWrite` written with the longer lifetime (Anthropic 1 h, OpenAI 12 h).
     public var cacheWriteLong: Int?
+    /// `false`: the route does not report cache writes, so a `cacheWrite` of 0 is unknown
+    /// ("—"). `nil`: reported, as before.
+    public var cacheWriteReported: Bool?
 
     public init() {}
 
@@ -340,6 +360,7 @@ public struct Usage: Codable, Hashable, Sendable {
         case output
         case reasoning
         case cacheWriteLong = "cache_write_long"
+        case cacheWriteReported = "cache_write_reported"
     }
 }
 
@@ -596,13 +617,14 @@ enum TypeData: String, CodingKey {
 /// `session.open` params: `{"new":{"project":..,"model":null}}` or
 /// `{"resume":{"project":..,"id":..}}`.
 public enum OpenSession: Codable, Hashable, Sendable {
-    /// A new session, with the default model unless one is named.
-    case new(project: ProjectID, model: String? = nil)
+    /// A new session, with the default model unless one is named, and the default
+    /// profile (`[profiles] default`) unless one is named.
+    case new(project: ProjectID, model: String? = nil, profile: String? = nil)
     case resume(project: ProjectID, id: SessionID)
 
     public var project: ProjectID {
         switch self {
-        case .new(let p, _), .resume(let p, _): p
+        case .new(let p, _, _), .resume(let p, _): p
         }
     }
 
@@ -614,6 +636,7 @@ public enum OpenSession: Codable, Hashable, Sendable {
     enum Fields: String, CodingKey {
         case project
         case model
+        case profile
         case id
     }
 
@@ -623,7 +646,8 @@ public enum OpenSession: Codable, Hashable, Sendable {
             let f = try c.nestedContainer(keyedBy: Fields.self, forKey: .new)
             self = .new(
                 project: try f.decode(ProjectID.self, forKey: .project),
-                model: try f.decodeIfPresent(String.self, forKey: .model))
+                model: try f.decodeIfPresent(String.self, forKey: .model),
+                profile: try f.decodeIfPresent(String.self, forKey: .profile))
         } else {
             let f = try c.nestedContainer(keyedBy: Fields.self, forKey: .resume)
             self = .resume(
@@ -635,11 +659,12 @@ public enum OpenSession: Codable, Hashable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .new(let project, let model):
+        case .new(let project, let model, let profile):
             var f = c.nestedContainer(keyedBy: Fields.self, forKey: .new)
             try f.encode(project, forKey: .project)
             // serde writes `null` here.
             try f.encode(model, forKey: .model)
+            try f.encodeIfPresent(profile, forKey: .profile)
         case .resume(let project, let id):
             var f = c.nestedContainer(keyedBy: Fields.self, forKey: .resume)
             try f.encode(project, forKey: .project)
@@ -804,6 +829,10 @@ public enum Op: Codable, Hashable, Sendable {
     case rewindPreview(to: ItemID)
     /// Take back a queued message (`QueuedMessage.id`) before the engine sends it.
     case unqueue(id: Int)
+    /// Steer the running turn with `text` ("Send now"): while tools run it goes after the
+    /// step's results; idle, it is a plain message. With `queued`, the engine takes that
+    /// waiting message (`QueuedMessage.id`) and steers with it in one step.
+    case steer(text: String, queued: Int? = nil)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -855,6 +884,11 @@ public enum Op: Codable, Hashable, Sendable {
             self = .rewindPreview(to: try data().decode(ItemID.self, forKey: AnyKey("to")))
         case "unqueue":
             self = .unqueue(id: try data().decode(Int.self, forKey: AnyKey("id")))
+        case "steer":
+            let d = try data()
+            self = .steer(
+                text: try d.decode(String.self, forKey: AnyKey("text")),
+                queued: try d.decodeIfPresent(Int.self, forKey: AnyKey("queued")))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
@@ -928,6 +962,11 @@ public enum Op: Codable, Hashable, Sendable {
             try c.encode("unqueue", forKey: .type)
             var d = data()
             try d.encode(id, forKey: AnyKey("id"))
+        case .steer(let text, let queued):
+            try c.encode("steer", forKey: .type)
+            var d = data()
+            try d.encode(text, forKey: AnyKey("text"))
+            try d.encodeIfPresent(queued, forKey: AnyKey("queued"))
         }
     }
 }
@@ -1103,8 +1142,12 @@ public enum AppEvent: Codable, Hashable, Sendable {
 public enum LocalState: Codable, Hashable, Sendable {
     /// Not running: it starts when a session needs it, or on Run.
     case stopped
-    /// Starting; the memory it needs and the budget, in MiB, once the server has said.
-    case loading(neededMib: Int? = nil, budgetMib: Int? = nil)
+    /// Starting; the memory it needs and the budget, in MiB, once the server has said;
+    /// the stage reached, the share done and the time left (against the last recorded
+    /// load), and the memory breakdown once printed.
+    case loading(
+        neededMib: Int? = nil, budgetMib: Int? = nil, stage: LoadStage? = nil,
+        progress: Double? = nil, etaMs: Int? = nil, parts: LoadParts? = nil)
     /// Answering. `owned`: this host started it, so it stops it.
     case ready(port: Int, ctx: Int, owned: Bool)
     /// The last start failed, for this reason.
@@ -1125,7 +1168,11 @@ public enum LocalState: Codable, Hashable, Sendable {
             let d = try data()
             self = .loading(
                 neededMib: try d.decodeIfPresent(Int.self, forKey: AnyKey("needed_mib")),
-                budgetMib: try d.decodeIfPresent(Int.self, forKey: AnyKey("budget_mib")))
+                budgetMib: try d.decodeIfPresent(Int.self, forKey: AnyKey("budget_mib")),
+                stage: try d.decodeIfPresent(LoadStage.self, forKey: AnyKey("stage")),
+                progress: try d.decodeIfPresent(Double.self, forKey: AnyKey("progress")),
+                etaMs: try d.decodeIfPresent(Int.self, forKey: AnyKey("eta_ms")),
+                parts: try d.decodeIfPresent(LoadParts.self, forKey: AnyKey("parts")))
         case "ready":
             let d = try data()
             self = .ready(
@@ -1147,11 +1194,15 @@ public enum LocalState: Codable, Hashable, Sendable {
         switch self {
         case .stopped:
             try c.encode("stopped", forKey: .type)
-        case .loading(let needed, let budget):
+        case .loading(let needed, let budget, let stage, let progress, let etaMs, let parts):
             try c.encode("loading", forKey: .type)
             var d = data()
             try d.encodeIfPresent(needed, forKey: AnyKey("needed_mib"))
             try d.encodeIfPresent(budget, forKey: AnyKey("budget_mib"))
+            try d.encodeIfPresent(stage, forKey: AnyKey("stage"))
+            try d.encodeIfPresent(progress, forKey: AnyKey("progress"))
+            try d.encodeIfPresent(etaMs, forKey: AnyKey("eta_ms"))
+            try d.encodeIfPresent(parts, forKey: AnyKey("parts"))
         case .ready(let port, let ctx, let owned):
             try c.encode("ready", forKey: .type)
             var d = data()
@@ -1174,7 +1225,11 @@ public enum ExternalRequest: Codable, Hashable, Sendable {
     /// Open a folder (adding it as a project), a saved session, or both, and come to the
     /// front. `ownedServer`: the local model id of a server the sender started and hands
     /// over.
-    case open(project: String? = nil, session: SessionID? = nil, ownedServer: String? = nil)
+    /// `at`: a handle in the session to scroll to and open (`#6.3`), from a
+    /// `low://session/{id}#6.3` link.
+    case open(
+        project: String? = nil, session: SessionID? = nil, ownedServer: String? = nil,
+        at: String? = nil)
     /// Come to the front.
     case focus
     /// A request this client does not know; ignore it.
@@ -1185,6 +1240,7 @@ public enum ExternalRequest: Codable, Hashable, Sendable {
         case project
         case session
         case ownedServer = "owned_server"
+        case at
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1195,7 +1251,8 @@ public enum ExternalRequest: Codable, Hashable, Sendable {
             self = .open(
                 project: try c.decodeIfPresent(String.self, forKey: .project),
                 session: try c.decodeIfPresent(SessionID.self, forKey: .session),
-                ownedServer: try c.decodeIfPresent(String.self, forKey: .ownedServer))
+                ownedServer: try c.decodeIfPresent(String.self, forKey: .ownedServer),
+                at: try c.decodeIfPresent(String.self, forKey: .at))
         case "focus":
             self = .focus
         default:
@@ -1206,15 +1263,127 @@ public enum ExternalRequest: Codable, Hashable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .open(let project, let session, let ownedServer):
+        case .open(let project, let session, let ownedServer, let at):
             try c.encode("open", forKey: .kind)
             try c.encodeIfPresent(project, forKey: .project)
             try c.encodeIfPresent(session, forKey: .session)
             try c.encodeIfPresent(ownedServer, forKey: .ownedServer)
+            try c.encodeIfPresent(at, forKey: .at)
         case .focus:
             try c.encode("focus", forKey: .kind)
         case .unknown(let kind):
             try c.encode(kind, forKey: .kind)
         }
+    }
+}
+
+/// The stages of a local model's load, as the server's log marks them. The apps draw four:
+/// `weights` and `setup` are both "Load".
+public enum LoadStage: String, WireEnum {
+    case start
+    case read
+    case weights
+    case setup
+    case warm
+    case unknown
+}
+
+/// What a loading model takes, in MiB, from the server's memory breakdown.
+public struct LoadParts: Codable, Hashable, Sendable {
+    public var weightsMib: Int
+    public var kvMib: Int
+    public var computeMib: Int
+
+    public init(weightsMib: Int, kvMib: Int, computeMib: Int) {
+        self.weightsMib = weightsMib
+        self.kvMib = kvMib
+        self.computeMib = computeMib
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case weightsMib = "weights_mib"
+        case kvMib = "kv_mib"
+        case computeMib = "compute_mib"
+    }
+}
+
+/// A profile a session can run with (`profiles.list`).
+public struct ProfileInfo: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    /// One line about it.
+    public var about: String
+    public var builtin: Bool
+    /// The mode a session starts in; `nil` is the configured default.
+    public var defaultMode: PermissionMode?
+    /// The tools it offers by name; empty is all of them.
+    public var tools: [String]
+
+    public init(
+        id: String, name: String, about: String, builtin: Bool,
+        defaultMode: PermissionMode? = nil, tools: [String] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.about = about
+        self.builtin = builtin
+        self.defaultMode = defaultMode
+        self.tools = tools
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case about
+        case builtin
+        case defaultMode = "default_mode"
+        case tools
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        about = try c.decode(String.self, forKey: .about)
+        builtin = try c.decode(Bool.self, forKey: .builtin)
+        defaultMode = try c.decodeIfPresent(PermissionMode.self, forKey: .defaultMode)
+        tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(about, forKey: .about)
+        try c.encode(builtin, forKey: .builtin)
+        try c.encodeIfPresent(defaultMode, forKey: .defaultMode)
+        if !tools.isEmpty { try c.encode(tools, forKey: .tools) }
+    }
+}
+
+/// Where a skill was found.
+public enum SkillSource: String, WireEnum {
+    /// `<config>/skills`.
+    case user
+    /// A trusted project's `.low/skills`.
+    case project
+    case unknown
+}
+
+/// A skill (`skills.list`).
+public struct SkillInfo: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var description: String
+    public var source: SkillSource
+    /// The skill's folder.
+    public var path: String
+
+    public var id: String { name }
+
+    public init(name: String, description: String, source: SkillSource, path: String) {
+        self.name = name
+        self.description = description
+        self.source = source
+        self.path = path
     }
 }

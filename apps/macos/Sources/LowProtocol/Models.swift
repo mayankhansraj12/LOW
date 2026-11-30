@@ -210,10 +210,15 @@ public struct CatalogEntry: Codable, Hashable, Sendable, Identifiable {
     public var smallestGb: Double
     public var fit: Fit
     public var installed: Bool
+    /// Filter tags: `small`, `coding`, `vision`.
+    public var tags: [String]
+    /// The context size the catalog suggests, in tokens.
+    public var ctx: Int?
 
     public init(
         id: String, name: String, about: String, license: String, repo: String,
-        smallestGb: Double, fit: Fit, installed: Bool = false
+        smallestGb: Double, fit: Fit, installed: Bool = false, tags: [String] = [],
+        ctx: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -223,6 +228,8 @@ public struct CatalogEntry: Codable, Hashable, Sendable, Identifiable {
         self.smallestGb = smallestGb
         self.fit = fit
         self.installed = installed
+        self.tags = tags
+        self.ctx = ctx
     }
 
     enum CodingKeys: String, CodingKey {
@@ -234,6 +241,36 @@ public struct CatalogEntry: Codable, Hashable, Sendable, Identifiable {
         case smallestGb = "smallest_gb"
         case fit
         case installed
+        case tags
+        case ctx
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        about = try c.decode(String.self, forKey: .about)
+        license = try c.decode(String.self, forKey: .license)
+        repo = try c.decode(String.self, forKey: .repo)
+        smallestGb = try c.decode(Double.self, forKey: .smallestGb)
+        fit = try c.decode(Fit.self, forKey: .fit)
+        installed = try c.decode(Bool.self, forKey: .installed)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        ctx = try c.decodeIfPresent(Int.self, forKey: .ctx)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(about, forKey: .about)
+        try c.encode(license, forKey: .license)
+        try c.encode(repo, forKey: .repo)
+        try c.encode(smallestGb, forKey: .smallestGb)
+        try c.encode(fit, forKey: .fit)
+        try c.encode(installed, forKey: .installed)
+        if !tags.isEmpty { try c.encode(tags, forKey: .tags) }
+        try c.encodeIfPresent(ctx, forKey: .ctx)
     }
 }
 
@@ -273,10 +310,12 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     public var fit: Fit?
     /// Prompt-reading speed, tokens a second, for the price of switching to it.
     public var readTps: Double?
+    /// The picker row's hint: "$4 / $20", "Plan", "Local · 118 tok/s".
+    public var hint: String?
 
     public init(
         id: String, name: String, provider: String, group: String, source: ModelChoiceSource,
-        state: LocalState? = nil, fit: Fit? = nil, readTps: Double? = nil
+        state: LocalState? = nil, fit: Fit? = nil, readTps: Double? = nil, hint: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -286,6 +325,7 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
         self.state = state
         self.fit = fit
         self.readTps = readTps
+        self.hint = hint
     }
 
     enum CodingKeys: String, CodingKey {
@@ -297,6 +337,7 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
         case state
         case fit
         case readTps = "read_tps"
+        case hint
     }
 }
 
@@ -311,6 +352,21 @@ public enum ModelChoiceSource: String, WireEnum {
     /// A server config.toml names.
     case server
     case unknown
+}
+
+/// `models.plan` params: a local model's fit at a context size and KV cache type, from
+/// its header only; `nil` is the model's configured one.
+public struct PlanParams: Codable, Hashable, Sendable {
+    public var model: String
+    public var ctx: Int?
+    /// `f16`, `q8_0` or `q4_0`.
+    public var kv: String?
+
+    public init(model: String, ctx: Int? = nil, kv: String? = nil) {
+        self.model = model
+        self.ctx = ctx
+        self.kv = kv
+    }
 }
 
 /// `models.run` and `models.stop` params: a local model by its id in config.toml.

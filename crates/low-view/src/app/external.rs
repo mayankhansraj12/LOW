@@ -114,6 +114,7 @@ mod tests {
     }
     fn project(id: &str, name: &str) -> Project {
         Project {
+            scratch: false,
             id: pid(id),
             path: PathBuf::from(format!("/work/{name}")),
             name: name.into(),
@@ -126,6 +127,8 @@ mod tests {
     }
     fn meta(id: &str) -> SessionMeta {
         SessionMeta {
+            forked_from: None,
+            profile: None,
             id: sid(id),
             title: id.into(),
             model: "mock/demo".into(),
@@ -136,6 +139,7 @@ mod tests {
     }
     fn open(project: Option<&str>, session: Option<&str>) -> AppAction {
         AppAction::External(ExternalRequest::Open {
+            at: None,
             project: project.map(PathBuf::from),
             session: session.map(sid),
             owned_server: Some("tiny".into()),
@@ -208,6 +212,7 @@ mod tests {
         assert_eq!(
             resumes(&fx),
             [OpenSession::New {
+                profile: None,
                 project: pid("a"),
                 model: None,
             }]
@@ -235,6 +240,7 @@ mod tests {
             "g", "gamma",
         )))));
         assert!(resumes(&fx).contains(&OpenSession::New {
+            profile: None,
             project: pid("g"),
             model: None,
         }));

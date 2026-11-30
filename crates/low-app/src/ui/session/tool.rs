@@ -868,6 +868,8 @@ pub(crate) mod tests {
 
     pub(crate) fn snapshot() -> low_types::Snapshot {
         low_types::Snapshot {
+            profile: None,
+            vision: None,
             session: low_types::SessionInfo {
                 id: low_types::SessionId("s".into()),
                 cwd: "/p".into(),

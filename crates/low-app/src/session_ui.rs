@@ -344,9 +344,7 @@ impl SessionUi {
     /// Send text as if typed in the composer and submitted.
     pub fn send_user_text(&mut self, text: &str) {
         self.transcript.jump();
-        self.sink.send(Op::UserMessage {
-            text: text.to_string(),
-        });
+        self.sink.send(Op::user(text.to_string()));
     }
 
     /// Draw one frame.
@@ -431,7 +429,7 @@ impl SessionUi {
             && let Some(expanded) = commands::expand(&self.commands, &text)
         {
             self.transcript.jump();
-            self.sink.send(Op::UserMessage { text: expanded });
+            self.sink.send(Op::user(expanded));
             return;
         }
         match slash::parse(&text) {
@@ -488,7 +486,7 @@ impl SessionUi {
                 }
                 // Sending a message follows the transcript again (ui-spec.md 7.6).
                 self.transcript.jump();
-                self.sink.send(Op::UserMessage { text });
+                self.sink.send(Op::user(text));
             }
         }
     }

@@ -158,6 +158,7 @@ impl Projects {
             return Ok(p.clone());
         }
         let mut p = Project {
+            scratch: false,
             id,
             name: display_name(&path),
             path,
@@ -287,6 +288,7 @@ impl Projects {
                 continue;
             }
             let mut p = Project {
+                scratch: false,
                 id: project_id(&path),
                 name: display_name(&path),
                 last_opened: sessions.first().map(|s| s.updated).unwrap_or(0),
@@ -370,6 +372,7 @@ mod tests {
         let mut p = Projects::load(&paths);
         let pa = p.add(&a).unwrap();
         let flags = ProjectFlags {
+            scratch: None,
             pinned: Some(true),
             trusted: Some(true),
             name: Some("  Alpha\n  app ".into()),

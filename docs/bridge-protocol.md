@@ -170,20 +170,25 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `projects.add` | `{path}` | `Project` | R1 |
 | `projects.remove` | `{id}` | `{}` | R1 |
 | `projects.update` | `{id, name?, pinned?, trusted?, path?}` | `Project` | R4 (`path`: S4) |
+| `projects.scratch` | `{}` | `Project` | finish HOST |
 | `sessions.list` | `{project, archived?}` | `{sessions}` | R1 |
 | `sessions.rename` | `{project, id, title}` | `{}` | R4 |
 | `sessions.archive` | `{project, id, archived}` | `{}` | R4 |
+| `sessions.fork` (60 s) | `{project, id, at?}` | `SessionRow` | finish HOST |
 | `session.open` (180 s) | `OpenSession` | `{id, project, model}` | R1 |
 | `session.close` | `{id}` | `{}` | R1 |
 | `session.attach` | `{id, window}` | `SessionState` | R1 |
 | `session.detach` | `{id}` | `{}` | R1 |
 | `session.cells` | `{id, before, limit}` | `{cells}` | R1 |
 | `session.cell_text` | `{id, index}` | `{text}` | R1 |
-| `session.send` | `{id, text}` | `{action, arg?}` | R1 |
+| `session.send` | `{id, text, images?}` | `{action, arg?}` | R1 (`images`: finish seam) |
 | `session.op` | `{id, op}` | `{}` | R1 |
 | `session.seen` | `{id}` | `{}` | R1 (R4 adds `Host::mark_seen`) |
 | `session.diff` | `{id, path}` | `{path, lines}` | R4 |
 | `complete.files` | `{id, query, limit}` | `{items}` | R1 |
+| `complete.refs` | `{id, query, limit}` | `{refs}` | finish HOST |
+| `profiles.list` | `{}` | `{profiles, default}` | finish HOST |
+| `skills.list` | `{project?}` | `{skills}` | finish HOST |
 | `term.open` | `{id, cols, rows}` | `TermFrame` | R3 |
 | `term.input` | `{id, key}`, `{id, text}`, `{id, paste}` or `{id, scroll}` | `{}` | R3 |
 | `term.resize` | `{id, cols, rows}` | `{}` | R3 |
@@ -199,6 +204,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.delete` | `{id, delete_file?}` | `{}` | W3 DATA |
 | `models.add_file` | `{path}` | `{id}` | W4 |
 | `models.files` | `{spec}` | `RepoFiles` | W4 |
+| `models.plan` | `{model, ctx?, kv?}` | `MemoryPlan` | finish LOCAL |
 | `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
 | `settings.set` | `{key, value, model?, project?}` | `{}` | R2 (`model`: S4, and for a server's model W5.5; `project`: W5) |
@@ -342,6 +348,17 @@ leave the normal list; `archived: false` brings one back. The log is kept, and a
 session stays open. Sends `sessions_changed` when that changed anything. Errors:
 `unknown_project`, `unknown_session`.
 
+**`projects.scratch`** `{}` → `Project`: a new folder under `<data>/scratch/`, added as a
+trusted project with `"scratch": true`, for a General or Research session that has no
+project. The apps list its sessions under "No project".
+
+**`sessions.fork`** `{"project":…, "id":…, "at":4}` → `SessionRow`: copy the saved
+session's log up to item `at` (all of it without `at`) into a new session with the same
+model, profile and bytes, so the fork's first request reads the parent's cache. The new
+row is `idle`, with `forked_from` set; the app opens it with `session.open` `resume`.
+Errors: `unknown_project`, `unknown_session`, `bad_params` for an item the log does not
+have. 60 s: it copies the log.
+
 ### 7.3 Open sessions
 
 **`session.open`** takes the engine's `OpenSession` (section 13):
@@ -421,6 +438,38 @@ not change that file (or reverted it), `io` when the file's saved copy cannot be
 `{"items":[{"path":"src/parse.rs","dir":false},{"path":"src/parser/","dir":true}]}`: files
 and folders of the session's project for `@` completion. Ignored files are left out,
 folders end in `/`, path-prefix matches come before subsequence matches.
+
+**`complete.refs`** `{"id":…, "query":"6", "limit":20}` →
+`{"refs":[{"handle":"#6","kind":"turn","title":"Fix the flaky parser test","cell":12},{"handle":"#6.3","kind":"call","title":"bash cargo test -p parser","cell":15}]}`:
+turns and tool calls of an attached session for `#` completion, by handle (the grammar is
+`tests/fixtures/ui/refs.json`): `query` is what follows the `#`, matched against the handle
+first and the title second. `cell` is the cell to scroll to.
+
+**`profiles.list`** `{}` → `{"profiles":[ProfileInfo…], "default":"code"}`: the built-in
+profiles (`code`, `general`, `research`) and then the user's own from
+`<config>/profiles/<id>.toml`. `ProfileInfo` is `{id, name, about, builtin,
+default_mode?, tools?}` (`tools` left out: all of them).
+
+**`skills.list`** `{"project":…}` → `{"skills":[SkillInfo…]}`, sorted by name: the user's
+skills in `<config>/skills`, and a trusted project's `.low/skills` (an untrusted project's
+are never listed). Without `project`, only the user's. `SkillInfo` is `{name, description,
+source: "user"|"project", path}`.
+
+**`session.send` with images.** `images: [{"path":"/…/paste/20261130-101512.png"}]`
+sends files on this computer with the message. The host reads each, checks the PNG or
+JPEG signature and the 5 MB cap, and sends them to the model before the text; the app
+writes a pasted image to `<cache>/paste/` first. Images cross the pipe as paths, never as
+bytes. A file that is missing, too big or of another kind is `bad_params` with the words
+for the status line; a model without vision answers with a notice. Until the bridge reads
+images (HOST), `images` are ignored.
+
+**Steering.** `session.op` `{"type":"steer","data":{"text":"Only the 2025 column"}}`
+steers the running turn ("Send now"): while tools run, the text goes after the step's tool
+results in the same request, and the update shows it as a user cell placed there; while
+the model writes its final answer it becomes the next message; idle, it is a plain
+message. `"queued": 2` takes that waiting message (`QueuedMessage.id`) out of the queue
+and steers with it; `text` may then be empty. Until the engine steers (ENG), a steer
+waits like a queued message.
 
 ### 7.4 Terminal view
 
@@ -631,6 +680,29 @@ of the project is turned on or off in the project's own `.low/settings.local.tom
 config.toml, where an entry of that name would be a user server that hides the project's.
 `enabled` is not one of the commands trust approves, so the toggle asks for no new trust.
 Turning a server off stops it. `bad_params` for a name neither has.
+
+### 7.5a Finish-round additions to models, jobs and keys
+
+- **`models.plan`** `{"model":"bonsai-2.5-27b", "ctx":65536, "kv":"q8_0"}` →
+  `MemoryPlan` (`{weights_mib, kv_mib, compute_mib, budget_mib, ctx, kv}`): how a local
+  model would fit at that context and KV cache type, read from its header only (no
+  server starts). The detail panel asks 150 ms after the context control stops moving.
+  `ctx` and `kv` left out are the model's configured ones. `bad_params` for a model
+  config.toml does not have. Until LOCAL fills it, `unsupported`.
+- **`models.list`** rows may carry `hint`: "$4 / $20", "Plan", "Local · 118 tok/s".
+- **`app.event` `server`** `loading` carries the load's stage and, against the last
+  recorded load of the same model and server settings, its share and time left:
+  `{"type":"loading","data":{"needed_mib":…, "budget_mib":…, "stage":"weights",
+  "progress":0.25, "eta_ms":9600, "parts":{"weights_mib":…, "kv_mib":…,
+  "compute_mib":…}}}`. Stages: `start`, `read` (`loaded meta data with`), `weights`
+  (`loading model tensors`), `setup` (`offloaded N/N layers`), `warm` (`warming up the
+  model`). `progress` never passes 0.9 before `ready`; without a record `progress` and
+  `eta_ms` are left out and the apps show the stage and the elapsed time. The apps draw
+  four stages: `weights` and `setup` are both "Load". At most two a second.
+- **`job.event`** of a download carries `rate`, bytes a second, smoothed over the last
+  samples, once the host has measured one.
+- **`keys.status`** rows carry `checked` `{at_ms, ok, latency_ms?}`: the last key check the
+  user ran (Test), for the provider card's state line. Nothing polls.
 
 ### 7.6 MCP servers, the sandbox, permissions, updates, diagnostics (W5, frontier S1)
 
@@ -921,6 +993,8 @@ Rules:
 | `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself) (W3 DATA). |
 | `label` | string? | Tool cells: what the call does in the model's words, 5 to 10 words (`bash`'s `description`): the row's words and the approval's question ("Run the parser tests?"), with `title` as the line under it. Left out when the call has none. It comes with the cell's `put` and does not change. |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
+| `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam); left out when it has none. |
+| `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 
 What `text` holds:
 
@@ -942,6 +1016,13 @@ transcript and look as they did live: a tool cell has the title and the summary 
 session attached while an answer's calls run, the call that runs (or waits for its approval)
 is a tool cell with `streaming`, and the answer's later calls get their cells when they
 start.
+
+**Handles and images** (finish seam). `handle` is the cell's reference: `#6` on turn 6's
+user cell and its answer, `#6.3` on its third tool call (`tests/fixtures/ui/refs.json` has
+the grammar). The model reads a result's handle on the result's first line (`[#6.3]`);
+the cell's `text` never shows that line. A user cell's `images` counts the images the
+message carried. A message the user steered with shows as a user cell after the step's
+tool results; it has no handle of its own.
 
 ### 9.3 Patches
 
@@ -991,7 +1072,7 @@ and `spans`, a list of `Span`:
 | `Span` field | | |
 |---|---|---|
 | `t` | string | The text. |
-| `s` | int, left out when 0 | Style bits: 1 bold, 2 italic, 4 code, 8 link, 16 strikethrough. |
+| `s` | int, left out when 0 | Style bits: 1 bold, 2 italic, 4 code, 8 link, 16 strikethrough, 32 reference (a `path:line` or `#6.3` in prose, drawn as a chip; `href` is `low:#6.3` or `low:file:src/x.rs:40`). |
 | `c` | string? | Syntax class in highlighted code: `keyword`, `string`, `comment`, `number`, `type`, `func`, `punct`. The app maps classes to theme colours. |
 | `href` | string? | Link target. |
 
@@ -1027,6 +1108,8 @@ Sent whole whenever any part changes.
 | `modes` | `[PermissionMode]`, left out when empty | The modes this session offers, in ladder order: `plan`, `ask`, `accept-edits`, `auto` (only when `auto_allowed`), `allow-all`. Mode pickers list exactly these (Allow everything last, under a separator, and not in the Shift+Tab cycle). Left out by an older host: offer the first three, and `auto` by `auto_allowed` (frontier S1). |
 | `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it (ui-spec.md 7.9). Left out by an older host: show the cost as before. Changes with the model. |
 | `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
+| `profile` | string? | The session's profile (`code`, `general`, `research`, or the user's own); left out by an engine that does not say. |
+| `vision` | bool? | The model reads images; left out when not known (offer none). |
 
 The leaf types are the engine's (section 13).
 
@@ -1038,6 +1121,10 @@ request that joins a turn as it ends (its `Event::Usage`, with the request's cos
 had no price): a compaction's summary request and a request cut off partway (`partial`)
 included, so a turn's figures grow request by request, and a parent's turn holds exactly
 the requests its sub-agents recorded.
+
+`profile` names the session's profile and `vision` says whether its model reads images
+(left out when not known: offer none). `loading` carries `stage`, `progress` and `eta_ms`
+as the `server` event does (section 7.5a).
 
 ### 9.6 Pending approvals and questions
 
@@ -1145,6 +1232,7 @@ when there is no file; left out by older hosts), which `revert_hunks` names.
 | `t` | string | The line without its `+`, `-` or space prefix. |
 | `o` | int? | Line number in the old file (`ctx`, `del`). |
 | `n` | int? | Line number in the new file (`ctx`, `add`). |
+| `c` | `[[len, class or null]]`? | Syntax classes over the line's UTF-8 bytes (section 9.7, "Syntax classes on diff lines"). |
 
 The lines are a unified diff with three lines of context, as git writes one: first the
 `meta` lines `--- a/src/parse.rs` and `+++ b/src/parse.rs`, with `/dev/null` for a side
@@ -1155,6 +1243,13 @@ a/img.png and b/img.png differ`. A file whose content is back to what it was has
 The rewind dialog asks which files a rewind would put back with `session.op`
 `{"type":"rewind_preview","data":{"to":3}}`; the answer comes in a `session.update` as
 `rewind_preview` (section 16; served by the host).
+
+**Syntax classes on diff lines** (D2-17). A `ctx`, `add` or `del` line may carry `c`, a
+run list over the UTF-8 bytes of `t`: `[[4,null],[3,"keyword"],[1,null],[2,"keyword"],…]`,
+the lengths summing to the line's length in bytes, the class `null` for plain text. It
+covers the whole line. `c` is left out on `hunk` and `meta` lines, for a language the host
+does not know, and in low-memory mode; the apps then colour the line as before. This is
+the one place outside the engine's types where the protocol writes `null`.
 
 ### 9.8 Windows and paging
 
@@ -1267,6 +1362,7 @@ the latest state of a job once, not a backlog.
 | `state` | `queued`, `running`, `done`, `failed`, `cancelled` | A cancelled or failed download resumes when its spec is started again. |
 | `done`, `total` | int | Progress in bytes for downloads; `total` is 0 until known. `done` never goes down within a job. |
 | `note` | string? | What it is doing now. A download's progress names the file, with its speed once a second of it was measured (`granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s`). |
+| `rate` | int? | Downloads: the transfer rate in bytes a second, smoothed by the host; left out until measured. |
 | `open_url` | string? | A sign-in's page for the system browser, opened once per job: an address on this computer (`http://127.0.0.1:<port>/auth/start?a=…`) that forwards to the provider. It never holds a token. Sent as soon as it is known, and left out once the job ends. |
 | `message` | string? | How it ended, for people: the host's own words (`the key works`, `2 models`, why it failed), and for a download `Downloaded <file> (<size>) and added it as local/<id>` or `Cancelled. Starting it again resumes the download.` |
 | `result` | `JobResult`? | What a `done` job produced. |
@@ -1406,7 +1502,7 @@ commands run unsandboxed and the status says so). `auto`: auto mode is offered o
 sandbox's strength. Optional: `reason`, `remedy`, `detail`, `checked`, and a probe's
 `detail`.
 
-**`KeyStatus`**: `{provider, source, env?, account?}`; `source` is `env` (`env` names the
+**`KeyStatus`**: `{provider, source, env?, account?, checked?}`; `source` is `env` (`env` names the
 variable), `keychain`, `file` (`credentials.toml`) or `missing`. `account` is there for a
 provider that signs in.
 
@@ -1522,6 +1618,21 @@ Structs (optional fields marked `?`):
 | `ServerStatus` | `model`, `port`, `ctx`, `ready` |
 | `ConfigProblem` | `file` (as the user writes it, `~/.config/low/config.toml`), `line`? (when the parser says), `message` (e.g. `expected a string`) |
 
+Finish-round additions (all optional, so older peers read them unchanged):
+
+| Type | Addition |
+|---|---|
+| `Op` | `user_message` gains `images: [{media_type, data}]` (left out when none; the apps send paths through `session.send` instead). New `steer {text, queued?}` (section 7.3) |
+| `OpenSession` | `new` gains `profile?` |
+| `Project` | `scratch` (left out when false) |
+| `SessionMeta`, `SessionRow` | `profile?` (left out for `code`), `forked_from?` |
+| `LocalState` | `loading` gains `stage?`, `progress?` (float), `eta_ms?`, `parts?` `{weights_mib, kv_mib, compute_mib}` |
+| `ExternalRequest` | `open` gains `at?`: a handle to scroll to (`low://session/{id}#6.3`) |
+| `ModelRow` | `hint?` |
+| `CatalogEntry` | `tags` (left out when empty), `ctx?` |
+| `Usage` | `cache_write_reported?`: `false` when the route does not report cache writes, so a `cache_write` of 0 is unknown ("—") |
+| `UsageTotals` | `turns?`, `cache_write_unreported?` |
+
 ## 14. Fixtures
 
 `tests/fixtures/bridge/*.jsonl` are recorded conversations, written by hand to the
@@ -1556,7 +1667,7 @@ may come out of order (`errors.jsonl` shows it).
 | `models.jsonl` | The models to choose (`models.list`, before and after a `models_changed`), `models.run` with its `server` events, an overview with a running server's memory, sessions and queue, `models.stop`, then a local session that opens without starting a server and loads the model on its first message (`loading`, then `server`) |
 | `models_add.jsonl` | `models.files` answered and failed, `models.add_file` added (with its `models_changed`) and refused |
 | `external.jsonl` | `host.external`: `low app PATH`, the `/app` hand-off with the server it started, and a plain focus |
-| `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), and an attach reply with the user's `commands` |
+| `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), an attach reply with the user's `commands`, and `keys.status` with each provider's last check (`checked`) |
 | `trust.jsonl` | A folder with `trust_pending`, answered "Don't trust" and later trusted with `projects.update` |
 | `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
 | `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
@@ -1564,7 +1675,9 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
-| `review.jsonl` | The Review and Plan tabs (frontier S3): a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step. Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `review.jsonl` | The Review and Plan tabs (frontier S3): a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`). Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `harness.jsonl` | The general harness (finish seam): `profiles.list`, `skills.list`, `projects.scratch`, a `session.open` with a profile, a `session.send` with images, `steer` with text and with a queued message, an update with handles, an image count, a steered user cell and a reference span, `complete.refs`, `sessions.fork`, and a `host.external` with `at`. Written by hand; HOST's `tests/harness.rs` replays it |
+| `load_progress.jsonl` | `models.list` with `hint`, `models.plan`, `models.run` with `server` events through the five stages (`progress`, `eta_ms`, `parts`), a status whose `loading` has a stage, and a download's `job.event` with `rate`. Written by hand |
 | `usage_cache.jsonl` | The Usage page's frontier additions (S3): a week stacked by model (`series_by`, `series_groups`, each point's `groups`), the cache and speed totals and `cache_misses`; today by hour (`unit`); an `hour` unit over a week refused. Written by hand, from `tests/fixtures/ui/usage-summary.json`'s `by_model_stacked`; replayed by `crates/low-bridge/tests/usage.rs` once the host computes them |
 | `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
@@ -1591,7 +1704,7 @@ Who reads them:
 
 Writing fixtures: floats with a fraction (`0.0`), `f32` values with at most six significant
 digits, optional fields left out, `params` and `result` always present, no `null` outside
-the engine's types. Run both round-trip tests after any change.
+the engine's types and `DiffLine.c`. Run both round-trip tests after any change.
 
 ## 15. Rule for change
 

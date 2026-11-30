@@ -37,6 +37,11 @@ pub struct Project {
     /// cannot run until it is found or the project is removed. Left out when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub missing: bool,
+    /// A scratch folder under `<data>/scratch/` (`projects.scratch`), for a session
+    /// without a project: the apps list its sessions under "No project". Left out when
+    /// false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scratch: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -53,6 +58,10 @@ pub struct ProjectFlags {
     /// The name shown for the project; an empty one goes back to the folder's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A scratch folder under `<data>/scratch/` for a session without a project
+    /// (`projects.scratch`): the apps list it under "No project".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch: Option<bool>,
 }
 
 /// A saved session, as the sidebar lists it.
@@ -67,6 +76,12 @@ pub struct SessionMeta {
     pub updated: i64,
     #[serde(default)]
     pub cost_usd: f64,
+    /// The profile it ran with; left out for `code` and by older logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The session it was forked from (`sessions.fork`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<SessionId>,
 }
 
 /// The longest [`AppEvent::Status`] detail, in characters.
@@ -148,6 +163,9 @@ pub enum OpenSession {
         project: ProjectId,
         #[serde(default)]
         model: Option<String>,
+        /// The profile to run with; `None` is `[profiles] default` (`code`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     Resume {
         project: ProjectId,
@@ -295,6 +313,10 @@ pub enum JobEvent {
         done: u64,
         total: u64,
         note: String,
+        /// The transfer rate in bytes a second, smoothed over the last samples; downloads
+        /// only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rate: Option<u64>,
     },
     Log {
         line: String,
@@ -551,6 +573,10 @@ pub enum ExternalRequest {
         session: Option<SessionId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owned_server: Option<String>,
+        /// A handle in the session to scroll to and open (`#6.3`, [`crate::refs::Handle`]),
+        /// from a `low://session/{id}#6.3` link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
     },
     /// Bring the window to the front.
     Focus,
@@ -590,12 +616,114 @@ pub enum LocalState {
         needed_mib: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         budget_mib: Option<u64>,
+        /// The stage the load has reached, from the server's log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<LoadStage>,
+        /// The share of the load done, 0 to 1, against the last recorded load of this
+        /// model; never past 0.9 before Ready. Absent without a record.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<f32>,
+        /// The time left, against the same record.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eta_ms: Option<u64>,
+        /// The memory breakdown, once the server has printed it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<LoadParts>,
     },
     /// Answering on `port` with a context of `ctx` tokens. `owned`: this host started it,
     /// so it stops it (at shutdown, after the idle timeout, or to make room).
     Ready { port: u16, ctx: u32, owned: bool },
     /// The last start failed, for this reason. The next turn or Run tries again.
     Failed { message: String },
+}
+
+impl LocalState {
+    /// A load that has started and reported nothing yet.
+    pub fn loading() -> LocalState {
+        LocalState::Loading {
+            needed_mib: None,
+            budget_mib: None,
+            stage: None,
+            progress: None,
+            eta_ms: None,
+            parts: None,
+        }
+    }
+}
+
+/// The stages of a local model's load, as llama-server's log marks them (research R2).
+/// The apps draw four: `Weights` and `Setup` are both "Load".
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadStage {
+    /// The process is starting.
+    #[default]
+    Start,
+    /// The header is read (`loaded meta data with`); the projection is known.
+    Read,
+    /// Weights load (`loading model tensors`).
+    Weights,
+    /// Device setup and graph reserve (`offloaded N/N layers`), with no marker inside.
+    Setup,
+    /// The prompt pre-warm (`warming up the model`).
+    Warm,
+}
+
+impl LoadStage {
+    pub const ALL: [LoadStage; 5] = [
+        Self::Start,
+        Self::Read,
+        Self::Weights,
+        Self::Setup,
+        Self::Warm,
+    ];
+}
+
+/// What a loading model takes, in MiB, from the server's memory breakdown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadParts {
+    pub weights_mib: u64,
+    pub kv_mib: u64,
+    pub compute_mib: u64,
+}
+
+/// A profile a session can run with (`profiles.list`): a built-in one (`code`,
+/// `general`, `research`) or the user's own from `<config>/profiles/<id>.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileInfo {
+    pub id: String,
+    pub name: String,
+    /// One line about it, for the picker's second line.
+    pub about: String,
+    pub builtin: bool,
+    /// The mode a session starts in; `None` is the configured default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mode: Option<crate::PermissionMode>,
+    /// The tools it offers by name; empty is all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+}
+
+/// Where a skill was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillSource {
+    /// `<config>/skills`.
+    User,
+    /// A trusted project's `.low/skills`.
+    Project,
+}
+
+/// A skill (`skills.list`): a folder with a `SKILL.md` whose front matter names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillInfo {
+    pub name: String,
+    pub description: String,
+    pub source: SkillSource,
+    /// The skill's folder.
+    pub path: PathBuf,
 }
 
 /// A model to choose, as the model pickers and the sidebar foot list it (`models.list`):
@@ -625,6 +753,9 @@ pub struct ModelRow {
     /// switching to it ("re-reads 18K tokens · about 2.5 min").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_tps: Option<f32>,
+    /// A short hint for the picker's row: "$4 / $20", "Plan", "Local · 118 tok/s".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// Where a [`ModelRow`] comes from.
@@ -971,6 +1102,10 @@ mod tests {
         let e = AppEvent::Server {
             model: "granite-4.2-3b".into(),
             state: LocalState::Loading {
+                stage: None,
+                eta_ms: None,
+                parts: None,
+                progress: None,
                 needed_mib: Some(2900),
                 budget_mib: None,
             },
@@ -997,6 +1132,7 @@ mod tests {
         assert_eq!(back, ready);
 
         let row = ModelRow {
+            hint: None,
             id: "chatgpt/gpt-6.2-sol".into(),
             name: "GPT-6.2 Sol".into(),
             provider: "chatgpt".into(),
@@ -1051,6 +1187,7 @@ mod tests {
         );
 
         let open = ExternalRequest::Open {
+            at: None,
             project: Some("/work/app".into()),
             session: None,
             owned_server: None,
@@ -1160,6 +1297,7 @@ mod tests {
         let e = AppEvent::Job {
             id: JobId(7),
             event: JobEvent::Progress {
+                rate: None,
                 done: 10,
                 total: 20,
                 note: "Model-Q4_K.gguf".into(),

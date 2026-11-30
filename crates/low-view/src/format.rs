@@ -1675,6 +1675,7 @@ mod tests {
     fn stats() -> TurnStats {
         TurnStats {
             usage: Usage {
+                cache_write_reported: None,
                 input: 200,
                 cache_read: 7900,
                 cache_write: 0,
@@ -1874,6 +1875,8 @@ mod tests {
         use low_types::{ModelRef, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot};
         AppState::new(
             &Snapshot {
+                profile: None,
+                vision: None,
                 session: SessionInfo {
                     id: SessionId("s".into()),
                     cwd: "/p".into(),

@@ -859,6 +859,8 @@ mod tests {
 
     fn state() -> AppState {
         let snap = Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("s".into()),
                 cwd: "/p".into(),

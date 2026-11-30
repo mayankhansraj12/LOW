@@ -900,7 +900,7 @@ impl AppState {
                 }
             }
             ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => self.loading = None,
-            ServerEvent::Log { .. } => {}
+            ServerEvent::Log { .. } | ServerEvent::Stage { .. } => {}
         }
     }
 
@@ -976,6 +976,8 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: low_types::SessionId("s".into()),
                 cwd: "/p".into(),

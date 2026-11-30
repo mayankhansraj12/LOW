@@ -133,16 +133,40 @@ public struct KeyStatus: Codable, Hashable, Sendable, Identifiable {
     public var env: String?
     /// A provider that signs in: who is signed in. `source` then says where the tokens are.
     public var account: Account?
+    /// The last key check the user ran ("tested today, 420 ms"); `nil` when none.
+    public var checked: KeyChecked?
 
     public var id: String { provider }
 
     public init(
-        provider: String, source: KeySource, env: String? = nil, account: Account? = nil
+        provider: String, source: KeySource, env: String? = nil, account: Account? = nil,
+        checked: KeyChecked? = nil
     ) {
         self.provider = provider
         self.source = source
         self.env = env
         self.account = account
+        self.checked = checked
+    }
+}
+
+/// When a provider's key was last checked, and how it went.
+public struct KeyChecked: Codable, Hashable, Sendable {
+    /// Unix milliseconds.
+    public var atMs: Int
+    public var ok: Bool
+    public var latencyMs: Int?
+
+    public init(atMs: Int, ok: Bool, latencyMs: Int? = nil) {
+        self.atMs = atMs
+        self.ok = ok
+        self.latencyMs = latencyMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case atMs = "at_ms"
+        case ok
+        case latencyMs = "latency_ms"
     }
 }
 

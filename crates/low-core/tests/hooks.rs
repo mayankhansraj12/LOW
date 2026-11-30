@@ -662,7 +662,7 @@ async fn turn(
     mut approve: impl FnMut(&ApprovalRequest) -> Option<Decision>,
 ) -> Vec<Event> {
     let (_snap, mut rx) = handle.attach().await.unwrap();
-    handle.send(Op::UserMessage { text: text.into() });
+    handle.send(Op::user(text));
     let mut seen = Vec::new();
     let run = async {
         while let Some(e) = rx.recv().await {

@@ -157,6 +157,7 @@ async fn update_project(ctx: &Ctx, p: &ProjectUpdate) -> Reply {
         }
     }
     let flags = ProjectFlags {
+        scratch: None,
         pinned: p.pinned,
         trusted: p.trusted,
         name: p.name.clone(),

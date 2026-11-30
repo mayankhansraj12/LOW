@@ -516,6 +516,7 @@ fn each_download_state_follows_from_its_job_events() {
         &mut h,
         1,
         JobEvent::Progress {
+            rate: None,
             done: GB,
             total: 3_400_000_000,
             note: note.into(),
@@ -531,6 +532,7 @@ fn each_download_state_follows_from_its_job_events() {
         &mut h,
         1,
         JobEvent::Progress {
+            rate: None,
             done: 2_100_000_000,
             total: 3_400_000_000,
             note: note.into(),
@@ -582,6 +584,7 @@ fn each_download_state_follows_from_its_job_events() {
         &mut h,
         2,
         JobEvent::Progress {
+            rate: None,
             done: 3_400_000_000,
             total: 3_400_000_000,
             note: note.into(),
@@ -622,6 +625,7 @@ fn each_download_state_follows_from_its_job_events() {
         &mut h,
         3,
         JobEvent::Progress {
+            rate: None,
             done: GB,
             total: 4 * GB,
             note: "b.gguf".into(),
@@ -953,6 +957,7 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
     let (fresh, _) = fixture();
     let mut m = loaded(fresh, None);
     m.projects.push(low_types::Project {
+        scratch: false,
         id: ProjectId("p".into()),
         name: "api-server".into(),
         path: "/code/api-server".into(),
@@ -981,6 +986,7 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
     assert_eq!(
         h.state().effects,
         [Effect::Open(OpenSession::New {
+            profile: None,
             project: ProjectId("p".into()),
             model: Some("local/granite-4.2-3b".into())
         })]
@@ -1138,6 +1144,7 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
             &mut h,
             id,
             JobEvent::Progress {
+                rate: None,
                 done: 62,
                 total: 100,
                 note: format!("{name}.gguf"),
@@ -1197,6 +1204,7 @@ fn the_page_goes_idle() {
 
 fn local_row(id: &str, state: Option<low_types::LocalState>) -> low_types::ModelRow {
     low_types::ModelRow {
+        hint: None,
         id: format!("local/{id}"),
         name: id.into(),
         provider: "local".into(),

@@ -375,6 +375,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                 KeyOrigin::Missing => (KeySource::Missing, None),
             };
             KeyStatus {
+                checked: None,
                 provider: s.provider,
                 source,
                 env,
@@ -392,6 +393,7 @@ fn keys_status(ctx: &Ctx) -> Reply {
                         None => (KeySource::Missing, None),
                     };
                     KeyStatus {
+                        checked: None,
                         provider,
                         source,
                         env,

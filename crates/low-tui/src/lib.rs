@@ -616,6 +616,8 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("t".into()),
                 cwd: "/work/app".into(),
@@ -1725,7 +1727,7 @@ mod tests {
         tui.on_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), &sent);
         let ops = sent.0.borrow();
         assert!(
-            matches!(&ops[..], [Op::UserMessage { text }, Op::SetMode { .. }] if text == "hi there"),
+            matches!(&ops[..], [Op::UserMessage { text, .. }, Op::SetMode { .. }] if text == "hi there"),
             "{ops:?}"
         );
     }
@@ -1764,7 +1766,7 @@ mod tests {
         tui.on_paste("two\nlines");
         tui.on_key(key(KeyCode::Enter), &record);
         assert!(
-            matches!(&sent.borrow()[..], [Op::UserMessage { text }] if text == "two\nlines"),
+            matches!(&sent.borrow()[..], [Op::UserMessage { text, .. }] if text == "two\nlines"),
             "{:?}",
             sent.borrow()
         );
@@ -2040,9 +2042,7 @@ mod tests {
         assert_eq!(
             *sent.0.borrow(),
             [
-                Op::UserMessage {
-                    text: "Review src/lib.rs for bugs.".into()
-                },
+                Op::user("Review src/lib.rs for bugs."),
                 Op::SetMode {
                     mode: PermissionMode::Plan
                 },

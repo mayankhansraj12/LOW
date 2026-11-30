@@ -978,6 +978,8 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         .map(|d| d.model.clone())
         .unwrap_or_default();
     let snapshot = low_types::Snapshot {
+        profile: None,
+        vision: None,
         session: low_types::SessionInfo {
             id: SessionId("first".into()),
             cwd: folder,

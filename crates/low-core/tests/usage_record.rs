@@ -235,7 +235,7 @@ mod usage_record {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         text: &str,
     ) -> Vec<Event> {
-        handle.send(Op::UserMessage { text: text.into() });
+        handle.send(Op::user(text));
         until(rx, |e| matches!(e, Event::TurnFinished { .. })).await
     }
 
@@ -440,6 +440,7 @@ mod usage_record {
                 Step::Reply(
                     MockReply::text("Report: notes.txt"),
                     Some(Usage {
+                        cache_write_reported: None,
                         input: 300,
                         cache_read: 1000,
                         cache_write: 200,
@@ -610,9 +611,7 @@ mod usage_record {
         let cfg = config(model, &dir);
         let handle = with_sink(cfg, &sink);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "tell me".into(),
-        });
+        handle.send(Op::user("tell me"));
         let mut events = until(&mut rx, |e| matches!(e, Event::TextDelta { .. })).await;
         handle.send(Op::Interrupt);
         events.extend(until(&mut rx, |e| matches!(e, Event::TurnFinished { .. })).await);
@@ -792,6 +791,7 @@ mod usage_record {
         let model = Arc::new(Scripted::new([Step::Reply(
             MockReply::text("ok"),
             Some(Usage {
+                cache_write_reported: None,
                 input: 1000,
                 cache_read: 4000,
                 cache_write: 500,

@@ -149,10 +149,124 @@ public struct CellText: Codable, Hashable, Sendable {
 public struct SendParams: Codable, Hashable, Sendable {
     public var id: SessionID
     public var text: String
+    /// Images as files on this computer: the host reads each and checks it is a PNG or
+    /// JPEG of at most 5 MB. A pasted image is written to `<cache>/paste/` first.
+    public var images: [ImageRef]
 
-    public init(id: SessionID, text: String) {
+    public init(id: SessionID, text: String, images: [ImageRef] = []) {
         self.id = id
         self.text = text
+        self.images = images
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case text
+        case images
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(SessionID.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        images = try c.decodeIfPresent([ImageRef].self, forKey: .images) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(text, forKey: .text)
+        if !images.isEmpty { try c.encode(images, forKey: .images) }
+    }
+}
+
+/// An image file for `session.send`.
+public struct ImageRef: Codable, Hashable, Sendable {
+    public var path: String
+
+    public init(path: String) { self.path = path }
+}
+
+/// `sessions.fork`: copy a saved session up to an item (the whole of it without `at`).
+public struct ForkParams: Codable, Hashable, Sendable {
+    public var project: ProjectID
+    public var id: SessionID
+    public var at: ItemID?
+
+    public init(project: ProjectID, id: SessionID, at: ItemID? = nil) {
+        self.project = project
+        self.id = id
+        self.at = at
+    }
+}
+
+/// `profiles.list`.
+public struct ProfileList: Codable, Hashable, Sendable {
+    public var profiles: [ProfileInfo]
+    /// `[profiles] default`.
+    public var `default`: String
+
+    public init(profiles: [ProfileInfo], default: String = "code") {
+        self.profiles = profiles
+        self.default = `default`
+    }
+}
+
+/// `skills.list`: without a project, only the user's skills.
+public struct SkillsQuery: Codable, Hashable, Sendable {
+    public var project: ProjectID?
+
+    public init(project: ProjectID? = nil) { self.project = project }
+}
+
+public struct SkillList: Codable, Hashable, Sendable {
+    public var skills: [SkillInfo]
+
+    public init(skills: [SkillInfo]) { self.skills = skills }
+}
+
+/// `complete.refs`: `query` is what follows the `#`.
+public struct RefsQuery: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var query: String
+    public var limit: Int
+
+    public init(id: SessionID, query: String, limit: Int = 20) {
+        self.id = id
+        self.query = query
+        self.limit = limit
+    }
+}
+
+public struct RefList: Codable, Hashable, Sendable {
+    public var refs: [RefItem]
+
+    public init(refs: [RefItem]) { self.refs = refs }
+}
+
+public enum RefKind: String, WireEnum {
+    case turn
+    case call
+    case unknown
+}
+
+/// A turn or a tool call to cite with `#`.
+public struct RefItem: Codable, Hashable, Sendable, Identifiable {
+    /// `#6` or `#6.3`.
+    public var handle: String
+    public var kind: RefKind
+    /// The turn's message or the call's title, on one line.
+    public var title: String
+    /// The cell it is.
+    public var cell: Int
+
+    public var id: String { handle }
+
+    public init(handle: String, kind: RefKind, title: String, cell: Int) {
+        self.handle = handle
+        self.kind = kind
+        self.title = title
+        self.cell = cell
     }
 }
 

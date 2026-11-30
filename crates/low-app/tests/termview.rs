@@ -35,6 +35,8 @@ impl Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("terminal-test".into()),
             cwd: "/projects/demo".into(),
@@ -183,7 +185,7 @@ fn typed_keys_reach_the_engine_and_the_grid_shows_the_tui() {
     let ops = rec.ops();
     let mode = PermissionMode::Ask.next(false);
     assert!(
-        matches!(&ops[..], [Op::UserMessage { text }, Op::SetMode { mode: m }]
+        matches!(&ops[..], [Op::UserMessage { text, .. }, Op::SetMode { mode: m }]
             if text == "fix the test" && *m == mode),
         "{ops:?}"
     );
@@ -428,6 +430,7 @@ fn fixture(platform: Platform) -> AppModel {
     m.keymap = Keymap::new(platform);
     let p = ProjectId("p1".into());
     m.apply(AppAction::Done(Outcome::Projects(vec![Project {
+        scratch: false,
         id: p.clone(),
         path: "/projects/demo".into(),
         name: "demo".into(),
@@ -439,6 +442,8 @@ fn fixture(platform: Platform) -> AppModel {
     }])));
     let list = (1..=9)
         .map(|i| SessionMeta {
+            forked_from: None,
+            profile: None,
             id: SessionId(format!("s{i}")),
             title: format!("Session {i}"),
             model: "mock/demo".into(),

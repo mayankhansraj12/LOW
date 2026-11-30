@@ -365,6 +365,8 @@ mod tests {
 
     fn cell(index: u32, kind: CellKind, text: &str) -> Cell {
         Cell {
+            handle: None,
+            images: 0,
             index,
             version: 0,
             kind,
@@ -630,6 +632,8 @@ mod property {
             ));
         }
         Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("s".into()),
                 cwd: "/p".into(),

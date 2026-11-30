@@ -58,6 +58,8 @@ fn peek() -> FileChangeSummary {
 
 fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("20261127-0915-k3f9aq".into()),
             cwd: "/work/parsekit".into(),

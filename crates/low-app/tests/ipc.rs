@@ -194,6 +194,7 @@ fn a_second_app_hands_its_request_to_the_first_which_adopts_the_server() {
             project,
             session,
             owned_server,
+            ..
         }) => {
             assert_eq!(project.as_deref(), Some(folder.as_path()));
             assert_eq!(

@@ -95,6 +95,16 @@ extension LowClient {
         try await call(RPC.SessionSend.self, SendParams(id: id, text: text))
     }
 
+    /// A message with images, as files on this computer (a pasted image is written to
+    /// `<cache>/paste/` first). The host checks each is a PNG or JPEG of at most 5 MB.
+    public func send(_ id: SessionID, text: String, images: [String]) async throws
+        -> SendResult
+    {
+        try await call(
+            RPC.SessionSend.self,
+            SendParams(id: id, text: text, images: images.map { ImageRef(path: $0) }))
+    }
+
     public func op(_ id: SessionID, _ op: Op) async throws {
         _ = try await call(RPC.SessionOp.self, OpParams(id: id, op: op))
     }
@@ -112,6 +122,39 @@ extension LowClient {
     {
         try await call(RPC.CompleteFiles.self, FilesQuery(id: id, query: query, limit: limit))
             .items
+    }
+
+    /// Turns and tool results for `#` completion; `query` is what follows the `#`.
+    public func completeRefs(_ id: SessionID, query: String, limit: Int = 20) async throws
+        -> [RefItem]
+    {
+        try await call(RPC.CompleteRefs.self, RefsQuery(id: id, query: query, limit: limit))
+            .refs
+    }
+
+    // MARK: The general harness
+
+    /// The profiles a session can run with, and `[profiles] default`.
+    public func profiles() async throws -> ProfileList {
+        try await call(RPC.ProfilesList.self, Empty())
+    }
+
+    /// The skills a session in `project` would offer; without one, the user's own.
+    public func skills(project: ProjectID? = nil) async throws -> [SkillInfo] {
+        try await call(RPC.SkillsList.self, SkillsQuery(project: project)).skills
+    }
+
+    /// A new scratch folder, added as a project flagged `scratch`.
+    public func scratchProject() async throws -> Project {
+        try await call(RPC.ProjectsScratch.self, Empty())
+    }
+
+    /// Fork a saved session up to `at` (all of it when `nil`); open the answer with
+    /// `openSession(.resume(...))`.
+    public func forkSession(_ id: SessionID, in project: ProjectID, at: ItemID? = nil)
+        async throws -> SessionRow
+    {
+        try await call(RPC.SessionsFork.self, ForkParams(project: project, id: id, at: at))
     }
 
     // MARK: Terminal view
@@ -186,6 +229,13 @@ extension LowClient {
     }
 
     /// The last `lines` lines of a local model's server log, oldest first (at most 500).
+    /// A local model's fit at a context size (and KV cache type), from its header only.
+    public func modelPlan(_ model: String, ctx: Int? = nil, kv: String? = nil) async throws
+        -> MemoryParts
+    {
+        try await call(RPC.ModelsPlan.self, PlanParams(model: model, ctx: ctx, kv: kv))
+    }
+
     public func serverLog(_ model: String, lines: Int = 500) async throws -> [String] {
         try await call(RPC.ServerLog.self, ServerLogQuery(model: model, lines: lines)).lines
     }

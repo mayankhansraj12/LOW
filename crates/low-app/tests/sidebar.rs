@@ -27,6 +27,7 @@ impl App {
 
 fn project(id: &str, name: &str) -> Project {
     Project {
+        scratch: false,
         id: ProjectId(id.into()),
         path: PathBuf::from(format!("/work/{name}")),
         name: name.into(),
@@ -40,6 +41,8 @@ fn project(id: &str, name: &str) -> Project {
 
 fn meta(id: &str, title: &str, updated: i64) -> SessionMeta {
     SessionMeta {
+        forked_from: None,
+        profile: None,
         id: SessionId(id.into()),
         title: title.into(),
         model: "mock/demo".into(),

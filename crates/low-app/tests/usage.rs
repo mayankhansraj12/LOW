@@ -439,6 +439,7 @@ fn the_import_banner_shows_its_progress_and_goes_idle() {
     assert_eq!(fx, [Effect::Usage(UsageEffect::Import)]);
     m.apply(answer(UsageOutcome::Importing(JobId(4))));
     let p = JobEvent::Progress {
+        rate: None,
         done: 136,
         total: 212,
         note: "136 of 212 sessions".into(),
@@ -999,6 +1000,8 @@ fn the_drill_down_lists_requests_and_pages_back() {
 
 fn state(stats: SessionStats, billing: Option<Billing>, price: Option<Rate>) -> AppState {
     let snap = low_types::Snapshot {
+        profile: None,
+        vision: None,
         session: low_types::SessionInfo {
             id: SessionId("20261129-0915-k3f9aq".into()),
             cwd: "/projects/demo".into(),
@@ -1122,6 +1125,7 @@ fn the_status_line_and_the_inspector_say_who_pays() {
     // Input tokens with the cached part, cache writes and reasoning when there are some.
     let mut st = stats(0.042, 0);
     st.usage = low_types::Usage {
+        cache_write_reported: None,
         input: 900,
         cache_read: 48_000,
         cache_write: 900,

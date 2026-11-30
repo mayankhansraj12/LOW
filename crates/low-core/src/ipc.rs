@@ -53,6 +53,7 @@ impl IpcMsg {
                 session,
                 owned_server,
             } => Some(ExternalRequest::Open {
+                at: None,
                 project: project.clone(),
                 session: session.clone(),
                 owned_server: owned_server.clone(),

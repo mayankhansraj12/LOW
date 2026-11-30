@@ -38,7 +38,7 @@ extension AppModel {
 
     /// Open what `request` names, and come to the front.
     func serve(_ request: ExternalRequest) async {
-        guard case .open(let path, let session, _) = request else {
+        guard case .open(let path, let session, _, _) = request else {
             if case .focus = request { bringToFront() }
             return
         }

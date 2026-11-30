@@ -4403,6 +4403,7 @@ mod tests {
     }
     fn model_row(id: &str, group: &str, source: low_types::ModelRowSource) -> ModelRow {
         ModelRow {
+            hint: None,
             id: id.into(),
             name: id.split_once('/').unwrap().1.into(),
             provider: id.split_once('/').unwrap().0.into(),

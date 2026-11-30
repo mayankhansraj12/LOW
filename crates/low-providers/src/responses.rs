@@ -748,6 +748,7 @@ impl ResponsesStream {
         let writes = n("/input_tokens_details/cache_write_tokens").unwrap_or(0);
         let long = n("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens");
         self.usage = Usage {
+            cache_write_reported: None,
             input: input.saturating_sub(cached).saturating_sub(writes),
             cache_read: cached,
             cache_write: writes,
@@ -1397,6 +1398,7 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 .is_none_or(|a| a.iter().any(|x| x.as_str() == Some("image")));
             use ReasoningLevel::*;
             info.caps = Capabilities {
+                web_search: false,
                 tools: true,
                 parallel_tools: true,
                 vision,

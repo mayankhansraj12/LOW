@@ -156,6 +156,7 @@ fn push_group(
             continue;
         }
         out.push(ModelRow {
+            hint: None,
             id: format!("{provider}/{}", m.id),
             name: m.name.filter(|n| !n.is_empty()).unwrap_or(m.id),
             provider: provider.to_string(),
@@ -211,6 +212,7 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
     if !cfg.providers.contains_key("local") {
         for m in &cfg.local.models {
             out.push(ModelRow {
+                hint: None,
                 id: format!("local/{}", m.id),
                 name: m.id.clone(),
                 provider: "local".into(),
@@ -650,7 +652,9 @@ impl ModelSource for HostModels {
                             };
                             progress(ServerEvent::Projection { needed_mib, free_mib: budget });
                         }
-                        e @ (ServerEvent::Loading { .. } | ServerEvent::Log { .. }) => progress(e),
+                        e @ (ServerEvent::Loading { .. }
+                        | ServerEvent::Log { .. }
+                        | ServerEvent::Stage { .. }) => progress(e),
                         // The engine says these from the result.
                         ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => {}
                     },

@@ -116,6 +116,7 @@ pub const DOWNLOAD_JOB: u64 = 4;
 /// The mockups' projects: api-server (pinned) and notes-site.
 pub fn projects() -> Vec<Project> {
     let project = |id: &str, name: &str, pinned: bool| Project {
+        scratch: false,
         id: ProjectId(id.into()),
         path: PathBuf::from(format!("{HOME}/code/{name}")),
         name: name.into(),
@@ -151,6 +152,8 @@ pub fn saved(project: &ProjectId) -> Vec<Saved> {
                status: SessionStatus,
                detail: Option<&'static str>| Saved {
         meta: SessionMeta {
+            forked_from: None,
+            profile: None,
             id: SessionId(id.into()),
             title: title.into(),
             model: model.into(),
@@ -403,6 +406,8 @@ pub fn keys() -> Vec<KeyRow> {
 /// on the local model, asking before edits, medium effort.
 pub fn session_snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId(ACTIVE.into()),
             cwd: format!("{HOME}/code/api-server"),

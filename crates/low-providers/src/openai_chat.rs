@@ -769,6 +769,7 @@ impl ChatStreamState {
                     .first_token_at
                     .map(|f| (f - self.sent_at).as_secs_f64() * 1000.0);
                 let usage = Usage {
+                    cache_write_reported: None,
                     input: t.prompt_n as u64,
                     cache_read: t.cache_n as u64,
                     cache_write: 0,
@@ -818,6 +819,7 @@ fn parse_usage(u: &Value) -> Usage {
         .pointer("/completion_tokens_details/reasoning_tokens")
         .and_then(Value::as_u64);
     Usage {
+        cache_write_reported: None,
         input: prompt.saturating_sub(cached).saturating_sub(writes),
         cache_read: cached,
         cache_write: writes,

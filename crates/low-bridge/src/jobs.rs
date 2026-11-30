@@ -127,8 +127,16 @@ impl Tracked {
         match event {
             // The bridge made the job from the same spec; nothing new for the client.
             JobEvent::Started { .. } => return,
-            JobEvent::Progress { done, total, note } => {
+            JobEvent::Progress {
+                done,
+                total,
+                note,
+                rate,
+            } => {
                 self.running();
+                if rate.is_some() {
+                    self.job.rate = rate;
+                }
                 if total > 0 {
                     self.job.total = total;
                 }
@@ -232,6 +240,7 @@ impl Jobs {
             jobs.entry(id)
                 .or_insert_with(|| {
                     Tracked::new(Job {
+                        rate: None,
                         id,
                         spec: wire_spec(&core),
                         title: core.title(),
@@ -351,6 +360,7 @@ impl Jobs {
             if !jobs.contains_key(&id) {
                 let now = now_secs();
                 out.push(Job {
+                    rate: None,
                     id,
                     spec: wire_spec(&spec),
                     title: spec.title(),
@@ -672,6 +682,7 @@ fn downloaded(p: &wire::PulledModel, said: &str) -> String {
 /// A download the host keeps from before this host knew it (an earlier run).
 fn stopped_download(u: &UnfinishedJob) -> Job {
     Job {
+        rate: None,
         id: JobId(u.id.0),
         spec: wire_spec(&u.spec),
         title: u.spec.title(),
@@ -738,6 +749,7 @@ mod tests {
 
     fn job(spec: JobSpec) -> Tracked {
         let mut t = Tracked::new(Job {
+            rate: None,
             id: JobId(1),
             spec,
             title: "Download m".into(),
@@ -766,6 +778,7 @@ mod tests {
     fn progress_never_goes_back_and_shows_the_speed() {
         let mut t = job(pull());
         t.apply(JobEvent::Progress {
+            rate: None,
             done: 0,
             total: 100,
             note: "m.gguf".into(),
@@ -773,11 +786,13 @@ mod tests {
         assert_eq!(t.job.state, JobState::Running);
         assert_eq!(t.job.note.as_deref(), Some("m.gguf"));
         t.apply(JobEvent::Progress {
+            rate: None,
             done: 60,
             total: 100,
             note: "m.gguf".into(),
         });
         t.apply(JobEvent::Progress {
+            rate: None,
             done: 40,
             total: 100,
             note: "m.gguf".into(),
@@ -1008,6 +1023,7 @@ mod tests {
         t.urgent = false;
         t.last_sent = Some(now);
         t.apply(JobEvent::Progress {
+            rate: None,
             done: 1,
             total: 2,
             note: "m.gguf".into(),

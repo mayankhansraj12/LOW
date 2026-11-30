@@ -121,6 +121,8 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
     public var total: Int
     /// What it is doing now.
     public var note: String?
+    /// Downloads: the transfer rate in bytes a second, smoothed by the host.
+    public var rate: Int?
     /// A sign-in's page for the system browser, opened once per job: an address on this
     /// computer that forwards to the provider. It never holds a token.
     public var openUrl: String?
@@ -135,7 +137,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: JobID, spec: JobSpec, title: String, state: JobState, done: Int = 0,
         total: Int = 0, note: String? = nil, openUrl: String? = nil, message: String? = nil,
-        result: JobResult? = nil, started: Int, updated: Int
+        result: JobResult? = nil, started: Int, updated: Int, rate: Int? = nil
     ) {
         self.id = id
         self.spec = spec
@@ -144,6 +146,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
         self.done = done
         self.total = total
         self.note = note
+        self.rate = rate
         self.openUrl = openUrl
         self.message = message
         self.result = result
@@ -159,6 +162,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
         case done
         case total
         case note
+        case rate
         case openUrl = "open_url"
         case message
         case result

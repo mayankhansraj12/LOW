@@ -740,6 +740,7 @@ mod tests {
             )
             .unwrap();
         let u = Usage {
+            cache_write_reported: None,
             input: 1_000_000,
             cache_read: 1_000_000,
             cache_write: 1_000_000,

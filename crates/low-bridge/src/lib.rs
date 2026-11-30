@@ -30,6 +30,7 @@ pub mod wire;
 mod changes;
 mod diagnostics;
 mod dispatch;
+mod harness;
 mod jobs;
 mod local_ops;
 mod mcp;

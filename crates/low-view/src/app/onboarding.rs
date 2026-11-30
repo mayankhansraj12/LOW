@@ -520,7 +520,9 @@ impl Download {
     pub fn apply(&mut self, event: &JobEvent, now: f64) -> Option<Ended> {
         match event {
             JobEvent::Started { .. } | JobEvent::Log { .. } | JobEvent::OpenUrl { .. } => None,
-            JobEvent::Progress { done, total, note } => {
+            JobEvent::Progress {
+                done, total, note, ..
+            } => {
                 self.done = *done;
                 self.total = *total;
                 if !note.is_empty() {
@@ -2238,6 +2240,7 @@ mod tests {
     }
     fn progress(done: u64, total: u64) -> JobEvent {
         JobEvent::Progress {
+            rate: None,
             done,
             total,
             note: "granite-4.2-8b-Q4_K_M.gguf".into(),
@@ -2268,6 +2271,7 @@ mod tests {
     }
     fn project(id: &str) -> Project {
         Project {
+            scratch: false,
             id: ProjectId(id.into()),
             path: PathBuf::from(format!("/work/{id}")),
             name: id.into(),
@@ -2908,6 +2912,7 @@ mod tests {
             [
                 Effect::LoadSessions(ProjectId("api".into())),
                 Effect::Open(OpenSession::New {
+                    profile: None,
                     project: ProjectId("api".into()),
                     model: None
                 }),
@@ -2969,6 +2974,7 @@ mod tests {
             [
                 Effect::SetDefaultMode(PermissionMode::Ask),
                 Effect::Open(OpenSession::New {
+                    profile: None,
                     project: ProjectId("t".into()),
                     model: None
                 }),
@@ -3234,6 +3240,7 @@ mod tests {
             "no page yet"
         );
         let note = JobEvent::Progress {
+            rate: None,
             done: 0,
             total: 0,
             note: "Waiting for you to finish signing in in your browser".into(),

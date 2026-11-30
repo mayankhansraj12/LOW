@@ -232,6 +232,7 @@ impl Rig {
     async fn open(&self) -> SessionHandle {
         self.host
             .open(OpenSession::New {
+                profile: None,
                 project: self.project.clone(),
                 model: None,
             })
@@ -301,7 +302,7 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 fn say(s: &SessionHandle, text: &str) {
-    s.engine.send(Op::UserMessage { text: text.into() });
+    s.engine.send(Op::user(text));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -448,9 +449,7 @@ async fn the_focused_session_is_prewarmed_once_per_epoch_while_the_model_is_free
     // While another session's turn has the model, nothing is warmed.
     r.log.clear();
     let a2 = r.host.engine(&a.id).unwrap();
-    a2.send(Op::UserMessage {
-        text: "third".into(),
-    });
+    a2.send(Op::user("third"));
     r.wait_for(|e| matches!(e, AppEvent::Queue { holder: Some(h), .. } if *h == a.id))
         .await;
     r.host.focus(&c.id);

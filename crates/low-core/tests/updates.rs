@@ -123,6 +123,7 @@ async fn one_request_per_check_with_a_generic_user_agent_and_none_while_idle() {
     let project = host.add_project(&dir).unwrap().id;
     let _session = host
         .open(OpenSession::New {
+            profile: None,
             project,
             model: None,
         })

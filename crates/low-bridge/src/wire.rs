@@ -16,10 +16,10 @@
 
 use low_types::{
     AllowAllInfo, AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter,
-    ExternalRequest, ItemId, Level, McpServerInfo, Op, OpenSession, PermissionMode, Pin,
-    PreviewKind, PriceList, PricesUpdated, Project, ProjectId, QueuedMessage, Rate,
+    ExternalRequest, ItemId, Level, LoadStage, McpServerInfo, Op, OpenSession, PermissionMode, Pin,
+    PreviewKind, PriceList, PricesUpdated, ProfileInfo, Project, ProjectId, QueuedMessage, Rate,
     ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus, ServerStatus,
-    SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo, ToolKind,
+    SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, SkillInfo, Todo, ToolKind,
     ToolSummary, TurnStats, UpdateInfo, UsageExportParams, UsageExported, UsageImportResult,
     UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
 };
@@ -298,11 +298,18 @@ methods! {
     /// Rename, pin or trust a project, or move it to another folder ("Locate…"). Fields
     /// left out stay as they are.
     "projects.update" => ProjectsUpdate(ProjectUpdate) -> Project;
+    /// A new scratch folder under `<data>/scratch/`, added as a project flagged `scratch`,
+    /// for a session without a project (General, Research).
+    "projects.scratch" => ProjectsScratch(Empty) -> Project;
 
     /// Saved sessions of a project, newest first, with what each is doing now.
     "sessions.list" => SessionsList(SessionsQuery) -> SessionList;
     "sessions.rename" => SessionsRename(SessionRename) -> Empty;
     "sessions.archive" => SessionsArchive(SessionArchive) -> Empty;
+    /// Copy a saved session's log up to an item (the whole of it without `at`) into a new
+    /// session with the same model and bytes, so its first request reads the parent's
+    /// cache. Answers the new session (`idle`); open it with `session.open`.
+    "sessions.fork" => SessionsFork(ForkParams) -> SessionRow;
 
     /// Start a new session or resume a saved one; resuming an open session returns it.
     "session.open" => SessionOpen(OpenSession) -> SessionOpened;
@@ -326,6 +333,14 @@ methods! {
 
     /// Files and folders of the session's project for `@` completion.
     "complete.files" => CompleteFiles(FilesQuery) -> FileList;
+    /// Turns and tool results of an attached session for `#` completion, by handle.
+    "complete.refs" => CompleteRefs(RefsQuery) -> RefList;
+
+    /// The profiles a session can run with, built-in ones first, and the default.
+    "profiles.list" => ProfilesList(Empty) -> ProfileList;
+    /// The skills a session in the project would offer (the user's, and a trusted
+    /// project's `.low/skills`), sorted by name.
+    "skills.list" => SkillsList(SkillsQuery) -> SkillList;
 
     /// Show the session as the terminal interface draws it. Returns a full frame; changed
     /// rows follow as `term.frame`.
@@ -359,6 +374,9 @@ methods! {
     /// The files a Hugging Face repository offers and how each would run here, for the
     /// file table of the catalog and of "Add from Hugging Face…". Reads the network.
     "models.files" => ModelsFiles(FilesSpec) -> RepoFiles;
+    /// How a local model would fit at a context size and KV cache type, from its header
+    /// only, for the detail panel's context control.
+    "models.plan" => ModelsPlan(PlanParams) -> MemoryPlan;
     /// The last lines of a local model's server log.
     "server.log" => ServerLog(ServerLogQuery) -> ServerLog;
 
@@ -669,6 +687,79 @@ pub struct SessionRow {
     pub detail: Option<String>,
 }
 
+/// `sessions.fork`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ForkParams {
+    pub project: ProjectId,
+    pub id: SessionId,
+    /// The last item the fork keeps; left out keeps everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<ItemId>,
+}
+
+/// `profiles.list`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProfileList {
+    pub profiles: Vec<ProfileInfo>,
+    /// `[profiles] default`.
+    pub default: String,
+}
+
+/// `skills.list`: without a project, only the user's skills.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillsQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SkillList {
+    pub skills: Vec<SkillInfo>,
+}
+
+/// `complete.refs`: `query` is what follows the `#` (`6`, `6.`, `parser`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefsQuery {
+    pub id: SessionId,
+    pub query: String,
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefList {
+    pub refs: Vec<RefItem>,
+}
+
+/// A turn or a tool call to cite.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefItem {
+    /// `#6` or `#6.3`.
+    pub handle: String,
+    pub kind: RefKind,
+    /// The turn's message or the call's title, on one line.
+    pub title: String,
+    /// The cell it is, for scrolling to it.
+    pub cell: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefKind {
+    Turn,
+    Call,
+}
+
+/// `models.plan`: `ctx` and `kv` left out are the model's configured ones.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanParams {
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u32>,
+    /// The KV cache type, `f16`, `q8_0` or `q4_0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kv: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionRename {
     pub project: ProjectId,
@@ -734,6 +825,17 @@ pub struct CellText {
 pub struct SendParams {
     pub id: SessionId,
     pub text: String,
+    /// Images to send with the message, as files on this computer: the host reads each,
+    /// checks that it is a PNG or JPEG of at most 5 MB, and sends it to the model. Left out
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
+}
+
+/// An image file for `session.send`. A pasted image is written to `<cache>/paste/` first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageRef {
+    pub path: std::path::PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -916,6 +1018,19 @@ pub struct Cell {
     /// under it. Left out when the call has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The cell's handle (`#6` for a turn's user and assistant cells, `#6.3` for its third
+    /// tool call): the gutter's label and what "Copy reference" copies. Left out when it
+    /// has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// User cells: how many images the message carried, for its image chips. Left out
+    /// when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub images: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1035,6 +1150,9 @@ pub mod style {
     pub const CODE: u8 = 4;
     pub const LINK: u8 = 8;
     pub const STRIKE: u8 = 16;
+    /// A reference in prose (`path:line`, `#6.3`): drawn as a chip; `href` is `low:#6.3`
+    /// or `low:file:src/x.rs:40`.
+    pub const REF: u8 = 32;
 }
 
 /// Syntax classes of highlighted code; the app maps them to theme colours.
@@ -1108,6 +1226,12 @@ pub struct Status {
     /// The price its requests are costed at, when one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<Rate>,
+    /// The session's profile; left out by an engine that does not say (`code`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Whether the model reads images; left out when not known (offer none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -1121,6 +1245,16 @@ pub struct LoadingInfo {
     /// The memory a local model may use, in MB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_mb: Option<u64>,
+    /// The stage the load has reached (`start`, `read`, `weights`, `setup`, `warm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<LoadStage>,
+    /// The share of the load done, 0 to 1, against the last recorded load; left out
+    /// without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
+    /// The time left against the same record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1196,6 +1330,11 @@ pub struct DiffLine {
     /// Line number in the new file (`ctx` and `add` lines of a diff).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n: Option<u32>,
+    /// Syntax classes as a run list over the UTF-8 bytes of `t`: `[[len, class or null],
+    /// …]`, covering the whole line. Left out when the language is not known, for `hunk`
+    /// and `meta` lines, and in low-memory mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<Vec<(u32, Option<Tok>)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1449,6 +1588,10 @@ pub struct Job {
     /// What it is doing now, e.g. `checking the part downloaded earlier`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Downloads: the transfer rate in bytes a second, smoothed by the host; left out
+    /// until the host measures one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<u64>,
     /// A page the client opens once in the system browser (sign-in jobs): an address on
     /// this computer that forwards to the provider. It never holds a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1763,6 +1906,19 @@ pub struct KeyStatus {
     /// Sign-in providers: who is signed in. `source` then says where the tokens are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<Account>,
+    /// The last key check the user ran ("tested today, 420 ms"); left out when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<KeyChecked>,
+}
+
+/// When a provider's key was last checked, and how it went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyChecked {
+    /// Unix milliseconds.
+    pub at_ms: i64,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -380,7 +380,7 @@ mod cache_prefix {
         let (_snap, mut rx) = handle.attach().await.unwrap();
         let mut all = Vec::new();
         let say = |text: &str| {
-            handle.send(Op::UserMessage { text: text.into() });
+            handle.send(Op::user(text));
         };
         say("read the four files");
         all.extend(until_turns(&mut rx, 1).await);

@@ -43,6 +43,8 @@ impl Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("composer-test".into()),
             cwd: "/projects/demo".into(),
@@ -773,6 +775,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
             reason: StopReason::EndTurn,
             stats: TurnStats {
                 usage: Usage {
+                    cache_write_reported: None,
                     input: 200,
                     cache_read: 7900,
                     cache_write: 0,

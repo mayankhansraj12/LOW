@@ -2923,6 +2923,7 @@ mod tests {
         let p = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
@@ -2930,9 +2931,7 @@ mod tests {
             .unwrap();
         let (_snap, events) = s.engine.attach().await.unwrap();
         answer_everything(s.engine.clone(), events);
-        s.engine.send(Op::UserMessage {
-            text: "fix a.txt".into(),
-        });
+        s.engine.send(Op::user("fix a.txt"));
         assert_eq!(
             worded(&mut rx, Finished).await,
             [
@@ -2966,9 +2965,7 @@ mod tests {
         assert_eq!(host.detail(&s.id), None);
 
         // The script has no more replies, so the next turn fails with the provider's error.
-        s.engine.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        s.engine.send(Op::user("again"));
         assert_eq!(
             worded(&mut rx, Failed).await,
             [
@@ -2997,7 +2994,7 @@ mod tests {
     /// One turn of an open session, answering every approval with `decision`: its events.
     async fn turn(s: &SessionHandle, text: &str, decision: low_types::Decision) -> Vec<Event> {
         let (_snap, mut events) = s.engine.attach().await.unwrap();
-        s.engine.send(Op::UserMessage { text: text.into() });
+        s.engine.send(Op::user(text));
         let mut seen = Vec::new();
         loop {
             let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
@@ -3074,6 +3071,7 @@ mod tests {
             host.set_project_flags(&p.id, flags).unwrap();
             let open = || {
                 host.open(OpenSession::New {
+                    profile: None,
                     project: p.id.clone(),
                     model: None,
                 })
@@ -3172,12 +3170,13 @@ mod tests {
         let p = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
             .await
             .unwrap();
-        s.engine.send(Op::UserMessage { text: "hi".into() });
+        s.engine.send(Op::user("hi"));
         assert_eq!(
             worded(&mut rx, Finished).await,
             [
@@ -3202,6 +3201,7 @@ mod tests {
         let p = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
@@ -3234,7 +3234,7 @@ mod tests {
         assert!(dir.join("made.txt").exists());
 
         // A turn still ends as finished.
-        s.engine.send(Op::UserMessage { text: "hi".into() });
+        s.engine.send(Op::user("hi"));
         assert_eq!(statuses(&mut rx, 2).await, [Running, Finished]);
         host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
@@ -3252,6 +3252,7 @@ mod tests {
 
         let sa = host
             .open(OpenSession::New {
+                profile: None,
                 project: pa.id.clone(),
                 model: None,
             })
@@ -3259,6 +3260,7 @@ mod tests {
             .unwrap();
         let sb = host
             .open(OpenSession::New {
+                profile: None,
                 project: pb.id.clone(),
                 model: None,
             })
@@ -3267,12 +3269,8 @@ mod tests {
         assert_ne!(sa.id, sb.id);
         assert_eq!(host.open_sessions().len(), 2);
 
-        sa.engine.send(Op::UserMessage {
-            text: "first in alpha".into(),
-        });
-        sb.engine.send(Op::UserMessage {
-            text: "first in beta".into(),
-        });
+        sa.engine.send(Op::user("first in alpha"));
+        sb.engine.send(Op::user("first in beta"));
         let mut finished = BTreeSet::new();
         while finished.len() < 2 {
             if let AppEvent::Status {
@@ -3317,12 +3315,13 @@ mod tests {
         let p = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
             .await
             .unwrap();
-        s.engine.send(Op::UserMessage { text: "hi".into() });
+        s.engine.send(Op::user("hi"));
         wait_for(&mut rx, |e| {
             matches!(
                 e,
@@ -3349,9 +3348,7 @@ mod tests {
         assert!(rx.try_recv().is_err(), "nothing to clear");
 
         // The mock has no second reply, so this turn fails; seeing it keeps the failure.
-        s.engine.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        s.engine.send(Op::user("again"));
         wait_for(&mut rx, |e| {
             matches!(
                 e,
@@ -3377,14 +3374,13 @@ mod tests {
         let p = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
             .await
             .unwrap();
-        s.engine.send(Op::UserMessage {
-            text: "fix the parser".into(),
-        });
+        s.engine.send(Op::user("fix the parser"));
         wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
         assert_eq!(host.sessions(&p.id)[0].title, "fix the parser");
 
@@ -3456,12 +3452,13 @@ mod tests {
         for text in ["first", "second"] {
             let s = host
                 .open(OpenSession::New {
+                    profile: None,
                     project: p.id.clone(),
                     model: None,
                 })
                 .await
                 .unwrap();
-            s.engine.send(Op::UserMessage { text: text.into() });
+            s.engine.send(Op::user(text));
             wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
             host.close(&s.id);
             ids.push(s.id);
@@ -3535,6 +3532,7 @@ mod tests {
 
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })
@@ -3589,6 +3587,7 @@ mod tests {
         assert!(!p.pinned && !p.trusted);
 
         let flags = ProjectFlags {
+            scratch: None,
             pinned: Some(true),
             trusted: Some(true),
             name: Some("Parser kit".into()),
@@ -3632,12 +3631,13 @@ mod tests {
         let proj = host.add_project(&p).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: proj.id.clone(),
                 model: None,
             })
             .await
             .unwrap();
-        s.engine.send(Op::UserMessage { text: "hi".into() });
+        s.engine.send(Op::user("hi"));
         wait_for(&mut rx, |e| {
             matches!(
                 e,
@@ -3708,12 +3708,13 @@ mod tests {
         for _ in 0..2 {
             let s = host
                 .open(OpenSession::New {
+                    profile: None,
                     project: proj.id.clone(),
                     model: None,
                 })
                 .await
                 .unwrap();
-            s.engine.send(Op::UserMessage { text: "hi".into() });
+            s.engine.send(Op::user("hi"));
             wait_for(&mut rx, |e| {
                 matches!(e, AppEvent::Status { id, status: SessionStatus::Finished, .. } if *id == s.id)
             })
@@ -3733,9 +3734,7 @@ mod tests {
         std::fs::rename(&old, &new).unwrap();
         assert!(host.project(&proj.id).unwrap().missing);
         // The open session hears its folder is gone at its next turn.
-        open.send(Op::UserMessage {
-            text: "still there?".into(),
-        });
+        open.send(Op::user("still there?"));
         let gone = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Some(Event::Problem(Some(p))) = events.recv().await {
@@ -3951,6 +3950,7 @@ mod tests {
 
         // Never read before: a provisional window, and no request at all.
         let (s, snap) = open(OpenSession::New {
+            profile: None,
             project: project.id.clone(),
             model: Some("chatgpt/gpt-6.1-sol".into()),
         })
@@ -4097,6 +4097,7 @@ mod tests {
         let project = host.add_project(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: project.id.clone(),
                 model: Some("local/tiny".into()),
             })
@@ -4192,6 +4193,7 @@ mod tests {
         .unwrap();
         let project = host.add_project(&dir).unwrap();
         let new = || OpenSession::New {
+            profile: None,
             project: project.id.clone(),
             model: None,
         };
@@ -4206,6 +4208,7 @@ mod tests {
         host.close(&s.id);
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: project.id.clone(),
                 model: Some("mock/c".into()),
             })
@@ -4254,6 +4257,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let s = host
             .open(OpenSession::New {
+                profile: None,
                 project: p.id.clone(),
                 model: None,
             })

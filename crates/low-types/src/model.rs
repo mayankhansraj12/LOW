@@ -178,6 +178,9 @@ pub struct Capabilities {
     /// Rejects edited history (thinking-block binding).
     #[serde(default)]
     pub strict_history: bool,
+    /// Offers the provider's own web search as a server tool.
+    #[serde(default)]
+    pub web_search: bool,
 }
 
 fn yes() -> bool {
@@ -194,6 +197,7 @@ impl Default for Capabilities {
             sampling: true,
             mid_system_messages: false,
             strict_history: false,
+            web_search: false,
         }
     }
 }

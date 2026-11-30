@@ -114,6 +114,8 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         _ => c.text.clone(),
     };
     Cell {
+        handle: None,
+        images: 0,
         index: u32::try_from(index).unwrap_or(u32::MAX),
         version: 0,
         kind,
@@ -172,6 +174,7 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
                 (Some(text), _) => text
                     .lines()
                     .map(|l| DiffLine {
+                        c: None,
                         k: DiffKind::Ctx,
                         t: l.to_string(),
                         o: None,
@@ -203,6 +206,7 @@ pub(crate) fn diff_lines(unified: &str) -> Vec<DiffLine> {
         (start.parse().unwrap_or(0), count.parse().unwrap_or(0))
     }
     let line = |k: DiffKind, t: &str, o: Option<u32>, n: Option<u32>| DiffLine {
+        c: None,
         k,
         t: t.to_string(),
         o,
@@ -611,6 +615,9 @@ impl SessionView {
         match e {
             ServerEvent::Loading { model } => {
                 self.loading = Some(LoadingInfo {
+                    eta_ms: None,
+                    progress: None,
+                    stage: None,
                     model: model.clone(),
                     needed_mb: None,
                     budget_mb: None,
@@ -649,6 +656,19 @@ impl SessionView {
                 if let Some(l) = self.loading.as_mut() {
                     l.needed_mb = Some(*needed_mib);
                     l.budget_mb = Some(*free_mib);
+                }
+            }
+            // The load sequence: the stage reached, and the share and time left when the
+            // host has a recorded load to measure against.
+            ServerEvent::Stage {
+                stage,
+                progress,
+                eta_ms,
+            } => {
+                if let Some(l) = self.loading.as_mut() {
+                    l.stage = Some(*stage);
+                    l.progress = *progress;
+                    l.eta_ms = *eta_ms;
                 }
             }
             ServerEvent::Log { .. } => {}
@@ -703,6 +723,8 @@ impl SessionView {
         let s = &self.state;
         let (phase, phase_label) = phase(&s.phase);
         Status {
+            profile: None,
+            vision: None,
             busy: s.busy,
             phase,
             phase_label,
@@ -908,6 +930,8 @@ fn changed_file(c: &FileChangeSummary) -> ChangedFile {
 
 fn placeholder_status() -> Status {
     Status {
+        profile: None,
+        vision: None,
         busy: false,
         phase: wire::Phase::Idle,
         phase_label: None,
@@ -1240,6 +1264,8 @@ mod tests {
 
     fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
         Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("s".into()),
                 cwd: "/p".into(),
@@ -1349,6 +1375,9 @@ mod tests {
         assert_eq!(
             v.status().loading,
             Some(LoadingInfo {
+                eta_ms: None,
+                progress: None,
+                stage: None,
                 model: "granite-4.2-3b".into(),
                 needed_mb: None,
                 budget_mb: None,

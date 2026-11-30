@@ -53,6 +53,7 @@ mod usage {
         assert_eq!(
             u,
             Usage {
+                cache_write_reported: None,
                 input: 2048,
                 cache_read: 1800,
                 cache_write: 248,
@@ -140,6 +141,7 @@ mod usage {
         assert_eq!(
             u,
             Usage {
+                cache_write_reported: None,
                 input: 1000,
                 cache_read: 4000,
                 cache_write: 7000,

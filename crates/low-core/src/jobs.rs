@@ -170,6 +170,7 @@ impl Meter {
             self.last = Some(now);
             self.reported = done;
             return Some(JobEvent::Progress {
+                rate: None,
                 done,
                 total: self.total,
                 note: self.label.clone(),

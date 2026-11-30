@@ -185,6 +185,7 @@ async fn rig(
     let project = host.add_project(&dir).unwrap().id;
     let session = host
         .open(OpenSession::New {
+            profile: None,
             project,
             model: None,
         })
@@ -203,9 +204,7 @@ async fn rig(
 impl Rig {
     /// Send `text`, and return the problems said until its turn ended, and how it ended.
     async fn turn(&mut self, text: &str) -> (Vec<Option<SessionProblem>>, StopReason) {
-        self.session
-            .engine
-            .send(Op::UserMessage { text: text.into() });
+        self.session.engine.send(Op::user(text));
         let (events, problems) = (&mut self.events, &mut Vec::new());
         let reason = tokio::time::timeout(PATIENCE, async {
             loop {
@@ -348,9 +347,7 @@ async fn a_model_stopped_while_it_answers_crashed_unless_the_user_stopped_it() {
 
     // The user presses Stop while it answers: no banner.
     let engine = r.session.engine.clone();
-    engine.send(Op::UserMessage {
-        text: "second".into(),
-    });
+    engine.send(Op::user("second"));
     tokio::time::sleep(Duration::from_millis(100)).await;
     r.host.stop_local("tiny").await.unwrap();
     r.go.notify_one();

@@ -1009,6 +1009,7 @@ fn sid(s: &str) -> SessionId {
 
 fn project(id: &str, name: &str) -> Project {
     Project {
+        scratch: false,
         id: pid(id),
         path: PathBuf::from(format!("/work/{name}")),
         name: name.into(),
@@ -1023,6 +1024,8 @@ fn project(id: &str, name: &str) -> Project {
 /// A saved session last written `ago` seconds before [`NOW`].
 fn meta(id: &str, title: &str, model: &str, turns: u32, ago: i64) -> SessionMeta {
     SessionMeta {
+        forked_from: None,
+        profile: None,
         id: sid(id),
         title: title.into(),
         model: model.into(),

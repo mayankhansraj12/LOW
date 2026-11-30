@@ -688,6 +688,7 @@ fn the_download_card_follows_its_job() {
     job(
         &mut m,
         JobEvent::Progress {
+            rate: None,
             done: 21 * gb / 10,
             total: 34 * gb / 10,
             note: "granite-4.2-8b-Q4_K_M.gguf".into(),
@@ -713,6 +714,7 @@ fn the_download_card_follows_its_job() {
     job(
         m,
         JobEvent::Progress {
+            rate: None,
             done: 34 * gb / 10,
             total: 34 * gb / 10,
             note: String::new(),
@@ -748,6 +750,7 @@ fn the_project_step_lists_folders_from_the_terminal() {
         .unwrap()
         .as_secs() as i64;
     m.projects.push(low_types::Project {
+        scratch: false,
         id: low_types::ProjectId("api".into()),
         path: PathBuf::from("/work/api-server"),
         name: "api-server".into(),
@@ -857,6 +860,7 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     job(
         &mut m,
         JobEvent::Progress {
+            rate: None,
             done: 62,
             total: 100,
             note: String::new(),
@@ -890,6 +894,7 @@ fn the_first_message_is_typed_while_the_model_downloads() {
     job(
         &mut m,
         JobEvent::Progress {
+            rate: None,
             done: 30,
             total: 100,
             note: String::new(),

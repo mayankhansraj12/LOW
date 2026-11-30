@@ -96,6 +96,7 @@ pub fn per_message_effort(model: &str) -> bool {
 /// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
     let caps = |levels: &[ReasoningLevel]| Capabilities {
+        web_search: false,
         tools: true,
         parallel_tools: true,
         vision: true,

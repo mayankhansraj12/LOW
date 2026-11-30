@@ -202,6 +202,7 @@ impl Rig {
     async fn open(&self) -> SessionHandle {
         self.host
             .open(OpenSession::New {
+                profile: None,
                 project: self.project.clone(),
                 model: None,
             })
@@ -264,9 +265,7 @@ async fn a_sub_agent_uses_its_parents_turn_of_the_local_model() {
     let a = r.open().await;
     let b = r.open().await;
     let (_snap, mut events) = a.engine.attach().await.unwrap();
-    a.engine.send(Op::UserMessage {
-        text: "look around".into(),
-    });
+    a.engine.send(Op::user("look around"));
     // a's turn has the model, and its task has started, before b asks.
     tokio::time::timeout(PATIENCE, async {
         loop {
@@ -279,7 +278,7 @@ async fn a_sub_agent_uses_its_parents_turn_of_the_local_model() {
     })
     .await
     .expect("the task started");
-    b.engine.send(Op::UserMessage { text: "hi".into() });
+    b.engine.send(Op::user("hi"));
     r.status(&b.id, SessionStatus::Queued).await;
     r.status(&a.id, SessionStatus::Finished).await;
     r.status(&b.id, SessionStatus::Finished).await;

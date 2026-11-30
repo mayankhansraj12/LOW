@@ -28,6 +28,8 @@ default_effort = \"high\" # think hard\n\
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("k".into()),
             cwd: "/work/app".into(),

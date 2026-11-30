@@ -15,7 +15,8 @@
 //! |---|---|---|
 //! | `jobs` | R2 | `jobs.start`, `jobs.cancel`, `jobs.list` |
 //! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `settings.unset`, `config.reload`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `keymap.set`, `rules.check` |
-//! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop`, `models.delete`, `models.add_file`, `models.files`, `server.log` |
+//! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop`, `models.delete`, `models.add_file`, `models.files`, `models.plan`, `server.log` |
+//! | `harness` | finish HOST | `profiles.list`, `skills.list`, `projects.scratch`, `sessions.fork`, `complete.refs` |
 //! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
 //! | `mcp` | W5 MCP | `mcp.list`, `mcp.refresh`, `mcp.set_key`, `mcp.remove_key` |
@@ -53,8 +54,8 @@ use crate::wire::{
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
 use crate::{
-    BridgeConfig, changes, diagnostics, jobs, local_ops, mcp, permissions, sandbox, settings, term,
-    update, usage,
+    BridgeConfig, changes, diagnostics, harness, jobs, local_ops, mcp, permissions, sandbox,
+    settings, term, update, usage,
 };
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
@@ -711,7 +712,7 @@ impl Ctx {
             let cwd = self.session_cwd(&p.id);
             let cmds = cwd.map(|cwd| self.user_commands(&cwd)).unwrap_or_default();
             if let Some(text) = low_core::commands::expand(&cmds, &p.text) {
-                engine.send(Op::UserMessage { text });
+                engine.send(Op::user(text));
                 return Reply::ok(&SendResult {
                     action: SendAction::Sent,
                     arg: None,
@@ -720,9 +721,7 @@ impl Ctx {
         }
         let (action, arg) = match slash::parse(&p.text) {
             None => {
-                engine.send(Op::UserMessage {
-                    text: p.text.clone(),
-                });
+                engine.send(Op::user(p.text.clone()));
                 (SendAction::Sent, None)
             }
             Some(UiCommand::Op(op)) => {
@@ -944,7 +943,13 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::ModelsDelete(_)
         | R::ModelsAddFile(_)
         | R::ModelsFiles(_)
+        | R::ModelsPlan(_)
         | R::ServerLog(_) => routed(local_ops::handle(ctx, &req).await, &req),
+        R::ProfilesList(_)
+        | R::SkillsList(_)
+        | R::ProjectsScratch(_)
+        | R::SessionsFork(_)
+        | R::CompleteRefs(_) => routed(harness::handle(ctx, &req).await, &req),
         R::TermOpen(_) | R::TermInput(_) | R::TermResize(_) | R::TermClose(_) => {
             routed(term::handle(ctx, &req).await, &req)
         }

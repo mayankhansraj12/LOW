@@ -1,0 +1,41 @@
+{
+  "about": "Handle grammar vectors (plan-frontier 3.5): low_types::refs::Handle and the Swift Handle read these. `parse`: does the text parse, to what, and how does it print (`display`) and stand on a result's first line (`line`). `strip`: a tool result as a transcript replays it, and what is left after its handle line.",
+  "parse": [
+    { "text": "#6", "ok": true, "turn": 6, "call": null, "lines": null, "display": "#6", "line": "[#6]" },
+    { "text": "#6.3", "ok": true, "turn": 6, "call": 3, "lines": null, "display": "#6.3", "line": "[#6.3]" },
+    { "text": "6.3", "ok": true, "turn": 6, "call": 3, "lines": null, "display": "#6.3", "line": "[#6.3]" },
+    { "text": "#6.3:120-140", "ok": true, "turn": 6, "call": 3, "lines": [120, 140], "display": "#6.3:120-140", "line": "[#6.3:120-140]" },
+    { "text": "#6.3:120", "ok": true, "turn": 6, "call": 3, "lines": [120, 120], "display": "#6.3:120", "line": "[#6.3:120]" },
+    { "text": "#6.3:120-120", "ok": true, "turn": 6, "call": 3, "lines": [120, 120], "display": "#6.3:120", "line": "[#6.3:120]" },
+    { "text": "#12.10", "ok": true, "turn": 12, "call": 10, "lines": null, "display": "#12.10", "line": "[#12.10]" },
+    { "text": "#0", "ok": false },
+    { "text": "#6.0", "ok": false },
+    { "text": "#06", "ok": false },
+    { "text": "#", "ok": false },
+    { "text": "", "ok": false },
+    { "text": "#6.", "ok": false },
+    { "text": "#.3", "ok": false },
+    { "text": "#6:1-2", "ok": false },
+    { "text": "#6.3:140-120", "ok": false },
+    { "text": "#6.3:", "ok": false },
+    { "text": "#6.3:1-", "ok": false },
+    { "text": "#-6", "ok": false },
+    { "text": "#+6", "ok": false },
+    { "text": "#6.3.1", "ok": false },
+    { "text": "#six", "ok": false },
+    { "text": " #6", "ok": false },
+    { "text": "#6 ", "ok": false }
+  ],
+  "strip": [
+    { "text": "[#6.3]\nok: 3 passed", "handle": "#6.3", "rest": "ok: 3 passed" },
+    { "text": "[#6.3]\r\nok", "handle": "#6.3", "rest": "ok" },
+    { "text": "[#2]", "handle": "#2", "rest": "" },
+    { "text": "[#6.3]\n", "handle": "#6.3", "rest": "" },
+    { "text": "[#6.3] ok", "handle": null, "rest": "[#6.3] ok" },
+    { "text": "[#0]\nok", "handle": null, "rest": "[#0]\nok" },
+    { "text": "ok\n[#6.3]", "handle": null, "rest": "ok\n[#6.3]" },
+    { "text": "[#6.3", "handle": null, "rest": "[#6.3" },
+    { "text": "", "handle": null, "rest": "" },
+    { "text": "[link](x)", "handle": null, "rest": "[link](x)" }
+  ]
+}

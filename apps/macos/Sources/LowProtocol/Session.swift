@@ -186,6 +186,11 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// Tool cells: what the call does in the model's words (`bash`'s `description`), the
     /// row's label and the approval's question, with `title` under it; `nil` when none.
     public var label: String?
+    /// The cell's handle (`#6` for a turn's message and answer, `#6.3` for its third tool
+    /// call): the gutter's label and what "Copy reference" copies; `nil` when none.
+    public var handle: String?
+    /// User cells: how many images the message carried; `nil` when none.
+    public var images: Int?
 
     public var id: Int { index }
 
@@ -193,7 +198,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
-        attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil
+        attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
+        handle: String? = nil, images: Int? = nil
     ) {
         self.index = index
         self.version = version
@@ -210,6 +216,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.attachments = attachments
         self.lines = lines
         self.label = label
+        self.handle = handle
+        self.images = images
     }
 
     enum CodingKeys: String, CodingKey {
@@ -228,6 +236,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case attachments
         case lines
         case label
+        case handle
+        case images
     }
 }
 
@@ -501,6 +511,9 @@ public struct SpanStyle: OptionSet, Hashable, Sendable {
     public static let code = SpanStyle(rawValue: 4)
     public static let link = SpanStyle(rawValue: 8)
     public static let strike = SpanStyle(rawValue: 16)
+    /// A reference in prose (`path:line`, `#6.3`), drawn as a chip; `href` is `low:#6.3` or
+    /// `low:file:src/x.rs:40`.
+    public static let ref = SpanStyle(rawValue: 32)
 }
 
 /// Syntax classes of highlighted code; the app maps them to theme colours.
@@ -555,6 +568,10 @@ public struct Status: Codable, Hashable, Sendable {
     public var billing: Billing?
     /// The price its requests are costed at, when one applies.
     public var price: Rate?
+    /// The session's profile; `nil` from an engine that does not say (`code`).
+    public var profile: String?
+    /// Whether the model reads images; `nil` when not known (offer none).
+    public var vision: Bool?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -564,7 +581,7 @@ public struct Status: Codable, Hashable, Sendable {
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
         autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
-        price: Rate? = nil
+        price: Rate? = nil, profile: String? = nil, vision: Bool? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -586,6 +603,8 @@ public struct Status: Codable, Hashable, Sendable {
         self.modes = modes
         self.billing = billing
         self.price = price
+        self.profile = profile
+        self.vision = vision
     }
 
     enum CodingKeys: String, CodingKey {
@@ -609,6 +628,8 @@ public struct Status: Codable, Hashable, Sendable {
         case modes
         case billing
         case price
+        case profile
+        case vision
     }
 
     public init(from decoder: any Decoder) throws {
@@ -634,6 +655,8 @@ public struct Status: Codable, Hashable, Sendable {
         modes = try c.decodeIfPresent([PermissionMode].self, forKey: .modes) ?? []
         billing = try c.decodeIfPresent(Billing.self, forKey: .billing)
         price = try c.decodeIfPresent(Rate.self, forKey: .price)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
+        vision = try c.decodeIfPresent(Bool.self, forKey: .vision)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -658,6 +681,8 @@ public struct Status: Codable, Hashable, Sendable {
         if !modes.isEmpty { try c.encode(modes, forKey: .modes) }
         try c.encodeIfPresent(billing, forKey: .billing)
         try c.encodeIfPresent(price, forKey: .price)
+        try c.encodeIfPresent(profile, forKey: .profile)
+        try c.encodeIfPresent(vision, forKey: .vision)
     }
 }
 
@@ -669,17 +694,32 @@ public struct LoadingInfo: Codable, Hashable, Sendable {
     public var neededMb: Int?
     /// The memory a local model may use, in MB.
     public var budgetMb: Int?
+    /// The stage the load has reached.
+    public var stage: LoadStage?
+    /// The share of the load done, 0 to 1, against the last recorded load; `nil` without one.
+    public var progress: Double?
+    /// The time left against the same record.
+    public var etaMs: Int?
 
-    public init(model: String, neededMb: Int? = nil, budgetMb: Int? = nil) {
+    public init(
+        model: String, neededMb: Int? = nil, budgetMb: Int? = nil, stage: LoadStage? = nil,
+        progress: Double? = nil, etaMs: Int? = nil
+    ) {
         self.model = model
         self.neededMb = neededMb
         self.budgetMb = budgetMb
+        self.stage = stage
+        self.progress = progress
+        self.etaMs = etaMs
     }
 
     enum CodingKeys: String, CodingKey {
         case model
         case neededMb = "needed_mb"
         case budgetMb = "budget_mb"
+        case stage
+        case progress
+        case etaMs = "eta_ms"
     }
 }
 
@@ -853,12 +893,40 @@ public struct DiffLine: Codable, Hashable, Sendable {
     public var o: Int?
     /// Line number in the new file.
     public var n: Int?
+    /// Syntax classes as runs over the UTF-8 bytes of `t`, covering the whole line; `nil`
+    /// when the language is not known, for `hunk` and `meta` lines, and in low-memory mode.
+    public var c: [DiffRun]?
 
-    public init(_ k: DiffKind, _ t: String, o: Int? = nil, n: Int? = nil) {
+    public init(_ k: DiffKind, _ t: String, o: Int? = nil, n: Int? = nil, c: [DiffRun]? = nil) {
         self.k = k
         self.t = t
         self.o = o
         self.n = n
+        self.c = c
+    }
+}
+
+/// One run of `DiffLine.c`: `[len, class]` on the wire, the class `null` for plain text.
+public struct DiffRun: Codable, Hashable, Sendable {
+    /// UTF-8 bytes of the line this run covers.
+    public var len: Int
+    public var tok: Tok?
+
+    public init(_ len: Int, _ tok: Tok? = nil) {
+        self.len = len
+        self.tok = tok
+    }
+
+    public init(from decoder: any Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        len = try c.decode(Int.self)
+        tok = try c.decodeNil() ? nil : c.decode(Tok.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(len)
+        if let tok { try c.encode(tok) } else { try c.encodeNil() }
     }
 }
 

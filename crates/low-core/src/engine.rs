@@ -1372,6 +1372,8 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            profile: None,
+            vision: None,
             session: self.info.clone(),
             items: self.ctx.items().to_vec(),
             live: self.live.clone(),
@@ -1477,6 +1479,12 @@ impl Engine {
             Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
+            // Steering is ENG's (plan-finish F4-08). Until then a steer waits as a message
+            // does, and one that names a waiting message leaves it where it is.
+            Op::Steer {
+                queued: Some(_), ..
+            } => {}
+            Op::Steer { text, queued: None } => self.defer(Op::user(text)),
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
                 self.queued.push_back((QueueId(self.next_queued), other));
@@ -1494,7 +1502,7 @@ impl Engine {
         self.queued
             .iter()
             .filter_map(|(id, op)| match op {
-                Op::UserMessage { text } => Some(QueuedMessage {
+                Op::UserMessage { text, .. } => Some(QueuedMessage {
                     id: *id,
                     text: text.clone(),
                 }),
@@ -1549,7 +1557,14 @@ impl Engine {
 
     async fn handle_op(&mut self, op: Op) {
         match op {
-            Op::UserMessage { text } => self.run_turn(text).await,
+            // Images are ENG's (plan-finish F4-10); until then only the text is sent.
+            Op::UserMessage { text, .. } => self.run_turn(text).await,
+            // Idle, a steer is a plain message (ENG fills the running-turn paths).
+            Op::Steer { text, .. } => {
+                if !text.is_empty() {
+                    self.run_turn(text).await;
+                }
+            }
             Op::SetMode { mode } => self.apply_mode(mode),
             Op::SetReasoning { level } => {
                 if level == self.reasoning {
@@ -3130,7 +3145,10 @@ impl Engine {
                 self.model_is_back();
             }
             ServerEvent::Exited { .. } => self.cfg.server = None,
-            ServerEvent::Projection { .. } | ServerEvent::Log { .. } => {}
+            // A stage is passed on as it is: the frontends draw the load sequence from it.
+            ServerEvent::Projection { .. }
+            | ServerEvent::Log { .. }
+            | ServerEvent::Stage { .. } => {}
         }
         self.emit(Event::Server(e));
     }
@@ -4273,7 +4291,7 @@ impl Engine {
             return failed("The sub-agent did not start.", "error");
         };
         let log = root.join(format!("{}.jsonl", snap.session.id.0));
-        child.send(Op::UserMessage { text: prompt });
+        child.send(Op::user(prompt));
 
         let started = Instant::now();
         let now = tokio::time::Instant::now;
@@ -5224,9 +5242,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock.clone(), dir.clone(), true, PermissionMode::Ask));
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "what is the secret?".into(),
-        });
+        handle.send(Op::user("what is the secret?"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { summary, .. } if summary.ok && summary.title == "read notes.txt")));
         assert!(matches!(
@@ -5263,9 +5279,7 @@ mod tests {
         let mock = Arc::new(MockProvider::new(replies()));
         let handle = spawn(config(mock.clone(), dir.clone(), true, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "change it".into(),
-        });
+        handle.send(Op::user("change it"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { summary, .. } if !summary.ok && summary.detail.as_deref() == Some("needs permission"))));
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
@@ -5273,9 +5287,7 @@ mod tests {
         let mock = Arc::new(MockProvider::new(replies()));
         let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "change it".into(),
-        });
+        handle.send(Op::user("change it"));
         let events = run_until_finished(&mut rx, &handle, |_| Some(Decision::AllowOnce)).await;
         assert!(events.iter().any(|e| matches!(e, Event::ApprovalRequested(r) if r.preview.as_deref().is_some_and(|p| p.contains("+new")))));
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "new\n");
@@ -5291,7 +5303,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock.clone(), dir, true, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let reqs = mock.requests.lock().unwrap();
         let last = serde_json::to_string(&*reqs[2].messages).unwrap();
@@ -5310,9 +5322,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock.clone(), dir, true, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         handle.send(Op::Command {
             command: Command::Compact,
@@ -5360,9 +5370,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock.clone(), dir, false, PermissionMode::Ask));
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         let mut events = run_until_finished(&mut rx, &handle, |_| None).await;
         handle.send(Op::Command {
             command: Command::Compact,
@@ -5397,9 +5405,7 @@ mod tests {
             }
         )));
         // What the model reads from now on starts with the summary (append-only).
-        handle.send(Op::UserMessage {
-            text: "what is it?".into(),
-        });
+        handle.send(Op::user("what is it?"));
         let turn = run_until_finished(&mut rx, &handle, |_| None).await;
         {
             let reqs = mock.requests.lock().unwrap();
@@ -5489,9 +5495,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "make two files".into(),
-        });
+        handle.send(Op::user("make two files"));
         let mut events = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
         let Some(Event::ApprovalRequested(first)) = events.last().cloned() else {
             unreachable!()
@@ -5569,7 +5573,7 @@ mod tests {
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
         let typed = "Explain @src/lib.rs with @notes.md:10-12, not @missing.rs.";
-        handle.send(Op::UserMessage { text: typed.into() });
+        handle.send(Op::user(typed));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
 
         // The model reads what it always read: the message, then each file.
@@ -5675,9 +5679,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "read the notes".into(),
-        });
+        handle.send(Op::user("read the notes"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let live = tool_rows(&view_of(&snap, &events));
         let titles: Vec<&str> = live.iter().map(|r| r.0.as_str()).collect();
@@ -5749,9 +5751,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "make two files".into(),
-        });
+        handle.send(Op::user("make two files"));
         let mut events = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
         // Attached while the first call waits: it streams, waiting; the second has no cell.
         let (during, mut rx2) = handle.attach().await.unwrap();
@@ -5818,9 +5818,7 @@ mod tests {
                 text: "Never touch Cargo.lock".into(),
             },
         });
-        handle.send(Op::UserMessage {
-            text: "change the greeting in @main.rs:1-3".into(),
-        });
+        handle.send(Op::user("change the greeting in @main.rs:1-3"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         // The edit worked without a separate read: the mention marked the file as read.
         assert!(
@@ -5837,9 +5835,7 @@ mod tests {
         handle.send(Op::Command {
             command: Command::Compact,
         });
-        handle.send(Op::UserMessage {
-            text: "continue".into(),
-        });
+        handle.send(Op::user("continue"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let reqs = mock.requests.lock().unwrap();
         let after = serde_json::to_string(&*reqs.last().unwrap().messages).unwrap();
@@ -5952,12 +5948,10 @@ mod tests {
         let texts = |l: &[QueuedMessage]| l.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
 
         // Sent while the turn waits for an answer: each one queues, with its own id.
-        handle.send(Op::UserMessage {
-            text: "first".into(),
-        });
+        handle.send(Op::user("first"));
         let q1 = question(&until(&mut rx, asked).await);
         for text in ["alpha-message", "bravo-message", "charlie-message"] {
-            handle.send(Op::UserMessage { text: text.into() });
+            handle.send(Op::user(text));
         }
         let mut lists = Vec::new();
         for _ in 0..3 {
@@ -6089,16 +6083,12 @@ mod tests {
         });
         let handle = spawn(config(provider.clone(), dir, false, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "first".into(),
-        });
+        handle.send(Op::user("first"));
         let events = until(&mut rx, |e| matches!(e, Event::AskRequested(_))).await;
         let Some(Event::AskRequested(a)) = events.last() else {
             panic!()
         };
-        handle.send(Op::UserMessage {
-            text: "later-message".into(),
-        });
+        handle.send(Op::user("later-message"));
         until(
             &mut rx,
             |e| matches!(e, Event::Queued { messages } if !messages.is_empty()),
@@ -6128,9 +6118,7 @@ mod tests {
         );
 
         // The user writes again: the waiting message goes first, then the new one.
-        handle.send(Op::UserMessage {
-            text: "again-message".into(),
-        });
+        handle.send(Op::user("again-message"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 4);
@@ -6270,9 +6258,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "read it".into(),
-        });
+        handle.send(Op::user("read it"));
         let events = run_until_finished(&mut rx, &handle, |r| {
             assert_eq!(r.suggested_rule, None, "nothing to save");
             Some(Decision::AllowProject)
@@ -6303,7 +6289,7 @@ mod tests {
                 text: "run cargo fmt before committing".into(),
             },
         });
-        handle.send(Op::UserMessage { text: "ok".into() });
+        handle.send(Op::user("ok"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(
             std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
@@ -6341,7 +6327,7 @@ mod tests {
         ]));
         let handle = spawn(config(mock.clone(), dir, false, PermissionMode::Ask));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
 
         // Read-only, so `ask` mode runs it without asking. Shown like a tool call.
@@ -6378,9 +6364,7 @@ mod tests {
                 .is_some_and(|d| d.starts_with("exit 1"))
         );
 
-        handle.send(Op::UserMessage {
-            text: "what did it say?".into(),
-        });
+        handle.send(Op::user("what did it say?"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let reqs = mock.requests.lock().unwrap();
         assert_eq!(reqs.len(), 2, "running commands sends nothing");
@@ -6472,9 +6456,7 @@ mod tests {
         handle.send(Op::SetMode {
             mode: PermissionMode::Ask,
         });
-        handle.send(Op::UserMessage {
-            text: "write w.txt".into(),
-        });
+        handle.send(Op::user("write w.txt"));
         let req = approval(&until(&mut rx, asked).await);
         handle.send(shell("echo after", false));
         handle.send(Op::Approval {
@@ -6517,16 +6499,12 @@ mod tests {
         handle.send(Op::SetTitle {
             title: "Parser fixes".into(),
         });
-        handle.send(Op::UserMessage {
-            text: "fix the parser".into(),
-        });
+        handle.send(Op::user("fix the parser"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(title(), "Parser fixes");
 
         // Renamed while the turn waits for an approval: written before the turn goes on.
-        handle.send(Op::UserMessage {
-            text: "write b.txt".into(),
-        });
+        handle.send(Op::user("write b.txt"));
         let asked = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
         let Some(Event::ApprovalRequested(req)) = asked.last() else {
             unreachable!()
@@ -6560,7 +6538,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let log = paths
             .sessions_dir()
@@ -6597,9 +6575,7 @@ mod tests {
             matches!(&first, Event::Notice { level: Level::Warn, text } if text.contains("already open")),
             "{first:?}"
         );
-        h2.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        h2.send(Op::user("again"));
         run_until_finished(&mut rx2, &h2, |_| None).await;
         h2.send(Op::Shutdown);
         assert_eq!(
@@ -6632,13 +6608,9 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "make it v1".into(),
-        });
+        handle.send(Op::user("make it v1"));
         run_until_finished(&mut rx, &handle, |_| None).await;
-        handle.send(Op::UserMessage {
-            text: "make it v2".into(),
-        });
+        handle.send(Op::user("make it v2"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "v2\n");
         // Rewind the second turn: the file goes back to v1 and the turn disappears.
@@ -6683,9 +6655,7 @@ mod tests {
         let (snap2, mut rx2) = h2.attach().await.unwrap();
         assert_eq!(snap2.session.id, snap.session.id);
         assert_eq!(snap2.items.len(), n_items);
-        h2.send(Op::UserMessage {
-            text: "what did we do?".into(),
-        });
+        h2.send(Op::user("what did we do?"));
         run_until_finished(&mut rx2, &h2, |_| None).await;
         let reqs = mock2.requests.lock().unwrap();
         let sent = serde_json::to_string(&*reqs[0].messages).unwrap();
@@ -6850,9 +6820,7 @@ mod tests {
         ));
         let (snap, mut rx) = handle.attach().await.unwrap();
         assert!(snap.changes.is_empty());
-        handle.send(Op::UserMessage {
-            text: "change things".into(),
-        });
+        handle.send(Op::user("change things"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let new_txt = tools::display(&tools::resolve(&dir, "dir/new.txt"), &dir);
         Edited {
@@ -6961,9 +6929,7 @@ mod tests {
         );
 
         // The model hears about both reverts with the next message, and nothing else.
-        handle.send(Op::UserMessage {
-            text: "next".into(),
-        });
+        handle.send(Op::user("next"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let reqs = mock.requests.lock().unwrap();
         let sent = reqs.last().unwrap().messages.last().unwrap().text();
@@ -7072,13 +7038,9 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "change a".into(),
-        });
+        handle.send(Op::user("change a"));
         run_until_finished(&mut rx, &handle, |_| None).await;
-        handle.send(Op::UserMessage {
-            text: "change b".into(),
-        });
+        handle.send(Op::user("change b"));
         let second = user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0];
         handle.send(Op::RevertFile {
             path: "a.txt".into(),
@@ -7176,14 +7138,10 @@ mod tests {
         ]));
         let handle = spawn(config(mock, dir.clone(), true, PermissionMode::AcceptEdits));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "first".into(),
-        });
+        handle.send(Op::user("first"));
         let first_turn = run_until_finished(&mut rx, &handle, |_| None).await;
         let first = user_items(&first_turn)[0];
-        handle.send(Op::UserMessage {
-            text: "second".into(),
-        });
+        handle.send(Op::user("second"));
         let second = user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0];
         // `c` is back as it was at the second checkpoint, so rewinding there leaves it alone.
         handle.send(Op::RevertFile {
@@ -7279,7 +7237,7 @@ mod tests {
             PermissionMode::AcceptEdits,
         ));
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let events = until(&mut rx, |e| matches!(e, Event::AskRequested(_))).await;
         let first = user_items(&events)[0];
         let Some(Event::AskRequested(ask)) = events.last() else {
@@ -7353,7 +7311,7 @@ mod tests {
         let (snap, mut rx) = handle.attach().await.unwrap();
         let mut turns = Vec::new();
         for text in ["one", "two", "three"] {
-            handle.send(Op::UserMessage { text: text.into() });
+            handle.send(Op::user(text));
             turns.push(user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0]);
         }
         let (second, third) = (turns[1], turns[2]);
@@ -7375,9 +7333,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b0\n");
         assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "c0\n");
 
-        handle.send(Op::UserMessage {
-            text: "four".into(),
-        });
+        handle.send(Op::user("four"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         {
             let reqs = mock.requests.lock().unwrap();
@@ -7622,9 +7578,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = with_source(cfg, &source);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         run_until_finished(&mut rx, &handle, |_| None).await;
 
         handle.send(Op::SetModel {
@@ -7646,9 +7600,7 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, Event::Context(_))));
         assert_eq!(handle.attach().await.unwrap().0.model, other);
 
-        handle.send(Op::UserMessage {
-            text: "and now?".into(),
-        });
+        handle.send(Op::user("and now?"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(a.request_count(), 1);
         assert_eq!(b.request_count(), 1);
@@ -7684,9 +7636,7 @@ mod tests {
                 text: "answer in French".into(),
             },
         });
-        handle.send(Op::UserMessage {
-            text: "explain the parser".into(),
-        });
+        handle.send(Op::user("explain the parser"));
         run_until_finished(&mut rx, &handle, |_| None).await;
 
         handle.send(Op::SetModel {
@@ -7731,9 +7681,7 @@ mod tests {
             "{text}"
         );
 
-        handle.send(Op::UserMessage {
-            text: "and in French?".into(),
-        });
+        handle.send(Op::user("and in French?"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let reqs = b.requests.lock().unwrap();
         let carried = reqs[0].messages[0].text();
@@ -7770,7 +7718,7 @@ mod tests {
         );
         let snap = handle.attach().await.unwrap().0;
         assert_eq!(snap.model, ModelRef::new("mock", "mock-model"));
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(a.request_count(), 1);
     }
@@ -7791,7 +7739,7 @@ mod tests {
         )));
         let handle = with_source(config(a.clone(), dir, true, PermissionMode::Ask), &source);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         until(&mut rx, |e| matches!(e, Event::BlockStart { .. })).await;
         handle.send(Op::SetModel {
             model: other.clone(),
@@ -7815,9 +7763,7 @@ mod tests {
             .unwrap();
         assert!(finished < changed, "{events:?}");
         assert_eq!(a.inner.request_count(), 1);
-        handle.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        handle.send(Op::user("again"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(b.request_count(), 1);
         assert_eq!(a.inner.request_count(), 1);
@@ -7866,9 +7812,7 @@ mod tests {
         });
         let handle = with_source(cfg, &source);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         run_until_finished(&mut rx, &handle, |_| None).await;
 
         handle.send(Op::SetModel {
@@ -7888,9 +7832,7 @@ mod tests {
         // The old model's server is not this session's any more.
         assert_eq!(handle.attach().await.unwrap().0.server, None);
 
-        handle.send(Op::UserMessage {
-            text: "and you?".into(),
-        });
+        handle.send(Op::user("and you?"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(
             source.readied().last(),
@@ -7929,9 +7871,7 @@ mod tests {
         let handle = with_source(cfg, &source);
         let (snap, mut rx) = handle.attach().await.unwrap();
         assert_eq!(snap.meter.window, 8192);
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let server: Vec<&ServerEvent> = events
             .iter()
@@ -7973,9 +7913,7 @@ mod tests {
         assert_eq!(snap.meter.window, 32_768);
 
         // Ready already: the next turn says nothing of the server.
-        handle.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        handle.send(Op::user("again"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(!events.iter().any(|e| matches!(e, Event::Server(_))));
         assert_eq!(source.readied().len(), 2);
@@ -7993,9 +7931,7 @@ mod tests {
         let source = Arc::new(source);
         let handle = with_source(local_config(mock.clone(), dir, "granite-4.2-3b"), &source);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         until(&mut rx, |e| {
             matches!(e, Event::Server(ServerEvent::Loading { .. }))
         })
@@ -8029,9 +7965,7 @@ mod tests {
         let source = Arc::new(FakeSource::new(Err(why.into())));
         let handle = with_source(local_config(mock.clone(), dir, "granite-4.2-3b"), &source);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let exited = events
             .iter()
@@ -8059,7 +7993,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: big.clone() });
+        handle.send(Op::user(big.clone()));
         run_until_finished(&mut rx, &handle, |_| None).await;
         handle.send(Op::Shutdown);
         drop(rx);
@@ -8076,9 +8010,7 @@ mod tests {
         let handle = with_source(cfg, &source);
         let (snap, mut rx) = handle.attach().await.unwrap();
         assert!(snap.meter.used > snap.meter.compact_at, "{:?}", snap.meter);
-        handle.send(Op::UserMessage {
-            text: "what failed?".into(),
-        });
+        handle.send(Op::user("what failed?"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(
             !events
@@ -8167,9 +8099,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "what is it?".into(),
-        });
+        handle.send(Op::user("what is it?"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let answer = events
             .iter()
@@ -8251,7 +8181,7 @@ mod tests {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         text: &str,
     ) -> Vec<Event> {
-        handle.send(Op::UserMessage { text: text.into() });
+        handle.send(Op::user(text));
         run_until_finished(rx, handle, |_| None).await
     }
 
@@ -8291,9 +8221,7 @@ mod tests {
             Some(gone.clone()),
             "looked at on attach"
         );
-        handle.send(Op::UserMessage {
-            text: "hello".into(),
-        });
+        handle.send(Op::user("hello"));
         let refused = loop {
             match rx.recv().await.unwrap() {
                 Event::Notice {
@@ -8490,9 +8418,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "run it".into(),
-        });
+        handle.send(Op::user("run it"));
         let events = run_until_finished(&mut rx, &handle, |_| Some(Decision::AllowSession)).await;
         assert!(
             events
@@ -8526,9 +8452,7 @@ mod tests {
             },
         );
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "run it again".into(),
-        });
+        handle.send(Op::user("run it again"));
         let events = run_until_finished(&mut rx, &handle, |_| {
             Some(Decision::Deny { feedback: None })
         })
@@ -8621,9 +8545,7 @@ mod tests {
             },
         );
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "build it".into(),
-        });
+        handle.send(Op::user("build it"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(
             !events
@@ -8674,9 +8596,7 @@ mod tests {
             },
         );
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "read a.txt".into(),
-        });
+        handle.send(Op::user("read a.txt"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let second = serde_json::to_string(&*mock.requests.lock().unwrap()[1].messages).unwrap();
         assert!(second.contains("alpha"), "{second}");
@@ -8783,7 +8703,7 @@ mod tests {
         let (_snap, mut rx) = handle.attach().await.unwrap();
         assert_eq!(source.lists.load(SeqCst), 0, "opening lists nothing");
 
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(source.lists.load(SeqCst), 1);
         assert!(events.iter().any(|e| matches!(e, Event::Notice { text, .. }
@@ -8801,9 +8721,7 @@ mod tests {
 
         // A changed list waits for the next epoch.
         source.change(&["mcp__fake__one", "mcp__fake__two"]);
-        handle.send(Op::UserMessage {
-            text: "again".into(),
-        });
+        handle.send(Op::user("again"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let third = tool_names(&mock.requests.lock().unwrap()[2]);
         assert!(!third.contains(&"mcp__fake__two".to_string()), "{third:?}");
@@ -8811,7 +8729,7 @@ mod tests {
         handle.send(Op::Command {
             command: Command::Clear,
         });
-        handle.send(Op::UserMessage { text: "now".into() });
+        handle.send(Op::user("now"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let fourth = tool_names(&mock.requests.lock().unwrap()[3]);
         assert!(fourth.contains(&"mcp__fake__two".to_string()), "{fourth:?}");
@@ -8847,9 +8765,7 @@ mod tests {
             },
         );
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "check it".into(),
-        });
+        handle.send(Op::user("check it"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(
             !events
@@ -9026,9 +8942,7 @@ mod tests {
         let paths = cfg.paths.clone();
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "secret words of the parent".into(),
-        });
+        handle.send(Op::user("secret words of the parent"));
         let events = run_until_finished(&mut rx, &handle, |_| None).await;
 
         // The parent is offered `task`; the child is not, and gets only its own tools.
@@ -9113,7 +9027,7 @@ mod tests {
         cfg.config.agents = agents;
         let handle = spawn(cfg);
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let events = tokio::time::timeout(
             Duration::from_secs(20),
             run_until_finished(&mut rx, &handle, |_| None),
@@ -9217,7 +9131,7 @@ mod tests {
             PermissionMode::Ask,
         ));
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let mut asked = Vec::new();
         let events = run_until_finished(&mut rx, &handle, |r| {
             asked.push(r.clone());
@@ -9279,7 +9193,7 @@ mod tests {
             PermissionMode::Ask,
         ));
         let (_snap, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let mut asked = Vec::new();
         let events = run_until_finished(&mut rx, &handle, |r| {
             asked.push(r.clone());
@@ -9328,7 +9242,7 @@ mod tests {
             .join(project_key(&dir))
             .join(&snap.session.id.0)
             .join("agents");
-        handle.send(Op::UserMessage { text: "go".into() });
+        handle.send(Op::user("go"));
         let mut stopped = false;
         let events = tokio::time::timeout(Duration::from_secs(10), async {
             let mut seen = Vec::new();
@@ -9369,9 +9283,7 @@ mod tests {
         assert_eq!(parent.request_count(), 1, "the turn stopped too");
 
         // A shutdown while a sub-agent runs stops it, and its lock goes with it.
-        handle.send(Op::UserMessage {
-            text: "once more".into(),
-        });
+        handle.send(Op::user("once more"));
         let until = Instant::now() + Duration::from_secs(10);
         while hang.waiting.load(SeqCst) == 0 {
             assert!(Instant::now() < until, "the second sub-agent never asked");
@@ -9400,7 +9312,7 @@ mod tests {
         cfg.config.agents.enabled = false;
         let handle = spawn(cfg);
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(!tool_names(&mock.requests.lock().unwrap()[0]).contains(&"task".into()));
         handle.send(Op::Shutdown);
@@ -9416,12 +9328,12 @@ mod tests {
         )));
         let handle = with_source(local_config(local.clone(), dir.clone(), "qwen"), &source);
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let lean = tool_names(&local.requests.lock().unwrap()[0]);
         assert!(!lean.contains(&"task".into()), "{lean:?}");
         handle.send(Op::SetModel { model: to });
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let full = tool_names(&cloud.requests.lock().unwrap()[0]);
         assert!(full.contains(&"task".into()), "{full:?}");
@@ -9453,7 +9365,7 @@ mod tests {
             },
         );
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(tool_names(&mock.requests.lock().unwrap()[0]), ["read"]);
         handle.send(Op::Shutdown);
@@ -9522,9 +9434,7 @@ mod tests {
             },
         );
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage {
-            text: "file it".into(),
-        });
+        handle.send(Op::user("file it"));
         let mut asked = Vec::new();
         run_until_finished(&mut rx, &handle, |r| {
             asked.push(r.clone());
@@ -9558,7 +9468,7 @@ mod tests {
             },
         );
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "hi".into() });
+        handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(tool_names(&mock.requests.lock().unwrap()[0]), ["read"]);
         handle.send(Op::Shutdown);

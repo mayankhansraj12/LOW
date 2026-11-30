@@ -23,6 +23,8 @@ impl OpSink for Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("test-session".into()),
             cwd: "/projects/demo".into(),
@@ -97,7 +99,7 @@ fn send_is_enabled_only_with_text_and_sends_the_message() {
     h.run();
     let ops = rec.0.lock().unwrap();
     assert!(
-        matches!(&ops[..], [Op::UserMessage { text }] if text == "fix the failing test"),
+        matches!(&ops[..], [Op::UserMessage { text, .. }] if text == "fix the failing test"),
         "{ops:?}"
     );
     drop(ops);
@@ -288,6 +290,7 @@ fn the_model_picker_switches_the_session_in_place() {
     let rec = Recorder::default();
     let mut h = harness(false, &rec);
     let row = |id: &str, name: &str, group: &str, source| ModelRow {
+        hint: None,
         id: id.into(),
         name: name.into(),
         provider: id.split('/').next().unwrap().into(),

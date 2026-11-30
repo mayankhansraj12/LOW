@@ -26,6 +26,8 @@ impl OpSink for Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("agents-test".into()),
             cwd: "/projects/parsekit".into(),

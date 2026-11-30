@@ -17,6 +17,10 @@ pub struct Usage {
     /// one hour, OpenAI's twelve hours); the rest has the default one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_long: Option<u64>,
+    /// Whether the route reports cache writes. `Some(false)`: it does not, so a
+    /// `cache_write` of 0 is unknown, not none ("—"). `None`: as before, reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_reported: Option<bool>,
 }
 
 impl Usage {
@@ -34,6 +38,10 @@ impl Usage {
         }
         if let Some(w) = other.cache_write_long {
             *self.cache_write_long.get_or_insert(0) += w;
+        }
+        if let Some(r) = other.cache_write_reported {
+            let was = self.cache_write_reported.unwrap_or(true);
+            self.cache_write_reported = Some(was && r);
         }
     }
 

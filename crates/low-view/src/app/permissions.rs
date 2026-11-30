@@ -208,6 +208,7 @@ mod tests {
     fn opened() -> (AppModel, SessionId) {
         let mut m = AppModel::new(true);
         let project = Project {
+            scratch: false,
             id: ProjectId("api".into()),
             path: "/w/api".into(),
             name: "api-server".into(),
@@ -228,6 +229,7 @@ mod tests {
             &mut m,
             AppAction::Done(Outcome::Opened {
                 request: OpenSession::New {
+                    profile: None,
                     project: ProjectId("api".into()),
                     model: None,
                 },

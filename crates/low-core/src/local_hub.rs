@@ -259,6 +259,28 @@ impl LoadProgress for HubProgress {
                     hub.send(&self.model, event);
                 }
             }
+            ServerEvent::Stage {
+                stage,
+                progress,
+                eta_ms,
+            } => {
+                let current = hub.update(&self.model, self.generation, |e| {
+                    if let LocalState::Loading {
+                        stage: s,
+                        progress: p,
+                        eta_ms: t,
+                        ..
+                    } = &mut e.state
+                    {
+                        *s = Some(stage);
+                        *p = progress;
+                        *t = eta_ms;
+                    }
+                });
+                if current {
+                    hub.send(&self.model, event);
+                }
+            }
             ServerEvent::Exited { code } => *self.exit.lock().unwrap() = code,
             // The hub says these itself, once its state says so.
             ServerEvent::Loading { .. } | ServerEvent::Ready { .. } => {}
@@ -495,6 +517,10 @@ impl LocalHub {
         e.generation += 1;
         let generation = e.generation;
         e.state = LocalState::Loading {
+            stage: None,
+            eta_ms: None,
+            parts: None,
+            progress: None,
             needed_mib: None,
             budget_mib: None,
         };

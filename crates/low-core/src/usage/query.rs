@@ -386,6 +386,8 @@ impl Sum {
         let count = |n: u64| (n > 0).then_some(n);
         let now = self.now.clone().unwrap_or_default();
         UsageTotals {
+            cache_write_unreported: None,
+            turns: None,
             requests: self.requests,
             retries: self.retries,
             usage: self.usage.clone(),

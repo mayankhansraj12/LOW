@@ -122,7 +122,7 @@ pub async fn run(
             }
         });
     }
-    handle.send(Op::UserMessage { text: prompt });
+    handle.send(Op::user(prompt));
 
     let tty = std::io::stderr().is_terminal();
     let (dim, reset) = if tty { (DIM, RESET) } else { ("", "") };

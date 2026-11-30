@@ -404,6 +404,7 @@ impl Rig {
     async fn open(&self) -> SessionHandle {
         self.host
             .open(OpenSession::New {
+                profile: None,
                 project: self.project.clone(),
                 model: None,
             })
@@ -423,7 +424,7 @@ impl Rig {
 /// Send `text` and answer every approval with `decision` until the turn ends.
 async fn turn(s: &SessionHandle, text: &str, decision: Decision) -> Vec<Event> {
     let (_snap, mut rx) = s.engine.attach().await.unwrap();
-    s.engine.send(Op::UserMessage { text: text.into() });
+    s.engine.send(Op::user(text));
     let mut events = Vec::new();
     tokio::time::timeout(PATIENCE, async {
         while let Some(e) = rx.recv().await {

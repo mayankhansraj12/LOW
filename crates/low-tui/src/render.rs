@@ -1653,6 +1653,8 @@ mod tests {
     fn the_usage_report_is_cut_at_the_width_not_wrapped() {
         let body = "Usage, 23 to 29 Nov 2026 · all projects        prices as of 2026-11-29\nModel                     Requests   Read   Written   Cost\nclaude-opus-5-5                289   3.3M       52K   $2.45\nTotal                          412   5.9M      185K   $2.45 · 12 requests have no price";
         let snap = low_types::Snapshot {
+            profile: None,
+            vision: None,
             session: low_types::SessionInfo {
                 id: low_types::SessionId("t".into()),
                 cwd: "/work/app".into(),
@@ -1751,6 +1753,8 @@ mod tests {
         };
         use ratatui::{Terminal, backend::TestBackend};
         let snap = Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("t".into()),
                 cwd: "/work/app".into(),

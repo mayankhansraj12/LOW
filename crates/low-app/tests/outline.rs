@@ -43,6 +43,8 @@ struct App {
 
 fn snapshot(state: &AppState) -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: state.session.clone(),
         items: Vec::new(),
         live: None,

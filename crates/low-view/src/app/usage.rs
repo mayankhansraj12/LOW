@@ -1103,6 +1103,7 @@ mod tests {
         answer(&mut m, UsageOutcome::Importing(JobId(7)));
         // Its progress shows in the banner.
         let p = JobEvent::Progress {
+            rate: None,
             done: 136,
             total: 212,
             note: "136 of 212 sessions".into(),

@@ -147,6 +147,8 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
     };
     let assistant = kind == CellKind::Assistant;
     Cell {
+        handle: None,
+        images: 0,
         index: index as u32,
         version: index as u64 + 1,
         kind,
@@ -178,6 +180,7 @@ fn diff_lines(unified: &str) -> Vec<DiffLine> {
     let (mut o, mut n) = (0u32, 0u32);
     let mut out = Vec::new();
     let line = |k, t: &str, o, n| DiffLine {
+        c: None,
         k,
         t: t.to_string(),
         o,
@@ -265,6 +268,8 @@ fn attached(s: &AppState) -> SessionState {
             .map(|(i, c)| cell(i, c))
             .collect(),
         status: Status {
+            profile: None,
+            vision: None,
             busy: s.busy,
             phase,
             phase_label,

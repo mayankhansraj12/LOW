@@ -66,7 +66,7 @@ final class ScriptedHost: @unchecked Sendable {
         }
         fake.on(RPC.SessionOpen.self) { request in
             switch request {
-            case .new(let project, _):
+            case .new(let project, _, _):
                 let n = self.lock.withLock {
                     self.opened += 1
                     return self.opened

@@ -59,6 +59,7 @@ fn file(path: &str, created: bool, added: u32, removed: u32, edits: u32) -> Chan
 
 fn line(k: DiffKind, t: &str, o: Option<u32>, n: Option<u32>) -> DiffLine {
     DiffLine {
+        c: None,
         k,
         t: t.into(),
         o,

@@ -812,7 +812,7 @@ async fn turn(
     text: &str,
     mut answer: impl FnMut(&ApprovalRequest) -> Decision,
 ) -> Vec<Event> {
-    handle.send(Op::UserMessage { text: text.into() });
+    handle.send(Op::user(text));
     let mut seen = Vec::new();
     while let Some(e) = rx.recv().await {
         if let Event::ApprovalRequested(r) = &e {

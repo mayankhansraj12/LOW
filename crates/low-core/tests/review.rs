@@ -141,7 +141,7 @@ mod review {
         rx: &mut mpsc::UnboundedReceiver<Event>,
         text: &str,
     ) -> Vec<Event> {
-        handle.send(Op::UserMessage { text: text.into() });
+        handle.send(Op::user(text));
         collect(rx, |e| matches!(e, Event::TurnFinished { .. })).await
     }
 
@@ -452,9 +452,7 @@ mod review {
         turn(&handle, &mut rx, "fix and plan").await;
         let (_, rev) = diff(&handle, &mut rx, LEXER).await;
 
-        handle.send(Op::UserMessage {
-            text: "run it".into(),
-        });
+        handle.send(Op::user("run it"));
         // The bash call asks; while it waits, the user edits the plan and reverts a hunk.
         let asked = collect(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
         let Some(Event::ApprovalRequested(req)) = asked.last() else {

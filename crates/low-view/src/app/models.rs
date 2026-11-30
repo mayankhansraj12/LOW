@@ -325,7 +325,9 @@ impl ModelDownload {
         match event {
             JobEvent::Started { .. } | JobEvent::OpenUrl { .. } => {}
             JobEvent::Log { line } => self.note = line.clone(),
-            JobEvent::Progress { done, total, note } => {
+            JobEvent::Progress {
+                done, total, note, ..
+            } => {
                 if *total > 0 {
                     self.total = *total;
                 }
@@ -1318,6 +1320,7 @@ mod tests {
 
     fn progress(done: u64, total: u64, note: &str) -> JobEvent {
         JobEvent::Progress {
+            rate: None,
             done,
             total,
             note: note.into(),
@@ -1628,6 +1631,7 @@ mod tests {
     }
     fn row(id: &str, group: &str, source: ModelRowSource) -> ModelRow {
         ModelRow {
+            hint: None,
             id: id.into(),
             name: id.split_once('/').map_or(id, |(_, m)| m).into(),
             provider: id.split_once('/').map_or("", |(p, _)| p).into(),
@@ -1701,6 +1705,10 @@ mod tests {
             &mut m,
             "bonsai-2-9b",
             LocalState::Loading {
+                stage: None,
+                eta_ms: None,
+                parts: None,
+                progress: None,
                 needed_mib: Some(5000),
                 budget_mib: None,
             },
@@ -1751,6 +1759,10 @@ mod tests {
             &mut m,
             "granite-4.2-3b",
             LocalState::Loading {
+                stage: None,
+                eta_ms: None,
+                parts: None,
+                progress: None,
                 needed_mib: None,
                 budget_mib: None,
             },
@@ -1934,6 +1946,10 @@ mod tests {
         );
         // Loading is no settled state; another model's server is not this tab's.
         let loading = LocalState::Loading {
+            stage: None,
+            eta_ms: None,
+            parts: None,
+            progress: None,
             needed_mib: None,
             budget_mib: None,
         };

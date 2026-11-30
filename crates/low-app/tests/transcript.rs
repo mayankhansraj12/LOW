@@ -46,6 +46,8 @@ impl OpSink for Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("transcript-test".into()),
             cwd: "/projects/parsekit".into(),
@@ -966,7 +968,7 @@ fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
     let ops = rec.0.lock().unwrap();
     assert!(
         ops.iter()
-            .any(|o| matches!(o, Op::UserMessage { text } if text == "draft go on"))
+            .any(|o| matches!(o, Op::UserMessage { text, .. } if text == "draft go on"))
     );
 }
 

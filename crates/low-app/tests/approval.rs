@@ -37,6 +37,8 @@ impl Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("approval-test".into()),
             cwd: "/projects/demo".into(),

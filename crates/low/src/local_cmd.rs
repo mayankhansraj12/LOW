@@ -172,6 +172,8 @@ pub fn progress(ev: ServerEvent) {
         ServerEvent::Log { line } => {
             let _ = writeln!(err, "{line}");
         }
+        // The log lines say as much; the terminal does not draw the stages.
+        ServerEvent::Stage { .. } => {}
     }
 }
 

@@ -52,6 +52,39 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         on(M.name) { _ in try JSONValue(encoding: result) }
     }
 
+    /// The three built-in profiles, as `profiles.list` lists them before any of the user's.
+    public static let builtinProfiles: [ProfileInfo] = [
+        ProfileInfo(
+            id: "code", name: "Code",
+            about: "LOW, an AI coding assistant that works in the user's project",
+            builtin: true),
+        ProfileInfo(
+            id: "general", name: "General",
+            about: "Works with the files in this folder: documents, data, notes and scripts",
+            builtin: true, defaultMode: .ask),
+        ProfileInfo(
+            id: "research", name: "Research", about: "Find, read, compare and cite",
+            builtin: true, defaultMode: .plan,
+            tools: ["read", "glob", "grep", "fetch", "web_search", "todo", "ask", "task", "write"]),
+    ]
+
+    /// Answer the general harness's lists as a host would: `profiles.list` with
+    /// `profiles`, `skills.list` with `skills`, and `projects.scratch` with a new scratch
+    /// project each time.
+    public func replyHarness(
+        profiles: [ProfileInfo] = FakeHost.builtinProfiles, skills: [SkillInfo] = []
+    ) {
+        reply(RPC.ProfilesList.self, with: ProfileList(profiles: profiles, default: "code"))
+        reply(RPC.SkillsList.self, with: SkillList(skills: skills))
+        let count = ScratchCount()
+        on(RPC.ProjectsScratch.self) { _ in
+            let n = count.next()
+            return Project(
+                id: ProjectID(rawValue: "scratch-\(n)"), path: "/scratch/\(n)",
+                name: "Scratch \(n)", lastOpened: 0, trusted: true, scratch: true)
+        }
+    }
+
     /// A report as `app.diagnostics` sends it from a host run with `--mock`: `low doctor`'s
     /// headings, no llama-server, no key.
     public static let diagnosticsReport = """
@@ -225,4 +258,12 @@ private final class AckedProjects: @unchecked Sendable {
     func contains(_ id: ProjectID) -> Bool { lock.withLock { projects.contains(id) } }
     func insert(_ id: ProjectID) { _ = lock.withLock { projects.insert(id) } }
     func removeAll() { lock.withLock { projects.removeAll() } }
+}
+
+/// Numbers the scratch projects `replyHarness` makes.
+private final class ScratchCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+
+    func next() -> Int { lock.withLock { n += 1; return n } }
 }

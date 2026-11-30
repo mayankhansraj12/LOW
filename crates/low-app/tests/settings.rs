@@ -195,6 +195,7 @@ fn model() -> AppModel {
     // The models to choose, as the host lists them for this configuration.
     m.apply(AppAction::Done(Outcome::ModelRows(vec![
         low_types::ModelRow {
+            hint: None,
             id: "local/qwen3.5-4b".into(),
             name: "qwen3.5-4b".into(),
             provider: "local".into(),

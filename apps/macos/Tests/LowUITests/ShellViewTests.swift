@@ -25,7 +25,7 @@ private func host(_ projects: [Project], _ sessions: [ProjectID: [SessionRow]]) 
     fake.on(RPC.SessionsList.self) { q in SessionList(sessions: sessions[q.project] ?? []) }
     fake.on(RPC.SessionOpen.self) { request in
         switch request {
-        case .new(let project, _):
+        case .new(let project, _, _):
             SessionOpened(id: "new-1", project: project, model: "local/granite-4.2-3b")
         case .resume(let project, let id):
             SessionOpened(id: id, project: project, model: "local/granite-4.2-3b")

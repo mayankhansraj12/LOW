@@ -290,7 +290,11 @@ pub(super) fn new_session_with(
     if busy {
         return Vec::new();
     }
-    let req = OpenSession::New { project, model };
+    let req = OpenSession::New {
+        profile: None,
+        project,
+        model,
+    };
     m.opening.push(req.clone());
     vec![Effect::Open(req)]
 }
@@ -846,6 +850,7 @@ fn models(m: &mut AppModel, a: ModelsAction) -> Vec<Effect> {
                 m.route = Route::Workspace;
                 m.starting = Some(Starting::Project(project.clone()));
                 let req = OpenSession::New {
+                    profile: None,
                     project,
                     model: Some(model),
                 };
@@ -1151,6 +1156,7 @@ mod tests {
     }
     fn project(id: &str, name: &str) -> Project {
         Project {
+            scratch: false,
             id: pid(id),
             path: PathBuf::from(format!("/work/{name}")),
             name: name.into(),
@@ -1163,6 +1169,8 @@ mod tests {
     }
     fn meta(id: &str, title: &str) -> SessionMeta {
         SessionMeta {
+            forked_from: None,
+            profile: None,
             id: sid(id),
             title: title.into(),
             model: "mock/demo".into(),
@@ -1182,6 +1190,7 @@ mod tests {
     }
     fn new_req(p: &str) -> OpenSession {
         OpenSession::New {
+            profile: None,
             project: pid(p),
             model: None,
         }

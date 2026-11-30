@@ -32,6 +32,8 @@ impl OpSink for Discard {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        profile: None,
+        vision: None,
         session: SessionInfo {
             id: SessionId("perf".into()),
             cwd: "/projects/parsekit".into(),

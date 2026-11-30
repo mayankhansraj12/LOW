@@ -226,8 +226,23 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Op {
+    /// A message from the user. `images` go to the model as image blocks before the text
+    /// (a model without vision refuses them with a notice); left out when there are none.
     UserMessage {
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageData>,
+    },
+    /// Steer the running turn: while tools run, `text` is held until the step's results
+    /// are assembled and then goes in that same user message ([`Shown::steer`]); while the
+    /// model writes its final answer it becomes the next user message; when idle it is a
+    /// plain message. With `queued`, the engine takes that waiting message
+    /// ([`Snapshot::queued`]) and steers with it in one step ([`Event::Queued`] follows);
+    /// `text` is then ignored when empty.
+    Steer {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queued: Option<QueueId>,
     },
     /// Take back a message that waits for the running turn to end ([`Snapshot::queued`]),
     /// so it is never sent. A message the engine has taken already is not touched; a notice
@@ -316,6 +331,29 @@ pub enum Op {
     Shutdown,
 }
 
+impl Op {
+    /// A user message with no images: `Op::user("fix the parser")`.
+    pub fn user(text: impl Into<String>) -> Op {
+        Op::UserMessage {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
+/// An image the user attached to a message: PNG or JPEG, base64. The bridge builds it from
+/// a path after checking the file's signature and the 5 MB cap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageData {
+    /// `image/png` or `image/jpeg`.
+    pub media_type: String,
+    /// Base64 data.
+    pub data: String,
+}
+
+/// The largest image a message may carry, in bytes before base64.
+pub const IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
@@ -378,6 +416,13 @@ pub struct Shown {
     /// narration. They still count among `reasoning_ms`'s blocks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<u32>,
+    /// A tool-results item that carries text the user steered with ([`Op::Steer`]): that
+    /// text, which frontends show as the user's message after the step's results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer: Option<String>,
+    /// A user message's attached images, counted: the bubble's image chips.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub images: u32,
 }
 
 impl Shown {
@@ -387,6 +432,8 @@ impl Shown {
             && self.tools.is_empty()
             && self.reasoning_ms.is_empty()
             && self.notes.is_empty()
+            && self.steer.is_none()
+            && self.images == 0
     }
 
     /// The content block at `index` is a progress note.
@@ -537,6 +584,16 @@ pub enum ServerEvent {
     },
     Exited {
         code: Option<i32>,
+    },
+    /// A load reached a stage (read from the server's log). `progress` is the share of
+    /// the whole load done, 0 to 1, and `eta_ms` the time left, both against the last
+    /// recorded load of the same model and server settings; absent without a record.
+    Stage {
+        stage: crate::LoadStage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eta_ms: Option<u64>,
     },
 }
 
@@ -705,6 +762,14 @@ pub struct Snapshot {
     /// The price its requests are costed at, when one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<crate::Rate>,
+    /// The profile the session runs with (`code`, `general`, `research` or the user's
+    /// own), fixed for the epoch; `None` from an engine that does not say (`code`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Whether the session's model reads images; `None` when not known (frontends offer
+    /// no images).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1009,6 +1074,8 @@ mod tests {
         }
 
         let mut snap = Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("s".into()),
                 cwd: "/p".into(),
@@ -1053,6 +1120,8 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            profile: None,
+            vision: None,
             session: SessionInfo {
                 id: SessionId("s".into()),
                 cwd: "/p".into(),

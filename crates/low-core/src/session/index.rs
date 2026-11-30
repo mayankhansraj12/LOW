@@ -58,6 +58,8 @@ fn summarise(path: &Path, size: u64, mtime: i64) -> Option<Entry> {
         mtime,
         cwd: s.info.as_ref().map(|i| i.cwd.clone()).unwrap_or_default(),
         meta: SessionMeta {
+            forked_from: None,
+            profile: None,
             title: s.title(),
             model: s.model.clone(),
             turns: s.items.iter().filter(|i| i.origin == Origin::User).count() as u32,
