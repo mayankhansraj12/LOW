@@ -267,9 +267,15 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Settings,
         Case::Usage,
         Case::Settle,
+        Case::Review,
         Case::Launch,
     ] {
         put_up(&mut h, &mut screens, case);
+        if case == Case::Review {
+            // The edge moved by the whole 200 pt: the inspector's range allows it.
+            assert_eq!(screens.review_moved, Some(200.0));
+            assert!(!h.state().shell.model().review.mode);
+        }
         if case == Case::Settle {
             hover_a_row(&mut h);
         }

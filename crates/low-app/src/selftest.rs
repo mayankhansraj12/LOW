@@ -30,11 +30,13 @@ use crate::ui::theme;
 use egui::Context;
 use low_core::wiring::Target;
 use low_types::{AppEvent, JobId, JobSpec, Level, ProjectId, SessionId, UnfinishedJob};
+use low_view::app::review::ReviewAction;
 use low_view::app::usage::UsageAction;
 use low_view::app::{
-    AppAction, ModelsView, Outcome, PaletteAction, Route, SettingsSection, UiAction, ViewMode,
+    AppAction, InspectorTab, ModelsView, Outcome, PaletteAction, Route, SettingsSection, UiAction,
+    ViewMode,
 };
-use low_view::selftest::{Case, CaseReport, IDLE_WINDOW_SECS, Report};
+use low_view::selftest::{Case, CaseReport, IDLE_WINDOW_SECS, REVIEW_MOVE, Report};
 use low_view::{CellKind, Phase};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -536,13 +538,18 @@ impl Driver {
                             let live = crate::ui::motion::Motion::last_live(ctx).count();
                             self.screens.launch_live = Some(live as u32);
                         }
-                        self.reports.push(CaseReport {
+                        let mut report = CaseReport {
                             case: case.name().into(),
                             idle_2s: window.idle,
                             input_2s: window.input,
                             idle_causes: window.causes(),
                             problem,
-                        });
+                            ..Default::default()
+                        };
+                        if case == Case::Review {
+                            self.screens.review_widths(&mut report, shell);
+                        }
+                        self.reports.push(report);
                         self.begin_case(i + 1, now, ctx);
                     }
                 }
@@ -750,6 +757,10 @@ pub struct Screens {
     pub launch_ms: Option<f64>,
     /// What was still live once the launch case's screen had settled.
     pub launch_live: Option<u32>,
+    /// [`Case::Review`]: the inspector's width before its edge moved, and how far the move
+    /// took it.
+    pub review_from: Option<f32>,
+    pub review_moved: Option<f32>,
 }
 
 impl Screens {
@@ -761,7 +772,20 @@ impl Screens {
             launch_started: None,
             launch_ms: None,
             launch_live: None,
+            review_from: None,
+            review_moved: None,
         }
+    }
+
+    /// The review case's widths: the range the inspector may take, its width now, and how
+    /// far moving its edge by [`REVIEW_MOVE`] took it.
+    fn review_widths(&self, report: &mut CaseReport, shell: &mut Shell) {
+        use low_view::app::clamp_width;
+        use low_view::group::Pane;
+        report.inspector_min = Some(f64::from(clamp_width(Pane::Inspector, 0.0)));
+        report.inspector_max = Some(f64::from(clamp_width(Pane::Inspector, f32::MAX)));
+        report.inspector_w = Some(f64::from(shell.model().layout.inspector.width));
+        report.inspector_moved = self.review_moved.map(f64::from);
     }
 
     /// Put up `case`'s screen, a step a frame: `Some(true)` once it is there, `Some(false)`
@@ -790,7 +814,12 @@ impl Screens {
         let downloads = model.models.downloads.len();
         match (case, step) {
             (
-                Case::Workspace | Case::Terminal | Case::Background | Case::Settle | Case::Launch,
+                Case::Workspace
+                | Case::Terminal
+                | Case::Background
+                | Case::Settle
+                | Case::Review
+                | Case::Launch,
                 0,
             ) => {
                 if !on_workspace {
@@ -816,6 +845,29 @@ impl Screens {
                     shell.dispatch(AppAction::Ui(UiAction::ToggleInspector));
                     crate::ui::session::transcript::preview_pill(ctx, true);
                 }
+                if case == Case::Review {
+                    shell.dispatch(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
+                }
+                Some(false)
+            }
+            // The edge moves by REVIEW_MOVE, then back, and review mode comes and goes.
+            (Case::Review, 1) => {
+                let from = model.layout.inspector.width;
+                self.review_from = Some(from);
+                shell.dispatch(AppAction::Ui(UiAction::InspectorWidth(
+                    from + REVIEW_MOVE as f32,
+                )));
+                Some(false)
+            }
+            (Case::Review, 2) => {
+                let from = self.review_from?;
+                self.review_moved = Some(model.layout.inspector.width - from);
+                shell.dispatch(AppAction::Ui(UiAction::InspectorWidth(from)));
+                shell.dispatch(AppAction::Ui(UiAction::Review(ReviewAction::Mode(true))));
+                Some(false)
+            }
+            (Case::Review, 3) => {
+                shell.dispatch(AppAction::Ui(UiAction::Review(ReviewAction::Mode(false))));
                 Some(false)
             }
             (Case::Settle, 1) => {
@@ -832,7 +884,7 @@ impl Screens {
                 self.launch_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
                 Some(true)
             }
-            (Case::Settle | Case::Launch, _) => {
+            (Case::Settle | Case::Review | Case::Launch, _) => {
                 // The background case's turn may still be running: its events would count
                 // as idle frames here, so these cases wait for it to end.
                 let background_done = self

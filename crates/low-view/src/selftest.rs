@@ -35,6 +35,8 @@ pub const READ_MAX_PER_SEC: f64 = 4.0;
 /// about 100 ms in a full-width window on a 2026 MacBook Air; the limit leaves room for a
 /// slower machine and catches a switch that does much more.
 pub const SWITCH_MAX_MS: f64 = 150.0;
+/// How far [`Case::Review`] moves the inspector's edge, in points.
+pub const REVIEW_MOVE: f64 = 200.0;
 
 /// A screen the self-test holds still and counts what is drawn on (ui-spec.md 10.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,13 +58,17 @@ pub enum Case {
     /// The workspace after things moved (a side pane opened and closed), `settle_ms`
     /// later: every transition has ended.
     Settle,
+    /// The inspector open on Review, its edge moved by [`REVIEW_MOVE`] and back, review
+    /// mode turned on and off, `settle_ms` later (the design pass, wave D1). It reports
+    /// the inspector's width range and how far the move took it.
+    Review,
     /// The workspace as the launch animation leaves it.
     Launch,
 }
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 8] = [
+    pub const ALL: [Case; 9] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
@@ -70,6 +76,7 @@ impl Case {
         Case::Usage,
         Case::Background,
         Case::Settle,
+        Case::Review,
         Case::Launch,
     ];
 
@@ -83,6 +90,7 @@ impl Case {
             Case::Usage => "usage",
             Case::Background => "background",
             Case::Settle => "settle",
+            Case::Review => "review",
             Case::Launch => "launch",
         }
     }
@@ -101,6 +109,7 @@ impl Case {
             Case::Usage => "the Usage page",
             Case::Background => "the workspace while a background session runs a turn",
             Case::Settle => "the workspace after a side pane opened and closed",
+            Case::Review => "the Review tab after its edge moved and review mode came and went",
             Case::Launch => "the workspace as the launch animation leaves it",
         }
     }
@@ -124,6 +133,41 @@ pub struct CaseReport {
     /// Why the case could not be measured (the screen did not appear in time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// [`Case::Review`]: the inspector's narrowest and widest (300 and 640 to pass), its
+    /// width at the end, and how far moving its edge by [`REVIEW_MOVE`] changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_w: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspector_moved: Option<f64>,
+}
+
+impl CaseReport {
+    /// What is wrong with the review case's widths, in words.
+    fn review_failures(&self) -> Vec<String> {
+        let l = &crate::Tokens::get().layout;
+        let (min, max) = (f64::from(l.inspector_min), f64::from(l.inspector_max));
+        let mut out = Vec::new();
+        match (self.inspector_min, self.inspector_max, self.inspector_moved) {
+            (Some(lo), Some(hi), Some(moved)) => {
+                if lo != min || hi != max {
+                    out.push(format!(
+                        "review: the inspector is {lo}–{hi} wide (it should be {min}–{max})"
+                    ));
+                }
+                if (moved - REVIEW_MOVE).abs() > 1.0 {
+                    out.push(format!(
+                        "review: moving the inspector's edge {REVIEW_MOVE} pt changed it by {moved}"
+                    ));
+                }
+            }
+            _ => out.push("review: the inspector's widths were not measured".into()),
+        }
+        out
+    }
 }
 
 /// The one line `--self-test` prints, as JSON. Fields an app does not measure yet are left
@@ -193,6 +237,9 @@ impl Report {
                     "{}: {} drawn in {IDLE_WINDOW_SECS} idle seconds",
                     c.case, c.idle_2s
                 ));
+            }
+            if c.problem.is_none() && c.case == Case::Review.name() {
+                out.extend(c.review_failures());
             }
         }
         if let Some(n) = self.stream_layouts_per_s
@@ -308,6 +355,9 @@ mod tests {
         r.launch_ms = Some(2300.0);
         r.launch_live = Some(1);
         r.switch_ms = Some(180.0);
+        let review = r.cases.iter_mut().find(|c| c.case == "review").unwrap();
+        review.inspector_max = Some(270.0);
+        review.inspector_moved = Some(0.0);
         r.settle();
         assert!(!r.ok);
         assert_eq!(
@@ -315,6 +365,8 @@ mod tests {
             [
                 "terminal: 3 drawn in 2 idle seconds",
                 "models: the screen did not appear",
+                "review: the inspector is 300–270 wide (it should be 300–640)",
+                "review: moving the inspector's edge 200 pt changed it by 0",
                 "31.0 text layouts a second while streaming (at most 30)",
                 "4.5 reading updates a second (at most 4)",
                 "2 shadows drawn in low-memory mode",
@@ -339,8 +391,8 @@ mod tests {
                 .contains("workspace")
         );
         assert_eq!(
-            cases_from(&names(&["launch", "settle"])).unwrap(),
-            [Case::Settle, Case::Launch]
+            cases_from(&names(&["launch", "settle", "review"])).unwrap(),
+            [Case::Settle, Case::Review, Case::Launch]
         );
         assert!(cases_from(&[]).unwrap().is_empty());
     }

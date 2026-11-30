@@ -18,6 +18,7 @@
     {"case": "usage", "idle_2s": 0, "input_2s": 0},
     {"case": "background", "idle_2s": 0, "input_2s": 0},
     {"case": "settle", "idle_2s": 0, "input_2s": 0},
+    {"case": "review", "idle_2s": 0, "input_2s": 0, "inspector_min": 300.0, "inspector_max": 640.0, "inspector_w": 360.0, "inspector_moved": 200.0},
     {"case": "launch", "idle_2s": 0, "input_2s": 0}
   ]
 }
