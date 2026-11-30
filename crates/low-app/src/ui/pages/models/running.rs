@@ -25,7 +25,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                 .secondary("Show installed models", &mut installed),
         );
         if installed {
-            out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Installed)));
+            out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Library)));
         }
         return;
     };

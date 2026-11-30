@@ -150,12 +150,16 @@ public struct SettingRow: Identifiable, Hashable, Sendable {
     public var store: SettingStore
     /// Shown in the egui app only (Advanced › Renderer).
     public var eguiOnly: Bool
+    /// What the control shows while config.toml leaves the key out, when that is not off
+    /// or empty: the schema's default, as `settings.get` does not write defaults.
+    public var defaultValue: JSONValue?
 
     public init(
         _ id: String, _ section: SettingsSection, group: String? = nil, label: String,
         detail: String? = nil, control: SettingControl, store: SettingStore,
-        eguiOnly: Bool = false
+        eguiOnly: Bool = false, defaultValue: JSONValue? = nil
     ) {
+        self.defaultValue = defaultValue
         self.id = id
         self.section = section
         self.group = group
@@ -236,6 +240,20 @@ public enum SettingsCatalog {
                 SettingChoice("new", "Start with a new session"),
             ]),
             store: .config("app.on_start")),
+        // The general harness (plan-frontier 3.3): what a new session starts as, and web
+        // search for cloud models.
+        SettingRow(
+            "profiles.default", .general, label: "New sessions start as",
+            detail: "Each new session can choose its own before its first message.",
+            control: .picker([
+                SettingChoice("code", "Code"), SettingChoice("general", "General"),
+                SettingChoice("research", "Research"),
+            ]),
+            store: .config("profiles.default"), defaultValue: "code"),
+        SettingRow(
+            "tools.web_search", .general, label: "Let cloud models search the web",
+            detail: "Each search asks first unless you allow it. Local models never search.",
+            control: .bool, store: .config("tools.web_search"), defaultValue: true),
         // macOS writes keys as symbols (9.2): Enter is ↩ and Mod+Enter ⌘↩.
         SettingRow(
             "app.send_key", .general, label: "Send with",

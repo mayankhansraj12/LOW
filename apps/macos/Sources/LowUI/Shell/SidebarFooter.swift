@@ -38,13 +38,13 @@ public struct SidebarFooter: View {
         let foot = jobs.foot
         VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
             if let local = foot.local {
-                LocalModelRow(local: local, stop: stop(local)) { open(.running) }
+                LocalModelRow(local: local, stop: stop(local)) { open(.library) }
             }
             ForEach(foot.downloads) { download in
-                FootDownloadRow(download: download) { open(.downloads) }
+                FootDownloadRow(download: download) { open(.activity) }
             }
             if let more = foot.moreLine {
-                FootTextRow(text: more) { open(.downloads) }
+                FootTextRow(text: more) { open(.activity) }
             }
             NavRow(A11y.localModels, icon: .chip, isSelected: app?.route == .models) {
                 open(nil)

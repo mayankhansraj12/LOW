@@ -106,17 +106,18 @@ struct ModelsColumn: View {
                 Card(padded: true) { Skeleton(lines: 3) }
             }
         } else {
+            // Until MAC-MODELS draws the Library of plan-frontier 5.4, it is the installed
+            // cards with the running servers under them.
             switch model.tab {
-            case .installed:
+            case .library:
                 InstalledView(model: model, onStartSession: onStartSession)
+                if !model.runningCards.isEmpty { RunningView(model: model) }
                 FilesKept(folder: model.modelsFolder)
-            case .catalog:
+            case .discover:
                 CatalogView(model: model)
                 FilesKept(folder: model.modelsFolder)
-            case .downloads:
+            case .activity:
                 DownloadsView(model: model, onStartSession: onStartSession)
-            case .running:
-                RunningView(model: model)
             }
         }
     }

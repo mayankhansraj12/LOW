@@ -132,10 +132,9 @@ pub mod names {
     pub const STEPPER: &str = "Step {n} of 3";
     /// The model manager's view switch (a radio group) and its radios.
     pub const LOCAL_MODELS_VIEW: &str = "Local models view";
-    pub const INSTALLED: &str = "Installed";
-    pub const CATALOG: &str = "Catalog";
-    pub const DOWNLOADS: &str = "Downloads";
-    pub const RUNNING: &str = "Running";
+    pub const LIBRARY: &str = "Library";
+    pub const DISCOVER: &str = "Discover";
+    pub const ACTIVITY: &str = "Activity";
     /// The machine card (a group).
     pub const THIS_COMPUTER: &str = "This computer";
     /// A model card (a group).
@@ -156,6 +155,9 @@ pub mod names {
     pub const ATTACH_IMAGE: &str = "Attach an image";
     /// A block's handle in the gutter (a click copies it).
     pub const COPY_REFERENCE: &str = "Copy reference {handle}";
+    /// A block's menu items: copy its handle, quote it in the composer.
+    pub const COPY_REFERENCE_ITEM: &str = "Copy reference";
+    pub const QUOTE_IN_REPLY: &str = "Quote in reply";
     /// A reference chip in prose (a link).
     pub const REFERENCE: &str = "{target}, reference";
     /// The new-session state's profile choice (a radio group).
@@ -258,7 +260,7 @@ pub mod names {
     pub const WATERFALL: &str = "Requests of this session";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 153] = [
+    pub const ALL: [&str; 154] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -375,10 +377,9 @@ pub mod names {
         FORGET_CONFIRMATIONS,
         STEPPER,
         LOCAL_MODELS_VIEW,
-        INSTALLED,
-        CATALOG,
-        DOWNLOADS,
-        RUNNING,
+        LIBRARY,
+        DISCOVER,
+        ACTIVITY,
         THIS_COMPUTER,
         MODEL_CARD,
         PROVIDER,
@@ -388,6 +389,8 @@ pub mod names {
         IMAGE,
         ATTACH_IMAGE,
         COPY_REFERENCE,
+        COPY_REFERENCE_ITEM,
+        QUOTE_IN_REPLY,
         REFERENCE,
         PROFILE,
         FORK_FROM_HERE,
@@ -499,15 +502,7 @@ mod tests {
             ]
         );
         let tabs: Vec<&str> = ModelsTab::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(
-            tabs,
-            [
-                names::INSTALLED,
-                names::CATALOG,
-                names::DOWNLOADS,
-                names::RUNNING
-            ]
-        );
+        assert_eq!(tabs, [names::LIBRARY, names::DISCOVER, names::ACTIVITY]);
         assert_eq!(chatgpt::CARD_TITLE, names::USE_CHATGPT_PLAN);
         assert_eq!(
             names::fill(names::STEPPER, &[("n", "1")]),

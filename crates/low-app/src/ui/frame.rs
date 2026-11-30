@@ -157,7 +157,7 @@ pub fn shortcuts(ctx: &Context, model: &AppModel, cache: &mut UiCache) -> Vec<Ui
         sidebar::focus_search(cache);
     }
     if key(cmd_shift, Key::M) {
-        out.push(UiAction::OpenModels(ModelsView::Installed));
+        out.push(UiAction::OpenModels(ModelsView::Library));
     }
     if key(cmd, Key::Comma) {
         out.push(UiAction::OpenSettings(SettingsSection::General));
@@ -582,8 +582,8 @@ pub fn problem_action(
     use low_view::palette::Step;
     match a {
         ProblemAction::RunModel(id) => out.push(UiAction::Models(ModelsAction::Run(id))),
-        ProblemAction::OpenModels => out.push(UiAction::OpenModels(ModelsView::Installed)),
-        ProblemAction::OpenCatalog => out.push(UiAction::OpenModels(ModelsView::Catalog)),
+        ProblemAction::OpenModels => out.push(UiAction::OpenModels(ModelsView::Library)),
+        ProblemAction::OpenCatalog => out.push(UiAction::OpenModels(ModelsView::Discover)),
         ProblemAction::ChooseModel => {
             out.push(UiAction::Palette(PaletteAction::Open(Some(Step::Model))))
         }
@@ -889,7 +889,7 @@ fn chat_area(
                         for r in s.view.take_requests() {
                             match r {
                                 SessionRequest::ManageModels => {
-                                    out.push(UiAction::OpenModels(ModelsView::Installed))
+                                    out.push(UiAction::OpenModels(ModelsView::Library))
                                 }
                                 // One rewind dialog per session: its inspector's.
                                 SessionRequest::Rewind { to, text } => {
@@ -902,6 +902,10 @@ fn chat_area(
                                 SessionRequest::Problem(a) => {
                                     problem_action(model, cache, Some(&mut *s), a, out)
                                 }
+                                SessionRequest::Fork { item } => out.push(UiAction::ForkSession {
+                                    id: id.clone(),
+                                    at: item,
+                                }),
                             }
                         }
                     }

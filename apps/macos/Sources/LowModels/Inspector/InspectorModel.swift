@@ -100,6 +100,9 @@ public enum DiffLoad: Equatable, Sendable {
     /// The view prefs (W, trim, review mode's layout) where no window keeps them: the
     /// window's `WindowModel.review` wins when there is one.
     public var reviewPrefs = ReviewPrefs()
+    /// The host answers: while it does not, Keep, Revert and Send are disabled with the
+    /// reason (D2-18). The app keeps it in step with its connection to the host.
+    public var connected = true
 
     // MARK: Plan
 

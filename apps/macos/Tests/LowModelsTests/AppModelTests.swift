@@ -398,6 +398,26 @@ struct AppModelShellTests {
         #expect(picker.asked == 1)
     }
 
+    @Test("a new session starts as the profile chosen; Fork asks the host for the fork")
+    func profilesAndFork() async throws {
+        let host = twoSessions()
+        host.fake.replyHarness()
+        host.fake.on(RPC.SessionsFork.self) { _ in
+            SessionRow(id: "s1-fork", title: "Fork", model: "m", turns: 1, updated: 0, status: .idle)
+        }
+        let app = await app(host)
+        #expect(app.profiles.map(\.id) == ["code", "general", "research"])
+        app.newProfile = "research"
+        await app.newSession(in: api)
+        #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == "research")
+        app.newProfile = "code"
+        await app.newSession(in: api)
+        #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == nil)
+        await app.fork("s1", at: 4)
+        let fork = try #require(host.fake.params(of: "sessions.fork").first)
+        #expect(fork["id"] == "s1" && fork["project"] == "api" && fork["at"] == 4)
+    }
+
     @Test("archiving offers Undo; a working session asks first")
     func archiving() async throws {
         let host = twoSessions()

@@ -22,10 +22,18 @@ use std::path::Path;
 /// Apply one request from outside the app.
 pub(crate) fn reduce(m: &mut AppModel, request: ExternalRequest) -> Vec<Effect> {
     let ExternalRequest::Open {
-        project, session, ..
+        project,
+        session,
+        at,
+        ..
     } = request
     else {
         return Vec::new();
+    };
+    // `low://session/<id>#6.3`: the session view scrolls to the block once it shows.
+    m.reveal = match (&session, at) {
+        (Some(id), Some(handle)) => Some((id.clone(), handle)),
+        _ => None,
     };
     match (session, project) {
         (Some(id), folder) => open_session(m, folder.as_deref(), id),

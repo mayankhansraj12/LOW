@@ -3,8 +3,9 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The model manager (ui-spec 6.5): this computer, then one of four views, Installed,
-/// Catalog, Downloads and Running, from the model overview and the jobs. (Package S7.)
+/// The model manager (ui-spec 6.5): this computer, then one of three views, Library (the
+/// installed and running models), Discover (the catalog) and Activity (downloads, loads
+/// and benchmarks), from the model overview and the jobs (plan-frontier 5.4).
 ///
 /// The overview and the jobs live in a `JobsModel`, which the sidebar foot shows too. The
 /// manager makes its own unless it is given the app's (`init(client:env:jobs:)`).
@@ -15,19 +16,29 @@ import Observation
 /// and writes its speeds to config.toml) and Remove… (`models.delete` with the file, after
 /// the app's question). Running shows each server's log (`server.log`).
 @MainActor @Observable public final class ModelsModel: AppPart {
-    /// The four views of the page.
+    /// The three views of the page (`low_view::app::ModelsView`).
     public enum Tab: String, CaseIterable, Codable, Hashable, Sendable {
-        case installed
-        case catalog
-        case downloads
-        case running
+        case library
+        case discover
+        case activity
 
         public var label: String {
             switch self {
-            case .installed: "Installed"
-            case .catalog: "Catalog"
-            case .downloads: "Downloads"
-            case .running: "Running"
+            case .library: "Library"
+            case .discover: "Discover"
+            case .activity: "Activity"
+            }
+        }
+
+        /// A view remembered by an earlier version keeps its place: Installed and Running
+        /// are Library, Catalog is Discover, Downloads is Activity.
+        public init(from decoder: any Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            switch raw {
+            case "installed", "running": self = .library
+            case "catalog": self = .discover
+            case "downloads": self = .activity
+            default: self = Tab(rawValue: raw) ?? .library
             }
         }
     }
@@ -88,7 +99,7 @@ import Observation
         self.env = env
         self.jobs = jobs ?? JobsModel(client: client, env: env)
         ownsJobs = jobs == nil
-        tab = env.defaults.value(Tab.self, forKey: Self.tabKey) ?? .installed
+        tab = env.defaults.value(Tab.self, forKey: Self.tabKey) ?? .library
     }
 
     public var overview: ModelsOverview? { jobs.overview }
@@ -169,10 +180,9 @@ import Observation
     public func count(_ tab: Tab) -> Int? {
         let n: Int
         switch tab {
-        case .installed: n = overview?.installed.count ?? 0
-        case .catalog: return nil
-        case .downloads: n = jobs.downloads.filter { $0.state != .finished }.count
-        case .running: n = overview?.running.count ?? 0
+        case .library: n = overview?.installed.count ?? 0
+        case .discover: return nil
+        case .activity: n = jobs.downloads.filter { $0.state != .finished }.count
         }
         return n > 0 ? n : nil
     }
@@ -182,7 +192,7 @@ import Observation
         guard let overview else { return [] }
         return overview.installed.map { installed in
             let server = overview.running.first { $0.model == installed.id }
-            return card(installed, server: server, on: .installed)
+            return card(installed, server: server, details: true)
         }
     }
 
@@ -191,7 +201,7 @@ import Observation
         guard let overview else { return [] }
         return overview.running.map { server in
             if let installed = overview.installed.first(where: { $0.id == server.model }) {
-                return card(installed, server: server, on: .running)
+                return card(installed, server: server, details: false)
             }
             // A server of a model this config does not list (another LOW started it).
             let model = JobsModel.localPrefix + server.model
@@ -213,7 +223,8 @@ import Observation
         jobs.defaultModel == model
     }
 
-    private func card(_ installed: InstalledModel, server: RunningServer?, on tab: Tab) -> Card {
+    /// - Parameter details: a running model's card offers Details (the installed list's).
+    private func card(_ installed: InstalledModel, server: RunningServer?, details: Bool) -> Card {
         let isDefault = isDefault(installed.model)
         var facts = ["\(ModelsFormat.bytes(installed.bytes)) \(ModelsWords.onDisk)"]
         var actions: [Card.Action]
@@ -221,7 +232,7 @@ import Observation
         var state: Card.State = server == nil ? .stopped : .running
         if let server {
             facts += Card.serverFacts(server, ctx: installed.ctx)
-            actions = [.stop, .benchmark] + (tab == .installed ? [.details] : [])
+            actions = [.stop, .benchmark] + (details ? [.details] : [])
         } else if case .loading = local {
             // Cancel stops the load.
             state = .loading
@@ -268,7 +279,8 @@ import Observation
     /// A card's button.
     public func perform(_ action: Card.Action, on card: Card) async {
         switch action {
-        case .details: tab = .running
+        // MAC-MODELS opens the detail panel; until then Details shows the Library.
+        case .details: tab = .library
         case .makeDefault: await makeDefault(card.id)
         case .run, .tryAgain: await run(card.id)
         case .stop:

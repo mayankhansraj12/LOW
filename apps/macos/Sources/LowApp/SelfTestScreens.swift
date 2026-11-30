@@ -201,7 +201,7 @@ extension SelfTest {
 
     /// The model manager's Downloads with a download paused at 40 percent.
     func modelsCase() async -> SelfTestCase {
-        model.openModels(on: .downloads)
+        model.openModels(on: .activity)
         try? await Task.sleep(for: Self.settle)
         // A paused download needs no network: the job the host would send for one.
         let now = Int(Date().timeIntervalSince1970)
@@ -214,7 +214,7 @@ extension SelfTest {
                     total: total, started: now, updated: now))
         ])
         try? await Task.sleep(for: Self.settle)
-        guard model.route == .models, model.models.tab == .downloads else {
+        guard model.route == .models, model.models.tab == .activity else {
             return SelfTestCase(name: "models", problem: "the model manager did not open")
         }
         guard model.models.downloads.contains(where: { $0.state == .paused }) else {

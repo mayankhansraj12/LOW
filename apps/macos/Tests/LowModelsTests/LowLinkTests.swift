@@ -32,4 +32,13 @@ struct LowLinkTests {
         #expect(LowLink.request("/Users/demo/code") == nil)
         #expect(LowLink.request("lowfolder") == nil)
     }
+
+    @Test("a session link keeps the handle it ends in, as the egui app's does")
+    func handles() {
+        #expect(
+            LowLink.request("low://session/20261127-0915-k3f9aq#6.3")
+                == .open(session: SessionID("20261127-0915-k3f9aq"), at: "#6.3"))
+        #expect(LowLink.request("low://session/abc#nope") == .open(session: SessionID("abc")))
+        #expect(LowLink.request("low://project/%2Fwork#6.3") == .open(project: "/work"))
+    }
 }

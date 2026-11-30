@@ -39,9 +39,9 @@ extension AppModel {
         case .runModel(let local):
             await runModel(local)
         case .openModels:
-            openModels(on: .installed)
+            openModels(on: .library)
         case .openCatalog:
-            openModels(on: .catalog)
+            openModels(on: .discover)
         case .chooseModel:
             await request(.chooseModel)
         case .continueTurn:

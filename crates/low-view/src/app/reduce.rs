@@ -291,7 +291,7 @@ pub(super) fn new_session_with(
         return Vec::new();
     }
     let req = OpenSession::New {
-        profile: None,
+        profile: m.new_session_profile.clone(),
         project,
         model,
     };
@@ -427,6 +427,33 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             Some(p) => new_session(m, p),
             None => vec![Effect::PickFolder],
         },
+        UiAction::SetNewProfile(profile) => {
+            // The default's own id is the same as none: the host picks it.
+            m.new_session_profile = profile.filter(|p| *p != m.default_profile);
+            Vec::new()
+        }
+        UiAction::NewScratchSession => {
+            if m.engine.is_down() {
+                return Vec::new();
+            }
+            vec![Effect::Scratch]
+        }
+        UiAction::ForkSession { id, at } => match m.project_of(&id).cloned() {
+            Some(project) if !m.engine.is_down() => vec![Effect::Fork { project, id, at }],
+            Some(_) => Vec::new(),
+            None => {
+                m.toast(
+                    Level::Error,
+                    "Could not fork the session: it is not saved yet",
+                );
+                Vec::new()
+            }
+        },
+        UiAction::PlanModel { model, ctx } => vec![Effect::PlanModel {
+            model,
+            ctx,
+            kv: None,
+        }],
         UiAction::OpenFolder => vec![Effect::PickFolder],
         UiAction::AddProject => {
             m.after_add = Some(AfterAdd::Toast);
@@ -1099,6 +1126,55 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             Vec::new()
         }
         Outcome::ModelRows(rows) => super::models::rows_loaded(m, rows),
+        Outcome::Forked { from, result } => match result {
+            Ok(meta) => {
+                let Some(project) = m.project_of(&from).cloned() else {
+                    return Vec::new();
+                };
+                let list = m.sessions.entry(project.clone()).or_default();
+                list.retain(|s| s.id != meta.id);
+                let id = meta.id.clone();
+                list.insert(0, meta);
+                select(m, project, id)
+            }
+            Err(e) => {
+                m.toast(Level::Error, format!("Could not fork the session: {e}"));
+                Vec::new()
+            }
+        },
+        Outcome::Profiles { profiles, default } => {
+            m.profiles = profiles;
+            m.default_profile = default;
+            if m.new_session_profile
+                .as_ref()
+                .is_some_and(|p| !m.profiles.iter().any(|x| &x.id == p))
+            {
+                m.new_session_profile = None;
+            }
+            Vec::new()
+        }
+        Outcome::Skills { project, skills } => {
+            m.skills = skills;
+            m.skills_project = project;
+            Vec::new()
+        }
+        Outcome::ModelPlan { model, ctx, plan } => {
+            m.model_plan = Some(super::model::ModelPlan { model, ctx, plan });
+            Vec::new()
+        }
+        Outcome::Scratch(Ok(project)) => {
+            let id = project.id.clone();
+            m.projects.retain(|p| p.id != id);
+            m.projects.insert(0, project);
+            new_session(m, id)
+        }
+        Outcome::Scratch(Err(e)) => {
+            m.toast(
+                Level::Error,
+                format!("Could not make a scratch folder: {e}"),
+            );
+            Vec::new()
+        }
         Outcome::Unfinished(list) => {
             m.models.unfinished(&list);
             Vec::new()
@@ -1206,7 +1282,14 @@ mod tests {
     fn workspace() -> AppModel {
         let mut m = AppModel::new(true);
         let fx = m.start(&SavedState::default());
-        assert_eq!(fx, [Effect::LoadProjects, Effect::LoadModelRows]);
+        assert_eq!(
+            fx,
+            [
+                Effect::LoadProjects,
+                Effect::LoadModelRows,
+                Effect::LoadProfiles
+            ]
+        );
         let fx = done(
             &mut m,
             Outcome::Projects(vec![project("a", "alpha"), project("b", "beta")]),
@@ -1289,6 +1372,7 @@ mod tests {
             [
                 Effect::LoadProjects,
                 Effect::LoadModelRows,
+                Effect::LoadProfiles,
                 Effect::Open(resume_req("b", "b1"))
             ]
         );
@@ -1365,6 +1449,78 @@ mod tests {
         let side = m.sidebar();
         assert_eq!(side[1].sessions[0].id, sid("new1"));
         assert!(side[1].sessions[0].active);
+    }
+
+    #[test]
+    fn a_new_session_starts_as_the_profile_chosen_and_a_fork_opens_when_made() {
+        let mut m = workspace();
+        done(
+            &mut m,
+            Outcome::Profiles {
+                profiles: ["code", "research"]
+                    .map(|id| low_types::ProfileInfo {
+                        id: id.into(),
+                        name: id.into(),
+                        about: String::new(),
+                        builtin: true,
+                        default_mode: None,
+                        tools: Vec::new(),
+                    })
+                    .to_vec(),
+                default: "code".into(),
+            },
+        );
+        ui(&mut m, UiAction::SetNewProfile(Some("research".into())));
+        let fx = ui(&mut m, UiAction::NewSession(Some(pid("a"))));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::Open(OpenSession::New { profile: Some(p), .. })] if p == "research"
+        ));
+        // The default's own id is the same as none.
+        ui(&mut m, UiAction::SetNewProfile(Some("code".into())));
+        assert_eq!(m.new_session_profile, None);
+        // Fork: the host makes it, then it is listed first and selected.
+        let fx = ui(
+            &mut m,
+            UiAction::ForkSession {
+                id: sid("a1"),
+                at: Some(low_types::ItemId(4)),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Fork {
+                project: pid("a"),
+                id: sid("a1"),
+                at: Some(low_types::ItemId(4)),
+            }]
+        );
+        let fx = done(
+            &mut m,
+            Outcome::Forked {
+                from: sid("a1"),
+                result: Ok(meta("a1-fork", "Fork of a1")),
+            },
+        );
+        assert_eq!(m.sessions[&pid("a")][0].id, sid("a1-fork"));
+        assert!(!fx.is_empty(), "the fork opens");
+        let fx = done(
+            &mut m,
+            Outcome::Forked {
+                from: sid("a1"),
+                result: Err("no such item".into()),
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(m.toasts.iter().any(|t| t.text.contains("Could not fork")));
+        // A scratch folder becomes a project, and a session starts there.
+        assert_eq!(ui(&mut m, UiAction::NewScratchSession), [Effect::Scratch]);
+        let fx = done(&mut m, Outcome::Scratch(Ok(project("s1", "Scratch 1"))));
+        assert_eq!(m.projects[0].id, pid("s1"));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::Open(OpenSession::New { .. })]
+        ));
     }
 
     #[test]
@@ -2306,8 +2462,8 @@ mod tests {
         assert_eq!(m.route, Route::Settings(SettingsSection::Keybindings));
         ui(&mut m, UiAction::LeaveRoute);
         assert_eq!(m.route, Route::Workspace);
-        ui(&mut m, UiAction::OpenModels(ModelsView::Running));
-        assert_eq!(m.route, Route::Models(ModelsView::Running));
+        ui(&mut m, UiAction::OpenModels(ModelsView::Library));
+        assert_eq!(m.route, Route::Models(ModelsView::Library));
         ui(
             &mut m,
             UiAction::SelectSession {

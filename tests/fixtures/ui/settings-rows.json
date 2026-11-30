@@ -77,6 +77,48 @@
       "control": {
         "choices": [
           {
+            "label": "Code",
+            "value": "code"
+          },
+          {
+            "label": "General",
+            "value": "general"
+          },
+          {
+            "label": "Research",
+            "value": "research"
+          }
+        ],
+        "kind": "picker"
+      },
+      "default": "code",
+      "detail": "Each new session can choose its own before its first message.",
+      "id": "profiles.default",
+      "label": "New sessions start as",
+      "section": "general",
+      "store": {
+        "config": "profiles.default"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "detail": "Each search asks first unless you allow it. Local models never search.",
+      "id": "tools.web_search",
+      "label": "Let cloud models search the web",
+      "section": "general",
+      "store": {
+        "config": "tools.web_search"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
             "label": "Enter",
             "value": "enter"
           },

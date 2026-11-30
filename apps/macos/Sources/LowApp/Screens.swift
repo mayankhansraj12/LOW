@@ -161,9 +161,9 @@ enum Screens {
             })
         // 6. The model manager.
         for (name, tab) in [
-            ("mac-models-installed", ModelsModel.Tab.installed),
-            ("mac-models-downloads", .downloads), ("mac-models-discover", .catalog),
-            ("mac-light-models-installed", .installed),
+            ("mac-models-installed", ModelsModel.Tab.library),
+            ("mac-models-downloads", .activity), ("mac-models-discover", .discover),
+            ("mac-light-models-installed", .library),
         ] {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(

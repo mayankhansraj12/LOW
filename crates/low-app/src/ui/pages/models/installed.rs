@@ -42,7 +42,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
                 .secondary("Add a .gguf file…", &mut add),
         );
         if browse {
-            out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Catalog)));
+            out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Discover)));
         }
         if add {
             out.push(UiAction::Models(ModelsAction::AddFile));

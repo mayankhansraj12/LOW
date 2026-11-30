@@ -109,6 +109,9 @@ pub enum SessionRequest {
     Problem(ProblemAction),
     /// A toast: "3 files were left out" after a drop of more than ten.
     Toast(String),
+    /// "Fork from here" on a transcript item, or `/fork` (all of it: `None`): a new
+    /// session from this one's log up to and including `item`.
+    Fork { item: Option<low_types::ItemId> },
 }
 
 impl SessionUi {
@@ -477,15 +480,12 @@ impl SessionUi {
             }
             Some(UiCommand::Theme(Some(name))) => self.set_theme(&name),
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
-            // Settings › Skills and "Fork from here" come with the app lanes (F5-04, F5-08).
+            // Settings › Skills comes with the app lanes (F5-04).
             Some(UiCommand::Skills) => self.state.note(
                 Level::Info,
                 "the skills list is coming to Settings › Skills",
             ),
-            Some(UiCommand::Fork) => self.state.note(
-                Level::Info,
-                "forking a session is coming with \"Fork from here\"",
-            ),
+            Some(UiCommand::Fork) => self.requests.push(SessionRequest::Fork { item: None }),
             None => {
                 if self.state.busy {
                     self.state.note(

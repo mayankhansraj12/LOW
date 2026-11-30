@@ -88,7 +88,7 @@ fn head(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                 .iter()
                 .zip(counts)
                 .map(|(t, n)| match n {
-                    Some(n) if *t != ModelsTab::Catalog => Segment::new(t.label()).count(n),
+                    Some(n) if *t != ModelsTab::Discover => Segment::new(t.label()).count(n),
                     _ => Segment::new(t.label()),
                 })
                 .collect();
@@ -122,11 +122,21 @@ fn body(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiActi
                     ui.spacing_mut().item_spacing.x = gap_x;
                     ui.spacing_mut().item_spacing.y = BLOCK_GAP;
                     machine_card(ui, &model.models, out);
+                    // Until EGUI-MODELS draws the Library of plan-frontier 5.4, it is the
+                    // installed list with the running servers under it.
                     match model.models.tab {
-                        ModelsTab::Installed => installed::show(ui, model, cache, out),
-                        ModelsTab::Catalog => catalog::show(ui, &model.models, out),
-                        ModelsTab::Downloads => downloads::show(ui, &model.models, out),
-                        ModelsTab::Running => running::show(ui, model, out),
+                        ModelsTab::Library => {
+                            installed::show(ui, model, cache, out);
+                            if model
+                                .models
+                                .overview()
+                                .is_some_and(|o| !o.running.is_empty())
+                            {
+                                running::show(ui, model, out);
+                            }
+                        }
+                        ModelsTab::Discover => catalog::show(ui, &model.models, out),
+                        ModelsTab::Activity => downloads::show(ui, &model.models, out),
                     }
                 });
             });
@@ -385,7 +395,7 @@ fn model_card_body(
                     if details {
                         buttons.push((
                             Button::new("Details").small().icon(Icon::ChevronRight),
-                            Some(ModelsAction::Tab(ModelsTab::Running)),
+                            Some(ModelsAction::Tab(ModelsTab::Library)),
                         ));
                     }
                 }

@@ -72,7 +72,7 @@ struct ModelsViewTests {
 
         host.reply(RPC.ServerLog.self, with: ServerLog(lines: ["main: server is listening"]))
         await models.loadLogs()
-        let running = outline(models, .running)
+        let running = outline(models, .library)
         #expect(running.suffix(2) == ["group | Server log", "button | Open the log file"])
     }
 
@@ -82,14 +82,14 @@ struct ModelsViewTests {
 
         // First run: nothing installed, two downloads kept from before.
         #expect(
-            outline(models, .installed)
+            outline(models, .library)
                 == head("Installed") + machine + [
                     "group | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer.",
                     "button | Browse the catalog", "button | Add a .gguf file…",
                     files,
                 ])
         #expect(
-            outline(models, .catalog)
+            outline(models, .discover)
                 == head("Catalog") + machine + [
                     "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits",
                     "button | Download",
@@ -101,9 +101,9 @@ struct ModelsViewTests {
                     "button | Show",
                     files,
                 ])
-        #expect(outline(models, .downloads) == head("Downloads") + machine + failed + paused)
+        #expect(outline(models, .activity) == head("Downloads") + machine + failed + paused)
         #expect(
-            outline(models, .running)
+            outline(models, .library)
                 == head("Running") + machine + [
                     "group | No model is running | A local model starts when a session needs it.",
                     "button | Show installed models",
@@ -116,14 +116,14 @@ struct ModelsViewTests {
         await host.settle()
         await models.jobs.settle()
         #expect(
-            outline(models, .installed)
+            outline(models, .library)
                 == head("Installed") + machine + [
                     running, "button | Stop", "button | Benchmark", "button | Details", memory,
                     "button | Add from Hugging Face…", "button | Add a .gguf file…",
                     files,
                 ])
         #expect(
-            outline(models, .catalog).prefix(head("Catalog").count + machine.count + 2)
+            outline(models, .discover).prefix(head("Catalog").count + machine.count + 2)
                 == ArraySlice(
                     head("Catalog") + machine + [
                         "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits, Installed",
@@ -132,18 +132,18 @@ struct ModelsViewTests {
         let finished =
             "row | granite-4.2-3b-Q4_K_M.gguf | Finished · 2.0 GB · added as local/granite-4.2-3b"
         #expect(
-            outline(models, .downloads)
+            outline(models, .activity)
                 == head("Downloads") + machine + failed + paused + [
                     finished, "button | Clear finished",
                 ])
         #expect(
-            outline(models, .running)
+            outline(models, .library)
                 == head("Running") + machine + [
                     running, "button | Stop", "button | Benchmark", memory,
                 ])
 
         // With a way to start a session, a finished download offers one.
-        models.tab = .downloads
+        models.tab = .activity
         let withSession = ModelsOutline.page(models, canStartSession: true).map(\.description)
         #expect(withSession.contains("button | Start a session"))
     }
@@ -246,13 +246,13 @@ struct ModelsViewTests {
         // selected while it is open.
         let app = AppModel(client: FakeHost(), env: .testing())
         #expect(app.route == .workspace)
-        SidebarFooter.open(.running, in: app)
-        #expect(app.route == .models && app.models.tab == .running)
+        SidebarFooter.open(.library, in: app)
+        #expect(app.route == .models && app.models.tab == .library)
         app.route = .workspace
         SidebarFooter.open(nil, in: app)
-        #expect(app.route == .models && app.models.tab == .running)
-        SidebarFooter.open(.downloads, in: app)
-        #expect(app.models.tab == .downloads)
+        #expect(app.route == .models && app.models.tab == .library)
+        SidebarFooter.open(.activity, in: app)
+        #expect(app.models.tab == .activity)
         #expect(
             lines(app.route).suffix(3) == [
                 "button | Local models | selected", "button | Usage", "button | Settings",
@@ -299,7 +299,7 @@ struct ModelsViewTests {
     func sidebarToggle() async throws {
         let (_, models) = try await manager()
         let toggle = "toggle button | Sidebar | pressed"
-        #expect(outline(models, .installed).first == "heading | Local models")
+        #expect(outline(models, .library).first == "heading | Local models")
         #expect(
             ModelsOutline.page(models, sidebar: true).map(\.description).prefix(2)
                 == [toggle, "heading | Local models"])

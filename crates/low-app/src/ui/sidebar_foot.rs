@@ -65,7 +65,7 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                 let stop = foot.stop.is_some();
                 let row = model_row(ui, &foot.name, foot.line, stop);
                 if row.clicked() {
-                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Running)));
+                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Library)));
                 }
                 if let Some(id) = &foot.stop {
                     stop_button(ui, model, row.rect, id, out);
@@ -74,7 +74,7 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
             let (rows, more) = s.foot_downloads();
             for d in rows {
                 if download_row(ui, d).clicked() {
-                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Downloads)));
+                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Activity)));
                 }
             }
             if more > 0 {
@@ -84,7 +84,7 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                     format!("{more} more downloads")
                 };
                 if more_row(ui, &words).clicked() {
-                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Downloads)));
+                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Activity)));
                 }
             }
             let models = NavRow::new(Icon::Chip, names::LOCAL_MODELS)

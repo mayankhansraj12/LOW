@@ -27,6 +27,10 @@ pub struct Started {
     pub folder: Option<PathBuf>,
     pub resume: Option<SessionId>,
     pub owned_server: Option<String>,
+    /// A block of the resumed session a link names (`low://session/<id>#6.3`): the
+    /// transcript scrolls to it and opens it. Only this process reads it: a link handed
+    /// to an app that already runs opens the session at its end.
+    pub at: Option<String>,
 }
 
 impl Started {
@@ -37,6 +41,17 @@ impl Started {
             self.resume.clone(),
             self.owned_server.clone(),
         )
+    }
+
+    /// The request as this app takes it at start-up, the handle included.
+    pub fn request(&self) -> Option<ExternalRequest> {
+        let mut request = self.message().request()?;
+        if let ExternalRequest::Open { at, session, .. } = &mut request
+            && session.is_some()
+        {
+            at.clone_from(&self.at);
+        }
+        Some(request)
     }
 }
 
@@ -71,9 +86,14 @@ pub fn forward(rt: &tokio::runtime::Runtime, paths: &Paths, started: &Started) -
 
 /// Serve one message from another process in this app.
 pub fn serve(host: &Host, bus: &Bus, raise: &Raise, msg: IpcMsg) -> IpcReply {
-    let Some(request) = msg.request() else {
-        return IpcReply::ok(APP);
-    };
+    match msg.request() {
+        Some(request) => serve_request(host, bus, raise, request),
+        None => IpcReply::ok(APP),
+    }
+}
+
+/// Serve a request as if another process had sent it (this app's own start-up link).
+pub fn serve_request(host: &Host, bus: &Bus, raise: &Raise, request: ExternalRequest) -> IpcReply {
     if let ExternalRequest::Open {
         project,
         owned_server,
@@ -131,7 +151,8 @@ pub const SCHEME: &str = "low";
 /// same way ([`forward`]).
 ///
 /// - `low://open?project=<path>&session=<id>`: either or both (percent-encoded).
-/// - `low://session/<id>`, `low://project/<path>`.
+/// - `low://session/<id>`, `low://project/<path>`; a session link may end in a block's
+///   handle, `#6.3` (`low_types::Handle`), which [`Started::at`] keeps.
 /// - `low://` or anything else of the scheme: the window only.
 ///
 /// `None`: not a `low:` link at all.
@@ -142,8 +163,15 @@ pub fn link(url: &str) -> Option<Started> {
     }
     let rest = rest.trim_start_matches('/');
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let path = path.split('#').next().unwrap_or("").trim_end_matches('/');
+    let (path, fragment) = path.split_once('#').unwrap_or((path, ""));
+    let path = path.trim_end_matches('/');
     let mut out = Started::default();
+    // `#6.3`: a handle as `low_types::Handle` reads it; anything else is left out.
+    let fragment = fragment.trim_start_matches('#');
+    out.at = fragment
+        .parse::<low_types::Handle>()
+        .ok()
+        .map(|h| h.to_string());
     let mut project = None;
     let mut session = None;
     match path.split_once('/') {
@@ -159,6 +187,9 @@ pub fn link(url: &str) -> Option<Started> {
             }
         }
         _ => {}
+    }
+    if session.is_none() {
+        out.at = None;
     }
     out.folder = project.filter(|p| !p.trim().is_empty()).map(PathBuf::from);
     // A session id is letters, digits, `-` and `_` (`20261127-0915-k3f9aq`).
@@ -205,7 +236,23 @@ mod tests {
             folder: folder.map(PathBuf::from),
             resume: resume.map(|s| SessionId(s.into())),
             owned_server: None,
+            at: None,
         })
+    }
+
+    #[test]
+    fn a_session_link_keeps_the_handle_it_ends_in() {
+        let s = link("low://session/20261127-0915-k3f9aq#6.3").unwrap();
+        assert_eq!(s.resume, Some(SessionId("20261127-0915-k3f9aq".into())));
+        assert_eq!(s.at.as_deref(), Some("#6.3"));
+        match s.request() {
+            Some(ExternalRequest::Open { at, .. }) => assert_eq!(at.as_deref(), Some("#6.3")),
+            other => panic!("{other:?}"),
+        }
+        // Not a handle, or no session to put it in: left out.
+        assert_eq!(link("low://session/abc#nope").unwrap().at, None);
+        assert_eq!(link("low://project/%2Fwork#6.3").unwrap().at, None);
+        assert_eq!(link("low://session/abc").unwrap().at, None);
     }
 
     #[test]

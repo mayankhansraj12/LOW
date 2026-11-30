@@ -370,10 +370,9 @@ impl Gallery {
                 names::LOCAL_MODELS_VIEW,
                 &mut self.manager_view,
                 [
-                    Segment::new(names::INSTALLED).count(3),
-                    Segment::new(names::CATALOG),
-                    Segment::new(names::DOWNLOADS).count(1),
-                    Segment::new(names::RUNNING).enabled(false),
+                    Segment::new(names::LIBRARY).count(3),
+                    Segment::new(names::DISCOVER),
+                    Segment::new(names::ACTIVITY).count(1),
                 ],
             ));
             let mut v = 1;

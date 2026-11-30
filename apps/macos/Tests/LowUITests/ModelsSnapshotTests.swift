@@ -41,7 +41,7 @@ struct ModelsSnapshotTests {
         for event in try Fixture.named("jobs_pull").events().prefix(3) {
             models.jobs.apply(event)
         }
-        for tab in [ModelsModel.Tab.installed, .catalog] {
+        for tab in [ModelsModel.Tab.library, .discover] {
             models.tab = tab
             try write(page(models), "during-\(tab)")
         }

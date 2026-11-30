@@ -935,7 +935,7 @@ impl Screens {
                 (shows_first && shell.view(&other)?.state.busy).then_some(true)
             }
             (Case::Models, 0) => {
-                shell.dispatch(AppAction::Ui(UiAction::OpenModels(ModelsView::Downloads)));
+                shell.dispatch(AppAction::Ui(UiAction::OpenModels(ModelsView::Activity)));
                 Some(false)
             }
             (Case::Models, 1) => {

@@ -45,16 +45,18 @@ public enum ModelsOutline {
             return out + (model.isLooking ? [Skeleton.descriptor] : [])
         }
         switch model.tab {
-        case .installed:
+        case .library:
             out += model.activeDownloads.flatMap { download($0, canStartSession: canStartSession) }
             let cards = model.installedCards
             out += cards.isEmpty ? empty(.installed) : cards.flatMap(card) + addButtons
+            // Until MAC-MODELS draws the Library, the running servers follow the cards.
+            if !model.runningCards.isEmpty { out += running(model) }
             out += filesKept(model.modelsFolder)
-        case .catalog:
+        case .discover:
             out += model.catalogRows.flatMap(catalogRow)
             if model.hiddenCount > 0 { out += hiddenRow(model.hiddenCount) }
             out += filesKept(model.modelsFolder)
-        case .downloads:
+        case .activity:
             let downloads = model.downloads
             if downloads.isEmpty {
                 out += empty(.downloads)
@@ -64,7 +66,13 @@ public enum ModelsOutline {
                     out.append(LowButton.descriptor(ModelsWords.clearFinished))
                 }
             }
-        case .running:
+        }
+        return out
+    }
+
+    /// The running servers: a card each, with its log.
+    @MainActor static func running(_ model: ModelsModel) -> [A11yDescriptor] {
+        var out: [A11yDescriptor] = []
             let cards = model.runningCards
             if cards.isEmpty { out += empty(.running) }
             for c in cards {
@@ -76,7 +84,6 @@ public enum ModelsOutline {
                     ]
                 }
             }
-        }
         return out
     }
 
@@ -238,9 +245,16 @@ public enum ModelsOutline {
         ]
     }
 
-    /// The empty state of a view (6.12) and its button.
-    public static func empty(_ tab: ModelsModel.Tab) -> [A11yDescriptor] {
-        switch tab {
+    /// The lists that can be empty, each with its empty state (6.12).
+    public enum Empty: Hashable, Sendable {
+        case installed
+        case downloads
+        case running
+    }
+
+    /// The empty state of a list (6.12) and its button.
+    public static func empty(_ list: Empty) -> [A11yDescriptor] {
+        switch list {
         case .installed:
             [
                 EmptyState.descriptor(ModelsWords.noModels, message: ModelsWords.noModelsText),
@@ -255,8 +269,6 @@ public enum ModelsOutline {
                     ModelsWords.noneRunning, message: ModelsWords.noneRunningText),
                 LowButton.descriptor(ModelsWords.showInstalled),
             ]
-        case .catalog:
-            []
         }
     }
 

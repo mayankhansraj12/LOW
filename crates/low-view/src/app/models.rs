@@ -28,24 +28,18 @@ use std::collections::{BTreeMap, BTreeSet};
 /// both apps show it.
 pub const FINDING: &str = "finding the file that fits this machine";
 
-/// The model manager's four views: the route's [`ModelsView`], by the name this module
-/// uses.
+/// The model manager's three views (plan-frontier 5.4): the route's [`ModelsView`], by
+/// the name this module uses.
 pub type ModelsTab = ModelsView;
 
 impl ModelsView {
-    pub const ALL: [ModelsTab; 4] = [
-        ModelsTab::Installed,
-        ModelsTab::Catalog,
-        ModelsTab::Downloads,
-        ModelsTab::Running,
-    ];
+    pub const ALL: [ModelsTab; 3] = [ModelsTab::Library, ModelsTab::Discover, ModelsTab::Activity];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Installed => "Installed",
-            Self::Catalog => "Catalog",
-            Self::Downloads => "Downloads",
-            Self::Running => "Running",
+            Self::Library => "Library",
+            Self::Discover => "Discover",
+            Self::Activity => "Activity",
         }
     }
 
@@ -619,15 +613,14 @@ impl ModelsState {
         self.downloads.iter().filter(|d| d.is_active())
     }
 
-    /// The counts of the four views: installed models, none, rows that have not
-    /// finished, running servers.
-    pub fn counts(&self) -> [Option<usize>; 4] {
+    /// The counts of the three views: installed models, none, rows that have not
+    /// finished.
+    pub fn counts(&self) -> [Option<usize>; 3] {
         let o = self.overview.as_ref();
         [
             o.map(|o| o.installed.len()),
             None,
             Some(self.downloads.iter().filter(|d| !d.is_finished()).count()),
-            o.map(|o| o.running.len()),
         ]
     }
 
@@ -1265,7 +1258,7 @@ pub(crate) fn queue_event(
     }
     q.holder = holder;
     q.waiting = waiting;
-    if matches!(m.route, Route::Models(ModelsView::Running)) && s.overview.is_some() && !s.loading {
+    if matches!(m.route, Route::Models(ModelsView::Library)) && s.overview.is_some() && !s.loading {
         vec![Effect::LoadModels]
     } else {
         Vec::new()
@@ -1700,19 +1693,19 @@ mod tests {
         let ui = |m: &mut AppModel, a: ModelsAction| m.apply(AppAction::Ui(UiAction::Models(a)));
         // Opening loads the overview and the unfinished downloads, once.
         assert_eq!(
-            ui(&mut m, ModelsAction::Open(ModelsTab::Running)),
+            ui(&mut m, ModelsAction::Open(ModelsTab::Library)),
             [Effect::LoadModels, Effect::LoadDownloads]
         );
-        assert_eq!(m.models.tab, ModelsTab::Running);
-        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Running));
-        assert!(ui(&mut m, ModelsAction::Open(ModelsTab::Downloads)).is_empty());
-        assert_eq!(m.models.tab, ModelsTab::Downloads);
+        assert_eq!(m.models.tab, ModelsTab::Library);
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Library));
+        assert!(ui(&mut m, ModelsAction::Open(ModelsTab::Activity)).is_empty());
+        assert_eq!(m.models.tab, ModelsTab::Activity);
         // The view switch moves the route along; the shell's own way in is the same.
-        ui(&mut m, ModelsAction::Tab(ModelsTab::Catalog));
-        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Catalog));
-        m.apply(AppAction::Ui(UiAction::OpenModels(ModelsTab::Installed)));
-        assert_eq!(m.models.tab, ModelsTab::Installed);
-        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Installed));
+        ui(&mut m, ModelsAction::Tab(ModelsTab::Discover));
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Discover));
+        m.apply(AppAction::Ui(UiAction::OpenModels(ModelsTab::Library)));
+        assert_eq!(m.models.tab, ModelsTab::Library);
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Library));
 
         // A pull onboarding starts has a row too.
         m.apply(AppAction::Done(Outcome::JobStarted {

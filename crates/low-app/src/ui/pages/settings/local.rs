@@ -73,7 +73,7 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     });
     gap(ui);
     if ui.add(Button::new("Open the model manager")).clicked() {
-        p.out.push(UiAction::OpenModels(ModelsView::Installed));
+        p.out.push(UiAction::OpenModels(ModelsView::Library));
     }
 }
 

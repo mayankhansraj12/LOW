@@ -98,12 +98,12 @@ struct ModelsModelTests {
             running: [JobsFixture.server("granite-4.2-3b")])
         let models = ModelsModel(client: JobsFixture.host(overview), env: env)
         await models.jobs.refreshOverview()
-        #expect(models.tab == .installed)
+        #expect(models.tab == .library)
         let card = try #require(models.installedCards.first)
         #expect(card.actions == [.stop, .benchmark, .details])
         await models.perform(.details, on: card)
-        #expect(models.tab == .running)
-        #expect(ModelsModel(client: FakeHost(), env: env).tab == .running)
+        #expect(models.tab == .library)
+        #expect(ModelsModel(client: FakeHost(), env: env).tab == .library)
         #expect(models.runningCards.first?.facts == "1.9 GB on disk · port 51234 · 64K context")
     }
 

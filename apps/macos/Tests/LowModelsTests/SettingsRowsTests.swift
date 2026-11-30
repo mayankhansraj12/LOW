@@ -42,6 +42,8 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         // General
         .set("app.default_view", .choose("Terminal"), "terminal"),
         .set("app.on_start", .choose("Start with a new session"), "new"),
+        .set("profiles.default", .choose("Research"), "research"),
+        .set("tools.web_search", .toggle(false), false),
         .set("app.send_key", .choose("⌘↩"), "mod_enter"),
         .set("app.notify.finished", .toggle(false), false),
         .set("app.notify.needs_user", .toggle(false), false),
@@ -329,6 +331,7 @@ struct SettingsRowsTests {
         ]
         if let group = row.group { out["group"] = .string(group) }
         if let detail = row.detail { out["detail"] = .string(detail) }
+        if let value = row.defaultValue { out["default"] = value }
         if row.eguiOnly {
             out["egui_only"] = true
         } else {

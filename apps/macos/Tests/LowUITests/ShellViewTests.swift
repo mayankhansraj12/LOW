@@ -288,7 +288,7 @@ struct ShellViewTests {
         #expect(app.route == .workspace)
         let session = try #require(app.sessions.model(for: "s1"))
         session.inspector.onOpenModels?()
-        #expect(app.route == .models && app.models.tab == .running)
+        #expect(app.route == .models && app.models.tab == .library)
     }
 
     @Test("Session › Model…, Effort…, Compact… and Rewind Last Turn… reach the session")

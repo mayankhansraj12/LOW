@@ -209,10 +209,10 @@ struct ProblemsTests {
         #expect(host.fake.params(of: "models.run").first?["model"] == "bonsai-2.5-27b")
 
         await app.perform(.openCatalog, for: "s1")
-        #expect(app.route == .models && app.models.tab == .catalog)
+        #expect(app.route == .models && app.models.tab == .discover)
         app.back()
         await app.perform(.openModels, for: "s1")
-        #expect(app.route == .models && app.models.tab == .installed)
+        #expect(app.route == .models && app.models.tab == .library)
         app.back()
 
         await app.perform(.continueTurn, for: "s1")

@@ -35,7 +35,7 @@ struct ComponentsNamesTests {
             ])
         #expect(
             ModelsModel.Tab.allCases.map(\.label) == [
-                A11y.installed, A11y.catalog, A11y.downloads, A11y.running,
+                A11y.library, A11y.discover, A11y.activity,
             ])
         #expect(ModelsWords.viewSwitch == A11y.localModelsView)
         #expect(ModelsWords.thisComputer == A11y.thisComputer)

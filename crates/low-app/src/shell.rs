@@ -465,7 +465,7 @@ impl Shell {
                     ctx,
                 ),
                 InspectorAction::OpenModels => self.apply(
-                    AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
+                    AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Library)),
                     ctx,
                 ),
                 InspectorAction::Mention(reference) => {
@@ -498,7 +498,7 @@ impl Shell {
                             ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", f.display())))
                         }
                         None => self.apply(
-                            AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
+                            AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Library)),
                             ctx,
                         ),
                     }

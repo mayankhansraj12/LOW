@@ -168,14 +168,17 @@ fn model() -> AppModel {
             KeyRow {
                 provider: "anthropic".into(),
                 from: KeyFrom::Keychain,
+                checked: None,
             },
             KeyRow {
                 provider: "openai".into(),
                 from: KeyFrom::Missing,
+                checked: None,
             },
             KeyRow {
                 provider: "openrouter".into(),
                 from: KeyFrom::Env("OPENROUTER_API_KEY".into()),
+                checked: None,
             },
         ],
         accounts: Vec::new(),
@@ -949,6 +952,7 @@ fn a_custom_server_is_removed_with_its_key() {
         keys: vec![KeyRow {
             provider: "lab".into(),
             from: KeyFrom::Keychain,
+            checked: None,
         }],
         accounts: Vec::new(),
         themes: builtin_themes(),
@@ -1026,7 +1030,7 @@ fn back_and_run_setup_again_leave_settings() {
     h.run();
     assert_eq!(
         h.state().model.route,
-        Route::Models(low_view::app::ModelsView::Installed)
+        Route::Models(low_view::app::ModelsView::Library)
     );
     assert!(
         h.state().effects.contains(&Effect::LoadModels),

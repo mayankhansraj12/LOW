@@ -319,7 +319,20 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let allowAll: AllowAllModel
     public var palette: PaletteModel?
     public private(set) var toasts: [Toast] = []
-    public private(set) var host: HostState = .connecting
+    public private(set) var host: HostState = .connecting {
+        didSet {
+            guard host != oldValue else { return }
+            let up = host == .connected
+            for model in sessions.models.values { model.inspector.connected = up }
+        }
+    }
+    /// The profiles a session can start with (`profiles.list`), built-ins first.
+    public private(set) var profiles: [ProfileInfo] = []
+    /// The configured default profile's id (`[profiles] default`).
+    public private(set) var defaultProfile = "code"
+    /// The profile the next new session starts with (the new-session state's choice);
+    /// `nil` is the default.
+    public var newProfile: String?
     public private(set) var engine = EngineHealth()
     /// config.toml does not read, so the host runs on defaults (6.11).
     public internal(set) var configProblem: ConfigProblem?
@@ -413,8 +426,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.transcript.toolSteps = self?.toolSteps ?? .grouped
             let draft = window.draft(for: model.id)
             if !draft.isEmpty { model.composer.draft = draft }
+            model.inspector.connected = self?.host == .connected
             // The Model tab's "Open the model manager", on Running, and "Stop model".
-            model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
+            model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .library) }
             // Its memory bar, KV cache and queue: the overview's running server (D8).
             model.inspector.runningServer = { [weak self] local in
                 self?.jobs.overview?.running.first { $0.model == local }
@@ -425,6 +439,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             }
             model.onOpenInspector = { [weak self, id = model.id] tab in
                 self?.openInspector(on: tab, for: id)
+            }
+            model.onFork = { [weak self, id = model.id] item in
+                Task { await self?.fork(id, at: item) }
             }
             // `/rewind n`, the plan strip, and the model picker.
             model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
@@ -564,6 +581,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             if !everConnected { tellLowMemoryOnce(hello) }
             everConnected = true
             await refreshProjects()
+            await loadProfiles()
             await loadDisplay()
             // The models to choose, once; events keep them current. The overview is the
             // model manager's: it reads every model file, so launch never asks for it.
@@ -670,10 +688,23 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     // MARK: New sessions and projects
 
+    /// The profiles, from `profiles.list`; a host without it keeps the built-in default.
+    public func loadProfiles() async {
+        guard let list = try? await client.profiles() else { return }
+        profiles = list.profiles
+        defaultProfile = list.default
+        if let chosen = newProfile, !profiles.contains(where: { $0.id == chosen }) {
+            newProfile = nil
+        }
+    }
+
     /// "New session" (⌘N): in the project of the selected session, else in the most
     /// recently used one; with no project, the folder chooser first. `model` replaces the
-    /// default model ("Start a session" after a download).
-    public func newSession(in project: ProjectID? = nil, model chosen: String? = nil) async {
+    /// default model ("Start a session" after a download); `profile` the profile chosen in
+    /// the new-session state (`newProfile` when `nil`).
+    public func newSession(
+        in project: ProjectID? = nil, model chosen: String? = nil, profile: String? = nil
+    ) async {
         guard host == .connected else { return }
         let target =
             project ?? selection.flatMap { sidebar.project(of: $0) }
@@ -692,7 +723,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         opening[target, default: 0] += 1
         defer { opening[target, default: 1] -= 1 }
         do {
-            let opened = try await client.openSession(.new(project: target, model: chosen))
+            let asked = (profile ?? newProfile).flatMap { $0 == defaultProfile ? nil : $0 }
+            let opened = try await client.openSession(
+                .new(project: target, model: chosen, profile: asked))
             sessions.markOpened(opened.id)
             sidebar.addOpened(opened.id, project: opened.project, model: opened.model, now: now)
             sidebar.removePlaceholder(placeholder.id)
@@ -700,6 +733,20 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         } catch {
             sidebar.removePlaceholder(placeholder.id)
             if selection == placeholder.id { selection = nil }
+            toast(error)
+        }
+    }
+
+    /// "Fork from here", "Fork" (F5-08): a new session from `id`'s log up to and including
+    /// the item `at` (`nil`: all of it), which opens once the host has made it.
+    public func fork(_ id: SessionID, at item: ItemID? = nil) async {
+        guard host == .connected, let project = sidebar.project(of: id) else { return }
+        do {
+            let row = try await client.forkSession(id, in: project, at: item)
+            await refreshProjects()
+            route = .workspace
+            await select(row.id)
+        } catch {
             toast(error)
         }
     }
@@ -1167,6 +1214,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         if key {
             clockTick += 1
             markSeenIfFinished()
+            // A kept session screen returns without `session.attach`, so the host hears
+            // that it is on screen again here (L-06: its local model pre-warms).
+            if let id = selection, isOnScreen(id), sidebar.row(id)?.status != .finished {
+                Task { try? await client.seen(id) }
+            }
         }
     }
 
@@ -1350,7 +1402,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             route = .workspace
             await newSession()
         case .showDownloads:
-            openModels(on: .downloads)
+            openModels(on: .activity)
         case .insertMessage(let id, let text):
             sessions.model(for: id)?.composer.insertText(text)
         case .useModel(let id, let model):

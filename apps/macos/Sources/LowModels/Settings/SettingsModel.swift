@@ -308,7 +308,7 @@ import Observation
     /// The value a row's control shows.
     public func current(_ row: SettingRow) -> JSONValue? {
         switch row.store {
-        case .config(let key): value(key)
+        case .config(let key): value(key) ?? row.defaultValue
         case .prefsTheme: .string(info.theme.name)
         case .prefsShowThinking: .bool(info.showThinking)
         case .none, .unavailable: nil

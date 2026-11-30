@@ -114,10 +114,9 @@ Search settings
 Forget confirmations
 Step {n} of 3
 Local models view
-Installed
-Catalog
-Downloads
-Running
+Library
+Discover
+Activity
 This computer
 {model id}
 {provider}
@@ -127,6 +126,8 @@ Send now
 Image {file name}
 Attach an image
 Copy reference {handle}
+Copy reference
+Quote in reply
 {target}, reference
 Profile
 Fork from here

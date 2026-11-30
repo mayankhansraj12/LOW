@@ -201,6 +201,10 @@ pub struct Row {
     pub detail: Option<&'static str>,
     pub control: Control,
     pub store: Store,
+    /// What the control shows while config.toml leaves the key out, when that is not off
+    /// or empty: the schema's default (`tools.web_search` is on, `profiles.default` is
+    /// `code`), as `settings.get` does not write defaults.
+    pub default: Option<V>,
 }
 
 impl Row {
@@ -248,7 +252,13 @@ const fn row(
         detail: None,
         control,
         store,
+        default: None,
     }
+}
+
+const fn with_default(mut r: Row, value: V) -> Row {
+    r.default = Some(value);
+    r
 }
 
 const fn with_detail(mut r: Row, detail: &'static str) -> Row {
@@ -284,6 +294,13 @@ pub const NARRATE_HELP: &str = "After five steps in a row with nothing said, LOW
      model to say in a few words what it is doing.";
 
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
+
+/// The line under "New sessions start as".
+pub const PROFILE_HELP: &str = "Each new session can choose its own before its first message.";
+
+/// The line under "Let cloud models search the web".
+pub const WEB_SEARCH_HELP: &str =
+    "Each search asks first unless you allow it. Local models never search.";
 
 /// Why "Check now" and "Check for updates" are disabled while LOW has no releases address
 /// (`low_core::update::RELEASES_API`), as About's links say.
@@ -397,6 +414,38 @@ pub static ROWS: &[Row] = &[
             c(V::Str("new"), "Start with a new session"),
         ]),
         Store::Config("app.on_start"),
+    ),
+    // The general harness (plan-frontier 3.3): what a new session starts as, and web
+    // search for cloud models.
+    with_default(
+        with_detail(
+            row(
+                "profiles.default",
+                S::General,
+                "New sessions start as",
+                Control::Picker(&[
+                    c(V::Str("code"), "Code"),
+                    c(V::Str("general"), "General"),
+                    c(V::Str("research"), "Research"),
+                ]),
+                Store::Config("profiles.default"),
+            ),
+            PROFILE_HELP,
+        ),
+        V::Str("code"),
+    ),
+    with_default(
+        with_detail(
+            row(
+                "tools.web_search",
+                S::General,
+                "Let cloud models search the web",
+                BOOL,
+                Store::Config("tools.web_search"),
+            ),
+            WEB_SEARCH_HELP,
+        ),
+        V::Bool(true),
     ),
     row(
         "app.send_key",
@@ -1351,6 +1400,33 @@ pub enum KeyFrom {
 pub struct KeyRow {
     pub provider: String,
     pub from: KeyFrom,
+    /// The last time its key was tested, by any LOW program (`<state>/providers.toml`).
+    pub checked: Option<KeyChecked>,
+}
+
+/// A provider's last key test: when, whether the key worked, and how long it took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyChecked {
+    /// Unix milliseconds.
+    pub at_ms: i64,
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+}
+
+/// The words of a provider's last key test for its state line (plan-frontier 5.4):
+/// "tested today, 420 ms", "tested 3 days ago", "the last test failed yesterday".
+pub fn checked_words(c: &KeyChecked, now_ms: i64) -> String {
+    let days = (now_ms - c.at_ms).max(0) / 86_400_000;
+    let when = match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        n => format!("{n} days ago"),
+    };
+    match (c.ok, c.latency_ms) {
+        (true, Some(ms)) => format!("tested {when}, {ms} ms"),
+        (true, None) => format!("tested {when}"),
+        (false, _) => format!("the last test failed {when}"),
+    }
 }
 
 /// An account of a provider that signs in (the ChatGPT plan), and where its tokens are
@@ -1682,7 +1758,10 @@ impl Settings {
     /// What a row's control shows.
     pub fn current(&self, row: &Row) -> Option<Value> {
         match row.store {
-            Store::Config(key) => self.value(key).cloned(),
+            Store::Config(key) => self
+                .value(key)
+                .cloned()
+                .or_else(|| row.default.map(V::json)),
             Store::PrefsTheme => Some(Value::String(self.theme.clone())),
             Store::PrefsShowThinking => Some(Value::Bool(self.show_thinking)),
             Store::None | Store::Unavailable(_) => None,
@@ -1788,6 +1867,14 @@ impl Settings {
     }
 
     /// The status line of a provider's row (6.4's table).
+    /// A provider's last key test, from the key rows.
+    pub fn last_check(&self, provider: &str) -> Option<&KeyChecked> {
+        self.keys
+            .iter()
+            .find(|k| k.provider == provider)
+            .and_then(|k| k.checked.as_ref())
+    }
+
     pub fn status_line(&self, row: &ProviderRow) -> String {
         let tested = match self.key_tests.get(row.id()) {
             Some(KeyTest::Done {
@@ -3360,6 +3447,31 @@ pub(crate) fn job_event(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_provider_s_last_key_test_reads_as_its_state_line_says() {
+        let day = 86_400_000;
+        let c = super::KeyChecked {
+            at_ms: 10 * day,
+            ok: true,
+            latency_ms: Some(420),
+        };
+        assert_eq!(
+            super::checked_words(&c, 10 * day + 5),
+            "tested today, 420 ms"
+        );
+        let c = super::KeyChecked { ok: false, ..c };
+        assert_eq!(
+            super::checked_words(&c, 11 * day),
+            "the last test failed yesterday"
+        );
+        let c = super::KeyChecked {
+            ok: true,
+            latency_ms: None,
+            ..c
+        };
+        assert_eq!(super::checked_words(&c, 13 * day), "tested 3 days ago");
+    }
+
     use super::*;
     use crate::app::{AppAction, Outcome, UiAction};
     use serde_json::json;
@@ -3778,10 +3890,12 @@ mod tests {
             KeyRow {
                 provider: "anthropic".into(),
                 from: KeyFrom::Keychain,
+                checked: None,
             },
             KeyRow {
                 provider: "lab".into(),
                 from: KeyFrom::Missing,
+                checked: None,
             },
         ];
         let fx = act(&mut m, SettingsAction::Section(Section::Providers));

@@ -239,7 +239,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
             "Browse the catalog",
         ],
     );
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     assert_outline(
         &h,
         &[
@@ -258,7 +258,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         ],
     );
     assert_eq!(count(&h, Role::Button, "Download"), 3);
-    tab(&mut h, ModelsTab::Downloads);
+    tab(&mut h, ModelsTab::Activity);
     assert_outline(
         &h,
         &[
@@ -266,7 +266,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
             "Models you download from the catalog appear here.",
         ],
     );
-    tab(&mut h, ModelsTab::Running);
+    tab(&mut h, ModelsTab::Library);
     assert_outline(
         &h,
         &[
@@ -295,7 +295,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         ],
     );
     assert_eq!(count(&h, Role::Button, "Run"), 0);
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     assert_outline(
         &h,
         &[
@@ -305,7 +305,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         ],
     );
     assert_eq!(count(&h, Role::Button, "Download"), 2);
-    tab(&mut h, ModelsTab::Running);
+    tab(&mut h, ModelsTab::Library);
     assert_outline(&h, &["granite-4.2-3b", "Running", "Stop", "Server log"]);
     assert_eq!(
         count(&h, Role::Button, "Details"),
@@ -441,7 +441,7 @@ fn verdicts_map_to_the_three_chips() {
     let mut h = harness(Page::new(loaded(o, None)));
     h.run();
     assert_outline(&h, &["a", "Fits", "b", "Tight", "c", "Too big"]);
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     click(&mut h, "Show");
     assert!(h.state().model.models.show_too_big);
     assert_outline(
@@ -493,12 +493,12 @@ fn start_from_catalog(h: &mut Harness<'_, Page>, nth: usize, id: u64) -> JobSpec
 fn each_download_state_follows_from_its_job_events() {
     let (fresh, _) = fixture();
     let mut h = harness(Page::new(loaded(fresh, None)));
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     // The first "Download" is the smallest model's.
     let spec = start_from_catalog(&mut h, 0, 1);
     assert_eq!(spec, pull("granite-4.2-3b", None));
     assert_outline(&h, &["IBM Granite 4.2 3B", "Downloading"]);
-    tab(&mut h, ModelsTab::Downloads);
+    tab(&mut h, ModelsTab::Activity);
 
     // Downloading: finding the file, then bytes and a speed.
     assert_outline(
@@ -618,9 +618,9 @@ fn each_download_state_follows_from_its_job_events() {
     );
 
     // Failed: the host's reason; Retry starts it again, Remove forgets it and its part.
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     let other = start_from_catalog(&mut h, 1, 3);
-    tab(&mut h, ModelsTab::Downloads);
+    tab(&mut h, ModelsTab::Activity);
     host_job(
         &mut h,
         3,
@@ -687,9 +687,9 @@ fn each_download_state_follows_from_its_job_events() {
 fn cancel_stops_the_job_and_the_row_goes_away() {
     let (fresh, _) = fixture();
     let mut h = harness(Page::new(loaded(fresh, None)));
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     let spec = start_from_catalog(&mut h, 0, 7);
-    tab(&mut h, ModelsTab::Downloads);
+    tab(&mut h, ModelsTab::Activity);
     click(&mut h, "Cancel");
     assert_eq!(h.state().effects, [Effect::CancelJob(JobId(7))]);
     host_job(
@@ -736,7 +736,7 @@ fn cancel_stops_the_job_and_the_row_goes_away() {
 fn the_catalog_reads_a_rows_files_and_downloads_the_picked_one() {
     let (fresh, _) = fixture();
     let mut h = harness(Page::new(loaded(fresh, None)));
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     click(&mut h, "PrismML Ternary Bonsai 2 9B");
     assert_eq!(
         h.state().effects,
@@ -904,7 +904,7 @@ fn model_buttons_run_stop_and_make_default() {
         &["granite-4.2-3b", "Running", "Default", "Stop", "Details"],
     );
     click(&mut h, "Details");
-    assert_eq!(h.state().model.models.tab, ModelsTab::Running);
+    assert_eq!(h.state().model.models.tab, ModelsTab::Library);
     click(&mut h, "Stop");
     assert_eq!(
         h.state().effects,
@@ -921,7 +921,7 @@ fn model_buttons_run_stop_and_make_default() {
         title: Some("Fix flaky parser test".into()),
     });
     let mut h = harness(Page::new(m));
-    tab(&mut h, ModelsTab::Running);
+    tab(&mut h, ModelsTab::Library);
     assert_outline(
         &h,
         &[
@@ -968,9 +968,9 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
         missing: false,
     });
     let mut h = harness(Page::new(m));
-    tab(&mut h, ModelsTab::Catalog);
+    tab(&mut h, ModelsTab::Discover);
     start_from_catalog(&mut h, 0, 1);
-    tab(&mut h, ModelsTab::Downloads);
+    tab(&mut h, ModelsTab::Activity);
     let data = serde_json::json!({"model": "local/granite-4.2-3b", "path": "/m/g.gguf",
         "bytes": 2_000_000_000u64, "fetched": 2_000_000_000u64, "source": "x"});
     host_job(
@@ -1087,9 +1087,9 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
     click(&mut h, "Local model granite-4.2-3b");
     assert_eq!(
         h.state().actions,
-        [UiAction::Models(ModelsAction::Open(ModelsTab::Running))]
+        [UiAction::Models(ModelsAction::Open(ModelsTab::Library))]
     );
-    assert_eq!(h.state().model.models.tab, ModelsTab::Running);
+    assert_eq!(h.state().model.models.tab, ModelsTab::Library);
 
     // Two running.
     let mut two = running.clone();
@@ -1165,7 +1165,7 @@ fn the_sidebar_foot_follows_jobs_and_servers() {
     let d = h.query_all_by_label("granite-4.2-8b").next().unwrap();
     assert_eq!(d.accesskit_node().description().as_deref(), Some("62 %"));
     click(&mut h, "gemma-4-e4b");
-    assert_eq!(h.state().model.models.tab, ModelsTab::Downloads);
+    assert_eq!(h.state().model.models.tab, ModelsTab::Activity);
     // One finishes: the next takes its place.
     host_job(
         &mut h,
@@ -1336,7 +1336,7 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
             })),
         },
     );
-    tab(&mut h, ModelsTab::Running);
+    tab(&mut h, ModelsTab::Library);
     assert_outline(
         &h,
         &[
@@ -1368,7 +1368,7 @@ fn remove_asks_then_removes_the_model_and_its_file() {
     };
     let o = with_installed(&fresh, vec![planned("granite-4.2-3b", plan, Fit::Fits)]);
     let mut page = Page::new(loaded(o, None));
-    page.model.route = low_view::app::Route::Models(low_view::app::ModelsView::Installed);
+    page.model.route = low_view::app::Route::Models(low_view::app::ModelsView::Library);
     let mut h = Harness::builder()
         .with_size(vec2(1180.0, 900.0))
         .with_max_steps(12)

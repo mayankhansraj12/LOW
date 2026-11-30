@@ -156,10 +156,9 @@ public enum A11y {
     /// Model manager view switch.
     public static let localModelsView = "Local models view"
     /// Model manager view switch: its radios.
-    public static let installed = "Installed"
-    public static let catalog = "Catalog"
-    public static let downloads = "Downloads"
-    public static let running = "Running"
+    public static let library = "Library"
+    public static let discover = "Discover"
+    public static let activity = "Activity"
     /// Machine card.
     public static let thisComputer = "This computer"
     /// Model card.
@@ -180,6 +179,9 @@ public enum A11y {
     public static let attachAnImage = "Attach an image"
     /// A block's handle in the gutter.
     public static let copyReferenceTemplate = "Copy reference {handle}"
+    /// A block's menu items: copy its handle, quote it in the composer.
+    public static let copyReference = "Copy reference"
+    public static let quoteInReply = "Quote in reply"
     /// A reference chip in prose.
     public static let referenceTemplate = "{target}, reference"
     /// The new-session state's profile choice.
@@ -300,9 +302,9 @@ public enum A11y {
         step, revisePlan, memory, progressTemplate, working, fits, tight, tooBig, commandPalette,
         search, results, terminalView, backToSessions, general, appearance, providers, permissions,
         mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
-        stepperTemplate, localModelsView, installed, catalog, downloads, running, thisComputer,
+        stepperTemplate, localModelsView, library, discover, activity, thisComputer,
         modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow, imageTemplate,
-        attachAnImage, copyReferenceTemplate, referenceTemplate, profile, forkFromHere, fork,
+        attachAnImage, copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate, profile, forkFromHere, fork,
         loadingTemplate, spend, tokens, cache,
         speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,

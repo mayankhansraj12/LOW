@@ -4568,7 +4568,7 @@ Braces mark the parts that vary.
 | Settings search | text field | Search settings | |
 | Settings › Permissions: forget the Allow everything confirmations (6.15) | button | Forget confirmations | |
 | Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
-| Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
+| Model manager view switch | radio group; radios | Local models view; Library, Discover, Activity | checked; the count, "2 models" |
 | Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |
 | Model card (6.5) | group | {model id} | its chips and meta line, "Running, Default, port 51234, 64K context" |
 | Provider row (6.4), named by its provider (ChatGPT plan, Anthropic, OpenAI, OpenRouter, a server's name); the ChatGPT offer card | group | {provider}; Use your ChatGPT plan | its status line, "Key in the keychain" |
@@ -4578,6 +4578,7 @@ Braces mark the parts that vary.
 | Image chip | button | Image {file name} | "{size}"; its `close` is "Remove image" |
 | Attach an image | button | Attach an image | |
 | A block's handle | button | Copy reference {handle} | |
+| A block's menu (5.19): its handle, and a quote of it in the composer | menu item | Copy reference; Quote in reply | |
 | Reference chip | link | {target}, reference | "{handle or path:line}" |
 | Profile choice | radio group | Profile | the chosen profile's name |
 | Fork from here, Fork | menu item | Fork from here; Fork | |

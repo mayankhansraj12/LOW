@@ -28,7 +28,7 @@ struct InstalledView: View {
         if cards.isEmpty {
             EmptyState(
                 ModelsWords.noModels, message: ModelsWords.noModelsText, icon: .chip,
-                primary: EmptyStateAction(ModelsWords.browseCatalog) { model.tab = .catalog },
+                primary: EmptyStateAction(ModelsWords.browseCatalog) { model.tab = .discover },
                 secondary: EmptyStateAction(ModelsWords.addFile) { addFile() }
             )
             .padding(.vertical, Tokens.Space.sp64)
@@ -118,7 +118,7 @@ struct LookUpDialog: View {
                     close()
                     Task {
                         await model.download(files.repo, file: file)
-                        model.tab = .downloads
+                        model.tab = .activity
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -242,7 +242,7 @@ struct RunningView: View {
         if cards.isEmpty {
             EmptyState(
                 ModelsWords.noneRunning, message: ModelsWords.noneRunningText, icon: .chip,
-                secondary: EmptyStateAction(ModelsWords.showInstalled) { model.tab = .installed }
+                secondary: EmptyStateAction(ModelsWords.showInstalled) { model.tab = .library }
             )
             .padding(.vertical, Tokens.Space.sp64)
         } else {

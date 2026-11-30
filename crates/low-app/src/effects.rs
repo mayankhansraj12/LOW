@@ -345,6 +345,30 @@ impl Executor {
             Effect::Usage(e) => self.spawn(move |host| crate::fx_usage::run(host, e)),
             // The shell takes these (`Shell::apply`, `fx_review`).
             Effect::Review(_) => {}
+            Effect::Fork { project, id, at } => self.blocking(move |h, _| Outcome::Forked {
+                from: id.clone(),
+                result: h.fork(&project, &id, at).map_err(|e| e.to_string()),
+            }),
+            Effect::LoadProfiles => self.blocking(|h, _| Outcome::Profiles {
+                profiles: h.profiles(),
+                default: h.default_profile(),
+            }),
+            Effect::LoadSkills(project) => self.blocking(move |h, _| Outcome::Skills {
+                skills: h.skills(project.as_ref()),
+                project,
+            }),
+            Effect::PlanModel { model, ctx, kv } => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let plan = host
+                        .plan_local(&model, ctx, kv.as_deref())
+                        .await
+                        .map_err(|e| e.to_string());
+                    bus.action(AppAction::Done(Outcome::ModelPlan { model, ctx, plan }));
+                });
+            }
+            Effect::Scratch => self
+                .blocking(|h, _| Outcome::Scratch(h.scratch_project().map_err(|e| e.to_string()))),
         }
         None
     }
@@ -407,7 +431,11 @@ impl Executor {
                 ))
             }),
             E::LoadKeys => self.blocking(|h, s| {
-                Outcome::Settings(SettingsOutcome::Keys(key_rows(&h.config(), s.keys())))
+                Outcome::Settings(SettingsOutcome::Keys(key_rows(
+                    &h.config(),
+                    s.keys(),
+                    h.paths(),
+                )))
             }),
             e @ (E::Set { .. }
             | E::Unset(_)
@@ -658,10 +686,21 @@ pub fn check_rule(list: String, rule: String) -> SettingsOutcome {
 }
 
 /// Where each provider's key comes from, never the key.
-fn key_rows(cfg: &low_core::config::Config, keys: &low_core::secrets::Keys) -> Vec<KeyRow> {
+fn key_rows(
+    cfg: &low_core::config::Config,
+    keys: &low_core::secrets::Keys,
+    paths: &low_core::config::Paths,
+) -> Vec<KeyRow> {
     settings::key_status(cfg, keys)
         .into_iter()
         .map(|k| KeyRow {
+            checked: low_core::provider_state::last_check(paths, &k.provider).map(|c| {
+                low_view::app::settings::KeyChecked {
+                    at_ms: c.at_ms,
+                    ok: c.ok,
+                    latency_ms: c.latency_ms,
+                }
+            }),
             provider: k.provider,
             from: match k.origin {
                 KeyOrigin::Env(var) => KeyFrom::Env(var),
@@ -761,7 +800,7 @@ pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
     Loaded {
         config: serde_json::to_value(&cfg).unwrap_or_default(),
         error,
-        keys: key_rows(&cfg, setup.keys()),
+        keys: key_rows(&cfg, setup.keys(), host.paths()),
         accounts: account_rows(&cfg, setup.keys()),
         themes,
         theme,

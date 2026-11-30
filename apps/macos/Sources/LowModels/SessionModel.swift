@@ -66,6 +66,11 @@ public enum AttachState: Equatable, Sendable {
 
     /// Set by the app: show the inspector on a tab (a changed file's diff, Compact…).
     @ObservationIgnored public var onOpenInspector: (@MainActor (InspectorTab) -> Void)?
+    /// Set by the app: "Fork from here" on an item (`nil`: all of the log).
+    @ObservationIgnored public var onFork: (@MainActor (ItemID?) -> Void)?
+    /// A block to scroll to and open (`#6.3`), from a link or a reference chip: the
+    /// transcript's view takes it when it can show it (MAC-SESSION).
+    public internal(set) var revealing: String?
     /// Set by the app: a rewound message could not go into the composer, which holds a
     /// draft, so a toast offers it ("Insert the old message", 6.10).
     @ObservationIgnored public var onOldMessage: (@MainActor (String) -> Void)?
@@ -198,7 +203,28 @@ public enum AttachState: Equatable, Sendable {
         case .compose(let text, let plan):
             if !composer.fillIfEmpty(text) { composer.insertText(text) }
             if plan { composer.setMode(.plan) }
+        case .fork(let item):
+            onFork?(item)
+        case .quote(let text):
+            composer.insertText(SessionModel.quoted(text))
+        case .copyReference(let handle):
+            env.clipboard.copy(handle)
+        case .reveal(let handle):
+            reveal(handle: handle)
         }
+    }
+
+    /// A block to scroll to and open, by its handle (`#6.3`); a handle that does not read
+    /// is ignored.
+    public func reveal(handle: String) {
+        revealing = Handle(handle)?.description
+    }
+
+    /// Text as a quote for the composer: each line after "> ", then an empty line.
+    public nonisolated static func quoted(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { "> " + $0 }
+            .joined(separator: "\n") + "\n\n"
     }
 
     /// Session › Rewind Last Turn… and `/rewind n`: the rewind dialog for the user's

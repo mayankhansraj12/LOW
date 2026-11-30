@@ -365,6 +365,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let mut folder: Option<PathBuf> = None;
     let mut resume = None;
     let mut owned_server = None;
+    let mut at = None;
     let mut test = false;
     let mut case_names = Vec::new();
     // A `low://` link the system opened LOW with (the desktop entry's `%u`).
@@ -399,6 +400,9 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     // What a link names, unless the arguments named it already. A folder it names that is
     // not there is left out: a link never stops the app from opening.
     if let Some(l) = link {
+        if resume.is_none() {
+            at = l.at;
+        }
         resume = resume.or(l.resume);
         if folder.is_none() {
             folder = l.folder.filter(|f| {
@@ -440,6 +444,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
         folder: folder.clone(),
         resume,
         owned_server,
+        at,
     };
     // Another app runs already: it takes what this one was started with.
     if fx_ipc::forward(&rt, &paths, &started) {
@@ -479,7 +484,9 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let raise = Raise::default();
     if started.resume.is_some() || started.owned_server.is_some() {
         // As a running app takes it: the server adopted, the session opened.
-        fx_ipc::serve(&host, &shell.bus(), &raise, started.message());
+        if let Some(request) = started.request() {
+            fx_ipc::serve_request(&host, &shell.bus(), &raise, request);
+        }
     } else if has_model && let Some(f) = folder {
         // As if picked with "Open folder…": add it and start a session there.
         shell.dispatch(AppAction::Done(Outcome::FolderPicked(Some(f))));

@@ -151,6 +151,7 @@ fn a_second_app_hands_its_request_to_the_first_which_adopts_the_server() {
         folder: Some(folder.clone()),
         resume: Some(SessionId("20261128-1200-handed".into())),
         owned_server: Some("tiny".into()),
+        at: None,
     };
     // No app runs: the second one would start its own window.
     assert!(!fx_ipc::forward(&r.rt, &r.paths, &started));

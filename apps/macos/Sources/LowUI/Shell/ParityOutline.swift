@@ -484,7 +484,7 @@ public enum ParityOutline {
             }
         }
         switch model.tab {
-        case .installed:
+        case .library:
             for d in model.activeDownloads { out += kept(ModelsOutline.download(d)) }
             let installed = model.installedCards
             if installed.isEmpty {
@@ -494,9 +494,8 @@ public enum ParityOutline {
                 out.append(Line(depth: 0, role: "button", name: ModelsWords.addFromHuggingFace))
                 out.append(Line(depth: 0, role: "button", name: ModelsWords.addFile))
             }
-        case .running:
             cards(model.runningCards)
-        case .catalog, .downloads:
+        case .discover, .activity:
             let skip =
                 ModelsOutline.head(model).count
                 + ModelsOutline.machine(model.machine, looking: model.isLooking).count

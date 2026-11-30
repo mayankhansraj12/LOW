@@ -803,6 +803,15 @@ public enum TranscriptRequest: Hashable, Sendable {
     /// A new session's suggestion: this text in the composer, not sent; `plan` also
     /// switches to Plan mode (6.12).
     case compose(text: String, plan: Bool)
+    /// "Fork from here": a new session from this one's log up to and including the item
+    /// (`nil`: all of it) (F5-08).
+    case fork(item: ItemID?)
+    /// "Quote in reply": the text as a quote in the composer (F5-06).
+    case quote(text: String)
+    /// "Copy reference", or a click on a block's handle: the handle on the clipboard.
+    case copyReference(String)
+    /// A reference chip or a link's `#6.3`: scroll to the block and open it.
+    case reveal(handle: String)
 }
 
 /// A focus stop in the transcript (6.1.3): a row, or a code block inside an assistant

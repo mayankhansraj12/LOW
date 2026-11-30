@@ -6,7 +6,8 @@ import LowProtocol
 /// one. The links:
 ///
 /// - `low://open?project=<path>&session=<id>`: either or both (percent-encoded).
-/// - `low://session/<id>`, `low://project/<path>`.
+/// - `low://session/<id>`, `low://project/<path>`; a session link may end in a block's
+///   handle, `#6.3` (`Handle`), which the request carries as `at`.
 /// - `low://` or anything else of the scheme: the window only.
 public enum LowLink {
     /// The scheme the app is registered for (Info.plist).
@@ -21,7 +22,8 @@ public enum LowLink {
         var rest = Substring(url[url.index(after: colon)...])
         while rest.hasPrefix("/") { rest = rest.dropFirst() }
         let (pathPart, query) = split(rest, at: "?")
-        var path = Substring(pathPart.split(separator: "#", omittingEmptySubsequences: false)[0])
+        let (pathOnly, fragment) = split(pathPart, at: "#")
+        var path = pathOnly
         while path.hasSuffix("/") { path = path.dropLast() }
         var project: String?
         var session: String?
@@ -50,7 +52,10 @@ public enum LowLink {
             !s.isEmpty && s.allSatisfy(isIDCharacter) ? SessionID(s) : nil
         }
         if project == nil && id == nil { return .focus }
-        return .open(project: project, session: id)
+        // `#6.3`: a handle as `Handle` reads it, only with a session; anything else is left
+        // out.
+        let at = id == nil ? nil : Handle(String(fragment))?.description
+        return .open(project: project, session: id, at: at)
     }
 
     private static func isIDCharacter(_ c: Character) -> Bool {

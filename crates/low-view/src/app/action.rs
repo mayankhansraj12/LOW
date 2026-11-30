@@ -12,10 +12,10 @@ use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use super::trust::TrustAction;
 use super::usage::{UsageAction, UsageEffect, UsageOutcome};
 use crate::keymap::Action;
-use low_types::overview::{ModelsOverview, RepoFiles};
+use low_types::overview::{MemoryPlan, ModelsOverview, RepoFiles};
 use low_types::{
-    AppEvent, ExternalRequest, JobId, JobSpec, ModelRow, OpenSession, Project, ProjectFlags,
-    ProjectId, SessionId, SessionMeta, UnfinishedJob,
+    AppEvent, ExternalRequest, ItemId, JobId, JobSpec, ModelRow, OpenSession, ProfileInfo, Project,
+    ProjectFlags, ProjectId, SessionId, SessionMeta, SkillInfo, UnfinishedJob,
 };
 use std::fmt;
 use std::path::PathBuf;
@@ -91,6 +91,23 @@ pub enum UiAction {
     },
     /// A new session in a project (`None` = the current project, or ask for a folder).
     NewSession(Option<ProjectId>),
+    /// The profile the next new session starts with: the new-session state's control
+    /// (plan-frontier 3.3); `None` is the configured default.
+    SetNewProfile(Option<String>),
+    /// A new session in a new scratch folder (a general session without a project).
+    NewScratchSession,
+    /// "Fork from here": a new session from `id`'s log up to and including the item `at`
+    /// (`None`: all of it). The fork opens when the host has made it.
+    ForkSession {
+        id: SessionId,
+        at: Option<ItemId>,
+    },
+    /// A memory plan for a local model at a context size (the model detail panel's
+    /// control, after its pause), answered with `Outcome::ModelPlan`.
+    PlanModel {
+        model: String,
+        ctx: Option<u32>,
+    },
     /// Pick a folder, add it as a project and start a session there.
     OpenFolder,
     /// Pick a folder and add it as a project; a toast offers a session there.
@@ -388,6 +405,29 @@ pub enum Outcome {
     Mcp(McpOutcome),
     Permissions(PermissionsOutcome),
     Usage(UsageOutcome),
+    /// The fork of `from` the host made, or why it could not.
+    Forked {
+        from: SessionId,
+        result: Result<SessionMeta, String>,
+    },
+    /// The profiles a session can start with (`Host::profiles`), and the default's id.
+    Profiles {
+        profiles: Vec<ProfileInfo>,
+        default: String,
+    },
+    /// The skills of a project (`None`: the user's own only), for Settings › Skills.
+    Skills {
+        project: Option<ProjectId>,
+        skills: Vec<SkillInfo>,
+    },
+    /// The memory plan of a local model at a context size, or why there is none.
+    ModelPlan {
+        model: String,
+        ctx: Option<u32>,
+        plan: Result<MemoryPlan, String>,
+    },
+    /// The scratch project the host made for a new general session, or why it could not.
+    Scratch(Result<Project, String>),
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -550,4 +590,25 @@ pub enum Effect {
     Usage(UsageEffect),
     /// The Review tab's work: send the comments, open a file.
     Review(ReviewEffect),
+    /// `Host::fork`: a new session from `id`'s log up to `at`, answered with
+    /// `Outcome::Forked`.
+    Fork {
+        project: ProjectId,
+        id: SessionId,
+        at: Option<ItemId>,
+    },
+    /// Read the profiles, answered with `Outcome::Profiles`.
+    LoadProfiles,
+    /// Read the skills of a project, answered with `Outcome::Skills`.
+    LoadSkills(Option<ProjectId>),
+    /// `Host::plan_local`: a local model's memory at a context size and KV cache type,
+    /// answered with `Outcome::ModelPlan`.
+    PlanModel {
+        model: String,
+        ctx: Option<u32>,
+        kv: Option<String>,
+    },
+    /// `Host::scratch_project`: a new scratch folder, trusted, answered with
+    /// `Outcome::Scratch`.
+    Scratch,
 }

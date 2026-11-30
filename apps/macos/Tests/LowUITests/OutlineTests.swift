@@ -46,7 +46,7 @@ struct OutlineTests {
         case "palette":
             app.openPalette { _ in }
         case "models":
-            app.openModels(on: .installed)
+            app.openModels(on: .library)
             try? await app.models.load()
         case "settings-providers":
             app.settings.open(.providers)

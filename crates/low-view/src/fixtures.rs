@@ -390,14 +390,17 @@ pub fn keys() -> Vec<KeyRow> {
         KeyRow {
             provider: "anthropic".into(),
             from: KeyFrom::Keychain,
+            checked: None,
         },
         KeyRow {
             provider: "openai".into(),
             from: KeyFrom::Missing,
+            checked: None,
         },
         KeyRow {
             provider: "openrouter".into(),
             from: KeyFrom::Env("OPENROUTER_API_KEY".into()),
+            checked: None,
         },
     ]
 }
@@ -832,8 +835,8 @@ pub fn screen(screen: Screen) -> ScreenState {
             m.route = Route::Settings(SettingsSection::Providers);
         }
         Screen::Models => {
-            m.apply(AppAction::Ui(UiAction::OpenModels(ModelsView::Installed)));
-            m.route = Route::Models(ModelsView::Installed);
+            m.apply(AppAction::Ui(UiAction::OpenModels(ModelsView::Library)));
+            m.route = Route::Models(ModelsView::Library);
         }
         Screen::Palette => {
             m.apply(AppAction::Ui(UiAction::Palette(PaletteAction::Open(None))));
@@ -869,7 +872,7 @@ mod tests {
         assert!(screen(Screen::Palette).model.palette.open);
         assert!(matches!(
             screen(Screen::Models).model.route,
-            Route::Models(ModelsView::Installed)
+            Route::Models(ModelsView::Library)
         ));
         assert!(matches!(
             screen(Screen::SettingsProviders).model.route,
@@ -1014,6 +1017,9 @@ mod tests {
                 }
                 if let Some(d) = r.detail {
                     o["detail"] = json!(d);
+                }
+                if let Some(v) = r.default {
+                    o["default"] = v.json();
                 }
                 if EGUI_ONLY.contains(&r.id) {
                     o["egui_only"] = json!(true);

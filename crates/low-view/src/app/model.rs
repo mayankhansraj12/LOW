@@ -21,11 +21,13 @@ use std::path::PathBuf;
 /// The views of the model manager (ui-spec.md 6.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ModelsView {
+    /// The installed and running models together, the machine line and the Cloud list.
     #[default]
-    Installed,
-    Catalog,
-    Downloads,
-    Running,
+    Library,
+    /// The catalog.
+    Discover,
+    /// Downloads, loads and benchmarks in time order.
+    Activity,
 }
 
 /// The sections of Settings (ui-spec.md 6.4).
@@ -92,6 +94,14 @@ pub struct Toast {
     /// When it goes away, on the [`AppAction::Tick`] clock; `None` = when dismissed.
     pub until: Option<f64>,
     pub action: Option<ToastAction>,
+}
+
+/// A memory plan of a local model at a context size, as the host worked it out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelPlan {
+    pub model: String,
+    pub ctx: Option<u32>,
+    pub plan: Result<low_types::overview::MemoryPlan, String>,
 }
 
 /// A session being started that has no id yet.
@@ -308,6 +318,20 @@ pub struct AppModel {
     pub has_model: bool,
     /// The model for new sessions (`--model`); `None` = the configured default.
     pub new_session_model: Option<String>,
+    /// The profiles a session can start with (`Host::profiles`), built-ins first.
+    pub profiles: Vec<low_types::ProfileInfo>,
+    /// The configured default profile's id (`[profiles] default`).
+    pub default_profile: String,
+    /// The profile the next new session starts with; `None` is the default.
+    pub new_session_profile: Option<String>,
+    /// The skills last read, and for which project (`None`: the user's own only).
+    pub skills: Vec<low_types::SkillInfo>,
+    pub skills_project: Option<ProjectId>,
+    /// The last memory plan asked of a local model at a context size (the detail panel).
+    pub model_plan: Option<ModelPlan>,
+    /// A block a link named (`low://session/<id>#6.3`): the session's view scrolls to it
+    /// and opens it once it is on screen, then takes it.
+    pub reveal: Option<(SessionId, String)>,
     /// Seconds on the app clock, from the last [`AppAction::Tick`].
     pub now: f64,
     pub clock: Clock,
@@ -380,6 +404,13 @@ impl AppModel {
             first_message: None,
             has_model,
             new_session_model: None,
+            profiles: Vec::new(),
+            default_profile: "code".into(),
+            new_session_profile: None,
+            skills: Vec::new(),
+            skills_project: None,
+            model_plan: None,
+            reveal: None,
             now: 0.0,
             clock: Clock::default(),
             opening: Vec::new(),
@@ -433,7 +464,11 @@ impl AppModel {
             .active
             .clone()
             .filter(|a| self.open.iter().any(|o| &o.id == a));
-        let mut fx = vec![Effect::LoadProjects, Effect::LoadModelRows];
+        let mut fx = vec![
+            Effect::LoadProjects,
+            Effect::LoadModelRows,
+            Effect::LoadProfiles,
+        ];
         if self.route == Route::Workspace
             && let Some(row) = self.active_row().cloned()
         {

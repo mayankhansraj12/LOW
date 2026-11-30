@@ -38,7 +38,7 @@ extension AppModel {
 
     /// Open what `request` names, and come to the front.
     func serve(_ request: ExternalRequest) async {
-        guard case .open(let path, let session, _, _) = request else {
+        guard case .open(let path, let session, _, let at) = request else {
             if case .focus = request { bringToFront() }
             return
         }
@@ -55,6 +55,8 @@ extension AppModel {
             }
             route = .workspace
             await select(session)
+            // `low://session/<id>#6.3`: the transcript scrolls to the block and opens it.
+            if let at { sessions.model(for: session)?.reveal(handle: at) }
         } else if let project {
             if route == .workspace, let on = selection, sidebar.project(of: on) == project {
                 return
