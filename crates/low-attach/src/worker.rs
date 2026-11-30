@@ -15,14 +15,20 @@
 //! child -> parent  {"progress":{"phase":"reading","done":37,"total":120}}
 //! child -> parent  {"ok":true,"pages":120,"text_layer":true,"text_bytes":318800,"files":{"text":"text.txt","thumb":"thumb.jpg"}}
 //! child -> parent  {"ok":false,"why":"encrypted"}
+//! child -> parent  {"ok":false,"why":"too_large","pages":3000}
 //! ```
+//!
+//! A refusal carries what the reader learnt before it gave up ([`Refused`]), so the words
+//! can name it ([`Refused::unreadable`]). The child's lines are each on a line of their
+//! own; anything else on its stdout is ignored.
 
-use low_types::{FileFacts, FileKind, StageProgress};
+use low_types::{FileFacts, FileKind, StageProgress, Unreadable};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// Set in the child's environment: the process is a reader child.
 pub const ENV: &str = "LOW_ATTACH_WORKER";
@@ -46,7 +52,9 @@ pub struct ImageForm {
 #[serde(tag = "job", rename_all = "snake_case")]
 pub enum Job {
     /// Header limits, decode, upright, metadata off (the stored copy, `stored`), a 512 px
-    /// thumbnail (`thumb`) when asked, and each of `forms` (`img-<edge>`).
+    /// thumbnail (`thumb`) when asked, and each of `forms` (`img-<edge>`). `stored` is
+    /// written only when it differs from `src` (turned upright, or metadata dropped);
+    /// `Done::media_type` is set when its format changed. Forms are PNG or JPEG.
     Image {
         src: PathBuf,
         out: PathBuf,
@@ -131,6 +139,43 @@ pub enum Failed {
     Crashed,
 }
 
+/// A failed job, with what the reader learnt before it gave up: a PDF's page count, an
+/// image's size, so the refusal can name them ("poster.png is 12000 × 9000").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub why: Failed,
+    #[serde(flatten)]
+    pub facts: FileFacts,
+}
+
+impl From<Failed> for Refused {
+    fn from(why: Failed) -> Refused {
+        Refused {
+            why,
+            facts: FileFacts::default(),
+        }
+    }
+}
+
+impl Refused {
+    /// Why the file is not added, for the words of `low_view::attach::refused`. A crash
+    /// is "damaged": a reader that dies on a file could not read it.
+    pub fn unreadable(&self) -> Unreadable {
+        let f = &self.facts;
+        match self.why {
+            Failed::Encrypted => Unreadable::Encrypted,
+            Failed::TimedOut => Unreadable::TimedOut,
+            Failed::TooLarge => match (f.width, f.height, f.pages) {
+                (Some(width), Some(height), _) => Unreadable::TooManyPixels { width, height },
+                (_, _, Some(pages)) => Unreadable::TooManyPages { pages },
+                _ => Unreadable::Damaged,
+            },
+            Failed::Unsupported => Unreadable::Unknown,
+            Failed::Damaged | Failed::Crashed => Unreadable::Damaged,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Progress {
     progress: StageProgress,
@@ -139,11 +184,17 @@ struct Progress {
 #[derive(Serialize, Deserialize)]
 struct Refusal {
     ok: bool,
-    why: Failed,
+    #[serde(flatten)]
+    refused: Refused,
 }
 
 /// The answer line for `result`.
 pub fn answer_line(result: &Result<Done, Failed>) -> String {
+    full_answer_line(&result.clone().map_err(Refused::from))
+}
+
+/// The answer line for `result`, with a refusal's facts.
+pub fn full_answer_line(result: &Result<Done, Refused>) -> String {
     match result {
         Ok(done) => {
             // `{"ok":true,` then the fields in their declared order.
@@ -153,9 +204,9 @@ pub fn answer_line(result: &Result<Done, Failed>) -> String {
                 Some(rest) => format!(r#"{{"ok":true,{rest}"#),
             }
         }
-        Err(why) => serde_json::to_string(&Refusal {
+        Err(refused) => serde_json::to_string(&Refusal {
             ok: false,
-            why: *why,
+            refused: refused.clone(),
         })
         .unwrap_or_default(),
     }
@@ -165,7 +216,7 @@ pub fn answer_line(result: &Result<Done, Failed>) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Progress(StageProgress),
-    Answer(Result<Done, Failed>),
+    Answer(Result<Done, Refused>),
 }
 
 /// A line the child wrote: progress, or its answer. `None`: neither.
@@ -180,7 +231,7 @@ pub fn parse_line(line: &str) -> Option<Line> {
             .map(|d| Line::Answer(Ok(d))),
         false => serde_json::from_value::<Refusal>(v)
             .ok()
-            .map(|r| Line::Answer(Err(r.why))),
+            .map(|r| Line::Answer(Err(r.refused))),
     }
 }
 
@@ -193,23 +244,89 @@ pub fn progress_line(p: &StageProgress) -> String {
 /// on stdin and answer; the caller returns the code at once. `None`: not a child.
 pub fn child() -> Option<ExitCode> {
     std::env::var_os(ENV)?;
+    // A reader that panics is answered as damaged (or, where panics abort, the parent
+    // sees the crash); its message has nowhere useful to go.
+    std::panic::set_hook(Box::new(|_| {}));
     let mut line = String::new();
     let result = match std::io::stdin().read_line(&mut line) {
         Ok(_) => match serde_json::from_str::<Job>(line.trim()) {
-            Ok(job) => perform(job, &|p| println!("{}", progress_line(&p))),
-            Err(_) => Err(Failed::Unsupported),
+            Ok(job) => perform(job, &|p| say(&progress_line(&p))),
+            Err(_) => Err(Failed::Unsupported.into()),
         },
-        Err(_) => Err(Failed::Crashed),
+        Err(_) => Err(Failed::Crashed.into()),
     };
-    println!("{}", answer_line(&result));
+    say(&full_answer_line(&result));
     Some(ExitCode::SUCCESS)
 }
 
-/// Does one job in this process. Only the child calls it.
-fn perform(job: Job, on: &dyn Fn(StageProgress)) -> Result<Done, Failed> {
-    let _ = (job, on);
-    // Not built yet (ATTACH, steps 3, 5, 6, 7).
-    Err(Failed::Unsupported)
+/// One line on stdout, on a line of its own whatever came before it.
+fn say(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "\n{line}");
+    let _ = out.flush();
+}
+
+/// Does one job in this process. Only the child calls it, and tests: a reader that
+/// panics is answered as damaged where panics unwind.
+pub fn perform(job: Job, on: &dyn Fn(StageProgress)) -> Result<Done, Refused> {
+    let work = std::panic::AssertUnwindSafe(|| match job {
+        Job::Image {
+            src,
+            out,
+            strip_metadata,
+            thumb,
+            forms,
+            max_pixels,
+            max_side,
+        } => crate::img::read(&crate::img::ImageJob {
+            src: &src,
+            out: &out,
+            strip_metadata,
+            thumb,
+            forms: &forms,
+            max_pixels,
+            max_side,
+        }),
+        Job::Pdf {
+            src,
+            out,
+            max_pages,
+            thumb,
+        } => crate::pdf::read(&src, &out, max_pages, thumb, on),
+        Job::PdfPages {
+            src,
+            out,
+            pages,
+            edge,
+        } => crate::pdf::pages(&src, &out, pages, edge, on),
+        Job::Office {
+            src,
+            out,
+            kind,
+            max_rows,
+            max_cols,
+        } => crate::office::read(&src, &out, kind, max_rows, max_cols),
+    });
+    std::panic::catch_unwind(work).unwrap_or_else(|_| Err(Failed::Damaged.into()))
+}
+
+/// The program a reader child is: this executable, with arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+}
+
+impl Program {
+    /// This executable (`current_exe()`), without arguments: `low` and `low-app` call
+    /// [`child`] first in `main`.
+    pub fn current() -> Option<Program> {
+        Some(Program {
+            exe: std::env::current_exe().ok()?,
+            args: Vec::new(),
+        })
+    }
 }
 
 /// Runs `job` in a reader child, killed after `limit`; `on` hears its progress.
@@ -218,9 +335,170 @@ pub async fn run(
     limit: Duration,
     on: &(dyn Fn(StageProgress) + Send + Sync),
 ) -> Result<Done, Failed> {
-    let _ = (job, limit, on);
-    // Not built yet (ATTACH, step 2).
-    Err(Failed::Unsupported)
+    run_full(job, limit, on).await.map_err(|r| r.why)
+}
+
+/// [`run`], with a refusal's facts ([`Refused::unreadable`] words it).
+pub async fn run_full(
+    job: Job,
+    limit: Duration,
+    on: &(dyn Fn(StageProgress) + Send + Sync),
+) -> Result<Done, Refused> {
+    match Program::current() {
+        Some(program) => run_with(&program, job, limit, on).await,
+        None => Err(Failed::Crashed.into()),
+    }
+}
+
+/// [`run_full`] with `program` as the child. At most [`MAX_CHILDREN`] run at once; more
+/// wait (the wait is not part of `limit`).
+pub async fn run_with(
+    program: &Program,
+    job: Job,
+    limit: Duration,
+    on: &(dyn Fn(StageProgress) + Send + Sync),
+) -> Result<Done, Refused> {
+    let _slot = slots::acquire().await;
+    let line = serde_json::to_string(&job).map_err(|_| Refused::from(Failed::Unsupported))?;
+    let mut cmd = tokio::process::Command::new(&program.exe);
+    cmd.args(&program.args)
+        .env_clear()
+        .env(ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    // What the OS needs to start a process, and nothing else of the host's environment.
+    for keep in ["SystemRoot", "SYSTEMROOT", "windir"] {
+        if let Some(v) = std::env::var_os(keep) {
+            cmd.env(keep, v);
+        }
+    }
+    let folder = job_folder(&job);
+    if folder.is_dir() {
+        cmd.current_dir(folder);
+    }
+    let mut child = cmd.spawn().map_err(|_| Refused::from(Failed::Crashed))?;
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let talk = async {
+        if let Some(mut stdin) = stdin {
+            // A child that dies first closes the pipe; its answer (none) tells.
+            let _ = stdin.write_all(format!("{line}\n").as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        }
+        let mut answer = None;
+        if let Some(stdout) = stdout {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                match parse_line(&l) {
+                    Some(Line::Progress(p)) => on(p),
+                    Some(Line::Answer(a)) => answer = Some(a),
+                    None => {}
+                }
+            }
+        }
+        answer
+    };
+    let answer = tokio::time::timeout(limit, talk).await;
+    match answer {
+        Ok(answer) => {
+            let status = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            if status.is_err() {
+                let _ = child.kill().await;
+            }
+            answer.unwrap_or(Err(Failed::Crashed.into()))
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(Failed::TimedOut.into())
+        }
+    }
+}
+
+fn job_folder(job: &Job) -> &Path {
+    match job {
+        Job::Image { out, .. }
+        | Job::Pdf { out, .. }
+        | Job::PdfPages { out, .. }
+        | Job::Office { out, .. } => out,
+    }
+}
+
+/// The two places a reader child may run in (plan 9.2): a counting semaphore of our own,
+/// as this crate's `tokio` has no `sync`.
+mod slots {
+    use super::MAX_CHILDREN;
+    use std::future::poll_fn;
+    use std::sync::Mutex;
+    use std::task::{Poll, Waker};
+
+    struct Slots {
+        busy: usize,
+        waiting: Vec<Waker>,
+    }
+
+    static SLOTS: Mutex<Slots> = Mutex::new(Slots {
+        busy: 0,
+        waiting: Vec::new(),
+    });
+
+    pub(super) struct Slot;
+
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            let woken = {
+                let mut s = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+                s.busy = s.busy.saturating_sub(1);
+                std::mem::take(&mut s.waiting)
+            };
+            // Every waiter polls again; the first to get there takes the slot.
+            for w in woken {
+                w.wake();
+            }
+        }
+    }
+
+    pub(super) async fn acquire() -> Slot {
+        poll_fn(|cx| {
+            let mut s = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+            if s.busy < MAX_CHILDREN {
+                s.busy += 1;
+                Poll::Ready(Slot)
+            } else {
+                s.waiting.push(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+/// Throttles a reader's progress to about four lines a second, and always says the last.
+pub(crate) struct Throttle<'a> {
+    on: &'a dyn Fn(StageProgress),
+    last: Option<std::time::Instant>,
+}
+
+impl<'a> Throttle<'a> {
+    pub(crate) fn new(on: &'a dyn Fn(StageProgress)) -> Throttle<'a> {
+        Throttle { on, last: None }
+    }
+
+    pub(crate) fn tell(&mut self, phase: low_types::StagePhase, done: u32, total: u32) {
+        let now = std::time::Instant::now();
+        let due = self
+            .last
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(250));
+        if due || done == total {
+            self.last = Some(now);
+            (self.on)(StageProgress {
+                phase,
+                done: Some(done),
+                total: Some(total),
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -249,7 +527,21 @@ mod tests {
         assert_eq!(line, r#"{"ok":false,"why":"encrypted"}"#);
         assert_eq!(
             parse_line(&line),
-            Some(Line::Answer(Err(Failed::Encrypted)))
+            Some(Line::Answer(Err(Failed::Encrypted.into())))
+        );
+        let refused = Refused {
+            why: Failed::TooLarge,
+            facts: FileFacts {
+                pages: Some(3000),
+                ..FileFacts::default()
+            },
+        };
+        let line = full_answer_line(&Err(refused.clone()));
+        assert_eq!(line, r#"{"ok":false,"why":"too_large","pages":3000}"#);
+        assert_eq!(parse_line(&line), Some(Line::Answer(Err(refused.clone()))));
+        assert_eq!(
+            refused.unreadable(),
+            Unreadable::TooManyPages { pages: 3000 }
         );
         let p = StageProgress {
             phase: low_types::StagePhase::Reading,
