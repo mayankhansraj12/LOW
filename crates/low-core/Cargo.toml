@@ -13,6 +13,8 @@ low-types.workspace = true
 low-providers.workspace = true
 low-local.workspace = true
 low-attach.workspace = true
+# The words for files: refusals, notices, export cards (low_view::attach).
+low-view.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -53,8 +55,6 @@ pdf-render = ["low-attach/pdf-render"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
-# What a frontend makes of the engine's events, for the tests that check what it shows.
-low-view.workspace = true
 # Capturing logs, to check that no token is ever written to one.
 tracing-subscriber.workspace = true
 
