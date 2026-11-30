@@ -50,7 +50,9 @@ eframe = { version = "0.37", optional = true, default-features = false, features
 eframe = { version = "0.37", optional = true, default-features = false, features = ["accesskit", "system_fonts", "default_fonts", "clipboard", "links", "glow", "x11", "wayland"] }
 
 [dev-dependencies]
-egui_kittest = "0.37"
+# `wgpu`: the ignored `tests/screens.rs` draws the design review's captures to PNG.
+egui_kittest = { version = "0.37", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 # `low_view::fixtures`: the mockup screens the outline tests draw.
 low-view = { workspace = true, features = ["fixtures"] }
 # `low_core::auth::fake`: a fake OpenAI on 127.0.0.1 for the ChatGPT sign-in tests.
