@@ -37,11 +37,12 @@ struct MarkdownView: View {
     /// While it streams, a still block ends the last line (the reduced tier).
     var caret = true
     @Environment(\.look) private var look
+    @Environment(\.transcriptProbe) private var probe
 
     var body: some View {
         let renderer = MarkdownRenderer(look: look)
         let caret = streaming && self.caret
-        let segments = renderer.segments(blocks, streaming: streaming)
+        let segments = segments(renderer)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(segments.enumerated()), id: \.offset) { i, segment in
                 SegmentView(
@@ -56,6 +57,41 @@ struct MarkdownView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
+    }
+}
+
+extension MarkdownView {
+    /// The message's segments: those made for this version of the cell in this look, else
+    /// made now and kept with the cell.
+    private func segments(_ renderer: MarkdownRenderer) -> [MarkdownSegment] {
+        if let kept = cell.drawn as? DrawnMarkdown, kept.version == cell.version,
+            kept.streaming == streaming, kept.blocks == blocks.count, kept.look == look
+        {
+            return kept.segments
+        }
+        probe?.rendered(cell.index, version: cell.version, in: ObjectIdentifier(model))
+        let segments = renderer.segments(blocks, streaming: streaming)
+        cell.drawn = DrawnMarkdown(
+            version: cell.version, streaming: streaming, blocks: blocks.count, look: look,
+            segments: segments)
+        return segments
+    }
+}
+
+/// A message's segments and what they were made from (`CellModel.drawn`).
+final class DrawnMarkdown {
+    let version: Int
+    let streaming: Bool
+    let blocks: Int
+    let look: Look
+    let segments: [MarkdownSegment]
+
+    init(version: Int, streaming: Bool, blocks: Int, look: Look, segments: [MarkdownSegment]) {
+        self.version = version
+        self.streaming = streaming
+        self.blocks = blocks
+        self.look = look
+        self.segments = segments
     }
 }
 

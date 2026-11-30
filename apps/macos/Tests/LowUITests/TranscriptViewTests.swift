@@ -447,4 +447,40 @@ struct TranscriptViewTests {
         #expect(Double(draws) <= elapsed * 30 + 3, "\(draws) draws in \(elapsed) s")
         #expect(draws >= 2 && draws < seq)
     }
+
+    @Test("going back to a session kept in memory does not cut its markdown again")
+    func switchBack() async throws {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        let reply = (1...6).map { "## Part \($0)\n\nIt reads **numbers** and `signs`." }
+        let cells = (0..<12).map { i -> Cell in
+            i % 2 == 0
+                ? Cell(index: i, version: 1, kind: .user, text: "Question \(i)", item: ItemID(i))
+                : Cell(
+                    index: i, version: 1, kind: .assistant,
+                    blocks: reply.flatMap { md in
+                        md.components(separatedBy: "\n\n").map {
+                            $0.hasPrefix("## ")
+                                ? Block(.heading(level: 2), [Span(String($0.dropFirst(3)))])
+                                : Block(.paragraph, [Span($0)])
+                        }
+                    })
+        }
+        let state = SessionState(
+            id: "s", cwd: "/p", totalCells: cells.count, cells: cells, status: Status(model: "m"))
+        session.reset(state)
+        let probe = TranscriptProbe()
+        // Shown, then another session in its place (the view goes), then back: the store
+        // kept the model and attaching again hands it the same state.
+        for _ in 0..<2 {
+            let hosted = HostedView(
+                TranscriptView(model: session.transcript).environment(\.transcriptProbe, probe))
+            hosted.pump(10)
+            hosted.close()
+            await session.detach()
+            session.reset(state)
+        }
+        #expect(probe.renders > 0)
+        #expect(probe.reparsed == 0, "\(probe.reparsed) of \(probe.renders) cut again")
+    }
+
 }
