@@ -2,9 +2,11 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The shell of the cards that wait for the user (5.21): radius `r.lg`, fill `surface`, a
-/// 1 pt `border_strong` outline; a header 40 high with side padding 12; the parts below it
-/// separated by `border_subtle` lines.
+/// The shell of the cards that wait for the user (5.21): radius `r.lg`, the `raised` fill
+/// with the `overlay` shadow and no outline (the one thing that needs the user is the one
+/// lifted thing; where shadows are off, a 1 pt `border_strong` outline stands in); a
+/// header 40 high with side padding 12; the parts below it separated by `border_subtle`
+/// lines. Its only ring is its own focus ring.
 struct ApprovalShell<Header: View, Content: View>: View {
     /// Above the header, in `small` and `text_muted`: which sub-agent asks.
     var from: String?
@@ -23,6 +25,7 @@ struct ApprovalShell<Header: View, Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.lg, style: .continuous)
+        let shadow = Tokens.Elevation.overlay
         VStack(alignment: .leading, spacing: 0) {
             if let from {
                 Text(from)
@@ -39,9 +42,19 @@ struct ApprovalShell<Header: View, Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(look.color(.surface)))
+        // The content is clipped to the card; the shadow, outside it, is not.
         .clipShape(shape)
-        .overlay(shape.strokeBorder(look.color(.borderStrong), lineWidth: Tokens.Stroke.hairline))
+        .background {
+            shape.fill(look.color(.raised))
+                .shadow(
+                    color: look.shadows ? look.layer(.shadow) : .clear, radius: shadow.blur / 2,
+                    x: shadow.x, y: shadow.y)
+        }
+        .overlay {
+            if !look.shadows {
+                shape.strokeBorder(look.color(.borderStrong), lineWidth: Tokens.Stroke.hairline)
+            }
+        }
     }
 }
 
@@ -61,8 +74,8 @@ struct ApprovalRule: View {
 /// command in the mono font and the line counts of an edit; a strip per risk; the preview
 /// by its kind; and the actions: Allow once, the default "for this session" scope in words
 /// with a menu of the request's other scopes (none, and a line saying why, when only once
-/// is offered), Deny…, and Stop turn at the right, which moves to a second row when the
-/// card is narrower than 520.
+/// is offered), Deny…, and Stop turn at the right. The buttons flow onto as many rows as
+/// they need; only Allow once carries a keycap.
 struct ApprovalCard: View {
     let approval: PendingView.Approval
     let model: ApprovalsModel
@@ -121,7 +134,8 @@ struct ApprovalCard: View {
     }
 
     private var stopButton: some View {
-        actionButton("Stop turn", .stop, variant: .danger, keycap: .stopTurn)
+        StopTurnButton(isLoading: model.answering == .stop) { model.perform(.stop) }
+            .disabled(model.answering != nil && model.answering != .stop)
     }
 
     /// A button of the actions row: disabled while an answer waits for the engine, the
@@ -256,6 +270,9 @@ struct SessionScopeButton: View {
     @State private var isOpen = false
     @Environment(\.look) private var look
 
+    /// The narrowest the button gets: below it, its label would say nothing.
+    static let minWidth: CGFloat = 160
+
     static func menu(
         _ scopes: ApprovalScopes, projectRules: Bool,
         choose: @escaping @MainActor (ApprovalAction) -> Void
@@ -307,11 +324,14 @@ struct SessionScopeButton: View {
                 entries.count > 1 ? .menuButton : .button,
                 scopes.offersRule ? A11y.allowForSession : A11y.allowTool(scopes.verb),
                 value: scopes.rules.joined(separator: ", "), state: busy ? .disabled : []))
+        // Cut in its middle when the row is narrow, never under 160 (5.21).
+        .layoutValue(key: ActionMinWidth.self, value: SessionScopeButton.minWidth)
     }
 }
 
-/// The actions row: 48 high, 8 apart, Stop turn at the right; narrower than 520 (the
-/// card's width), Stop turn moves to a second row.
+/// The actions (5.21): rows of 48, 8 apart, Stop turn at the right of the last row. The
+/// buttons flow onto as many rows as they need; nothing is cut off or pushed out of the
+/// card.
 struct ApprovalActions<Stop: View, Buttons: View>: View {
     let stop: Stop
     let buttons: Buttons
@@ -323,60 +343,108 @@ struct ApprovalActions<Stop: View, Buttons: View>: View {
     }
 
     var body: some View {
-        ActionsLayout(
-            rowHeight: look.scaled(48), spacing: Tokens.Space.sp8,
-            wrapBelow: Tokens.Layout.approvalWrapBelow - 2 * Tokens.Space.sp12
-        ) {
+        ActionsLayout(rowHeight: look.scaled(48), spacing: Tokens.Space.sp8) {
             buttons
             stop
         }
     }
 }
 
-/// Lays buttons out in a row, the last at the right; when narrower than `wrapBelow`, or
-/// when they do not fit side by side, the last goes to a second row, still at the right.
+/// The narrowest a button of the actions may be cut to; nil: never cut below its own width
+/// unless the row itself is narrower.
+struct ActionMinWidth: LayoutValueKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+/// Lays buttons out left to right, flowing onto a new row when the next does not fit; the
+/// last sits at the right of its row. A button wider than the whole row is cut to it (but
+/// not below its `ActionMinWidth`).
 struct ActionsLayout: Layout {
     var rowHeight: CGFloat
     var spacing: CGFloat
-    var wrapBelow: CGFloat
 
-    /// Stop turn goes to a second row: the row is narrow, or the buttons need more room.
-    static func wraps(width: CGFloat, below: CGFloat, needed: CGFloat = 0) -> Bool {
-        width < below || needed > width
+    /// A button's natural width and the narrowest it may be cut to.
+    struct Item: Equatable {
+        var width: CGFloat
+        var min: CGFloat?
     }
 
-    /// The width of the buttons side by side.
-    private func natural(_ subviews: Subviews) -> CGFloat {
-        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
-        return widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+    /// Where each button goes, in a row `width` wide: its frame's x, width and row. The
+    /// last item sits at the right of its row.
+    static func flow(_ items: [Item], width: CGFloat, spacing: CGFloat)
+        -> [(x: CGFloat, width: CGFloat, row: Int)]
+    {
+        var out: [(x: CGFloat, width: CGFloat, row: Int)] = []
+        var x: CGFloat = 0
+        var row = 0
+        for (i, item) in items.enumerated() {
+            let w = item.width <= width ? item.width : Swift.max(item.min ?? 0, width)
+            if x > 0 && x + w > width {
+                row += 1
+                x = 0
+            }
+            let last = i == items.count - 1
+            out.append((x: last ? Swift.max(x, width - w) : x, width: w, row: row))
+            x += w + spacing
+        }
+        return out
+    }
+
+    private func items(_ subviews: Subviews) -> [Item] {
+        subviews.map {
+            Item(width: ceil($0.sizeThatFits(.unspecified).width), min: $0[ActionMinWidth.self])
+        }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let needed = natural(subviews)
-        let width = proposal.width ?? needed
-        let rows: CGFloat =
-            ActionsLayout.wraps(width: width, below: wrapBelow, needed: needed) ? 2 : 1
-        return CGSize(width: width, height: rowHeight * rows)
+        let items = items(subviews)
+        let natural = items.map(\.width).reduce(0, +) + spacing * CGFloat(max(0, items.count - 1))
+        let width = proposal.width ?? natural
+        let rows = (ActionsLayout.flow(items, width: width, spacing: spacing).last?.row ?? 0) + 1
+        return CGSize(width: width, height: rowHeight * CGFloat(rows))
     }
 
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
     ) {
-        guard let last = subviews.last else { return }
-        let wraps = ActionsLayout.wraps(
-            width: bounds.width, below: wrapBelow, needed: natural(subviews))
-        var x = bounds.minX
-        for subview in subviews.dropLast() {
-            let size = subview.sizeThatFits(.unspecified)
+        let spots = ActionsLayout.flow(items(subviews), width: bounds.width, spacing: spacing)
+        for (subview, spot) in zip(subviews, spots) {
+            let size = subview.sizeThatFits(ProposedViewSize(width: spot.width, height: nil))
             subview.place(
-                at: CGPoint(x: x, y: bounds.minY + (rowHeight - size.height) / 2),
-                proposal: ProposedViewSize(size))
-            x += size.width + spacing
+                at: CGPoint(
+                    x: bounds.minX + spot.x,
+                    y: bounds.minY + CGFloat(spot.row) * rowHeight + (rowHeight - size.height) / 2),
+                proposal: ProposedViewSize(width: spot.width, height: size.height))
         }
-        let size = last.sizeThatFits(.unspecified)
-        let top = wraps ? bounds.minY + rowHeight : bounds.minY
-        last.place(
-            at: CGPoint(x: bounds.maxX - size.width, y: top + (rowHeight - size.height) / 2),
-            proposal: ProposedViewSize(size))
+    }
+}
+
+/// "Stop turn" on a waiting card (5.21): a ghost in `text_muted`, `error` on hover, never
+/// red at rest. Its key (Esc) is in its tooltip; keycaps on a card are for its primary
+/// action only.
+struct StopTurnButton: View {
+    var isLoading = false
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.look) private var look
+    @Environment(\.keymap) private var keymap
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let chord = keymap.chord(.stopTurn)
+        Button {
+            if !isLoading { action() }
+        } label: {
+            HStack(spacing: Tokens.Space.sp6) {
+                if isLoading { LowGlyph(.spinner, size: .large) }
+                Text(A11y.stopTurn).lineLimit(1)
+            }
+            .foregroundStyle(
+                look.color(!isEnabled ? .textDisabled : hovering && !isLoading ? .error : .textMuted))
+        }
+        .lowButtonStyle(.ghost)
+        .onHover { hovering = $0 }
+        .help("\(A11y.stopTurn) (\(chord.display))")
+        .accessibility(LowButton.descriptor(A11y.stopTurn, keycap: chord, isEnabled: isEnabled))
     }
 }

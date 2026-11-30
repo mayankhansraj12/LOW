@@ -4,14 +4,15 @@ import SwiftUI
 
 /// The plan card (5.21): when the model leaves plan mode it asks to have its plan approved.
 /// The approval card's shell with the `plan` icon in `accent` and "Plan ready"; the plan;
-/// and "Approve and allow edits" (Mod+Enter), "Approve, ask before each edit"
-/// (Mod+Shift+Enter), "Keep planning…" (the deny form, "What should change?") and "Stop
-/// turn". The plan comes as plain lines: the host does not send it as parsed markdown, so
+/// and "Approve and allow edits" (Mod+Enter, the one keycap), "Approve, ask before each
+/// edit" (Mod+Shift+Enter, in its tooltip), "Keep planning…" (the deny form, "What should
+/// change?") and "Stop turn". The plan comes as plain lines: the host does not send it as parsed markdown, so
 /// it is drawn as text, at most 12 lines high, then it scrolls.
 struct PlanCard: View {
     let approval: PendingView.Approval
     let model: ApprovalsModel
     @Environment(\.look) private var look
+    @Environment(\.keymap) private var keymap
 
     var body: some View {
         ApprovalShell {
@@ -36,12 +37,16 @@ struct PlanCard: View {
                     .frame(height: look.scaled(48))
             } else {
                 ApprovalActions(
-                    stop: button("Stop turn", .stop, variant: .danger, keycap: .stopTurn)
+                    stop: StopTurnButton(isLoading: model.answering == .stop) {
+                        model.perform(.stop)
+                    }
+                    .disabled(model.answering != nil && model.answering != .stop)
                 ) {
                     button(
                         "Approve and allow edits", .allowSession, variant: .primary,
                         keycap: .allowOnce)
-                    button("Approve, ask before each edit", .allowOnce, keycap: .allowAlways)
+                    button("Approve, ask before each edit", .allowOnce)
+                        .help("Approve, ask before each edit (\(keymap.chord(.allowAlways).display))")
                     button("Keep planning…", .openDeny) { model.openDenyForm() }
                 }
                 .padding(.horizontal, Tokens.Space.sp12)
