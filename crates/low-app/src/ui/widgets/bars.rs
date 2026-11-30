@@ -21,6 +21,7 @@ use egui::{
 };
 use low_view::tokens::{Palette, Tokens};
 use low_view::usage::{BAR_RADIUS, Bars, Ink};
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 /// The grow animation: in all, and between neighbouring bars at most.
@@ -423,9 +424,244 @@ pub fn line_key(ui: &mut Ui, color: Color32) {
     );
 }
 
+// ---------------------------------------------------------------------------------------
+// The stacked bar (ui-spec.md 5.10).
+
+/// One part of a stacked bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StackedPart<'a> {
+    pub label: Cow<'a, str>,
+    pub value: f64,
+    /// The value as the legend writes it ("12.4K").
+    pub shown: Cow<'a, str>,
+    /// A live part is drawn in `accent` (3.3 rule 8); the others take the ink ramp in
+    /// order.
+    pub live: bool,
+}
+
+impl<'a> StackedPart<'a> {
+    pub fn new(label: impl Into<Cow<'a, str>>, value: f64, shown: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            label: label.into(),
+            value,
+            shown: shown.into(),
+            live: false,
+        }
+    }
+
+    pub fn live(mut self, live: bool) -> Self {
+        self.live = live;
+        self
+    }
+}
+
+/// The gap between a stacked bar's segments.
+pub const STACK_GAP: f32 = 1.0;
+/// No drawn segment of a stacked bar is narrower.
+pub const STACK_MIN: f32 = 2.0;
+/// The width of a stacked bar inside a table row.
+pub const STACK_ROW_W: f32 = 120.0;
+
+/// The width of each part in a stacked bar of `width`, in whole points: shares of `total`
+/// (their sum when `None`, and never under it), a part above zero at least 2, the gaps
+/// taken from the parts, zero parts 0. The Mac's `StackedBar.segmentWidths` is the same.
+pub fn stack_widths(parts: &[StackedPart<'_>], total: Option<f64>, width: f32) -> Vec<f32> {
+    let sum: f64 = parts.iter().map(|p| p.value.max(0.0)).sum();
+    let whole = total.unwrap_or(sum).max(sum);
+    if whole <= 0.0 || width <= 0.0 {
+        return vec![0.0; parts.len()];
+    }
+    let shown = parts.iter().filter(|p| p.value > 0.0).count();
+    let room = (width - STACK_GAP * shown.saturating_sub(1) as f32).max(0.0);
+    parts
+        .iter()
+        .map(|p| {
+            if p.value > 0.0 {
+                ((p.value / whole) as f32 * room).round().max(STACK_MIN)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// A part's share of the whole, in whole percent ("38 %").
+pub fn stack_share(
+    part: &StackedPart<'_>,
+    parts: &[StackedPart<'_>],
+    total: Option<f64>,
+) -> String {
+    let sum: f64 = parts.iter().map(|p| p.value.max(0.0)).sum();
+    let whole = total.unwrap_or(sum).max(sum);
+    if whole <= 0.0 {
+        return "0 %".to_owned();
+    }
+    format!("{} %", (part.value.max(0.0) / whole * 100.0).round() as i64)
+}
+
+/// A stacked bar (ui-spec.md 5.10): one whole split into parts, `stacked_bar` (8) high,
+/// radius 4, segments 1 pt apart in the ink ramp, no segment under 2 pt; a live part in
+/// `accent`. With its legend: a row a part, an 8 x 8 swatch, the label in `small`
+/// `text_muted`, the value and share at the right, tabular. In a table row (`row`) it is
+/// 120 wide and `progress` (4) high, with no legend.
+pub struct StackedBar<'a> {
+    parts: &'a [StackedPart<'a>],
+    total: Option<f64>,
+    row: bool,
+}
+
+impl<'a> StackedBar<'a> {
+    pub fn new(parts: &'a [StackedPart<'a>]) -> Self {
+        Self {
+            parts,
+            total: None,
+            row: false,
+        }
+    }
+
+    /// The whole the parts are shares of; a total over their sum leaves track empty.
+    pub fn total(mut self, total: f64) -> Self {
+        self.total = Some(total);
+        self
+    }
+
+    /// The table-row form: 120 wide, 4 high, no legend.
+    pub fn row(mut self) -> Self {
+        self.row = true;
+        self
+    }
+
+    /// The colour of the part at `i`: `accent` when live, else the ink ramp in order.
+    fn color(&self, look: &Look, i: usize) -> Color32 {
+        if self.parts[i].live {
+            return look.colors().accent;
+        }
+        let inked = self.parts[..i].iter().filter(|p| !p.live).count();
+        look.ink_ramp(inked)
+    }
+}
+
+impl egui::Widget for StackedBar<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        use crate::ui::theme::{Fit, Type};
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        let w = if self.row {
+            STACK_ROW_W
+        } else {
+            ui.available_width()
+        };
+        let bar_h = if self.row {
+            t.size.fixed.progress
+        } else {
+            t.size.fixed.stacked_bar
+        };
+        let row_h = look.line(Type::Small);
+        let legend_h = if self.row {
+            0.0
+        } else {
+            self.parts.len() as f32 * (row_h + t.space.sp4)
+        };
+        let gap = if self.row || self.parts.is_empty() {
+            0.0
+        } else {
+            t.space.sp8
+        };
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, bar_h + gap + legend_h), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let p = super::painter(ui);
+            let bar = Rect::from_min_size(rect.min, vec2(w, bar_h));
+            let r = theme::corner(bar_h / 2.0);
+            p.rect_filled(bar, r, c.border);
+            let widths = stack_widths(self.parts, self.total, w);
+            let mut x = bar.left();
+            for (i, sw) in widths.iter().enumerate() {
+                if *sw <= 0.0 {
+                    continue;
+                }
+                let seg =
+                    Rect::from_min_size(pos2(x, bar.top()), vec2(sw.min(bar.right() - x), bar_h));
+                p.rect_filled(seg, 0.0, self.color(&look, i));
+                x += sw + STACK_GAP;
+            }
+            if !self.row {
+                let mut y = bar.bottom() + gap;
+                for (i, part) in self.parts.iter().enumerate() {
+                    let cy = y + row_h / 2.0;
+                    p.rect_filled(
+                        Rect::from_center_size(pos2(rect.left() + 4.0, cy), vec2(8.0, 8.0)),
+                        2.0,
+                        self.color(&look, i),
+                    );
+                    let share = look.layout_numbers(
+                        ui.ctx(),
+                        stack_share(part, self.parts, self.total),
+                        Type::Small,
+                        c.text_muted,
+                        Fit::Extend,
+                    );
+                    let value = look.layout_numbers(
+                        ui.ctx(),
+                        part.shown.as_ref(),
+                        Type::Small,
+                        c.text,
+                        Fit::Extend,
+                    );
+                    let sx = rect.right() - share.size().x;
+                    let vx = sx - t.space.sp8 - value.size().x;
+                    let lx = rect.left() + 8.0 + t.space.sp8;
+                    let label = look.layout(
+                        ui.ctx(),
+                        part.label.as_ref(),
+                        Type::Small,
+                        c.text_muted,
+                        Fit::Truncate((vx - t.space.sp8 - lx).max(0.0)),
+                    );
+                    p.galley(pos2(lx, cy - label.size().y / 2.0), label, c.text_muted);
+                    p.galley(pos2(vx, cy - value.size().y / 2.0), value, c.text);
+                    p.galley(pos2(sx, cy - share.size().y / 2.0), share, c.text_muted);
+                    y += row_h + t.space.sp4;
+                }
+            }
+        }
+        let value = self
+            .parts
+            .iter()
+            .map(|p| format!("{} {}", p.label, p.shown))
+            .collect::<Vec<_>>()
+            .join(", ");
+        resp.widget_info(|| WidgetInfo {
+            current_text_value: Some(value.clone()),
+            ..WidgetInfo::new(Role::Image)
+        });
+        resp
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stacked_parts_are_whole_points_at_least_two_with_gaps_taken_out() {
+        let parts = [
+            StackedPart::new("System", 4200.0, "4.2K"),
+            StackedPart::new("Tools", 10.0, "10"),
+            StackedPart::new("None", 0.0, "0"),
+            StackedPart::new("Messages", 9800.0, "9.8K").live(true),
+        ];
+        let w = stack_widths(&parts, Some(65_536.0), 300.0);
+        assert_eq!(w.len(), 4);
+        assert_eq!(w[1], STACK_MIN);
+        assert_eq!(w[2], 0.0);
+        assert!(w.iter().all(|x| x.fract() == 0.0));
+        assert!(w.iter().sum::<f32>() + 2.0 * STACK_GAP <= 300.0);
+        let full = stack_widths(&parts[..1], None, 120.0);
+        assert_eq!(full, vec![120.0]);
+        assert_eq!(stack_share(&parts[0], &parts, Some(65_536.0)), "6 %");
+        assert_eq!(stack_widths(&[], None, 100.0), Vec::<f32>::new());
+    }
 
     #[test]
     fn a_point_falls_in_its_bars_column() {

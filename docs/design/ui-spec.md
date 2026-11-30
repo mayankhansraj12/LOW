@@ -1555,11 +1555,11 @@ ring inside the row.
 | starting | Starting | `text_muted` |
 | running | The host's phase (D1), e.g. "Reading 4.1K of 8.1K"; without one, "Working" | `text_muted` |
 | needs approval | Needs approval; with detail: "Needs approval · edit tests/parser.rs" | `warning` |
-| asked | Asked a question | `warning` |
-| failed | Failed; with detail: "Failed · model ran out of memory" | `error` |
+| asked | Asked a question | `text_muted` |
+| failed | Failed; with detail: "Failed · model ran out of memory" | `text_muted` |
 | finished | Finished; with detail: "Finished · 6 files changed" | `text_muted` |
 | queued | Queued | `text_muted` |
-| disconnected | Disconnected | `text_disabled` |
+| disconnected | Disconnected | `text_muted` |
 
 The model is not on the row: it is in the row's tooltip, the header's picker and the
 inspector. `rows::second_line` and `RowText.secondLine` keep their signatures and ignore

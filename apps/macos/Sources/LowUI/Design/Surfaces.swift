@@ -59,16 +59,19 @@ public struct Appearance: Hashable, Sendable {
     public var foreground: ColorRole
     /// The label's weight where the state changes it (a primary button's 600).
     public var weight: Font.Weight?
+    /// The fill's opacity: a disabled soft button keeps its `control` fill at half (5.2).
+    public var fillOpacity: Double
 
     public init(
         fill: ColorRole? = nil, layers: [LayerRole] = [], outline: ColorRole? = nil,
-        foreground: ColorRole, weight: Font.Weight? = nil
+        foreground: ColorRole, weight: Font.Weight? = nil, fillOpacity: Double = 1
     ) {
         self.fill = fill
         self.layers = layers
         self.outline = outline
         self.foreground = foreground
         self.weight = weight
+        self.fillOpacity = fillOpacity
     }
 }
 
@@ -82,7 +85,7 @@ struct AppearanceBackground: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         ZStack {
             if let fill = appearance.fill {
-                shape.fill(look.color(fill))
+                shape.fill(look.color(fill).opacity(appearance.fillOpacity))
             }
             ForEach(appearance.layers, id: \.self) { layer in
                 shape.fill(look.layer(layer))

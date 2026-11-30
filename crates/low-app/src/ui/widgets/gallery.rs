@@ -485,6 +485,11 @@ impl Gallery {
             ui.add(
                 Picker::new("Picker, disabled", "Disabled", &efforts, &mut v).disabled("Not now"),
             );
+            ui.add(
+                Picker::new("Model, empty", "", &efforts, &mut v)
+                    .icon(Icon::Chip)
+                    .placeholder("Choose a model"),
+            );
         });
         row(ui, |ui| {
             let label = LANGUAGES[self.language];
@@ -709,6 +714,30 @@ impl Gallery {
                 compute: 470,
                 budget: 10854,
             }));
+            LoadSequence::new("bonsai-2.5-27b")
+                .stage(Some(low_types::LoadStage::Weights), None, None)
+                .detail(" · needs 7.9 of 10.6 GB")
+                .show(ui);
+            ui.horizontal(|ui| {
+                ui.add(
+                    StatTile::new("Cost", Some("$4.12"))
+                        .note("12 sessions", "3 models")
+                        .selector(true)
+                        .width(160.0),
+                );
+                ui.add(
+                    StatTile::new("Cache", None::<&str>)
+                        .note("No cached reads", "")
+                        .width(160.0),
+                );
+            });
+            let parts = [
+                StackedPart::new("System", 4200.0, "4.2K"),
+                StackedPart::new("Tools", 3100.0, "3.1K"),
+                StackedPart::new("Messages", 9800.0, "9.8K").live(true),
+            ];
+            ui.add(StackedBar::new(&parts).total(65_536.0));
+            ui.add(StackedBar::new(&parts).row());
         });
     }
 

@@ -1,12 +1,18 @@
 //! The app's fonts (ui-spec.md 3.5).
 //!
-//! The interface face is egui's bundled Ubuntu-Light and the monospace face its bundled
-//! Hack. Other scripts and emoji come from the system's fonts on demand: in the window,
-//! eframe's `system_fonts` feature adds a font provider for characters no installed face
-//! has (`NativeOptions::system_font_fallback`, on by default). Nothing else is bundled.
+//! The interface face is `LowUI`: a Latin subset of the Inter variable font (Inter 4.1, by
+//! the Inter Project Authors, under the SIL Open Font License 1.1, `assets/fonts/
+//! LowUI-OFL.txt`), its `opsz` axis pinned at 14 and its `wght` axis kept from 400 to 600,
+//! about 90 KB. egui's bundled Ubuntu-Light stays after it as the fallback for what the
+//! subset leaves out, and Hack is the monospace face. Other scripts and emoji come from
+//! the system's fonts on demand: in the window, eframe's `system_fonts` feature adds a
+//! font provider for characters no installed face has
+//! (`NativeOptions::system_font_fallback`, on by default).
 //!
-//! Whether LOW bundles a Latin subset of Inter as `LowUI` is still open (ui-spec.md 13,
-//! question 3). [`BUNDLED_UI`] is where that face plugs in.
+//! The subset is Basic Latin, Latin-1, Latin Extended-A, general punctuation, the arrows
+//! (so ⇥, ⇧ and ← → draw in the capture harness too), ⌘ ⌥ ⌃ ⏎ ⌫ ⎋, and a few symbols
+//! the views use (− × ≈ ≤ ≥ ✓ ● ▾). Decision D10 took it (ui-spec.md 13 question 3);
+//! setting [`BUNDLED_UI`] to `None` goes back to egui's faces.
 
 use egui::{Context, FontData, FontDefinitions, FontFamily, Id};
 use std::sync::Arc;
@@ -14,20 +20,9 @@ use std::sync::Arc;
 /// The name the bundled interface face is installed under (`[font.egui]` of the tokens).
 pub const BUNDLED_UI_NAME: &str = "LowUI";
 
-// ----------------------------------------------------------------------------------------
-// THE BUNDLED INTERFACE FACE PLUGS IN HERE.
-//
-// When `crates/low-app/assets/fonts/LowUI.ttf` (a Latin subset of the Inter variable font,
-// weights 400 to 600, at most 260 KB, with its OFL licence beside it) is accepted, replace
-// `None` with:
-//
-//     Some(include_bytes!("../../assets/fonts/LowUI.ttf"))
-//
-// It then goes first in the proportional family, egui's Ubuntu-Light stays as its fallback,
-// and `Look::weights` turns on: weights 500 and 600 are drawn through the face's `wght`
-// axis (`TextFormat::coords`).
-// ----------------------------------------------------------------------------------------
-pub const BUNDLED_UI: Option<&'static [u8]> = None;
+/// The bundled interface face: weights 500 and 600 are drawn through its `wght` axis
+/// (`TextFormat::coords`, `Look::weights`).
+pub const BUNDLED_UI: Option<&'static [u8]> = Some(include_bytes!("../../assets/fonts/LowUI.ttf"));
 
 /// Whether the interface face has a weight axis (only a bundled `LowUI` has one).
 pub fn has_weights() -> bool {
@@ -74,12 +69,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn egui_faces_are_used_until_a_face_is_bundled() {
+    fn the_bundled_face_comes_first_and_egui_faces_stay_as_fallbacks() {
         let defs = definitions();
         let ui = &defs.families[&FontFamily::Proportional];
         let mono = &defs.families[&FontFamily::Monospace];
-        assert_eq!(ui.first().map(String::as_str), Some("Ubuntu-Light"));
+        assert_eq!(ui.first().map(String::as_str), Some(BUNDLED_UI_NAME));
+        assert_eq!(ui.get(1).map(String::as_str), Some("Ubuntu-Light"));
         assert_eq!(mono.first().map(String::as_str), Some("Hack"));
-        assert!(!has_weights());
+        assert!(has_weights());
+        assert!(!has_tabular_figures());
+    }
+
+    #[test]
+    fn the_face_is_a_small_subset_with_the_key_glyphs() {
+        let bytes = BUNDLED_UI.expect("bundled");
+        assert!(bytes.len() <= 260 * 1024, "{} bytes", bytes.len());
+        let ctx = Context::default();
+        install(&ctx);
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let id = egui::FontId::proportional(13.0);
+        ctx.fonts_mut(|f| {
+            for ch in [
+                'a', 'É', '·', '…', '—', '−', '⇥', '⇧', '←', '→', '⌘', '⌥', '⏎',
+            ] {
+                assert!(f.has_glyph(&id, ch), "{ch}");
+            }
+        });
     }
 }

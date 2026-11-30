@@ -18,7 +18,8 @@ use std::borrow::Cow;
 /// The variants of a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Variant {
-    /// `surface` with a `border` outline.
+    /// Soft: `control` filled, no outline (a `border_strong` one in the high-contrast
+    /// profile).
     #[default]
     Secondary,
     /// `primary` (paper on ink in the dark theme, ink on paper in the light), at most one
@@ -206,14 +207,23 @@ struct Paint {
     text: Color32,
 }
 
-fn paint_of(v: Variant, c: &Colors32, enabled: bool, hovered: bool, pressed: bool) -> Paint {
+/// The soft secondary has no outline of its own (ui-spec.md 3.3 rule 7); the high-contrast
+/// profile (`hc`) keeps a `border_strong` one.
+fn paint_of(
+    v: Variant,
+    c: &Colors32,
+    hc: bool,
+    enabled: bool,
+    hovered: bool,
+    pressed: bool,
+) -> Paint {
     let none = Color32::TRANSPARENT;
     if !enabled {
         return match v {
             Variant::Secondary => Paint {
-                fill: none,
+                fill: c.control.gamma_multiply(0.5),
                 layers: [none; 2],
-                outline: Some(c.border_subtle),
+                outline: hc.then_some(c.border_subtle),
                 text: c.text_disabled,
             },
             Variant::Primary | Variant::DangerSolid => Paint {
@@ -233,16 +243,12 @@ fn paint_of(v: Variant, c: &Colors32, enabled: bool, hovered: bool, pressed: boo
     let layer = |on: bool, color: Color32| if on { color } else { none };
     match v {
         Variant::Secondary => Paint {
-            fill: c.surface,
+            fill: c.control,
             layers: [
                 layer(hovered && !pressed, c.hover),
                 layer(pressed, c.pressed),
             ],
-            outline: Some(if hovered || pressed {
-                c.border_strong
-            } else {
-                c.border
-            }),
+            outline: hc.then_some(c.border_strong),
             text: c.text,
         },
         Variant::Primary => Paint {
@@ -289,8 +295,8 @@ fn paint_of(v: Variant, c: &Colors32, enabled: bool, hovered: bool, pressed: boo
 
 /// The paint of a variant part way between its states: `press.hover` of the way from rest
 /// to hovered, and `press.press` of the way to pressed.
-fn paint_between(v: Variant, c: &Colors32, enabled: bool, press: motion::Press) -> Paint {
-    let at = |h, p| paint_of(v, c, enabled, h, p);
+fn paint_between(v: Variant, c: &Colors32, hc: bool, enabled: bool, press: motion::Press) -> Paint {
+    let at = |h, p| paint_of(v, c, hc, enabled, h, p);
     let (h, p) = (press.hover, press.press);
     let lerp = |a: Paint, b: Paint, t: f32| Paint {
         fill: motion::mix(a.fill, b.fill, t),
@@ -390,10 +396,11 @@ impl Widget for Button<'_> {
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             let r = theme::corner(t.radius.sm);
-            let mut paint = paint_between(self.variant, &c, enabled, press);
+            let hc = look.palette.high_contrast;
+            let mut paint = paint_between(self.variant, &c, hc, enabled, press);
             if loading {
                 // Loading keeps the variant's fill; only the text gives way.
-                paint = paint_of(self.variant, &c, true, false, false);
+                paint = paint_of(self.variant, &c, hc, true, false, false);
                 paint.text = c.text_muted;
             }
             let surface = press.rect(rect);
@@ -497,25 +504,31 @@ mod tests {
     #[test]
     fn variants_follow_the_table_of_5_2() {
         let c = Look::new(&theme::low_dark()).colors();
-        let p = paint_of(Variant::Secondary, &c, true, true, false);
+        let p = paint_of(Variant::Secondary, &c, false, true, true, false);
+        assert_eq!((p.fill, p.outline, p.layers[0]), (c.control, None, c.hover));
+        let p = paint_of(Variant::Secondary, &c, false, true, false, false);
+        assert_eq!((p.fill, p.outline, p.text), (c.control, None, c.text));
+        let p = paint_of(Variant::Secondary, &c, true, true, false, false);
+        assert_eq!(p.outline, Some(c.border_strong));
+        let p = paint_of(Variant::Secondary, &c, false, false, false, false);
         assert_eq!(
-            (p.fill, p.outline, p.layers[0]),
-            (c.surface, Some(c.border_strong), c.hover)
+            (p.fill, p.outline, p.text),
+            (c.control.gamma_multiply(0.5), None, c.text_disabled)
         );
-        let p = paint_of(Variant::Primary, &c, true, false, false);
+        let p = paint_of(Variant::Primary, &c, false, true, false, false);
         assert_eq!((p.fill, p.text), (c.primary, c.on_primary));
-        let p = paint_of(Variant::Primary, &c, true, false, true);
+        let p = paint_of(Variant::Primary, &c, false, true, false, true);
         assert_ne!(p.fill, c.primary);
-        let p = paint_of(Variant::Primary, &c, false, false, false);
+        let p = paint_of(Variant::Primary, &c, false, false, false, false);
         assert_eq!(
             (p.fill, p.outline, p.text),
             (c.surface, Some(c.border_subtle), c.text_disabled)
         );
-        let p = paint_of(Variant::Danger, &c, true, true, false);
+        let p = paint_of(Variant::Danger, &c, false, true, true, false);
         assert_eq!((p.layers[0], p.text), (c.error_soft, c.error));
-        let p = paint_of(Variant::DangerSolid, &c, true, false, false);
+        let p = paint_of(Variant::DangerSolid, &c, false, true, false, false);
         assert_eq!((p.fill, p.text), (c.error, c.on_error));
-        let p = paint_of(Variant::Ghost, &c, false, true, true);
+        let p = paint_of(Variant::Ghost, &c, false, false, true, true);
         assert_eq!(
             (p.fill, p.outline, p.text),
             (Color32::TRANSPARENT, None, c.text_disabled)

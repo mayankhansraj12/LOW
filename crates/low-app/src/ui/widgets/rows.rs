@@ -7,7 +7,7 @@
 //! [`list_item`](SessionRow::list_item)s, not Tab stops of their own, and show the ring when
 //! they are the list's current row.
 
-use super::chip::{Badge, KeycapOn, Keys, keycaps_width, paint_keycaps};
+use super::chip::{Badge, Keys};
 use super::icon_button::{IconButton, SMALL};
 use super::picker::{Menu, MenuEntry};
 use super::status::SessionState;
@@ -186,11 +186,11 @@ impl<'a> SessionRow<'a> {
         self
     }
 
+    /// The second line is `text_muted` whatever the state, except "Needs approval", which
+    /// stays `warning`: the glyph carries the state, once (ui-spec.md 5.13).
     fn line2_color(&self, c: &Colors32) -> Color32 {
         match self.state {
-            SessionState::NeedsApproval | SessionState::Asked => c.warning,
-            SessionState::Failed => c.error,
-            SessionState::Disconnected => c.text_disabled,
+            SessionState::NeedsApproval => c.warning,
             _ => c.text_muted,
         }
     }
@@ -699,7 +699,9 @@ pub enum NavTrailing {
 }
 
 /// A navigation row (the sidebar's foot, the settings navigation): `row` high, an icon 16,
-/// the label in `ui`, a keycap or badge at the right.
+/// the label in `ui`, a badge at the right. A keycap is not drawn at rest (ui-spec.md 5.8):
+/// the shortcut is in the row's tooltip, and its keyboard shortcut for assistive
+/// technology.
 pub struct NavRow<'a> {
     icon: Icon,
     label: Cow<'a, str>,
@@ -776,9 +778,8 @@ impl Widget for NavRow<'_> {
             );
             let x = rect.left() + pad + icon + t.space.sp8;
             let trail_w = match &self.trailing {
-                Some(NavTrailing::Keys(k)) => keycaps_width(&look, ui, k) + pad,
                 Some(NavTrailing::Badge(b)) => b.size(&look, ui).x + pad,
-                None => 0.0,
+                Some(NavTrailing::Keys(_)) | None => 0.0,
             };
             let g = look.layout(
                 ui.ctx(),
@@ -789,18 +790,7 @@ impl Widget for NavRow<'_> {
             );
             p.galley(text_pos(x, y, g.size().y), g, ink);
             match &self.trailing {
-                Some(NavTrailing::Keys(k)) => {
-                    let kw = keycaps_width(&look, ui, k);
-                    paint_keycaps(
-                        ui,
-                        &p,
-                        &look,
-                        k,
-                        rect.right() - pad - kw,
-                        y,
-                        KeycapOn::Surface,
-                    );
-                }
+                Some(NavTrailing::Keys(_)) => {}
                 Some(NavTrailing::Badge(b)) => {
                     let bs = b.size(&look, ui);
                     b.paint(
@@ -818,8 +808,19 @@ impl Widget for NavRow<'_> {
         }
         let (label, selected) = (self.label.to_string(), self.selected);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
-        ui.ctx()
-            .accesskit_node_builder(resp.id, |n| n.set_selected(selected));
+        let keys = match &self.trailing {
+            Some(NavTrailing::Keys(k)) => Some(k),
+            _ => None,
+        };
+        ui.ctx().accesskit_node_builder(resp.id, |n| {
+            n.set_selected(selected);
+            if let Some(k) = keys {
+                n.set_keyboard_shortcut(k.text());
+            }
+        });
+        if let Some(k) = keys {
+            super::tooltip::show(&resp, &label, Some(k));
+        }
         resp
     }
 }

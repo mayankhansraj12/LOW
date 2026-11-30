@@ -436,7 +436,8 @@ public enum NavRowTrailing: Hashable, Sendable {
 
 /// A navigation row (5.13), in the sidebar's foot and the settings navigation: `row` high,
 /// side padding 8, an icon 16, 8, the label in `ui`, all `text_muted`; hovered, `text`;
-/// selected, the `selected` layer and `text_strong`. A keycap or badge may sit at the right.
+/// selected, the `selected` layer and `text_strong`. A badge may sit at the right. A
+/// keycap is not drawn at rest (5.8): the shortcut is in the row's tooltip.
 public struct NavRow: View {
     let label: String
     let icon: Icon
@@ -444,6 +445,7 @@ public struct NavRow: View {
     let trailing: NavRowTrailing?
     let action: () -> Void
     @Environment(\.look) private var look
+    @Environment(\.keymap) private var keymap
 
     public init(
         _ label: String, icon: Icon, isSelected: Bool = false, trailing: NavRowTrailing? = nil,
@@ -474,10 +476,8 @@ public struct NavRow: View {
                     LowIcon(icon)
                     Text(label).lowFont(.ui).lineLimit(1)
                     Spacer(minLength: Tokens.Space.sp8)
-                    switch trailing {
-                    case .keycap(let action): Keycap(action)
-                    case .badge(let text, let variant): Badge(text, variant: variant)
-                    case nil: EmptyView()
+                    if case .badge(let text, let variant) = trailing {
+                        Badge(text, variant: variant)
                     }
                 }
                 .foregroundStyle(look.color(NavRow.foreground(state: state)))
@@ -489,7 +489,18 @@ public struct NavRow: View {
         .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
+        .help(NavRow.tooltip(label, shortcut: shortcut))
         .accessibility(NavRow.descriptor(label, isSelected: isSelected))
+    }
+
+    private var shortcut: KeyChord? {
+        if case .keycap(let action) = trailing { return keymap.chord(action) }
+        return nil
+    }
+
+    /// The tooltip: the label, and the shortcut in brackets when the row has one (5.8).
+    public nonisolated static func tooltip(_ label: String, shortcut: KeyChord?) -> String {
+        IconButton.tooltip(label, shortcut: shortcut)
     }
 }
 

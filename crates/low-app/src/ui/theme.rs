@@ -343,6 +343,11 @@ pub fn layout_format(ctx: &Context, text: String, format: TextFormat, fit: Fit) 
             break_anywhere: true,
             ..Default::default()
         },
+        Fit::Lines(w, rows) => TextWrapping {
+            max_width: w.max(0.0),
+            max_rows: rows.max(1),
+            ..Default::default()
+        },
     };
     ctx.fonts_mut(|f| f.layout_job(job))
 }
@@ -388,6 +393,9 @@ pub enum Fit {
     Wrap(f32),
     /// One line, ended with an ellipsis at this width (ui-spec.md 5.1).
     Truncate(f32),
+    /// Wrapped at this width to at most this many lines, the last ended with an ellipsis
+    /// (a menu item's two-line description, ui-spec.md 5.5).
+    Lines(f32, usize),
 }
 
 /// The three raised levels (ui-spec.md 3.7).

@@ -151,6 +151,8 @@ pub enum Placement {
     Pointer,
 }
 
+/// A menu item's description wraps to two lines at most (ui-spec.md 5.5).
+const DESCRIPTION_LINES: usize = 2;
 /// An item of a menu is 44 high when it has a description (ui-spec.md 5.5).
 const DESCRIBED_H: f32 = 44.0;
 /// A group head is 24 high.
@@ -545,10 +547,40 @@ impl<'a> Menu<'a> {
         }
     }
 
-    fn entry_height(&self, look: &Look, entry: &MenuEntry<'_>) -> f32 {
+    /// The room an item's label and description have in a menu `w` wide inside.
+    fn text_room(&self, look: &Look, ui: &Ui, item: &MenuItem<'_>, w: f32) -> f32 {
+        let pad = look.tokens().space.sp8;
+        let lead = self.lead();
+        let lead = if lead > 0.0 { lead + pad } else { 0.0 };
+        let tw = self.trailing_width(look, ui, item);
+        let trail = if tw > 0.0 { pad + tw } else { 0.0 };
+        (w - 2.0 * pad - lead - trail).max(0.0)
+    }
+
+    /// How many lines an item's description takes in a menu `w` wide inside: two at most,
+    /// then an ellipsis (ui-spec.md 5.5).
+    fn description_lines(&self, look: &Look, ui: &Ui, item: &MenuItem<'_>, w: f32) -> usize {
+        let Some(d) = &item.description else {
+            return 0;
+        };
+        let room = self.text_room(look, ui, item, w);
+        let g = look.layout(
+            ui.ctx(),
+            d.as_ref(),
+            Type::Small,
+            Color32::PLACEHOLDER,
+            Fit::Lines(room, DESCRIPTION_LINES),
+        );
+        g.rows.len().clamp(1, DESCRIPTION_LINES)
+    }
+
+    fn entry_height(&self, look: &Look, ui: &Ui, entry: &MenuEntry<'_>, w: f32) -> f32 {
         let t = look.tokens();
         match entry {
-            MenuEntry::Item(i) if i.description.is_some() => DESCRIBED_H,
+            MenuEntry::Item(i) if i.description.is_some() => {
+                let extra = self.description_lines(look, ui, i, w).saturating_sub(1);
+                DESCRIBED_H + extra as f32 * look.line(Type::Small)
+            }
             MenuEntry::Item(_) => look.size.row,
             MenuEntry::Head(_) | MenuEntry::Note(_) => HEAD_H,
             MenuEntry::Separator => 2.0 * t.space.sp4 + t.stroke.hairline,
@@ -614,19 +646,19 @@ impl<'a> Menu<'a> {
         } else {
             0.0
         };
+        let max_w = t.layout.menu_max_w.max(anchor.rect.width());
+        let w = (self.content_width(look, ui) + chrome)
+            .max(anchor.rect.width())
+            .clamp(t.layout.menu_min_w, max_w);
         let entries_h: f32 = shown
             .iter()
-            .map(|&k| self.entry_height(look, &self.entries[k]))
+            .map(|&k| self.entry_height(look, ui, &self.entries[k], w - chrome))
             .sum();
         let screen = ctx.content_rect();
         let margin = t.space.sp8;
         let max_h = (screen.height() - 2.0 * margin).max(look.size.row);
         let body_h = (filter_h + entries_h).min(max_h - chrome);
         let h = body_h + chrome;
-        let max_w = t.layout.menu_max_w.max(anchor.rect.width());
-        let w = (self.content_width(look, ui) + chrome)
-            .max(anchor.rect.width())
-            .clamp(t.layout.menu_min_w, max_w);
         let gap = t.space.sp4;
         let a = anchor.rect;
         let (mut pos, towards) = match self.placement {
@@ -748,7 +780,7 @@ impl<'a> Menu<'a> {
         let t = look.tokens();
         let c = look.colors();
         let pad = t.space.sp8;
-        let h = self.entry_height(look, &self.entries[k]);
+        let h = self.entry_height(look, ui, &self.entries[k], w);
         match &self.entries[k] {
             MenuEntry::Separator => {
                 let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -814,10 +846,12 @@ impl<'a> Menu<'a> {
                 };
                 let mut x = rect.left() + pad;
                 let lead = self.lead();
-                // A described item: label and description centred together in its 44.
+                // A described item: label and description centred together in its 44 (or
+                // more, for a description on two lines).
                 let line = look.line(Type::Ui);
                 let small = look.line(Type::Small);
-                let top = rect.top() + (h - line - small) / 2.0;
+                let lines = self.description_lines(look, ui, item, w).max(1) as f32;
+                let top = rect.top() + (h - line - small * lines) / 2.0;
                 let label_y = if item.description.is_some() {
                     top + line / 2.0
                 } else {
@@ -860,10 +894,10 @@ impl<'a> Menu<'a> {
                         d.as_ref(),
                         Type::Small,
                         c.text_muted,
-                        Fit::Truncate(room),
+                        Fit::Lines(room, DESCRIPTION_LINES),
                     );
                     p.galley(
-                        pos2(x, top + line + (small - g.size().y) / 2.0),
+                        pos2(x, top + line + (small * lines - g.size().y) / 2.0),
                         g,
                         c.text_muted,
                     );
@@ -975,6 +1009,7 @@ fn look_icon() -> f32 {
 pub struct Picker<'a> {
     name: Cow<'a, str>,
     label: Cow<'a, str>,
+    placeholder: Option<Cow<'a, str>>,
     icon: Option<Icon>,
     kind: PickerKind,
     tone: Tone,
@@ -998,6 +1033,7 @@ impl<'a> Picker<'a> {
         Self {
             name: name.into(),
             label: label.into(),
+            placeholder: None,
             icon: None,
             kind: PickerKind::Inline,
             tone: Tone::Text,
@@ -1014,6 +1050,21 @@ impl<'a> Picker<'a> {
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// Shown in `text_muted` while the label is empty ("Choose a model"), and the
+    /// accessible value then: a picker never shows an empty label (ui-spec.md 5.5).
+    pub fn placeholder(mut self, text: impl Into<Cow<'a, str>>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+
+    /// What the picker shows: its label, or its placeholder while the label is empty.
+    pub fn shown(&self) -> (&str, bool) {
+        match &self.placeholder {
+            Some(p) if self.label.is_empty() => (p.as_ref(), true),
+            _ => (self.label.as_ref(), false),
+        }
     }
 
     pub fn outlined(mut self) -> Self {
@@ -1082,7 +1133,9 @@ impl Widget for Picker<'_> {
         let icon = t.size.fixed.icon_sm;
         let chevron = CHEVRON;
         let lead = if self.icon.is_some() { icon + gap } else { 0.0 };
-        let label_w = look.text_width(ui.ctx(), &self.label, ty);
+        let (shown, is_placeholder) = self.shown();
+        let (shown, is_placeholder) = (shown.to_owned(), is_placeholder);
+        let label_w = look.text_width(ui.ctx(), &shown, ty);
         let w = if inline {
             (pad_l + lead + label_w + gap + chevron + pad_r).min(FORM_CONTROL_W)
         } else if self.full_width {
@@ -1135,6 +1188,8 @@ impl Widget for Picker<'_> {
             }
             let ink = if !enabled {
                 c.text_disabled
+            } else if is_placeholder {
+                c.text_muted
             } else {
                 match self.tone {
                     Tone::Text => c.text,
@@ -1146,7 +1201,7 @@ impl Widget for Picker<'_> {
             let room = (rect.right() - pad_r - chevron - gap - x).max(0.0);
             let g = look.layout(
                 ui.ctx(),
-                self.label.as_ref(),
+                shown.as_str(),
                 ty,
                 Color32::PLACEHOLDER,
                 Fit::Truncate(room),
@@ -1159,7 +1214,7 @@ impl Widget for Picker<'_> {
             }
         }
         let name = self.name.to_string();
-        let label = self.label.to_string();
+        let label = shown;
         resp.widget_info(|| WidgetInfo {
             label: Some(name.clone()),
             current_text_value: Some(label.clone()),

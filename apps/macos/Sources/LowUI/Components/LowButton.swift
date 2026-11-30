@@ -3,7 +3,8 @@ import SwiftUI
 /// The variants of a button (ui-spec 5.2). At most one primary button is visible in a
 /// region (3.3).
 public enum ButtonVariant: Hashable, Sendable, CaseIterable {
-    /// The default: fill `surface`, 1 pt `border`.
+    /// The default, soft: fill `control`, no outline (a 1 pt `border_strong` outline in
+    /// the high-contrast profile).
     case secondary
     /// Fill `accent`, text `on_accent` at weight 600.
     case primary
@@ -108,12 +109,19 @@ public struct LowButton: View {
 
     /// How a button is painted (the table of 5.2). A loading button keeps its variant's
     /// shape and shows its text in `text_muted`; a filled one drops its fill to stay legible.
-    public static func appearance(_ variant: ButtonVariant, state: ControlState) -> Appearance {
+    /// The soft secondary has no outline of its own (3.3 rule 7) except in the
+    /// high-contrast profile, which keeps a 1 pt `border_strong` one.
+    public static func appearance(
+        _ variant: ButtonVariant, state: ControlState, highContrast: Bool = false
+    ) -> Appearance {
         let strong: Font.Weight? = variant.isFilled ? .semibold : nil
+        let softOutline: ColorRole? = highContrast ? .borderStrong : nil
         if !state.isEnabled {
             switch variant {
             case .secondary:
-                return Appearance(outline: .borderSubtle, foreground: .textDisabled)
+                return Appearance(
+                    fill: .control, outline: highContrast ? .borderSubtle : nil,
+                    foreground: .textDisabled, fillOpacity: 0.5)
             case .primary, .dangerSolid:
                 return Appearance(
                     fill: .surface, outline: .borderSubtle, foreground: .textDisabled,
@@ -125,7 +133,7 @@ public struct LowButton: View {
         if state.isLoading {
             switch variant {
             case .secondary:
-                return Appearance(fill: .surface, outline: .border, foreground: .textMuted)
+                return Appearance(fill: .control, outline: softOutline, foreground: .textMuted)
             case .primary, .dangerSolid:
                 return Appearance(
                     fill: .surface, outline: .borderSubtle, foreground: .textMuted,
@@ -138,10 +146,9 @@ public struct LowButton: View {
         let pressed = state.isPressed
         switch variant {
         case .secondary:
-            // The outline follows the pointer: Space held without it keeps `border`.
             return Appearance(
-                fill: .surface, layers: pressed ? [.pressed] : hover ? [.hover] : [],
-                outline: state.isHovered ? .borderStrong : .border, foreground: .text)
+                fill: .control, layers: pressed ? [.pressed] : hover ? [.hover] : [],
+                outline: softOutline, foreground: .text)
         case .primary:
             // Paper on ink (dark), ink on paper (light): `accent` is the light, not a fill
             // (5.2).
@@ -284,7 +291,8 @@ private struct ButtonChrome<Label: View>: View {
         Interactive(isLoading: isLoading) { state in
             var state = state
             if isActive { state.isHovered = true }
-            let a = LowButton.appearance(variant, state: state)
+            let a = LowButton.appearance(
+                variant, state: state, highContrast: look.palette.highContrast)
             let small = size == .small
             return
                 label

@@ -28,12 +28,10 @@ struct ComponentsStatusTests {
             #expect(kind.word == word)
             if glyph != nil { #expect(kind.role == role, "\(kind)") }
         }
-        // The second line of a session row (5.13).
-        #expect(StatusKind.needsApproval.lineRole == .warning)
-        #expect(StatusKind.asked.lineRole == .warning)
-        #expect(StatusKind.failed.lineRole == .error)
-        #expect(StatusKind.disconnected.lineRole == .textDisabled)
-        #expect(StatusKind.running.lineRole == .textMuted)
+        // The second line of a session row (5.13): muted, except "Needs approval".
+        for kind in StatusKind.allCases {
+            #expect(kind.lineRole == (kind == .needsApproval ? .warning : .textMuted), "\(kind)")
+        }
     }
 
     @Test("a session's state comes from its status, or the host being down")

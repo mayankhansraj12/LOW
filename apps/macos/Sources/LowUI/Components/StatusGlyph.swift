@@ -48,14 +48,11 @@ public enum StatusKind: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// The colour of a session row's second line in this state (5.13).
+    /// The colour of a session row's second line in this state (5.13): `text_muted`
+    /// whatever the state, except "Needs approval", which stays `warning`. The glyph
+    /// carries the state, once.
     public var lineRole: ColorRole {
-        switch self {
-        case .needsApproval, .asked: .warning
-        case .failed: .error
-        case .disconnected: .textDisabled
-        case .idle, .starting, .running, .finished, .queued: .textMuted
-        }
+        self == .needsApproval ? .warning : .textMuted
     }
 }
 

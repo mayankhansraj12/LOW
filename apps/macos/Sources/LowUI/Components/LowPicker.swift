@@ -13,7 +13,8 @@ public enum MenuTrailing: Hashable, Sendable {
 public struct MenuItem: Identifiable {
     public var id: String
     public var title: String
-    /// A line under the label in `small` `text_muted`; the item is then 44 high.
+    /// A line under the label in `small` `text_muted`, wrapping to two lines at most; the
+    /// item is then at least 44 high.
     public var detail: String?
     /// An icon 16 in place of the check column.
     public var icon: Icon?
@@ -108,6 +109,7 @@ public enum LabelTone: Hashable, Sendable {
 /// Down opens the menu; Esc closes it and focus stays on the picker.
 public struct LowPicker: View {
     let label: String
+    let placeholder: String?
     let name: String
     let icon: Icon?
     let tone: LabelTone
@@ -130,13 +132,16 @@ public struct LowPicker: View {
     ///   - openRequest: the menu opens each time it changes (a menu bar item).
     ///   - mark: the leading mark slot: drawn on the icon's lower trailing corner, or
     ///     before the label without an icon.
+    ///   - placeholder: shown in `text_muted` while `label` is empty ("Choose a model"),
+    ///     and the accessible value then (5.5): a picker never shows an empty label.
     public init(
         _ label: String, name: String, icon: Icon? = nil, tone: LabelTone = .normal,
         kind: PickerKind = .inline, opensAbove: Bool = false, openRequest: Int = 0,
-        mark: AnyView? = nil, menu: [MenuEntry]
+        mark: AnyView? = nil, placeholder: String? = nil, menu: [MenuEntry]
     ) {
         self.mark = mark
         self.label = label
+        self.placeholder = placeholder
         self.name = name
         self.icon = icon
         self.tone = tone
@@ -169,6 +174,14 @@ public struct LowPicker: View {
         }
     }
 
+    /// What the picker shows: its label, or its placeholder while the label is empty.
+    public nonisolated static func shown(label: String, placeholder: String?)
+        -> (text: String, isPlaceholder: Bool)
+    {
+        if label.isEmpty, let placeholder { return (placeholder, true) }
+        return (label, false)
+    }
+
     /// Role, name and value (8.3): a button with a menu, its value the current choice.
     public nonisolated static func descriptor(name: String, value: String, isEnabled: Bool = true)
         -> A11yDescriptor
@@ -196,8 +209,8 @@ public struct LowPicker: View {
                 NativeMenuHost(entries: entries, above: opensAbove, look: look) { isOpen = false }
             }
         }
-        .help(label)
-        .accessibility(LowPicker.descriptor(name: name, value: label, isEnabled: isEnabled))
+        .help(shown.text)
+        .accessibility(LowPicker.descriptor(name: name, value: shown.text, isEnabled: isEnabled))
     }
 
     /// The width of an inline picker at most, and of an outlined one (5.5).
@@ -207,9 +220,14 @@ public struct LowPicker: View {
     /// the mode dot on the shield.
     static let markOffset: CGFloat = 1
 
+    private var shown: (text: String, isPlaceholder: Bool) {
+        LowPicker.shown(label: label, placeholder: placeholder)
+    }
+
     private func content(_ state: ControlState) -> some View {
         let a = LowPicker.appearance(kind, tone: tone, state: state)
         let inline = kind == .inline
+        let shown = shown
         let row = HStack(spacing: Tokens.Space.sp4) {
             if let icon {
                 LowIcon(icon, size: .small)
@@ -224,8 +242,12 @@ public struct LowPicker: View {
             } else if let mark {
                 mark.accessibilityHidden(true)
             }
-            Text(label)
+            Text(shown.text)
                 .lowFont(inline ? .small : .ui, weight: inline ? .medium : nil)
+                .foregroundStyle(
+                    shown.isPlaceholder && state.isEnabled
+                        ? AnyShapeStyle(look.color(.textMuted)) : AnyShapeStyle(.foreground)
+                )
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             LowIcon(.chevronDown, size: .mini)
@@ -558,12 +580,14 @@ struct MenuRow: View {
                     .opacity(item.isCurrent ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(item.title).lowFont(.ui).foregroundStyle(look.color(label))
+                Text(item.title).lowFont(.ui).foregroundStyle(look.color(label)).lineLimit(1)
                 if let detail = item.detail {
+                    // Two lines at most, then an ellipsis (5.5).
                     Text(detail).lowFont(.small).foregroundStyle(look.color(.textMuted))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .lineLimit(1)
             Spacer(minLength: Tokens.Space.sp8)
             if !enabled, let reason = item.reason {
                 Text(reason).lowFont(.small).foregroundStyle(look.color(.textDisabled))
@@ -578,7 +602,10 @@ struct MenuRow: View {
             }
         }
         .padding(.horizontal, Tokens.Space.sp8)
-        .frame(height: item.detail == nil ? look.size.row : look.scaled(44))
+        .padding(.vertical, item.detail == nil ? 0 : Tokens.Space.sp4)
+        .frame(
+            minHeight: item.detail == nil ? look.size.row : look.scaled(44),
+            maxHeight: item.detail == nil ? look.size.row : nil)
         .background {
             if state.isHovered || state.isSelected {
                 RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
