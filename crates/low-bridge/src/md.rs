@@ -189,6 +189,31 @@ mod tests {
     }
 
     #[test]
+    fn references_in_prose_are_ref_spans_with_a_low_link() {
+        assert_eq!(
+            parse("In 2025 the north grew to 19 (#1.1)."),
+            json!([{"kind": "p", "spans": [
+                {"t": "In 2025 the north grew to 19 ("},
+                {"t": "#1.1", "s": 32, "href": "low:#1.1"},
+                {"t": ")."}
+            ]}])
+        );
+        assert_eq!(
+            parse("**See src/lexer.rs:40-52** or `src/a.rs:1`."),
+            json!([{"kind": "p", "spans": [
+                {"t": "See ", "s": 1},
+                {"t": "src/lexer.rs:40-52", "s": 33, "href": "low:file:src/lexer.rs:40-52"},
+                {"t": " or "}, {"t": "src/a.rs:1", "s": 4}, {"t": "."}
+            ]}])
+        );
+        // A link keeps its own target.
+        assert_eq!(
+            parse("[#1.1](https://x.y)"),
+            json!([{"kind": "p", "spans": [{"t": "#1.1", "s": 8, "href": "https://x.y"}]}])
+        );
+    }
+
+    #[test]
     fn table_rows_carry_their_cells() {
         let v = parse("| input | time |\n|---|---|\n| 1 MB | **2.30 ms** |\n|  | x |\n");
         assert_eq!(

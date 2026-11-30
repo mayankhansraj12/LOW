@@ -51,9 +51,182 @@ impl Ref {
 }
 
 /// Split the references out of a block's prose spans into spans of their own, with
-/// [`Span::reference`] set (HOST, F5-06). Until then it finds nothing and changes nothing.
+/// [`Span::reference`] set and the style of the text they were in (F5-06). Code spans,
+/// link text and spans already marked are left as they are. [`parse`] runs it on every
+/// block but code.
+///
+/// What counts as a reference:
+/// - a tool call's handle, `#6.3`, also with lines (`#6.3:120-140`). A bare `#6` does
+///   not: in prose it is far more often an issue or a list number;
+/// - a file and a line, `src/lexer.rs:40` or `lexer.rs:40-52`: a path of letters,
+///   digits, `_`, `-`, `.` and `/` with a letter in it, and either a `/` or an extension
+///   that is not a web domain's (`example.com:443` is not one), then a line or a range.
+///   Never part of a URL or of a longer word, and not when a column follows
+///   (`main.rs:10:5`).
 pub fn detect_refs(spans: &mut Vec<Span>) {
-    let _ = spans;
+    let open =
+        |s: &Span| !s.style.code && !s.style.link && s.href.is_none() && s.reference.is_none();
+    if !spans
+        .iter()
+        .any(|s| open(s) && next_ref(&s.text, 0).is_some())
+    {
+        return;
+    }
+    let mut out = Vec::with_capacity(spans.len() + 2);
+    for s in spans.drain(..) {
+        if !open(&s) {
+            out.push(s);
+            continue;
+        }
+        let mut at = 0;
+        while let Some((start, end, kind)) = next_ref(&s.text, at) {
+            if start > at {
+                out.push(Span {
+                    text: s.text[at..start].to_string(),
+                    ..s.clone()
+                });
+            }
+            out.push(Span {
+                text: s.text[start..end].to_string(),
+                reference: Some(Ref {
+                    kind,
+                    target: s.text[start..end].to_string(),
+                }),
+                ..s.clone()
+            });
+            at = end;
+        }
+        if at < s.text.len() {
+            out.push(Span {
+                text: s.text[at..].to_string(),
+                ..s
+            });
+        }
+    }
+    *spans = out;
+}
+
+/// The first reference in `text` at or after byte `from`: where it starts and ends, and
+/// what it is.
+fn next_ref(text: &str, from: usize) -> Option<(usize, usize, RefKind)> {
+    let bytes = text.as_bytes();
+    let mut i = from;
+    while i < bytes.len() {
+        let prev = text[..i].chars().next_back();
+        let found = match bytes[i] {
+            b'#' if !prev.is_some_and(|c| c.is_alphanumeric() || "_#&/".contains(c)) => {
+                handle_at(text, i).map(|end| (end, RefKind::Handle))
+            }
+            b if path_byte(b)
+                && !prev.is_some_and(|c| c.is_ascii() && (path_byte(c as u8) || c == ':')) =>
+            {
+                path_at(text, i).map(|end| (end, RefKind::Path))
+            }
+            _ => None,
+        };
+        if let Some((end, kind)) = found {
+            return Some((i, end, kind));
+        }
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn path_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/')
+}
+
+/// The digits at `i`: where they end, if there are any and they do not start with `0`.
+fn number_at(bytes: &[u8], i: usize) -> Option<usize> {
+    let end = i + bytes[i.min(bytes.len())..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    (end > i && bytes[i] != b'0').then_some(end)
+}
+
+/// `:120` or `:120-140` at `i`, when it is there: where it ends.
+fn lines_at(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b':') {
+        return None;
+    }
+    let end = number_at(bytes, i + 1)?;
+    if bytes.get(end) == Some(&b'-')
+        && let Some(to) = number_at(bytes, end + 1)
+    {
+        return Some(to);
+    }
+    Some(end)
+}
+
+/// A reference ends at the end of the text or before a character that cannot continue a
+/// word, a number or a path: a sentence's full stop is fine, `.5` is not.
+fn ends_here(bytes: &[u8], end: usize) -> bool {
+    match bytes.get(end) {
+        None => true,
+        Some(b) if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'/' | b'#') => false,
+        Some(b'.' | b':' | b'-') => !bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric),
+        Some(_) => true,
+    }
+}
+
+/// `#6.3` or `#6.3:120-140` at `i` (a `#`): where it ends.
+fn handle_at(text: &str, i: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let turn = number_at(bytes, i + 1)?;
+    if bytes.get(turn) != Some(&b'.') {
+        return None;
+    }
+    let call = number_at(bytes, turn + 1)?;
+    let end = lines_at(bytes, call).unwrap_or(call);
+    let end = if ends_here(bytes, end) {
+        end
+    } else if end != call && ends_here(bytes, call) {
+        call
+    } else {
+        return None;
+    };
+    text[i..end].parse::<low_types::Handle>().ok().map(|_| end)
+}
+
+/// Domains that look like a file's extension: `example.com:443` is no file and line.
+const DOMAINS: &[&str] = &[
+    "ai", "app", "au", "ca", "cn", "co", "com", "de", "dev", "edu", "eu", "fr", "gov", "info",
+    "io", "jp", "me", "net", "nl", "org", "ru", "tv", "uk", "us", "xyz",
+];
+
+/// `src/lexer.rs:40` or `lexer.rs:40-52` at `i`: where it ends.
+fn path_at(text: &str, i: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let stop = i + bytes[i..].iter().take_while(|b| path_byte(**b)).count();
+    let path = &text[i..stop];
+    if path.starts_with('-')
+        || path.ends_with(['.', '/'])
+        || !path.bytes().any(|b| b.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_, e)| e);
+    let ext_ok = ext.is_some_and(|e| {
+        (1..=10).contains(&e.len())
+            && e.bytes().all(|b| b.is_ascii_alphanumeric())
+            && e.as_bytes()[0].is_ascii_alphabetic()
+    });
+    let file = if path.contains('/') {
+        ext.is_none() || ext_ok
+    } else {
+        ext_ok && !DOMAINS.contains(&ext.unwrap_or("").to_ascii_lowercase().as_str())
+    };
+    if !file {
+        return None;
+    }
+    let end = lines_at(bytes, stop)?;
+    // `main.rs:10:5`: a column after the line is a compiler's, not a citation.
+    if bytes.get(end) == Some(&b':') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    ends_here(bytes, end).then_some(end)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,9 +315,13 @@ impl Builder {
     }
 
     fn flush(&mut self) {
-        if let Some(b) = self.cur.take()
+        if let Some(mut b) = self.cur.take()
             && (!b.spans.is_empty() || !b.cells.is_empty() || matches!(b.kind, BlockKind::Rule))
         {
+            detect_refs(&mut b.spans);
+            for cell in &mut b.cells {
+                detect_refs(cell);
+            }
             self.blocks.push(b);
         }
     }
@@ -616,6 +793,95 @@ mod tests {
         assert_eq!(spans[1].href.as_deref(), Some("https://y.example"));
         assert_eq!(spans[2].href, None);
         assert!(!spans[2].style.link);
+    }
+
+    /// The references in `text`, as (text, kind) pairs, in order.
+    fn refs(text: &str) -> Vec<(String, RefKind)> {
+        parse(text)
+            .iter()
+            .flat_map(|b| b.spans.iter().chain(b.cells.iter().flatten()))
+            .filter_map(|s| s.reference.as_ref().map(|r| (r.target.clone(), r.kind)))
+            .collect()
+    }
+
+    #[test]
+    fn handles_and_lines_in_prose_become_references() {
+        let spans = &parse("In 2025 the north grew to 19 (#1.1).")[0].spans;
+        assert_eq!(texts(spans), "In 2025 the north grew to 19 (#1.1).");
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[1].text, "#1.1");
+        let r = spans[1].reference.clone().unwrap();
+        assert_eq!((r.kind, r.target.as_str()), (RefKind::Handle, "#1.1"));
+        assert_eq!(r.href(), "low:#1.1");
+        assert!(spans[0].reference.is_none() && spans[2].reference.is_none());
+
+        use RefKind::{Handle as H, Path as P};
+        let cases: &[(&str, &[(&str, RefKind)])] = &[
+            (
+                "See #6.3:120-140 and #12.10.",
+                &[("#6.3:120-140", H), ("#12.10", H)],
+            ),
+            (
+                "Lines #6.3:120 then #6.3: done",
+                &[("#6.3:120", H), ("#6.3", H)],
+            ),
+            (
+                "The bug is in src/lexer.rs:40, not lexer.rs:40-52.",
+                &[("src/lexer.rs:40", P), ("lexer.rs:40-52", P)],
+            ),
+            (
+                "Open ./crates/low-view/Cargo.toml:3 or docs/Makefile:12",
+                &[
+                    ("./crates/low-view/Cargo.toml:3", P),
+                    ("docs/Makefile:12", P),
+                ],
+            ),
+            ("Mentioned as @src/main.rs:9.", &[("src/main.rs:9", P)]),
+            ("**src/a.rs:3** is bold", &[("src/a.rs:3", P)]),
+            // Not references.
+            ("Fixes #6, #12 and PR #0.3; C#6.3 and x#1.2", &[]),
+            ("#6.3.1 and #6.03 and #06.3", &[]),
+            (
+                "https://example.com/src/a.rs:40 and http://localhost:8080/x",
+                &[],
+            ),
+            (
+                "example.com:443, api.openai.com:443, 127.0.0.1:8080, localhost:3000",
+                &[],
+            ),
+            (
+                "at 10:30, version v1.2:3, ratio 3/4:1, note:3, main.rs:0",
+                &[],
+            ),
+            ("main.rs:10:5 is a compiler's, src/a.rs:40x is no line", &[]),
+            (
+                "`src/a.rs:40` and [#1.1](https://x.y) and [src/b.rs:2](https://z)",
+                &[],
+            ),
+        ];
+        for (text, want) in cases {
+            let want: Vec<(String, RefKind)> =
+                want.iter().map(|(t, k)| (t.to_string(), *k)).collect();
+            assert_eq!(refs(text), want, "{text}");
+            // The words are unchanged, whatever was found.
+            let all: String = parse(text).iter().map(|b| texts(&b.spans)).collect();
+            assert!(!all.is_empty());
+        }
+        // Not in code blocks; in table cells and headings, yes.
+        assert!(refs("```\nsrc/a.rs:40 #1.1\n```\n").is_empty());
+        assert_eq!(
+            refs("| where |\n|---|\n| src/a.rs:4 |\n"),
+            [
+                ("src/a.rs:4".to_string(), RefKind::Path),
+                ("src/a.rs:4".to_string(), RefKind::Path)
+            ],
+            "the row's joined text and its cell"
+        );
+        assert_eq!(refs("## About #2.1")[0].0, "#2.1");
+        // A reference keeps the style of the text it was in.
+        let bold = &parse("**see #3.2 now**")[0].spans;
+        assert!(bold.iter().all(|s| s.style.bold));
+        assert_eq!(bold.len(), 3);
     }
 
     #[test]
