@@ -196,7 +196,6 @@ async fn a_forks_first_request_is_a_byte_prefix_match_of_the_parents_up_to_the_f
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs ENG: the engine seeds the cache key from LoadedSession::cache_seed"]
 async fn a_fork_sends_its_parents_cache_key() {
     let d = dirs("key");
     let (log, parent_requests) = parent(&d).await;

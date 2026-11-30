@@ -4,9 +4,9 @@
 //! - the profile and skill lists, and a scratch project for a session without one;
 //! - send, cite `#1.2` (handles on the cells, a handle and a `path:line` in prose as
 //!   references), `#` completion, and a fork that carries the conversation on;
-//! - steering a running turn, the model's `recall` of a handle, and an image sent to a
-//!   model that reads images: these wait for the engine and tool lanes and are ignored
-//!   until then (`needs ENG`, `needs KIT`).
+//! - steering a running turn and the model's `recall` of a handle;
+//! - an image sent to a model that reads images, ignored until the bridge's mock can list
+//!   a model with vision.
 //!
 //! A temporary `LOW_HOME`, the mock model, no network.
 
@@ -310,7 +310,6 @@ async fn send_cite_complete_and_fork() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs ENG"]
 async fn a_steer_joins_the_running_step() {
     let home = Home::new("harness-steer");
     let folder = home.folder("sales");
@@ -359,7 +358,6 @@ async fn a_steer_joins_the_running_step() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs KIT"]
 async fn the_model_recalls_a_result_by_its_handle() {
     let home = Home::new("harness-recall");
     let folder = home.folder("sales");
@@ -397,7 +395,7 @@ async fn the_model_recalls_a_result_by_its_handle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs ENG"]
+#[ignore = "needs the bridge mock to list a model with vision (lead, mock.rs)"]
 async fn an_image_goes_to_a_model_that_reads_images() {
     let home = Home::new("harness-image");
     let folder = home.folder("charts");

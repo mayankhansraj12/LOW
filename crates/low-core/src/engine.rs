@@ -527,6 +527,9 @@ struct Engine {
     /// The last request was refused for its size ([`ProviderError::BodyTooLarge`]): the
     /// compaction that follows sends a slimmer conversation ([`slim_for_summary`]).
     too_large: bool,
+    /// What the prompt-cache key is made from, when not the session's id: a fork keeps its
+    /// parent's ([`crate::session::LoadedSession::cache_seed`]), so it reads its cache.
+    cache_seed: Option<String>,
 }
 
 /// What a request held that decides how much of it the provider should read from its
@@ -966,6 +969,7 @@ impl Engine {
             caps,
             caps_asked: false,
             too_large: false,
+            cache_seed: None,
         };
         // Before the saved conversation is restored: a resumed epoch offers what it did.
         let server_tools = engine.server_tools();
@@ -1126,6 +1130,7 @@ impl Engine {
             return;
         };
         let n = saved.items.len();
+        self.cache_seed = saved.cache_seed;
         self.ctx
             .restore(saved.items, saved.epoch_first, saved.epoch_id);
         self.pins = saved.pins;
@@ -2544,7 +2549,8 @@ impl Engine {
         mut req: ChatRequest,
         cancel: &CancellationToken,
     ) -> Result<Streamed, TurnEnd> {
-        req.cache_key = Some(low_providers::cache_key(&self.info.id.0));
+        let seed = self.cache_seed.as_deref().unwrap_or(&self.info.id.0);
+        req.cache_key = Some(low_providers::cache_key(seed));
         self.cut = None;
         let [base, rest] = req.system_parts.clone();
         self.sent = Some(Sent {
