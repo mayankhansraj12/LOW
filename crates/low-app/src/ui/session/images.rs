@@ -28,7 +28,7 @@ pub const NO_VISION: &str = "This model does not read images";
 /// A pasted image's name on its chip.
 pub const PASTED: &str = "Pasted image";
 /// A composer chip's `close` button (ui-spec.md 8.3, "Image chip").
-pub const REMOVE_IMAGE: &str = "Remove image";
+pub const REMOVE_IMAGE: &str = crate::ui::a11y::names::REMOVE_IMAGE;
 /// The extensions offered by the file picker and taken as images from a drop.
 pub const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 

@@ -1589,6 +1589,48 @@ fn pill(h: &Harness<'_, SessionUi>) -> bool {
         .is_some()
 }
 
+/// The transcript's ids are its scope's, not the unique ids that count the widgets drawn
+/// before it: one added before the session view (the inspector opening beside it) leaves
+/// its scroll offset where it was, at the end and following, with no pill coming in.
+#[test]
+fn a_widget_added_before_the_view_keeps_the_transcripts_place() {
+    let rec = Recorder::default();
+    let dir = tmp("ui");
+    let view = SessionUi::new(&snapshot(false), Box::new(rec.clone()), options(&dir));
+    let mut h = Harness::builder()
+        .with_size(vec2(1000.0, 760.0))
+        .with_max_steps(40)
+        .build_ui_state(
+            |ui, (s, before): &mut (SessionUi, bool)| {
+                if *before {
+                    let _ = ui.new_child(egui::UiBuilder::new());
+                }
+                s.show(ui)
+            },
+            (view, false),
+        );
+    for i in 0..20 {
+        h.state_mut()
+            .0
+            .apply(&user(2 * i, &format!("question {i}")));
+        h.state_mut().0.apply(&answer(
+            2 * i + 1,
+            &format!("Answer {i}: a paragraph long enough to take a line or two of the column."),
+        ));
+    }
+    h.run_ok();
+    let at_end = |h: &Harness<'_, (SessionUi, bool)>| {
+        let s = h.state().0.transcript().stats();
+        s.total > s.view && (s.offset - (s.total - s.view)).abs() < 1.0
+    };
+    assert!(at_end(&h), "{:?}", h.state().0.transcript().stats());
+    h.state_mut().1 = true;
+    h.run_ok();
+    let follow = *h.state().0.transcript().follow();
+    assert!(follow.following() && !follow.shows_pill(), "{follow:?}");
+    assert!(at_end(&h), "{:?}", h.state().0.transcript().stats());
+}
+
 /// The session's keys of the keyboard map (7.1): Alt+Up and Alt+Down move between the
 /// user's messages, Mod+Shift+C copies the last reply, Mod+L goes to the composer, and a
 /// key changed in `[keys]` is the one that works.

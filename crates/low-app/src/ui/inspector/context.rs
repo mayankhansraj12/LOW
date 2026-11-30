@@ -485,7 +485,7 @@ fn commands(ui: &mut Ui, facts: &ContextFacts, busy: bool, out: &mut Vec<Inspect
 }
 
 /// The name of the Context tab's `more` button.
-pub const MORE: &str = "More context actions";
+pub const MORE: &str = crate::ui::a11y::names::MORE_CONTEXT_ACTIONS;
 
 fn command(command: Command) -> InspectorAction {
     InspectorAction::Op(Op::Command { command })

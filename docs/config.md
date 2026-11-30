@@ -248,6 +248,17 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 Then use `default_model = "lab/qwen3-32b"`. LOW asks llama-server for its context size;
 for other servers it uses the model list, then `models`, then a conservative default.
 
+`hide` leaves models out of every model picker (the apps' Settings › Providers › Models
+toggles write it). A built-in provider (`anthropic`, `openai`, `openrouter`, `ollama`,
+`chatgpt`) needs no `type`: its id says it, so this is enough:
+
+```toml
+[providers.anthropic]
+hide = ["claude-haiku-5-5"]    # model ids as the provider lists them
+```
+
+Any other id needs its `type`.
+
 ## ChatGPT plan
 
 With a ChatGPT plan (Plus or Pro), eligible requests in LOW can use the usage included in
@@ -521,6 +532,39 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 
 The `task` tool runs a read-only sub-agent with its own limits;
 [agents.md](agents.md) describes it.
+
+## `[profiles]`
+
+```toml
+[profiles]
+default = "code"   # or "general", "research", or one of your own
+```
+
+The profile a new session starts with when none is chosen (`low --profile`, the apps'
+new-session view). Your own profiles are files in `<config>/profiles/<id>.toml`;
+[profiles.md](profiles.md) describes them and the built-in ones.
+
+## `[skills]`
+
+```toml
+[skills]
+disabled = ["release-notes"]   # left out of every session's index of skills
+```
+
+Skills are folders with a `SKILL.md` in `<config>/skills/` and, in a trusted project,
+`.low/skills/`; [skills.md](skills.md) describes them.
+
+## `[tools]`
+
+```toml
+[tools]
+web_search = true   # offer the provider's own web search to cloud models
+```
+
+Only to cloud models that offer it and whose profile allows it, never to local models,
+and not on the ChatGPT plan route for now; a `deny = ["web_search"]` rule also turns it
+off. It is fixed for a context epoch, so a change takes effect from the next one (a
+compaction, `/clear`, a change of model) and the cache is kept ([context.md](context.md)).
 
 ## `[usage]` and `[[prices]]`
 

@@ -150,6 +150,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         // `#1`, `#1.2`: as the host's session view writes them (`state.rs` handles).
         handle: c.handle.map(|h| h.to_string()),
         images: c.images,
+        steered: c.steered,
         index: index as u32,
         version: index as u64 + 1,
         kind,

@@ -96,6 +96,9 @@ pub enum UiAction {
     SetNewProfile(Option<String>),
     /// A new session in a new scratch folder (a general session without a project).
     NewScratchSession,
+    /// The session's view has scrolled to the block a link named (`AppModel.reveal`), or
+    /// found no block by that handle: the reveal is taken.
+    Revealed,
     /// "Fork from here": a new session from `id`'s log up to and including the item `at`
     /// (`None`: all of it). The fork opens when the host has made it.
     ForkSession {

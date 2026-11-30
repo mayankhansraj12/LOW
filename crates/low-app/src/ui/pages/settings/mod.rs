@@ -490,7 +490,7 @@ fn info(ui: &mut Ui, label: &str, more: Option<&str>) {
     let Some(text) = more else {
         return;
     };
-    let name = format!("About {label}");
+    let name = crate::ui::a11y::names::fill(crate::ui::a11y::names::ABOUT_ROW, &[("label", label)]);
     let resp = ui.add(crate::ui::widgets::IconButton::new(Icon::Info, name.as_str()).small());
     crate::ui::widgets::Popover::new(&resp, &name).show(ui, |ui| {
         let look = look(ui);

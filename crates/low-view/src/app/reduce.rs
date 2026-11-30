@@ -438,6 +438,10 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             }
             vec![Effect::Scratch]
         }
+        UiAction::Revealed => {
+            m.reveal = None;
+            Vec::new()
+        }
         UiAction::ForkSession { id, at } => match m.project_of(&id).cloned() {
             Some(project) if !m.engine.is_down() => vec![Effect::Fork { project, id, at }],
             Some(_) => Vec::new(),

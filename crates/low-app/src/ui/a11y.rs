@@ -51,7 +51,7 @@ pub mod names {
     /// (`low_view::brand::Light::words`).
     pub const BRAND: &str = LOW;
     pub const REASONING: &str = "Reasoning";
-    /// A tool row.
+    /// A tool row, and a Plan step's call (its activity row in the inspector).
     pub const TOOL: &str = "{verb} {argument}";
     /// A group of read-only steps.
     pub const EXPLORED: &str = "Explored";
@@ -258,9 +258,35 @@ pub mod names {
     pub const CACHE_HEALTH: &str = "Cache health";
     /// A session's waterfall (an image).
     pub const WATERFALL: &str = "Requests of this session";
+    /// An image chip's close.
+    pub const REMOVE_IMAGE: &str = "Remove image";
+    /// A block's menu: a link to the block (`low://session/<id>#6.3`).
+    pub const COPY_LINK: &str = "Copy link";
+    /// An answer's menu and its line's button.
+    pub const COPY_REPLY: &str = "Copy reply";
+    /// A tool call's menu.
+    pub const COPY_OUTPUT: &str = "Copy output";
+    /// The Context tab's menu.
+    pub const MORE_CONTEXT_ACTIONS: &str = "More context actions";
+    /// The Changes tab's notice: "1 file", "3 files".
+    pub const FILES_CHANGED: &str = "{files} changed · Show";
+    /// The Library's last tile.
+    pub const ADD_A_MODEL: &str = "Add a model";
+    /// The sidebar foot's transfers row, and its tray.
+    pub const DOWNLOADS: &str = "Downloads";
+    /// The model detail panel's close.
+    pub const CLOSE_DETAILS: &str = "Close details";
+    /// The model detail panel's context sizes (a radio group).
+    pub const CONTEXT_SIZE: &str = "Context size";
+    /// A settings row's info button, and its popover.
+    pub const ABOUT_ROW: &str = "About {label}";
+    /// The Providers page's add tiles (a group).
+    pub const ADD_A_PROVIDER: &str = "Add a provider";
+    /// A Discover model's look-up of its files.
+    pub const LOOK_UP_HF: &str = "Look up on Hugging Face";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 154] = [
+    pub const ALL: [&str; 167] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -415,6 +441,19 @@ pub mod names {
         WHEN_YOU_WORK,
         CACHE_HEALTH,
         WATERFALL,
+        REMOVE_IMAGE,
+        COPY_LINK,
+        COPY_REPLY,
+        COPY_OUTPUT,
+        MORE_CONTEXT_ACTIONS,
+        FILES_CHANGED,
+        ADD_A_MODEL,
+        DOWNLOADS,
+        CLOSE_DETAILS,
+        CONTEXT_SIZE,
+        ABOUT_ROW,
+        ADD_A_PROVIDER,
+        LOOK_UP_HF,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is

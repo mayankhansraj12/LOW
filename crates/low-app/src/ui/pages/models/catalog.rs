@@ -95,7 +95,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if !shown
                                 && ui
-                                    .add(Button::new("Look up on Hugging Face").small())
+                                    .add(Button::new(crate::ui::a11y::names::LOOK_UP_HF).small())
                                     .clicked()
                             {
                                 out.push(UiAction::Models(ModelsAction::LookUp(spec.clone())));

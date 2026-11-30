@@ -1764,7 +1764,15 @@ fn discover_filters_and_looks_up_a_hugging_face_address() {
         1,
         "1.5 GB is small"
     );
+    // Filters are and-ed: a small coding model, by its tags.
     click(&mut h, "Coding");
+    let (fitting, too_big) = h.state().model.models.discover(&["small", "coding"], "");
+    assert!(fitting.is_empty());
+    assert_eq!(
+        too_big.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["granite-4.2-8b"]
+    );
+    click(&mut h, "Vision");
     assert_outline(&h, &["No model matches", "Clear the filters"]);
     click(&mut h, "Clear the filters");
     assert!(h.state_mut().cache.get::<ModelsUi>().filters.is_empty());

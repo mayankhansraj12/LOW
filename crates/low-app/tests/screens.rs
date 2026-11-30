@@ -117,8 +117,20 @@ fn terminal_view(state: AppState) -> TerminalView {
 
 /// A screen in a harness that renders with wgpu at 2x, after `set` changed its model.
 fn harness(screen: Screen, set: impl FnOnce(&mut AppModel)) -> Harness<'static, App> {
+    harness_with(screen, set, |_| {})
+}
+
+/// [`harness`], after `session` changed the session on screen.
+fn harness_with(
+    screen: Screen,
+    set: impl FnOnce(&mut AppModel),
+    session: impl FnOnce(&mut AppState),
+) -> Harness<'static, App> {
     let mut st = fixtures::screen(screen);
     set(&mut st.model);
+    if let Some(s) = st.session.as_mut() {
+        session(s);
+    }
     let terminal = st
         .model
         .active
@@ -209,14 +221,12 @@ fn the_screens_are_drawn_to_png() {
     });
     write(&mut h, "workspace-review-mode");
     // The finish round's screens (plan-finish FS-8): the model manager's three views and
-    // a model's detail panel (Library until EGUI-MODELS draws the panel), the new-session
-    // state with the profile choice, and the composer with its queued row (an image chip
-    // joins it with EGUI-SESSION). The providers page is `settings-providers` above.
+    // a model's detail panel, the new-session state with the profile choice, and the
+    // composer with its queued row. The providers page is `settings-providers` above.
     for (name, view) in [
         ("models-library", ModelsView::Library),
         ("models-discover", ModelsView::Discover),
         ("models-activity", ModelsView::Activity),
-        ("models-detail", ModelsView::Library),
     ] {
         let mut h = harness(Screen::Models, |m| {
             let _ =
@@ -224,10 +234,28 @@ fn the_screens_are_drawn_to_png() {
         });
         write(&mut h, name);
     }
-    let mut h = harness(Screen::Workspace, |m| {
-        let project = low_types::ProjectId(fixtures::API_SERVER.into());
-        let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::NewSession(Some(project))));
+    let mut h = harness(Screen::Models, |m| {
+        let _ = low_view::app::reduce(
+            m,
+            AppAction::Ui(UiAction::Models(ModelsAction::Tab(ModelsView::Library))),
+        );
     });
+    low_app::ui::pages::models::open_details(&mut h.state_mut().cache, fixtures::LOCAL);
+    for _ in 0..30 {
+        h.step();
+    }
+    h.run_ok();
+    write(&mut h, "models-detail");
+    // An opened empty session: the new-session state, with the profile choice.
+    let mut h = harness_with(
+        Screen::Workspace,
+        |m| {
+            if let Some(id) = m.active.clone() {
+                m.facts.remove(&id);
+            }
+        },
+        |s| *s = AppState::new(&snapshot(s), false),
+    );
     write(&mut h, "new-session");
     let mut h = harness(Screen::Workspace, |m| {
         let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ToggleInspector));

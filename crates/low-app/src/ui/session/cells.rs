@@ -358,12 +358,12 @@ impl BlockItem {
     pub fn label(self) -> &'static str {
         use crate::ui::a11y::names;
         match self {
-            BlockItem::CopyReply => "Copy reply",
-            BlockItem::CopyOutput => "Copy output",
+            BlockItem::CopyReply => names::COPY_REPLY,
+            BlockItem::CopyOutput => names::COPY_OUTPUT,
             BlockItem::CopyReference => names::COPY_REFERENCE_ITEM,
             BlockItem::QuoteInReply => names::QUOTE_IN_REPLY,
             BlockItem::ForkFromHere => names::FORK_FROM_HERE,
-            BlockItem::CopyLink => "Copy link",
+            BlockItem::CopyLink => names::COPY_LINK,
         }
     }
 }

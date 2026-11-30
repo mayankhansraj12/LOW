@@ -20,6 +20,9 @@ pub struct Config {
     pub default_effort: Option<ReasoningLevel>,
     pub ui: UiConfig,
     pub app: AppConfig,
+    /// `[providers.<id>]`. A built-in id (`anthropic`, `openai`, `openrouter`, `ollama`,
+    /// `chatgpt`) may leave out `type`: `[providers.openai] hide = ["gpt-4o"]` is enough.
+    #[serde(deserialize_with = "providers")]
     pub providers: BTreeMap<String, ProviderConfig>,
     pub local: LocalConfig,
     pub context: ContextConfig,
@@ -668,6 +671,30 @@ pub struct PermissionsConfig {
 pub const ALLOW_ALL_NOT_DEFAULT: &str = "`allow-all` cannot be the default mode: Allow everything is chosen in a session, after its confirmation in the project, and lasts only for that session";
 
 /// `permissions.default_mode`: any mode but `allow-all`.
+/// `[providers.<id>]`, a built-in id's `type` taken from its id when it is left out.
+fn providers<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, ProviderConfig>, D::Error> {
+    use serde::de::Error;
+    let raw = BTreeMap::<String, serde_json::Value>::deserialize(d)?;
+    raw.into_iter()
+        .map(|(id, mut v)| {
+            if let serde_json::Value::Object(t) = &mut v
+                && !t.contains_key("type")
+                && let Some(kind) = crate::secrets::builtin_kind(&id)
+            {
+                t.insert(
+                    "type".into(),
+                    serde_json::to_value(kind).map_err(D::Error::custom)?,
+                );
+            }
+            let p = ProviderConfig::deserialize(v)
+                .map_err(|e| D::Error::custom(format!("providers.{id}: {e}")))?;
+            Ok((id, p))
+        })
+        .collect()
+}
+
 fn default_mode<'de, D: Deserializer<'de>>(d: D) -> Result<PermissionMode, D::Error> {
     let mode = PermissionMode::deserialize(d)?;
     if mode == PermissionMode::AllowAll {
@@ -1008,6 +1035,14 @@ top_k = 20
         assert_eq!(c.default_model.as_deref(), Some("local/bonsai-2.5-27b"));
         assert_eq!(c.ui.theme, "low-light");
         assert_eq!(c.providers["openrouter"].kind, ProviderType::Openrouter);
+        // A built-in id may leave out its type; any other id may not.
+        let o: Config = toml::from_str("[providers.openai]\nhide = [\"gpt-4o\"]\n").unwrap();
+        assert_eq!(o.providers["openai"].kind, ProviderType::Openai);
+        assert_eq!(o.providers["openai"].hide, ["gpt-4o"]);
+        let e = toml::from_str::<Config>("[providers.mine]\nbase_url = \"http://x\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("providers.mine") && e.contains("type"), "{e}");
         let m = c.local_model("bonsai-2.5-27b").unwrap();
         assert_eq!(m.ctx.fixed(), None);
         assert_eq!(m.sampling.thinking.as_ref().unwrap().top_k, Some(20));

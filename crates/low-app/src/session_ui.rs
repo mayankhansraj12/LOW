@@ -172,10 +172,11 @@ impl SessionUi {
     /// The profiles a new session may start in, and the default's id (`AppModel.profiles`,
     /// `default_profile`): the new-session state's choice.
     pub fn set_profiles(&mut self, profiles: &[low_types::ProfileInfo], default: &str) {
-        if !profiles.is_empty() {
+        // Called every frame: only a change is copied.
+        if !profiles.is_empty() && self.profiles != profiles {
             self.profiles = profiles.to_vec();
         }
-        if !default.is_empty() {
+        if !default.is_empty() && self.default_profile != default {
             self.default_profile = default.to_string();
         }
     }

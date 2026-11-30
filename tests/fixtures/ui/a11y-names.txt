@@ -152,3 +152,16 @@ Where it went
 When you work
 Cache health
 Requests of this session
+Remove image
+Copy link
+Copy reply
+Copy output
+More context actions
+{files} changed · Show
+Add a model
+Downloads
+Close details
+Context size
+About {label}
+Add a provider
+Look up on Hugging Face

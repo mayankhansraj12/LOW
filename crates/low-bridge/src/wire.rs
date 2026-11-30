@@ -1031,6 +1031,11 @@ pub struct Cell {
     /// when 0.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub images: u32,
+    /// User cells: the user steered the running turn with this message ("Send now"): it
+    /// sits after the step's tool results, has no handle, and cannot be rewound to on its
+    /// own. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steered: bool,
 }
 
 fn is_zero_u32(n: &u32) -> bool {

@@ -765,7 +765,10 @@ fn row(
                     g,
                     c.text_muted,
                 );
-                let name = format!("{} {}", call.verb, call.argument);
+                let name = names::fill(
+                    names::TOOL,
+                    &[("verb", &call.verb), ("argument", &call.argument)],
+                );
                 hit.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
                 if hit.clicked() {
                     out.push(InspectorAction::Reveal(call.cell));

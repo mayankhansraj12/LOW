@@ -1060,7 +1060,7 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_todos(f: &mut Frame, app: &App, area: Rect) {
-    let spans = fit(todo_spans(app), area.width as usize, &app.pal);
+    let spans = todo_spans(app, area.width as usize);
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
@@ -1125,25 +1125,35 @@ fn draw_queued(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-fn todo_spans(app: &App) -> Vec<Span<'static>> {
+/// The plan's line: "todo 3/5 · ◐ <the step in progress>", or the next step when none is
+/// in progress. The count keeps its place; the step gives way, as the queued line's
+/// message does.
+fn todo_spans(app: &App, width: usize) -> Vec<Span<'static>> {
     let pal = &app.pal;
-    let mut spans = vec![s("  todo ", pal.muted())];
-    for t in &app.state.todos {
-        let (mark, st) = match t.status {
-            TodoStatus::Done => ("✓ ", pal.success()),
-            TodoStatus::InProgress => ("◐ ", pal.accent()),
-            TodoStatus::Pending => ("○ ", pal.muted()),
-        };
-        spans.push(s(mark, st));
-        spans.push(s(
-            format!("{}  ", t.text),
-            if t.status == TodoStatus::Done {
-                pal.muted()
-            } else {
-                pal.text()
-            },
-        ));
-    }
+    let todos = &app.state.todos;
+    let done = todos
+        .iter()
+        .filter(|t| t.status == TodoStatus::Done)
+        .count();
+    let head = format!("  todo {done}/{}", todos.len());
+    let step = todos
+        .iter()
+        .find(|t| t.status == TodoStatus::InProgress)
+        .map(|t| ("◐ ", pal.accent(), t))
+        .or_else(|| {
+            todos
+                .iter()
+                .find(|t| t.status == TodoStatus::Pending)
+                .map(|t| ("○ ", pal.muted(), t))
+        });
+    let Some((mark, st, t)) = step else {
+        return fit(vec![s(head, pal.muted())], width, pal);
+    };
+    let text = t.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lead = format!("{head} · ");
+    let room = width.saturating_sub(lead.width() + mark.width());
+    let mut spans = vec![s(lead, pal.muted()), s(mark, st)];
+    spans.extend(fit(vec![s(text, pal.text())], room, pal));
     spans
 }
 

@@ -878,6 +878,10 @@ pub enum Event {
         /// The new model's price, as [`Snapshot::price`] says it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         price: Option<crate::Rate>,
+        /// Whether the new model reads images, as [`Snapshot::vision`] says it; `None` when
+        /// it is not known yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vision: Option<bool>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,

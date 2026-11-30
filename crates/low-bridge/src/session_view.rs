@@ -116,6 +116,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
     Cell {
         handle: c.handle.map(|h| h.to_string()),
         images: c.images,
+        steered: c.steered,
         index: u32::try_from(index).unwrap_or(u32::MAX),
         version: 0,
         kind,
@@ -1486,6 +1487,7 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: None,
         });
         assert!(server(&mut v).is_none());
     }

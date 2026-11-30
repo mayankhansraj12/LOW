@@ -596,10 +596,19 @@ impl Shell {
         let mut titled = Vec::new();
         let mut facts = Vec::new();
         let mut switched = Vec::new();
+        let mut speeds = Vec::new();
         let sandbox = self.model.sandbox_on();
         for (id, v) in self.views.iter_mut() {
             v.ui.set_sandbox(sandbox);
             for e in v.feed.take() {
+                // A local model's turn: its reading and writing speeds join the detail
+                // panel's samples.
+                if let low_types::Event::TurnFinished { stats, .. } = &e
+                    && v.ui.state.model.starts_with("local/")
+                    && let Some(t) = &stats.timings
+                {
+                    speeds.push((v.ui.state.model.clone(), t.read_tps(), t.gen_tps()));
+                }
                 v.ui.apply(&e);
                 v.term.apply(&e);
             }
@@ -640,6 +649,9 @@ impl Shell {
         }
         for (id, facts) in facts {
             self.apply(AppAction::SessionFacts { id, facts }, ctx);
+        }
+        for (model, read, write) in speeds {
+            self.model.models.record_speeds(&model, read, write);
         }
         self.update_visibility();
     }

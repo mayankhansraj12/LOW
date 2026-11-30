@@ -28,7 +28,7 @@ const ROW_GAP: f32 = 2.0;
 /// The transfers row's ring.
 const RING: f32 = 16.0;
 /// The name of the transfers row and its tray.
-const DOWNLOADS: &str = "Downloads";
+const DOWNLOADS: &str = crate::ui::a11y::names::DOWNLOADS;
 
 /// How tall the foot is for this model: its rows, the gaps and the padding.
 pub fn height(ui: &Ui, model: &AppModel) -> f32 {

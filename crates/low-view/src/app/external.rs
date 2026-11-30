@@ -255,6 +255,20 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_a_block_is_kept_until_the_view_has_revealed_it() {
+        let mut m = workspace();
+        m.apply(AppAction::External(ExternalRequest::Open {
+            at: Some("#6.3".into()),
+            project: None,
+            session: Some(sid("a1")),
+            owned_server: None,
+        }));
+        assert_eq!(m.reveal, Some((sid("a1"), "#6.3".to_string())));
+        m.apply(AppAction::Ui(crate::app::UiAction::Revealed));
+        assert_eq!(m.reveal, None);
+    }
+
+    #[test]
     fn focus_changes_nothing_and_onboarding_takes_the_folder() {
         let mut m = workspace();
         assert!(

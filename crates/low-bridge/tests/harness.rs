@@ -5,8 +5,7 @@
 //! - send, cite `#1.2` (handles on the cells, a handle and a `path:line` in prose as
 //!   references), `#` completion, and a fork that carries the conversation on;
 //! - steering a running turn and the model's `recall` of a handle;
-//! - an image sent to a model that reads images, ignored until the bridge's mock can list
-//!   a model with vision.
+//! - an image sent to a model that reads images, and refused by one that reads none.
 //!
 //! A temporary `LOW_HOME`, the mock model, no network.
 
@@ -395,7 +394,6 @@ async fn the_model_recalls_a_result_by_its_handle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs the bridge mock to list a model with vision (lead, mock.rs)"]
 async fn an_image_goes_to_a_model_that_reads_images() {
     let home = Home::new("harness-image");
     let folder = home.folder("charts");
@@ -408,7 +406,7 @@ async fn an_image_goes_to_a_model_that_reads_images() {
         &home,
         script(
             r#"{"model": "mock/eyes", "vision": true}
-{"model": "mock/plain"}
+{"model": "mock/plain", "vision": false}
 {"echo": true, "repeat": true}"#,
         ),
     );

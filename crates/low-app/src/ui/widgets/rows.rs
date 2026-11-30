@@ -1093,15 +1093,13 @@ impl Widget for FileRow<'_> {
 
 // ---------------------------------------------------------------------------------------
 
-/// A settings row: in a card, at least 48 high, padding 8 x 12; a label in `ui_medium` and
-/// 2 below it a description in `small` `text_muted`; one control at the right.
+/// A settings row: in a card, at least `[size] settings_row` high, padding 8 x 12; a label
+/// in `ui_medium` and 2 below it a description in `small` `text_muted`; one control at the
+/// right.
 pub struct SettingsRow<'a> {
     label: Cow<'a, str>,
     description: Option<Cow<'a, str>>,
 }
-
-/// The least height of a settings row (ui-spec.md 5.13).
-const SETTINGS_MIN_H: f32 = 48.0;
 
 impl<'a> SettingsRow<'a> {
     pub fn new(label: impl Into<Cow<'a, str>>) -> Self {
@@ -1152,7 +1150,7 @@ impl<'a> SettingsRow<'a> {
         let (px, py) = (t.space.sp12, t.space.sp8);
         let text_w = (w * 0.6).max(w - 2.0 * px - super::FORM_CONTROL_W);
         let (l, d, text_h) = self.texts(ui, &look, text_w);
-        let h = (text_h + 2.0 * py).max(SETTINGS_MIN_H);
+        let h = (text_h + 2.0 * py).max(look.size.settings_row);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
         let top = rect.top() + (h - text_h) / 2.0;
         ui.painter()
@@ -1188,7 +1186,7 @@ impl<'a> SettingsRow<'a> {
         let toggle = vec2(TOGGLE[0], TOGGLE[1]);
         let text_w = (w - 2.0 * px - toggle.x - t.space.sp16).max(0.0);
         let (l, d, text_h) = self.texts(ui, &look, text_w);
-        let h = (text_h + 2.0 * py).max(SETTINGS_MIN_H);
+        let h = (text_h + 2.0 * py).max(look.size.settings_row);
         let enabled = ui.is_enabled();
         let (rect, mut resp) = allocate(ui, vec2(w, h), sense(enabled), None);
         if resp.clicked() && enabled {

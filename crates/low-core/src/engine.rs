@@ -3398,6 +3398,7 @@ impl Engine {
             place: self.place(),
             billing: Some(self.billing),
             price: self.rate.clone(),
+            vision: self.caps.as_ref().map(|c| c.vision),
         });
         if reasoning_changed {
             self.emit(Event::ReasoningChanged { level });
@@ -8027,7 +8028,8 @@ mod tests {
             reasoning_control: None,
             place: None,
             billing: Some(low_types::Billing::Local),
-            price: None
+            price: None,
+            vision: None,
         }));
         assert!(
             !events
@@ -8094,6 +8096,7 @@ mod tests {
                     place: Some(low_types::ModelPlace::Cloud),
                     billing: Some(low_types::Billing::Plan),
                     price: None,
+                    vision: None,
                 }
             })
             .unwrap();
@@ -8195,6 +8198,7 @@ mod tests {
                     place: None,
                     billing: Some(low_types::Billing::Local),
                     price: None,
+                    vision: None,
                 }
             })
             .unwrap();

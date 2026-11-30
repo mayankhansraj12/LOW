@@ -1773,6 +1773,7 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: None,
         });
         let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -1912,6 +1913,7 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: None,
         });
         let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -1928,6 +1930,7 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: None,
         });
         let mut term = Terminal::new(TestBackend::new(140, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -2184,8 +2187,12 @@ mod tests {
         snap.todos = (1..=6)
             .map(|id| low_types::Todo {
                 id,
-                text: format!("a long step number {id} of the plan"),
-                status: low_types::TodoStatus::Pending,
+                text: format!("a long step number {id} of the plan, with more words to cut"),
+                status: match id {
+                    1 | 2 => low_types::TodoStatus::Done,
+                    3 => low_types::TodoStatus::InProgress,
+                    _ => low_types::TodoStatus::Pending,
+                },
             })
             .collect();
         let mut tui = TuiSession::new(&snap, options());
@@ -2206,6 +2213,10 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("  todo "))
             .unwrap_or_else(|| panic!("{shown}"));
+        assert!(
+            todo.starts_with("  todo 2/6 · ◐ a long step number 3 of the plan"),
+            "the count, then the step in progress: {todo}"
+        );
         assert!(todo.trim_end().ends_with('…'), "{todo}");
         assert!(todo.chars().count() <= 60);
     }

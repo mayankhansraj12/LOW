@@ -37,7 +37,7 @@ const PART_GAP: f32 = 8.0;
 /// A small button's height: the foot row of a card.
 const BUTTON_H: f32 = 24.0;
 /// "Add a model": the only tile that is not a model.
-const ADD_A_MODEL: &str = "Add a model";
+const ADD_A_MODEL: &str = crate::ui::a11y::names::ADD_A_MODEL;
 
 pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
     let s = &model.models;

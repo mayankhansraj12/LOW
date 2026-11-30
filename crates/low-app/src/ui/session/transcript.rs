@@ -693,7 +693,10 @@ impl Transcript {
         let now = ui.input(|i| i.time);
         self.sync_look(&look, ctx.pixels_per_point());
         let area = ui.available_rect_before_wrap();
-        let id = ui.unique_id().with("transcript");
+        // The scope's id, not the ui's unique one: that one counts the widgets added before
+        // it, so opening the inspector beside the chat area would give the scroll area (and
+        // the pill's motion) a new id, with its offset back at the top.
+        let id = ui.scope_id().with("transcript");
         let pad = if area.width() < t.layout.column_pad_narrow_below {
             t.layout.column_pad_min
         } else {

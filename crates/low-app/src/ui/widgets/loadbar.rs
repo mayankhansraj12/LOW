@@ -259,10 +259,13 @@ impl<'a> LoadSequence<'a> {
                 ui.add(FitBar::new(m).live(false).compact());
             }
         });
-        // Read again at most twice a second while it shows: the words count down.
-        let every = look.tokens().motion.load_events_ms.max(1);
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(u64::from(every)));
+        // Read again at most twice a second while it shows and its words count down. With
+        // the caller's own words nothing here moves with time: no frame is asked for.
+        if self.detail.is_empty() {
+            let every = look.tokens().motion.load_events_ms.max(1);
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(u64::from(every)));
+        }
         let name = crate::ui::a11y::names::LOADING.replace("{model}", &self.model);
         let value = if self.detail.is_empty() {
             view.short().to_owned()

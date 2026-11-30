@@ -1135,11 +1135,12 @@ pub fn changed_since(base: &[(String, u32)], now: &[(String, u32)]) -> usize {
 
 /// "1 file changed · Show", "3 files changed · Show".
 pub fn pill_words(n: usize) -> String {
-    if n == 1 {
-        "1 file changed · Show".to_string()
+    let files = if n == 1 {
+        "1 file".to_string()
     } else {
-        format!("{n} files changed · Show")
-    }
+        format!("{n} files")
+    };
+    crate::ui::a11y::names::fill(crate::ui::a11y::names::FILES_CHANGED, &[("files", &files)])
 }
 
 /// The changes pill: the "Jump to latest" pill's look (5.25), centred 12 above the pane's

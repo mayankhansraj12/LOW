@@ -20,7 +20,10 @@
 //! `load_ms` (the model loads this long before its first answer, as a local server
 //! starting would: a `local/` model whose session's first turn waits that long through the
 //! host's local models hub, with `loading` meanwhile, when the host's starter is
-//! [`MockScript::starter`]) and `error` (`session.open` fails with it). A session that names no model gets
+//! [`MockScript::starter`]), `vision` (a model that sets it, `true` or `false`, is listed
+//! by the mock provider with that capability, so its sessions say whether they read
+//! images; others are not listed and say nothing) and `error` (`session.open` fails with
+//! it). A session that names no model gets
 //! `default_model` from config.toml, else the first model listed, else `mock/demo`; a model
 //! that is not listed opens with the defaults.
 //!
@@ -105,6 +108,10 @@ pub struct MockModel {
     /// Opening a session with this model fails with this message.
     #[serde(default)]
     pub error: Option<String>,
+    /// The model reads images (`true`) or not (`false`): the mock provider lists it with
+    /// that capability. Unset, it is not listed and its sessions' `vision` is unknown.
+    #[serde(default)]
+    pub vision: Option<bool>,
 }
 
 /// The local server a model pretends to run on.
@@ -356,11 +363,13 @@ pub(crate) struct Mock {
 
 impl Mock {
     pub fn new(script: MockScript, paths: Paths) -> Self {
+        let listed = listed(&script.models);
         Self {
             models: script.models,
             provider: Arc::new(Scripted {
                 replies: Mutex::new(script.replies.into()),
                 calls: AtomicU64::new(0),
+                listed,
             }),
             paths,
         }
@@ -513,6 +522,26 @@ impl Starter for MockStarter {
 struct Scripted {
     replies: Mutex<VecDeque<MockReply>>,
     calls: AtomicU64,
+    /// What `list_models` answers: the models that say whether they read images.
+    listed: Vec<ModelInfo>,
+}
+
+/// The script's models that set `vision`, as the provider lists them (by the id without
+/// the provider, as the engine asks for it).
+fn listed(models: &[MockModel]) -> Vec<ModelInfo> {
+    models
+        .iter()
+        .filter_map(|m| {
+            let vision = m.vision?;
+            let id = m
+                .model
+                .split_once('/')
+                .map_or(m.model.as_str(), |(_, id)| id);
+            let mut info = ModelInfo::simple(id, m.window.unwrap_or(32_768));
+            info.caps.vision = vision;
+            Some(info)
+        })
+        .collect()
 }
 
 type Sink = mpsc::Sender<Result<StreamEvent, ProviderError>>;
@@ -528,7 +557,7 @@ impl Provider for Scripted {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        Ok(Vec::new())
+        Ok(self.listed.clone())
     }
 
     async fn stream(
@@ -873,6 +902,7 @@ mod tests {
                 .into(),
             ),
             calls: AtomicU64::new(0),
+            listed: Vec::new(),
         };
         let req = ChatRequest::simple("m", vec![low_types::Message::user_text("ping")]);
         let s = p
@@ -899,6 +929,7 @@ mod tests {
         let p = Scripted {
             replies: Mutex::new(vec![slow].into()),
             calls: AtomicU64::new(0),
+            listed: Vec::new(),
         };
         let cancel = CancellationToken::new();
         let mut s = p.stream(req, cancel.clone()).await.unwrap();

@@ -873,14 +873,35 @@ fn chat_area(
                         terminal::show(ui, model, &id, term, out)
                     }
                     _ => {
-                        // The model picker offers the models to choose, as they are now.
-                        let m = &model.models;
-                        let choices = m
-                            .rows
-                            .iter()
-                            .map(|r| ModelChoice::of_row(r, m.row_note(r)))
+                        // The model picker offers the models to choose, as they are now:
+                        // the recent ones first, then the rest under their headings.
+                        let recents = ModelsState::recent_models(model);
+                        let choices = model
+                            .models
+                            .picker(&recents, "")
+                            .into_iter()
+                            .flat_map(|(group, rows)| {
+                                rows.into_iter()
+                                    .map(|p| {
+                                        ModelChoice::of_picker(
+                                            &group,
+                                            p.row,
+                                            p.note,
+                                            p.hint.as_deref(),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
                             .collect();
                         s.view.set_models(choices);
+                        s.view.set_profiles(&model.profiles, &model.default_profile);
+                        // A link named a block of this session: scroll to it, once.
+                        if let Some((at, handle)) = &model.reveal
+                            && *at == id
+                        {
+                            s.view.reveal_handle(handle);
+                            out.push(UiAction::Revealed);
+                        }
                         // Queued for its local model, or what its cache costs.
                         let queue = low_view::app::queue_note(model, &id);
                         let note = low_view::app::cache_note(model, &id, &s.view.state.meter);

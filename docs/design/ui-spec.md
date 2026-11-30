@@ -4517,7 +4517,7 @@ Braces mark the parts that vary.
 | Assistant message | item | LOW | {text} |
 | Brand row (6.1.1) | status | LOW | the light in words: "1 session needs you", "2 sessions working", "1 session failed"; none at rest |
 | Reasoning row | button, expandable | Reasoning | "{n} words"; expanded or collapsed |
-| Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
+| Tool row; a Plan step's call (its activity row in the inspector, a button) | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
 | Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08", "live" or "waiting"; expanded or collapsed |
 | Approval card | group | Approval needed: {title} | |
@@ -4592,6 +4592,16 @@ Braces mark the parts that vary.
 | Cache health | group | Cache health | its first line, "93 percent of input cached, 6 avoidable misses, $1.14 re-read" |
 | Usage table row | row | {label} | every figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45" |
 | A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
+| An image chip's close | button | Remove image | |
+| A block's menu (5.19): a link to the block, the reply, a tool call's output | menu item | Copy link; Copy reply; Copy output | |
+| The Context tab's menu | button | More context actions | |
+| The Changes tab's notice of files changed since it was read ("1 file", "3 files") | button | {files} changed · Show | |
+| The Library's last tile (6.5) | button | Add a model | |
+| The sidebar foot's transfers row, and its tray | button | Downloads | "2 downloads, 62 percent" |
+| The model detail panel's close, and its context sizes | button; radio group | Close details; Context size | the chosen size |
+| A settings row's info button, and its popover | button | About {label} | |
+| The Providers page's add tiles | group | Add a provider | |
+| A Discover model's look-up of its files | button | Look up on Hugging Face | |
 
 **The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
 

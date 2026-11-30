@@ -356,8 +356,11 @@ project. The apps list its sessions under "No project".
 session's log up to item `at` (all of it without `at`) into a new session with the same
 model, profile and bytes, so the fork's first request reads the parent's cache. The new
 row is `idle`, with `forked_from` set; the app opens it with `session.open` `resume`.
-Errors: `unknown_project`, `unknown_session`, `bad_params` for an item the log does not
-have. 60 s: it copies the log.
+Errors: `unknown_project` when the project is not listed; `unknown_session` when it has
+no saved log by that id; `bad_params` for an
+id that is not a session id or an `at` the log does not have (`sessions.fork: item 9 is
+not in session …`); `io` when the log cannot be read or the copy cannot be written (no
+half-written fork is left behind). 60 s: it copies the log.
 
 ### 7.3 Open sessions
 
@@ -444,8 +447,14 @@ folders end in `/`, path-prefix matches come before subsequence matches.
 **`complete.refs`** `{"id":…, "query":"6", "limit":20}` →
 `{"refs":[{"handle":"#6","kind":"turn","title":"Fix the flaky parser test","cell":12},{"handle":"#6.3","kind":"call","title":"bash cargo test -p parser","cell":15}]}`:
 turns and tool calls of an attached session for `#` completion, by handle (the grammar is
-`tests/fixtures/ui/refs.json`): `query` is what follows the `#`, matched against the handle
-first and the title second. `cell` is the cell to scroll to.
+`tests/fixtures/ui/refs.json`): `query` is what follows the `#` (a leading `#` is ignored).
+`cell` is the cell to scroll to. At most `limit` refs (1 to 200) come back, in this order:
+
+- An empty query: the newest first, calls and turns as they come (`#12.1`, `#12`, `#11`, …).
+- Digits and dots: the turn the query names and its calls first, in transcript order, then
+  the other handles that start with it (`1` gives `#1`, `#1.1`, `#1.2`, `#10`, `#11`, …;
+  `1.` gives only turn 1's calls).
+- Words: the refs whose title holds them, ignoring case, the newest first.
 
 **`profiles.list`** `{}` → `{"profiles":[ProfileInfo…], "default":"code"}`: the built-in
 profiles (`code`, `general`, `research`) and then the user's own from
@@ -995,8 +1004,9 @@ Rules:
 | `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself) (W3 DATA). |
 | `label` | string? | Tool cells: what the call does in the model's words, 5 to 10 words (`bash`'s `description`): the row's words and the approval's question ("Run the parser tests?"), with `title` as the line under it. Left out when the call has none. It comes with the cell's `put` and does not change. |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
-| `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam); left out when it has none. |
+| `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam), always with its `#`; left out when it has none. |
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
+| `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
 
 What `text` holds:
 
@@ -1021,10 +1031,13 @@ start.
 
 **Handles and images** (finish seam). `handle` is the cell's reference: `#6` on turn 6's
 user cell and its answer, `#6.3` on its third tool call (`tests/fixtures/ui/refs.json` has
-the grammar). The model reads a result's handle on the result's first line (`[#6.3]`);
+the grammar). A cell's `handle` and a ref's `handle` in `complete.refs` always have their
+`#`. In prose (an answer's blocks) only the `#n.m` form becomes a reference span: `#6.3`,
+or `#6.3:120-140` with lines, its `href` `low:#6.3:120-140`. A bare `#6` stays plain text,
+as an issue or a list number would. The model reads a result's handle on the result's first line (`[#6.3]`);
 the cell's `text` never shows that line. A user cell's `images` counts the images the
 message carried. A message the user steered with shows as a user cell after the step's
-tool results; it has no handle of its own.
+tool results, with `steered`; it has no handle of its own.
 
 ### 9.3 Patches
 
@@ -1760,7 +1773,9 @@ or JSON lines, where empty lines and lines starting with `#` are skipped, a line
 A model: `model` (`provider/model`), `window`, `read_tps`, `server` (`{port, ctx?, model?,
 ready?}`, what the status bar shows), `open_delay_ms` (`session.open` takes this long; a
 saved session shows `starting` meanwhile), `load_ms` (the model loads this long before its
-first answer, as a local server starting would, with `loading` meanwhile) and `error`
+first answer, as a local server starting would, with `loading` meanwhile), `vision`
+(`true` or `false`: the mock provider lists the model with that capability, so its
+sessions' `vision` says whether they read images; unset, it stays unknown) and `error`
 (`session.open` fails with it, as `open_failed`). A session that names no model gets `default_model` from config.toml, then
 the first model listed, then `mock/demo`.
 

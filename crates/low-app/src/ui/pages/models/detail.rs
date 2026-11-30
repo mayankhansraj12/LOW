@@ -126,7 +126,10 @@ fn panel(
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add(IconButton::new(Icon::Close, "Close details"))
+                .add(IconButton::new(
+                    Icon::Close,
+                    crate::ui::a11y::names::CLOSE_DETAILS,
+                ))
                 .clicked()
             {
                 cache.get::<ModelsUi>().detail = None;
@@ -236,8 +239,9 @@ fn memory(
         .unwrap_or(steps.len().saturating_sub(1));
     let before = i;
     let segments: Vec<Segment> = steps.iter().map(|s| Segment::new(ctx_k(*s))).collect();
-    text(ui, "Context size", Type::Small, c.text);
-    ui.add(Segmented::new("Context size", &mut i, segments));
+    let name = crate::ui::a11y::names::CONTEXT_SIZE;
+    text(ui, name, Type::Small, c.text);
+    ui.add(Segmented::new(name, &mut i, segments));
     if i != before
         && let Some(ctx) = steps.get(i)
     {

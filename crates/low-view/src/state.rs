@@ -846,8 +846,11 @@ impl AppState {
                 place,
                 billing,
                 price,
+                vision,
             } => {
                 self.model = model.to_string();
+                // The old model's answer is not the new one's: unknown until it is said.
+                self.vision = *vision;
                 // An engine that says who pays says the price with it.
                 if billing.is_some() {
                     self.billing = *billing;
@@ -2000,9 +2003,11 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: Some(true),
         });
         assert_eq!(s.model, "local/granite-4.2-3b");
         assert_eq!(s.reasoning_control, Some(levels.clone()));
+        assert_eq!(s.vision, Some(true));
         // Not known: what was offered stays.
         s.apply(&Event::ModelChanged {
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
@@ -2010,9 +2015,12 @@ mod tests {
             place: None,
             billing: None,
             price: None,
+            vision: None,
         });
         assert_eq!(s.model, "anthropic/claude-opus-5-5");
         assert_eq!(s.reasoning_control, Some(levels));
+        // Whether it reads images is the new model's, unknown until it is said.
+        assert_eq!(s.vision, None);
     }
 
     #[test]
@@ -2031,6 +2039,7 @@ mod tests {
             place: Some(low_types::ModelPlace::Cloud),
             billing: None,
             price: None,
+            vision: None,
         });
         assert_eq!(s.place, Some(low_types::ModelPlace::Cloud));
     }

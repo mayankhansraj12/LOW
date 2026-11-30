@@ -367,6 +367,7 @@ mod tests {
         Cell {
             handle: None,
             images: 0,
+            steered: false,
             index,
             version: 0,
             kind,

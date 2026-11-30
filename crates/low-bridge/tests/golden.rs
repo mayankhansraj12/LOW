@@ -290,7 +290,8 @@ fn normalise(v: &mut Value) {
                     {
                         *x = json!(0)
                     }
-                    "done" | "total" if job && x.is_number() => *x = json!(0),
+                    // A download's rate follows how fast the test machine is.
+                    "done" | "total" | "rate" if job && x.is_number() => *x = json!(0),
                     "bytes" | "fetched" if sized && x.is_number() => *x = json!(0),
                     "pid" if server && x.is_number() => *x = json!(0),
                     "data" if error => {

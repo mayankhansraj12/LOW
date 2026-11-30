@@ -30,7 +30,7 @@ const TILE: f32 = 32.0;
 /// The help line under a key field.
 pub const KEY_HELP: &str = "Stored in the system keychain. Never written to config.toml.";
 /// The group of tiles that add a provider, and its tiles.
-pub const ADD_A_PROVIDER: &str = "Add a provider";
+pub const ADD_A_PROVIDER: &str = crate::ui::a11y::names::ADD_A_PROVIDER;
 const TILES: [&str; 5] = [
     "ChatGPT plan",
     "Anthropic key",

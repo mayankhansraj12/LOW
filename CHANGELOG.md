@@ -7,6 +7,24 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **One-time cache miss at this release.** The Code profile's system prompt gains one
+  sentence about handles, and tool results start with their handle, so the first request
+  of each conversation after you upgrade misses the prompt cache once.
+- **Large requests on the ChatGPT plan route** are compressed (zstd) over 768 KiB
+  (`[providers.chatgpt] body_encoding = "none"` turns it off); a conversation still too
+  large is compacted, its long tool outputs and images cut in the summary request only.
+- **The inspector's pages, redrawn** in both apps: Plan reads "Step n of m" over a
+  progress bar, done steps open the calls they made, and "Ask LOW to revise the plan" sits
+  at its foot; Context is one stacked meter with a row per part; Model shows four stat
+  tiles and a dash for what is not known.
+- **Usage**: the tiles choose the chart's metric, the chart names it with gridlines and a
+  date under each bar, its legend lists only series above zero, and the table gains Per
+  turn.
+- **Settings › Providers** shows a card per provider with its state from the last key test
+  and Add a provider tiles; General gains the default profile and web search rows.
+- **The model picker** puts recent models first, under their providers' headings, with the
+  host's hints ("Local · 118 tok/s").
+- **The terminal's plan line** reads "todo 3/5 · ◐ <the step in progress>".
 - **Review, redesigned** (both apps). At the inspector's width the tab is for triage: a
   summary bar with a segmented review track ("2 of 6 kept"), a file index that scrolls
   away, sticky file headers in the interface font with "new", "deleted" and "binary" said
@@ -120,6 +138,40 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Profiles: Code, General and Research.** A session starts in a profile that says who
+  LOW is, the rules that fit the work, its tools and the mode it starts in; Research
+  changes no files and writes only under `notes/`. Pick one in the new-session view or with
+  `low --profile`; `[profiles] default` sets the default, and your own live in
+  `<config>/profiles/` ([profiles.md](docs/profiles.md)).
+- **Skills.** Folders with a `SKILL.md` in `<config>/skills/` and, in a trusted project,
+  `.low/skills/`; the model sees a one-line index and loads one when a task matches it.
+  Settings lists them with a toggle each, `/skills` in the terminal, and `[skills]
+  disabled` leaves some out ([skills.md](docs/skills.md)).
+- **Handles and `recall`.** Every turn and tool result has a handle (`#6`, `#6.3`): the
+  gutter shows it on hover, the block menu copies it, a link to it, or quotes it, and `#`
+  in the composer completes turns and calls. `#6.3` and `src/x.rs:40` in an answer become
+  chips that go to the block or the file. The model reads `[#6.3]` on a result's first
+  line and can read a result or its lines back with `recall`.
+- **Steering.** "Send now" on a waiting message (Enter in an empty box in the terminal)
+  sends it into the running turn after the current step, instead of after the turn.
+- **Fork from here.** A block's menu, the session row, the palette and `/fork` copy a saved
+  session up to that point into a new one with the same model and profile, whose first
+  request still reads the parent's prompt cache (`low sessions fork`).
+- **Sessions without a project.** A General or Research session can start in a new scratch
+  folder; the apps list those under "No project".
+- **Images.** Attach PNG or JPEG images (up to 5 MB) from the add menu, by dropping or by
+  pasting, when the model reads images; a model that reads none says so instead.
+- **Web search** for cloud models that offer their provider's own (`[tools] web_search`),
+  fixed for a context epoch, never for local models and not on the ChatGPT plan route yet.
+- **The model manager in three views**, in both apps: Library (cards with a detail panel
+  that plans memory for a context size, and an "Add a model" tile), Discover (filter
+  chips, a Hugging Face look-up, a download ring that turns into Run) and Activity
+  (downloads with their rate, loads and benchmarks). A loading model shows its four stages
+  with the time the last load took, and the sidebar foot has one transfers row.
+- **`providers.<id>.hide`** leaves models out of every picker (Settings › Providers ›
+  Models). A built-in provider's table needs no `type` for it.
+- **The bundled interface face**: a Latin subset of Inter 4.1 (OFL) draws the egui app's
+  text the same on every system.
 - **A screenshot harness** for design rounds: `LowApp --screens DIR` draws the Mac app's
   screens from fixtures (FakeHost, a fixed clock, in-memory settings) at 2x, with tall
   shots cut into tiles, and `LOW_SCREENS_DIR=DIR cargo test -p low-app
@@ -444,6 +496,12 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **The transcript lost its place when the inspector opened or closed** in the egui app:
+  it jumped to the top, the "Jump to latest" pill came in, and the window kept drawing
+  frames for a moment after it should have been still. Its scroll state now keeps its id
+  whatever is drawn beside it.
+- **A session's "reads images" went stale after a model switch**: the switch now says
+  whether the new model reads images, or that it is not known yet.
 - **Switching chats in the macOS app redrew more than it needed to.** Going back to a chat
   kept in memory made every message again and re-parsed its markdown; the cells it already
   had are now kept, with their parsed markdown and what you opened. A chat just switched
