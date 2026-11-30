@@ -405,4 +405,32 @@ struct SidebarModelTests {
             })
         #expect(calls.contains { $0.method == "projects.update" && $0.params["pinned"] == true })
     }
+
+    @Test("scratch folders' sessions are listed under one No project heading, last")
+    func noProject() async throws {
+        var scratch1 = project("scratch-1", "scratch-a1b2", opened: 9)
+        scratch1.scratch = true
+        var scratch2 = project("scratch-2", "scratch-c3d4")
+        scratch2.scratch = true
+        let host = ScriptedHost(
+            projects: [scratch1, project(api, "api-server"), scratch2],
+            sessions: [
+                api: [session("s1", "Fix flaky parser test", ago: 10)],
+                "scratch-1": [session("s2", "Plan the trip", ago: 20)],
+                "scratch-2": [session("s3", "Summarise the paper", ago: 30)],
+            ])
+        let model = try await sidebar(host)
+        let items = lines(model.content(now: shellNow))
+        #expect(items.filter { !$0.hasPrefix("  ") } == ["v api-server", "v No project"])
+        #expect(items.count == 5)
+        #expect(items[3].contains("Plan the trip") && items[4].contains("Summarise the paper"))
+        let rows = model.content(now: shellNow).sessions
+        #expect(rows.map(\.projectName) == ["api-server", "No project", "No project"])
+        #expect(rows.map(\.project) == [api, "scratch-1", "scratch-2"])
+        // It folds and searches like a project.
+        model.setOpen(SidebarModel.noProject, false)
+        #expect(lines(model.content(now: shellNow)).last == "> No project (2)")
+        model.search = "trip"
+        #expect(lines(model.content(now: shellNow)).filter { !$0.hasPrefix("  ") } == ["v No project"])
+    }
 }

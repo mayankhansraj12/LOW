@@ -152,6 +152,10 @@ public enum SidebarContent: Hashable, Sendable {
     public static let skeletonRows = 4
     /// The defaults key.
     public static let key = "sidebar"
+    /// The one heading of the scratch folders' sessions (6.12: a session started without a
+    /// project works in a scratch folder, listed under "No project").
+    public static let noProject = ProjectID("scratch:")
+    public static let noProjectName = "No project"
 
     private struct Saved: Codable {
         var collapsed: [ProjectID] = []
@@ -296,32 +300,52 @@ public enum SidebarContent: Hashable, Sendable {
         }
 
         var items: [SidebarItem] = []
-        for project in projects {
-            let sessions = rows(of: project)
-            if searching && sessions.isEmpty { continue }
-            let open = searching || !collapsed.contains(project.id)
-            items.append(.project(head(project, sessions: sessions, isOpen: open)))
-            guard open else { continue }
-            if !loaded.contains(project.id) && sessions.isEmpty {
+        /// A heading and its rows: skeletons while they load, "No sessions yet", or the
+        /// first rows and "Show more".
+        func group(_ head: ProjectHead, _ sessions: [SessionItem], loading: Bool) {
+            let id = head.id
+            items.append(.project(head))
+            guard head.isOpen else { return }
+            if loading && sessions.isEmpty {
                 for i in 0..<SidebarModel.skeletonRows {
-                    items.append(.loading(project: project.id, index: i))
+                    items.append(.loading(project: id, index: i))
                 }
-                continue
+                return
             }
             if sessions.isEmpty {
-                items.append(.noSessions(project: project.id))
-                continue
+                items.append(.noSessions(project: id))
+                return
             }
-            var shown =
-                searching ? sessions.count : SidebarModel.firstShown + extra[project.id, default: 0]
+            var shown = searching ? sessions.count : SidebarModel.firstShown + extra[id, default: 0]
             if let selection, let at = sessions.firstIndex(where: { $0.id == selection }) {
                 shown = max(shown, at + 1)
             }
             items += sessions.prefix(shown).map { .session($0) }
             let hidden = sessions.count - shown
             if hidden > 0 {
-                items.append(
-                    .showMore(project: project.id, count: min(hidden, SidebarModel.moreStep)))
+                items.append(.showMore(project: id, count: min(hidden, SidebarModel.moreStep)))
+            }
+        }
+        for project in projects where !project.scratch {
+            let sessions = rows(of: project)
+            if searching && sessions.isEmpty { continue }
+            let open = searching || !collapsed.contains(project.id)
+            group(
+                head(project, sessions: sessions, isOpen: open), sessions,
+                loading: !loaded.contains(project.id))
+        }
+        // The scratch folders, last, as one heading: "No project".
+        let scratch = projects.filter(\.scratch)
+        if !scratch.isEmpty {
+            let sessions = scratch.flatMap(rows(of:))
+            if !(searching && sessions.isEmpty) {
+                let open = searching || !collapsed.contains(SidebarModel.noProject)
+                let head = ProjectHead(
+                    id: SidebarModel.noProject, name: SidebarModel.noProjectName, path: "",
+                    isOpen: open, isPinned: false, isMissing: false,
+                    sessions: sessions.filter { !$0.isPlaceholder && !$0.isArchived }.count,
+                    needYou: sessions.filter { $0.state.needsUser }.count)
+                group(head, sessions, loading: scratch.contains { !loaded.contains($0.id) })
             }
         }
         if searching && items.isEmpty { return .noMatch(query) }
@@ -342,7 +366,9 @@ public enum SidebarContent: Hashable, Sendable {
     ) -> SessionItem {
         let state = RowState(row.status, connected: connected)
         return SessionItem(
-            id: row.id, project: project.id, projectName: project.name, title: row.title,
+            id: row.id, project: project.id,
+            projectName: project.scratch ? SidebarModel.noProjectName : project.name,
+            title: row.title,
             state: state,
             line2: RowText.secondLine(
                 state: state, detail: row.detail, model: row.model, turns: row.turns),

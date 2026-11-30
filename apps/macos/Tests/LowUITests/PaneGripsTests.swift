@@ -176,6 +176,49 @@ struct PaneGripsTests {
         PaneWindow.spin(window)
         #expect(PaneWindow.item(window, .inspector).map(\.isCollapsed) ?? true)
     }
+    @Test("the grip's line lights 2 pt wide after the dwell, follows the divider and goes")
+    func hoverLine() throws {
+        #expect(PaneGrips.lineRect(divider: CGRect(x: 100, y: 0, width: 1, height: 500))
+            == CGRect(x: 99.5, y: 0, width: 2, height: 500))
+        #expect(Tokens.Motion.gripDwellMs == 150)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        let split = NSSplitView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        split.isVertical = true
+        for width in [264.0, 636] {
+            split.addArrangedSubview(NSView(frame: NSRect(x: 0, y: 0, width: width, height: 500)))
+        }
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
+        root.addSubview(split)
+        window.contentView = root
+        split.adjustSubviews()
+        split.setPosition(264, ofDividerAt: 0)
+        let divider = try #require(PaneGrips.dividers(in: root).first)
+        let x = split.convert(divider.frame, to: nil).midX
+        #expect(PaneGrips.grip(at: CGPoint(x: x + 2.5, y: 200), in: root)?.side == .sidebar)
+        #expect(PaneGrips.grip(at: CGPoint(x: x + 4, y: 200), in: root) == nil)
+
+        let hover = PaneGrips.HoverLine(on: window) { Look() }
+        #expect(root.subviews.last === hover.overlay)
+        #expect(hover.overlay.hitTest(CGPoint(x: x, y: 200)) == nil)
+        hover.moved(to: CGPoint(x: x, y: 200))
+        #expect(hover.side == .sidebar && !hover.isLit && hover.overlay.line == nil)
+        hover.dwelt()
+        let line = try #require(hover.overlay.line)
+        #expect(line.width == 2 && abs(line.midX - x) <= 1)
+        // A drag moves the divider: the line follows.
+        split.setPosition(300, ofDividerAt: 0)
+        hover.splitViewsChanged()
+        #expect(abs((hover.overlay.line?.midX ?? 0) - split.convert(divider.frame, to: nil).midX) <= 1)
+        hover.moved(to: CGPoint(x: 600, y: 200))
+        #expect(hover.side == nil && hover.overlay.line == nil)
+        // Leaving before the dwell passes lights nothing.
+        hover.moved(to: CGPoint(x: split.convert(divider.frame, to: nil).midX, y: 200))
+        hover.left()
+        hover.dwelt()
+        #expect(hover.overlay.line == nil)
+    }
 }
 
 /// A real window on the app, as `PaneWidthTests` makes it, for the pane tests.
@@ -285,4 +328,5 @@ extension CGPoint {
     fileprivate static func + (a: CGPoint, b: CGPoint) -> CGPoint {
         CGPoint(x: a.x + b.x, y: a.y + b.y)
     }
+
 }

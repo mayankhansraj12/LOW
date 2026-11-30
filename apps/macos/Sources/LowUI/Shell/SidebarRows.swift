@@ -13,8 +13,9 @@ struct SessionRowView: View, Equatable {
         a.item == b.item && a.isSelected == b.isSelected
     }
 
-    /// The context menu and the `more` button (7.5): Open · Rename · Copy resume command ·
-    /// Archive. "Delete…" is left out: the host cannot delete a session yet.
+    /// The context menu and the `more` button (7.5): Open · Rename · Fork · Copy resume
+    /// command · Archive. Fork (F5-08) copies the whole session and shows the copy; it
+    /// needs the host. "Delete…" is left out: the host cannot delete a session yet.
     static func menu(for item: SessionItem, model: AppModel) -> [MenuEntry] {
         guard !item.isPlaceholder else { return [] }
         let id = item.id
@@ -24,6 +25,11 @@ struct SessionRowView: View, Equatable {
         if !item.isArchived {
             entries.append(.item(MenuItem("Rename") { Task { await model.startRename(id) } }))
         }
+        entries.append(
+            .item(
+                MenuItem(SessionRowView.fork, isEnabled: model.host == .connected) {
+                    Task { await model.fork(id) }
+                }))
         entries.append(.item(MenuItem("Copy resume command") { model.copyResumeCommand(id) }))
         if item.isArchived {
             let ref = OpenRef(project: item.project, id: id)
@@ -33,6 +39,9 @@ struct SessionRowView: View, Equatable {
         }
         return entries
     }
+
+    /// The menu item that forks a session (8.3: "Fork").
+    static let fork = "Fork"
 
     /// Role, name and value (8.3).
     static func descriptor(_ item: SessionItem, isSelected: Bool) -> A11yDescriptor {
@@ -74,10 +83,16 @@ struct ProjectRowView: View, Equatable {
     }
 
     /// New session here · Show in the file manager · Copy path · Pin (Unpin) · Remove from
-    /// LOW…, the destructive item last after a separator.
+    /// LOW…, the destructive item last after a separator. "No project" has New session here
+    /// alone: it starts a session in a new scratch folder.
     static func menu(for head: ProjectHead, model: AppModel) -> [MenuEntry] {
         let id = head.id
         let pinned = head.isPinned
+        if id == SidebarModel.noProject {
+            return [
+                .item(MenuItem("New session here") { Task { await newSession(head, model) } })
+            ]
+        }
         return [
             .item(MenuItem("New session here") { Task { await model.newSession(in: id) } }),
             .item(MenuItem("Show in the file manager") { model.reveal(id) }),
@@ -102,7 +117,23 @@ struct ProjectRowView: View, Equatable {
             sessions: head.sessions, needYou: head.needYou, isMissing: head.isMissing,
             menu: ProjectRowView.menu(for: head, model: model)
         ) {
-            Task { await model.newSession(in: id) }
+            Task { await ProjectRowView.newSession(head, model) }
+        }
+    }
+
+    /// The heading's `plus`: a session in its project, or under "No project" in a new
+    /// scratch folder (`projects.scratch`).
+    static func newSession(_ head: ProjectHead, _ model: AppModel) async {
+        guard head.id == SidebarModel.noProject else {
+            await model.newSession(in: head.id)
+            return
+        }
+        do {
+            let project = try await model.client.scratchProject()
+            await model.refreshProjects()
+            await model.newSession(in: project.id)
+        } catch {
+            model.toast("\(error)", level: .error)
         }
     }
 }

@@ -99,19 +99,22 @@ struct WorkspaceDetail: View {
                 // session" after a download starts one with that model.
                 ModelsView(
                     model: model.models, head: false, onExit: { model.back() },
-                    onStartSession: { name in Task { await model.newSession(model: name) } })
+                    onStartSession: { name in Task { await model.newSession(model: name) } },
+                    sessionTitle: { id in
+                        model.sidebar.row(id).map { $0.title.isEmpty ? "New session" : $0.title }
+                    },
+                    onOpenSession: { id in Task { await model.select(id) } })
             } else {
                 switch model.chatArea {
                 case .session(let id):
                     if let session = model.sessions.model(for: id) {
                         SessionBannerView(model: model, session: id)
-                        SessionScreen(model: session, inspector: false)
-                            .id(id)
+                        KeptScreens(sessions: model.sessions, shown: id)
                             .onChange(of: Activity(session), initial: true) { _, now in
                                 model.window.noteActivity(
                                     session: id, changes: now.changes, plan: now.plan)
                             }
-                            // Outside the screen's identity: one inspector for every session.
+                            // Outside the screens' identity: one inspector for every session.
                             .modifier(SessionInspector(session: session))
                     }
                 case .problem(let id, _):
@@ -143,6 +146,40 @@ struct WorkspaceDetail: View {
         @MainActor init(_ session: SessionModel) {
             changes = !session.inspector.changes.isEmpty
             plan = !session.inspector.todos.isEmpty
+        }
+    }
+}
+
+/// The screens of the sessions shown last (L-04, ui-spec 10.2): the store keeps three
+/// session models (one in low-memory mode), and their screens stay in the tree, so going
+/// back to one shows it as it was left, its rows made and its scroll where it was. Only
+/// the shown one is drawn, hit-tested, enabled and read by assistive technology; the
+/// others are hidden, disabled (no focus, no key equivalents) and left out of the
+/// accessibility tree. A session left behind is detached, so a hidden screen receives no
+/// updates and asks for no frame.
+struct KeptScreens: View {
+    let sessions: SessionStore
+    let shown: SessionID
+
+    /// The screens in the tree: the kept models, the shown one always among them.
+    @MainActor static func kept(_ sessions: SessionStore, shown: SessionID) -> [SessionID] {
+        let recent = sessions.recent.filter { sessions.model(for: $0) != nil }
+        return recent.contains(shown) ? recent : recent + [shown]
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(KeptScreens.kept(sessions, shown: shown), id: \.self) { id in
+                if let session = sessions.model(for: id) {
+                    let on = id == shown
+                    SessionScreen(model: session, inspector: false)
+                        .opacity(on ? 1 : 0)
+                        .allowsHitTesting(on)
+                        .disabled(!on)
+                        .accessibilityHidden(!on)
+                        .zIndex(on ? 1 : 0)
+                }
+            }
         }
     }
 }

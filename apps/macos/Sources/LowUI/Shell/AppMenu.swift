@@ -39,6 +39,8 @@ public enum AppCommand: Hashable, Sendable {
     case compact
     case rewindLastTurn
     case rename
+    /// Session › Fork (F5-08): a copy of the session on screen, which then shows.
+    case fork
     case archive
     case previousSession
     case nextSession
@@ -155,6 +157,7 @@ public enum AppMenu {
                 ],
                 [
                     AppMenuItem(.rename, "Rename"),
+                    AppMenuItem(.fork, "Fork"),
                     AppMenuItem(.archive, "Archive"),
                 ],
                 [
@@ -216,6 +219,7 @@ public enum AppMenu {
         case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
             .rewindLastTurn, .rename, .archive:
             return session
+        case .fork: return session && connected
         case .models, .usage: return model.route != .onboarding
         default: return true
         }
@@ -308,6 +312,8 @@ public enum AppMenu {
             Task { await model.request(.rewindLastTurn) }
         case .rename:
             if let selected { Task { await model.startRename(selected) } }
+        case .fork:
+            if let selected { Task { await model.fork(selected) } }
         case .archive:
             if let selected { Task { await model.requestArchive(selected) } }
         case .previousSession:

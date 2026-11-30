@@ -357,4 +357,165 @@ import Observation
             return false
         }
     }
+
+    // MARK: The hover line
+
+    /// Half the grip's width: a pointer this close to a divider is on its grip (6 pt wide,
+    /// centred on the line).
+    static let gripHalf: CGFloat = 3
+
+    /// The divider whose grip holds a point in the window, if any.
+    static func grip(at point: CGPoint, in root: NSView) -> Divider? {
+        dividers(in: root).first { divider in
+            let local = divider.view.convert(point, from: nil)
+            let line = divider.frame
+            let grip = CGRect(
+                x: line.midX - gripHalf, y: line.minY, width: gripHalf * 2, height: line.height)
+            return grip.contains(local)
+        }
+    }
+
+    /// The lit line of a divider, in its split view: 2 pt, centred on the divider.
+    nonisolated static func lineRect(divider: CGRect) -> CGRect {
+        CGRect(x: divider.midX - 1, y: divider.minY, width: 2, height: divider.height)
+    }
+
+    /// The grip's hover line (D2-19, ui-spec 4.4): after `grip_dwell_ms` (150) on a
+    /// divider's grip, the line is drawn 2 pt in `accent`; it stays while the divider is
+    /// dragged and goes when the pointer leaves the grip. An overlay over the window's
+    /// content draws it and takes no hits; its tracking area follows the pointer only while
+    /// the window is key. One timer waits out the dwell; nothing runs while the pointer
+    /// rests.
+    @MainActor final class HoverLine {
+        private weak var window: NSWindow?
+        let overlay: LineView
+        private var pending: Timer?
+        /// The divider whose line is lit or waiting.
+        private(set) var side: Side?
+        private(set) var isLit = false
+        private let look: () -> Look?
+
+        init(on window: NSWindow, look: @escaping () -> Look?) {
+            self.window = window
+            self.look = look
+            overlay = LineView(frame: window.contentView?.bounds ?? .zero)
+            overlay.owner = self
+            overlay.autoresizingMask = [.width, .height]
+            raise()
+        }
+
+        deinit {
+            MainActor.assumeIsolated {
+                pending?.invalidate()
+                overlay.removeFromSuperview()
+            }
+        }
+
+        /// Keep the overlay over the content's other views.
+        func raise() {
+            guard let root = window?.contentView else { return }
+            if overlay.superview !== root || root.subviews.last !== overlay {
+                overlay.removeFromSuperview()
+                overlay.frame = root.bounds
+                root.addSubview(overlay, positioned: .above, relativeTo: nil)
+            }
+        }
+
+        /// The pointer moved, in window coordinates.
+        func moved(to point: CGPoint) {
+            guard let root = window?.contentView else { return }
+            let now = PaneGrips.grip(at: point, in: root)?.side
+            guard now != side else { return }
+            pending?.invalidate()
+            pending = nil
+            side = now
+            isLit = false
+            redraw()
+            guard now != nil else { return }
+            let timer = Timer(
+                timeInterval: Double(Tokens.Motion.gripDwellMs) / 1000, repeats: false
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dwelt() }
+            }
+            pending = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+
+        /// The pointer left the window's content.
+        func left() {
+            pending?.invalidate()
+            pending = nil
+            side = nil
+            isLit = false
+            redraw()
+        }
+
+        /// The dwell passed on the grip: the line lights.
+        func dwelt() {
+            pending = nil
+            guard side != nil else { return }
+            isLit = true
+            redraw()
+        }
+
+        /// A split view laid out (a drag moves the divider): the lit line follows it.
+        func splitViewsChanged() {
+            if isLit { redraw() }
+        }
+
+        private func redraw() {
+            var rect: CGRect?
+            if isLit, let side, let root = window?.contentView,
+                let divider = PaneGrips.dividers(in: root).first(where: { $0.side == side })
+            {
+                let line = PaneGrips.lineRect(divider: divider.frame)
+                rect = overlay.convert(line, from: divider.view)
+            }
+            if let look = look() { overlay.color = NSColor(look.color(.accent)) }
+            overlay.line = rect
+        }
+
+        /// The overlay: it draws the lit line, follows the pointer and takes no hits.
+        final class LineView: NSView {
+            weak var owner: HoverLine?
+            var color = NSColor.controlAccentColor
+            var line: CGRect? {
+                didSet {
+                    guard line != oldValue else { return }
+                    if let oldValue { setNeedsDisplay(oldValue.insetBy(dx: -1, dy: 0)) }
+                    if let line { setNeedsDisplay(line.insetBy(dx: -1, dy: 0)) }
+                }
+            }
+            private var area: NSTrackingArea?
+
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+            override func isAccessibilityElement() -> Bool { false }
+            override var isOpaque: Bool { false }
+
+            override func updateTrackingAreas() {
+                super.updateTrackingAreas()
+                if let area { removeTrackingArea(area) }
+                let next = NSTrackingArea(
+                    rect: .zero,
+                    options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                    owner: self, userInfo: nil)
+                addTrackingArea(next)
+                area = next
+            }
+
+            override func mouseMoved(with event: NSEvent) {
+                owner?.moved(to: event.locationInWindow)
+            }
+
+            override func mouseExited(with event: NSEvent) {
+                owner?.left()
+            }
+
+            override func draw(_ dirtyRect: NSRect) {
+                guard let line, line.intersects(dirtyRect) else { return }
+                color.setFill()
+                line.fill()
+            }
+        }
+    }
 }

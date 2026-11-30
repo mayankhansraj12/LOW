@@ -65,6 +65,8 @@ struct WindowHooks: NSViewRepresentable {
         private var lastRoute: Route?
         /// The double click on a divider (4.4), on the window's outermost split view.
         private var dividerClicks: PaneGrips.DoubleClick?
+        /// The grips' hover line (D2-19).
+        private var hoverLine: PaneGrips.HoverLine?
         /// The sidebar has been put at the window model's saved width once.
         private var sidebarPlaced = false
 
@@ -78,6 +80,7 @@ struct WindowHooks: NSViewRepresentable {
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers = []
             dividerClicks = nil
+            hoverLine = nil
             sidebarPlaced = false
             self.window = window
             guard let window else { return }
@@ -210,6 +213,13 @@ struct WindowHooks: NSViewRepresentable {
                     look: { [weak self] in
                         self?.model.look
                     })
+            }
+            if let window {
+                if hoverLine == nil {
+                    hoverLine = PaneGrips.HoverLine(on: window) { [weak self] in self?.model.look }
+                }
+                hoverLine?.raise()
+                hoverLine?.splitViewsChanged()
             }
         }
 

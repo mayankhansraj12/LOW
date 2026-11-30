@@ -94,7 +94,7 @@ public enum PaletteRoute: Hashable, Sendable {
         "app.quit": .quit, "turn.stop": .stop, "mode.cycle": .nextMode,
         "app.density": .compactDensity, "project.add": .addProject,
         "session.rewind": .rewindLastTurn, "session.rename": .rename,
-        "session.archive": .archive,
+        "session.archive": .archive, "session.fork": .fork,
     ]
 
     /// The session actions of the keyboard map, which the session on screen carries out.

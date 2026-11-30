@@ -389,9 +389,10 @@ struct ShellViewTests {
         // What the host or another package does, the shell leaves alone.
         #expect(PaletteRoute.of(.session("s1")) == .none)
         // An action with a step never arrives: its choice does.
-        // The finish round's three are routed by the session and shell lanes (plan-finish
-        // F5-05, F5-07, F5-08); until then they are listed and do nothing.
-        let pending: Set<String> = ["session.fork", "composer.attach_image", "queued.send_now"]
+        // Fork is Session › Fork (F5-08). The composer's two are the session's (F5-05,
+        // F5-07); until it routes them they are listed and do nothing.
+        #expect(PaletteRoute.of(.action("session.fork")) == .command(.fork))
+        let pending: Set<String> = ["composer.attach_image", "queued.send_now"]
         let unserved = PaletteAction.all.filter { $0.step == nil }.map(\.id).filter {
             PaletteRoute.of(.action($0)) == .none && !pending.contains($0)
         }
@@ -516,6 +517,52 @@ struct ShellViewTests {
             ChangesChip.counts(.init(files: 1, added: 2, removed: 0))
                 == "1 file, 2 added, 0 removed")
     }
+    @Test("Fork: in a session row's menu and the Session menu, it asks the host and shows the copy")
+    func fork() async throws {
+        let api: ProjectID = "api"
+        let fake = host([project(api, "api-server")], [api: [row("s1", "Fix flaky parser test", .idle)]])
+        fake.on(RPC.SessionsFork.self) { p in
+            row(SessionID("\(p.id.rawValue)-fork"), "Fix flaky parser test", .idle)
+        }
+        let app = await app(fake, now: Date(timeIntervalSince1970: TimeInterval(now)))
+        let item = try #require(app.sidebar.content(now: now).sessions.first)
+        let titles = SessionRowView.menu(for: item, model: app).compactMap { entry -> String? in
+            if case .item(let i) = entry { return i.title }
+            return nil
+        }
+        #expect(titles == ["Open", "Rename", "Fork", "Copy resume command", "Archive"])
+        #expect(AppMenu.item(.fork)?.title == "Fork")
+        #expect(!AppMenu.isEnabled(.fork, app))
+        await app.select("s1")
+        #expect(AppMenu.isEnabled(.fork, app))
+        AppMenu.perform(.fork, on: app)
+        for _ in 0..<200 where app.selection != "s1-fork" {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(fake.params(of: "sessions.fork").first?["id"] == "s1")
+        #expect(app.selection == "s1-fork")
+    }
+
+    @Test("the last three sessions' screens stay in the tree; low-memory mode keeps one")
+    func keptScreens() async throws {
+        let api: ProjectID = "api"
+        let rows = (1...4).map { row(SessionID("s\($0)"), "Session \($0)", .idle) }
+        let app = await app(host([project(api, "api-server")], [api: rows]), now: Date())
+        for n in 1...4 { await app.select(SessionID("s\(n)")) }
+        #expect(KeptScreens.kept(app.sessions, shown: "s4") == ["s2", "s3", "s4"])
+        // Going back to a kept one keeps the three.
+        await app.select("s2")
+        #expect(KeptScreens.kept(app.sessions, shown: "s2") == ["s3", "s4", "s2"])
+        // Only the shown one is read by assistive technology: the outline has one screen.
+        #expect(
+            WorkspaceOutline.lines(app, keymap: keymap).filter { $0 == "session screen" }.count == 1)
+        app.sessions.keep = 1
+        await app.select("s1")
+        #expect(KeptScreens.kept(app.sessions, shown: "s1") == ["s1"])
+        let view = KeptScreens(sessions: app.sessions, shown: "s1").frame(width: 800, height: 600)
+        let renderer = ImageRenderer(content: view.look(Look()))
+        #expect(renderer.cgImage != nil)
+    }
 }
 
 /// A window as the app's scene makes it: the unified toolbar without the title, the
@@ -549,4 +596,5 @@ enum ToolbarWindow {
         }
         .sorted { $0.minX < $1.minX }
     }
+
 }
