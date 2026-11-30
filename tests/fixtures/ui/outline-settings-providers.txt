@@ -11,6 +11,12 @@
 # for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
 # their content. Order is reading order (7.2). While a modal dialog is open, the outline is
 # the dialog alone.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the
+# providers page of plan-frontier 5.4 (F4-14). One card a provider: a monogram tile, a state
+# line from its last key test ("Connected · tested today, 420 ms"), its facts and actions,
+# "Models" with a toggle a model; then "Add a provider" as a row of tiles. Tests run only
+# on a click. The ChatGPT rows keep OpenAI's wording (ui-spec.md 6.4).
 
 # Navigation
 [egui] button Back to sessions
@@ -33,14 +39,21 @@ group Use your ChatGPT plan
   button Continue with ChatGPT
 group Anthropic
   button Test
-  button Replace
-  button Remove
+  button Replace key
+  menu-button Models
+  button Usage this month
+  button Remove…
 group OpenAI
   button Add key
 group OpenRouter
   button Test
-button Add another ChatGPT account
-button Add an OpenAI-compatible server
+  menu-button Models
+group Add a provider
+  button ChatGPT plan
+  button Anthropic key
+  button OpenAI key
+  button OpenRouter
+  button A server I run
 heading Defaults
 menu-button Default model
 menu-button Default effort

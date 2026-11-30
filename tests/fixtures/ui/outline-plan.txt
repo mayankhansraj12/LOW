@@ -5,18 +5,19 @@
 # Format: low_view::outline (see outline-workspace.txt). Each to-do is a button that scrolls
 # the transcript to its first step, followed by its hover menu (Edit, Skip, Move up, Move
 # down, Remove), which is in the tree though drawn on hover and focus.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the Plan tab
+# as an outline of the session (plan-design-pass 2.3, D2-07). A done or live step is a
+# button that opens what it did; only a pending step has the drag handle and its menu,
+# quiet at rest. "Ask LOW to revise the plan…" is pinned at the foot in both apps.
 tab-panel Plan
   heading Plan
   progress Plan
   list Plan
     button Reproduce the failure
-    menu-button Step actions
     button Find the cause
-    menu-button Step actions
     button Make peek() scan without advancing
-    menu-button Step actions
     button Update the parser test's expectation
-    menu-button Step actions
     button Run the whole suite
     menu-button Step actions
   button Add a step

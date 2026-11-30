@@ -10,6 +10,11 @@
 # for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
 # their content. Order is reading order (7.2). While a modal dialog is open, the outline is
 # the dialog alone.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt until a lane
+# proves it): the queued message's row above the composer, "Send now" then "Take back"
+# (ui-spec.md 5.17, F5-05).
+# Handles (#1.5) show in the gutter on hover only, so they are not listed at rest.
 
 # Sidebar
 status LOW
@@ -61,6 +66,8 @@ list Conversation
     menu-button Allow for this session
     button Deny
     button Stop turn
+button Send now
+button Take back
 button Plan
 text-field Message
 menu-button Add

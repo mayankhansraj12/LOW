@@ -57,6 +57,11 @@ import LowUI
     /// messages a switch back to a kept session parsed again.
     var switchMs: Double?
     var switchReparsed = 0
+    /// A return to a session whose screen is kept (one of the last three, L-04), from the
+    /// click to its frame: `switch_back_ms`, at most `switchBackMaxMs` (MAC-SHELL).
+    var switchBackMs: Double?
+    /// The most `switch_back_ms` may be (`low_view::selftest::SWITCH_BACK_MAX_MS`).
+    static let switchBackMaxMs = 150.0
     /// The window's transcripts report to it, for the `switch` case.
     let probe: TranscriptProbe? = TranscriptProbe()
     private var firstFrameMs: Double?
@@ -143,6 +148,9 @@ import LowUI
         if let switchMs {
             shared.append(("switch_ms", number(switchMs, digits: 0)))
         }
+        if let switchBackMs {
+            shared.append(("switch_back_ms", number(switchBackMs, digits: 0)))
+        }
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")
             shared.append(("cases", "[" + list + "]"))
@@ -165,6 +173,7 @@ import LowUI
             ] + (switchMs == nil ? [] : [("switch_reparsed", "\(switchReparsed)")]),
             ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok
                 && cases.allSatisfy(\.ok) && (switchMs ?? 0) <= Self.switchMaxMs
+                && (switchBackMs ?? 0) <= Self.switchBackMaxMs
                 && switchReparsed == 0)
     }
 

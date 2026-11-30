@@ -705,6 +705,8 @@ impl Driver {
             launch_live: Some(self.screens.launch_live.unwrap_or(0)),
             // Measured by `tests/switch.rs`, not by the self-test's window.
             switch_ms: None,
+            // The Mac keeps the last three session screens (L-04); egui keeps its own.
+            switch_back_ms: None,
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };

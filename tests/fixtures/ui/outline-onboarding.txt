@@ -9,6 +9,10 @@
 # for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
 # their content. Order is reading order (7.2). While a modal dialog is open, the outline is
 # the dialog alone.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the welcome
+# of plan-design-pass 2.3 (D2-12) keeps these elements, the lockup drawn and the title in
+# `display`; the folded "too big" row and the picker's placeholder are on the Model step.
 
 # Top band: the stepper, then Skip for now
 group Step 1 of 3

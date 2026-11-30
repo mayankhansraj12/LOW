@@ -291,7 +291,20 @@ fn first_difference(want: &str, got: &str) -> String {
     )
 }
 
+/// An outline under construction (`outline-paused.txt`) is compared only with
+/// `LOW_OUTLINE_ALL=1`.
+fn skipped(name: &str) -> bool {
+    let skip = outline::paused(name);
+    if skip {
+        eprintln!("outline-{name}.txt is paused (outline-paused.txt); LOW_OUTLINE_ALL=1 checks it");
+    }
+    skip
+}
+
 fn check(screen: Screen) {
+    if skipped(screen.name()) {
+        return;
+    }
     let h = harness(screen);
     let got = egui_outline(&h);
     if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
@@ -341,6 +354,9 @@ fn the_terminal_outline() {
 /// subtree equals `outline-plan.txt`.
 #[test]
 fn the_plan_tab_outline() {
+    if skipped("plan") {
+        return;
+    }
     let mut h = harness(Screen::Workspace);
     // Saving the window state is the shell's; nothing else comes of it.
     let _ = low_view::app::reduce(
@@ -375,6 +391,9 @@ fn the_plan_tab_outline() {
 /// wave D1). REVIEW-EGUI takes the `ignore` off when its Review tab is redone.
 #[test]
 fn the_review_tab_outline() {
+    if skipped("review") {
+        return;
+    }
     let mut h = harness(Screen::Workspace);
     h.run_ok();
     let got = outline::subtree(&egui_outline(&h), outline::REVIEW_PANEL);

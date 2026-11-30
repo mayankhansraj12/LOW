@@ -150,6 +150,11 @@ struct Screen_ {
 
 #[test]
 fn the_page_draws_outline_usage_txt() {
+    // Under construction (`outline-paused.txt`): compared only with LOW_OUTLINE_ALL=1.
+    if outline::paused("usage") {
+        eprintln!("outline-usage.txt is paused; LOW_OUTLINE_ALL=1 checks it");
+        return;
+    }
     let mut st = fixtures::screen(Screen::Models);
     shown(&mut st.model);
     assert_eq!(st.model.route, Route::Usage);

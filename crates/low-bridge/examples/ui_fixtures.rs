@@ -147,8 +147,9 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
     };
     let assistant = kind == CellKind::Assistant;
     Cell {
-        handle: None,
-        images: 0,
+        // `#1`, `#1.2`: as the host's session view writes them (`state.rs` handles).
+        handle: c.handle.map(|h| h.to_string()),
+        images: c.images,
         index: index as u32,
         version: index as u64 + 1,
         kind,
@@ -381,6 +382,12 @@ fn lines(screen: Screen) -> Vec<Value> {
         }
         ask(
             &mut out,
+            "profiles.list",
+            json!({}),
+            json!({"profiles": fixtures::profiles(), "default": "code"}),
+        );
+        ask(
+            &mut out,
             "models.overview",
             json!({}),
             value(&fixtures::overview()),
@@ -464,14 +471,23 @@ fn lines(screen: Screen) -> Vec<Value> {
             .iter()
             .map(|k| {
                 use low_view::app::settings::KeyFrom;
-                match &k.from {
+                let mut row = match &k.from {
                     KeyFrom::Keychain => json!({"provider": k.provider, "source": "keychain"}),
                     KeyFrom::File => json!({"provider": k.provider, "source": "file"}),
                     KeyFrom::Missing => json!({"provider": k.provider, "source": "missing"}),
                     KeyFrom::Env(var) => {
                         json!({"provider": k.provider, "source": "env", "env": var})
                     }
+                };
+                // The last key test (`provider_state`), as `keys.status` writes it.
+                if let Some(c) = &k.checked {
+                    let mut checked = json!({"at_ms": c.at_ms, "ok": c.ok});
+                    if let Some(ms) = c.latency_ms {
+                        checked["latency_ms"] = json!(ms);
+                    }
+                    row["checked"] = checked;
                 }
+                row
             })
             .collect();
         ask(&mut out, "keys.status", json!({}), json!({"keys": keys}));

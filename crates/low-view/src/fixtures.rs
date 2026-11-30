@@ -20,7 +20,7 @@
 use crate::app::{
     AppAction, AppModel, InspectorTab, ModelsView, Outcome, PaletteAction, Route, SavedState,
     SettingsSection, Step, UiAction, ViewMode,
-    settings::{KeyFrom, KeyRow, Loaded, SettingsOutcome},
+    settings::{KeyChecked, KeyFrom, KeyRow, Loaded, SettingsOutcome},
 };
 use crate::state::AppState;
 use low_types::overview::ModelsOverview;
@@ -31,6 +31,7 @@ use low_types::{
     SessionMeta, SessionStats, SessionStatus, Snapshot, Todo, TodoStatus, ToolCall, ToolKind,
     ToolSummary, TranscriptItem, UnfinishedJob,
 };
+use low_types::{JobEvent, LoadParts, LoadStage, ProfileInfo, QueueId, QueuedMessage, UsageTotals};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -205,15 +206,20 @@ pub fn saved(project: &ProjectId) -> Vec<Saved> {
             ),
         ],
         NOTES_SITE => vec![
-            row(
-                "20261126-0920-f5t1wd",
-                "Draft the 0.4 changelog",
-                "local/granite-4.2-8b",
-                2,
-                DAY,
-                SessionStatus::Failed,
-                Some("model ran out of memory"),
-            ),
+            // A general session (plan-frontier 3.3): its profile is in its listing.
+            {
+                let mut r = row(
+                    "20261126-0920-f5t1wd",
+                    "Draft the 0.4 changelog",
+                    "local/granite-4.2-8b",
+                    2,
+                    DAY,
+                    SessionStatus::Failed,
+                    Some("model ran out of memory"),
+                );
+                r.meta.profile = Some("general".into());
+                r
+            },
             row(
                 "20261124-1010-d8w3nc",
                 "Check for dead links",
@@ -350,6 +356,67 @@ pub fn paused_download() -> UnfinishedJob {
     }
 }
 
+/// A local model loading at a stage, against a recorded load: about 9 s left (5.10).
+pub fn loading_state() -> LocalState {
+    LocalState::Loading {
+        needed_mib: Some(8090),
+        budget_mib: Some(10_854),
+        stage: Some(LoadStage::Weights),
+        progress: Some(0.4),
+        eta_ms: Some(9000),
+        parts: Some(LoadParts {
+            weights_mib: 5530,
+            kv_mib: 2150,
+            compute_mib: 410,
+        }),
+    }
+}
+
+/// A download's progress with its transfer rate (14 MB/s), for Activity (F4-03).
+pub fn download_progress() -> JobEvent {
+    JobEvent::Progress {
+        done: 2_254_857_830,
+        total: 3_650_722_201,
+        note: String::new(),
+        rate: Some(14_680_064),
+    }
+}
+
+/// The profiles `profiles.list` gives: the three built-in ones.
+pub fn profiles() -> Vec<ProfileInfo> {
+    [
+        (
+            "code",
+            "Code",
+            "LOW, an AI coding assistant that works in the user's project",
+        ),
+        (
+            "general",
+            "General",
+            "Works with the files in this folder: documents, data, notes and scripts",
+        ),
+        ("research", "Research", "Find, read, compare and cite"),
+    ]
+    .map(|(id, name, about)| ProfileInfo {
+        id: id.into(),
+        name: name.into(),
+        about: about.into(),
+        builtin: true,
+        default_mode: None,
+        tools: Vec::new(),
+    })
+    .to_vec()
+}
+
+/// A week's totals with the turns they took, for the "per turn" words (L-07).
+pub fn usage_with_turns() -> UsageTotals {
+    UsageTotals {
+        requests: 412,
+        turns: Some(12),
+        ..Default::default()
+    }
+}
+
 /// config.toml as `settings.get` gives it, defaults filled in.
 pub fn config() -> Value {
     json!({
@@ -390,7 +457,12 @@ pub fn keys() -> Vec<KeyRow> {
         KeyRow {
             provider: "anthropic".into(),
             from: KeyFrom::Keychain,
-            checked: None,
+            // Tested an hour ago, 420 ms (`<state>/providers.toml`).
+            checked: Some(KeyChecked {
+                at_ms: (NOW - 3600) * 1000,
+                ok: true,
+                latency_ms: Some(420),
+            }),
         },
         KeyRow {
             provider: "openai".into(),
@@ -430,7 +502,11 @@ pub fn session_snapshot() -> Snapshot {
         todos: Vec::new(),
         changes: Vec::new(),
         pins: Vec::new(),
-        queued: Vec::new(),
+        // Sent while the turn waits for its approval: "Send now" steers with it (F5-05).
+        queued: vec![QueuedMessage {
+            id: QueueId(1),
+            text: "Also run clippy once the tests pass".into(),
+        }],
         mode: PermissionMode::Ask,
         model: ModelRef::new("local", LOCAL),
         reasoning: Some(ReasoningLevel::Medium),
@@ -459,14 +535,23 @@ pub fn session_events() -> Vec<Event> {
         tokens: Default::default(),
         shown: Default::default(),
     };
-    let answer = |id: u64, text: &str| {
+    // An answer and the tool calls it made, in order: a call's handle is its place among
+    // the turn's calls (`#1.5`, ui-spec 5.19).
+    let answer = |id: u64, text: &str, calls: &[(&str, &str)]| {
+        let mut content = Vec::new();
+        if !text.is_empty() {
+            content.push(ContentBlock::Text { text: text.into() });
+        }
+        content.extend(calls.iter().map(|(call, name)| ContentBlock::ToolUse {
+            id: (*call).into(),
+            name: (*name).into(),
+            input: json!({}),
+            raw: None,
+        }));
         item(
             id,
             Origin::Assistant,
-            Message::new(
-                Role::Assistant,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
+            Message::new(Role::Assistant, content),
         )
     };
     let tool = |call: &str, name: &str, title: &str, ok: bool, detail: &str, tokens: u32| {
@@ -533,6 +618,17 @@ pub fn session_events() -> Vec<Event> {
             ],
         },
     ];
+    // The calls that explored, made before any words.
+    ev.push(Event::ItemCommitted(answer(
+        2,
+        "",
+        &[
+            ("c1", "read"),
+            ("c2", "grep"),
+            ("c3", "read"),
+            ("c4", "read"),
+        ],
+    )));
     ev.extend(tool(
         "c1",
         "read",
@@ -586,7 +682,7 @@ pub fn session_events() -> Vec<Event> {
             index: 1,
             text: first.into(),
         },
-        Event::ItemCommitted(answer(2, first)),
+        Event::ItemCommitted(answer(3, first, &[("c5", "edit"), ("c6", "bash")])),
     ]);
     ev.extend(tool(
         "c5",
@@ -638,7 +734,7 @@ pub fn session_events() -> Vec<Event> {
             index: 0,
             text: second.into(),
         },
-        Event::ItemCommitted(answer(3, second)),
+        Event::ItemCommitted(answer(4, second, &[("c7", "edit")])),
         Event::ToolStarted {
             call: "c7".into(),
             name: "edit".into(),
@@ -749,6 +845,10 @@ pub fn screen(screen: Screen) -> ScreenState {
         };
     }
     m.apply(AppAction::Done(Outcome::Projects(projects())));
+    m.apply(AppAction::Done(Outcome::Profiles {
+        profiles: profiles(),
+        default: "code".into(),
+    }));
     for p in projects() {
         m.apply(AppAction::Done(Outcome::Sessions {
             project: p.id.clone(),

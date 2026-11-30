@@ -160,10 +160,12 @@ enum Screens {
                 return (AnyView(RootView(model: app)), true)
             })
         // 6. The model manager.
+        // The three views (plan-frontier 5.4), and a model's detail panel: Details on the
+        // first card (the Library until MAC-MODELS draws the panel).
         for (name, tab) in [
-            ("mac-models-installed", ModelsModel.Tab.library),
-            ("mac-models-downloads", .activity), ("mac-models-discover", .discover),
-            ("mac-light-models-installed", .library),
+            ("mac-models-library", ModelsModel.Tab.library),
+            ("mac-models-activity", .activity), ("mac-models-discover", .discover),
+            ("mac-light-models-library", .library), ("mac-models-detail", .library),
         ] {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(
@@ -171,6 +173,9 @@ enum Screens {
                     let app = try await screen("models", theme: theme)
                     app.openModels(on: tab)
                     try? await app.models.load()
+                    if name.hasSuffix("-detail"), let card = app.models.installedCards.first {
+                        await app.models.perform(.details, on: card)
+                    }
                     app.windowResized(to: 1280)
                     return (AnyView(RootView(model: app)), true)
                 })
@@ -215,7 +220,17 @@ enum Screens {
                 app.windowResized(to: 1280)
                 return (AnyView(RootView(model: app)), true)
             })
-        // 11. Narrow and wide windows.
+        // 11. The finish round's chat (plan-finish FS-8): the new-session state with the
+        // profile choice (the start of a session in api-server, until MAC-SESSION draws the
+        // choice), and the composer with its queued row (an image chip joins it with
+        // MAC-SESSION). The providers page is `mac-settings-providers` above.
+        main("mac-new-session") { app in
+            app.window.setInspector(false)
+            app.newProfile = "general"
+            await app.select(nil)
+        }
+        main("mac-composer-queued") { $0.window.setInspector(false) }
+        // 12. Narrow and wide windows.
         // A window opened at 800 by a user the inspector has already opened for once:
         // one pane, the sidebar (4.4). Closing the inspector marks its auto-open as done,
         // so the session's changes do not open it again.

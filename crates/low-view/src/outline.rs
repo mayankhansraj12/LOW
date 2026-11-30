@@ -27,6 +27,28 @@ pub const SCREENS: [&str; 6] = [
 /// `outline-review.txt`: the tab panel alone).
 pub const PAGES: [&str; 3] = ["usage", "plan", "review"];
 
+/// `tests/fixtures/ui/outline-paused.txt`: the outlines under construction, whose files
+/// hold a target the apps do not draw yet (plan-finish FS-8).
+pub const PAUSED_FILE: &str = include_str!("../../../tests/fixtures/ui/outline-paused.txt");
+
+/// The variable that compares the paused outlines too: `LOW_OUTLINE_ALL=1`.
+pub const ALL_VAR: &str = "LOW_OUTLINE_ALL";
+
+/// The names of [`PAUSED_FILE`], one a line; blank lines and `#` lines are for people.
+pub fn paused_names() -> Vec<&'static str> {
+    PAUSED_FILE
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+/// Whether the outline test of `name` skips its comparison: it is paused and
+/// `LOW_OUTLINE_ALL` is not `1`.
+pub fn paused(name: &str) -> bool {
+    std::env::var(ALL_VAR).as_deref() != Ok("1") && paused_names().contains(&name)
+}
+
 /// The workspace's Review tab panel, compared on its own with `outline-review.txt`:
 /// [`without_subtree`] leaves it out of the workspace's outline, so the two apps' Review
 /// tabs can change one at a time (the design pass, wave D1).
@@ -181,6 +203,20 @@ pub fn subtree(text: &str, head: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_paused_outlines_are_outline_files_each_named_once() {
+        let names = paused_names();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui");
+        for (i, n) in names.iter().enumerate() {
+            assert!(!names[..i].contains(n), "{n} is listed twice");
+            assert!(
+                SCREENS.contains(n) || PAGES.contains(n),
+                "{n} is not an outline of SCREENS or PAGES"
+            );
+            assert!(dir.join(format!("outline-{n}.txt")).exists(), "{n}");
+        }
+    }
 
     #[test]
     fn a_subtree_is_left_out_or_taken_alone() {

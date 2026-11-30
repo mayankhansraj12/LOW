@@ -10,6 +10,10 @@
 # for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
 # their content. Order is reading order (7.2). While a modal dialog is open, the outline is
 # the dialog alone.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the palette
+# of plan-design-pass 2.3 (D2-13) keeps these elements; each session row carries its status
+# glyph, its meta right-aligned, and the list is a whole number of rows high.
 
 dialog Command palette
   text-field Search

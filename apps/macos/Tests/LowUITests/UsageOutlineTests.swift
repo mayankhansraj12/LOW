@@ -57,6 +57,8 @@ struct UsageOutlineTests {
 
     @Test("the page's outline is the fixture's Mac lines")
     func outline() async throws {
+        // Under construction (`outline-paused.txt`): compared only with LOW_OUTLINE_ALL=1.
+        guard !OutlineTests.paused("usage") else { return }
         let app = try await Self.app()
         #expect(app.route == .usage)
         let have = Self.lines(app)

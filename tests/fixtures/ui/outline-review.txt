@@ -3,6 +3,11 @@
 # order. It is compared on its own; outline-workspace.txt leaves the panel's contents out.
 # The file index lists the four files; each file section names its parts; a binary or a
 # deleted file has no hunk group until it is opened; only the first file's diff is loaded.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt while
+# MAC-INSPECTOR and EGUI-PAGES rework Review, D2-18 and L-05): the same tab panel. The
+# changes pill and "Changed since you opened it" show only after a change, so this
+# fixture lists neither.
 tab-panel Review
   button Next hunk to review
   menu-button Review options

@@ -9,6 +9,10 @@
 # for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
 # their content. Order is reading order (7.2). While a modal dialog is open, the outline is
 # the dialog alone.
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the terminal
+# view of plan-design-pass 2.3 (D2-15) keeps these elements; the grid fills the area when
+# live and the mode badge is a calm chip.
 
 # Sidebar
 status LOW

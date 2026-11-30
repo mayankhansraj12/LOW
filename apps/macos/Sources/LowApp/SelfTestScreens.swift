@@ -25,8 +25,17 @@ struct SelfTestCase {
     /// The review case: the inspector's split item's narrowest and widest, its width at the
     /// end, and how far moving its divider by `reviewMove` changed it.
     var inspector: (min: Double, max: Double, width: Double, moved: Double)?
+    /// The review case: from opening Review on the 30-file change set to its first frame,
+    /// in milliseconds (`review_open_ms`, at most `reviewOpenMaxMs`; MAC-INSPECTOR, L-05).
+    var reviewOpenMs: Double?
 
-    var ok: Bool { problem == nil && idle == 0 && inspectorOK }
+    /// The most `review_open_ms` may be (`low_view::selftest::REVIEW_OPEN_MAX_MS`).
+    static let reviewOpenMaxMs = 150.0
+
+    var ok: Bool {
+        problem == nil && idle == 0 && inspectorOK
+            && (reviewOpenMs ?? 0) <= SelfTestCase.reviewOpenMaxMs
+    }
 
     /// The review case's widths are 4.4's and the move took the whole 200 pt.
     var inspectorOK: Bool {
@@ -52,6 +61,9 @@ struct SelfTestCase {
                 ("inspector_min", n(i.min)), ("inspector_max", n(i.max)),
                 ("inspector_w", n(i.width)), ("inspector_moved", n(i.moved)),
             ]
+        }
+        if let reviewOpenMs {
+            fields.append(("review_open_ms", String(format: "%.0f", reviewOpenMs)))
         }
         return "{" + fields.map { "\(quoted($0.0)):\($0.1)" }.joined(separator: ",") + "}"
     }

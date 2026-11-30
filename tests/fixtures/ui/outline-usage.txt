@@ -6,6 +6,10 @@
 # MAC-U lanes draw the page to it, and neither app is checked against it until they land.
 # Not stacked, so the chart has no legend; 7 days, so there is no calendar ("When you work"
 # is for Year and All).
+#
+# Target of the finish round (plan-finish FS-8; paused in outline-paused.txt): the Usage
+# page of plan-design-pass 2.3 (D2-06). The tiles are the one selector of the chart's metric
+# (the Chart radio group goes); the billing notes are one strip, "Not in the total".
 
 # Sidebar
 status LOW
@@ -45,18 +49,14 @@ button Tokens
 button Cache
 button Speed
 button Work
-text Local
-text Included in your ChatGPT plan
-button See your limits
-text 12 requests have no price
-button Add a price…
+group Not in the total
+  text Local
+  text Included in your ChatGPT plan
+  button See your limits
+  text 12 requests have no price
+  button Add a price…
 
 # Chart
-radio-group Chart
-  radio Cost
-  radio Tokens
-  radio Cache
-  radio Requests
 radio-group Stack by
   radio None
   radio Model

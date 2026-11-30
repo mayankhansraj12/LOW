@@ -35,6 +35,12 @@ pub const READ_MAX_PER_SEC: f64 = 4.0;
 /// about 100 ms in a full-width window on a 2026 MacBook Air; the limit leaves room for a
 /// slower machine and catches a switch that does much more.
 pub const SWITCH_MAX_MS: f64 = 150.0;
+/// The longest a return to a session whose screen is kept may take (L-04: the Mac keeps
+/// the last three; the target is 60).
+pub const SWITCH_BACK_MAX_MS: f64 = 150.0;
+/// The longest Review may take to open on the 30-file change set, to its first frame
+/// (L-05; the target is 80).
+pub const REVIEW_OPEN_MAX_MS: f64 = 150.0;
 /// How far [`Case::Review`] moves the inspector's edge, in points.
 pub const REVIEW_MOVE: f64 = 200.0;
 
@@ -143,6 +149,10 @@ pub struct CaseReport {
     pub inspector_w: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspector_moved: Option<f64>,
+    /// [`Case::Review`]: from opening Review on the 30-file change set to its first frame,
+    /// in milliseconds; at most [`REVIEW_OPEN_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_open_ms: Option<f64>,
 }
 
 impl CaseReport {
@@ -165,6 +175,13 @@ impl CaseReport {
                 }
             }
             _ => out.push("review: the inspector's widths were not measured".into()),
+        }
+        if let Some(ms) = self.review_open_ms
+            && ms > REVIEW_OPEN_MAX_MS
+        {
+            out.push(format!(
+                "review: opening Review took {ms:.0} ms (at most {REVIEW_OPEN_MAX_MS})"
+            ));
         }
         out
     }
@@ -214,6 +231,11 @@ pub struct Report {
     /// at its end, in milliseconds; at most [`SWITCH_MAX_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_ms: Option<f64>,
+    /// From a click in the sessions list to the frame that draws a session whose screen
+    /// was kept (one of the last three, L-04), in milliseconds; at most
+    /// [`SWITCH_BACK_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_back_ms: Option<f64>,
     /// The cases that ran, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<CaseReport>,
@@ -278,6 +300,13 @@ impl Report {
         {
             out.push(format!(
                 "a switch to the biggest session took {ms:.0} ms (at most {SWITCH_MAX_MS})"
+            ));
+        }
+        if let Some(ms) = self.switch_back_ms
+            && ms > SWITCH_BACK_MAX_MS
+        {
+            out.push(format!(
+                "a switch back to a kept session took {ms:.0} ms (at most {SWITCH_BACK_MAX_MS})"
             ));
         }
         out
@@ -355,9 +384,11 @@ mod tests {
         r.launch_ms = Some(2300.0);
         r.launch_live = Some(1);
         r.switch_ms = Some(180.0);
+        r.switch_back_ms = Some(160.0);
         let review = r.cases.iter_mut().find(|c| c.case == "review").unwrap();
         review.inspector_max = Some(270.0);
         review.inspector_moved = Some(0.0);
+        review.review_open_ms = Some(151.0);
         r.settle();
         assert!(!r.ok);
         assert_eq!(
@@ -367,12 +398,14 @@ mod tests {
                 "models: the screen did not appear",
                 "review: the inspector is 300–270 wide (it should be 300–640)",
                 "review: moving the inspector's edge 200 pt changed it by 0",
+                "review: opening Review took 151 ms (at most 150)",
                 "31.0 text layouts a second while streaming (at most 30)",
                 "4.5 reading updates a second (at most 4)",
                 "2 shadows drawn in low-memory mode",
                 "the launch took 2300 ms (at most 2200)",
                 "1 animations still live after the launch",
                 "a switch to the biggest session took 180 ms (at most 150)",
+                "a switch back to a kept session took 160 ms (at most 150)",
             ]
         );
     }

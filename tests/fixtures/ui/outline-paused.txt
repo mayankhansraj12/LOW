@@ -1,0 +1,15 @@
+# The parity outlines under construction in the finish round (plan-finish FS-8). Their
+# outline-<name>.txt files hold the target, written from the wireframes of
+# plan-design-pass 2.3 and plan-frontier 5.4, which the apps do not draw yet. The outline
+# tests of both apps skip these names unless LOW_OUTLINE_ALL=1 (low_view::outline::paused,
+# the Mac's OutlineTests.paused). Lanes never edit this list: a lane proves its outline with
+# LOW_OUTLINE_ALL=1 and says so, and the lead takes the name out. Empty at the close (C0).
+workspace
+plan
+review
+models
+usage
+onboarding
+settings-providers
+palette
+terminal

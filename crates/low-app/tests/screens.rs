@@ -24,7 +24,9 @@ use low_app::{GuiOptions, OpSink, SessionUi};
 use low_types::{ContextMeter, ModelRef, Op, PermissionMode, Snapshot};
 use low_view::AppState;
 use low_view::app::review::ReviewAction;
-use low_view::app::{AppAction, AppModel, InspectorTab, UiAction, ViewMode};
+use low_view::app::{
+    AppAction, AppModel, InspectorTab, ModelsAction, ModelsView, UiAction, ViewMode,
+};
 use low_view::fixtures::{self, Screen};
 use std::path::{Path, PathBuf};
 
@@ -206,4 +208,29 @@ fn the_screens_are_drawn_to_png() {
         let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::Review(ReviewAction::Mode(true))));
     });
     write(&mut h, "workspace-review-mode");
+    // The finish round's screens (plan-finish FS-8): the model manager's three views and
+    // a model's detail panel (Library until EGUI-MODELS draws the panel), the new-session
+    // state with the profile choice, and the composer with its queued row (an image chip
+    // joins it with EGUI-SESSION). The providers page is `settings-providers` above.
+    for (name, view) in [
+        ("models-library", ModelsView::Library),
+        ("models-discover", ModelsView::Discover),
+        ("models-activity", ModelsView::Activity),
+        ("models-detail", ModelsView::Library),
+    ] {
+        let mut h = harness(Screen::Models, |m| {
+            let _ =
+                low_view::app::reduce(m, AppAction::Ui(UiAction::Models(ModelsAction::Tab(view))));
+        });
+        write(&mut h, name);
+    }
+    let mut h = harness(Screen::Workspace, |m| {
+        let project = low_types::ProjectId(fixtures::API_SERVER.into());
+        let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::NewSession(Some(project))));
+    });
+    write(&mut h, "new-session");
+    let mut h = harness(Screen::Workspace, |m| {
+        let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ToggleInspector));
+    });
+    write(&mut h, "composer-queued");
 }

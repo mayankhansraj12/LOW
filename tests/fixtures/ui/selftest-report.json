@@ -10,6 +10,8 @@
   "frame_ms_p95": 3.21,
   "launch_ms": 0.0,
   "launch_live": 0,
+  "switch_ms": 104.0,
+  "switch_back_ms": 48.0,
   "cases": [
     {"case": "workspace", "idle_2s": 0, "input_2s": 0},
     {"case": "terminal", "idle_2s": 0, "input_2s": 0},
@@ -18,7 +20,7 @@
     {"case": "usage", "idle_2s": 0, "input_2s": 0},
     {"case": "background", "idle_2s": 0, "input_2s": 0},
     {"case": "settle", "idle_2s": 0, "input_2s": 0},
-    {"case": "review", "idle_2s": 0, "input_2s": 0, "inspector_min": 300.0, "inspector_max": 640.0, "inspector_w": 360.0, "inspector_moved": 200.0},
+    {"case": "review", "idle_2s": 0, "input_2s": 0, "inspector_min": 300.0, "inspector_max": 640.0, "inspector_w": 360.0, "inspector_moved": 200.0, "review_open_ms": 72.0},
     {"case": "launch", "idle_2s": 0, "input_2s": 0}
   ]
 }
