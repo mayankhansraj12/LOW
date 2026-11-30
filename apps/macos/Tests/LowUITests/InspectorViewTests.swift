@@ -574,6 +574,9 @@ struct InspectorViewTests {
         model.inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
         model.inspector.setCommentText("use peek_token here")
         model.inspector.saveComment()
+        if let hunk = model.inspector.files["src/lexer.rs"]?.hunks.last {
+            model.inspector.focus("src/lexer.rs", hunk)
+        }
         try png(InspectorView(model: model.inspector), 640, 640)?
             .write(to: folder.appendingPathComponent("inspector-changes-wide.png"))
         try png(

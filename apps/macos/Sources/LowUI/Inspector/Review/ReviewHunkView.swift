@@ -135,6 +135,18 @@ struct ReviewHunkHeader: View {
     static let keptWords = "kept"
     static let queuedWords = "revert queued"
 
+    private func keep(kept: Bool, title: String?) -> some View {
+        HunkIconButton(
+            icon: .check, name: A11y.keepHunk, key: "A", hot: hot, on: kept, title: title,
+            action: { model.toggleKeep(path, hunk) })
+    }
+
+    private func revert(title: String?) -> some View {
+        HunkIconButton(
+            icon: .undo, name: A11y.revertHunk, key: "X", hot: hot, danger: true, title: title,
+            action: { Task { await model.revertHunk(path, hunk) } })
+    }
+
     var body: some View {
         let kept = model.isKept(path, hunk)
         let queued = model.isQueued(path, hunk)
@@ -187,24 +199,39 @@ struct ReviewHunkHeader: View {
                 }
                 .foregroundStyle(look.color(.textMuted))
                 .fixedSize()
+            } else if kept {
+                Text(ReviewHunkHeader.keptWords)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize()
+                keep(kept: true, title: nil)
+                revert(title: nil).opacity(0).allowsHitTesting(false)
             } else {
-                if kept {
-                    Text(ReviewHunkHeader.keptWords)
-                        .lowFont(.small)
-                        .foregroundStyle(look.color(.textMuted))
-                        .fixedSize()
-                } else if widthClass > .xs {
-                    ReviewCounts(added: hunk.added, removed: hunk.removed)
+                // From 420, hot, the counts give way to the buttons' words, in room kept
+                // for them, so nothing moves.
+                let words = widthClass.wide && hot
+                ZStack(alignment: .trailing) {
+                    HStack(spacing: Tokens.Space.sp6) {
+                        if widthClass > .xs {
+                            ReviewCounts(added: hunk.added, removed: hunk.removed)
+                        }
+                        keep(kept: false, title: nil)
+                        revert(title: nil)
+                    }
+                    .opacity(words ? 0 : 1)
+                    .allowsHitTesting(!words)
+                    .accessibilityHidden(words)
+                    if widthClass.wide {
+                        HStack(spacing: Tokens.Space.sp2) {
+                            keep(kept: false, title: "Keep")
+                            revert(title: "Revert")
+                        }
+                        .opacity(words ? 1 : 0)
+                        .allowsHitTesting(words)
+                        .accessibilityHidden(!words)
+                    }
                 }
-                HunkIconButton(
-                    icon: .check, name: A11y.keepHunk, key: "A", hot: hot, on: kept,
-                    action: { model.toggleKeep(path, hunk) })
-                HunkIconButton(
-                    icon: .undo, name: A11y.revertHunk, key: "X", hot: hot, danger: true,
-                    action: { Task { await model.revertHunk(path, hunk) } }
-                )
-                .opacity(kept ? 0 : 1)
-                .allowsHitTesting(!kept)
+                .animation(look.animation(.micro), value: words)
             }
         }
         .padding(.leading, look.scaled(24))
@@ -224,6 +251,8 @@ struct HunkIconButton: View {
     let hot: Bool
     var on = false
     var danger = false
+    /// The word after the icon, from 420 while the hunk is hot.
+    var title: String?
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -234,10 +263,14 @@ struct HunkIconButton: View {
                     on ? .success
                     : danger && state.isHovered ? .error : (hot || state.isHovered ? .text : .quiet)
                 let side = look.scaled(24)
-                return LowIcon(icon, size: icon == .check ? .mini : .small)
-                    .foregroundStyle(look.color(role))
-                    .scaleEffect(on && !look.reducesMotion ? 1.0 : 0.96)
-                    .frame(width: side, height: side)
+                return HStack(spacing: Tokens.Space.sp4) {
+                    LowIcon(icon, size: icon == .check ? .mini : .small)
+                    if let title { Text(title).lowFont(.small, weight: .medium).fixedSize() }
+                }
+                .foregroundStyle(look.color(role))
+                .scaleEffect(on && !look.reducesMotion ? 1.0 : 0.96)
+                .padding(.horizontal, title == nil ? 0 : Tokens.Space.sp6)
+                .frame(minWidth: side, minHeight: side, maxHeight: side)
                     .background {
                         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
                         ZStack {
