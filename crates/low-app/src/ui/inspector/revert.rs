@@ -19,10 +19,12 @@ pub(super) const ROW_H: f32 = 32.0;
 /// The rows the "Revert all…" dialog lists before its list scrolls.
 const ALL_ROWS: usize = 8;
 
-/// The question for one file: "Revert src/lexer.rs?", or for a file the session created
-/// "Delete tests/lexer_peek.rs?".
+/// The question for one file: "Revert src/lexer.rs?", for a file the session created
+/// "Delete tests/lexer_peek.rs?", for one it removed "Restore src/old_tokens.rs?".
 pub fn title(file: &FileChangeSummary) -> String {
-    if file.created {
+    if file.deleted {
+        format!("Restore {}?", file.path)
+    } else if file.created {
         format!("Delete {}?", file.path)
     } else {
         format!("Revert {}?", file.path)
@@ -31,7 +33,9 @@ pub fn title(file: &FileChangeSummary) -> String {
 
 /// What follows the question; during a turn it adds that the revert waits for it.
 pub fn message(file: &FileChangeSummary, busy: bool) -> String {
-    let mut text = if file.created {
+    let mut text = if file.deleted {
+        "It comes back with its content before this session. LOW tells the model.".to_string()
+    } else if file.created {
         "This session created it.".to_string()
     } else {
         "It goes back to its content before this session. LOW tells the model.".to_string()
@@ -44,7 +48,9 @@ pub fn message(file: &FileChangeSummary, busy: bool) -> String {
 
 /// The popover's main button: "Revert", or "Delete file" (danger).
 pub fn action(file: &FileChangeSummary) -> &'static str {
-    if file.created {
+    if file.deleted {
+        "Restore"
+    } else if file.created {
         "Delete file"
     } else {
         "Revert"
