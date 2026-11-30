@@ -144,9 +144,14 @@ impl From<Key> for Keys {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum KeycapOn {
     Surface,
-    /// Outline and text in the button's text colour at 75 % (ui-spec.md 5.8).
+    /// On a filled button (ui-spec.md 5.8): no fill, the text in the button's text colour
+    /// at 0.7 on a 1 pt outline of it at 0.25 (the Mac's `Keycap.onFill*`).
     Fill(Color32),
 }
+
+/// A keycap's text and outline on a filled button, as opacities of the button's text.
+const ON_FILL_TEXT: f32 = 0.7;
+const ON_FILL_OUTLINE: f32 = 0.25;
 
 const ARROW: f32 = 12.0;
 
@@ -193,10 +198,11 @@ pub(crate) fn paint_keycaps(
     let h = keycap_height(look);
     let (fill, outline, text) = match on {
         KeycapOn::Surface => (c.background, c.border, c.text_muted),
-        KeycapOn::Fill(color) => {
-            let faded = color.gamma_multiply(0.75);
-            (Color32::TRANSPARENT, faded, faded)
-        }
+        KeycapOn::Fill(color) => (
+            Color32::TRANSPARENT,
+            color.gamma_multiply(ON_FILL_OUTLINE),
+            color.gamma_multiply(ON_FILL_TEXT),
+        ),
     };
     let mut x = left;
     for key in &keys.0 {

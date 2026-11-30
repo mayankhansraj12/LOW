@@ -965,17 +965,14 @@ fn soft_button(
     resp
 }
 
-/// "Stop turn" with its Esc keycap: a ghost in `text_muted`, `error` on hover (not red at
-/// rest; ui-spec.md 5.21).
+/// "Stop turn": a ghost in `text_muted`, `error` on hover (not red at rest), with no keycap
+/// at rest: Esc is in its tooltip and its shortcut (ui-spec.md 5.21).
 fn stop_width(ui: &Ui, look: &Look) -> f32 {
     let t = look.tokens();
-    let esc = Keys::from(CardKey::Stop);
     2.0 * t.space.sp12
         + t.size.fixed.icon
         + t.space.sp6
         + look.text_width(ui.ctx(), names::STOP_TURN, Type::UiMedium)
-        + t.space.sp6
-        + crate::ui::widgets::chip::keycaps_width(look, ui, &esc)
 }
 
 fn stop_button(ui: &mut Ui, look: &Look, enabled: bool, loading: bool) -> Response {
@@ -1010,24 +1007,14 @@ fn stop_button(ui: &mut Ui, look: &Look, enabled: bool, loading: bool) -> Respon
         }
         x += s + t.space.sp6;
         let g = look.layout(ui.ctx(), names::STOP_TURN, Type::UiMedium, ink, Fit::Extend);
-        let gw = g.size().x;
         p.galley(pos2(x, y - g.size().y / 2.0), g, ink);
-        let esc = Keys::from(CardKey::Stop);
-        paint_keycaps(
-            ui,
-            &p,
-            look,
-            &esc,
-            x + gw + t.space.sp6,
-            y,
-            KeycapOn::Surface,
-        );
         if st.ring {
             focus_ring(&p, rect, t.radius.sm, look);
         }
     }
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, active, names::STOP_TURN));
     let text = Keys::from(CardKey::Stop).text();
+    let resp = resp.on_hover_text(format!("{} ({text})", names::STOP_TURN));
     ui.ctx().accesskit_node_builder(resp.id, |n| {
         n.set_keyboard_shortcut(text);
         if loading {
