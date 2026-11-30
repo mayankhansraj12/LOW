@@ -275,7 +275,7 @@ fn each_button_sends_the_exact_op() {
         ),
     ] {
         arrive(&mut h, edit(id, Some("edit(tests/*)")));
-        let always = button(&h, "Always allow");
+        let always = button(&h, "Allow for this session");
         assert_eq!(always.value().as_deref(), Some("edit(tests/*)"), "the rule");
         always.click();
         h.run();
@@ -476,7 +476,7 @@ fn the_card_asks_shows_the_risk_and_the_preview_and_is_announced() {
     assert!(h.query_by_value("Allow this command?").is_some());
     assert!(h.query_by_value("$ cargo test parser").is_some());
     assert_eq!(
-        button(&h, "Always allow").value().as_deref(),
+        button(&h, "Allow for this session").value().as_deref(),
         Some("bash(cargo test*)")
     );
     // A command the model labelled asks in its words; the command stays under it.
@@ -720,7 +720,6 @@ fn an_approval_offers_exactly_its_scopes_in_words() {
     let why = "Asked every time: runs as administrator";
     arrive(&mut h, scoped(4, vec![S::Once], Some(why)));
     assert!(h.query_by_label("Allow for this session").is_none());
-    assert!(h.query_by_label("Always allow").is_none());
     assert!(h.query_by_label(why).is_some());
     press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
     assert!(h.state().sink.take().is_empty());
@@ -740,7 +739,7 @@ fn approval_buttons_flow_at_430() {
             .rect();
         let rects: Vec<egui::Rect> = [
             button(&h, "Allow once").rect(),
-            button(&h, "Always allow").rect(),
+            button(&h, "Allow for this session").rect(),
             button(&h, "Deny").rect(),
             button(&h, "Stop turn").rect(),
         ]

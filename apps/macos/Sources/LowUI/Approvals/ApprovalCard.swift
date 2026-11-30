@@ -322,7 +322,7 @@ struct SessionScopeButton: View {
         .accessibility(
             A11yDescriptor(
                 entries.count > 1 ? .menuButton : .button,
-                scopes.offersRule ? A11y.allowForSession : A11y.allowTool(scopes.verb),
+                A11y.allowForSession,
                 value: scopes.rules.joined(separator: ", "), state: busy ? .disabled : []))
         // Cut in its middle when the row is narrow, never under 160 (5.21).
         .layoutValue(key: ActionMinWidth.self, value: SessionScopeButton.minWidth)

@@ -224,15 +224,19 @@ impl Gallery {
                     .danger_solid()
                     .preview(Preview::Pressed),
             );
-            let r = ui.add(Button::new(names::ALWAYS_ALLOW).menu());
+            let r = ui.add(Button::new(names::ALLOW_FOR_SESSION).menu());
             let always = [
                 MenuEntry::item("For this session"),
                 MenuItem::new("For this project")
                     .description("Saved to .low/settings.toml")
                     .into(),
             ];
-            if let Some(k) = Menu::new(&always).name(names::ALWAYS_ALLOW).show(ui, &r) {
-                self.log.push(format!("chose {k} of Always allow"));
+            if let Some(k) = Menu::new(&always)
+                .name(names::ALLOW_FOR_SESSION)
+                .show(ui, &r)
+            {
+                self.log
+                    .push(format!("chose {k} of Allow for this session"));
             }
         });
         row(ui, |ui| {

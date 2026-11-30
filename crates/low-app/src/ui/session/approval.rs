@@ -641,7 +641,7 @@ fn preview(ui: &mut Ui, look: &Look, props: &CardProps<'_>, r: &ApprovalRequest)
     }
 }
 
-/// The secondary look of the cards' own buttons (the option buttons and Always allow).
+/// The secondary look of the cards' own buttons (the option buttons and the session button).
 fn paint_secondary(
     p: &egui::Painter,
     look: &Look,
@@ -1425,18 +1425,18 @@ impl Scopes {
         } else {
             (self.tool_words(true), String::new(), String::new())
         };
-        // An older host's session grant keeps its name (the parity outline's "Always
-        // allow") and says its rule; the scopes of 3.1.2 say their words.
-        let (name, value) = if self.legacy && !self.rules.is_empty() {
-            (names::ALWAYS_ALLOW, self.rules.join(", "))
+        // One name whatever the scope (8.3); an older host's grant says its rule, the
+        // scopes of 3.1.2 say their words.
+        let value = if self.legacy && !self.rules.is_empty() {
+            self.rules.join(", ")
         } else {
-            let words = [lead.as_str(), mono.as_str(), trail.as_str()]
+            [lead.as_str(), mono.as_str(), trail.as_str()]
                 .into_iter()
                 .filter(|w| !w.is_empty())
                 .collect::<Vec<_>>()
-                .join(" ");
-            (names::ALLOW_FOR_SESSION, words)
+                .join(" ")
         };
+        let name = names::ALLOW_FOR_SESSION;
         Some(ScopeButton {
             lead,
             mono,
@@ -1458,7 +1458,7 @@ fn why_line(ui: &mut Ui, look: &Look, text: &str) {
 struct Actions<'a> {
     primary: &'a str,
     primary_choice: Choice,
-    /// An "Always allow" button with the rule and its menu (approvals), else `secondary`.
+    /// The session button with its scope and menu (approvals), else `secondary`.
     always: bool,
     secondary: &'a str,
     secondary_choice: Choice,
@@ -1473,7 +1473,7 @@ const APPROVAL_ACTIONS: Actions<'static> = Actions {
     primary: names::ALLOW_ONCE,
     primary_choice: Choice::AllowOnce,
     always: true,
-    secondary: names::ALWAYS_ALLOW,
+    secondary: names::ALLOW_FOR_SESSION,
     secondary_choice: Choice::AllowSession,
     deny: "Deny…",
     deny_name: names::DENY,

@@ -62,16 +62,13 @@ public enum A11y {
     public static let approvalCardTemplate = "Approval needed: {title}"
     /// Approval card button.
     public static let allowOnce = "Allow once"
-    /// Approval card button.
-    public static let alwaysAllow = "Always allow"
+    /// An approval card's session button, whatever its default scope (5.21); the items of
+    /// its menu are named by their labels.
+    public static let allowForSession = "Allow for this session"
     /// Approval card button.
     public static let deny = "Deny"
     /// Approval card button.
     public static let stopTurn = "Stop turn"
-    /// An approval card's session button: its rule for this session (5.21).
-    public static let allowForSession = "Allow for this session"
-    /// The tool item of its menu: every call of the tool this session.
-    public static let allowToolTemplate = "Allow every {tool} call this session"
     /// Question card.
     public static let questionCardTemplate = "LOW asks: {question}"
     /// Question card option.
@@ -270,8 +267,8 @@ public enum A11y {
         newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
         localModelTemplate, stopModel, localModels, usage, settings, sidebar, inspector,
         resizeSidebar, resizeInspector, view, rich, terminal, review, moreActions, conversation,
-        you, low, reasoning, toolTemplate, explored, approvalCardTemplate, allowOnce, alwaysAllow,
-        deny, stopTurn, allowForSession, allowToolTemplate, questionCardTemplate, optionTemplate,
+        you, low, reasoning, toolTemplate, explored, approvalCardTemplate, allowOnce,
+        allowForSession, deny, stopTurn, questionCardTemplate, optionTemplate,
         message, add, permissionMode, model, reasoningEffort, allowEverything,
         stopAllowingEverything, send, stop, takeBack, plan, textTemplate, context, jumpToLatest,
         approvalNeeded, questionWaiting, nextHunkToReview, reviewOptions, keepAll, revertAll,
@@ -311,11 +308,6 @@ public enum A11y {
     }
 
     /// An approval card: "Approval needed: edit tests/parser.rs".
-    /// The approval menu's tool item: "Allow every bash call this session".
-    public static func allowTool(_ tool: String) -> String {
-        fill(allowToolTemplate, ["tool": tool])
-    }
-
     public static func approvalCard(_ title: String) -> String {
         fill(approvalCardTemplate, ["title": title])
     }

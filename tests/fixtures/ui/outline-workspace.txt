@@ -58,7 +58,7 @@ list Conversation
   group Approval needed: edit tests/parser.rs
     text-area Diff of tests/parser.rs
     button Allow once
-    menu-button Always allow
+    menu-button Allow for this session
     button Deny
     button Stop turn
 button Plan

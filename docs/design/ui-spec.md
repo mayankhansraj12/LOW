@@ -2052,7 +2052,9 @@ pops.
   | Deny… | soft secondary | opens the deny form |
   | Stop turn | ghost in `text_muted`, `error` on hover (not red at rest), at the right | `Op::Interrupt` |
 
-  "Always allow" is not a label any more: every grant names how long it lasts.
+  "Always allow" is not a label or a name any more: every grant names how long it lasts,
+  and the session button is named "Allow for this session" in both apps, whatever it
+  allows (its value is the rule).
 
 - **Deny form**, in place of the actions: a text field that fills the row ("What should
   LOW do instead? Optional."), then "Deny" (secondary, the default) and "Cancel" (ghost).
@@ -4294,8 +4296,7 @@ Braces mark the parts that vary.
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
 | Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08" or "live, 0:12"; expanded or collapsed |
 | Approval card | group | Approval needed: {title} | |
-| Its buttons | button (Always allow: button with menu) | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
-| Its scope choices (5.21): the session button and the tool item of its menu | button; menu item | Allow for this session; Allow every {tool} call this session | the rule, for Allow for this session |
+| Its buttons; the session button names its default scope (5.21), and the items of its menu are named by their labels | button (Allow for this session: a button with a menu when it offers more than one scope) | Allow once; Allow for this session; Deny; Stop turn | the rule, for Allow for this session |
 | Question card | group | LOW asks: {question} | |
 | Its options | button | {n}: {option} | |
 | Composer text | multi-line text field | Message | |

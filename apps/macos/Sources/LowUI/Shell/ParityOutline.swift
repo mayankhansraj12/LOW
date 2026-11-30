@@ -300,7 +300,7 @@ public enum ParityOutline {
             out.append(
                 Line(
                     depth: 2, role: approval.suggestedRule == nil ? "button" : "menu-button",
-                    name: A11y.alwaysAllow))
+                    name: A11y.allowForSession))
             out.append(Line(depth: 2, role: "button", name: A11y.deny))
             out.append(Line(depth: 2, role: "button", name: A11y.stopTurn))
             return out

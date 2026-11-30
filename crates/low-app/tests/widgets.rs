@@ -64,7 +64,7 @@ fn every_widget_is_found_by_role_and_name() {
         (Role::Button, "Discard"),
         (Role::Button, names::STOP_TURN),
         (Role::Button, "Revert all files"),
-        (Role::Button, names::ALWAYS_ALLOW),
+        (Role::Button, names::ALLOW_FOR_SESSION),
         (Role::Button, names::NEW_SESSION),
         (Role::Button, "Test"),
         (Role::Button, names::SIDEBAR),

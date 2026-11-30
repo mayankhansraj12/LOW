@@ -58,13 +58,11 @@ pub mod names {
     /// The approval card.
     pub const APPROVAL_CARD: &str = "Approval needed: {title}";
     pub const ALLOW_ONCE: &str = "Allow once";
-    pub const ALWAYS_ALLOW: &str = "Always allow";
+    /// An approval card's session button, whatever its default scope (5.21); the items of
+    /// its menu are named by their labels.
+    pub const ALLOW_FOR_SESSION: &str = "Allow for this session";
     pub const DENY: &str = "Deny";
     pub const STOP_TURN: &str = "Stop turn";
-    /// An approval card's session button: its rule for this session (5.21).
-    pub const ALLOW_FOR_SESSION: &str = "Allow for this session";
-    /// The tool item of its menu: every call of the tool this session.
-    pub const ALLOW_TOOL: &str = "Allow every {tool} call this session";
     /// The question card.
     pub const QUESTION_CARD: &str = "LOW asks: {question}";
     /// An option of the question card.
@@ -270,11 +268,9 @@ pub mod names {
         EXPLORED,
         APPROVAL_CARD,
         ALLOW_ONCE,
-        ALWAYS_ALLOW,
+        ALLOW_FOR_SESSION,
         DENY,
         STOP_TURN,
-        ALLOW_FOR_SESSION,
-        ALLOW_TOOL,
         QUESTION_CARD,
         QUESTION_OPTION,
         MESSAGE,

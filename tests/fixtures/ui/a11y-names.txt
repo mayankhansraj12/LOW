@@ -26,11 +26,9 @@ Reasoning
 Explored
 Approval needed: {title}
 Allow once
-Always allow
+Allow for this session
 Deny
 Stop turn
-Allow for this session
-Allow every {tool} call this session
 LOW asks: {question}
 {n}: {option}
 Message

@@ -9,7 +9,7 @@ struct ComponentsA11yTests {
     @Test("buttons: New session, the approval card's, Send and Stop, Revert")
     func buttons() {
         for name in [
-            A11y.newSession, A11y.allowOnce, A11y.alwaysAllow, A11y.deny, A11y.stopTurn,
+            A11y.newSession, A11y.allowOnce, A11y.allowForSession, A11y.deny, A11y.stopTurn,
             A11y.send, A11y.stop, A11y.revertThisFile, A11y.revertAll,
         ] {
             #expect(LowButton.descriptor(name) == A11yDescriptor(.button, name))
@@ -19,7 +19,7 @@ struct ComponentsA11yTests {
         #expect(send.role == .button && send.name == "Send" && send.state == .disabled)
         let allow = LowButton.descriptor(A11y.allowOnce, keycap: KeyAction.allowOnce.defaultChord)
         #expect(allow.name == "Allow once" && allow.shortcut == "⌘↩")
-        #expect(LowButton.descriptor("Always allow", hasMenu: true).role == .menuButton)
+        #expect(LowButton.descriptor("Allow for this session", hasMenu: true).role == .menuButton)
     }
 
     @Test("toggle buttons: Sidebar and Inspector report pressed; More has a menu")
