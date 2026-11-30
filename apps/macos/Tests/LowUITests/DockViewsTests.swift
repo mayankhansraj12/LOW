@@ -358,12 +358,21 @@ struct DockViewsTests {
         #expect(Tokens.Layout.completionRows == 8)
     }
 
-    @Test("descriptors of the plan strip, the meter and the session scopes menu")
-    func descriptors() {
-        let strip = ComposerPlanStrip(status: .inProgress, text: "Fix it", done: 3, total: 5)
+    @Test("descriptors of the plan shelf, the meter and the session scopes menu")
+    func descriptors() throws {
+        let todos = [
+            Todo(text: "Find it", status: .done), Todo(text: "Test it", status: .done),
+            Todo(text: "Plan it", status: .done), Todo(text: "Fix it", status: .inProgress),
+            Todo(text: "Ship it", status: .pending),
+        ]
+        let shelf = try #require(PlanShelf.of(todos))
+        #expect(shelf.line == "Step 4 of 5 · Fix it" && shelf.progress == "3 done")
         #expect(
-            PlanStrip.descriptor(strip)
-                == A11yDescriptor(.button, A11y.plan, value: "3 of 5 done. Now: Fix it"))
+            PlanStrip.descriptor(shelf)
+                == A11yDescriptor(.button, A11y.plan, value: "Step 4 of 5: Fix it. 3 done"))
+        let done = try #require(PlanShelf.of(todos.map { Todo(text: $0.text, status: .done) }))
+        #expect(done.line == "All 5 steps done" && done.status == .done)
+        #expect(PlanShelf.of([]) == nil)
         var meter = ContextMeter()
         meter.window = 64_000
         meter.used = 18_200
@@ -404,9 +413,73 @@ struct DockViewsTests {
             titles2 == ["Plan", "Ask", "Accept edits", "Auto", "---", "Allow everything", ""])
         // Neutral chips; the dot says the state (5.17).
         #expect(PermissionMode.ladder.allSatisfy { ModePicker.tone($0) == .normal })
-        #expect(
-            ActionsLayout.wraps(width: 495, below: 496)
-                && !ActionsLayout.wraps(width: 496, below: 496))
+    }
+
+    /// The edit card of the workspace capture: "Allow once", "Allow edits in tests/ for this
+    /// session" with its menu, "Deny…" and "Stop turn".
+    private static let parserEdit = PendingView.Approval(
+        id: 1, title: "edit tests/parser.rs", kind: .edit, previewKind: .diff,
+        preview: DiffNumbering.parse(unified: DockTestFixtures.unified),
+        suggestedRule: "edit(tests/*)", scopes: [.once, .rule, .tool, .project],
+        rules: ["edit(tests/*)"])
+
+    /// Bug C3/A3: at 430 "Deny…" was off the card. The buttons flow onto as many rows as
+    /// they need, Stop turn at the right of the last; the scope button is cut in its middle,
+    /// never under 160; nothing leaves the card.
+    @Test("the approval card's buttons flow onto more rows at 430, none cut off")
+    func approvalButtonsFlowAt430() throws {
+        let look = Look()
+        let model = ApprovalsModel(session: "s1", client: FakeHost(), env: .testing())
+        model.reset(
+            state(
+                Status(busy: true, phase: .waiting, model: "local/m"),
+                pending: [.approval(Self.parserEdit)]))
+        func natural(_ view: some View) -> CGFloat {
+            ceil(NSHostingView(rootView: view.look(look)).fittingSize.width)
+        }
+        let widths = [
+            natural(LowButton("Allow once", variant: .primary, keycap: .allowOnce) {}),
+            natural(SessionScopeButton(approval: Self.parserEdit, model: model)),
+            natural(LowButton("Deny…") {}),
+            natural(StopTurnButton {}),
+        ]
+        #expect(widths.allSatisfy { $0 > 40 })
+        let items = widths.enumerated().map {
+            ActionsLayout.Item(width: $0.element, min: $0.offset == 1 ? 160 : nil)
+        }
+        for card in [430.0, 360, 300, 760] as [CGFloat] {
+            let inner = card - 2 * Tokens.Space.sp12
+            let spots = ActionsLayout.flow(items, width: inner, spacing: Tokens.Space.sp8)
+            #expect(spots.count == 4)
+            for (i, spot) in spots.enumerated() {
+                // Inside the card, never cut but to the row's width, the scope not under 160.
+                #expect(spot.x >= 0 && spot.x + spot.width <= inner + 0.5, "\(card) \(i)")
+                #expect(spot.width == min(widths[i], max(i == 1 ? 160 : 0, inner)))
+            }
+            for (a, b) in zip(spots, spots.dropFirst()) where a.row == b.row {
+                #expect(a.x + a.width + Tokens.Space.sp8 <= b.x + 0.5, "\(card) overlap")
+            }
+            // Stop turn at the right of the last row.
+            let stop = try #require(spots.last)
+            #expect(abs(stop.x + stop.width - inner) < 0.5)
+        }
+        let at430 = ActionsLayout.flow(items, width: 430 - 24, spacing: Tokens.Space.sp8)
+        #expect(at430.last!.row >= 1, "at 430 the buttons take more than one row")
+        #expect(ActionsLayout.flow(items, width: 736, spacing: Tokens.Space.sp8).last!.row == 0)
+        // The actions grow by the rows they need, rather than pushing a button out.
+        func height(_ width: CGFloat) -> CGFloat {
+            let actions = ApprovalActions(stop: StopTurnButton {}) {
+                LowButton("Allow once", variant: .primary, keycap: .allowOnce) {}
+                SessionScopeButton(approval: Self.parserEdit, model: model)
+                LowButton("Deny…") {}
+            }
+            return hosted(actions.look(look), width: width).fittingSize.height
+        }
+        let rows430 = CGFloat(at430.last!.row + 1)
+        #expect(abs(height(430 - 24) - rows430 * look.scaled(48)) < 1)
+        #expect(abs(height(736) - look.scaled(48)) < 1)
+        // The whole card renders there.
+        #expect(renders(ApprovalsView(model: model), look, width: 430))
     }
 
     /// With `LOW_DOCK_OUT` set to a folder, writes the dock's views as PNG there, drawn by

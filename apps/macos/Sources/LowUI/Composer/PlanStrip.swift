@@ -2,23 +2,27 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The plan strip (5.17): 28 high, 12 in from the box's sides and attached to its top; a
-/// 1 pt `border_subtle` line on the top and sides, radius `r.md` on the top corners, fill
-/// `background`, side padding 10. At the left the step in progress (or the first pending
-/// one, or that all are done); at the right "Plan · 3 of 5" and `chevron_right`. The whole
-/// strip is a button that opens the inspector on Plan. Before the count, five small
-/// segments fill with the share done (plan-frontier 5.2); a new step slides in from below
-/// over `base_ms` as the old one leaves upwards.
+/// The plan shelf (plan-design-pass 2.3): the composer's top shelf while the session has a
+/// plan, so the dock is one object. As wide as the box, under its top corners, 28 high,
+/// with a `border_subtle` hairline under it. At the left the step's glyph, its place in
+/// `text_muted` ("Step 4 of 5 ·") and its text (`small` at weight 500, `text`); at the
+/// right the plan's bar, done in `ink` and the live step in `accent`, and `chevron_right`.
+/// The whole shelf is a button that opens the inspector on Plan. A new step slides in from
+/// below over `base_ms` as the old one leaves upwards.
 struct PlanStrip: View {
-    let strip: ComposerPlanStrip
+    let shelf: PlanShelf
     let action: () -> Void
     @Environment(\.look) private var look
 
-    /// Role, name and value (8.3): a button "Plan", "3 of 5 done. Now: {step}".
-    static func descriptor(_ strip: ComposerPlanStrip) -> A11yDescriptor {
-        let now = strip.status == .done ? strip.text : "Now: \(strip.text)"
-        return A11yDescriptor(
-            .button, A11y.plan, value: "\(strip.done) of \(strip.total) done. \(now)")
+    /// The shelf's height.
+    static let height: CGFloat = 28
+
+    /// Role, name and value (8.3): a button "Plan", "Step 4 of 5: {step}. 3 done".
+    static func descriptor(_ shelf: PlanShelf) -> A11yDescriptor {
+        let value =
+            shelf.place.isEmpty
+            ? shelf.text : "\(shelf.place): \(shelf.text). \(shelf.progress)"
+        return A11yDescriptor(.button, A11y.plan, value: value)
     }
 
     var body: some View {
@@ -27,14 +31,10 @@ struct PlanStrip: View {
                 HStack(spacing: Tokens.Space.sp8) {
                     ZStack(alignment: .leading) {
                         HStack(spacing: Tokens.Space.sp8) {
-                            StatusGlyph(todo: strip.status)
-                            Text(strip.text)
-                                .lowFont(.small, weight: .medium)
-                                .foregroundStyle(look.color(.text))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            StatusGlyph(todo: shelf.status)
+                            words
                         }
-                        .id(strip.text)
+                        .id(shelf.line)
                         .transition(
                             .asymmetric(
                                 insertion: .move(edge: .bottom).combined(with: .opacity),
@@ -42,46 +42,58 @@ struct PlanStrip: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .clipped()
-                    .animation(look.animation(.base), value: strip.text)
-                    PlanSegments(done: strip.done, total: strip.total)
-                    Text(strip.progress)
-                        .lowFont(.small, tabular: true)
-                        .foregroundStyle(look.color(.textMuted))
+                    .animation(look.animation(.base), value: shelf.line)
+                    PlanSegments(
+                        done: shelf.done, total: shelf.total, live: shelf.status == .inProgress)
                     LowIcon(.chevronRight, size: .mini)
                         .foregroundStyle(look.color(.textMuted))
                 }
-                .padding(.horizontal, 10)
-                .frame(height: look.scaled(28))
+                .padding(.leading, 14)
+                .padding(.trailing, 10)
+                .frame(height: look.scaled(PlanStrip.height))
                 .background {
-                    let shape = TopRoundedShape(radius: Tokens.Radius.md)
-                    ZStack {
-                        shape.fill(look.color(.background))
-                        if state.isPressed {
-                            shape.fill(look.layer(.pressed))
-                        } else if state.isHovered {
-                            shape.fill(look.layer(.hover))
-                        }
-                        TopRoundedShape(radius: Tokens.Radius.md, open: true)
-                            .stroke(look.color(.borderSubtle), lineWidth: Tokens.Stroke.hairline)
+                    let shape = TopRoundedShape(radius: Tokens.Radius.xl - Tokens.Stroke.hairline)
+                    if state.isPressed {
+                        shape.fill(look.layer(.pressed))
+                    } else if state.isHovered {
+                        shape.fill(look.layer(.hover))
                     }
                 }
-                .focusRing(state.isFocused, corner: Tokens.Radius.md)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(look.color(.borderSubtle))
+                        .frame(height: Tokens.Stroke.hairline)
+                }
+                .contentShape(Rectangle())
+                .focusRing(state.isFocused, corner: Tokens.Radius.md, inside: true)
             }
         }
         .pressReporting()
         .focusEffectDisabled()
         .activatesOnEnter(action)
-        .help(strip.text)
-        .accessibility(PlanStrip.descriptor(strip))
+        .help("\(shelf.line) · \(shelf.progress)")
+        .accessibility(PlanStrip.descriptor(shelf))
+    }
+
+    /// "Step 4 of 5 · " in `text_muted`, then the step's text in `text`.
+    private var words: some View {
+        let place = shelf.place.isEmpty ? Text("") : Text(shelf.place + " · ")
+        return (place.foregroundStyle(look.color(.textMuted))
+            + Text(shelf.text).foregroundStyle(look.color(.text)))
+            .lowFont(.small, weight: .medium)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 }
 
-/// Five small segments, filled with the share of the plan done (plan-frontier 5.2): the
-/// filled ones in `accent` (`success` when all are done), the rest in `border`. They fill
-/// on the smooth spring.
+/// Five small segments for the share of the plan done (plan-frontier 5.2): the done ones in
+/// `ink`, the step in progress in `accent` (the one live thing), the rest in `border`. They
+/// fill on the smooth spring.
 struct PlanSegments: View {
     let done: Int
     let total: Int
+    /// A step is in progress: the segment after the done ones is `accent`.
+    var live = false
     @Environment(\.look) private var look
 
     static let count = 5
@@ -93,15 +105,19 @@ struct PlanSegments: View {
         return min(count - 1, max(1, Int((Double(done) / Double(total) * Double(count)).rounded())))
     }
 
+    /// The `ink` of plan-design-pass 2.2, mix(`text`, `background`, 0.45): data marks that
+    /// are not live. Drawn as `text` at 0.55 until the palette derives the role.
+    private var ink: Color { look.color(.text).opacity(0.55) }
+
     var body: some View {
         let filled = PlanSegments.filled(done: done, total: total)
         HStack(spacing: 2) {
             ForEach(0..<PlanSegments.count, id: \.self) { i in
                 Capsule()
                     .fill(
-                        look.color(
-                            i < filled
-                                ? (filled == PlanSegments.count ? .success : .accent) : .border)
+                        i < filled
+                            ? ink
+                            : i == filled && live ? look.color(.accent) : look.color(.border)
                     )
                     .frame(width: look.scaled(6), height: look.scaled(3))
             }

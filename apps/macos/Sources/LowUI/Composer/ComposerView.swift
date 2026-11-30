@@ -3,10 +3,10 @@ import LowProtocol
 import SwiftUI
 
 /// The composer (ui-spec 5.17), in the transcript's column: messages waiting for the turn
-/// to end, the plan strip, and the box. The box holds the text (an `NSTextView`) and the
-/// control row: add, mode, model and effort, then Stop and Send. While a local model reads
-/// the prompt a thin progress line lies on its top edge; the completion popup opens above
-/// it.
+/// to end, then the box. The box is one object: the plan shelf on top while the session
+/// has a plan (plan-design-pass 2.3), the text (an `NSTextView`) and the control row: add,
+/// mode, model and effort, then Stop and Send. While a local model reads the prompt a thin
+/// progress line lies on its top edge; the completion popup opens above it.
 public struct ComposerView: View {
     let model: ComposerModel
     @Environment(\.look) private var look
@@ -26,11 +26,7 @@ public struct ComposerView: View {
                     )
                     .padding(.bottom, Tokens.Space.sp6)
                 }
-                if let strip = model.planStrip {
-                    PlanStrip(strip: strip) { model.openPlan() }
-                        .padding(.horizontal, Tokens.Space.sp12)
-                }
-                box(controls)
+                box(controls, shelf: PlanShelf.of(model.todos))
             }
         }
         .task(id: model.model) { await model.loadModels() }
@@ -47,9 +43,12 @@ public struct ComposerView: View {
         look.density == .compact ? Tokens.Space.sp6 : Tokens.Space.sp8
     }
 
-    private func box(_ controls: ComposerControls) -> some View {
+    private func box(_ controls: ComposerControls, shelf: PlanShelf?) -> some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.xl, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
+            if let shelf {
+                PlanStrip(shelf: shelf) { model.openPlan() }
+            }
             ComposerTextView(
                 model: model, text: model.draft, revision: model.revision,
                 focusRequest: model.focusRequest, isEnabled: controls.enabled,
