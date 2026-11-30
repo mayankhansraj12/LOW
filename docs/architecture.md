@@ -8,10 +8,11 @@ low-types        (depends on nothing in the workspace)
 low-providers    low-types
 low-local        low-types, low-providers
 low-view         low-types
-low-core         low-types, low-providers, low-local, low-view
+low-attach       low-types, low-view
+low-core         low-types, low-providers, low-local, low-view, low-attach
 low-tui          low-types, low-view, low-core
 low-bridge       low-types, low-view, low-core, low-providers, low-local, low-tui
-low-app          low-types, low-view, low-core, low-providers, low-local, low-tui
+low-app          low-types, low-view, low-core, low-providers, low-local, low-tui, low-attach
 low (binary)     every crate but low-app: it never links a window toolkit
 xtask            nothing in the workspace: build and packaging tasks
 
@@ -32,6 +33,7 @@ Three programs come out of it:
 | `low-providers` | The `Provider` trait and its adapters: OpenAI-compatible chat (with llama-server, Ollama, OpenAI and OpenRouter dialects), the Anthropic Messages API, and a mock for tests. SSE parsing, token estimates, HTTP client setup. |
 | `low-local` | Everything about running models on this machine: hardware probe, llama-server discovery and capability probe, GGUF reader, model shape (attention layout, KV per token), the memory-fit planner, the llama-server manager, and Hugging Face downloads. |
 | `low-core` | The agent: config (paths, schema, in-place edits), secrets (environment, OS keychain, credentials file), the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. Also the host the app runs many sessions in, with its background jobs (downloads, key checks, model lists). |
+| `low-attach` | Reading attached files ([attachments.md](attachments.md)): what a file is from its first bytes, pictures, PDFs (text, and pages as pictures with `pdf-render`), Word, Excel and PowerPoint text, how a file would go to a route and what it costs (`plan`, `total`), and the label the model reads before it. Everything that parses a file runs in `worker`, a short-lived child that is `low` or `low-app` started again with `LOW_ATTACH_WORKER` set, so a reader that panics or loops stops that child, never the host. `low-core::attach` is the store (`<state>/files/`) and turns a message's files into request parts. |
 | `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. `app` holds the desktop app's model (projects, sessions, statuses, onboarding) and its reducer: actions in, effects out, no I/O. |
 | `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app is a shell around the host: a sidebar of projects and sessions, one session view per open session, onboarding on first run. Its drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
 | `low-bridge` | The host side of the Mac app's protocol, `low host --stdio`: JSON lines in JSON-RPC 2.0 shapes over the helper's stdin and stdout ([bridge-protocol.md](bridge-protocol.md)). `wire.rs` holds every message type; the other modules turn requests into `Host` calls and turn sessions into views: transcript cells as versioned patches (at most 30 updates a second), markdown as blocks, the terminal view as frames, jobs, settings, local models and changed files. `--mock` scripts a model for tests and demos. |

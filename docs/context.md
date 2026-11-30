@@ -44,14 +44,25 @@ while a turn runs does not wait for the turn to end. If the model is running too
 text rides on that step's results, in the same message as them, and the model reads it
 with its next request. If the model is writing its last answer, or the turn is
 interrupted, the text becomes the next message. With nothing running it is an ordinary
-message. A queued message that is sent now leaves the queue at once; one with images
-waits for the turn to end.
+message. A queued message that is sent now leaves the queue at once; one with images or
+files waits for the turn to end.
 
 **Images.** A message's images (PNG or JPEG, at most 5 MB each) go to the model before
 its text. They are sent only to a model that takes them: LOW knows a Claude model's
 capabilities from its own table, and asks another model's provider once, when images
 first come. A model known to take none gets no message, and a notice says why. A model
 nobody knows is sent them, and its provider decides.
+
+**Attached files.** A message's files ([attachments.md](attachments.md)) come first, in
+the order they were added, each after a line LOW writes (`[#6.f1] report.pdf (PDF, 12
+pages)`), then the text. Logs hold each file by its hash; the bytes are read from LOW's
+store just before a request, and the same file goes the same way on every request of the
+epoch, so the cached prefix holds. They are sent with every request of the epoch, which
+caching makes cheap in tokens; for bytes, a big PDF goes as its text unless you ask for
+the original. On Anthropic the newest message with a file carries a fourth cache
+breakpoint at the long lifetime, so reading an answer for a while does not make the next
+question pay to write the file again. A change of model starts a new epoch, and each file
+is sent in the forms the new model takes.
 
 **Web search.** Cloud models that offer their provider's own web search get it, as a
 tool the provider runs: Anthropic's `web_search` today. It is never offered to local
@@ -99,8 +110,15 @@ to re-read the result)"). `/compact` does it on demand; `auto_compact = false` i
 A route that refuses a request for its size (the ChatGPT plan route takes about 1 MiB)
 also leads to compaction. The summary request must fit where the conversation did not, so
 in that request only, each tool output over 4 KB is cut to its handle (`[#6.3]`) and first
-lines, and images become a line saying one was there. The conversation itself keeps them,
-and the model can read a cut output back with `recall`.
+lines, and images and attached files become a line saying one was there. The conversation
+itself keeps them, and the model can read a cut output back with `recall`.
+
+Attached files do not carry into the new epoch. The summary ends with a list LOW writes,
+not the model ("Files attached earlier are not sent again. Read one with recall:" and a
+line per file), and the notice adds "3 files are no longer sent; LOW reads them again when
+it needs to." The model reads one back with `recall #3.f1`, a page range
+(`#3.f1:p3-5`) or lines (`#3.f1:120-140`); "Attach again" in the Context tab puts one back
+in the message box.
 
 ## Keeping things in view
 
@@ -113,13 +131,15 @@ and the model can read a cut output back with `recall`.
   `/context` lists them by number, and so does the app's Context tab, where each has an
   Unpin button.
 - **Mentions.** `@src/main.rs` or `@src/main.rs:10-40` in a message attaches that file or
-  range.
+  range. A mention of a picture, a PDF or an Office file attaches the file itself, as the
+  add menu does.
 
 ## Seeing it
 
 `/context` shows what fills the window, by category (system prompt, tool definitions,
 memory and summary, pins, your messages, replies, reasoning, tool results) and by largest
-item. For local models it also shows how much is cached on the server, the measured
+item; `/files` lists the attached files with their tokens, and the apps' meter counts them
+as "Attached files". For local models it also shows how much is cached on the server, the measured
 reading speed and how long re-reading everything would take. The meter in the status bar
 turns yellow at 70% and red at the compaction point.
 

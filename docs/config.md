@@ -157,6 +157,7 @@ extra_args = ["--threads", "8"]            # appended to the llama-server comman
 source = "https://huggingface.co/..."      # informational; written by `low local pull`
 read_tps = 118.0                           # measured prompt-reading speed, tokens/s
 gen_tps = 12.5                             # measured writing speed, tokens/s
+mmproj = "/models/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"   # image projector: the model reads pictures
 ```
 
 `ctx` and `kv` are the two entries the app changes for you. When a model does not fit,
@@ -247,6 +248,9 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 
 Then use `default_model = "lab/qwen3-32b"`. LOW asks llama-server for its context size;
 for other servers it uses the model list, then `models`, then a conservative default.
+An entry of `models` can also say what the server does not: `vision = true` (the model
+reads pictures) and `pdf = true` (it reads a PDF itself), for attached files
+([attachments.md](attachments.md)).
 
 `hide` leaves models out of every model picker (the apps' Settings › Providers › Models
 toggles write it). A built-in provider (`anthropic`, `openai`, `openrouter`, `ollama`,
@@ -591,6 +595,26 @@ of model) and the cache is kept ([context.md](context.md)). Every search the pro
 shows in the transcript as a step ("Searched the web · rust 2027 edition · 5 results",
 which opens to the results as links), and the pages an answer cited as a "Sources" row
 under it; the usage record counts them (`web_searches`).
+
+## `[attachments]`
+
+How attached files are sent and kept ([attachments.md](attachments.md)).
+
+```toml
+[attachments]
+image_detail = "auto"     # "auto": pictures up to what the model reads natively (2576 px on
+                          # newer Claude models); "standard": at most 1568 px, about a third
+                          # of the tokens
+pdf = "auto"              # "auto": a PDF itself when the model reads PDFs, it is at most 8 MB
+                          # and takes at most a quarter of the room left; else its text.
+                          # "native": always the PDF; "text": always its text
+strip_metadata = true     # remove location, camera and time details from pictures
+max_file_mb = 30          # the largest file LOW attaches
+keep_days = 7             # remove stored files no conversation uses after this many days,
+                          # once a day when LOW is idle; 0: only when you clean up
+```
+
+Files live in `<state>/files/` ([attachments.md](attachments.md#where-files-are-kept)).
 
 ## `[usage]` and `[[prices]]`
 

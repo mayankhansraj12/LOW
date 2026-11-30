@@ -31,7 +31,9 @@ chat view.
   result has a handle (`#6.3`) you can cite, copy or quote, and "Fork from here" carries a
   conversation on in a new session that reuses its cache.
 - **Steer and show.** Send a message while a turn runs and it joins the running step
-  ("Send now"); attach images for models that read them.
+  ("Send now"); attach pictures, PDFs, documents and spreadsheets, each sent in the
+  form the model reads best, with its cost shown first
+  ([docs/attachments.md](docs/attachments.md)).
 - **An optional terminal view.** Switch a session to Terminal (F2) and its chat area
   becomes LOW's own terminal interface, live, mid-turn. The sidebar, header and inspector
   stay where they are.
@@ -149,6 +151,7 @@ repository.
 
 - [Local models](docs/local-models.md): downloading, sizing, running
 - [The context system](docs/context.md): why LOW stays fast on slow hardware
+- [Attached files](docs/attachments.md): pictures, PDFs, documents and sheets in a message
 - [Configuration](docs/config.md): every setting
 - [Profiles](docs/profiles.md) and [skills](docs/skills.md)
 - [Key bindings and your own commands](docs/keys.md)
@@ -172,4 +175,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY
 ## License
 
 Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
-option.
+option. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists what LOW's binaries carry
+under other terms.

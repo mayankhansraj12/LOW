@@ -456,14 +456,17 @@ folders end in `/`, path-prefix matches come before subsequence matches.
 
 **`complete.refs`** `{"id":…, "query":"6", "limit":20}` →
 `{"refs":[{"handle":"#6","kind":"turn","title":"Fix the flaky parser test","cell":12},{"handle":"#6.3","kind":"call","title":"bash cargo test -p parser","cell":15}]}`:
-turns and tool calls of an attached session for `#` completion, by handle (the grammar is
-`tests/fixtures/ui/refs.json`): `query` is what follows the `#` (a leading `#` is ignored).
-`cell` is the cell to scroll to. At most `limit` refs (1 to 200) come back, in this order:
+turns, attached files and tool calls of an attached session for `#` completion, by
+handle (the grammar is `tests/fixtures/ui/refs.json`): `query` is what follows the `#` (a
+leading `#` is ignored). `cell` is the cell to scroll to; a file's (`kind` `file`, `title`
+its name) is its message's. A turn's files come right after the turn. At most `limit` refs
+(1 to 200) come back, in this order:
 
 - An empty query: the newest first, calls and turns as they come (`#12.1`, `#12`, `#11`, …).
-- Digits and dots: the turn the query names and its calls first, in transcript order, then
-  the other handles that start with it (`1` gives `#1`, `#1.1`, `#1.2`, `#10`, `#11`, …;
-  `1.` gives only turn 1's calls).
+- Digits and dots, and an `f` for files: the turn the query names, its files and its calls
+  first, in transcript order, then the other handles that start with it (`1` gives `#1`,
+  `#1.f1`, `#1.1`, `#1.2`, `#10`, `#11`, …; `1.` gives only turn 1's files and calls;
+  `1.f` its files).
 - Words: the refs whose title holds them, ignoring case, the newest first.
 
 **`profiles.list`** `{}` → `{"profiles":[ProfileInfo…], "default":"code"}`: the built-in
@@ -905,7 +908,10 @@ cannot drift. Sizes in those words are in units of 1,024.
 number for a file, so `attach.progress` can be matched before a hash exists. One file's
 refusal does not fail the others: each entry has either `file` (a `StagedFile`) or
 `refused` (the sentence for the status line: "clip.mp4 is a video. LOW does not read audio
-or video."). The reply comes when all are done.
+or video."; "notes.txt was not found."). The files are read at once (the reader child,
+which a PDF, a picture or an Office file needs, runs at most two at a time), and the reply
+comes when all are done, after their last `attach.progress`. A `temp` file is removed
+whether it was staged or refused.
 
 ```json
 {"id":1,"method":"attach.stage","params":{"files":[{"token":1,"path":"/Users/demo/Desktop/report.pdf"},{"token":2,"path":"/Users/demo/Library/Caches/low/paste/paste-20261130-101512.png","name":"Pasted image","temp":true},{"token":3,"path":"/Users/demo/Movies/clip.mp4"}]}}
@@ -919,7 +925,12 @@ FileTotal}`: how each file would go to the session's model (`id`), or to `model`
 nothing and is quick: the app calls it after staging, after a choice, and when the
 session's model changes. A plan at `level` `warn` waits for a choice (Send waits with it);
 `error` cannot go as it is. `offers` are the choice row's buttons: each with the `FileSend`
-it would send, or none for `model` (open the model picker) and `remove`.
+it would send, or none for `model` (open the model picker) and `remove`. Each file is
+planned against the room the session has now, and `total` says whether they fit together.
+By `model`, the host goes by the configuration and what LOW knows of the provider, with no
+network and no server started; the room is the model's window where LOW knows it, else
+128K. A `blob` the store no longer has plans at `error`, with only `remove` on offer;
+`bad_params` when the params name neither `id` nor `model`.
 
 **`session.send`** with `files` sends them before the text, in the tray's order. The
 engine plans again, with authority: if a file can no longer go as planned (the model
@@ -927,12 +938,16 @@ changed in between), nothing is sent and a notice says why. A message with files
 steers a running turn.
 
 **`attach.text`** `{blob, pages?, lines?}` → `{text, from, to, of}`: what the model was
-given of those pages or lines (at most 64 KB), for a reference's popover (`#6.f1:p3`).
+given of those pages or lines (at most 64 KB, cut at a line's end, with `to` where it
+stops), for a reference's popover (`#6.f1:p3`). Pages are a PDF's pages, a deck's slides
+or a workbook's sheets; `bad_params` for a picture, which has no text.
 **`attach.preview`** `{blob, name}` → `{path}`: a link to the stored copy under `name` in
 `<cache>/preview/`, for Quick Look and "Open". **`attach.page`** `{blob, page, edge}` →
-`{path}`: a PDF page drawn within `edge` px; `unsupported` from a host built without the
-renderer. **`attach.again`** `{blob}` → `StagedFile` ("Attach again"); `bad_params` when
-the store no longer has it. **`attach.remove`** `{blob}` → `{}` ("Remove from LOW…"): the
+`{path}`: a PDF page drawn within `edge` px (64 to 16,384), made once and kept;
+`unsupported` from a host built without the renderer, `bad_params` for a page the PDF does
+not have. **`attach.again`** `{blob}` → `StagedFile` ("Attach again"), and the file's age
+starts again so a sweep keeps it while it waits in the composer; `bad_params` ("The file is
+no longer on this computer.") when the store no longer has it. **`attach.remove`** `{blob}` → `{}` ("Remove from LOW…"): the
 store's copy and its forms go; the cards that show it get `state: "removed"` in the next
 update, and the model reads `(removed)` in its place. **`attach.usage`** → `{files, bytes,
 unused_files, unused_bytes}` and **`attach.sweep`** → `{removed, bytes}`: Settings ›
@@ -1075,7 +1090,7 @@ Rules:
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 | `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
 | `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
-| `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"), `thumb` a 512 px JPEG for an image, `state` `missing` or `removed` once the store no longer has it. A message of files alone has a cell with `text` `""`. Left out when there are none. |
+| `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"; the form of the request that sent it, which a later model change does not rewrite), `thumb` a 512 px JPEG for an image (and a PDF's first page with the renderer), `width` and `height` the stored picture's, `state` `missing` or `removed` once the store no longer has it; the cell is sent again when that changes. A message of files alone has a cell with `text` `""`. Left out when there are none. |
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 
 What `text` holds:

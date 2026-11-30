@@ -68,6 +68,36 @@ downloads.
 You can also use a GGUF you already have: `low local run ./model.gguf`, or add it with
 `low setup` or a `[[local.models]]` entry ([config.md](config.md)).
 
+### Models that read pictures
+
+A local model reads pictures, and the pages of a scanned PDF, when llama-server is started
+with its image projector (a second, smaller GGUF file, `mmproj`). Three catalog models
+have one: `internvl3-2b` (InternVL3 2B, 1.1 GB and a 0.34 GB projector), `qwen3-vl-4b`
+(Qwen3-VL 4B, 2.5 GB and 0.45 GB) and `qwen3-vl-8b` (Qwen3-VL 8B, 5.0 GB and 0.75 GB).
+`low local catalog` says "reads images" of each, and the app's Discover page has a
+`vision` filter; `low setup` offers them but never suggests one as the default.
+
+Pulling a model whose repository has a projector downloads it too: the one beside the
+model file, in the model's own quantisation where there is one, else `Q8_0`. The fit plan
+counts its size, and the projector is recorded in the model's entry:
+
+```toml
+[[local.models]]
+id = "qwen3-vl-4b"
+path = "/models/Qwen/Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q4_K_M.gguf"
+mmproj = "/models/Qwen/Qwen3-VL-4B-Instruct-GGUF/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"
+```
+
+LOW then starts the server with `--mmproj <path>`. For a GGUF you already have, add
+`mmproj = "<path>"` to its entry yourself. Removing a model and its file in the app's
+model list removes its projector too when LOW downloaded it into its models folder; a
+projector kept elsewhere is yours and stays.
+
+With a projector, a local model takes PNG and JPEG pictures at up to 1,024 px, and at most
+8 pictures in a request, a scanned PDF's pages included. Without one, a picture waits for
+a choice ("Choose another model" or "Remove") and a PDF goes as its text
+([attachments.md](attachments.md)).
+
 ## 3. Run it
 
 ```sh

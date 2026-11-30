@@ -177,12 +177,46 @@ The to-do line under the transcript ends with `…` when its steps do not fit th
   joins the running turn, after the step's tool results, instead of waiting for the turn
   to end.
 - `#` after a space, or `#6` or `#6.`, then Tab completes the handles of the conversation's
-  turns and tool results; several matches are listed, newest first. `# ` at the start of
-  a line still remembers a note.
+  turns, tool results and attached files (`#6.f1`); several matches are listed, newest
+  first. `# ` at the start of a line still remembers a note.
 - `/skills` lists the skills the session offers ([skills.md](skills.md)).
 - `/fork` copies the session as saved so far into a new one; `low --resume ID` opens it.
   `low sessions fork ID [--at ITEM]` does the same from the command line.
 - `low --profile research` starts a session of another profile ([profiles.md](profiles.md)).
+
+## Attached files
+
+Files go with the next message from a tray of lines above the message box
+([attachments.md](attachments.md) has what each kind becomes):
+
+```
+ files  1  screenshot.png   1456 × 819 · ~1.6K tok
+        2  report.pdf       PDF · 12 pages · as text · ~9.1K tok
+     !  3  scan.pdf         no text; this model does not read images    /detach 3
+> What changed between these two?
+```
+
+| Command | Does |
+|---|---|
+| `/attach <path>…` | Attaches each path; Tab completes paths, `~` works and quotes hold spaces. Alone, it lists the tray |
+| `/attach <path> --text`, `--original`, `--pages 3-5`, `--lines 1-4000`, `--tail 4000`, `--edge 1024` | Chooses how the file goes: its text, the file itself, some pages, some lines, the last lines, or a picture's long edge. On a file in the tray, it changes that file |
+| `/detach <n>`, `/detach all` | Takes files back |
+| `/files` | The files in context with their tokens, then those of earlier epochs, which are no longer sent |
+
+- `@report.pdf` in the message attaches a picture, a PDF or an Office file whole. A pasted
+  path to such a file (a file dragged onto the terminal) becomes `@path` inside the
+  project, and goes to the tray outside it.
+- A file marked `!` needs a choice, and Enter does not send while it is there: the status
+  line names the ways out ("Choose how to send scan.pdf: /attach scan.pdf --pages 1-8, or
+  /detach 3").
+- The tray and the status line write `~` where the apps write `≈`.
+- A sent message lists its files under it with their handles (`#6.f1`). No pictures are
+  drawn.
+- The app's terminal view attaches the same way, into the same store as the app.
+
+`low -p "…" --attach report.pdf` attaches to a one-shot prompt; `--attach report.pdf:3-5`
+sends pages 3 to 5. A file that cannot go stops the run before any request, with the
+reason on stderr and exit code 2.
 
 ## Approvals
 

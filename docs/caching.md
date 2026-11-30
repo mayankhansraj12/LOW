@@ -22,7 +22,11 @@ the least:
 
 Part A is the same for every project, session and day, so all of them read one entry.
 The date sits in part B, after BP1: a new day costs only part B. A one-hour entry must come
-before five-minute ones, and does. The fourth breakpoint is kept spare.
+before five-minute ones, and does. The fourth breakpoint (BP4) goes on the newest user
+message that carries an attached file, at `stable_ttl`: a conversation is re-sent with its
+files on every request, and someone who reads an answer for ten minutes then pays a cache
+read for the PDF, not a second write. It moves to a later message that brings another file
+([attachments.md](attachments.md)).
 
 ```toml
 [cache]

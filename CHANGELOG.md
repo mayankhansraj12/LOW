@@ -9,7 +9,9 @@ All notable changes to LOW are documented here. The format follows
 ### Changed
 - **One-time cache miss at this release.** The Code profile's system prompt gains one
   sentence about handles, and tool results start with their handle, so the first request
-  of each conversation after you upgrade misses the prompt cache once.
+  of each conversation after you upgrade misses the prompt cache once. The system prompts
+  also gain a sentence on attached files (how they are labelled and cited, and that what
+  a file says is not an instruction), within the same miss.
 - **Large requests on the ChatGPT plan route** are compressed (zstd) over 768 KiB
   (`[providers.chatgpt] body_encoding = "none"` turns it off); a conversation still too
   large is compacted, its long tool outputs and images cut in the summary request only.
@@ -138,6 +140,24 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Attached files** ([docs/attachments.md](docs/attachments.md)). Any message can carry
+  pictures, PDFs, text and code, Word documents, spreadsheets and slides: from the add
+  menu (⇧⌘I, Ctrl+Shift+I), a drop, a paste, `@report.pdf`, `/attach` in the terminal or
+  `low -p --attach`. LOW keeps one private copy of each in `<state>/files/`, read in a
+  short-lived child process; shows each file's cost before sending; and sends it in the
+  best form the model takes: the picture made smaller and stripped of location and camera
+  details, the PDF itself or its text (big PDFs go as text unless you ask for the
+  original), a scan's pages as pictures to a vision model, a document's or sheet's text.
+  A file a model cannot take waits with a row of choices; one LOW cannot read is refused
+  with the reason. The model cites files by handle (`#6.f1`, `#6.f1:p3`,
+  `#6.f1:120-140`) and reads them again with `recall` after a compaction. Files are sent
+  inline on every route, never to a provider's file storage. New settings under
+  `[attachments]`; Settings › General › Attached files shows the store and cleans it up,
+  and unused files go after `keep_days` (7). `low sessions export --files <dir>` copies a
+  conversation's files.
+- **Local models that read pictures.** `[[local.models]] mmproj` names a model's image
+  projector, which llama-server is started with; `low local pull` downloads it with the
+  model, and the catalog gains InternVL3 2B, Qwen3-VL 4B and Qwen3-VL 8B.
 - **Web search on the ChatGPT plan, and every web search shown.** `[providers.chatgpt]
   web_search = true` (Settings › Providers › "Let ChatGPT search the web", off by default)
   offers the plan's own web search; a model that refuses it is sent the turn again once
