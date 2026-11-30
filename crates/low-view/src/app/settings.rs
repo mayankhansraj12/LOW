@@ -271,6 +271,15 @@ const fn in_group(mut r: Row, group: &'static str) -> Row {
     r
 }
 
+/// The group of Settings › General that holds the attached-files rows (plan-attachments
+/// 7.12).
+pub const ATTACHED_FILES: &str = "Attached files";
+/// The note behind "Image detail"'s info button.
+pub const IMAGE_DETAIL_HELP: &str = "Automatic sends up to what the model reads, 2576 px on \
+     newer Claude models. Standard stops at 1568 px and uses about a third of the tokens.";
+/// The note behind "PDFs"' info button.
+pub const PDF_HELP: &str = "Automatic sends a small PDF as it is and a large one as its text.";
+
 /// The sentence under "Default view" (6.2: the terminal view's limits).
 pub const TERMINAL_LIMITS: &str = "Screen readers get the terminal view as one block of text \
      and are not told about changes; the rich view is the accessible one. Input methods, wide \
@@ -516,6 +525,69 @@ pub static ROWS: &[Row] = &[
         "Play a sound",
         BOOL,
         Store::Config("app.notify.sound"),
+    ),
+    // Attached files (plan-attachments 6.5, 7.12).
+    in_group(
+        with_default(
+            with_detail(
+                row(
+                    "attachments.image_detail",
+                    S::General,
+                    "Image detail",
+                    Control::Picker(&[
+                        c(V::Str("auto"), "Automatic"),
+                        c(V::Str("standard"), "Standard"),
+                    ]),
+                    Store::Config("attachments.image_detail"),
+                ),
+                IMAGE_DETAIL_HELP,
+            ),
+            V::Str("auto"),
+        ),
+        ATTACHED_FILES,
+    ),
+    in_group(
+        with_default(
+            with_detail(
+                row(
+                    "attachments.pdf",
+                    S::General,
+                    "PDFs",
+                    Control::Picker(&[
+                        c(V::Str("auto"), "Automatic"),
+                        c(V::Str("native"), "Always the original"),
+                        c(V::Str("text"), "Always as text"),
+                    ]),
+                    Store::Config("attachments.pdf"),
+                ),
+                PDF_HELP,
+            ),
+            V::Str("auto"),
+        ),
+        ATTACHED_FILES,
+    ),
+    in_group(
+        with_default(
+            row(
+                "attachments.strip_metadata",
+                S::General,
+                "Remove location and camera details from images",
+                BOOL,
+                Store::Config("attachments.strip_metadata"),
+            ),
+            V::Bool(true),
+        ),
+        ATTACHED_FILES,
+    ),
+    in_group(
+        row(
+            "attachments.storage",
+            S::General,
+            "Storage",
+            Control::Actions,
+            Store::None,
+        ),
+        ATTACHED_FILES,
     ),
     row(
         "general.low_command",

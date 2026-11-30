@@ -1,6 +1,8 @@
 //! Settings › General (ui-spec.md 6.4): its cards under group titles (D2-11). "Start":
 //! the default view, what LOW does when it starts, the profile new sessions start as,
-//! web search and the send key. "Notifications". "The low command" and update checks.
+//! web search and the send key. "Notifications". "Attached files" (plan-attachments
+//! 7.12): image detail, PDFs, image details removed, and the store's size with "Clean
+//! up…". "The low command" and update checks.
 //! "Skills": the skills LOW found, each with a toggle (F5-04).
 
 use super::{Page, lit, row_button, rows_of, small, subheading, table_card};
@@ -14,7 +16,13 @@ use serde_json::Value;
 /// Why "Install…" cannot run.
 pub const INSTALL_REASON: &str = "Installing the command is not built into this app yet.";
 /// The group titles of the page (D2-11).
-pub const GROUPS: [&str; 4] = ["Start", "Notifications", "The low command", "Skills"];
+pub const GROUPS: [&str; 5] = [
+    "Start",
+    "Notifications",
+    low_view::app::settings::ATTACHED_FILES,
+    "The low command",
+    "Skills",
+];
 /// What the Skills card says with none.
 pub const NO_SKILLS: &str = "No skills yet. A skill is a folder with a SKILL.md in \
      ~/.config/low/skills, or in a trusted project's .low/skills.";
@@ -51,7 +59,9 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     );
     table_card(ui, p, notify);
     super::gap(ui);
-    subheading(ui, GROUPS[2]);
+    attached_files(ui, p);
+    super::gap(ui);
+    subheading(ui, GROUPS[3]);
     Card::new().show(ui, |ui| {
         let installed = p.s.facts.low_command.clone();
         lit(ui, p.lit("general.low_command"), |ui| {
@@ -85,10 +95,112 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     skills(ui, p);
 }
 
+/// What the attached-files store holds, as the shell last read it (`Host::files_usage`):
+/// kept in the context's data, as the page has no host of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Storage {
+    pub usage: low_core::attach::StoreUsage,
+    /// "Clean up…" was confirmed: the shell sweeps the store and reads it again.
+    pub sweep: bool,
+    /// The shell has read it since the page opened.
+    pub read: bool,
+}
+
+impl Storage {
+    fn id() -> egui::Id {
+        egui::Id::unique("low-settings-storage")
+    }
+
+    /// The store's facts as last read.
+    pub fn of(ctx: &egui::Context) -> Storage {
+        ctx.data(|d| d.get_temp(Self::id())).unwrap_or_default()
+    }
+
+    pub fn put(ctx: &egui::Context, s: Storage) {
+        ctx.data_mut(|d| d.insert_temp(Self::id(), s));
+    }
+}
+
+/// "214 MB in 37 files · 12 are in no chat".
+pub fn storage_words(u: &low_core::attach::StoreUsage) -> String {
+    let fmt = low_view::format::count;
+    let files = if u.files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{} files", fmt(u.files))
+    };
+    let mut s = format!("{} in {files}", low_view::attach::size(u.bytes));
+    if u.unused_files > 0 {
+        s += &format!(
+            " · {} {} in no chat",
+            fmt(u.unused_files),
+            if u.unused_files == 1 { "is" } else { "are" }
+        );
+    }
+    s
+}
+
+/// "Attached files": image detail, PDFs, removing image details, then the store's size
+/// with "Clean up…", which asks first.
+fn attached_files(ui: &mut Ui, p: &mut Page) {
+    use crate::ui::widgets::{Dialog, DialogAction, DialogOutcome};
+    subheading(ui, GROUPS[2]);
+    let rows = rows_of(
+        Section::General,
+        &[
+            "attachments.image_detail",
+            "attachments.pdf",
+            "attachments.strip_metadata",
+        ],
+    );
+    let ctx = ui.ctx().clone();
+    let mut st = Storage::of(&ctx);
+    let ask_id = egui::Id::unique("low-settings-clean-up");
+    Card::new().show(ui, |ui| {
+        for row in &rows {
+            super::table_row(ui, p, row);
+            Card::separator(ui);
+        }
+        lit(ui, p.lit("attachments.storage"), |ui| {
+            let mut desc = SettingsRow::new("Storage");
+            if st.read {
+                desc = desc.description(storage_words(&st.usage));
+            }
+            let none = (st.usage.unused_files == 0).then_some("No file is unused.");
+            if desc.show(ui, |ui| row_button(ui, "Clean up…", none)) {
+                ctx.data_mut(|d| d.insert_temp(ask_id, true));
+            }
+        });
+    });
+    if ctx.data(|d| d.get_temp::<bool>(ask_id)).unwrap_or(false) {
+        let u = st.usage;
+        let question = format!(
+            "Remove {} {} that no chat uses ({})?",
+            low_view::format::count(u.unused_files),
+            if u.unused_files == 1 { "file" } else { "files" },
+            low_view::attach::size(u.unused_bytes)
+        );
+        match Dialog::new("low-clean-up", question)
+            .destructive()
+            .action(DialogAction::cancel("Cancel"))
+            .action(DialogAction::main("Remove"))
+            .show(&ctx, |_| ())
+        {
+            Some(DialogOutcome::Action(_)) => {
+                st.sweep = true;
+                Storage::put(&ctx, st);
+                ctx.data_mut(|d| d.remove::<bool>(ask_id));
+            }
+            Some(_) => ctx.data_mut(|d| d.remove::<bool>(ask_id)),
+            None => {}
+        }
+    }
+}
+
 /// "Skills": each skill LOW found, with where it is from and a toggle; off writes it to
 /// `[skills] disabled`.
 fn skills(ui: &mut Ui, p: &mut Page) {
-    subheading(ui, GROUPS[3]);
+    subheading(ui, GROUPS[4]);
     let list = p.model.skills.clone();
     if list.is_empty() {
         let look = look(ui);

@@ -216,6 +216,83 @@
     },
     {
       "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "Standard",
+            "value": "standard"
+          }
+        ],
+        "kind": "picker"
+      },
+      "default": "auto",
+      "detail": "Automatic sends up to what the model reads, 2576 px on newer Claude models. Standard stops at 1568 px and uses about a third of the tokens.",
+      "group": "Attached files",
+      "id": "attachments.image_detail",
+      "label": "Image detail",
+      "section": "general",
+      "store": {
+        "config": "attachments.image_detail"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "Always the original",
+            "value": "native"
+          },
+          {
+            "label": "Always as text",
+            "value": "text"
+          }
+        ],
+        "kind": "picker"
+      },
+      "default": "auto",
+      "detail": "Automatic sends a small PDF as it is and a large one as its text.",
+      "group": "Attached files",
+      "id": "attachments.pdf",
+      "label": "PDFs",
+      "section": "general",
+      "store": {
+        "config": "attachments.pdf"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "group": "Attached files",
+      "id": "attachments.strip_metadata",
+      "label": "Remove location and camera details from images",
+      "section": "general",
+      "store": {
+        "config": "attachments.strip_metadata"
+      }
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "group": "Attached files",
+      "id": "attachments.storage",
+      "label": "Storage",
+      "section": "general",
+      "store": "none"
+    },
+    {
+      "control": {
         "kind": "fact"
       },
       "id": "general.low_command",

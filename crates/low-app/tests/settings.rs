@@ -391,6 +391,24 @@ fn every_row_writes_its_key_and_value() {
             c("app.notify.sound", json!(true)),
         ),
         (
+            Section::General,
+            "attachments.image_detail",
+            vec![Pick("Image detail", "Standard")],
+            c("attachments.image_detail", json!("standard")),
+        ),
+        (
+            Section::General,
+            "attachments.pdf",
+            vec![Pick("PDFs", "Always as text")],
+            c("attachments.pdf", json!("text")),
+        ),
+        (
+            Section::General,
+            "attachments.strip_metadata",
+            vec![Toggle("Remove location and camera details from images")],
+            c("attachments.strip_metadata", json!(false)),
+        ),
+        (
             Section::Appearance,
             "theme",
             vec![Choose("high-contrast")],
