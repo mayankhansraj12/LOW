@@ -180,6 +180,7 @@ public struct LowButton: View {
             LowButtonStyle(variant, size: size, isLoading: isLoading, isActive: menuOpen)
         )
         .focusEffectDisabled()
+        .modifier(OwnFocus())
         .activatesOnEnter(activate)
         .background {
             if menuOpen, let menu {
@@ -266,7 +267,7 @@ extension View {
     public func lowButtonStyle(_ variant: ButtonVariant = .secondary, size: ButtonSize = .medium)
         -> some View
     {
-        buttonStyle(LowButtonStyle(variant, size: size)).focusEffectDisabled()
+        buttonStyle(LowButtonStyle(variant, size: size)).focusEffectDisabled().modifier(OwnFocus())
     }
 }
 
@@ -288,7 +289,10 @@ private struct ButtonChrome<Label: View>: View {
             return
                 label
                 .lowFont(small ? .small : .uiMedium, weight: a.weight ?? (small ? .medium : nil))
-                .environment(\.keycapOnFill, variant.isFilled && state.isEnabled && !isLoading)
+                .environment(
+                    \.keycapOnFill,
+                    variant.isFilled && state.isEnabled && !isLoading ? a.foreground : nil
+                )
                 .padding(.horizontal, size.padding)
                 .frame(height: LowButton.height(size, look: look))
                 .frame(minWidth: inDialog ? 72 : nil)

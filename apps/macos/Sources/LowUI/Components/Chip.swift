@@ -154,7 +154,7 @@ public struct Chip: View {
                             height: isPreset ? look.scaled(28) : look.fixed.chip, look: look)
                 }
             }
-            .buttonStyle(PressReporting())
+            .pressReporting()
             .focusEffectDisabled()
             .activatesOnEnter(action)
             .accessibility(
@@ -289,13 +289,14 @@ public struct Badge: View {
 }
 
 private struct KeycapOnFillKey: EnvironmentKey {
-    static let defaultValue = false
+    static let defaultValue: ColorRole? = nil
 }
 
 extension EnvironmentValues {
-    /// Keycaps sit on a filled button (primary, danger solid): no fill, outline and text in
-    /// the button's text colour at 75 %.
-    var keycapOnFill: Bool {
+    /// Keycaps sit on a filled button (primary, danger solid) whose text is this role: the
+    /// text in it at 70 % on a 1 pt outline of it at 25 % (design pass, bug 10: the keycap
+    /// of "Allow once" did not read).
+    var keycapOnFill: ColorRole? {
         get { self[KeycapOnFillKey.self] }
         set { self[KeycapOnFillKey.self] = newValue }
     }
@@ -318,6 +319,10 @@ public struct Keycap: View {
         self.label = .action(action)
     }
 
+    /// On a filled button: the text's and the outline's opacity of the button's text colour.
+    static let onFillText = 0.7
+    static let onFillOutline = 0.25
+
     public var body: some View {
         let height = look.scaled(18)
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
@@ -328,17 +333,19 @@ public struct Keycap: View {
             .padding(.horizontal, Tokens.Space.sp4)
             .frame(minWidth: height, minHeight: height, maxHeight: height)
             .background {
-                if onFill {
-                    shape.strokeBorder(.foreground, lineWidth: Tokens.Stroke.hairline)
+                if let onFill {
+                    shape.strokeBorder(
+                        look.color(onFill).opacity(Keycap.onFillOutline),
+                        lineWidth: Tokens.Stroke.hairline)
                 } else {
                     shape.fill(look.color(.background))
                     shape.strokeBorder(look.color(.border), lineWidth: Tokens.Stroke.hairline)
                 }
             }
             .foregroundStyle(
-                onFill ? AnyShapeStyle(.foreground) : AnyShapeStyle(look.color(.textMuted))
+                onFill.map { look.color($0).opacity(Keycap.onFillText) }
+                    ?? look.color(.textMuted)
             )
-            .opacity(onFill ? 0.75 : 1)
             .accessibilityHidden(true)
     }
 }

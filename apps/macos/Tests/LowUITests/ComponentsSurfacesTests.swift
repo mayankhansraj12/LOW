@@ -234,4 +234,22 @@ struct ComponentsSurfacesTests {
         #expect(tooltip.width <= Tokens.Layout.tooltipMaxW)
         #expect(EmptyState.textWidth == 360)
     }
+
+    /// Design pass, bug 9: a control reads its own focus (`OwnFocus`), never the focus of a
+    /// focusable ancestor such as the approval card, so a focused card does not ring every
+    /// button in it. Bug 10: a keycap on a filled button is its text colour at 70 % on an
+    /// outline of it at 25 %.
+    @Test("a focused card does not light its buttons, and a keycap on a fill reads")
+    func aFocusedCardDoesNotLightItsButtons() {
+        typealias I = Interactive<EmptyView>
+        #expect(!I.showsFocus(own: false, forced: false, enabled: true))
+        #expect(I.showsFocus(own: true, forced: false, enabled: true))
+        #expect(I.showsFocus(own: false, forced: true, enabled: true))
+        #expect(!I.showsFocus(own: true, forced: false, enabled: false))
+        #expect(EnvironmentValues().controlFocused == false)
+        #expect(Keycap.onFillText == 0.7 && Keycap.onFillOutline == 0.25)
+        #expect(EnvironmentValues().keycapOnFill == nil)
+        let button = LowButton("Allow once", variant: .primary, keycap: .allowOnce) {}
+        #expect(ImageRenderer(content: button.environment(\.look, Look())).nsImage != nil)
+    }
 }
