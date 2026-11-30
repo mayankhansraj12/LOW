@@ -7,7 +7,6 @@
 workspace
 plan
 review
-models
 usage
 onboarding
 settings-providers

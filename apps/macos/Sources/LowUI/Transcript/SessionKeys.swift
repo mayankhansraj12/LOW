@@ -37,17 +37,21 @@ enum SessionKeys {
 struct SessionKeyMonitor: NSViewRepresentable {
     let keymap: Keymap
     let handle: @MainActor (SessionRequest) -> Void
+    /// A screen kept hidden (L-04) is disabled: its keys stay with the shown one.
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
         view.keymap = keymap
         view.handle = handle
+        view.isActive = isEnabled
         return view
     }
 
     func updateNSView(_ view: MonitorView, context: Context) {
         view.keymap = keymap
         view.handle = handle
+        view.isActive = isEnabled
     }
 
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
@@ -57,6 +61,7 @@ struct SessionKeyMonitor: NSViewRepresentable {
     final class MonitorView: NSView {
         var keymap = Keymap()
         var handle: (@MainActor (SessionRequest) -> Void)?
+        var isActive = true
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -68,7 +73,8 @@ struct SessionKeyMonitor: NSViewRepresentable {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 let taken = MainActor.assumeIsolated { () -> Bool in
-                    guard let self, let window = self.window, event.window === window,
+                    guard let self, self.isActive, let window = self.window,
+                        event.window === window,
                         let chord = KeyChord(event: event),
                         let request = SessionKeys.request(
                             chord, keymap: self.keymap,

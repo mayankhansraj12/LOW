@@ -100,13 +100,15 @@ public struct ApprovalsView: View {
 public struct ApprovalWindowKeys: View {
     let model: ApprovalsModel
     @Environment(\.keymap) private var keymap
+    /// A screen kept hidden (L-04) is disabled: it watches no keys.
+    @Environment(\.isEnabled) private var isEnabled
 
     public init(model: ApprovalsModel) {
         self.model = model
     }
 
     public var body: some View {
-        if model.current != nil {
+        if model.current != nil, isEnabled {
             ApprovalKeyMonitor(keymap: keymap) { [model] key, context in
                 model.key(key, context)
             }

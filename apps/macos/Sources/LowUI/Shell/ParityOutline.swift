@@ -456,52 +456,11 @@ public enum ParityOutline {
     }
 
     /// The model manager: the sidebar toggle, the title and the view switch, then the
-    /// view: the machine card, the model cards with their fit chips, bars and buttons.
+    /// view, as `ModelsOutline.parity` nests it.
     @MainActor static func models(_ model: ModelsModel, sidebar: Bool) -> [Line] {
-        var out = nested(ModelsOutline.head(model, sidebar: sidebar))
-        if let summary = model.machine, !model.isLooking, !summary.serverMissing {
-            out.append(Line(depth: 0, role: "group", name: A11y.thisComputer))
-            out.append(Line(depth: 0, role: "button", name: ModelsWords.checkAgain))
-        } else {
-            out += kept(ModelsOutline.machine(model.machine, looking: model.isLooking))
+        ModelsOutline.parity(model, sidebar: sidebar).map {
+            Line(depth: $0.depth, role: canonical($0.descriptor.role), name: $0.descriptor.name)
         }
-        guard model.overview != nil else { return out }
-        func cards(_ cards: [ModelsModel.Card]) {
-            for card in cards {
-                out.append(Line(depth: 0, role: "group", name: A11y.modelCard(card.id)))
-                if card.state == .stopped {
-                    out.append(Line(depth: 1, role: "text", name: FitVerdict(card.fit).word))
-                }
-                for action in card.actions {
-                    out.append(Line(depth: 1, role: "button", name: action.label))
-                }
-                if let memory = card.memory {
-                    out.append(
-                        Line(
-                            depth: 1, role: "image",
-                            name: FitBar.descriptor(MemoryPlan(memory)).name))
-                }
-            }
-        }
-        switch model.tab {
-        case .library:
-            for d in model.activeDownloads { out += kept(ModelsOutline.download(d)) }
-            let installed = model.installedCards
-            if installed.isEmpty {
-                out += kept(ModelsOutline.empty(.installed))
-            } else {
-                cards(installed)
-                out.append(Line(depth: 0, role: "button", name: ModelsWords.addFromHuggingFace))
-                out.append(Line(depth: 0, role: "button", name: ModelsWords.addFile))
-            }
-            cards(model.runningCards)
-        case .discover, .activity:
-            let skip =
-                ModelsOutline.head(model).count
-                + ModelsOutline.machine(model.machine, looking: model.isLooking).count
-            out += kept(Array(ModelsOutline.page(model).dropFirst(skip)))
-        }
-        return out
     }
 
     /// First run (6.3): the stepper and "Skip for now", then the step.

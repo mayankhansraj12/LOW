@@ -209,7 +209,9 @@ struct ComponentsStatusTests {
         #expect(
             FitBar.total(over)
                 == "needs 11.2 GB, 616 MB more than this computer has for models")
-        #expect(FitBar.parts(plan).map(\.role) == [.accent, .user, .tool])
+        #expect(FitBar.parts(plan).map(\.role) == [.accent, .text, .text])
+        #expect(FitBar.parts(plan).map(\.opacity) == [1, 0.65, 0.5])
+        #expect(FitBar.parts(plan, isLive: false).map(\.role) == [.text, .text, .text])
         let empty = MemoryPlan(weightsMb: 0, kvCacheMb: 0, computeMb: 0, budgetMb: 0)
         #expect(FitBar.segmentWidths(empty, width: 100) == [0, 0, 0])
         let full = try #require(renderedSize(FitBar(plan).frame(width: 420), Look()))

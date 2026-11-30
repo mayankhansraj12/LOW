@@ -22,6 +22,9 @@ import SwiftUI
     /// The last scroll sample a transcript measured, and the transcript it came from.
     public private(set) var sample: ScrollSample?
     public private(set) var sampled: ObjectIdentifier?
+    /// The last sample of each transcript: a kept screen shown again (L-04) measures no new
+    /// one, its rows and scroll being as it left them.
+    public private(set) var sampleBy: [ObjectIdentifier: ScrollSample] = [:]
     /// The rows laid out now, by transcript.
     public private(set) var liveBy: [ObjectIdentifier: Set<Int>] = [:]
     /// The rows whose views were made since `restart`, by transcript.
@@ -52,6 +55,7 @@ import SwiftUI
     func measured(_ sample: ScrollSample, in transcript: ObjectIdentifier) {
         self.sample = sample
         sampled = transcript
+        sampleBy[transcript] = sample
     }
 
     func appeared(_ id: Int, in transcript: ObjectIdentifier) {

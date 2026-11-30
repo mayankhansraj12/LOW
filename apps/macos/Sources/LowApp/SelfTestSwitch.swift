@@ -99,6 +99,10 @@ extension SelfTest {
         let big = samples.filter { $0.name == Self.switchBiggest }
             .map { $0.frameMs ?? .infinity }.sorted()
         switchMs = big.isEmpty ? nil : big[big.count / 2]
+        // Back to a kept screen (L-04): the median of the warm switches to the biggest.
+        let back = samples.filter { $0.name == Self.switchBiggest && $0.warm }
+            .map { $0.frameMs ?? .infinity }.sorted()
+        switchBackMs = back.isEmpty ? nil : back[back.count / 2]
         switchReparsed = samples.filter(\.warm).map(\.reparsed).reduce(0, +)
         if let failed = samples.first(where: { $0.frameMs == nil }) {
             return SelfTestCase(
@@ -137,7 +141,7 @@ extension SelfTest {
                 guard shown == nil, let target, let lastRow,
                     probe.liveBy[target]?.contains(lastRow) == true
                         || probe.madeBy[target]?.contains(lastRow) == true,
-                    probe.sampled == target, let s = probe.sample,
+                    let s = probe.sampleBy[target],
                     s.distanceFromEnd <= 1, s.viewHeight > 0
                 else { return }
                 shown = now
