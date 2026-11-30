@@ -265,12 +265,12 @@ fn each_button_sends_the_exact_op() {
     decided(&mut h, 1, true);
     assert!(h.query_by_label("Allow once").is_none(), "the card is gone");
 
-    // Always allow, for this session and for this project.
+    // The pattern, for this session and for this project.
     for (id, item, decision) in [
-        (2, "For this session", Decision::AllowSession),
+        (2, "This pattern: edit(tests/*)", Decision::AllowSession),
         (
             3,
-            "For this project · saved to .low/settings.toml",
+            "This pattern, for this project · saved to .low/settings.toml",
             Decision::AllowProject,
         ),
     ] {
@@ -681,7 +681,7 @@ fn an_approval_offers_exactly_its_scopes_in_words() {
     h.run();
     for item in [
         "This pattern: bash(cargo test*)",
-        "Allow every bash call this session",
+        "Every bash command, this session",
         "This pattern, for this project · saved to .low/settings.toml",
     ] {
         assert!(
@@ -689,7 +689,7 @@ fn an_approval_offers_exactly_its_scopes_in_words() {
             "{item}"
         );
     }
-    h.get_by_role_and_label(Role::MenuItem, "Allow every bash call this session")
+    h.get_by_role_and_label(Role::MenuItem, "Every bash command, this session")
         .click();
     h.run();
     assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowTool)]);
@@ -709,7 +709,7 @@ fn an_approval_offers_exactly_its_scopes_in_words() {
     let b = button(&h, "Allow for this session");
     assert_eq!(
         b.value().as_deref(),
-        Some("Allow every bash call this session")
+        Some("Allow every bash command this session")
     );
     b.click();
     h.run();
@@ -724,4 +724,76 @@ fn an_approval_offers_exactly_its_scopes_in_words() {
     assert!(h.query_by_label(why).is_some());
     press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
     assert!(h.state().sink.take().is_empty());
+}
+
+/// The card's actions flow (ui-spec.md 5.21, plan-design-pass 2.3): at a 430 wide column
+/// every button is whole and inside the card, none overlaps another, the scope button
+/// says its scope in words and is at least 160 wide, and Stop turn is at the right.
+#[test]
+fn approval_buttons_flow_at_430() {
+    for width in [430.0, 560.0, 1000.0] {
+        let mut h = harness_with(width);
+        h.run();
+        arrive(&mut h, edit(1, Some("edit(tests/*)")));
+        let card = h
+            .get_by_role_and_label(Role::Group, "Approval needed: edit tests/parser.rs")
+            .rect();
+        let rects: Vec<egui::Rect> = [
+            button(&h, "Allow once").rect(),
+            button(&h, "Always allow").rect(),
+            button(&h, "Deny").rect(),
+            button(&h, "Stop turn").rect(),
+        ]
+        .into();
+        for (i, r) in rects.iter().enumerate() {
+            assert!(
+                card.left() <= r.left() && r.right() <= card.right(),
+                "{width}: button {i} at {r:?} is inside the card {card:?}"
+            );
+            for o in &rects[i + 1..] {
+                assert!(
+                    !r.intersects(o.shrink(0.5)),
+                    "{width}: {r:?} overlaps {o:?}"
+                );
+            }
+        }
+        assert!(rects[1].width() >= 160.0, "{width}: the scope button");
+        // Stop turn sits at the right of its row.
+        assert!(rects[3].right() >= card.right() - 13.0, "{width}");
+        if width == 430.0 {
+            assert!(
+                rects[2].top() > rects[0].top(),
+                "Deny… flows onto a second row"
+            );
+        }
+        if width == 1000.0 {
+            assert_eq!(rects[3].top(), rects[0].top(), "one row");
+        }
+    }
+}
+
+/// The scope button names the default scope in the shared words (ui-spec.md 5.21): an
+/// edit's pattern is "Allow edits in tests/ for this session", a command's "Allow cargo
+/// test for this session"; T takes the whole tool when offered.
+#[test]
+fn the_scope_button_says_the_shared_words() {
+    use low_types::ApprovalScope as S;
+    let mut h = harness();
+    h.run();
+    let mut r = edit(1, None);
+    r.risk.clear();
+    r.scopes = vec![S::Once, S::Rule, S::Tool];
+    r.rules = vec!["edit(tests/*)".into()];
+    arrive(&mut h, r);
+    assert_eq!(
+        button(&h, "Allow for this session").value().as_deref(),
+        Some("Allow edits in tests/ for this session")
+    );
+    // T, with focus on the card: every edit, this session.
+    assert!(
+        h.get_by_role_and_label(Role::Group, "Approval needed: edit tests/parser.rs")
+            .is_focused()
+    );
+    press(&mut h, Modifiers::NONE, Key::T);
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowTool)]);
 }
