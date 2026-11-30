@@ -32,11 +32,13 @@ public enum TranscriptFormat {
         return "\(round(tokPerS)) tok/s"
     }
 
-    /// Elapsed time on a clock, from whole seconds: `0:42`, `12:05`, `1:02:05`.
+    /// Elapsed time, from whole seconds: on a clock below an hour (`0:42`, `12:05`), then in
+    /// words with the minutes floored (`1 h`, `1 h 2 min`), as `low_view::format::elapsed`.
     public static func elapsed(_ secs: Double) -> String {
         let s = Int(max(0, secs).rounded(.down))
         if s < 3600 { return "\(s / 60):\(two(s % 60))" }
-        return "\(s / 3600):\(two(s / 60 % 60)):\(two(s % 60))"
+        let (h, m) = (s / 3600, s / 60 % 60)
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
     /// How long something took, from milliseconds: `3.2 s` below a minute, then `1:05`.

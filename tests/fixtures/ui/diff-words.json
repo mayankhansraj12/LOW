@@ -1,0 +1,155 @@
+{
+  "about": "The changed words of a removed line and the added line it pairs with (ui-spec.md 5.23, plan-design-pass 1.7): low_view::format::word_marks and LowModels/Inspector/DiffWords.swift both match it. Tokens are runs of [A-Za-z0-9_], runs of white space and every other character alone, compared by longest common subsequence (ties: equal tokens match, else the old token is left out when that keeps the subsequence as long). `old` and `new` are UTF-8 byte ranges [start, end] of the marks, without white space at their ends; none at all when more than 60 % of either line's characters that are not white space changed, or nothing did. Outputs are written by low_view's diff_words_json test (LOW_BLESS=1).",
+  "cases": [
+    {
+      "name": "two words swap places",
+      "new": "        kinds(&toks), vec![Ident, Comment, Newline, Ident]",
+      "new_marks": [
+        [
+          43,
+          50
+        ],
+        [
+          52,
+          57
+        ]
+      ],
+      "new_words": [
+        "Newline",
+        "Ident"
+      ],
+      "old": "        kinds(&toks), vec![Ident, Comment, Ident, Newline]",
+      "old_marks": [
+        [
+          43,
+          48
+        ],
+        [
+          50,
+          57
+        ]
+      ],
+      "old_words": [
+        "Ident",
+        "Newline"
+      ]
+    },
+    {
+      "name": "one call renamed",
+      "new": "        let tok = self.scan()?;",
+      "new_marks": [
+        [
+          23,
+          27
+        ]
+      ],
+      "new_words": [
+        "scan"
+      ],
+      "old": "        let tok = self.next()?;",
+      "old_marks": [
+        [
+          23,
+          27
+        ]
+      ],
+      "old_words": [
+        "next"
+      ]
+    },
+    {
+      "name": "an argument added",
+      "new": "    foo(a, b)",
+      "new_marks": [
+        [
+          9,
+          12
+        ]
+      ],
+      "new_words": [
+        ", b"
+      ],
+      "old": "    foo(a)",
+      "old_marks": [],
+      "old_words": []
+    },
+    {
+      "name": "nothing changed",
+      "new": "let x = 1;",
+      "new_marks": [],
+      "new_words": [],
+      "old": "let x = 1;",
+      "old_marks": [],
+      "old_words": []
+    },
+    {
+      "name": "only white space changed",
+      "new": "let x = 1;",
+      "new_marks": [],
+      "new_words": [],
+      "old": "let  x = 1;",
+      "old_marks": [],
+      "old_words": []
+    },
+    {
+      "name": "most of the line changed",
+      "new": "    return Some(tok);",
+      "new_marks": [],
+      "new_words": [],
+      "old": "    self.skip_trivia();",
+      "old_marks": [],
+      "old_words": []
+    },
+    {
+      "name": "a letter with an accent",
+      "new": "let s = \"hello\";",
+      "new_marks": [
+        [
+          9,
+          14
+        ]
+      ],
+      "new_words": [
+        "hello"
+      ],
+      "old": "let s = \"héllo\";",
+      "old_marks": [
+        [
+          9,
+          15
+        ]
+      ],
+      "old_words": [
+        "héllo"
+      ]
+    },
+    {
+      "name": "a number and an operator",
+      "new": "if n >= 12 {",
+      "new_marks": [
+        [
+          6,
+          7
+        ],
+        [
+          8,
+          10
+        ]
+      ],
+      "new_words": [
+        "=",
+        "12"
+      ],
+      "old": "if n > 10 {",
+      "old_marks": [
+        [
+          7,
+          9
+        ]
+      ],
+      "old_words": [
+        "10"
+      ]
+    }
+  ]
+}

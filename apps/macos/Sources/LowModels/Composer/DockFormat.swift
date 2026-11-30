@@ -91,11 +91,13 @@ public enum StatusFormat {
         return "$\(cents / 100)." + pad(cents % 100, 2)
     }
 
-    /// Elapsed time on a clock, from whole seconds: `0:42`, `12:05`, `1:02:05`.
+    /// Elapsed time, from whole seconds: on a clock below an hour (`0:42`, `12:05`), then in
+    /// words with the minutes floored (`1 h`, `1 h 2 min`), as `low_view::format::elapsed`.
     public static func elapsed(_ secs: Double) -> String {
         let s = secs.isFinite ? Int(min(max(secs, 0), 1e12).rounded(.down)) : 0
         if s < 3600 { return "\(s / 60):" + pad(s % 60, 2) }
-        return "\(s / 3600):" + pad(s / 60 % 60, 2) + ":" + pad(s % 60, 2)
+        let (h, m) = (s / 3600, s / 60 % 60)
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 
     private enum Estimate {

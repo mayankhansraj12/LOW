@@ -1,0 +1,532 @@
+{
+  "about": "How a diff line is laid out for a width (ui-spec.md 5.23, plan-design-pass 1.7): low_view::format::{cell_width, common_indent, wrap_code} and LowModels/Inspector/DiffWrap.swift both match it. `widths`: the columns of a text (a tab 4, a combining mark 0, a wide character 2). `indents`: common_indent of a hunk's code lines, the smallest indent of the lines that are not blank when it is at least 4 columns, else 0. `cases`: wrap_code(text, cols, trim, max_rows) as rows [start, end, indent, cut] of UTF-8 byte offsets, the row's indent in columns and whether it is the cut last row; `shown` is each row's text, for reading. Outputs are written by low_view's diff_wrap_json test (LOW_BLESS=1).",
+  "cases": [
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "a line that fits is one row",
+      "rows": [
+        [
+          0,
+          27,
+          0,
+          false
+        ]
+      ],
+      "shown": [
+        "    let tok = self.scan()?;"
+      ],
+      "text": "    let tok = self.scan()?;",
+      "trim": 0
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "the wireframe's comment, at 360",
+      "rows": [
+        [
+          0,
+          37,
+          0,
+          false
+        ],
+        [
+          38,
+          70,
+          8,
+          false
+        ],
+        [
+          71,
+          93,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "    // scan() skips trivia once, so a",
+        "comment that ends a chunk is not",
+        "skipped a second time."
+      ],
+      "text": "    // scan() skips trivia once, so a comment that ends a chunk is not skipped a second time.",
+      "trim": 0
+    },
+    {
+      "cols": 34,
+      "max_rows": 6,
+      "name": "a signature at 300 breaks after white space",
+      "rows": [
+        [
+          0,
+          29,
+          0,
+          false
+        ],
+        [
+          30,
+          45,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "    pub fn next(&mut self) ->",
+        "Option<Token> {"
+      ],
+      "text": "    pub fn next(&mut self) -> Option<Token> {",
+      "trim": 0
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "a method chain breaks before its dots, with the trim",
+      "rows": [
+        [
+          4,
+          40,
+          0,
+          false
+        ],
+        [
+          40,
+          72,
+          8,
+          false
+        ],
+        [
+          72,
+          106,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "    let tokens = self.lexer.tokens()",
+        ".filter(|t| !t.is_trivia()).map(",
+        "|t| t.kind()).collect::<Vec<_>>();"
+      ],
+      "text": "        let tokens = self.lexer.tokens().filter(|t| !t.is_trivia()).map(|t| t.kind()).collect::<Vec<_>>();",
+      "trim": 4
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "after a comma or an open bracket",
+      "rows": [
+        [
+          4,
+          44,
+          0,
+          false
+        ],
+        [
+          45,
+          76,
+          8,
+          false
+        ],
+        [
+          77,
+          83,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "    assert_eq!(kinds(&toks), vec![Ident,",
+        "Comment, Ident, Newline, Ident,",
+        "Eof]);"
+      ],
+      "text": "        assert_eq!(kinds(&toks), vec![Ident, Comment, Ident, Newline, Ident, Eof]);",
+      "trim": 4
+    },
+    {
+      "cols": 30,
+      "max_rows": 6,
+      "name": "no break point: hard breaks at the limit",
+      "rows": [
+        [
+          4,
+          19,
+          0,
+          false
+        ],
+        [
+          19,
+          45,
+          4,
+          false
+        ],
+        [
+          45,
+          71,
+          4,
+          false
+        ],
+        [
+          71,
+          83,
+          4,
+          false
+        ]
+      ],
+      "shown": [
+        "https://example",
+        ".com/a/very/long/path/that",
+        "/has/no/spaces/at/all/in/i",
+        "t/index.html"
+      ],
+      "text": "    https://example.com/a/very/long/path/that/has/no/spaces/at/all/in/it/index.html",
+      "trim": 4
+    },
+    {
+      "cols": 24,
+      "max_rows": 6,
+      "name": "a break in the first third of the row is ignored",
+      "rows": [
+        [
+          0,
+          24,
+          0,
+          false
+        ],
+        [
+          24,
+          44,
+          4,
+          false
+        ],
+        [
+          44,
+          57,
+          4,
+          false
+        ]
+      ],
+      "shown": [
+        "a, bbbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbbbbbbbbb",
+        "bbbbbbbbbbbbb"
+      ],
+      "text": "a, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "trim": 0
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "a minified line stops at six rows, the last cut",
+      "rows": [
+        [
+          0,
+          40,
+          0,
+          false
+        ],
+        [
+          40,
+          75,
+          4,
+          false
+        ],
+        [
+          75,
+          109,
+          4,
+          false
+        ],
+        [
+          109,
+          146,
+          4,
+          false
+        ],
+        [
+          146,
+          184,
+          4,
+          false
+        ],
+        [
+          184,
+          221,
+          4,
+          true
+        ]
+      ],
+      "shown": [
+        "var a=function(b){return b.map(function(",
+        "c){return c*2}).filter(function(d){",
+        "return d>4}).reduce(function(e,f){",
+        "return e+f},0)};var g=a([1,2,3,4,5,6,",
+        "7,8,9,10]);console.log(g);var h=a([11,",
+        "12,13,14,15,16,17,18,19,20]);console."
+      ],
+      "text": "var a=function(b){return b.map(function(c){return c*2}).filter(function(d){return d>4}).reduce(function(e,f){return e+f},0)};var g=a([1,2,3,4,5,6,7,8,9,10]);console.log(g);var h=a([11,12,13,14,15,16,17,18,19,20]);console.log(h);var i=a([21,22,23]);console.log(i);",
+      "trim": 0
+    },
+    {
+      "cols": 34,
+      "max_rows": 6,
+      "name": "tabs are four columns",
+      "rows": [
+        [
+          1,
+          29,
+          0,
+          false
+        ],
+        [
+          29,
+          50,
+          8,
+          false
+        ],
+        [
+          51,
+          63,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "\tif let Some(tok) = self.buf",
+        ".pop_front() { return",
+        "Some(tok); }"
+      ],
+      "text": "\t\tif let Some(tok) = self.buf.pop_front() { return Some(tok); }",
+      "trim": 4
+    },
+    {
+      "cols": 24,
+      "max_rows": 6,
+      "name": "wide characters take two columns",
+      "rows": [
+        [
+          0,
+          18,
+          0,
+          false
+        ],
+        [
+          19,
+          41,
+          8,
+          false
+        ],
+        [
+          41,
+          65,
+          8,
+          false
+        ],
+        [
+          65,
+          73,
+          8,
+          false
+        ]
+      ],
+      "shown": [
+        "    let greeting =",
+        "\"こんにちは世界",
+        "、元気ですか、今",
+        "日は\";"
+      ],
+      "text": "    let greeting = \"こんにちは世界、元気ですか、今日は\";",
+      "trim": 0
+    },
+    {
+      "cols": 30,
+      "max_rows": 6,
+      "name": "a combining mark takes none",
+      "rows": [
+        [
+          4,
+          37,
+          0,
+          false
+        ],
+        [
+          38,
+          61,
+          4,
+          false
+        ]
+      ],
+      "shown": [
+        "let name = \"Renée Zoë André",
+        "José Noël Chloé\";"
+      ],
+      "text": "    let name = \"Renée Zoë André José Noël Chloé\";",
+      "trim": 4
+    },
+    {
+      "cols": 30,
+      "max_rows": 6,
+      "name": "the hang is at most half the width",
+      "rows": [
+        [
+          0,
+          29,
+          0,
+          false
+        ],
+        [
+          29,
+          44,
+          15,
+          false
+        ],
+        [
+          45,
+          60,
+          15,
+          false
+        ],
+        [
+          60,
+          75,
+          15,
+          false
+        ],
+        [
+          75,
+          77,
+          15,
+          false
+        ]
+      ],
+      "shown": [
+        "                        call(",
+        "first_argument,",
+        "second_argument",
+        ", third_argumen",
+        "t)"
+      ],
+      "text": "                        call(first_argument, second_argument, third_argument)",
+      "trim": 0
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "a blank line",
+      "rows": [
+        [
+          0,
+          0,
+          0,
+          false
+        ]
+      ],
+      "shown": [
+        ""
+      ],
+      "text": "",
+      "trim": 4
+    },
+    {
+      "cols": 42,
+      "max_rows": 6,
+      "name": "white space only, trimmed",
+      "rows": [
+        [
+          4,
+          4,
+          0,
+          false
+        ]
+      ],
+      "shown": [
+        ""
+      ],
+      "text": "        ",
+      "trim": 4
+    },
+    {
+      "cols": 30,
+      "max_rows": 1,
+      "name": "one row allowed: cut",
+      "rows": [
+        [
+          0,
+          29,
+          0,
+          true
+        ]
+      ],
+      "shown": [
+        "    let tokens = self.lexer.t"
+      ],
+      "text": "    let tokens = self.lexer.tokens().filter(|t| !t.is_trivia());",
+      "trim": 0
+    }
+  ],
+  "indents": [
+    {
+      "indent": 8,
+      "lines": [
+        "        let a = 1;",
+        "            let b = 2;",
+        "",
+        "        }"
+      ]
+    },
+    {
+      "indent": 0,
+      "lines": [
+        "  a",
+        "    b"
+      ]
+    },
+    {
+      "indent": 8,
+      "lines": [
+        "\t\tif x {",
+        "\t\t\ty();",
+        "\t\t}"
+      ]
+    },
+    {
+      "indent": 0,
+      "lines": [
+        "    ",
+        "",
+        ""
+      ]
+    },
+    {
+      "indent": 0,
+      "lines": [
+        "pub fn next() {",
+        "    x",
+        "}"
+      ]
+    }
+  ],
+  "widths": [
+    {
+      "cols": 10,
+      "text": "let x = 1;"
+    },
+    {
+      "cols": 5,
+      "text": "\tx"
+    },
+    {
+      "cols": 3,
+      "text": "été"
+    },
+    {
+      "cols": 10,
+      "text": "こんにちは"
+    },
+    {
+      "cols": 5,
+      "text": "😀 ok"
+    },
+    {
+      "cols": 0,
+      "text": ""
+    }
+  ]
+}

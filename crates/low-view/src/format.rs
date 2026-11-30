@@ -140,13 +140,18 @@ pub fn money(usd: f64) -> String {
 // ---------------------------------------------------------------------------------------
 // Time
 
-/// Elapsed time on a clock, from whole seconds: `0:42`, `12:05`, `1:02:05`.
+/// Elapsed time, from whole seconds: on a clock below an hour (`0:42`, `12:05`), then in
+/// words with the minutes floored (`1 h`, `1 h 2 min`, `62 h 46 min`): a clock with hours
+/// reads as a time of day.
 pub fn elapsed(secs: f64) -> String {
     let s = secs.max(0.0).floor() as u64;
     if s < 3600 {
         format!("{}:{:02}", s / 60, s % 60)
     } else {
-        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        match (s / 3600, s / 60 % 60) {
+            (h, 0) => format!("{h} h"),
+            (h, m) => format!("{h} h {m} min"),
+        }
     }
 }
 
@@ -945,6 +950,349 @@ pub fn diff_is_binary(unified: &str) -> bool {
         .any(|l| l.starts_with("Binary files ") || l.starts_with("GIT binary patch"))
 }
 
+// ---------------------------------------------------------------------------------------
+// Code laid out for a width (ui-spec.md 5.23)
+//
+// Both apps break a diff line at the same column: `tests/fixtures/ui/diff-wrap.json` and
+// `diff-words.json` pin these, and `LowModels/Inspector/DiffWrap.swift` and
+// `DiffWords.swift` are their ports. Offsets are UTF-8 byte offsets; widths are columns
+// of the code font's advance.
+
+/// The columns a tab takes.
+pub const TAB_COLS: u16 = 4;
+/// Shared indentation is trimmed only when it is at least this many columns.
+pub const TRIM_MIN: u16 = 4;
+/// Continuation rows start this many columns deeper than the line's own indent.
+pub const HANG: u16 = 4;
+
+/// Characters that take no column: combining marks, zero-width spaces and joiners,
+/// variation selectors. Inclusive ranges of scalar values.
+pub const ZERO_WIDTH: [(u32, u32); 14] = [
+    (0x0300, 0x036F),
+    (0x0483, 0x0489),
+    (0x0591, 0x05BD),
+    (0x0610, 0x061A),
+    (0x064B, 0x065F),
+    (0x0E31, 0x0E31),
+    (0x0E34, 0x0E3A),
+    (0x1AB0, 0x1AFF),
+    (0x1DC0, 0x1DFF),
+    (0x200B, 0x200F),
+    (0x20D0, 0x20FF),
+    (0xFE00, 0xFE0F),
+    (0xFE20, 0xFE2F),
+    (0xE0100, 0xE01EF),
+];
+
+/// Characters that take two columns: East Asian wide and fullwidth, and the emoji blocks.
+pub const WIDE: [(u32, u32); 15] = [
+    (0x1100, 0x115F),
+    (0x2E80, 0x303E),
+    (0x3041, 0x33FF),
+    (0x3400, 0x4DBF),
+    (0x4E00, 0x9FFF),
+    (0xA000, 0xA4CF),
+    (0xAC00, 0xD7A3),
+    (0xF900, 0xFAFF),
+    (0xFE30, 0xFE4F),
+    (0xFF00, 0xFF60),
+    (0xFFE0, 0xFFE6),
+    (0x1F300, 0x1F64F),
+    (0x1F900, 0x1F9FF),
+    (0x20000, 0x2FFFD),
+    (0x30000, 0x3FFFD),
+];
+
+/// The columns a character takes, as on the terminal grid: a tab [`TAB_COLS`], a
+/// [`ZERO_WIDTH`] character 0, a [`WIDE`] one 2, anything else 1.
+pub fn cell_width(c: char) -> u16 {
+    if c == '\t' {
+        return TAB_COLS;
+    }
+    let u = u32::from(c);
+    let within = |table: &[(u32, u32)]| table.iter().any(|&(a, b)| (a..=b).contains(&u));
+    if within(&ZERO_WIDTH) {
+        0
+    } else if within(&WIDE) {
+        2
+    } else {
+        1
+    }
+}
+
+/// The columns `text` takes.
+pub fn text_width(text: &str) -> u16 {
+    text.chars()
+        .fold(0u16, |n, c| n.saturating_add(cell_width(c)))
+}
+
+/// The columns of a line's leading spaces and tabs.
+fn indent_of(line: &str) -> u16 {
+    text_width(&line[..line.len() - line.trim_start_matches([' ', '\t']).len()])
+}
+
+/// The shared indentation to trim from a hunk's lines at a narrow width: the smallest
+/// leading white space of its lines that are not blank, in columns, when it is at least
+/// [`TRIM_MIN`]; else 0. The lines are the code only, without the `+`, `-` or space of the
+/// diff.
+pub fn common_indent<'a>(lines: impl IntoIterator<Item = &'a str>) -> u16 {
+    let least = lines
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(indent_of)
+        .min()
+        .unwrap_or(0);
+    if least >= TRIM_MIN { least } else { 0 }
+}
+
+/// One visual row of a wrapped line: the bytes `start..end` of the line, drawn `indent`
+/// columns into the code column. `cut`: the line goes on past this, its last row ([`wrap_code`]'s
+/// `max_rows`), which ends in "…".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct WrapRow {
+    pub start: usize,
+    pub end: usize,
+    pub indent: u16,
+    pub cut: bool,
+}
+
+/// A line of code as rows of at most `cols` columns (ui-spec.md 5.23), after `trim`
+/// columns of its leading white space are taken off ([`common_indent`]):
+///
+/// - The first row starts after the trim, with the rest of the line's own indent (`lead`)
+///   drawn as it is, at indent 0. Continuation rows are drawn at `hang = min(lead + 4,
+///   cols / 2)`, so each holds `cols - hang` columns.
+/// - A row ends at the last break point at or before its limit: after white space, after
+///   one of `, ; ( [ {`, or before a `.` that a letter or `_` follows. A break point in the
+///   first third of the row (its columns × 3 < its limit) is ignored. With none, the row
+///   breaks hard at the limit, and always holds at least one character.
+/// - White space at a break is not drawn: a row's end leaves it out and the next row
+///   starts after it.
+/// - At most `max_rows` rows (at least 1). When the line needs more, the last one holds
+///   at most its limit less one column, for the "…", and is `cut`.
+///
+/// A blank line, or one that fits, is one row.
+pub fn wrap_code(text: &str, cols: u16, trim: u16, max_rows: u8) -> Vec<WrapRow> {
+    let cols = cols.max(1);
+    let max_rows = usize::from(max_rows.max(1));
+    let mut start = 0;
+    let mut trimmed = 0u16;
+    for (i, c) in text.char_indices() {
+        if !matches!(c, ' ' | '\t') || trimmed + cell_width(c) > trim {
+            break;
+        }
+        trimmed += cell_width(c);
+        start = i + c.len_utf8();
+    }
+    let lead = indent_of(&text[start..]);
+    let hang = (lead + HANG).min(cols / 2);
+    let mut rows = Vec::new();
+    let mut pos = start;
+    loop {
+        let indent = if rows.is_empty() { 0 } else { hang };
+        let limit = cols - indent;
+        let rest = &text[pos..];
+        let drawn = rest.trim_end_matches([' ', '\t']);
+        if text_width(drawn) <= limit {
+            rows.push(WrapRow {
+                start: pos,
+                end: pos + drawn.len(),
+                indent,
+                cut: false,
+            });
+            return rows;
+        }
+        if rows.len() + 1 == max_rows {
+            let end = pos + hard_fit(rest, limit.saturating_sub(1).max(1));
+            let end = pos + text[pos..end].trim_end_matches([' ', '\t']).len();
+            rows.push(WrapRow {
+                start: pos,
+                end,
+                indent,
+                cut: true,
+            });
+            return rows;
+        }
+        let at = pos + break_at(rest, limit);
+        let end = pos + text[pos..at].trim_end_matches([' ', '\t']).len();
+        rows.push(WrapRow {
+            start: pos,
+            end,
+            indent,
+            cut: false,
+        });
+        pos = at + (text[at..].len() - text[at..].trim_start_matches([' ', '\t']).len());
+        if pos >= text.len() {
+            return rows;
+        }
+    }
+}
+
+/// The bytes of the longest start of `text` that fits in `limit` columns; at least one
+/// character.
+fn hard_fit(text: &str, limit: u16) -> usize {
+    let mut col = 0u16;
+    for (i, c) in text.char_indices() {
+        let w = cell_width(c);
+        if col + w > limit {
+            return if i == 0 { c.len_utf8() } else { i };
+        }
+        col += w;
+    }
+    text.len()
+}
+
+/// Where a row of `text` that does not fit in `limit` columns ends: its last break point,
+/// else [`hard_fit`]. A byte offset into `text`, past any white space the row ends with.
+fn break_at(text: &str, limit: u16) -> usize {
+    let ok = |drawn: u16| drawn <= limit && u32::from(drawn) * 3 >= u32::from(limit);
+    let mut best = None;
+    let mut col = 0u16;
+    // The columns up to the end of the last character that is not white space.
+    let mut drawn = 0u16;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if drawn > limit {
+            break;
+        }
+        let next = chars.peek().map(|&(_, n)| n);
+        if c == '.' && i > 0 && next.is_some_and(|n| n.is_alphabetic() || n == '_') && ok(col) {
+            best = Some(i);
+        }
+        col += cell_width(c);
+        if matches!(c, ' ' | '\t') {
+            if ok(drawn) {
+                best = Some(i + c.len_utf8());
+            }
+            continue;
+        }
+        drawn = col;
+        if matches!(c, ',' | ';' | '(' | '[' | '{') && ok(drawn) {
+            best = Some(i + c.len_utf8());
+        }
+    }
+    best.unwrap_or_else(|| hard_fit(text, limit))
+}
+
+/// The most tokens a pair of lines may have, multiplied, for [`word_marks`] to compare
+/// them; longer pairs get no marks.
+pub const WORD_MARKS_MAX_CELLS: usize = 65_536;
+
+/// A line's tokens for [`word_marks`]: runs of `[A-Za-z0-9_]`, runs of white space, and
+/// every other character alone. Byte ranges.
+pub fn word_tokens(line: &str) -> Vec<std::ops::Range<usize>> {
+    #[derive(PartialEq)]
+    enum K {
+        Word,
+        Space,
+        Other,
+    }
+    let kind = |c: char| {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            K::Word
+        } else if c.is_whitespace() {
+            K::Space
+        } else {
+            K::Other
+        }
+    };
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut last: Option<K> = None;
+    for (i, c) in line.char_indices() {
+        let k = kind(c);
+        let joins = k != K::Other && last.as_ref() == Some(&k);
+        match out.last_mut() {
+            Some(r) if joins => r.end = i + c.len_utf8(),
+            _ => out.push(i..i + c.len_utf8()),
+        }
+        last = Some(k);
+    }
+    out
+}
+
+/// The changed words of a removed line and the added line it pairs with (ui-spec.md 5.23):
+/// byte ranges of `old`, then of `new`, drawn with `diff_del_word` and `diff_add_word`.
+///
+/// The lines' [`word_tokens`] are compared by longest common subsequence; a run of tokens
+/// on one side that is not in it is a mark, without the white space at its ends, and a run
+/// of only white space is none. Ties go the same way in both apps: from the start, equal
+/// tokens match; else the old token is left out when that keeps the longest subsequence as
+/// long, else the new one. No marks at all when more than 60 % of either line's
+/// characters that are not white space changed (the whole line is then the change), when
+/// nothing changed, or when the lines are longer than [`WORD_MARKS_MAX_CELLS`] allows.
+pub fn word_marks(
+    old: &str,
+    new: &str,
+) -> (Vec<std::ops::Range<usize>>, Vec<std::ops::Range<usize>>) {
+    let (a, b) = (word_tokens(old), word_tokens(new));
+    let none = (Vec::new(), Vec::new());
+    if a.len().saturating_mul(b.len()) > WORD_MARKS_MAX_CELLS {
+        return none;
+    }
+    let (n, m) = (a.len(), b.len());
+    // lcs[i][j]: the longest common subsequence of a[i..] and b[j..].
+    let mut lcs = vec![0u16; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[at(i, j)] = if old[a[i].clone()] == new[b[j].clone()] {
+                lcs[at(i + 1, j + 1)] + 1
+            } else {
+                lcs[at(i + 1, j)].max(lcs[at(i, j + 1)])
+            };
+        }
+    }
+    let (mut kept_a, mut kept_b) = (vec![false; n], vec![false; m]);
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if old[a[i].clone()] == new[b[j].clone()] {
+            kept_a[i] = true;
+            kept_b[j] = true;
+            i += 1;
+            j += 1;
+        } else if lcs[at(i + 1, j)] >= lcs[at(i, j + 1)] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let marks = |line: &str, toks: &[std::ops::Range<usize>], kept: &[bool]| {
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut run: Option<std::ops::Range<usize>> = None;
+        for (t, &k) in toks.iter().zip(kept) {
+            match (&mut run, k) {
+                (Some(r), false) => r.end = t.end,
+                (None, false) => run = Some(t.clone()),
+                (_, true) => {
+                    if let Some(r) = run.take() {
+                        out.extend(trimmed(line, r));
+                    }
+                }
+            }
+        }
+        out.extend(run.and_then(|r| trimmed(line, r)));
+        out
+    };
+    let (ma, mb) = (marks(old, &a, &kept_a), marks(new, &b, &kept_b));
+    let heavy = |line: &str, marks: &[std::ops::Range<usize>]| {
+        let solid = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+        solid(line) > 0
+            && marks.iter().map(|r| solid(&line[r.clone()])).sum::<usize>() * 10 > solid(line) * 6
+    };
+    if (ma.is_empty() && mb.is_empty()) || heavy(old, &ma) || heavy(new, &mb) {
+        return none;
+    }
+    (ma, mb)
+}
+
+/// A run without the white space at its ends; none when nothing else is left.
+fn trimmed(line: &str, r: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    let s = &line[r.clone()];
+    let lead = s.len() - s.trim_start().len();
+    let body = s.trim();
+    (!body.is_empty()).then(|| r.start + lead..r.start + lead + body.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,13 +1392,155 @@ mod tests {
         assert_eq!(percent_value(62.5, 100.0), 63);
     }
 
+    fn ui_fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ui")
+            .join(name)
+    }
+
+    /// Fill or check `key` of a fixture case; true when it differs.
+    fn bless_or_check(case: &mut serde_json::Value, key: &str, got: serde_json::Value) -> bool {
+        if std::env::var_os("LOW_BLESS").is_some() {
+            case[key] = got;
+            false
+        } else {
+            case[key] != got
+        }
+    }
+
+    fn write_blessed(path: &std::path::Path, doc: &serde_json::Value) {
+        if std::env::var_os("LOW_BLESS").is_some() {
+            let text = serde_json::to_string_pretty(doc).unwrap() + "\n";
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    /// `tests/fixtures/ui/diff-wrap.json` (LOW_BLESS=1 writes the outputs).
+    #[test]
+    fn wrap_code_is_the_fixture_s() {
+        use serde_json::json;
+        let path = ui_fixture("diff-wrap.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut wrong = Vec::new();
+        for case in doc["widths"].as_array_mut().unwrap() {
+            let got = json!(text_width(case["text"].as_str().unwrap()));
+            if bless_or_check(case, "cols", got) {
+                wrong.push(format!("width of {}", case["text"]));
+            }
+        }
+        for case in doc["indents"].as_array_mut().unwrap() {
+            let lines: Vec<String> = serde_json::from_value(case["lines"].clone()).unwrap();
+            let got = json!(common_indent(lines.iter().map(String::as_str)));
+            if bless_or_check(case, "indent", got) {
+                wrong.push(format!("indent of {}", case["lines"]));
+            }
+        }
+        for case in doc["cases"].as_array_mut().unwrap() {
+            let text = case["text"].as_str().unwrap().to_string();
+            let n = |k: &str| case[k].as_u64().unwrap();
+            let rows = wrap_code(
+                &text,
+                n("cols") as u16,
+                n("trim") as u16,
+                n("max_rows") as u8,
+            );
+            for r in &rows {
+                assert!(r.start <= r.end && r.end <= text.len(), "{}", case["name"]);
+                let w = text_width(&text[r.start..r.end]) + r.indent + u16::from(r.cut);
+                assert!(
+                    w <= n("cols") as u16
+                        || r.end - r.start
+                            == text[r.start..].chars().next().map_or(0, char::len_utf8),
+                    "{} is wider than its columns",
+                    case["name"]
+                );
+            }
+            let shown: Vec<&str> = rows.iter().map(|r| &text[r.start..r.end]).collect();
+            let got: Vec<serde_json::Value> = rows
+                .iter()
+                .map(|r| json!([r.start, r.end, r.indent, r.cut]))
+                .collect();
+            let differs = bless_or_check(case, "rows", json!(got));
+            bless_or_check(case, "shown", json!(shown));
+            if differs {
+                wrong.push(format!("{}: got {:?}", case["name"], shown));
+            }
+        }
+        write_blessed(&path, &doc);
+        assert!(
+            wrong.is_empty(),
+            "diff-wrap.json differs (LOW_BLESS=1 cargo test -p low-view wrap_code):\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// `tests/fixtures/ui/diff-words.json` (LOW_BLESS=1 writes the outputs).
+    #[test]
+    fn word_marks_are_the_fixture_s() {
+        use serde_json::json;
+        let path = ui_fixture("diff-words.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut wrong = Vec::new();
+        for case in doc["cases"].as_array_mut().unwrap() {
+            let (old, new) = (
+                case["old"].as_str().unwrap().to_string(),
+                case["new"].as_str().unwrap().to_string(),
+            );
+            let (a, b) = word_marks(&old, &new);
+            let ranges = |v: &[std::ops::Range<usize>]| -> serde_json::Value {
+                json!(v.iter().map(|r| [r.start, r.end]).collect::<Vec<_>>())
+            };
+            let words = |line: &str, v: &[std::ops::Range<usize>]| -> serde_json::Value {
+                json!(v.iter().map(|r| &line[r.clone()]).collect::<Vec<_>>())
+            };
+            let d1 = bless_or_check(case, "old_marks", ranges(&a));
+            let d2 = bless_or_check(case, "new_marks", ranges(&b));
+            bless_or_check(case, "old_words", words(&old, &a));
+            bless_or_check(case, "new_words", words(&new, &b));
+            if d1 || d2 {
+                wrong.push(format!("{}: got {:?} {:?}", case["name"], a, b));
+            }
+        }
+        write_blessed(&path, &doc);
+        assert!(
+            wrong.is_empty(),
+            "diff-words.json differs (LOW_BLESS=1 cargo test -p low-view word_marks):\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn cell_widths_follow_the_terminal_grid() {
+        assert_eq!(cell_width('a'), 1);
+        assert_eq!(cell_width('\t'), TAB_COLS);
+        assert_eq!(cell_width('\u{301}'), 0);
+        assert_eq!(cell_width('世'), 2);
+        assert_eq!(cell_width('😀'), 2);
+        assert_eq!(text_width("e\u{301}"), 1);
+    }
+
+    /// Bug 5 of the design pass: "62:46:42 this turn" read as a time of day.
+    #[test]
+    fn elapsed_says_hours_in_words() {
+        for (s, want) in [
+            (3600.0, "1 h"),
+            (3725.0, "1 h 2 min"),
+            (7199.0, "1 h 59 min"),
+            (226_002.0, "62 h 46 min"),
+        ] {
+            assert_eq!(elapsed(s), want, "{s}");
+        }
+    }
+
     #[test]
     fn times_follow_section_7_9() {
         for (s, want) in [
             (0.9, "0:00"),
             (42.0, "0:42"),
             (725.0, "12:05"),
-            (3725.0, "1:02:05"),
+            (3599.9, "59:59"),
         ] {
             assert_eq!(elapsed(s), want);
         }

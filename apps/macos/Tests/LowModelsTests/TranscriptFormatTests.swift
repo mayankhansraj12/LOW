@@ -37,7 +37,7 @@ struct TranscriptFormatTests {
     @Test("times and estimates")
     func times() {
         let elapsed: [(Double, String)] = [
-            (0.9, "0:00"), (42, "0:42"), (725, "12:05"), (3725, "1:02:05"),
+            (0.9, "0:00"), (42, "0:42"), (725, "12:05"), (3725, "1 h 2 min"), (3600, "1 h"),
         ]
         for (s, want) in elapsed { #expect(F.elapsed(s) == want) }
         let took: [(Int, String)] = [

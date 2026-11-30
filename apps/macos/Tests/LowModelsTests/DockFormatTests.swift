@@ -41,7 +41,7 @@ struct DockFormatTests {
         }
         #expect(StatusFormat.percent(18_200, of: 64_000) == 28)
         #expect(StatusFormat.percent(1, of: 0) == 0)
-        for (s, text) in [(0.9, "0:00"), (42.0, "0:42"), (725.0, "12:05"), (3725.0, "1:02:05")] {
+        for (s, text) in [(0.9, "0:00"), (42.0, "0:42"), (725.0, "12:05"), (3725.0, "1 h 2 min"), (226_002.0, "62 h 46 min")] {
             #expect(StatusFormat.elapsed(s) == text)
         }
         for (s, short, spoken) in [

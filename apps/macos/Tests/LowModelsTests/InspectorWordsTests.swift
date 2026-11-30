@@ -40,7 +40,7 @@ struct InspectorWordsTests {
 
     @Test("elapsed times, durations and estimates, short and spoken")
     func times() {
-        for (s, want) in [(0.9, "0:00"), (42.0, "0:42"), (725.0, "12:05"), (3725.0, "1:02:05")] {
+        for (s, want) in [(0.9, "0:00"), (42.0, "0:42"), (725.0, "12:05"), (3725.0, "1 h 2 min"), (226_002.0, "62 h 46 min")] {
             #expect(InspectorWords.elapsed(s) == want)
         }
         for (ms, want) in [(3200, "3.2 s"), (1000, "1.0 s"), (59_960, "1:00"), (65_000, "1:05")] {
