@@ -516,6 +516,10 @@ pub struct Colors32 {
     pub primary: Color32,
     pub on_primary: Color32,
     pub raised: Color32,
+    /// The soft secondary button's fill (ui-spec.md 3.3).
+    pub control: Color32,
+    /// Marks that are data and not live: chart bars, the plan strip's done segments.
+    pub ink: Color32,
     pub hover: Color32,
     pub pressed: Color32,
     pub selected: Color32,
@@ -575,6 +579,8 @@ impl Colors32 {
             primary: color(p.primary),
             on_primary: color(p.on_primary),
             raised: color(p.raised),
+            control: color(p.control),
+            ink: color(p.ink),
             hover: layer(p.hover),
             pressed: layer(p.pressed),
             selected: layer(p.selected),

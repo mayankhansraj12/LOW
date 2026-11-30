@@ -145,8 +145,8 @@ fn rows() -> Vec<Row> {
 #[test]
 fn every_ratio_of_section_3_4_is_recomputed_and_meets_its_target() {
     let rows = rows();
-    // Four themes; per theme 44 text-role cells, 21 pairs and 11 non-text pairs.
-    assert_eq!(rows.len(), 4 * (44 + 21 + 11));
+    // Four themes; per theme 44 text-role cells, 22 pairs and 12 non-text pairs.
+    assert_eq!(rows.len(), 4 * (44 + 22 + 12));
     for name in BUILTIN {
         assert!(
             rows.iter().any(|r| r.theme == *name),

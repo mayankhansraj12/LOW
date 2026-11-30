@@ -44,6 +44,8 @@
   --primary: #f4f4f7;
   --on-primary: #121218;
   --raised: #20202a;
+  --control: #282832;
+  --ink: #86868d;
   --hover: rgba(228, 228, 236, 0.06);
   --pressed: rgba(228, 228, 236, 0.1);
   --selected: rgba(228, 228, 236, 0.09);
@@ -106,6 +108,8 @@ html:has(#light:target) {
   --primary: #08080c;
   --on-primary: #ffffff;
   --raised: #ffffff;
+  --control: #e4e4e8;
+  --ink: #7e7e84;
   --hover: rgba(21, 21, 31, 0.05);
   --pressed: rgba(21, 21, 31, 0.09);
   --selected: rgba(21, 21, 31, 0.07);
@@ -168,6 +172,8 @@ html:has(#high-contrast:target) {
   --primary: #ffffff;
   --on-primary: #000000;
   --raised: #101010;
+  --control: #212121;
+  --ink: #8c8c8c;
   --hover: rgba(255, 255, 255, 0.12);
   --pressed: rgba(255, 255, 255, 0.2);
   --selected: rgba(255, 255, 255, 0.16);
@@ -230,6 +236,8 @@ html:has(#mono:target) {
   --primary: #ffffff;
   --on-primary: #000000;
   --raised: #181818;
+  --control: #222222;
+  --ink: #8c8c8c;
   --hover: rgba(255, 255, 255, 0.06);
   --pressed: rgba(255, 255, 255, 0.1);
   --selected: rgba(255, 255, 255, 0.09);
@@ -284,7 +292,8 @@ html:has(#mono:target) {
   --h-palette-row: 36px;
   --h-body-line: 22px;
   --h-block-gap: 12px;
-  --h-turn-gap: 24px;
+  --h-turn-gap: 32px;
+  --h-step-gap: 2px;
   --h-composer-pad: 12px;
   --h-card-pad: 12px;
   --h-review-summary: 40px;

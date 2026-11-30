@@ -196,11 +196,15 @@ pub struct AppColors {
     pub on_primary: Option<Rgb>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raised: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ink: Option<Rgb>,
 }
 
 impl AppColors {
     /// The keys `[app]` accepts, in the order of the token file.
-    pub const ROLES: [&'static str; 20] = [
+    pub const ROLES: [&'static str; 22] = [
         "sidebar",
         "overlay",
         "user_bubble",
@@ -221,6 +225,8 @@ impl AppColors {
         "primary",
         "on_primary",
         "raised",
+        "control",
+        "ink",
     ];
 
     pub fn is_empty(&self) -> bool {

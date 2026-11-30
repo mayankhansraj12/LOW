@@ -193,9 +193,9 @@ fn swift_icons(
 }
 
 /// The names of the opaque derived roles, as `Palette` has them.
-const DERIVED: [&str; 20] = AppColors::ROLES;
+const DERIVED: [&str; 22] = AppColors::ROLES;
 
-fn derived_values(p: &Palette) -> [Rgb; 20] {
+fn derived_values(p: &Palette) -> [Rgb; 22] {
     let d = p.derived();
     [
         d.sidebar,
@@ -218,6 +218,8 @@ fn derived_values(p: &Palette) -> [Rgb; 20] {
         d.primary,
         d.on_primary,
         d.raised,
+        d.control,
+        d.ink,
     ]
 }
 
@@ -1148,7 +1150,7 @@ const TEXT_ROLES: [&str; 11] = [
 ];
 
 /// The pairs of text on a fill, as `crates/low-view/tests/contrast.rs` reads them.
-const TEXT_PAIRS: [&str; 21] = [
+const TEXT_PAIRS: [&str; 22] = [
     "`text` on `user_bubble`",
     "`text` on selected sidebar row",
     "`text_muted` on selected sidebar row",
@@ -1166,6 +1168,7 @@ const TEXT_PAIRS: [&str; 21] = [
     "`text` on `selection`",
     "`text` on `raised`",
     "`text_muted` on `raised`",
+    "`text` on `control`",
     "`quiet` on `background`",
     "`quiet` on `surface`",
     "`diff_add_quiet` on `background`",
@@ -1173,7 +1176,7 @@ const TEXT_PAIRS: [&str; 21] = [
 ];
 
 /// The pairs that are not text.
-const OTHER_PAIRS: [&str; 11] = [
+const OTHER_PAIRS: [&str; 12] = [
     "`accent` (focus ring, fills) on `background`",
     "`accent` on `surface`",
     "`border_strong` on `background`",
@@ -1185,6 +1188,7 @@ const OTHER_PAIRS: [&str; 11] = [
     "`diff_add` marker on added line",
     "`diff_del` marker on removed line",
     "`meter_ok` on `border` (track)",
+    "`ink` on `background`",
 ];
 
 fn ticked(s: &str) -> &str {

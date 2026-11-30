@@ -43,6 +43,10 @@ public enum ColorRole: String, CaseIterable, Hashable, Sendable {
     case primary
     case onPrimary = "on_primary"
     case raised
+    /// The soft secondary button's fill (ui-spec 3.3).
+    case control
+    /// Marks that are data and not live: chart bars, the plan strip's done segments.
+    case ink
 }
 
 /// The layers of ui-spec 3.3: a colour at an opacity, drawn over whatever is below it.
@@ -111,6 +115,8 @@ extension Palette {
         case .primary: primary
         case .onPrimary: onPrimary
         case .raised: raised
+        case .control: control
+        case .ink: ink
         }
     }
 

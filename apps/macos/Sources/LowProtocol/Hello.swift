@@ -289,6 +289,10 @@ public struct ThemePalette: Codable, Hashable, Sendable {
     public var primary: String
     public var onPrimary: String
     public var raised: String
+    /// The soft button's fill and the ink of data marks (D1): nil from a host that predates
+    /// them.
+    public var control: String?
+    public var ink: String?
     public var hover: ThemeLayer
     public var pressed: ThemeLayer
     public var selected: ThemeLayer
@@ -320,7 +324,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         successSoft: ThemeLayer, warningSoft: ThemeLayer, errorSoft: ThemeLayer,
         diffAddBg: ThemeLayer, diffDelBg: ThemeLayer, scrim: ThemeLayer, shadow: ThemeLayer,
         highlight: ThemeLayer, glow: ThemeLayer, highContrast: Bool, dark: Bool,
-        diffAddWord: ThemeLayer? = nil, diffDelWord: ThemeLayer? = nil, noteBg: ThemeLayer? = nil
+        diffAddWord: ThemeLayer? = nil, diffDelWord: ThemeLayer? = nil, noteBg: ThemeLayer? = nil,
+        control: String? = nil, ink: String? = nil
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -343,6 +348,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         self.primary = primary
         self.onPrimary = onPrimary
         self.raised = raised
+        self.control = control
+        self.ink = ink
         self.hover = hover
         self.pressed = pressed
         self.selected = selected
@@ -385,6 +392,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         case primary
         case onPrimary = "on_primary"
         case raised
+        case control
+        case ink
         case hover
         case pressed
         case selected

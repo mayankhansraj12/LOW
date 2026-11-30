@@ -214,6 +214,10 @@ pub struct Derived {
     pub on_primary: Rgb,
     /// The fill of raised surfaces: the composer, cards, the step being opened.
     pub raised: Rgb,
+    /// The fill of a soft secondary button (no outline; high contrast keeps one).
+    pub control: Rgb,
+    /// Marks that are data and not live: single-series chart bars, progress that is done.
+    pub ink: Rgb,
 }
 
 /// `[derive]`: how the extended roles come from the base roles.
@@ -278,6 +282,8 @@ pub struct MixRules {
     pub primary: Mix,
     pub on_primary: Mix,
     pub raised: Mix,
+    pub control: Mix,
+    pub ink: Mix,
 }
 
 /// `[derive.<profile>.layer]`.
@@ -403,6 +409,8 @@ pub struct Palette {
     pub primary: Rgb,
     pub on_primary: Rgb,
     pub raised: Rgb,
+    pub control: Rgb,
+    pub ink: Rgb,
     pub hover: Layer,
     pub pressed: Layer,
     pub selected: Layer,
@@ -476,6 +484,8 @@ impl Palette {
             primary: self.primary.mix(to.primary, t),
             on_primary: self.on_primary.mix(to.on_primary, t),
             raised: self.raised.mix(to.raised, t),
+            control: self.control.mix(to.control, t),
+            ink: self.ink.mix(to.ink, t),
             hover: layer(self.hover, to.hover),
             pressed: layer(self.pressed, to.pressed),
             selected: layer(self.selected, to.selected),
@@ -568,6 +578,8 @@ impl Palette {
             primary: pick(app.primary, mix(&m.primary)),
             on_primary: pick(app.on_primary, mix(&m.on_primary)),
             raised: pick(app.raised, mix(&m.raised)),
+            control: pick(app.control, mix(&m.control)),
+            ink: pick(app.ink, mix(&m.ink)),
             hover: layer(&l.hover),
             pressed: layer(&l.pressed),
             selected: layer(&l.selected),
@@ -612,6 +624,8 @@ impl Palette {
             primary: self.primary,
             on_primary: self.on_primary,
             raised: self.raised,
+            control: self.control,
+            ink: self.ink,
         }
     }
 
@@ -640,6 +654,8 @@ impl Palette {
             "primary" => d.primary,
             "on_primary" => d.on_primary,
             "raised" => d.raised,
+            "control" => d.control,
+            "ink" => d.ink,
             _ => return self.base.get(role),
         };
         Some(derived)
@@ -967,7 +983,10 @@ table! {
         palette_row: f32,
         body_line: f32,
         block_gap: f32,
+        /// Above a user message.
         turn_gap: f32,
+        /// Between consecutive steps of one run.
+        step_gap: f32,
         composer_pad: f32,
         card_pad: f32,
         /// The Review tab's bands: summary, index row, file header, hunk header, send bar.

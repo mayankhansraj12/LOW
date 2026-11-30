@@ -236,6 +236,8 @@ channel = floor(a + (b - a) * t + 0.5)
 | `primary` | mix(`text`, `#ffffff`, 0.6) | mix(`text`, `#000000`, 0.6) | mix(`text`, `#ffffff`, 0.6) |
 | `on_primary` | mix(`background`, `#000000`, 0) | mix(`background`, `#000000`, 0) | mix(`background`, `#000000`, 0) |
 | `raised` | mix(`surface`, `text`, 0.03) | mix(`background`, `#ffffff`, 0.5) | mix(`surface`, `text`, 0) |
+| `control` | mix(`surface`, `text`, 0.07) | mix(`surface`, `text`, 0.07) | mix(`surface`, `text`, 0.07) |
+| `ink` | mix(`text`, `background`, 0.45) | mix(`text`, `background`, 0.45) | mix(`text`, `background`, 0.45) |
 
 `on_accent` and `on_error` (text and icons on a fill of `accent` or `error`) come from
 `[derive.on]`: take `d = mix(source, #000000, 0.86)`; the result is `d` when
@@ -266,6 +268,8 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `primary` | `#f4f4f7` | `#08080c` | `#ffffff` | `#ffffff` |
 | `on_primary` | `#121218` | `#ffffff` | `#000000` | `#000000` |
 | `raised` | `#20202a` | `#ffffff` | `#101010` | `#181818` |
+| `control` | `#282832` | `#e4e4e8` | `#212121` | `#222222` |
+| `ink` | `#86868d` | `#7e7e84` | `#8c8c8c` | `#8c8c8c` |
 
 | Derived role | Used for |
 |---|---|
@@ -283,6 +287,8 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `diff_add_quiet`, `diff_del_quiet` | Line counts at rest (`+18 −4`); full colour on hover and in the selected row. |
 | `primary`, `on_primary` | The primary button: paper on ink in dark themes, ink on paper in light ones. |
 | `raised` | The fill of raised surfaces (3.7): the composer, cards, the step being opened. Dark themes lift `surface` a step toward `text`; light ones take paper. |
+| `control` | The fill of a soft secondary button (the approval card's scope and Deny…): no outline at rest; `high-contrast` keeps one. |
+| `ink` | Marks that are data and not live: single-series chart bars, done segments of the plan strip, progress that is not running. `accent` is kept for what is live. |
 
 **Layers** are a base colour at an opacity, drawn over whatever is below. They come from
 `[derive.<profile>.layer]` as `role = [colour, alpha]`:
@@ -407,6 +413,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text` on `selection` | 10.6 |
 | `text` on `raised` | 12.8 |
 | `text_muted` on `raised` | 6.0 |
+| `text` on `control` | 11.5 |
 | `quiet` on `background` | 5.1 |
 | `quiet` on `surface` | 4.8 |
 | `diff_add_quiet` on `background` | 7.9 |
@@ -425,6 +432,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `diff_add` marker on added line | 6.9 |
 | `diff_del` marker on removed line | 6.1 |
 | `meter_ok` on `border` (track) | 5.2 |
+| `ink` on `background` | 5.2 |
 
 **`low-light`**
 
@@ -461,6 +469,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text` on `selection` | 14.3 |
 | `text` on `raised` | 18.1 |
 | `text_muted` on `raised` | 6.5 |
+| `text` on `control` | 14.3 |
 | `quiet` on `background` | 5.1 |
 | `quiet` on `surface` | 4.7 |
 | `diff_add_quiet` on `background` | 6.0 |
@@ -479,6 +488,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `diff_add` marker on added line | 4.2 |
 | `diff_del` marker on removed line | 4.5 |
 | `meter_ok` on `border` (track) | 5.6 |
+| `ink` on `background` | 4.0 |
 
 **`high-contrast`**
 
@@ -515,6 +525,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text` on `selection` | 12.2 |
 | `text` on `raised` | 19.0 |
 | `text_muted` on `raised` | 12.6 |
+| `text` on `control` | 16.1 |
 | `quiet` on `background` | 13.9 |
 | `quiet` on `surface` | 12.6 |
 | `diff_add_quiet` on `background` | 15.5 |
@@ -533,6 +544,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `diff_add` marker on added line | 7.8 |
 | `diff_del` marker on removed line | 5.6 |
 | `meter_ok` on `surface` (track) | 12.4 |
+| `ink` on `background` | 6.2 |
 
 **`mono`**
 
@@ -569,6 +581,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `text` on `selection` | 10.4 |
 | `text` on `raised` | 17.8 |
 | `text_muted` on `raised` | 6.8 |
+| `text` on `control` | 15.9 |
 | `quiet` on `background` | 5.7 |
 | `quiet` on `surface` | 5.1 |
 | `diff_add_quiet` on `background` | 14.2 |
@@ -587,6 +600,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `diff_add` marker on added line | 14.5 |
 | `diff_del` marker on removed line | 6.3 |
 | `meter_ok` on `border` (track) | 3.9 |
+| `ink` on `background` | 6.2 |
 
 Known exceptions, accepted on purpose:
 
@@ -696,7 +710,8 @@ its edge, with the element's radius plus 3. Icons are stroked 1.5 pt. The text c
 | `palette_row` | 36 | 30 | A result in the command palette. |
 | `body_line` | 22 | 20 | Line height of `body` text. |
 | `block_gap` | 12 | 8 | Between blocks of the transcript. |
-| `turn_gap` | 24 | 16 | Before a user message. |
+| `turn_gap` | 32 | 20 | Before a user message. |
+| `step_gap` | 2 | 2 | Between consecutive steps of one run (5.20). |
 | `composer_pad` | 12 | 8 | Top and side padding inside the composer. |
 | `card_pad` | 12 | 8 | Padding of cards. |
 | `review_summary` | 40 | 34 | The Review tab's summary bar (6.1.5). |
@@ -1791,7 +1806,8 @@ largest. Facts are `small` `text_muted`. "Compact…" asks first (6.1.5).
 ### 5.19 Message blocks
 
 The transcript is a column of blocks, `block_gap` (12 [8]) apart; a user message has
-`turn_gap` (24 [16]) above it. Each block is one `Cell`.
+`turn_gap` (32 [20]) above it, and consecutive steps are `step_gap` (2) apart: prose,
+then a tight cluster of steps, then prose. Each block is one `Cell`.
 
 **User message.** A bubble at the right edge of the column, at most 85 % of its width.
 Padding 9 x 14, radius `r.xl`, fill `user_bubble`, text in `body` and `text`, shown as

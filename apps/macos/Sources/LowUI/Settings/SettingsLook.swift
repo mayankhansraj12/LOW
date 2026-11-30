@@ -54,6 +54,9 @@ extension Palette {
         let diffAddWord = layer(wire.diffAddWord, diffAdd, profile.diffAddWord)
         let diffDelWord = layer(wire.diffDelWord, diffDel, profile.diffDelWord)
         let noteBg = layer(wire.noteBg, accent, profile.noteBg)
+        // And the two D1 roles, by the rules of `[derive]` (the same in every profile).
+        let control = wire.control.flatMap(rgb) ?? TermPalette.mix(surface, text, 0.07)
+        let ink = wire.ink.flatMap(rgb) ?? TermPalette.mix(text, background, 0.45)
         self.init(
             base: Colors(
                 background: background, surface: surface, border: border, text: text,
@@ -67,7 +70,7 @@ extension Palette {
             onAccent: onAccent, onError: onError, quiet: quiet, errorQuiet: errorQuiet,
             warningQuiet: warningQuiet, successQuiet: successQuiet, diffAddQuiet: diffAddQuiet,
             diffDelQuiet: diffDelQuiet, primary: primary, onPrimary: onPrimary, raised: raised,
-            hover: hover, pressed: pressed, selected: selected, accentSoft: accentSoft,
+            control: control, ink: ink, hover: hover, pressed: pressed, selected: selected, accentSoft: accentSoft,
             successSoft: successSoft, warningSoft: warningSoft, errorSoft: errorSoft,
             diffAddBg: diffAddBg, diffDelBg: diffDelBg, diffAddWord: diffAddWord,
             diffDelWord: diffDelWord, noteBg: noteBg, scrim: scrim, shadow: shadow,

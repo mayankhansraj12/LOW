@@ -50,8 +50,8 @@ public enum Tokens {
 
     /// `[size]`: heights and paddings by density, and sizes that never change.
     public enum Size {
-        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 24, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44)
-        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 16, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38)
+        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44)
+        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38)
         public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6)
 
         /// The size table of a density.
@@ -486,6 +486,7 @@ public struct SizeSet: Hashable, Sendable {
     public let bodyLine: CGFloat
     public let blockGap: CGFloat
     public let turnGap: CGFloat
+    public let stepGap: CGFloat
     public let composerPad: CGFloat
     public let cardPad: CGFloat
     public let reviewSummary: CGFloat
@@ -494,7 +495,7 @@ public struct SizeSet: Hashable, Sendable {
     public let reviewHunk: CGFloat
     public let reviewSend: CGFloat
 
-    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat) {
+    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat) {
         self.control = control
         self.controlLg = controlLg
         self.input = input
@@ -509,6 +510,7 @@ public struct SizeSet: Hashable, Sendable {
         self.bodyLine = bodyLine
         self.blockGap = blockGap
         self.turnGap = turnGap
+        self.stepGap = stepGap
         self.composerPad = composerPad
         self.cardPad = cardPad
         self.reviewSummary = reviewSummary
@@ -675,6 +677,8 @@ public struct Palette: Codable, Hashable, Sendable {
     public var primary: Rgb
     public var onPrimary: Rgb
     public var raised: Rgb
+    public var control: Rgb
+    public var ink: Rgb
     public var hover: Layer
     public var pressed: Layer
     public var selected: Layer
@@ -695,7 +699,7 @@ public struct Palette: Codable, Hashable, Sendable {
     public var dark: Bool
 
     public init(
-        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, quiet: Rgb, errorQuiet: Rgb, warningQuiet: Rgb, successQuiet: Rgb, diffAddQuiet: Rgb, diffDelQuiet: Rgb, primary: Rgb, onPrimary: Rgb, raised: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, diffAddWord: Layer, diffDelWord: Layer, noteBg: Layer, scrim: Layer, shadow: Layer, highlight: Layer, glow: Layer, highContrast: Bool, dark: Bool
+        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, quiet: Rgb, errorQuiet: Rgb, warningQuiet: Rgb, successQuiet: Rgb, diffAddQuiet: Rgb, diffDelQuiet: Rgb, primary: Rgb, onPrimary: Rgb, raised: Rgb, control: Rgb, ink: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, diffAddWord: Layer, diffDelWord: Layer, noteBg: Layer, scrim: Layer, shadow: Layer, highlight: Layer, glow: Layer, highContrast: Bool, dark: Bool
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -718,6 +722,8 @@ public struct Palette: Codable, Hashable, Sendable {
         self.primary = primary
         self.onPrimary = onPrimary
         self.raised = raised
+        self.control = control
+        self.ink = ink
         self.hover = hover
         self.pressed = pressed
         self.selected = selected
@@ -760,6 +766,8 @@ public struct Palette: Codable, Hashable, Sendable {
         case primary
         case onPrimary = "on_primary"
         case raised
+        case control
+        case ink
         case hover
         case pressed
         case selected
@@ -824,6 +832,8 @@ public struct Palette: Codable, Hashable, Sendable {
         case "primary": return primary
         case "on_primary": return onPrimary
         case "raised": return raised
+        case "control": return control
+        case "ink": return ink
         default: return nil
         }
     }
@@ -895,6 +905,8 @@ public struct Palette: Codable, Hashable, Sendable {
         primary: Rgb(0xf4, 0xf4, 0xf7),
         onPrimary: Rgb(0x12, 0x12, 0x18),
         raised: Rgb(0x20, 0x20, 0x2a),
+        control: Rgb(0x28, 0x28, 0x32),
+        ink: Rgb(0x86, 0x86, 0x8d),
         hover: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.06),
         pressed: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.1),
         selected: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.09),
@@ -948,6 +960,8 @@ public struct Palette: Codable, Hashable, Sendable {
         primary: Rgb(0x08, 0x08, 0x0c),
         onPrimary: Rgb(0xff, 0xff, 0xff),
         raised: Rgb(0xff, 0xff, 0xff),
+        control: Rgb(0xe4, 0xe4, 0xe8),
+        ink: Rgb(0x7e, 0x7e, 0x84),
         hover: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.05),
         pressed: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.09),
         selected: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.07),
@@ -1001,6 +1015,8 @@ public struct Palette: Codable, Hashable, Sendable {
         primary: Rgb(0xff, 0xff, 0xff),
         onPrimary: Rgb(0x00, 0x00, 0x00),
         raised: Rgb(0x10, 0x10, 0x10),
+        control: Rgb(0x21, 0x21, 0x21),
+        ink: Rgb(0x8c, 0x8c, 0x8c),
         hover: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.12),
         pressed: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.2),
         selected: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
@@ -1054,6 +1070,8 @@ public struct Palette: Codable, Hashable, Sendable {
         primary: Rgb(0xff, 0xff, 0xff),
         onPrimary: Rgb(0x00, 0x00, 0x00),
         raised: Rgb(0x18, 0x18, 0x18),
+        control: Rgb(0x22, 0x22, 0x22),
+        ink: Rgb(0x8c, 0x8c, 0x8c),
         hover: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.06),
         pressed: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
         selected: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.09),

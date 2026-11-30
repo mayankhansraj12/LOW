@@ -79,6 +79,8 @@ sidebar = "#14151c"
 | `diff_add_quiet`, `diff_del_quiet` | line counts at rest (`+18 −4`) | `diff_add`, `diff_del`, towards `text_muted` |
 | `primary`, `on_primary` | the primary button and its label: paper on ink, ink on paper | `text_strong`'s mix, and `background` |
 | `raised` | the composer, cards, an opened step | `surface`, a little towards `text` (light themes: towards white) |
+| `control` | the fill of a soft secondary button | `surface`, a little towards `text` |
+| `ink` | marks that are data and not live: chart bars, done steps of a plan | `text`, about half way to `background` |
 
 Light themes have their own mixes, again towards more contrast: there `text_strong` is
 darker than `text` and `accent_hover` darker than `accent`. The exact rules are the

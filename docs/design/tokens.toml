@@ -70,6 +70,8 @@ diff_del_quiet = "#c495a1"
 primary = "#f4f4f7"
 on_primary = "#121218"
 raised = "#20202a"
+control = "#282832"
+ink = "#86868d"
 
 [themes.low-light]
 dark = false
@@ -119,6 +121,8 @@ diff_del_quiet = "#8f4958"
 primary = "#08080c"
 on_primary = "#ffffff"
 raised = "#ffffff"
+control = "#e4e4e8"
+ink = "#7e7e84"
 
 [themes.high-contrast]
 dark = true
@@ -168,6 +172,8 @@ diff_del_quiet = "#ff9090"
 primary = "#ffffff"
 on_primary = "#000000"
 raised = "#101010"
+control = "#212121"
+ink = "#8c8c8c"
 
 [themes.mono]
 dark = true
@@ -217,6 +223,8 @@ diff_del_quiet = "#a0a0a0"
 primary = "#ffffff"
 on_primary = "#000000"
 raised = "#181818"
+control = "#222222"
+ink = "#8c8c8c"
 
 # How the extended roles are derived from the base roles, per profile. A theme uses
 # `high_contrast` when its high_contrast flag is set, else `dark` or `light` by its dark flag.
@@ -248,6 +256,8 @@ diff_del_quiet = ["diff_del", "text_muted", 0.45]
 primary = ["text", "#ffffff", 0.6]
 on_primary = ["background", "#000000", 0.0]
 raised = ["surface", "text", 0.03]
+control = ["surface", "text", 0.07]     # the soft secondary button's fill (ui-spec.md, 3.3)
+ink = ["text", "background", 0.45]       # data marks that are not live: chart bars, done fills
 
 [derive.dark.layer]
 hover = ["text", 0.06]
@@ -286,6 +296,8 @@ diff_del_quiet = ["diff_del", "text_muted", 0.45]
 primary = ["text", "#000000", 0.6]
 on_primary = ["background", "#000000", 0.0]
 raised = ["background", "#ffffff", 0.5]
+control = ["surface", "text", 0.07]
+ink = ["text", "background", 0.45]
 
 [derive.light.layer]
 hover = ["text", 0.05]
@@ -324,6 +336,8 @@ diff_del_quiet = ["diff_del", "text_muted", 0.0]
 primary = ["text", "#ffffff", 0.6]
 on_primary = ["background", "#000000", 0.0]
 raised = ["surface", "text", 0.0]
+control = ["surface", "text", 0.07]
+ink = ["text", "background", 0.45]
 [derive.high_contrast.layer]
 hover = ["text", 0.12]
 pressed = ["text", 0.2]
@@ -495,7 +509,8 @@ tool_row = 28
 palette_row = 36
 body_line = 22
 block_gap = 12
-turn_gap = 24
+turn_gap = 32
+step_gap = 2        # between consecutive steps of one run (plan-design-pass 2.2)
 composer_pad = 12
 card_pad = 12
 review_summary = 40    # the Review tab's bands (ui-spec.md, 6.1.5)
@@ -518,7 +533,8 @@ tool_row = 24
 palette_row = 30
 body_line = 20
 block_gap = 8
-turn_gap = 16
+turn_gap = 20
+step_gap = 2
 composer_pad = 8
 card_pad = 8
 review_summary = 34
