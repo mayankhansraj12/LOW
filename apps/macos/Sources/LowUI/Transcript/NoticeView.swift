@@ -62,13 +62,24 @@ struct NoticeView: View {
                     noticeText(.text)
                 }
             case .info, .unknown, nil:
-                noticeText(.textMuted)
+                if NoticeView.isCompaction(cell.text) {
+                    CompactionSeam(text: cell.text)
+                } else {
+                    noticeText(.textMuted)
+                }
             }
         }
         // An error keeps its button reachable.
         .accessibility(
             TranscriptA11y.notice(cell.level, cell.text),
             grouping: cell.level == .error ? .contain : .combine)
+    }
+
+    /// A compaction's notice ("Compacted 41.2K → 12.8K tokens.", "Context compacted: …"):
+    /// a boundary in time, drawn as a seam (plan-design-pass 2.3).
+    nonisolated static func isCompaction(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        return t.hasPrefix("compacted ") || t.hasPrefix("context compacted")
     }
 
     /// The error block's padding, 10 x 12 (5.19).
@@ -149,6 +160,32 @@ struct DividerView: View {
 
     private var line: some View {
         Rectangle().fill(look.color(.borderSubtle)).frame(height: Tokens.Stroke.hairline)
+    }
+}
+
+/// A compaction notice as a seam across the column: a `border_subtle` hairline, the text in
+/// `small` `quiet`, a hairline. It marks a boundary in time, not a message.
+struct CompactionSeam: View {
+    let text: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            line
+            Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                .lowFont(.small)
+                .foregroundStyle(look.color(.quiet))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+                .textSelection(.enabled)
+            line
+        }
+    }
+
+    private var line: some View {
+        Rectangle().fill(look.color(.borderSubtle)).frame(height: Tokens.Stroke.hairline)
+            .frame(minWidth: Tokens.Space.sp16)
     }
 }
 

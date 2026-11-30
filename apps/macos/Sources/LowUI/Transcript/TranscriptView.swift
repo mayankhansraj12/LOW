@@ -661,7 +661,22 @@ struct ColumnLayout: Layout {
     }
 }
 
-/// One row: `turn_gap` above a user message, `block_gap` above anything else.
+/// The transcript's rhythm (plan-design-pass 2.2): prose, then a tight cluster of steps,
+/// then prose. `step_gap` (2) between consecutive steps, `block_gap` around the run, and
+/// `turn_gap` 32 [20] above a user message. Kept here until `tokens.toml` carries the two
+/// new values; the lead adds them there.
+enum TranscriptRhythm {
+    /// Between consecutive steps.
+    static let stepGap: CGFloat = 2
+
+    /// Above a user message: 32, or 20 in the compact density.
+    static func turnGap(_ look: Look) -> CGFloat {
+        look.density == .compact ? 20 : 32
+    }
+}
+
+/// One row: `turn_gap` above a user message, `step_gap` above a step that follows a step,
+/// `block_gap` above anything else.
 struct TranscriptRowView: View {
     let model: TranscriptModel
     let row: TranscriptRow
@@ -688,7 +703,8 @@ struct TranscriptRowView: View {
     }
 
     private var gap: CGFloat {
-        model.cell(at: row.firstIndex)?.kind == .user ? look.size.turnGap : look.size.blockGap
+        if model.cell(at: row.firstIndex)?.kind == .user { return TranscriptRhythm.turnGap(look) }
+        return railAbove ? TranscriptRhythm.stepGap : look.size.blockGap
     }
 
     @ViewBuilder private var content: some View {

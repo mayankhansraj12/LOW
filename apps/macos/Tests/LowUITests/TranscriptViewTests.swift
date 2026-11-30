@@ -192,6 +192,29 @@ struct TranscriptViewTests {
                 == ("Model ran out of memory", "Try a smaller one."))
     }
 
+    /// Plan-design-pass 2.1 #4: the transcript stops repeating itself, steps cluster, one
+    /// counting convention.
+    @Test("steps cluster 2 apart, a turn opens 32 [20] above it; a waiting step says no live")
+    func stepRhythm() {
+        #expect(TranscriptRhythm.stepGap == 2)
+        #expect(TranscriptRhythm.turnGap(Look()) == 32)
+        #expect(TranscriptRhythm.turnGap(Look(density: .compact)) == 20)
+        func step(_ state: TraceStepState) -> TraceStep {
+            TraceStep(
+                narration: nil, cells: [1, 2], title: "Edited tests/parser.rs", actions: 2,
+                elapsedMs: 8000, state: state)
+        }
+        #expect(StepLine.meta(step(.done)) == "2 actions · 0:08")
+        // No plan chip on the live step: the shelf says "Step 4 of 5".
+        #expect(StepLine.meta(step(.live)) == "live")
+        // Waiting: the diamond and the card below say it.
+        #expect(StepLine.meta(step(.waiting)) == "")
+        // A compaction is a seam, not a loose line.
+        #expect(NoticeView.isCompaction("Compacted 41.2K → 12.8K tokens."))
+        #expect(NoticeView.isCompaction("Context compacted: 41.2K → 12.8K tokens"))
+        #expect(!NoticeView.isCompaction("Memory reloaded"))
+    }
+
     @Test("the follow machine's limits are the [limits] tokens")
     func followLimits() {
         #expect(FollowState.threshold == Double(Tokens.Limits.followThreshold))

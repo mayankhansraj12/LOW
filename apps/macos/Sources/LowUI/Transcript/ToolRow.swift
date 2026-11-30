@@ -109,7 +109,8 @@ struct ToolLine: View {
                     Text(text).foregroundStyle(look.color(role))
                 }
             }
-        } else if !details.isEmpty {
+        } else if !details.isEmpty && state != .waiting {
+            // A call that waits says nothing more: the card is directly below (5.20).
             Text(details).foregroundStyle(look.color(state.detailsRole))
         }
     }

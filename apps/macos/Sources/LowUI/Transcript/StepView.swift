@@ -5,7 +5,8 @@ import SwiftUI
 /// A titled step (ui-spec 5.20, level 2): its line, and while it is open its trace. The
 /// line is `tool_row` high: the node on the trace rail, the title in `ui_medium`
 /// (`text_muted`; `text` while live or hovered), the meta in `micro` `text_muted` ("3
-/// actions · 0:08", "live · 2 of 5") and a chevron. A click or Enter opens or folds it.
+/// actions · 0:08", "live") and the chevron right after it. A click or Enter opens or
+/// folds it. The live step carries no plan chip: the plan shelf says where the plan is.
 /// Open, the trace rows sit under the title, 24 in; a note that says more than its title is
 /// shown whole above them. Hovering the step lifts its trace from `quiet` to `text_muted`
 /// in `fast_ms` (the focus pull, 1.7 #20).
@@ -32,16 +33,16 @@ struct StepView: View {
         let open = model.isOpen(step: step)
         let trace = model.shownTrace(step)
         let lineHeight = look.size.toolRow
+        let meta = StepLine.meta(step)
         VStack(alignment: .leading, spacing: 0) {
             TranscriptDisclosureRow(
+                // Spoken as the outline says it (`TranscriptA11y.outline`).
                 TranscriptA11y.step(step, meta: model.meta(step), isOpen: open),
                 height: lineHeight, action: { model.toggle(step: step) }
             ) {
-                let chip = step.state.isLive ? model.todoChip : nil
                 StepLine(
-                    step: step, meta: chip == nil ? model.meta(step) : step.meta(), isOpen: open,
-                    lifted: hovering || step.state.isLive, chip: chip,
-                    showPlan: { model.showPlan() })
+                    step: step, meta: meta, isOpen: open,
+                    lifted: hovering || step.state.isLive)
             }
             if open {
                 VStack(alignment: .leading, spacing: 0) {
@@ -90,18 +91,22 @@ struct StepView: View {
     }
 }
 
-/// The line of a step: the node, the title, the meta and the chevron. The live step's
-/// to-do chip ("2 of 5") is a button of its own that opens the Plan tab (plan-frontier
-/// 3.2).
+/// The line of a step: the node, the title, the meta and the chevron right after the meta
+/// (5.20), not at the column's far edge; the whole row takes the hover layer.
 struct StepLine: View {
     let step: TraceStep
     let meta: String
     let isOpen: Bool
     /// Live or hovered: the title in `text`.
     let lifted: Bool
-    var chip: TodoChip?
-    var showPlan: () -> Void = {}
     @Environment(\.look) private var look
+
+    /// The meta of a step's line: "3 actions · 0:08" when done, "live" while live, and
+    /// nothing while one of its calls waits for approval: the diamond and the card below
+    /// say it. One counting convention: the plan's place is the shelf's ("Step 4 of 5").
+    static func meta(_ step: TraceStep) -> String {
+        step.state == .waiting ? "" : step.meta()
+    }
 
     var body: some View {
         HStack(spacing: Tokens.Space.sp8) {
@@ -113,37 +118,24 @@ struct StepLine: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(-1)
-            Text(meta)
-                .lowFont(.micro, tabular: true)
-                .foregroundStyle(look.color(.textMuted))
-                .lineLimit(1)
-                .fixedSize()
-            if let chip {
-                Button(action: showPlan) {
-                    Text(chip.words)
-                        .lowFont(.micro, tabular: true)
-                        .foregroundStyle(look.color(.accent))
-                        .padding(.horizontal, Tokens.Space.sp6)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(look.layer(.accentSoft)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help("Open the plan")
-                .accessibilityLabel("Open the plan")
-                .accessibilityValue(chip.words)
+            if !meta.isEmpty {
+                Text(meta)
+                    .lowFont(.micro, tabular: true)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            Spacer(minLength: 0)
             DisclosureChevron(isOpen: isOpen, inherit: true)
                 .foregroundStyle(look.color(.textDisabled))
+            Spacer(minLength: 0)
         }
         .help(step.title)
     }
 }
 
-/// A step's node on the rail, 8 across: a ring when done, filled `accent` while live, a
-/// cross in `error_quiet` when its last call failed. A change of state cross-fades.
+/// A step's node on the rail, 8 across: a ring when done, filled `accent` while live, the
+/// `diamond_filled` glyph in `warning` while a call waits for approval, a cross in
+/// `error_quiet` when its last call failed. A change of state cross-fades.
 struct StepNode: View {
     let state: TraceStepState
     @Environment(\.look) private var look
@@ -153,8 +145,10 @@ struct StepNode: View {
             switch state {
             case .done:
                 Circle().strokeBorder(look.color(.textMuted), lineWidth: 1.25)
-            case .live, .waiting:
+            case .live:
                 Circle().fill(look.color(.accent))
+            case .waiting:
+                LowGlyph(.diamondFilled).foregroundStyle(look.color(.warning))
             case .failed:
                 StepCross().stroke(
                     look.color(.errorQuiet), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
