@@ -259,6 +259,9 @@ warning_soft = ["warning", 0.1]
 error_soft = ["error", 0.1]
 diff_add_bg = ["diff_add", 0.1]
 diff_del_bg = ["diff_del", 0.1]
+diff_add_word = ["diff_add", 0.26]  # changed words in a paired line (ui-spec.md, 5.23)
+diff_del_word = ["diff_del", 0.26]
+note_bg = ["accent", 0.1]          # a saved review comment
 scrim = ["#000000", 0.5]
 shadow = ["#000000", 0.45]
 highlight = ["#ffffff", 0.05]
@@ -292,8 +295,11 @@ accent_soft = ["accent", 0.12]
 success_soft = ["success", 0.12]
 warning_soft = ["warning", 0.07]
 error_soft = ["error", 0.07]
-diff_add_bg = ["diff_add", 0.08]
-diff_del_bg = ["diff_del", 0.08]
+diff_add_bg = ["#2fb86e", 0.16]   # was diff_add at 0.08, which is grey on white
+diff_del_bg = ["diff_del", 0.09]
+diff_add_word = ["diff_add", 0.22]
+diff_del_word = ["diff_del", 0.2]
+note_bg = ["accent", 0.07]
 scrim = ["#000000", 0.3]
 shadow = ["#000000", 0.18]
 highlight = ["#ffffff", 0.6]
@@ -328,6 +334,9 @@ warning_soft = ["warning", 0.24]
 error_soft = ["error", 0.24]
 diff_add_bg = ["diff_add", 0.24]
 diff_del_bg = ["diff_del", 0.24]
+diff_add_word = ["diff_add", 0.45]
+diff_del_word = ["diff_del", 0.45]
+note_bg = ["accent", 0.24]
 scrim = ["#000000", 0.6]
 shadow = ["#000000", 0.0]
 highlight = ["#ffffff", 0.0]
@@ -489,6 +498,11 @@ block_gap = 12
 turn_gap = 24
 composer_pad = 12
 card_pad = 12
+review_summary = 40    # the Review tab's bands (ui-spec.md, 6.1.5)
+review_index_row = 28
+review_file = 32
+review_hunk = 24
+review_send = 44
 
 [size.compact]
 control = 24
@@ -507,6 +521,11 @@ block_gap = 8
 turn_gap = 16
 composer_pad = 8
 card_pad = 8
+review_summary = 34
+review_index_row = 24
+review_file = 28
+review_hunk = 22
+review_send = 38
 
 [size.fixed]
 icon = 16
@@ -568,7 +587,18 @@ settings_window_macos = [780, 560]
 theme_card = [148, 92]
 column_pad_narrow_below = 560
 inspector_icon_tabs_below = 340
-diff_one_number_below = 420
+diff_one_number_below = 560     # one line-number column below this (ui-spec.md, 5.23)
+review_keep_all_from = 420      # the Review tab's widths (ui-spec.md, 6.1.5)
+review_file_actions_from = 480
+review_trim_below = 480
+review_rail = 240
+review_rail_min = 200
+review_rail_max = 320
+review_rail_from = 720
+review_split_from = 880         # of the diff pane, in review mode
+review_track_w = 96
+review_track_w_wide = 144
+grip_snap = 8                   # a pane let go this near its default width glides to it
 approval_wrap_below = 520
 onboarding_stack_below = 720
 
@@ -609,6 +639,13 @@ palette_projects = 3
 palette_settings = 3
 switcher_sessions = 9
 toast_lines = 3
+review_index_files = 10         # the Review tab (ui-spec.md, 6.1.5)
+review_rail_group_from = 13
+review_track_segments = 28
+review_foot_rows = 16
+review_new_file_lines = 80
+wrap_max_rows = 6               # visual rows of one wrapped diff line (ui-spec.md, 5.23)
+word_marks_max_lines = 8
 
 # -----------------------------------------------------------------------------------------
 # Elevation and motion
@@ -655,6 +692,7 @@ tooltip_delay_ms = 600
 toast_ms = 5000
 copied_ms = 1200
 completion_debounce_ms = 80
+grip_dwell_ms = 150      # the pointer rests on a grip this long before it lights
 follow_max_speed = 3000 # points a second: the follow glide's fastest
 jump_views = 3          # farther than this many views, "Jump to latest" fades through
 fade_through_ms = 120
@@ -919,6 +957,14 @@ stroke = "M2.5 4.5 L13.5 4.5 M4.5 8 L11.5 8 M6.5 11.5 L9.5 11.5"
 sf = "plus.circle"
 stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 5.25 L8 10.75 M5.25 8 L10.75 8"
 
+[icons.expand]
+sf = "arrow.up.left.and.arrow.down.right"
+stroke = "M9.25 2.75 L13.25 2.75 L13.25 6.75 M13.25 2.75 L9 7 M6.75 13.25 L2.75 13.25 L2.75 9.25 M2.75 13.25 L7 9"
+
+[icons.collapse]
+sf = "arrow.down.right.and.arrow.up.left"
+stroke = "M13.25 6.75 L9.25 6.75 L9.25 2.75 M9.25 6.75 L13.5 2.5 M2.75 9.25 L6.75 9.25 L6.75 13.25 M6.75 9.25 L2.5 13.5"
+
 [icons.logo]
 sf = ""
 # Generated from docs/design/brand/mark.toml ([grid16]) by
@@ -967,3 +1013,6 @@ fill = "M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z"
 
 [glyphs.spinner]
 stroke = "M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6"
+
+[glyphs.wrap]                 # a diff line continues on the next row (ui-spec.md, 5.23)
+stroke = "M2.5 3 L2.5 6.5 C2.5 7.6 3.4 8.5 4.5 8.5 L9.5 8.5 M7.5 6.5 L9.5 8.5 L7.5 10.5"

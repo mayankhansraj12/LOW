@@ -453,8 +453,8 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `on_accent` on `accent_pressed` | 11.1 |
 | `on_error` on `error` | 5.6 |
 | `on_primary` on `primary` | 20.0 |
-| `code` on added line (`surface`) | 9.5 |
-| `code` on removed line (`surface`) | 9.4 |
+| `code` on added line (`surface`) | 9.2 |
+| `code` on removed line (`surface`) | 9.3 |
 | `text` on `warning_soft` (`surface`) | 15.0 |
 | `text` on `error_soft` (`background`) | 16.3 |
 | `text` on `accent_soft` (`surface`) | 13.6 |
@@ -476,8 +476,8 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `warning` glyph on `sidebar` | 5.5 |
 | `error` glyph on `sidebar` | 5.2 |
 | `error_quiet` glyph on `background` | 6.5 |
-| `diff_add` marker on added line | 4.4 |
-| `diff_del` marker on removed line | 4.6 |
+| `diff_add` marker on added line | 4.2 |
+| `diff_del` marker on removed line | 4.5 |
 | `meter_ok` on `border` (track) | 5.6 |
 
 **`high-contrast`**

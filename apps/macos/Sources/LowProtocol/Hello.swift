@@ -298,6 +298,10 @@ public struct ThemePalette: Codable, Hashable, Sendable {
     public var errorSoft: ThemeLayer
     public var diffAddBg: ThemeLayer
     public var diffDelBg: ThemeLayer
+    /// Word marks and the review note's fill (D1): nil from a host that predates them.
+    public var diffAddWord: ThemeLayer?
+    public var diffDelWord: ThemeLayer?
+    public var noteBg: ThemeLayer?
     public var scrim: ThemeLayer
     public var shadow: ThemeLayer
     public var highlight: ThemeLayer
@@ -315,7 +319,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         hover: ThemeLayer, pressed: ThemeLayer, selected: ThemeLayer, accentSoft: ThemeLayer,
         successSoft: ThemeLayer, warningSoft: ThemeLayer, errorSoft: ThemeLayer,
         diffAddBg: ThemeLayer, diffDelBg: ThemeLayer, scrim: ThemeLayer, shadow: ThemeLayer,
-        highlight: ThemeLayer, glow: ThemeLayer, highContrast: Bool, dark: Bool
+        highlight: ThemeLayer, glow: ThemeLayer, highContrast: Bool, dark: Bool,
+        diffAddWord: ThemeLayer? = nil, diffDelWord: ThemeLayer? = nil, noteBg: ThemeLayer? = nil
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -347,6 +352,9 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         self.errorSoft = errorSoft
         self.diffAddBg = diffAddBg
         self.diffDelBg = diffDelBg
+        self.diffAddWord = diffAddWord
+        self.diffDelWord = diffDelWord
+        self.noteBg = noteBg
         self.scrim = scrim
         self.shadow = shadow
         self.highlight = highlight
@@ -386,6 +394,9 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         case errorSoft = "error_soft"
         case diffAddBg = "diff_add_bg"
         case diffDelBg = "diff_del_bg"
+        case diffAddWord = "diff_add_word"
+        case diffDelWord = "diff_del_word"
+        case noteBg = "note_bg"
         case scrim
         case shadow
         case highlight

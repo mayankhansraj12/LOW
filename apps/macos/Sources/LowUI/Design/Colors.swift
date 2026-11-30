@@ -56,6 +56,11 @@ public enum LayerRole: String, CaseIterable, Hashable, Sendable {
     case errorSoft = "error_soft"
     case diffAddBg = "diff_add_bg"
     case diffDelBg = "diff_del_bg"
+    /// The changed words of a paired removed and added line (ui-spec 5.23).
+    case diffAddWord = "diff_add_word"
+    case diffDelWord = "diff_del_word"
+    /// A saved review comment's fill.
+    case noteBg = "note_bg"
     case scrim
     case shadow
     case highlight
@@ -121,6 +126,9 @@ extension Palette {
         case .errorSoft: errorSoft
         case .diffAddBg: diffAddBg
         case .diffDelBg: diffDelBg
+        case .diffAddWord: diffAddWord
+        case .diffDelWord: diffDelWord
+        case .noteBg: noteBg
         case .scrim: scrim
         case .shadow: shadow
         case .highlight: highlight

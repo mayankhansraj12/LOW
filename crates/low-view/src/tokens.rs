@@ -293,6 +293,11 @@ pub struct LayerRules {
     pub error_soft: LayerRule,
     pub diff_add_bg: LayerRule,
     pub diff_del_bg: LayerRule,
+    /// The changed words of a removed and an added line that pair (ui-spec.md, 5.23).
+    pub diff_add_word: LayerRule,
+    pub diff_del_word: LayerRule,
+    /// A saved review comment's fill.
+    pub note_bg: LayerRule,
     pub scrim: LayerRule,
     pub shadow: LayerRule,
     /// The 1 pt top edge of raised surfaces.
@@ -407,6 +412,9 @@ pub struct Palette {
     pub error_soft: Layer,
     pub diff_add_bg: Layer,
     pub diff_del_bg: Layer,
+    pub diff_add_word: Layer,
+    pub diff_del_word: Layer,
+    pub note_bg: Layer,
     pub scrim: Layer,
     pub shadow: Layer,
     pub highlight: Layer,
@@ -477,6 +485,9 @@ impl Palette {
             error_soft: layer(self.error_soft, to.error_soft),
             diff_add_bg: layer(self.diff_add_bg, to.diff_add_bg),
             diff_del_bg: layer(self.diff_del_bg, to.diff_del_bg),
+            diff_add_word: layer(self.diff_add_word, to.diff_add_word),
+            diff_del_word: layer(self.diff_del_word, to.diff_del_word),
+            note_bg: layer(self.note_bg, to.note_bg),
             scrim: layer(self.scrim, to.scrim),
             shadow: layer(self.shadow, to.shadow),
             highlight: layer(self.highlight, to.highlight),
@@ -487,7 +498,7 @@ impl Palette {
     }
 
     /// The names of the layers, in the order of the token file.
-    pub const LAYERS: [&'static str; 13] = [
+    pub const LAYERS: [&'static str; 16] = [
         "hover",
         "pressed",
         "selected",
@@ -497,6 +508,9 @@ impl Palette {
         "error_soft",
         "diff_add_bg",
         "diff_del_bg",
+        "diff_add_word",
+        "diff_del_word",
+        "note_bg",
         "scrim",
         "shadow",
         "highlight",
@@ -563,6 +577,9 @@ impl Palette {
             error_soft: layer(&l.error_soft),
             diff_add_bg: layer(&l.diff_add_bg),
             diff_del_bg: layer(&l.diff_del_bg),
+            diff_add_word: layer(&l.diff_add_word),
+            diff_del_word: layer(&l.diff_del_word),
+            note_bg: layer(&l.note_bg),
             scrim: layer(&l.scrim),
             shadow: layer(&l.shadow),
             highlight: layer(&l.highlight),
@@ -640,6 +657,9 @@ impl Palette {
             "error_soft" => self.error_soft,
             "diff_add_bg" => self.diff_add_bg,
             "diff_del_bg" => self.diff_del_bg,
+            "diff_add_word" => self.diff_add_word,
+            "diff_del_word" => self.diff_del_word,
+            "note_bg" => self.note_bg,
             "scrim" => self.scrim,
             "shadow" => self.shadow,
             "highlight" => self.highlight,
@@ -950,6 +970,12 @@ table! {
         turn_gap: f32,
         composer_pad: f32,
         card_pad: f32,
+        /// The Review tab's bands: summary, index row, file header, hunk header, send bar.
+        review_summary: f32,
+        review_index_row: f32,
+        review_file: f32,
+        review_hunk: f32,
+        review_send: f32,
     }
 }
 
@@ -1034,6 +1060,24 @@ table! {
         column_pad_narrow_below: f32,
         inspector_icon_tabs_below: f32,
         diff_one_number_below: f32,
+        /// The Review tab's widths (ui-spec.md, 6.1.5): from these, "Keep all" and the
+        /// file header's buttons show; below `review_trim_below` shared indentation is
+        /// trimmed.
+        review_keep_all_from: f32,
+        review_file_actions_from: f32,
+        review_trim_below: f32,
+        /// Review mode's file rail: its width, range, and the area it needs to show.
+        review_rail: f32,
+        review_rail_min: f32,
+        review_rail_max: f32,
+        review_rail_from: f32,
+        /// Review mode's diff pane is split from this width.
+        review_split_from: f32,
+        /// The review track's widest, below 420 and from 420.
+        review_track_w: f32,
+        review_track_w_wide: f32,
+        /// A pane let go within this of its default width glides to it.
+        grip_snap: f32,
         approval_wrap_below: f32,
         onboarding_stack_below: f32,
     }
@@ -1083,6 +1127,20 @@ table! {
         palette_settings: usize,
         switcher_sessions: usize,
         toast_lines: usize,
+        /// Index rows before "Show all n files".
+        review_index_files: usize,
+        /// Files from which review mode's rail groups them by folder.
+        review_rail_group_from: usize,
+        /// Hunks from which the review track is one bar.
+        review_track_segments: usize,
+        /// Rows from which a hunk has a foot with its actions.
+        review_foot_rows: usize,
+        /// Lines of a new file shown before "Show all n lines" (the first half of it).
+        review_new_file_lines: usize,
+        /// Visual rows of one wrapped diff line; the last ends in "…".
+        wrap_max_rows: usize,
+        /// The longest run of paired removed and added lines that gets word marks.
+        word_marks_max_lines: usize,
     }
 }
 
@@ -1169,6 +1227,8 @@ table! {
         toast_ms: u32,
         copied_ms: u32,
         completion_debounce_ms: u32,
+        /// The pointer rests on a pane grip this long before it lights.
+        grip_dwell_ms: u32,
         follow_max_speed: f32,
         jump_views: u32,
         fade_through_ms: u32,
@@ -1454,7 +1514,7 @@ mod tests {
     /// The layer table of ui-spec.md 3.3: colour, then alpha per profile.
     #[test]
     fn palettes_carry_the_layers_of_their_profile() {
-        let table: [(&str, &str, [f32; 3]); 13] = [
+        let table: [(&str, &str, [f32; 3]); 16] = [
             ("hover", "text", [0.06, 0.05, 0.12]),
             ("pressed", "text", [0.10, 0.09, 0.20]),
             ("selected", "text", [0.09, 0.07, 0.16]),
@@ -1462,8 +1522,13 @@ mod tests {
             ("success_soft", "success", [0.16, 0.12, 0.24]),
             ("warning_soft", "warning", [0.10, 0.07, 0.24]),
             ("error_soft", "error", [0.10, 0.07, 0.24]),
-            ("diff_add_bg", "diff_add", [0.10, 0.08, 0.24]),
-            ("diff_del_bg", "diff_del", [0.10, 0.08, 0.24]),
+            // Light themes draw added lines in a fixed green (below): `diff_add` at 0.08
+            // was grey on white.
+            ("diff_add_bg", "diff_add", [0.10, 0.16, 0.24]),
+            ("diff_del_bg", "diff_del", [0.10, 0.09, 0.24]),
+            ("diff_add_word", "diff_add", [0.26, 0.22, 0.45]),
+            ("diff_del_word", "diff_del", [0.26, 0.20, 0.45]),
+            ("note_bg", "accent", [0.10, 0.07, 0.24]),
             ("scrim", "#000000", [0.50, 0.30, 0.60]),
             ("shadow", "#000000", [0.45, 0.18, 0.00]),
             ("highlight", "#ffffff", [0.05, 0.60, 0.00]),
@@ -1479,6 +1544,11 @@ mod tests {
                 _ => 2,
             };
             for (layer, colour, alpha) in table {
+                let colour = if layer == "diff_add_bg" && column == 1 {
+                    "#2fb86e"
+                } else {
+                    colour
+                };
                 let want = Layer {
                     color: theme.colors.get(colour).unwrap_or_else(|| rgb(colour)),
                     alpha: alpha[column],
@@ -1692,7 +1762,7 @@ mod tests {
     #[test]
     fn every_icon_has_a_symbol_but_the_mark_and_thought() {
         let t = Tokens::get();
-        assert_eq!(t.icons.len(), 55);
+        assert_eq!(t.icons.len(), 57);
         for (name, icon) in &t.icons {
             let drawn = matches!(name.as_str(), "logo" | "thought");
             assert_eq!(icon.sf.is_none(), drawn, "{name}: sf {:?}", icon.sf);

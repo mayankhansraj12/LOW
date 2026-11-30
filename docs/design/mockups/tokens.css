@@ -53,6 +53,9 @@
   --error-soft: rgba(229, 143, 149, 0.1);
   --diff-add-bg: rgba(124, 195, 154, 0.1);
   --diff-del-bg: rgba(229, 143, 149, 0.1);
+  --diff-add-word: rgba(124, 195, 154, 0.26);
+  --diff-del-word: rgba(229, 143, 149, 0.26);
+  --note-bg: rgba(143, 157, 255, 0.1);
   --scrim: rgba(0, 0, 0, 0.5);
   --shadow: rgba(0, 0, 0, 0.45);
   --highlight: rgba(255, 255, 255, 0.05);
@@ -110,8 +113,11 @@ html:has(#light:target) {
   --success-soft: rgba(31, 122, 74, 0.12);
   --warning-soft: rgba(138, 90, 10, 0.07);
   --error-soft: rgba(184, 58, 68, 0.07);
-  --diff-add-bg: rgba(31, 122, 74, 0.08);
-  --diff-del-bg: rgba(184, 58, 68, 0.08);
+  --diff-add-bg: rgba(47, 184, 110, 0.16);
+  --diff-del-bg: rgba(184, 58, 68, 0.09);
+  --diff-add-word: rgba(31, 122, 74, 0.22);
+  --diff-del-word: rgba(184, 58, 68, 0.2);
+  --note-bg: rgba(51, 64, 194, 0.07);
   --scrim: rgba(0, 0, 0, 0.3);
   --shadow: rgba(0, 0, 0, 0.18);
   --highlight: rgba(255, 255, 255, 0.6);
@@ -171,6 +177,9 @@ html:has(#high-contrast:target) {
   --error-soft: rgba(255, 144, 144, 0.24);
   --diff-add-bg: rgba(0, 255, 106, 0.24);
   --diff-del-bg: rgba(255, 144, 144, 0.24);
+  --diff-add-word: rgba(0, 255, 106, 0.45);
+  --diff-del-word: rgba(255, 144, 144, 0.45);
+  --note-bg: rgba(0, 229, 255, 0.24);
   --scrim: rgba(0, 0, 0, 0.6);
   --shadow: rgba(0, 0, 0, 0);
   --highlight: rgba(255, 255, 255, 0);
@@ -230,6 +239,9 @@ html:has(#mono:target) {
   --error-soft: rgba(255, 255, 255, 0.1);
   --diff-add-bg: rgba(255, 255, 255, 0.1);
   --diff-del-bg: rgba(160, 160, 160, 0.1);
+  --diff-add-word: rgba(255, 255, 255, 0.26);
+  --diff-del-word: rgba(160, 160, 160, 0.26);
+  --note-bg: rgba(255, 255, 255, 0.1);
   --scrim: rgba(0, 0, 0, 0.5);
   --shadow: rgba(0, 0, 0, 0.45);
   --highlight: rgba(255, 255, 255, 0.05);
@@ -275,6 +287,11 @@ html:has(#mono:target) {
   --h-turn-gap: 24px;
   --h-composer-pad: 12px;
   --h-card-pad: 12px;
+  --h-review-summary: 40px;
+  --h-review-index-row: 28px;
+  --h-review-file: 32px;
+  --h-review-hunk: 24px;
+  --h-review-send: 44px;
   --w-sidebar: 264px;
   --w-inspector: 360px;
   --w-column: 760px;

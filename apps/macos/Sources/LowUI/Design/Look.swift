@@ -70,7 +70,9 @@ public struct Look: Hashable, Sendable {
             sessionRow: h(s.sessionRow), projectRow: h(s.projectRow), header: h(s.header),
             tabBar: h(s.tabBar), statusLine: h(s.statusLine), toolRow: h(s.toolRow),
             paletteRow: h(s.paletteRow), bodyLine: h(s.bodyLine), blockGap: s.blockGap,
-            turnGap: s.turnGap, composerPad: s.composerPad, cardPad: s.cardPad)
+            turnGap: s.turnGap, composerPad: s.composerPad, cardPad: s.cardPad,
+            reviewSummary: h(s.reviewSummary), reviewIndexRow: h(s.reviewIndexRow),
+            reviewFile: h(s.reviewFile), reviewHunk: h(s.reviewHunk), reviewSend: h(s.reviewSend))
     }
 
     /// A length that grows with the text (a control's height, an icon), at a text scale.

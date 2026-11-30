@@ -45,6 +45,15 @@ extension Palette {
             let shadow = layer(wire.shadow), let highlight = layer(wire.highlight),
             let glow = layer(wire.glow)
         else { return nil }
+        // A host that predates the word marks and notes: the built-in profile's opacities.
+        let named = wire.highContrast ? "high-contrast" : wire.dark ? "low-dark" : "low-light"
+        let profile = Palette.builtin[named] ?? .lowDark
+        func layer(_ l: ThemeLayer?, _ color: Rgb, _ fallback: Layer) -> Layer {
+            l.flatMap(layer) ?? Layer(color: color, alpha: fallback.alpha)
+        }
+        let diffAddWord = layer(wire.diffAddWord, diffAdd, profile.diffAddWord)
+        let diffDelWord = layer(wire.diffDelWord, diffDel, profile.diffDelWord)
+        let noteBg = layer(wire.noteBg, accent, profile.noteBg)
         self.init(
             base: Colors(
                 background: background, surface: surface, border: border, text: text,
@@ -60,7 +69,8 @@ extension Palette {
             diffDelQuiet: diffDelQuiet, primary: primary, onPrimary: onPrimary, raised: raised,
             hover: hover, pressed: pressed, selected: selected, accentSoft: accentSoft,
             successSoft: successSoft, warningSoft: warningSoft, errorSoft: errorSoft,
-            diffAddBg: diffAddBg, diffDelBg: diffDelBg, scrim: scrim, shadow: shadow,
+            diffAddBg: diffAddBg, diffDelBg: diffDelBg, diffAddWord: diffAddWord,
+            diffDelWord: diffDelWord, noteBg: noteBg, scrim: scrim, shadow: shadow,
             highlight: highlight, glow: glow, highContrast: wire.highContrast, dark: wire.dark)
     }
 

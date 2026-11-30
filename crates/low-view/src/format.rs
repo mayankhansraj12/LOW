@@ -1849,7 +1849,7 @@ new file mode 100644
                 Some(2)
             ]
         );
-        assert!(diff_one_column(419.0) && !diff_one_column(420.0));
+        assert!(diff_one_column(559.0) && !diff_one_column(560.0));
         assert!(!diff_is_binary(DIFF));
         assert!(diff_is_binary(
             "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n"

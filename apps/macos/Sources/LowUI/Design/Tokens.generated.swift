@@ -50,8 +50,8 @@ public enum Tokens {
 
     /// `[size]`: heights and paddings by density, and sizes that never change.
     public enum Size {
-        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 24, composerPad: 12, cardPad: 12)
-        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 16, composerPad: 8, cardPad: 8)
+        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 24, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44)
+        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 16, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38)
         public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6)
 
         /// The size table of a density.
@@ -107,7 +107,18 @@ public enum Tokens {
         public static let themeCard: CGSize = CGSize(width: 148, height: 92)
         public static let columnPadNarrowBelow: CGFloat = 560
         public static let inspectorIconTabsBelow: CGFloat = 340
-        public static let diffOneNumberBelow: CGFloat = 420
+        public static let diffOneNumberBelow: CGFloat = 560
+        public static let reviewKeepAllFrom: CGFloat = 420
+        public static let reviewFileActionsFrom: CGFloat = 480
+        public static let reviewTrimBelow: CGFloat = 480
+        public static let reviewRail: CGFloat = 240
+        public static let reviewRailMin: CGFloat = 200
+        public static let reviewRailMax: CGFloat = 320
+        public static let reviewRailFrom: CGFloat = 720
+        public static let reviewSplitFrom: CGFloat = 880
+        public static let reviewTrackW: CGFloat = 96
+        public static let reviewTrackWWide: CGFloat = 144
+        public static let gripSnap: CGFloat = 8
         public static let approvalWrapBelow: CGFloat = 520
         public static let onboardingStackBelow: CGFloat = 720
     }
@@ -149,6 +160,13 @@ public enum Tokens {
         public static let paletteSettings: Int = 3
         public static let switcherSessions: Int = 9
         public static let toastLines: Int = 3
+        public static let reviewIndexFiles: Int = 10
+        public static let reviewRailGroupFrom: Int = 13
+        public static let reviewTrackSegments: Int = 28
+        public static let reviewFootRows: Int = 16
+        public static let reviewNewFileLines: Int = 80
+        public static let wrapMaxRows: Int = 6
+        public static let wordMarksMaxLines: Int = 8
     }
 
     /// `[motion]`: durations, rates, distances and scales.
@@ -176,6 +194,7 @@ public enum Tokens {
         public static let toastMs: Int = 5000
         public static let copiedMs: Int = 1200
         public static let completionDebounceMs: Int = 80
+        public static let gripDwellMs: Int = 150
         public static let followMaxSpeed: CGFloat = 3000
         public static let jumpViews: Int = 3
         public static let fadeThroughMs: Int = 120
@@ -327,6 +346,7 @@ public enum Tokens {
         "clock": IconPaths(sf: "clock", stroke: "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 4.75 L8 8 L10.25 9.5", fill: nil),
         "close": IconPaths(sf: "xmark", stroke: "M4 4 L12 12 M12 4 L4 12", fill: nil),
         "cloud": IconPaths(sf: "cloud", stroke: "M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z", fill: nil),
+        "collapse": IconPaths(sf: "arrow.down.right.and.arrow.up.left", stroke: "M13.25 6.75 L9.25 6.75 L9.25 2.75 M9.25 6.75 L13.5 2.5 M2.75 9.25 L6.75 9.25 L6.75 13.25 M6.75 9.25 L2.5 13.5", fill: nil),
         "context": IconPaths(sf: "square.stack.3d.up", stroke: "M3.5 2.75 L12.5 2.75 C13.05 2.75 13.5 3.2 13.5 3.75 L13.5 4.5 C13.5 5.05 13.05 5.5 12.5 5.5 L3.5 5.5 C2.95 5.5 2.5 5.05 2.5 4.5 L2.5 3.75 C2.5 3.2 2.95 2.75 3.5 2.75 Z M3.5 6.6 L9 6.6 C9.55 6.6 10 7.05 10 7.6 L10 8.35 C10 8.9 9.55 9.35 9 9.35 L3.5 9.35 C2.95 9.35 2.5 8.9 2.5 8.35 L2.5 7.6 C2.5 7.05 2.95 6.6 3.5 6.6 Z M3.5 10.5 L6 10.5 C6.55 10.5 7 10.95 7 11.5 L7 12.25 C7 12.8 6.55 13.25 6 13.25 L3.5 13.25 C2.95 13.25 2.5 12.8 2.5 12.25 L2.5 11.5 C2.5 10.95 2.95 10.5 3.5 10.5 Z", fill: nil),
         "contrast": IconPaths(sf: "circle.lefthalf.filled", stroke: "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z", fill: "M8 2.25 C4.82 2.25 2.25 4.82 2.25 8 C2.25 11.18 4.82 13.75 8 13.75 Z"),
         "copy": IconPaths(sf: "doc.on.doc", stroke: "M7 5.5 L12 5.5 C12.83 5.5 13.5 6.17 13.5 7 L13.5 12 C13.5 12.83 12.83 13.5 12 13.5 L7 13.5 C6.17 13.5 5.5 12.83 5.5 12 L5.5 7 C5.5 6.17 6.17 5.5 7 5.5 Z M10.5 5.5 L10.5 4 C10.5 3.17 9.83 2.5 9 2.5 L4 2.5 C3.17 2.5 2.5 3.17 2.5 4 L2.5 9 C2.5 9.83 3.17 10.5 4 10.5 L5.5 10.5", fill: nil),
@@ -335,6 +355,7 @@ public enum Tokens {
         "edit": IconPaths(sf: "pencil", stroke: "M3 13 L3.5 10.5 L10.5 3.5 L12.5 5.5 L5.5 12.5 Z M9.25 4.75 L11.25 6.75", fill: nil),
         "enter": IconPaths(sf: "return", stroke: "M12.5 4 L12.5 8.5 C12.5 9.33 11.83 10 11 10 L4 10 M6.5 7.5 L4 10 L6.5 12.5", fill: nil),
         "error": IconPaths(sf: "xmark.circle", stroke: "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1", fill: nil),
+        "expand": IconPaths(sf: "arrow.up.left.and.arrow.down.right", stroke: "M9.25 2.75 L13.25 2.75 L13.25 6.75 M13.25 2.75 L9 7 M6.75 13.25 L2.75 13.25 L2.75 9.25 M2.75 13.25 L7 9", fill: nil),
         "external": IconPaths(sf: "arrow.up.right", stroke: "M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5", fill: nil),
         "eye": IconPaths(sf: "eye", stroke: "M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z", fill: nil),
         "eye_off": IconPaths(sf: "eye.slash", stroke: "M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z M3 13.5 L13 2.5", fill: nil),
@@ -383,6 +404,7 @@ public enum Tokens {
         "spinner": IconPaths(sf: nil, stroke: "M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6", fill: nil),
         "todo_pending": IconPaths(sf: nil, stroke: "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z", fill: nil),
         "todo_progress": IconPaths(sf: nil, stroke: "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z", fill: "M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z"),
+        "wrap": IconPaths(sf: nil, stroke: "M2.5 3 L2.5 6.5 C2.5 7.6 3.4 8.5 4.5 8.5 L9.5 8.5 M7.5 6.5 L9.5 8.5 L7.5 10.5", fill: nil),
     ]
 
     /// One shadow: offset, blur and spread in points, and the share of the `shadow`
@@ -466,8 +488,13 @@ public struct SizeSet: Hashable, Sendable {
     public let turnGap: CGFloat
     public let composerPad: CGFloat
     public let cardPad: CGFloat
+    public let reviewSummary: CGFloat
+    public let reviewIndexRow: CGFloat
+    public let reviewFile: CGFloat
+    public let reviewHunk: CGFloat
+    public let reviewSend: CGFloat
 
-    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat) {
+    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat) {
         self.control = control
         self.controlLg = controlLg
         self.input = input
@@ -484,6 +511,11 @@ public struct SizeSet: Hashable, Sendable {
         self.turnGap = turnGap
         self.composerPad = composerPad
         self.cardPad = cardPad
+        self.reviewSummary = reviewSummary
+        self.reviewIndexRow = reviewIndexRow
+        self.reviewFile = reviewFile
+        self.reviewHunk = reviewHunk
+        self.reviewSend = reviewSend
     }
 }
 
@@ -652,6 +684,9 @@ public struct Palette: Codable, Hashable, Sendable {
     public var errorSoft: Layer
     public var diffAddBg: Layer
     public var diffDelBg: Layer
+    public var diffAddWord: Layer
+    public var diffDelWord: Layer
+    public var noteBg: Layer
     public var scrim: Layer
     public var shadow: Layer
     public var highlight: Layer
@@ -660,7 +695,7 @@ public struct Palette: Codable, Hashable, Sendable {
     public var dark: Bool
 
     public init(
-        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, quiet: Rgb, errorQuiet: Rgb, warningQuiet: Rgb, successQuiet: Rgb, diffAddQuiet: Rgb, diffDelQuiet: Rgb, primary: Rgb, onPrimary: Rgb, raised: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, scrim: Layer, shadow: Layer, highlight: Layer, glow: Layer, highContrast: Bool, dark: Bool
+        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, quiet: Rgb, errorQuiet: Rgb, warningQuiet: Rgb, successQuiet: Rgb, diffAddQuiet: Rgb, diffDelQuiet: Rgb, primary: Rgb, onPrimary: Rgb, raised: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, diffAddWord: Layer, diffDelWord: Layer, noteBg: Layer, scrim: Layer, shadow: Layer, highlight: Layer, glow: Layer, highContrast: Bool, dark: Bool
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -692,6 +727,9 @@ public struct Palette: Codable, Hashable, Sendable {
         self.errorSoft = errorSoft
         self.diffAddBg = diffAddBg
         self.diffDelBg = diffDelBg
+        self.diffAddWord = diffAddWord
+        self.diffDelWord = diffDelWord
+        self.noteBg = noteBg
         self.scrim = scrim
         self.shadow = shadow
         self.highlight = highlight
@@ -731,6 +769,9 @@ public struct Palette: Codable, Hashable, Sendable {
         case errorSoft = "error_soft"
         case diffAddBg = "diff_add_bg"
         case diffDelBg = "diff_del_bg"
+        case diffAddWord = "diff_add_word"
+        case diffDelWord = "diff_del_word"
+        case noteBg = "note_bg"
         case scrim
         case shadow
         case highlight
@@ -799,6 +840,9 @@ public struct Palette: Codable, Hashable, Sendable {
         case "error_soft": return errorSoft
         case "diff_add_bg": return diffAddBg
         case "diff_del_bg": return diffDelBg
+        case "diff_add_word": return diffAddWord
+        case "diff_del_word": return diffDelWord
+        case "note_bg": return noteBg
         case "scrim": return scrim
         case "shadow": return shadow
         case "highlight": return highlight
@@ -860,6 +904,9 @@ public struct Palette: Codable, Hashable, Sendable {
         errorSoft: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
         diffAddBg: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.1),
         diffDelBg: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
+        diffAddWord: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.26),
+        diffDelWord: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.26),
+        noteBg: Layer(color: Rgb(0x8f, 0x9d, 0xff), alpha: 0.1),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.5),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.45),
         highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.05),
@@ -908,8 +955,11 @@ public struct Palette: Codable, Hashable, Sendable {
         successSoft: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.12),
         warningSoft: Layer(color: Rgb(0x8a, 0x5a, 0x0a), alpha: 0.07),
         errorSoft: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.07),
-        diffAddBg: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.08),
-        diffDelBg: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.08),
+        diffAddBg: Layer(color: Rgb(0x2f, 0xb8, 0x6e), alpha: 0.16),
+        diffDelBg: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.09),
+        diffAddWord: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.22),
+        diffDelWord: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.2),
+        noteBg: Layer(color: Rgb(0x33, 0x40, 0xc2), alpha: 0.07),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.3),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.18),
         highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.6),
@@ -960,6 +1010,9 @@ public struct Palette: Codable, Hashable, Sendable {
         errorSoft: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.24),
         diffAddBg: Layer(color: Rgb(0x00, 0xff, 0x6a), alpha: 0.24),
         diffDelBg: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.24),
+        diffAddWord: Layer(color: Rgb(0x00, 0xff, 0x6a), alpha: 0.45),
+        diffDelWord: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.45),
+        noteBg: Layer(color: Rgb(0x00, 0xe5, 0xff), alpha: 0.24),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.6),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0),
         highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0),
@@ -1010,6 +1063,9 @@ public struct Palette: Codable, Hashable, Sendable {
         errorSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
         diffAddBg: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
         diffDelBg: Layer(color: Rgb(0xa0, 0xa0, 0xa0), alpha: 0.1),
+        diffAddWord: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.26),
+        diffDelWord: Layer(color: Rgb(0xa0, 0xa0, 0xa0), alpha: 0.26),
+        noteBg: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.5),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.45),
         highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.05),
