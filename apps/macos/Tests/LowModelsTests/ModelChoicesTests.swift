@@ -10,6 +10,62 @@ import Testing
 @MainActor
 @Suite("The models to choose, the model picker, Run and Stop")
 struct ModelChoicesTests {
+    @Test("the picker's rows: recent models first, then the host's order; a filter ranks them")
+    func pickerRows() {
+        let rows = [
+            ModelChoice(
+                id: "local/granite-4.2-3b", name: "granite-4.2-3b", provider: "local",
+                group: "Local models", source: .local, state: .ready(port: 1, ctx: 2, owned: true),
+                fit: .fits, hint: "Local · 412 tok/s"),
+            ModelChoice(
+                id: "local/big", name: "big", provider: "local", group: "Local models",
+                source: .local, state: .stopped, fit: .noFit),
+            ModelChoice(
+                id: "anthropic/claude-opus-5-5", name: "claude-opus-5-5", provider: "anthropic",
+                group: "Anthropic", source: .apiKey, hint: "$5 / $25"),
+            ModelChoice(
+                id: "chatgpt/gpt-6.2", name: "GPT-6.2", provider: "chatgpt",
+                group: "ChatGPT plan · ada@example.com", source: .chatgptPlan, hint: "Plan"),
+            ModelChoice(
+                id: "ollama/qwen3", name: "qwen3", provider: "ollama", group: "ollama",
+                source: .server),
+        ]
+        let all = PickerRow.rows(
+            rows, recents: ["chatgpt/gpt-6.2", "gone/model", "chatgpt/gpt-6.2"], filter: "")
+        #expect(
+            all.map(\.id) == [
+                "chatgpt/gpt-6.2", "local/granite-4.2-3b", "local/big",
+                "anthropic/claude-opus-5-5", "ollama/qwen3",
+            ])
+        #expect(all.map(\.isRecent) == [true, false, false, false, false])
+        #expect(all.map(\.place) == [.server, .computer, .computer, .cloud, .server])
+        #expect(all.map(\.chip) == [nil, "Ready", "Too big", nil, nil])
+        #expect(all.map(\.hint) == ["Plan", "Local · 412 tok/s", nil, "$5 / $25", nil])
+        let opus = PickerRow.rows(rows, recents: [], filter: " opus ")
+        #expect(opus.map(\.id) == ["anthropic/claude-opus-5-5"])
+        let local = PickerRow.rows(rows, recents: [], filter: "local")
+        #expect(Set(local.map(\.id).prefix(2)) == ["local/granite-4.2-3b", "local/big"])
+        #expect(PickerRow.rows(rows, recents: [], filter: "zzz").isEmpty)
+    }
+
+    @Test("a model seen loading is timed from then until it is ready")
+    func loadingSince() async {
+        let host = FakeHost()
+        let start = Date(timeIntervalSince1970: 1_000)
+        let choices = ModelChoices(client: host, env: .testing(now: start))
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                ModelChoice(
+                    id: "local/granite-4.2-3b", name: "granite-4.2-3b", provider: "local",
+                    group: "Local models", source: .local, state: .loading(stage: .read))
+            ]))
+        await choices.load()
+        #expect(choices.loadingSince == ["granite-4.2-3b": start])
+        choices.apply(.app(.server(model: "granite-4.2-3b", state: .ready(port: 1, ctx: 2, owned: true))))
+        #expect(choices.loadingSince.isEmpty)
+    }
+
     static let session: SessionID = "20261127-0915-k3f9aq"
 
     /// The rows of `tests/fixtures/bridge/models.jsonl`, with a ChatGPT plan's models.

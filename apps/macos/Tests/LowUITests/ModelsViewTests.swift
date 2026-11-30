@@ -33,7 +33,7 @@ struct ModelsViewTests {
     }
 
     private func head(_ selected: String) -> [String] {
-        let radios = ["Installed", "Catalog", "Downloads", "Running"].map { label in
+        let radios = ["Library", "Discover", "Activity"].map { label in
             label == selected ? "radio | \(label) | checked" : "radio | \(label)"
         }
         return ["heading | Local models", "radio group | Local models view | \(selected)"] + radios
@@ -41,7 +41,17 @@ struct ModelsViewTests {
 
     private let machine = [
         "group | This computer | 8 GB memory · Apple M2 · 4.3 GB usable for models",
+        "image | Memory | Nothing running. 4.3 gigabytes free",
         "button | Check again",
+    ]
+    private let machineRunning = [
+        "group | This computer | 8 GB memory · Apple M2 · 4.3 GB usable for models",
+        "image | Memory | 2.9 of 4.3 gigabytes. granite-4.2-3b 2.9",
+        "button | Check again",
+    ]
+    private let discoverHead = [
+        "text field | Search the catalog", "toggle button | Fits this Mac",
+        "toggle button | Small", "toggle button | Coding", "toggle button | Vision",
     ]
     private let files = "text | Files are kept in /Users/demo/.local/share/low/models."
     private let failed = [
@@ -58,7 +68,7 @@ struct ModelsViewTests {
     private let running =
         "group | granite-4.2-3b | Running, granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context"
 
-    @Test("a card's chips say Loading or Could not load; Running lists the server log")
+    @Test("a card's chips say Loading or Could not load; its detail panel lists the server log")
     func chipsAndLog() async throws {
         let (host, models) = try await manager()
         await models.download("granite-4.2-3b")
@@ -71,43 +81,51 @@ struct ModelsViewTests {
         #expect(ModelsOutline.cardChips(card) == ["Could not load"])
 
         host.reply(RPC.ServerLog.self, with: ServerLog(lines: ["main: server is listening"]))
+        models.openDetail("granite-4.2-3b")
         await models.loadLogs()
-        let running = outline(models, .library)
-        #expect(running.suffix(2) == ["group | Server log", "button | Open the log file"])
+        let panel = outline(models, .library).drop { $0 != "group | Details of granite-4.2-3b" }
+        #expect(
+            Array(panel) == [
+                "group | Details of granite-4.2-3b", "button | Close the details",
+                "image | Memory | 2.9 of 4.3 gigabytes. Weights 1.9, KV cache 0.6, compute 0.4, free 1.5",
+                "text | Fits",
+                "radio group | Context size | 32K", "radio | 4K", "radio | 8K", "radio | 16K",
+                "radio | 32K | checked", "radio | 64K", "radio | 128K",
+                "radio group | KV cache | f16", "radio | f16 | checked", "radio | q8_0",
+                "radio | q4_0",
+                "group | Server log", "button | Open the log file", "button | Benchmark",
+            ])
+        #expect(renders(ModelDetailPanel(model: models, card: card, sessions: DetailSessions())))
+        models.closeDetail()
+        #expect(!outline(models, .library).contains("group | Details of granite-4.2-3b"))
     }
 
-    @Test("the overview fixture yields the expected outline of the four views")
+    @Test("the overview fixture yields the expected outline of the three views")
     func outlines() async throws {
         let (host, models) = try await manager()
 
         // First run: nothing installed, two downloads kept from before.
         #expect(
             outline(models, .library)
-                == head("Installed") + machine + [
+                == head("Library") + machine + [
                     "group | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer.",
                     "button | Browse the catalog", "button | Add a .gguf file…",
                     files,
                 ])
         #expect(
             outline(models, .discover)
-                == head("Catalog") + machine + [
-                    "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits",
+                == head("Discover") + machine + discoverHead + [
+                    "row | IBM Granite 4.2 3B | Fits, dense 3B, thinking on request, Apache-2.0, from 1.5 GB",
                     "button | Download",
-                    "row | PrismML Ternary Bonsai 2 9B | 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB, Fits",
+                    "row | PrismML Ternary Bonsai 2 9B | Fits, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     "button | Download",
-                    "row | Qwen3.5 4B | 4B, hybrid attention, Apache-2.0, from 3.0 GB, Tight",
+                    "row | Qwen3.5 4B | Tight, 4B, hybrid attention, Apache-2.0, from 3.0 GB",
                     "button | Download",
                     "text | 10 larger models are hidden: they need more memory than this computer has.",
                     "button | Show",
                     files,
                 ])
-        #expect(outline(models, .activity) == head("Downloads") + machine + failed + paused)
-        #expect(
-            outline(models, .library)
-                == head("Running") + machine + [
-                    "group | No model is running | A local model starts when a session needs it.",
-                    "button | Show installed models",
-                ])
+        #expect(outline(models, .activity) == head("Activity") + machine + failed + paused)
 
         let memory =
             "image | Memory | 2.9 of 4.3 gigabytes. Weights 1.9, KV cache 0.6, compute 0.4, free 1.5"
@@ -117,35 +135,119 @@ struct ModelsViewTests {
         await models.jobs.settle()
         #expect(
             outline(models, .library)
-                == head("Installed") + machine + [
-                    running, "button | Stop", "button | Benchmark", "button | Details", memory,
-                    "button | Add from Hugging Face…", "button | Add a .gguf file…",
+                == head("Library") + machineRunning + [
+                    running, "button | Stop", "button with menu | More actions", memory,
+                    "button | Add a model",
                     files,
                 ])
+        let discoverRows = head("Discover").count + machine.count + discoverHead.count
         #expect(
-            outline(models, .discover).prefix(head("Catalog").count + machine.count + 2)
+            outline(models, .discover).prefix(discoverRows + 2)
                 == ArraySlice(
-                    head("Catalog") + machine + [
-                        "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits, Installed",
-                        "row | PrismML Ternary Bonsai 2 9B | 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB, Fits",
+                    head("Discover") + machineRunning + discoverHead + [
+                        "row | IBM Granite 4.2 3B | Fits, dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Running",
+                        "row | PrismML Ternary Bonsai 2 9B | Fits, 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB",
                     ]))
         let finished =
             "row | granite-4.2-3b-Q4_K_M.gguf | Finished · 2.0 GB · added as local/granite-4.2-3b"
         #expect(
             outline(models, .activity)
-                == head("Downloads") + machine + failed + paused + [
+                == head("Activity") + machineRunning + failed + paused + [
                     finished, "button | Clear finished",
-                ])
-        #expect(
-            outline(models, .library)
-                == head("Running") + machine + [
-                    running, "button | Stop", "button | Benchmark", memory,
                 ])
 
         // With a way to start a session, a finished download offers one.
         models.tab = .activity
         let withSession = ModelsOutline.page(models, canStartSession: true).map(\.description)
         #expect(withSession.contains("button | Start a session"))
+    }
+
+    @Test("the load sequence's words and stage bar are load-format.json's")
+    func loadFormat() throws {
+        let url = Fixture.directory.deletingLastPathComponent()
+            .appendingPathComponent("ui/load-format.json")
+        let root = try Wire.decode(JSONValue.self, from: Data(contentsOf: url))
+        guard case .array(let lines)? = root["lines"], case .array(let bars)? = root["segments"],
+            case .array(let stages)? = root["stages"]
+        else {
+            Issue.record("load-format.json has no lines, segments or stages")
+            return
+        }
+        #expect(lines.count >= 6 && bars.count >= 6 && stages.count == 5)
+        for line in lines {
+            let stage = line["stage"]?.stringValue.flatMap(LoadStage.init(rawValue:))
+            guard case .number(let elapsed)? = line["elapsed_s"] else {
+                Issue.record("no elapsed_s")
+                continue
+            }
+            let text = LoadSequence.line(
+                model: try #require(line["model"]?.stringValue), stage: stage,
+                etaMs: line["eta_ms"]?.intValue, elapsed: elapsed)
+            #expect(text == line["text"]?.stringValue, "\(line["case"]?.stringValue ?? "")")
+        }
+        for entry in stages {
+            let stage = try #require(entry["stage"]?.stringValue.flatMap(LoadStage.init(rawValue:)))
+            #expect(LoadSequence.stageWords(stage) == entry["words"]?.stringValue)
+        }
+        for bar in bars {
+            let name = bar["case"]?.stringValue ?? ""
+            let stage = bar["stage"]?.stringValue.flatMap(LoadStage.init(rawValue:))
+            let progress: Double? = if case .number(let p)? = bar["progress"] { p } else { nil }
+            let fills = LoadSequence.segments(stage: stage, progress: progress)
+            guard case .array(let want)? = bar["bar"], want.count == fills.count else {
+                Issue.record("\(name): four segments")
+                continue
+            }
+            for (i, pair) in want.enumerated() {
+                guard case .array(let cell) = pair, cell.count == 2 else { continue }
+                #expect(cell[0].stringValue == LoadSegment.allCases[i].label, "\(name)")
+                switch (cell[1], fills[i]) {
+                case (.string("passed"), .passed), (.string("ahead"), .ahead),
+                    (.string("live"), .live(nil)):
+                    break
+                case (.number(let share), .live(let got?)):
+                    #expect(abs(share - got) < 1e-6, "\(name) \(i)")
+                default:
+                    Issue.record("\(name) segment \(i): \(cell[1]) is drawn \(fills[i])")
+                }
+            }
+        }
+        // The value for assistive technology (8.3).
+        #expect(
+            LoadSequence.descriptor(model: "bonsai", stage: .read, etaMs: 9000, elapsed: 4)
+                .description == "progress indicator | Loading bonsai | reading the model, about 9 seconds left")
+        #expect(
+            LoadSequence.descriptor(model: "bonsai", stage: nil, etaMs: nil, elapsed: 0.4)
+                .value == "starting the server, 1 second")
+        #expect(renders(LoadSequence(model: "bonsai-2.5-27b", stage: .weights, progress: 0.4, etaMs: 9000).frame(width: 280)))
+        #expect(renders(LoadSequence(model: "bonsai-2.5-27b", stage: .read).frame(width: 280)))
+    }
+
+    @Test("a loading model's card shows the stage, the time left and the plan's bar")
+    func loadingCard() async throws {
+        let parts = ModelsModel.MemoryParts(
+            weightsMib: 5530, kvCacheMib: 2150, computeMib: 410, budgetMib: 10_854)
+        var card = ModelsModel.Card(
+            id: "bonsai-2.5-27b", model: "local/bonsai-2.5-27b", state: .loading,
+            isDefault: false, fit: .fits, file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf", path: nil,
+            facts: "7.7 GB on disk", server: nil, actions: [.cancel], memory: parts)
+        card.menu = [.details]
+        card.load = LoadProgress(stage: .weights, progress: 0.6, etaMs: 9000)
+        #expect(
+            ModelsOutline.cardTree(card).map(\.description) == [
+                "group | bonsai-2.5-27b | Loading, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk",
+                "  progress indicator | Loading bonsai-2.5-27b | loading the weights, about 9 seconds left",
+                "  button | Cancel",
+                "  button with menu | More actions",
+                "  image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
+            ])
+        let loading = try #require(
+            renderedSize(ModelCard(card: card, isBusy: false) { _ in }.frame(width: 280), Look()))
+        card.load = nil
+        card.state = .running
+        let ready = try #require(
+            renderedSize(ModelCard(card: card, isBusy: false) { _ in }.frame(width: 280), Look()))
+        #expect(loading.height != ready.height)
     }
 
     @Test("fit-bar segment widths equal round(part / budget * width)")
@@ -163,12 +265,12 @@ struct ModelsViewTests {
         let card = ModelsModel.Card(
             id: "bonsai-2.5-27b", model: "local/bonsai-2.5-27b", state: .running,
             isDefault: true, fit: .fits, file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf", path: nil,
-            facts: "7.7 GB on disk · port 51234 · 64K context", server: nil, actions: [.details],
+            facts: "7.7 GB on disk · port 51234 · 64K context", server: nil, actions: [.stop],
             memory: parts)
         #expect(
             ModelsOutline.card(card).map(\.description) == [
                 "group | bonsai-2.5-27b | Running, Default, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234 · 64K context",
-                "button | Details",
+                "button | Stop",
                 "image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
             ])
         var stopped = card
@@ -222,7 +324,10 @@ struct ModelsViewTests {
         // A download under way shows a row; done, the server it started shows instead.
         let events = try Fixture.named("jobs_pull").events()
         for event in events.prefix(3) { jobs.apply(event) }
-        #expect(lines() == ["button | granite-4.2-3b | 26 %, 1.4 min"] + nav)
+        #expect(lines() == ["button | 1 download | 26 percent"] + nav)
+        #expect(
+            jobs.foot.transfers.map { ModelsOutline.footDownload($0.downloads[0]).description }
+                == "button | granite-4.2-3b | 26 %, 1.4 min")
         jobs.apply(events[4])
         await jobs.settle()
         // The foot asks for no overview: the server's state comes from the models to choose.
@@ -316,13 +421,13 @@ struct ModelsViewTests {
     func loadingAndFailure() async {
         let host = FakeHost()
         let models = ModelsModel(client: host, env: .testing())
-        #expect(ModelsOutline.page(models).map(\.description) == head("Installed"))
+        #expect(ModelsOutline.page(models).map(\.description) == head("Library"))
         await models.loadIfNeeded()
         let lines = ModelsOutline.page(models).map(\.description)
         #expect(
             lines.prefix(8)
                 == ArraySlice(
-                    head("Installed") + [
+                    head("Library") + [
                         "alert | FakeHost has no reply for `jobs.list`", "button | Close",
                     ]))
         _ = hosted(ModelsView(model: models))

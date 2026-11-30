@@ -12,13 +12,19 @@ import Observation
 /// settings of the same environment find it with `of(_:client:)`.
 @MainActor @Observable public final class ModelChoices: AppPart {
     /// As the host listed them, rows of a group together.
-    public private(set) var rows: [ModelChoice] = []
+    public private(set) var rows: [ModelChoice] = [] {
+        didSet { noteLoads() }
+    }
+    /// When each local model that is loading was first seen loading, by its id in
+    /// config.toml: the load sequence counts the time so far from it.
+    public private(set) var loadingSince: [String: Date] = [:]
     /// A list has arrived.
     public private(set) var isLoaded = false
     /// Why the last ask failed.
     public private(set) var problem: String?
 
     @ObservationIgnored private let client: any LowClient
+    @ObservationIgnored private let clock: any WallClock
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var askAgain = false
     /// Jobs seen finished, so a job's end asks once.
@@ -26,6 +32,7 @@ import Observation
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
+        clock = env.clock
         Self.register(self, for: env)
     }
 
@@ -112,6 +119,16 @@ import Observation
         }
     }
 
+    /// Keep `loadingSince` to the models loading now.
+    private func noteLoads() {
+        var next: [String: Date] = [:]
+        for row in rows {
+            guard case .loading? = row.state, let id = row.localID else { continue }
+            next[id] = loadingSince[id] ?? clock.now()
+        }
+        if next != loadingSince { loadingSince = next }
+    }
+
     private func setState(_ state: LocalState, of local: String) {
         guard let i = rows.firstIndex(where: { $0.localID == local }), rows[i].state != state
         else { return }
@@ -135,6 +152,63 @@ import Observation
 
     /// The rows by their heading, in the order the host listed the headings.
     public var groups: [ModelGroup] { ModelGroup.of(rows) }
+
+    /// The composer's model picker (plan-frontier 5.4): `PickerRow.rows` of this list.
+    public func pickerRows(recents: [String], filter: String = "") -> [PickerRow] {
+        PickerRow.rows(rows, recents: recents, filter: filter)
+    }
+}
+
+/// A row of the composer's model picker (plan-frontier 5.4, 5.17): the place icon, the
+/// name, a state or fit chip, and the host's hint ("$4 / $20", "Plan", "Local · 118
+/// tok/s").
+public struct PickerRow: Hashable, Sendable, Identifiable {
+    /// `provider/model`.
+    public var id: String
+    public var name: String
+    /// Its heading in the list: "Local models", "Anthropic".
+    public var group: String
+    /// Where it runs: the place icon.
+    public var place: ModelPlace
+    /// A local model's state, or its fit while stopped (`ModelChoice.stateWord`); `nil`
+    /// for any other.
+    public var chip: String?
+    /// The host's hint (`ModelRow.hint`).
+    public var hint: String?
+    /// One of the recent models, which come first.
+    public var isRecent: Bool
+
+    public init(_ row: ModelChoice, isRecent: Bool) {
+        id = row.id
+        name = row.name
+        group = row.group
+        place = row.source == .local ? .computer : ModelPlace.of(row.id)
+        chip = row.stateWord
+        hint = row.hint
+        self.isRecent = isRecent
+    }
+
+    /// The picker's rows: the recent models first, most recent first, then the others in
+    /// the host's order. With a filter, the rows whose name, id or heading it matches
+    /// (`Fuzzy`), the best first and, among equals, in that order.
+    public static func rows(_ rows: [ModelChoice], recents: [String], filter: String)
+        -> [PickerRow]
+    {
+        var ordered: [PickerRow] = []
+        for id in recents {
+            if let row = rows.first(where: { $0.id == id }),
+                !ordered.contains(where: { $0.id == id })
+            {
+                ordered.append(PickerRow(row, isRecent: true))
+            }
+        }
+        for row in rows where !ordered.contains(where: { $0.id == row.id }) {
+            ordered.append(PickerRow(row, isRecent: false))
+        }
+        let query = filter.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return ordered }
+        return Fuzzy.rank(query, ordered) { "\($0.name) \($0.id) \($0.group)" }.map(\.item)
+    }
 }
 
 /// The rows listed under one heading: "Local models", "ChatGPT plan · ada@example.com",

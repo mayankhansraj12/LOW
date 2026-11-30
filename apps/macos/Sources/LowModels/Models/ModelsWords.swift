@@ -14,11 +14,17 @@ public enum ModelsWords {
     public static let serverMissing = "llama.cpp was not found. Local models need it."
     public static let locate = "Locate…"
 
-    // The end of Installed (6.5).
+    // The end of the Library (6.5, plan-frontier 5.4).
+    /// The last tile of the cards: it opens "Add a model".
+    public static let addModel = "Add a model"
+    /// The dialog's file chooser button.
+    public static let chooseFile = "Choose a .gguf file…"
+    /// The heading of the providers under the cards.
+    public static let cloud = "Cloud"
     public static let addFromHuggingFace = "Add from Hugging Face…"
     public static let addFile = "Add a .gguf file…"
     /// The dialog of "Add from Hugging Face…": its title, its field and its main button.
-    public static let lookUpTitle = "Add from Hugging Face"
+    public static let lookUpTitle = "Add a model"
     public static let lookUpField = "Repository or file address"
     public static let lookUp = "Look up"
     public static let readingFiles = "Reading the file list"
@@ -46,7 +52,33 @@ public enum ModelsWords {
             + "may become slow."
     }
 
+    // The detail panel.
+    public static let closeDetail = "Close the details"
+    /// The panel's group: "Details of bonsai-2.5-27b".
+    public static func details(of id: String) -> String { "Details of \(id)" }
+    public static let contextSize = "Context size"
+    public static let kvCache = "KV cache"
+    public static let sessionsUsing = "Sessions using this model"
+    public static let speeds = "Speeds"
+    public static let reading = "Reading"
+    public static let writing = "Writing"
+    public static let notMeasured = "Benchmark measures them."
+    public static let planning = "Planning"
+    /// The panel's line under the bar of a plan: "Fits at 64K context with an f16 KV cache".
+    public static func planLine(_ verdict: String, ctx: Int, kv: String) -> String {
+        "\(verdict) at \(ModelsFormat.context(ctx)) context with a \(kv) KV cache"
+    }
+
     // The catalog.
+    public static let searchCatalog = "Search the catalog"
+    public static let searchPlaceholder = "Search, or paste a Hugging Face address"
+    /// "Look up owner/repo on Hugging Face".
+    public static func lookUpAddress(_ address: String) -> String {
+        "Look up \(address) on Hugging Face"
+    }
+    public static let filters = "Filters"
+    public static let noMatches = "No model in the catalog matches."
+    public static let run = "Run"
     public static let download = "Download"
     public static let installed = "Installed"
     public static let downloading = "Downloading"
@@ -55,7 +87,11 @@ public enum ModelsWords {
     /// Why a model that is too big cannot be downloaded: the folded row's words.
     public static let tooBigReason = "It needs more memory than this computer has."
 
-    // Downloads.
+    // Activity.
+    public static let measuring = "Measuring"
+    public static let measured = "Measured"
+    /// A Benchmark row: "Benchmark granite-4.2-3b".
+    public static func benchmark(_ model: String) -> String { "Benchmark \(model)" }
     public static let starting = "Starting"
     public static let checkingSHA = "Checking SHA-256"
     public static let downloadFailed = "The download failed"

@@ -21,9 +21,10 @@ enum ModelsLayout {
     static let titleRow: CGFloat = 24
 }
 
-/// The machine card (6.5), on every view: "This computer", what it has for models, and
-/// "Check again". While the host looks: the spinner glyph and "Looking at this computer".
-/// With llama.cpp missing it becomes a warning banner with "Locate…" and "Check again".
+/// The machine line (6.5, plan-frontier 5.4), on every view: "This computer", what it has
+/// for models, "Check again", and under them the live memory rail. While the host looks:
+/// the spinner glyph and "Looking at this computer". With llama.cpp missing it becomes a
+/// warning banner with "Locate…" and "Check again".
 struct MachineCard: View {
     let model: ModelsModel
     @Environment(\.look) private var look
@@ -58,29 +59,35 @@ struct MachineCard: View {
 
     private func card(_ summary: ModelsModel.MachineSummary) -> some View {
         Card(padded: true) {
-            HStack(spacing: Tokens.Space.sp8) {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 HStack(spacing: Tokens.Space.sp8) {
-                    LowIcon(.chip).foregroundStyle(look.color(.textMuted))
-                    Text(ModelsWords.thisComputer)
-                        .lowFont(.uiMedium)
-                        .foregroundStyle(look.color(.textStrong))
-                        .fixedSize()
-                    Text(summary.line)
-                        .lowFont(.ui)
-                        .foregroundStyle(look.color(.textMuted))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: Tokens.Space.sp8) {
+                        LowIcon(.chip).foregroundStyle(look.color(.textMuted))
+                        Text(ModelsWords.thisComputer)
+                            .lowFont(.uiMedium)
+                            .foregroundStyle(look.color(.textStrong))
+                            .fixedSize()
+                        Text(summary.line)
+                            .lowFont(.ui)
+                            .foregroundStyle(look.color(.textMuted))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .help(summary.serverPath.map { "\(summary.line)\n\($0)" } ?? summary.line)
+                    LowButton(
+                        ModelsWords.checkAgain, variant: .ghost, size: .small, icon: .refresh
+                    ) {
+                        Task { await model.checkAgain() }
+                    }
                 }
-                .help(summary.serverPath.map { "\(summary.line)\n\($0)" } ?? summary.line)
-                .accessibility(ModelsOutline.machineCard(summary), grouping: .combine)
-                LowButton(
-                    ModelsWords.checkAgain, variant: .ghost, size: .small, icon: .refresh
-                ) {
-                    Task { await model.checkAgain() }
+                if let rail = model.memoryRail {
+                    MemoryRailView(rail: rail)
                 }
             }
+            .accessibilityElement(children: .contain)
         }
+        .accessibility(ModelsOutline.machineCard(summary), grouping: .contain)
     }
 
     /// "Locate…": choose the llama-server program.
@@ -98,5 +105,48 @@ struct MachineCard: View {
         panel.message = ModelsWords.serverMissing
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.path
+    }
+}
+
+/// The machine line's memory rail (plan-frontier 5.4): one bar 8 high on the budget LOW may
+/// use, a segment per running model 1 pt apart, the running models live so `accent`, each
+/// after the first a step fainter; the rest of the track is free. At the right, "7.9 of
+/// 10.6 GB", tabular. Hovering a segment names its model.
+struct MemoryRailView: View {
+    let rail: ModelsModel.MemoryRail
+    @Environment(\.look) private var look
+
+    /// The width of each model's segment in a rail of `width`: `round(mib / budget ×
+    /// width)`, all of them scaled to fit when they pass the budget.
+    nonisolated static func widths(_ rail: ModelsModel.MemoryRail, width: CGFloat) -> [CGFloat] {
+        let whole = Double(max(rail.budgetMib, rail.usedMib))
+        guard whole > 0 else { return rail.parts.map { _ in 0 } }
+        return rail.parts.map { CGFloat((Double($0.mib) / whole * Double(width)).rounded()) }
+    }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp12) {
+            GeometryReader { geo in
+                let widths = MemoryRailView.widths(rail, width: geo.size.width)
+                ZStack(alignment: .leading) {
+                    Track(highContrast: look.palette.highContrast, corner: 4)
+                    HStack(spacing: Tokens.Stroke.hairline) {
+                        ForEach(Array(rail.parts.enumerated()), id: \.offset) { i, part in
+                            Rectangle()
+                                .fill(look.color(.accent).opacity(i == 0 ? 1 : max(0.4, 1 - 0.25 * Double(i))))
+                                .frame(width: widths[i])
+                                .help("\(part.model) · \(ModelsFormat.memory(part.mib))")
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .frame(height: Tokens.Size.fixed.fitBar)
+            Text(rail.line)
+                .lowFont(.small, weight: .medium, tabular: true)
+                .foregroundStyle(look.color(.text))
+                .fixedSize()
+        }
+        .accessibility(ModelsOutline.railDescriptor(rail), grouping: .combine)
     }
 }

@@ -479,7 +479,8 @@ struct JobsModelTests {
         #expect(stopped?.canStop == false)
 
         let loading = await foot(default: nil, ["granite-4.2-3b": .loading()])
-        #expect(loading == Local(name: "granite-4.2-3b", state: .loading))
+        #expect(loading?.name == "granite-4.2-3b" && loading?.state == .loading)
+        #expect(loading?.load == LoadProgress())
         #expect(loading?.line == "Loading")
         #expect(loading?.canStop == true)
 
@@ -572,5 +573,70 @@ struct JobsModelTests {
                     id: 4, spec: .pull(spec: "gemma-4-e4b"), title: "Download gemma-4-e4b",
                     state: .queued, started: 1, updated: 1)))
         #expect(jobs.foot.moreLine == "2 more downloads")
+    }
+
+    @Test("a download keeps its last 60 rates; the transfers row sums the downloads under way")
+    func ratesAndTransfers() {
+        let jobs = JobsModel(client: FakeHost(), env: .testing())
+        #expect(jobs.foot.transfers == nil)
+        for i in 1...70 {
+            jobs.apply(
+                .job(
+                    Job(
+                        id: 1, spec: .pull(spec: "granite-4.2-3b"), title: "Download",
+                        state: .running, done: i, total: 100, started: 1, updated: i,
+                        rate: i * 1_000_000)))
+        }
+        // The same event again adds no sample.
+        jobs.apply(
+            .job(
+                Job(
+                    id: 1, spec: .pull(spec: "granite-4.2-3b"), title: "Download",
+                    state: .running, done: 70, total: 100, started: 1, updated: 70,
+                    rate: 70_000_000)))
+        let rates = jobs.downloads.first?.rates ?? []
+        #expect(rates.count == JobsModel.rateSamples)
+        #expect(rates.first == 11_000_000 && rates.last == 70_000_000)
+        // The host's rate is the one the facts say.
+        #expect(jobs.downloads.first?.facts.contains("70 MB/s") == true)
+        jobs.apply(
+            .job(
+                Job(
+                    id: 2, spec: .pull(spec: "bonsai-2-9b"), title: "Download", state: .running,
+                    done: 30, total: 100, started: 2, updated: 2)))
+        let transfers = jobs.foot.transfers
+        #expect(transfers?.downloads.map(\.id) == [2, 1])
+        #expect(transfers?.line == "2 downloads · 50 %")
+        #expect(transfers?.spoken == "50 percent")
+        // Paused, a download leaves the row.
+        jobs.apply(
+            .job(
+                Job(
+                    id: 2, spec: .pull(spec: "bonsai-2-9b"), title: "Download", state: .cancelled,
+                    done: 30, total: 100, started: 2, updated: 3)))
+        #expect(jobs.foot.transfers?.line == "1 download · 70 %")
+        // A download whose size is not known yet: the count alone.
+        let only = JobsModel(client: FakeHost(), env: .testing())
+        only.apply(
+            .job(
+                Job(
+                    id: 5, spec: .pull(spec: "x"), title: "Download", state: .running,
+                    started: 1, updated: 1)))
+        #expect(only.foot.transfers?.line == "1 download")
+        #expect(only.foot.transfers?.fraction == nil)
+    }
+
+    @Test("a loading local model gives the foot's row its stage and time left")
+    func footLoad() async {
+        let host = FakeHost()
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b", .loading(stage: .warm, progress: 0.85, etaMs: 400))
+            ]))
+        let jobs = JobsModel(client: host, env: .testing())
+        await jobs.modelChoices.load()
+        #expect(jobs.foot.local?.state == .loading)
+        #expect(jobs.foot.local?.load == LoadProgress(stage: .warm, progress: 0.85, etaMs: 400))
     }
 }

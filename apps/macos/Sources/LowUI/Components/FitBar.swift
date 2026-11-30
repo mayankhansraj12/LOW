@@ -35,33 +35,44 @@ public enum FitBarForm: Hashable, Sendable {
 }
 
 /// The memory-fit bar (ui-spec 5.10): what a local model takes of this machine's memory
-/// budget. Parts in order, 1 pt apart: weights in `accent`, KV cache in `user`, compute
-/// buffers in `tool`; what is left of the track is free. Over budget, the bar is full and
-/// its last 8 pt are `error`. In the high-contrast profile the track is an outline; in
-/// `mono` the parts differ by order and gaps, and the legend carries the meaning.
+/// budget. Parts in order, 1 pt apart, in the ink ramp (3.3): weights, KV cache, compute
+/// buffers; a running model's weights are `accent` (3.3 rule 8, D2-10). What is left of
+/// the track is free. Over budget, the bar is full and its last 8 pt are `error`. In the
+/// high-contrast profile the track is an outline; in `mono` the parts differ by order and
+/// gaps, and the legend carries the meaning.
 public struct FitBar: View {
     let plan: MemoryPlan
     let form: FitBarForm
+    let isLive: Bool
     @Environment(\.look) private var look
 
-    public init(_ plan: MemoryPlan, form: FitBarForm = .full) {
+    /// - Parameter isLive: the model runs, so its weights are `accent`; by default the
+    ///   full form is live and the plan form is not.
+    public init(_ plan: MemoryPlan, form: FitBarForm = .full, isLive: Bool? = nil) {
         self.plan = plan
         self.form = form
+        self.isLive = isLive ?? (form == .full)
     }
 
-    /// One part of the bar and the legend.
+    /// One part of the bar and the legend: `role` at `opacity`.
     public struct Part: Hashable, Sendable {
         public var name: String
         public var mb: Int
         public var role: ColorRole
+        /// The ink ramp's step for a part in `text`; 1 for `accent`.
+        public var opacity: Double = 1
     }
 
-    /// The parts in the bar's order.
-    public nonisolated static func parts(_ plan: MemoryPlan) -> [Part] {
-        [
-            Part(name: "Weights", mb: plan.weightsMb, role: .accent),
-            Part(name: "KV cache", mb: plan.kvCacheMb, role: .user),
-            Part(name: "Compute", mb: plan.computeMb, role: .tool),
+    /// The parts in the bar's order: the ink ramp's first three steps of `text`, the
+    /// weights in `accent` while the model runs.
+    public nonisolated static func parts(_ plan: MemoryPlan, isLive: Bool = true) -> [Part] {
+        let ramp = Tokens.inkRamp
+        return [
+            isLive
+                ? Part(name: "Weights", mb: plan.weightsMb, role: .accent)
+                : Part(name: "Weights", mb: plan.weightsMb, role: .text, opacity: ramp[0]),
+            Part(name: "KV cache", mb: plan.kvCacheMb, role: .text, opacity: ramp[1]),
+            Part(name: "Compute", mb: plan.computeMb, role: .text, opacity: ramp[2]),
         ]
     }
 
@@ -152,8 +163,8 @@ public struct FitBar: View {
         ZStack(alignment: .leading) {
             Track(highContrast: look.palette.highContrast, corner: corner)
             FitPartsLayout(plan: plan, gap: Tokens.Stroke.hairline) {
-                ForEach(FitBar.parts(plan), id: \.name) { part in
-                    Rectangle().fill(look.color(part.role))
+                ForEach(FitBar.parts(plan, isLive: isLive), id: \.name) { part in
+                    Rectangle().fill(look.color(part.role).opacity(part.opacity))
                 }
             }
             .opacity(opacity)
@@ -170,13 +181,13 @@ public struct FitBar: View {
 
     private var legend: some View {
         let entries =
-            FitBar.parts(plan).map { ($0.name, $0.mb, Optional($0.role)) }
-            + [("Free", plan.freeMb, ColorRole?.none)]
+            FitBar.parts(plan, isLive: isLive).map { ($0.name, $0.mb, Optional($0)) }
+            + [("Free", plan.freeMb, Part?.none)]
         // As the mockup lays it out: parts 16 apart, wrapping 4 apart; inside a part 6.
         return FlowLayout(spacing: Tokens.Space.sp16, lineSpacing: Tokens.Space.sp4) {
-            ForEach(entries, id: \.0) { name, mb, role in
+            ForEach(entries, id: \.0) { name, mb, part in
                 HStack(spacing: Tokens.Space.sp6) {
-                    legendSquare(role)
+                    legendSquare(part)
                     Text(name).foregroundStyle(look.color(.textMuted))
                     Text(FitBar.memory(mb))
                         .lowFont(.small, weight: .medium, tabular: true)
@@ -189,11 +200,11 @@ public struct FitBar: View {
         .lowFont(.small)
     }
 
-    @ViewBuilder private func legendSquare(_ role: ColorRole?) -> some View {
+    @ViewBuilder private func legendSquare(_ part: Part?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
         Group {
-            if let role {
-                shape.fill(look.color(role))
+            if let part {
+                shape.fill(look.color(part.role).opacity(part.opacity))
             } else {
                 // Free: the colour of the track, an outline in the high-contrast profile.
                 Track(highContrast: look.palette.highContrast, corner: 2)

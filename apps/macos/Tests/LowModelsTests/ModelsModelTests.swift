@@ -7,8 +7,8 @@ import Testing
 @MainActor
 @Suite("The model manager from the model overview")
 struct ModelsModelTests {
-    @Test("the fixture's overviews yield Installed, Catalog, Downloads and Running")
-    func fourLists() async throws {
+    @Test("the fixture's overviews yield the Library, Discover and Activity")
+    func threeViews() async throws {
         let (host, env) = try await JobsFixture.playing()
         let models = ModelsModel(client: host, env: env)
         host.start { events in
@@ -30,7 +30,7 @@ struct ModelsModelTests {
         #expect(models.catalogRows.map(\.size) == ["1.5 GB", "2.0 GB", "3.0 GB"])
         #expect(models.hiddenCount == 10)
         #expect(models.downloads.map(\.state) == [.failed, .paused])
-        #expect(ModelsModel.Tab.allCases.map(models.count) == [nil, nil, 2, nil])
+        #expect(ModelsModel.Tab.allCases.map(models.count) == [nil, nil, 2])
         #expect(models.modelsFolder == "/Users/demo/.local/share/low/models")
 
         // "Download" on the catalog's first model: jobs.start with its id.
@@ -47,7 +47,8 @@ struct ModelsModelTests {
         #expect(cards[0].state == .running)
         #expect(cards[0].file == "granite-4.2-3b-Q4_K_M.gguf")
         #expect(cards[0].facts == "2.0 GB on disk · port 41231 · 32K context")
-        #expect(cards[0].actions == [.stop, .benchmark, .details])
+        #expect(cards[0].actions == [.stop])
+        #expect(cards[0].menu == [.benchmark, .makeDefault, .details])
         #expect(cards[0].isDefault == false)
         // The running server's memory parts (ui-spec 11.4, D8) give the memory-fit bar.
         #expect(
@@ -55,10 +56,20 @@ struct ModelsModelTests {
                 == ModelsModel.MemoryParts(
                     weightsMib: 1940, kvCacheMib: 576, computeMib: 433, budgetMib: 4437))
         #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
-        #expect(models.runningCards[0].actions == [.stop, .benchmark])
+        #expect(models.runningCards[0].actions == [.stop])
+        #expect(models.libraryCards.map(\.id) == ["granite-4.2-3b"])
         #expect(models.catalogRows.first?.action == .installed)
         #expect(models.downloads.map(\.state) == [.failed, .paused, .finished])
-        #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2, 1])
+        #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2])
+        // The machine line's rail: the running server's parts on the budget.
+        #expect(models.memoryRail?.line == "2.9 of 4.3 GB")
+        #expect(models.memoryRail?.parts.map(\.model) == ["granite-4.2-3b"])
+        // Activity: the two kept from before (newer jobs), then the finished download.
+        let states = models.activity.compactMap { item -> JobsModel.Download.State? in
+            if case .download(let d) = item { return d.state }
+            return nil
+        }
+        #expect(states == [.failed, .paused, .finished])
     }
 
     @Test("a stopped model offers Make default, which sets default_model")
@@ -74,8 +85,9 @@ struct ModelsModelTests {
         #expect(card.state == .stopped)
         #expect(card.fit == .fits)
         #expect(card.facts == "1.9 GB on disk · 64K context")
-        // Run, Benchmark, Make default and Remove… are offered.
-        #expect(card.actions == [.run, .benchmark, .makeDefault, .remove])
+        // Run, then Benchmark, Make default, Details and Remove… in its menu.
+        #expect(card.actions == [.run])
+        #expect(card.menu == [.benchmark, .makeDefault, .details, .remove])
         #expect(Set(Card.Action.allCases) == ModelsModel.served)
 
         await models.perform(.makeDefault, on: card)
@@ -85,12 +97,13 @@ struct ModelsModelTests {
             ])
         let after = try #require(models.installedCards.first)
         #expect(after.isDefault)
-        #expect(after.actions == [.run, .benchmark, .remove])
+        #expect(after.actions == [.run])
+        #expect(after.menu == [.benchmark, .details, .remove])
         // The sidebar foot follows the new default.
         #expect(models.jobs.foot.local == .init(name: "granite-4.2-3b", state: .stopped))
     }
 
-    @Test("Details opens Running; the view is remembered for the next start")
+    @Test("Details opens the detail panel; the view is remembered for the next start")
     func tabs() async throws {
         let env = JobsFixture.env(defaultModel: nil)
         let overview = ModelsOverview(
@@ -100,9 +113,13 @@ struct ModelsModelTests {
         await models.jobs.refreshOverview()
         #expect(models.tab == .library)
         let card = try #require(models.installedCards.first)
-        #expect(card.actions == [.stop, .benchmark, .details])
+        #expect(card.actions == [.stop])
         await models.perform(.details, on: card)
         #expect(models.tab == .library)
+        #expect(models.detail == "granite-4.2-3b")
+        #expect(models.detailCard?.id == "granite-4.2-3b")
+        models.closeDetail()
+        #expect(models.detail == nil && models.plan == nil)
         #expect(ModelsModel(client: FakeHost(), env: env).tab == .library)
         #expect(models.runningCards.first?.facts == "1.9 GB on disk · port 51234 · 64K context")
     }
@@ -118,7 +135,7 @@ struct ModelsModelTests {
         let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
         await models.jobs.refreshOverview()
         let running = try #require(models.runningCards.first)
-        #expect(running.actions == [.stop, .benchmark])
+        #expect(running.actions == [.stop])
         #expect(Card.Action.stop.label == "Stop")
         await models.perform(.stop, on: running)
         #expect(host.params(of: "models.stop") == [["model": "granite-4.2-3b"]])
@@ -132,7 +149,7 @@ struct ModelsModelTests {
                 installed: [JobsFixture.installed("granite-4.2-3b")]))
         await models.jobs.refreshOverview()
         let stopped = try #require(models.installedCards.first)
-        #expect(stopped.actions == [.run, .benchmark, .makeDefault, .remove])
+        #expect(stopped.actions == [.run])
         await models.perform(.run, on: stopped)
         #expect(host.params(of: "models.run") == [["model": "granite-4.2-3b"]])
 
@@ -144,6 +161,7 @@ struct ModelsModelTests {
         let loading = try #require(models.installedCards.first)
         #expect(loading.state == .loading)
         #expect(loading.actions == [.cancel])
+        #expect(loading.load == LoadProgress())
         await models.perform(.cancel, on: loading)
         #expect(host.params(of: "models.stop").count == 2)
 
@@ -156,7 +174,8 @@ struct ModelsModelTests {
         await models.jobs.modelChoices.load()
         let failed = try #require(models.installedCards.first)
         #expect(failed.state == .failed("out of memory"))
-        #expect(failed.actions == [.tryAgain, .details])
+        #expect(failed.actions == [.tryAgain])
+        #expect(failed.menu == [.details, .remove])
         await models.perform(.tryAgain, on: failed)
         #expect(host.params(of: "models.run").count == 2)
 
@@ -480,5 +499,201 @@ struct ModelsModelTests {
             entry("https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/main/x.gguf")
                 == "granite-4.2-3b")
         #expect(entry("someone/else") == nil)
+    }
+
+    @Test("the detail panel asks for a plan 150 ms after the context or KV cache last moved")
+    func detailPlan() async throws {
+        var installed = JobsFixture.installed("granite-4.2-3b")
+        installed.plan = MemoryParts(
+            weightsMib: 1843, kvMib: 1024, computeMib: 307, budgetMib: 10_854, ctx: 65_536,
+            kv: "q8_0")
+        let host = JobsFixture.host(
+            ModelsOverview(machine: JobsFixture.machine(), installed: [installed]))
+        host.on(RPC.ModelsPlan.self) { params in
+            let ctx = params.ctx ?? 0
+            return MemoryParts(
+                weightsMib: 1843, kvMib: ctx / 16, computeMib: 307, budgetMib: 10_854,
+                ctx: ctx, kv: params.kv ?? "f16")
+        }
+        let ticker = ManualTicker()
+        var env = JobsFixture.env(defaultModel: nil)
+        env.ticker = ticker
+        let models = ModelsModel(client: host, env: env)
+        await models.jobs.refreshOverview()
+        models.openDetail("granite-4.2-3b")
+        // At first the plan the overview had.
+        #expect(models.plan?.ctx == 65_536 && models.plan?.kv == "q8_0")
+        #expect(models.plan?.parts == installed.plan)
+        #expect(models.plan?.fit == .fits)
+
+        // Three moves in a row: one plan, for the last.
+        models.planContext(16_384)
+        models.planContext(131_072)
+        models.planKV("f16")
+        for _ in 0..<50 where ticker.sleeping == 0 { await Task.yield() }
+        #expect(host.params(of: "models.plan").isEmpty)
+        ticker.advance(by: .milliseconds(149))
+        await Task.yield()
+        #expect(host.params(of: "models.plan").isEmpty)
+        ticker.advance(by: .milliseconds(1))
+        await models.settlePlan()
+        #expect(
+            host.params(of: "models.plan") == [
+                ["model": "granite-4.2-3b", "ctx": 131_072, "kv": "f16"]
+            ])
+        #expect(models.plan?.parts?.kvMib == 8192)
+        #expect(models.plan?.parts?.usedMib == 10_342)
+        // 10,342 of 10,854 MiB is above 95 %: tight.
+        #expect(models.plan?.fit == .tight)
+
+        // A refusal says why.
+        host.fail("models.plan", .badParams, "no plan for that context")
+        models.planContext(4096)
+        for _ in 0..<50 where ticker.sleeping == 0 { await Task.yield() }
+        ticker.advance(by: .milliseconds(150))
+        await models.settlePlan()
+        #expect(models.plan?.failure == "no plan for that context")
+        #expect(models.plan?.isAsking == false)
+    }
+
+    @Test("a running model's panel lists who has it and who waits")
+    func detailSessions() async throws {
+        var server = JobsFixture.server("granite-4.2-3b")
+        server.sessions = [SessionID("s1"), SessionID("s2")]
+        server.holder = SessionID("s2")
+        server.queued = [SessionID("s3")]
+        let models = ModelsModel(
+            client: JobsFixture.host(
+                ModelsOverview(
+                    machine: JobsFixture.machine(),
+                    installed: [JobsFixture.installed("granite-4.2-3b")], running: [server])),
+            env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        let list = models.sessions(of: "granite-4.2-3b")
+        #expect(list.map(\.id) == [SessionID("s2"), SessionID("s1"), SessionID("s3")])
+        #expect(list.map(\.state.words) == ["Has the model", "Uses the model", "Waiting"])
+        #expect(models.sessions(of: "other").isEmpty)
+    }
+
+    @Test("the Library lists the cloud providers of the models to choose")
+    func cloud() async throws {
+        let host = JobsFixture.host(ModelsOverview(machine: JobsFixture.machine()))
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b"),
+                ModelChoice(
+                    id: "anthropic/claude-opus-5-5", name: "claude-opus-5-5",
+                    provider: "anthropic", group: "Anthropic", source: .apiKey),
+                ModelChoice(
+                    id: "anthropic/claude-haiku-5", name: "claude-haiku-5", provider: "anthropic",
+                    group: "Anthropic", source: .apiKey),
+                ModelChoice(
+                    id: "chatgpt/gpt-6.2", name: "GPT-6.2", provider: "chatgpt",
+                    group: "ChatGPT plan · ada@example.com", source: .chatgptPlan),
+            ]))
+        let models = ModelsModel(
+            client: host, env: JobsFixture.env(defaultModel: "anthropic/claude-opus-5-5"))
+        await models.jobs.modelChoices.load()
+        #expect(models.cloudRows.map(\.title) == ["Anthropic", "ChatGPT plan · ada@example.com"])
+        #expect(models.cloudRows.map(\.line) == ["2 models · default claude-opus-5-5", "1 model"])
+    }
+
+    @Test("Discover's chips and search keep their rows; an address offers a look-up")
+    func discover() async throws {
+        let entries = [
+            CatalogEntry(
+                id: "granite-4.2-3b", name: "IBM Granite 4.2 3B", about: "dense 3B",
+                license: "Apache-2.0", repo: "ibm-granite/granite-4.2-3b-GGUF", smallestGb: 1.5,
+                fit: .fits, tags: ["small"], ctx: 65_536),
+            CatalogEntry(
+                id: "qwen3.6-35b-a3b", name: "Qwen3.6 35B A3B", about: "MoE coder",
+                license: "Apache-2.0", repo: "Qwen/Qwen3.6-35B-A3B-GGUF", smallestGb: 9,
+                fit: .tight, tags: ["coding"]),
+            CatalogEntry(
+                id: "bonsai-2-9b", name: "Bonsai 2 9B", about: "ternary", license: "Apache-2.0",
+                repo: "prism-ml/Bonsai-2-9B-GGUF", smallestGb: 2, fit: .fits,
+                tags: ["small", "coding"]),
+        ]
+        let models = ModelsModel(
+            client: JobsFixture.host(
+                ModelsOverview(machine: JobsFixture.machine(), catalog: entries)),
+            env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        func ids() -> [String] { models.discoverRows.map(\.id) }
+        #expect(ids() == ["granite-4.2-3b", "qwen3.6-35b-a3b", "bonsai-2-9b"])
+        #expect(models.discoverRows.first?.verdict == "Fits · 64K context")
+        models.toggle(.coding)
+        #expect(ids() == ["qwen3.6-35b-a3b", "bonsai-2-9b"])
+        models.toggle(.fits)
+        #expect(ids() == ["bonsai-2-9b"])
+        models.toggle(.vision)
+        #expect(ids().isEmpty)
+        models.filters = []
+        models.query = "granite"
+        #expect(ids() == ["granite-4.2-3b"])
+        #expect(models.queryAddress == nil)
+        for address in [
+            "ibm-granite/granite-4.2-8b-GGUF", "hf.co/Qwen/Qwen3-8B-GGUF",
+            "https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF",
+        ] {
+            models.query = address
+            #expect(models.queryAddress == address)
+            // An address filters nothing.
+            #expect(ids().count == 3)
+        }
+        for words in ["granite 8b", "a/b/c", "/x"] {
+            models.query = words
+            #expect(models.queryAddress == nil, "\(words)")
+        }
+    }
+
+    @Test("Activity lists loads first, then downloads and Benchmarks, newest first")
+    func activity() async throws {
+        let host = JobsFixture.host(
+            ModelsOverview(
+                machine: JobsFixture.machine(),
+                installed: [JobsFixture.installed("granite-4.2-3b"), JobsFixture.installed("big")]))
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b", .loading(stage: .weights, progress: 0.4, etaMs: 9000)),
+                JobsFixture.choice("big", .failed(message: "out of memory")),
+            ]))
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        await models.jobs.modelChoices.load()
+        models.apply(
+            .job(
+                Job(
+                    id: 3, spec: .bench(model: "granite-4.2-3b"), title: "Benchmark", state: .done,
+                    result: .bench(BenchResult(model: "granite-4.2-3b", readTPS: 412.5, genTPS: 38.2)),
+                    started: 30, updated: 31)))
+        models.apply(
+            .job(
+                Job(
+                    id: 2, spec: .pull(spec: "bonsai-2-9b"), title: "Download", state: .running,
+                    done: 1, total: 4, started: 20, updated: 21, rate: 14_000_000)))
+        models.apply(
+            .job(
+                Job(
+                    id: 4, spec: .bench(model: "big"), title: "Benchmark", state: .running,
+                    started: 10, updated: 10)))
+        #expect(
+            models.activity.map(\.id) == [
+                "load:granite-4.2-3b", "load:big", "bench:3", "download:2", "bench:4",
+            ])
+        #expect(models.loads.map(\.progress.stage) == [.weights, nil])
+        #expect(models.loads.map(\.failure) == [nil, "out of memory"])
+        #expect(
+            models.benchmarks.map(\.words) == [
+                ModelsWords.measuring, "Input 413 tok/s · Output 38 tok/s",
+            ])
+        // Activity counts what is under way: the load, the download and the Benchmark.
+        #expect(models.count(.activity) == 3)
+        // The loading card carries its stage for the load sequence.
+        #expect(
+            models.installedCards.first?.load
+                == LoadProgress(stage: .weights, progress: 0.4, etaMs: 9000))
     }
 }

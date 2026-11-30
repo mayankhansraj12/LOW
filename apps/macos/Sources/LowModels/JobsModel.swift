@@ -30,6 +30,11 @@ import Observation
     /// The file each download fetches, as its notes named it (they stop naming it once it
     /// ends).
     private var files: [JobID: String] = [:]
+    /// Each download's transfer rates in bytes a second, one per progress event that had
+    /// one, the last `rateSamples` (plan-frontier 5.4: the area behind Activity's bar).
+    public private(set) var rates: [JobID: [Double]] = [:]
+    /// How many rate samples a download keeps.
+    public static let rateSamples = 60
     /// The default model chosen in this run ("Make default").
     private var chosenDefault: String?
 
@@ -245,6 +250,16 @@ import Observation
             let before = jobs[job.id]
             jobs[job.id] = job
             if let file = Download.file(in: job.note) { files[job.id] = file }
+            if case .pull = job.spec, !job.state.isFinished, before != job,
+                let rate = Download.rate(of: job)
+            {
+                var samples = rates[job.id] ?? []
+                samples.append(rate)
+                if samples.count > Self.rateSamples {
+                    samples.removeFirst(samples.count - Self.rateSamples)
+                }
+                rates[job.id] = samples
+            }
             // A finished download is a new local model.
             if case .pull = job.spec, job.state == .done, before?.state != .done {
                 overviewChanged()
@@ -310,7 +325,9 @@ import Observation
             specs.insert(job.spec)
             if let file { fetched.insert(file) }
             if hidden.contains(job.id) { continue }
-            out.append(Download(job, file: file, catalog: catalog))
+            var download = Download(job, file: file, catalog: catalog)
+            download.rates = rates[job.id] ?? []
+            out.append(download)
         }
         return out
     }
@@ -331,13 +348,13 @@ import Observation
 
     // MARK: The sidebar foot
 
-    /// What the sidebar foot shows (6.1.1): the local model row, and a row for each of the
-    /// first two downloads under way.
+    /// What the sidebar foot shows (6.1.1, plan-frontier 5.4): the local model row, and
+    /// the transfers row for the downloads under way.
     public var foot: Foot {
         let active = activeDownloads
         return Foot(
             local: localModel, downloads: Array(active.prefix(2)),
-            more: max(0, active.count - 2))
+            more: max(0, active.count - 2), transfers: Foot.Transfers(active))
     }
 
     /// The local model row: shown while a server runs or loads, or when the default model
@@ -365,7 +382,11 @@ import Observation
         }
         if let loading = local.first(where: { if case .loading = $0.state { true } else { false } })
         {
-            return Foot.Local(name: named(loading), state: .loading)
+            var row = Foot.Local(name: named(loading), state: .loading)
+            if case .loading(_, _, let stage, let progress, let etaMs, _) = loading.state {
+                row.load = LoadProgress(stage: stage, progress: progress, etaMs: etaMs)
+            }
+            return row
         }
         guard let chosen else { return nil }
         if case .failed = modelChoices.state(ofLocal: chosen) {
@@ -469,6 +490,9 @@ extension JobsModel {
         public var actions: [Action]
         /// The sidebar foot's line: "62 % · 4 min".
         public var footLine: String
+        /// The transfer rates seen, oldest first, at most `JobsModel.rateSamples`: the area
+        /// behind Activity's bar.
+        public var rates: [Double] = []
 
         public var id: JobID { job.id }
 
@@ -490,7 +514,7 @@ extension JobsModel {
             if case .pull(let pulled) = job.result { model = pulled.model }
 
             let known = job.total > 0
-            let rate = Download.rate(in: job.note)
+            let rate = Download.rate(of: job)
             let left = Double(max(0, job.total - job.done))
             let percent = ModelsFormat.percent(Double(job.done), of: Double(job.total))
             self.percent = known && state != .finished && state != .starting ? percent : nil
@@ -572,6 +596,13 @@ extension JobsModel {
             case .usageImport: "usage_import"
             case .unknown(let kind): kind
             }
+        }
+
+        /// A download's rate in bytes a second: the host's (`JobEvent::Progress.rate`), else
+        /// the speed its progress note ends with.
+        public static func rate(of job: Job) -> Double? {
+            if let rate = job.rate, rate > 0 { return Double(rate) }
+            return rate(in: job.note)
         }
 
         /// The download speed a progress note ends with (", 18.4 MB/s"), in bytes a second.
@@ -671,6 +702,8 @@ extension JobsModel {
             private var budget = 0
             /// Sessions waiting for the model.
             public var waiting = 0
+            /// While it loads: the stage and time the host reports, for the load sequence.
+            public var load: LoadProgress?
 
             public init(
                 name: String, state: State, memory: (usedMib: Int, budgetMib: Int)? = nil,
@@ -731,6 +764,54 @@ extension JobsModel {
         public var downloads: [Download]
         /// Downloads under way beyond those.
         public var more: Int
+        /// The one transfers row (plan-frontier 5.4): the downloads under way, with a ring;
+        /// `nil` when none is.
+        public var transfers: Transfers?
+
+        public init(
+            local: Local?, downloads: [Download], more: Int, transfers: Transfers? = nil
+        ) {
+            self.local = local
+            self.downloads = downloads
+            self.more = more
+            self.transfers = transfers
+        }
+
+        /// The transfers row: "2 downloads · 62 %", its ring the bytes done of all of them;
+        /// a click opens the tray of their rows.
+        public struct Transfers: Hashable, Sendable {
+            /// Every download under way, newest first.
+            public var downloads: [Download]
+            /// The share done of the bytes known; `nil` while no size is known.
+            public var fraction: Double?
+
+            /// `nil` when nothing is under way.
+            public init?(_ downloads: [Download]) {
+                guard !downloads.isEmpty else { return nil }
+                self.downloads = downloads
+                let sized = downloads.filter { $0.job.total > 0 }
+                let total = sized.reduce(0) { $0 + $1.job.total }
+                let done = sized.reduce(0) { $0 + min($1.job.done, $1.job.total) }
+                fraction = total > 0 ? Double(done) / Double(total) : nil
+            }
+
+            /// "1 download", "2 downloads".
+            public var count: String {
+                downloads.count == 1 ? "1 download" : "\(downloads.count) downloads"
+            }
+
+            /// "2 downloads · 62 %", or the count alone while no size is known.
+            public var line: String {
+                guard let fraction else { return count }
+                return count + " · " + ModelsFormat.percent(fraction, of: 1)
+            }
+
+            /// The row's value for assistive technology: "62 percent".
+            public var spoken: String {
+                guard let fraction else { return "" }
+                return "\(ModelsFormat.percentValue(fraction, of: 1)) percent"
+            }
+        }
 
         /// "1 more download", "2 more downloads".
         public var moreLine: String? {

@@ -4,27 +4,28 @@ import LowProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Installed (6.5): the downloads under way first, as download rows in a card; then one
-/// card per local model, "Add from Hugging Face…" and "Add a .gguf file…", and where the
-/// files are kept. Empty: "No local models yet", with "Add a .gguf file…" beside "Browse the
-/// catalog".
+/// The Library (plan-frontier 5.4): the downloads under way first, as download rows in a
+/// card; then the local models as cards at least `model_card_min` (280) wide, three across
+/// at 880, and the "Add a model" tile; under them the cloud providers, one line each; and
+/// where the files are kept. Empty: "No local models yet", with "Add a .gguf file…" beside
+/// "Browse the catalog".
 ///
-/// "Add from Hugging Face…" asks for a repository or a file's address, looks it up
-/// (`models.files`) and shows its files as the catalog's file table: the recommended one
-/// chosen, then "Download". "Add a .gguf file…" opens the file chooser and adds the file it
-/// picks to config.toml (`models.add_file`).
-struct InstalledView: View {
+/// "Add a model" asks for a repository or a file's address, looks it up (`models.files`)
+/// and shows its files as the catalog's file table: the recommended one chosen, then
+/// "Download"; or it chooses a `.gguf` file and adds it to config.toml (`models.add_file`).
+struct LibraryView: View {
     let model: ModelsModel
     let onStartSession: ((String) -> Void)?
-    @State private var lookingUp = false
+    @State private var adding = false
     @State private var address = ""
+    @Environment(\.look) private var look
 
     var body: some View {
         let active = model.activeDownloads
         if !active.isEmpty {
             DownloadList(downloads: active, jobs: model.jobs, onStartSession: onStartSession)
         }
-        let cards = model.installedCards
+        let cards = model.libraryCards
         if cards.isEmpty {
             EmptyState(
                 ModelsWords.noModels, message: ModelsWords.noModelsText, icon: .chip,
@@ -33,20 +34,38 @@ struct InstalledView: View {
             )
             .padding(.vertical, Tokens.Space.sp64)
         } else {
-            ModelCards(model: model, cards: cards)
-            HStack(spacing: Tokens.Space.sp8) {
-                LowButton(ModelsWords.addFromHuggingFace) {
-                    address = ""
-                    model.lookup = .idle
-                    lookingUp = true
-                }
-                LowButton(ModelsWords.addFile) { addFile() }
-                Spacer(minLength: 0)
-            }
-            .lowSheet(isPresented: $lookingUp) {
-                LookUpDialog(model: model, address: $address) { lookingUp = false }
+            LazyVGrid(columns: LibraryView.columns, alignment: .leading, spacing: Tokens.Space.sp16) {
+                ModelCards(model: model, cards: cards)
+                AddModelTile { open() }
             }
         }
+        CloudList(rows: model.cloudRows)
+        FilesKept(folder: model.modelsFolder)
+            .lowSheet(isPresented: $adding) {
+                LookUpDialog(model: model, address: $address, onChooseFile: chooseFile) {
+                    adding = false
+                }
+            }
+    }
+
+    /// Cards at least `model_card_min` wide, 16 apart.
+    static let columns = [
+        GridItem(
+            .adaptive(minimum: Tokens.Layout.modelCardMin), spacing: Tokens.Space.sp16,
+            alignment: .top)
+    ]
+
+    /// "Add a model": the dialog, empty.
+    private func open() {
+        address = ""
+        model.lookup = .idle
+        adding = true
+    }
+
+    /// The dialog's "Choose a .gguf file…": it closes, then the file chooser.
+    private func chooseFile() {
+        adding = false
+        addFile()
     }
 
     /// "Add a .gguf file…": the file chooser, then `models.add_file` with what it picked.
@@ -68,12 +87,87 @@ struct InstalledView: View {
     }
 }
 
-/// "Add from Hugging Face" (6.5): the address and "Look up"; once looked up, the files as
-/// the catalog shows them (a radio, the file, its size, how it would run, "Recommended"),
-/// and "Download {size}" for the one chosen.
+/// The last tile of the cards: a `plus` and "Add a model" on `control`, no outline, as
+/// high as the row's cards.
+struct AddModelTile: View {
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                VStack(spacing: Tokens.Space.sp8) {
+                    LowIcon(.plus, size: .large)
+                    Text(ModelsWords.addModel).lowFont(.uiMedium)
+                }
+                .foregroundStyle(look.color(state.isHovered ? .text : .textMuted))
+                .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                        .fill(look.color(.control)))
+                .overlay {
+                    if state.isHovered {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                            .fill(look.layer(.hover))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .activatesOnEnter(action)
+        .accessibility(LowButton.descriptor(ModelsWords.addModel))
+    }
+}
+
+/// The cloud providers under the cards (plan-frontier 5.4): "Cloud" in `heading`, then a
+/// card of rows 40 high: the provider in `ui_medium`, at the right its models and default
+/// in `small` `text_muted`.
+struct CloudList: View {
+    let rows: [ModelsModel.CloudRow]
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                Text(ModelsWords.cloud)
+                    .lowFont(.heading)
+                    .foregroundStyle(look.color(.textStrong))
+                    .accessibilityAddTraits(.isHeader)
+                Card {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { CardDivider() }
+                        HStack(spacing: Tokens.Space.sp12) {
+                            LowIcon(.cloud).foregroundStyle(look.color(.textMuted))
+                            Text(row.title)
+                                .lowFont(.uiMedium)
+                                .foregroundStyle(look.color(.text))
+                                .lineLimit(1)
+                            Spacer(minLength: Tokens.Space.sp12)
+                            Text(row.line)
+                                .lowFont(.small, tabular: true)
+                                .foregroundStyle(look.color(.textMuted))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, Tokens.Space.sp12)
+                        .frame(minHeight: look.scaled(40))
+                        .accessibility(ModelsOutline.cloudRow(row), grouping: .combine)
+                    }
+                }
+            }
+            .padding(.top, Tokens.Space.sp8)
+        }
+    }
+}
+
+/// "Add a model" (6.5): the address and "Look up"; once looked up, the files as the
+/// catalog shows them (a radio, the file, its size, how it would run, "Recommended"), and
+/// "Download {size}" for the one chosen. "Choose a .gguf file…" adds a file instead.
 struct LookUpDialog: View {
     let model: ModelsModel
     @Binding var address: String
+    var onChooseFile: (() -> Void)?
     let close: () -> Void
     @State private var picked: Int?
     @Environment(\.look) private var look
@@ -110,6 +204,10 @@ struct LookUpDialog: View {
             }
             .frame(width: 560, alignment: .leading)
         } actions: {
+            if let onChooseFile {
+                LowButton(ModelsWords.chooseFile, variant: .ghost) { onChooseFile() }
+                Spacer(minLength: Tokens.Space.sp8)
+            }
             LowButton("Cancel") { close() }
                 .keyboardShortcut(.cancelAction)
             if let files, let i = chosen(files) {
@@ -129,6 +227,10 @@ struct LookUpDialog: View {
             }
         }
         .onChange(of: spec) { picked = nil }
+        .task {
+            // Opened with an address (Discover's "Look up"): look it up at once.
+            if !spec.isEmpty, model.lookup == .idle { lookUp() }
+        }
     }
 
     private var failure: String? {
@@ -230,33 +332,6 @@ struct RepoFileTable: View {
     }
 }
 
-/// Running (6.5): the card of each running model, then its server log: the last 50 lines
-/// in `code_small` `text_muted`, at most 240 high, and a ghost "Open the log file". The
-/// sessions using it need data the host does not send yet (11.4, D8). Empty: "No model is
-/// running".
-struct RunningView: View {
-    let model: ModelsModel
-
-    var body: some View {
-        let cards = model.runningCards
-        if cards.isEmpty {
-            EmptyState(
-                ModelsWords.noneRunning, message: ModelsWords.noneRunningText, icon: .chip,
-                secondary: EmptyStateAction(ModelsWords.showInstalled) { model.tab = .library }
-            )
-            .padding(.vertical, Tokens.Space.sp64)
-        } else {
-            ForEach(cards) { card in
-                ModelCards(model: model, cards: [card])
-                if let lines = model.logs[card.id], !lines.isEmpty {
-                    ServerLogCard(lines: lines) { model.openLog(card.id) }
-                }
-            }
-            .task(id: cards.map(\.id)) { await model.loadLogs() }
-        }
-    }
-}
-
 /// "Server log": its last lines in a card, at most 240 high, and "Open the log file".
 struct ServerLogCard: View {
     let lines: [String]
@@ -293,14 +368,17 @@ struct ServerLogCard: View {
     }
 }
 
-/// Model cards, 16 apart.
+/// Model cards; a card opens its detail panel.
 struct ModelCards: View {
     let model: ModelsModel
     let cards: [ModelsModel.Card]
 
     var body: some View {
         ForEach(cards) { card in
-            ModelCard(card: card, isBusy: model.busy.contains(card.id)) { action in
+            ModelCard(
+                card: card, isBusy: model.busy.contains(card.id),
+                loadingSince: model.jobs.modelChoices.loadingSince[card.id]
+            ) { action in
                 Task { await model.perform(action, on: card) }
             }
         }
@@ -320,4 +398,9 @@ struct FilesKept: View {
                 .textSelection(.enabled)
         }
     }
+}
+
+/// The `.gguf` file chooser under its earlier name, which onboarding calls.
+enum InstalledView {
+    @MainActor static func chooseFile() -> String? { LibraryView.chooseFile() }
 }
