@@ -167,7 +167,12 @@ async fn chatgpt_target(
             Err(e) => tracing::debug!("no window from the ChatGPT catalog: {e}"),
         }
     }
+    let encoding = match pc.map(|c| c.body_encoding).unwrap_or_default() {
+        crate::config::BodyEncoding::None => low_providers::responses::BodyEncoding::None,
+        crate::config::BodyEncoding::Auto => low_providers::responses::BodyEncoding::Auto,
+    };
     let provider = low_providers::responses::OpenAiResponses::plan_route(id, &ep.api, auth)
+        .with_body_encoding(encoding)
         .with_refusals(refusals(keys.paths()));
     Ok(Target {
         provider: Arc::new(provider),

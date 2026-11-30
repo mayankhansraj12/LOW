@@ -1635,11 +1635,20 @@ impl Host {
         ctx: Option<u32>,
         kv: Option<&str>,
     ) -> Result<low_types::overview::MemoryPlan, HostError> {
-        let _ = (model, ctx, kv);
-        Err(HostError::Io(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "fit plans for a context size are not built yet",
-        )))
+        models::plan_for(
+            &self.config(),
+            &self.inner.paths,
+            self.machine().as_ref(),
+            None,
+            model,
+            ctx,
+            kv,
+        )
+        .await
+        .map_err(|e| match e {
+            models::PlanError::Invalid(w) => HostError::Invalid(w),
+            e => HostError::Io(std::io::Error::other(e.to_string())),
+        })
     }
 
     /// A session came on screen: when its local model is ready, no session has it or waits
