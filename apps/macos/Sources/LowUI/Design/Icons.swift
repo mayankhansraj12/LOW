@@ -23,6 +23,8 @@ public enum Icon: String, CaseIterable, Hashable, Sendable {
     case contrast
     case copy
     case diff
+    case expand
+    case collapse
     case download
     case edit
     case enter
@@ -95,6 +97,8 @@ public enum Glyph: String, CaseIterable, Hashable, Sendable {
     case spinner
     case todoPending = "todo_pending"
     case todoProgress = "todo_progress"
+    /// A diff line continues on the next row (ui-spec 5.23).
+    case wrap
 
     /// The token entry.
     public var paths: IconPaths {
