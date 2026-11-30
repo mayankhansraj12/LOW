@@ -149,11 +149,6 @@ pub mod names {
     // The general harness (plan-finish F5).
     /// A queued row's button that steers the running turn with it.
     pub const SEND_NOW: &str = "Send now";
-    /// An image chip in the composer or a message. Out of 8.3 with attachments; it goes
-    /// when the composer's chips become file tiles (EGUI-DOCK).
-    pub const IMAGE: &str = "Image {file name}";
-    /// The composer's add menu entry, with a vision model. Out of 8.3: [`ATTACH_FILES`].
-    pub const ATTACH_IMAGE: &str = "Attach an image";
     /// A block's handle in the gutter (a click copies it).
     pub const COPY_REFERENCE: &str = "Copy reference {handle}";
     /// A block's menu items: copy its handle, quote it in the composer.
@@ -259,8 +254,6 @@ pub mod names {
     pub const CACHE_HEALTH: &str = "Cache health";
     /// A session's waterfall (an image).
     pub const WATERFALL: &str = "Requests of this session";
-    /// An image chip's close. Out of 8.3: [`REMOVE_FILE`].
-    pub const REMOVE_IMAGE: &str = "Remove image";
     /// A block's menu: a link to the block (`low://session/<id>#6.3`).
     pub const COPY_LINK: &str = "Copy link";
     /// An answer's menu and its line's button.

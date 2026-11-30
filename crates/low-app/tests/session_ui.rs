@@ -195,19 +195,19 @@ fn dropped_files_become_mentions_in_the_composer() {
     h.input_mut().hovered_files.clear();
     h.input_mut().dropped_files = vec![
         Arc::new(Dropped(format!("{cwd}/src/lexer.rs").into())),
-        Arc::new(Dropped("/tmp/notes.txt".into())),
+        Arc::new(Dropped(format!("{cwd}/notes.txt").into())),
     ];
     h.run();
-    assert_eq!(h.state().draft(), "@src/lexer.rs @/tmp/notes.txt ");
+    assert_eq!(h.state().draft(), "@src/lexer.rs @notes.txt ");
     // More than ten: ten go in, and a toast says how many were left out.
     h.input_mut().dropped_files = (0..12)
         .map(|i| {
-            Arc::new(Dropped(format!("/tmp/f{i}.txt").into()))
+            Arc::new(Dropped(format!("{cwd}/f{i}.txt").into()))
                 as Arc<dyn egui::DroppedFile + Send + Sync>
         })
         .collect();
     h.run();
-    assert_eq!(h.state().draft().matches("@/tmp/f").count(), 10);
+    assert_eq!(h.state().draft().matches("@f").count(), 10);
     assert_eq!(
         h.state_mut().take_requests(),
         [SessionRequest::Toast("2 files were left out".into())]
@@ -468,104 +468,334 @@ fn png_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     path
 }
 
-fn vision(on: bool, rec: &Recorder) -> Harness<'static, SessionUi> {
-    let mut snap = snapshot(false);
-    snap.vision = Some(on);
-    let ui = SessionUi::new(&snap, Box::new(rec.clone()), options());
+/// A store that answers at once: a picture, a PDF and text are staged with their facts, a
+/// video is refused; plans are `low_attach`'s own.
+struct FakeFiles;
+
+fn staged(path: &std::path::Path, name: &str) -> Result<low_types::StagedFile, String> {
+    use low_types::{BlobId, FileFacts, FileKind, StagedFile};
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_string();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let blob = BlobId(format!("{:064x}", u128::from(hash)));
+    let (kind, media, facts) = match ext.as_str() {
+        "png" => (
+            FileKind::Image,
+            "image/png",
+            FileFacts {
+                width: Some(1456),
+                height: Some(819),
+                ..Default::default()
+            },
+        ),
+        "pdf" => (
+            FileKind::Pdf,
+            "application/pdf",
+            FileFacts {
+                pages: Some(12),
+                text_layer: Some(true),
+                text_bytes: Some(31_880),
+                ..Default::default()
+            },
+        ),
+        "mp4" => {
+            return Err(format!(
+                "{name} is a video. LOW does not read audio or video."
+            ));
+        }
+        _ => (
+            FileKind::Text,
+            "text/plain",
+            FileFacts {
+                lines: Some(212),
+                text_bytes: Some(9_000),
+                ..Default::default()
+            },
+        ),
+    };
+    Ok(StagedFile {
+        blob,
+        name: name.to_string(),
+        media_type: media.into(),
+        kind,
+        bytes: 412_300,
+        facts,
+        thumb: None,
+    })
+}
+
+impl low_tui::FileHost for FakeFiles {
+    fn stage(&self, path: std::path::PathBuf, on: Box<dyn Fn(low_tui::Staging) + Send + Sync>) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        on(low_tui::Staging::Done(staged(&path, &name)));
+    }
+    fn plan(
+        &self,
+        file: &low_types::FileBlock,
+        limits: &low_types::InputLimits,
+        room: &low_types::Room,
+    ) -> low_types::FilePlan {
+        low_attach::plan(file, limits, room)
+    }
+    fn total(&self, plans: &[low_types::FilePlan], room: &low_types::Room) -> low_types::FileTotal {
+        low_attach::total(plans, room)
+    }
+    fn sniff(&self, _path: &std::path::Path) -> Option<low_types::FileKind> {
+        None
+    }
+}
+
+impl low_app::ui::session::files::AttachHost for FakeFiles {
+    fn stage_as(
+        &self,
+        path: std::path::PathBuf,
+        opts: low_core::attach::StageOpts,
+        on: Box<dyn Fn(low_tui::Staging) + Send + Sync>,
+    ) {
+        let name = opts
+            .name
+            .unwrap_or_else(|| path.file_name().unwrap().to_string_lossy().into_owned());
+        on(low_tui::Staging::Done(staged(&path, &name)));
+    }
+}
+
+fn with_files(snap: Snapshot, rec: &Recorder) -> Harness<'static, SessionUi> {
+    let mut ui = SessionUi::new(&snap, Box::new(rec.clone()), options());
+    ui.set_files(Arc::new(FakeFiles));
     Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))
         .build_ui_state(|ui, s: &mut SessionUi| s.show(ui), ui)
 }
 
-/// The add menu offers images only with a model that has vision; a dropped PNG is then a
-/// chip, and the message carries it.
+/// A model that reads images and PDFs, with room for them.
+fn claude() -> Snapshot {
+    let mut snap = snapshot(false);
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    snap.vision = Some(true);
+    snap.inputs = Some(low_view::fixtures::attach_inputs());
+    snap.meter = ContextMeter {
+        window: 1_000_000,
+        used: 18_200,
+        free: 900_000,
+        warn_at: 800_000,
+        compact_at: 900_000,
+        ..Default::default()
+    };
+    snap
+}
+
+/// "Attach files…" is the add menu's first item with every model; a dropped picture is a
+/// tile with its facts and its close, the status line gives the total and the meter the
+/// pending share, and the message carries the file.
 #[test]
-fn images_are_offered_only_with_vision_and_go_with_the_message() {
+fn files_are_offered_with_every_model_and_go_with_the_message() {
     let rec = Recorder::default();
-    let mut h = vision(false, &rec);
+    let mut h = with_files(snapshot(false), &rec);
     h.run();
     h.get_by_role_and_label(Role::Button, "Add").click();
     h.run();
-    assert!(h.query_by_label("Mention a file").is_some());
-    assert!(h.query_by_label("Attach an image…").is_none(), "no vision");
-    // A drop of an image says why it is refused.
-    let dir = scratch("drop");
-    let shot = png_file(&dir, "shot.png");
-    h.key_press(egui::Key::Escape);
-    h.input_mut().dropped_files = vec![Arc::new(Dropped(shot.clone()))];
-    h.run();
-    assert_eq!(
-        h.state().refusal(),
-        Some(low_app::ui::session::images::NO_VISION)
+    assert!(
+        h.query_by_label("Attach files…").is_some(),
+        "with a text model too"
     );
-    assert!(h.query_by_label("Image shot.png").is_none());
-    assert_eq!(h.state().draft(), "", "an image is no mention");
+    h.key_press(egui::Key::Escape);
+    h.run();
 
     let rec = Recorder::default();
-    let mut h = vision(true, &rec);
+    let mut h = with_files(claude(), &rec);
     h.run();
-    h.get_by_role_and_label(Role::Button, "Add").click();
-    h.run();
-    assert!(h.query_by_label("Attach an image…").is_some());
-    h.key_press(egui::Key::Escape);
+    let dir = scratch("drop");
+    let shot = png_file(&dir, "shot.png");
+    h.input_mut().hovered_files = vec![egui::HoveredFile {
+        path: Some(shot.clone()),
+        mime: String::new(),
+    }];
+    h.step();
+    assert!(h.query_by_label_contains("Drop to attach 1 file").is_some());
+    h.input_mut().hovered_files.clear();
     h.input_mut().dropped_files = vec![Arc::new(Dropped(shot))];
     h.run();
-    let chip = h.get_by_label("Image shot.png");
+    let tile = h.get_by_role_and_label(Role::Button, "shot.png, attachment");
+    let value = tile
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+        .to_string();
+    assert!(value.starts_with("1456 × 819"), "{value}");
+    assert!(value.contains("about 1.6K tok"), "{value}");
+    assert!(h.query_by_label("Remove shot.png").is_some());
+    assert_eq!(h.state().draft(), "", "a picture is no mention");
+    // The total on the status line, and the files' share on the meter.
     assert!(
-        chip.accesskit_node()
-            .value()
-            .is_some_and(|v| v.ends_with("KB"))
+        h.query_by_label_contains("1 file · ≈ 1.6K tokens")
+            .is_some(),
+        "the total"
     );
-    assert!(h.query_by_label("Remove image").is_some());
-    // Images alone may be sent.
+    let meter = h.get_by_role_and_label(Role::Button, "Context");
+    assert!(
+        meter
+            .accesskit_node()
+            .value()
+            .is_some_and(|v| v.ends_with("the attached files add 1.6K")),
+        "{:?}",
+        meter.accesskit_node().value()
+    );
+    // Files alone may be sent.
     assert!(!h.get_by_label("Send").accesskit_node().is_disabled());
     h.get_by_label("Send").click();
     h.run();
     let ops = rec.0.lock().unwrap();
     assert!(
-        matches!(&ops[..], [Op::UserMessage { text, images, .. }]
-            if text.is_empty() && images.len() == 1 && images[0].media_type == "image/png"),
+        matches!(&ops[..], [Op::UserMessage { text, images, files }]
+            if text.is_empty() && images.is_empty() && files.len() == 1),
         "{ops:?}"
     );
     drop(ops);
-    assert!(h.state().images().is_empty());
-    assert!(h.query_by_label("Image shot.png").is_none());
+    assert!(h.state().tray().is_empty());
+    assert!(h.query_by_label("shot.png, attachment").is_none());
 }
 
-/// A pasted image larger than 5 MB as a PNG is refused with the reason on the status line.
+/// A picture for a model that does not read images waits for a choice: its tile says why,
+/// a choice row offers the way out, Send waits and says why, and "Remove" takes it back.
 #[test]
-fn a_pasted_six_megabyte_image_is_refused_with_the_reason() {
+fn a_file_the_model_cannot_take_waits_for_a_choice_and_holds_send() {
     let rec = Recorder::default();
-    let mut h = vision(true, &rec);
-    h.state_mut().set_paste_dir(scratch("paste"));
+    let mut h = with_files(snapshot(false), &rec);
     h.run();
-    // Noise does not compress: 1,260 x 1,260 RGBA is about 6.1 MB as a PNG.
-    let side = 1260;
-    let mut seed = 0x2545_f491u32;
-    let pixels = (0..side * side)
-        .map(|_| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            let [r, g, b, _] = seed.to_le_bytes();
-            egui::Color32::from_rgb(r, g, b)
-        })
-        .collect();
-    let image = Arc::new(egui::ColorImage::new([side, side], pixels));
+    let dir = scratch("choice");
+    let shot = png_file(&dir, "shot.png");
+    h.input_mut().dropped_files = vec![Arc::new(Dropped(shot))];
+    h.run();
+    let tile = h.get_by_role_and_label(Role::Button, "shot.png, attachment");
+    assert_eq!(
+        tile.accesskit_node().value().as_deref(),
+        Some("needs a choice: this model does not read images")
+    );
+    assert!(h.query_by_label("shot.png needs a choice").is_some());
+    assert!(h.query_by_label("Choose another model").is_some());
+    assert!(
+        h.query_by_label_contains("Choose how to send shot.png")
+            .is_some()
+    );
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("what is this?");
+    h.run();
+    assert!(h.get_by_label("Send").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(rec.0.lock().unwrap().is_empty(), "Enter waits too");
+    // The row's Remove takes the file back, and the message may go.
+    let group = h.get_by_label("shot.png needs a choice");
+    group.get_by_role_and_label(Role::Button, "Remove").click();
+    h.run();
+    assert!(h.state().tray().is_empty());
+    assert!(!h.get_by_label("Send").accesskit_node().is_disabled());
+}
+
+/// The tray's keys: Tab from the text goes to the first tile, Right to the next, Delete
+/// removes the tile (focus to the one left), Esc goes back to the text.
+#[test]
+fn the_trays_keys_move_remove_and_go_back_to_the_text() {
+    let rec = Recorder::default();
+    let mut h = with_files(claude(), &rec);
+    h.run();
+    let dir = scratch("keys");
+    h.input_mut().dropped_files = vec![
+        Arc::new(Dropped(png_file(&dir, "a.png"))),
+        Arc::new(Dropped(png_file(&dir, "b.png"))),
+    ];
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(h.get_by_label("a.png, attachment").is_focused());
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    assert!(h.get_by_label("b.png, attachment").is_focused());
+    h.key_press(egui::Key::Delete);
+    h.run();
+    assert!(h.query_by_label("b.png, attachment").is_none());
+    assert!(h.get_by_label("a.png, attachment").is_focused());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.get_by_role(Role::MultilineTextInput).is_focused());
+    assert_eq!(h.state().tray().len(), 1, "Esc removes nothing");
+}
+
+/// A file LOW cannot read is not added: the status line gives the reason.
+#[test]
+fn a_file_low_cannot_read_is_not_added_and_the_status_line_says_why() {
+    let rec = Recorder::default();
+    let mut h = with_files(claude(), &rec);
+    h.run();
+    let dir = scratch("refuse");
+    let clip = dir.join("clip.mp4");
+    std::fs::write(&clip, b"not a video").unwrap();
+    h.input_mut().dropped_files = vec![Arc::new(Dropped(clip))];
+    h.run();
+    assert_eq!(
+        h.state().refusal(),
+        Some("clip.mp4 is a video. LOW does not read audio or video.")
+    );
+    assert!(h.state().tray().is_empty());
+    assert!(
+        h.query_by_label_contains("LOW does not read audio or video")
+            .is_some()
+    );
+}
+
+/// Long pasted text is a "Pasted text" file; short text goes in the box.
+#[test]
+fn long_pasted_text_becomes_a_file() {
+    let rec = Recorder::default();
+    let mut h = with_files(claude(), &rec);
+    h.state_mut().set_paste_dir(scratch("paste-text"));
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    let long: String = (0..80).map(|i| format!("line {i}\n")).collect();
+    h.input_mut().events.push(egui::Event::Paste(long));
+    h.run();
+    assert!(h.query_by_label("Pasted text, attachment").is_some());
+    assert_eq!(h.state().draft(), "");
+    h.input_mut()
+        .events
+        .push(egui::Event::Paste("short".into()));
+    h.run();
+    assert_eq!(h.state().draft(), "short");
+}
+
+/// A pasted picture is written as a PNG and staged as "Pasted image".
+#[test]
+fn a_pasted_picture_is_a_pasted_image_tile() {
+    let rec = Recorder::default();
+    let mut h = with_files(claude(), &rec);
+    h.state_mut().set_paste_dir(scratch("paste-image"));
+    h.run();
+    let image = Arc::new(egui::ColorImage::new(
+        [8, 8],
+        vec![egui::Color32::from_rgb(200, 10, 10); 64],
+    ));
     h.input_mut().events.push(egui::Event::PasteImage(image));
     let start = std::time::Instant::now();
-    while h.state().refusal().is_none() && start.elapsed() < Duration::from_secs(60) {
+    while h.state().tray().files.iter().any(|f| f.reading())
+        && start.elapsed() < Duration::from_secs(10)
+    {
         h.step();
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(10));
     }
-    let why = h.state().refusal().expect("refused").to_string();
-    assert!(
-        why.starts_with("This image is ") && why.ends_with("; the limit is 5 MB"),
-        "{why}"
-    );
     h.run();
-    assert!(h.query_by_label_contains("the limit is 5 MB").is_some());
-    assert!(h.state().images().is_empty());
+    assert!(h.query_by_label("Pasted image, attachment").is_some());
     assert!(rec.0.lock().unwrap().is_empty());
 }
 

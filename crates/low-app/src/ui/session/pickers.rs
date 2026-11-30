@@ -1,7 +1,9 @@
 //! The composer's controls (ui-spec.md 5.17): the add menu and the mode, model and effort
 //! pickers. Their menus always open above.
 //!
-//! - **Add** (`plus`): "Mention a file @", "Command /", "Remember a note in LOW.md #".
+//! - **Add** (`plus`, tooltip "Add files, mentions and commands"): "Attach files…" with
+//!   the `paperclip` and its keycap, first and with every model, then a separator and
+//!   "Mention a file @", "Command /", "Remember a note in LOW.md #".
 //! - **Mode**: `shield` and the permission mode, a neutral label with a state dot on the
 //!   shield (Plan a filled `accent` dot, Ask none, Accept edits a hollow `warning` dot, Auto
 //!   and Allow everything a filled `warning` dot; plan-frontier 3.1.3); items with a
@@ -387,6 +389,8 @@ pub fn model_picker(
             .menu_width(picker_w())
             .enabled(enabled),
     );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(model_picker_key(), resp.id));
     if icon_only {
         let current = name.to_string();
         ui.ctx()
@@ -399,6 +403,18 @@ pub fn model_picker(
         None => ModelAction::Manage,
     });
     (resp, action)
+}
+
+fn model_picker_key() -> egui::Id {
+    egui::Id::unique("low-model-picker")
+}
+
+/// Open the model picker of the composer on screen ("Choose another model", 7.4).
+pub fn open_model_menu(ctx: &egui::Context) {
+    if let Some(id) = ctx.data(|d| d.get_temp::<egui::Id>(model_picker_key())) {
+        Menu::request_open(ctx, id);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
 }
 
 /// The levels the effort picker offers, lowest first: those the model accepts, or all six
@@ -514,45 +530,55 @@ pub const ADD_ITEMS: [(&str, &str, AddChoice); 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddAction {
     Insert(AddChoice),
-    /// "Attach an image…" (a model with vision): the file picker.
-    AttachImage,
+    /// "Attach files…": the file picker.
+    AttachFiles,
     /// In a compact window the effort levels are in this menu (ui-spec.md 4.5).
     Effort(Option<ReasoningLevel>),
 }
 
-/// The add menu's image item, offered with a model that has vision (ui-spec.md 5.17).
-pub const ATTACH_IMAGE_ITEM: &str = "Attach an image…";
+/// The add menu's first item (plan-attachments 7.2), offered with every model.
+pub const ATTACH_FILES_ITEM: &str = "Attach files…";
+/// The Add button's tooltip.
+pub const ADD_TOOLTIP: &str = "Add files, mentions and commands";
+/// The add menu's width.
+const ADD_MENU_W: f32 = 260.0;
 
-/// The add button and its menu. `images`: the model has vision, so "Attach an image…" is
-/// offered after the three characters. `effort` puts the effort levels in it (a compact
-/// window): the current one, the levels offered, and the price line.
+/// The add button and its menu: "Attach files…" first, a separator, then the three
+/// characters. `effort` puts the effort levels in it (a compact window): the current one,
+/// the levels offered, and the price line.
 pub fn add_menu(
     ui: &mut Ui,
-    images: bool,
     effort: Option<(Option<ReasoningLevel>, Vec<ReasoningLevel>, Option<&str>)>,
     enabled: bool,
 ) -> (Response, Option<AddAction>) {
     let resp = ui.add(
         IconButton::new(Icon::Plus, names::ADD)
+            .tooltip(ADD_TOOLTIP)
             .menu()
             .enabled(enabled),
     );
-    let mut entries: Vec<MenuEntry> = ADD_ITEMS
-        .iter()
-        .map(|(label, key, _)| MenuItem::new(*label).keys(Keys::words(&[key])).into())
-        .collect();
-    let mut actions: Vec<Option<AddAction>> = ADD_ITEMS
-        .iter()
-        .map(|(_, _, c)| Some(AddAction::Insert(*c)))
-        .collect();
-    if images {
-        let keys = egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::I,
-        );
-        entries.push(MenuItem::new(ATTACH_IMAGE_ITEM).keys(Keys::of(keys)).into());
-        actions.push(Some(AddAction::AttachImage));
-    }
+    let keys = egui::KeyboardShortcut::new(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::I,
+    );
+    let mut entries: Vec<MenuEntry> = vec![
+        MenuItem::new(ATTACH_FILES_ITEM)
+            .icon(Icon::Paperclip)
+            .keys(Keys::of(keys))
+            .into(),
+        MenuEntry::Separator,
+    ];
+    let mut actions: Vec<Option<AddAction>> = vec![Some(AddAction::AttachFiles), None];
+    entries.extend(
+        ADD_ITEMS
+            .iter()
+            .map(|(label, key, _)| MenuItem::new(*label).keys(Keys::words(&[key])).into()),
+    );
+    actions.extend(
+        ADD_ITEMS
+            .iter()
+            .map(|(_, _, c)| Some(AddAction::Insert(*c))),
+    );
     let mut current = None;
     if let Some((level, levels, price)) = &effort {
         entries.push(MenuEntry::Separator);
@@ -573,6 +599,7 @@ pub fn add_menu(
     }
     let chosen = Menu::new(&entries)
         .name(names::ADD)
+        .width(ADD_MENU_W)
         .current(current)
         .above()
         .show(ui, &resp)

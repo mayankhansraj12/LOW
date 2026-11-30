@@ -177,6 +177,8 @@ struct MenuState {
     focus_filter: bool,
     /// The highlight moved by keyboard this frame: scroll it into view.
     scroll: bool,
+    /// Asked to open on its next frame ([`Menu::request_open`]).
+    requested: bool,
 }
 
 /// A menu of entries, anchored to a control.
@@ -274,6 +276,15 @@ impl<'a> Menu<'a> {
         let mut st = Self::load(ctx, anchor);
         st.open = false;
         Self::store(ctx, anchor, st);
+    }
+
+    /// Open an anchor's menu on its next frame, as a click would ("Choose another model"
+    /// opens the model picker).
+    pub fn request_open(ctx: &Context, anchor: Id) {
+        let mut st = Self::load(ctx, anchor);
+        st.requested = true;
+        Self::store(ctx, anchor, st);
+        ctx.request_repaint();
     }
 
     /// Open an anchor's context menu at a point, as Shift+F10 on a list's selected row does.
@@ -395,7 +406,8 @@ impl<'a> Menu<'a> {
             if down {
                 ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
             }
-            if anchor.clicked() || down {
+            if anchor.clicked() || down || st.requested {
+                st.requested = false;
                 self.open(&ctx, anchor, &mut st, None);
             }
         }

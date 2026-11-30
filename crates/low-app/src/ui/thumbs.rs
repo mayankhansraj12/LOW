@@ -57,10 +57,13 @@ impl Thumbs {
     /// The texture of the JPEG at `path`, once decoded; `None` meanwhile, in low-memory
     /// mode, and for a file that does not decode.
     pub fn texture(&self, ctx: &Context, path: &Path, low_memory: bool) -> Option<TextureId> {
+        let mut inner = self.inner.lock().unwrap();
         if low_memory {
+            // None in low-memory mode: the ones made before it was turned on go too.
+            inner.textures.clear();
+            inner.order.clear();
             return None;
         }
-        let mut inner = self.inner.lock().unwrap();
         self.take_done(ctx, &mut inner);
         if let Some(t) = inner.textures.get(path).map(TextureHandle::id) {
             inner.order.retain(|p| p != path);

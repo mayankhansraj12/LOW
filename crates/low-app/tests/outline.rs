@@ -120,7 +120,12 @@ fn harness(screen: Screen) -> Harness<'static, App> {
         cache: UiCache::default(),
         session: st.session.map(|s| {
             let term = terminal.then(|| terminal_view(s.clone()));
-            (session_ui(s), InspectorUi::default(), term)
+            let mut ui = session_ui(s);
+            // The attach screen's tray: a pasted image, and a PDF that waits for a choice.
+            if screen == Screen::Attach {
+                ui.set_tray(fixtures::attach_tray());
+            }
+            (ui, InspectorUi::default(), term)
         }),
         actions: Vec::new(),
     };

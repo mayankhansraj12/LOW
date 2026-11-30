@@ -24,6 +24,7 @@ pub struct IconButton<'a> {
     menu: bool,
     focusable: bool,
     id: Option<egui::Id>,
+    tip: Option<Cow<'a, str>>,
     preview: Option<Preview>,
 }
 
@@ -40,8 +41,15 @@ impl<'a> IconButton<'a> {
             menu: false,
             focusable: true,
             id: None,
+            tip: None,
             preview: None,
         }
+    }
+
+    /// A tooltip other than its name ("Add files, mentions and commands").
+    pub fn tooltip(mut self, text: impl Into<Cow<'a, str>>) -> Self {
+        self.tip = Some(text.into());
+        self
     }
 
     pub fn small(mut self) -> Self {
@@ -161,7 +169,11 @@ impl Widget for IconButton<'_> {
         }
         match self.reason.as_deref().filter(|_| !enabled) {
             Some(reason) => tooltip::show(&resp, reason, None),
-            None => tooltip::show(&resp, &self.name, self.keys.as_ref()),
+            None => tooltip::show(
+                &resp,
+                self.tip.as_deref().unwrap_or(&self.name),
+                self.keys.as_ref(),
+            ),
         }
         resp
     }

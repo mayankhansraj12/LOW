@@ -18,13 +18,15 @@
 //! 2.3), and the queued messages.
 
 use super::completion::{self, CommandItem, Completion, FileItem, KeyAction};
-use super::images::{self, Attached};
+use super::files::{Hold, Tray};
 use super::pickers::{self, AddAction, AddChoice, ModelAction, ModelChoice, Place};
 use super::status_line::{self, StatusAction, StatusProps};
+use super::tray::{self, TrayAction, TrayProps};
 use super::{plan_strip, queued};
 use crate::OpSink;
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Fit, Look, Type, look};
 use crate::ui::widgets::{
     Keys, Menu, ProgressBar, allocate, focus_ring, painter, sense, state, tooltip,
@@ -116,11 +118,22 @@ pub struct ComposerProps<'a> {
     /// Commands run inside the OS sandbox (`None`: not known): "Allow everything · sandbox
     /// on" on the idle status line.
     pub sandbox: Option<bool>,
-    /// The images attached to the message being written: chips above the text.
-    pub images: &'a [Attached],
-    /// Why an image was refused ("This image is 6.2 MB; the limit is 5 MB"), said on the
-    /// status line in place of its own line until the draft or the images change.
+    /// The files that go with the message: the tray inside the box, above the text.
+    pub tray: Option<&'a Tray>,
+    /// Why Send waits for the tray: a file read, or a choice to make.
+    pub hold: Option<&'a Hold>,
+    /// The tray's total for the status line ("3 files · ≈ 45K tokens · about $0.18 to
+    /// read once").
+    pub files_line: Option<&'a str>,
+    /// What the tray adds to the next request: the meter's pending share.
+    pub pending: u32,
+    /// What a drop of the dragged files would do ("Drop to attach 2 files").
+    pub drop_words: Option<&'a str>,
+    /// Why a file was not added (7.9), said on the status line at the `warn` level in
+    /// place of its own line until the draft or the tray changes.
     pub refusal: Option<&'a str>,
+    /// Low-memory mode: no thumbnails.
+    pub low_memory: bool,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -142,15 +155,19 @@ impl<'a> ComposerProps<'a> {
             plan: false,
             note: None,
             sandbox: None,
-            images: &[],
+            tray: None,
+            hold: None,
+            files_line: None,
+            pending: 0,
+            drop_words: None,
             refusal: None,
+            low_memory: false,
         }
     }
 
-    /// The model reads images (`AppState.vision`): the add menu offers them, and a paste
-    /// or a drop of one attaches it.
-    pub fn vision(&self) -> bool {
-        self.state.vision == Some(true)
+    /// The files in the tray.
+    pub fn has_files(&self) -> bool {
+        self.tray.is_some_and(|t| !t.is_empty())
     }
 
     fn local(&self) -> bool {
@@ -162,11 +179,11 @@ impl<'a> ComposerProps<'a> {
         self.state.stats.turns > 0 || self.state.cells.iter().any(|c| c.kind == CellKind::User)
     }
 
-    /// The situation of 5.17 for this draft. A message of images alone may be sent: with
-    /// images attached, an empty draft counts as written.
+    /// The situation of 5.17 for this draft. A message of files alone may be sent: with
+    /// files in the tray, an empty draft counts as written.
     pub fn situation<'b>(&'b self, draft: &'b str) -> ComposerState<'b> {
-        let draft = if draft.trim().is_empty() && !self.images.is_empty() {
-            IMAGES_ONLY
+        let draft = if draft.trim().is_empty() && self.has_files() {
+            FILES_ONLY
         } else {
             draft
         };
@@ -220,11 +237,11 @@ pub fn place_of(state: &AppState) -> Place {
     }
 }
 
-/// What stands for the text of a message of images alone, so it may be sent.
-const IMAGES_ONLY: &str = "\u{fffc}";
+/// What stands for the text of a message of files alone, so it may be sent.
+const FILES_ONLY: &str = "\u{fffc}";
 
 /// What the user did in the dock that the session carries out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DockAction {
     /// Enter or Send, with the text: a command, an answer or a message, as the session
     /// decides. The draft is empty again.
@@ -242,10 +259,10 @@ pub enum DockAction {
     /// The mode picker's Allow everything: its confirmation first
     /// (`UiAction::Permissions(Choose)`, plan-frontier 3.1.3).
     AllowEverything,
-    /// "Attach an image…": the file picker.
-    AttachImage,
-    /// An image chip's `close`: the image at this place goes.
-    RemoveImage(usize),
+    /// "Attach files…": the file picker.
+    AttachFiles,
+    /// Something done in the tray or a choice row.
+    Tray(TrayAction),
 }
 
 /// The transcript's column for a chat area this wide (ui-spec.md 4.4): min(760, width − 48),
@@ -283,16 +300,33 @@ pub fn dock(
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let hint = composer_area(ui, draft, props, sink, out);
+            // What the line says in place of its own: a refusal, the drop's words, the
+            // composer's hint, a choice to make or a file read, the tray's total, a note.
+            let idle = !props.state.busy;
+            let drop = props
+                .drop_words
+                .map(str::to_string)
+                .or_else(|| (props.dragged_files > 0).then(|| drop_hint(props.dragged_files)));
+            let (hint, alert) = match (props.refusal, drop.as_deref(), hint, props.hold) {
+                (Some(r), ..) => (Some(r.to_string()), true),
+                (_, Some(d), ..) => (Some(d.to_string()), false),
+                (_, _, Some(h), _) => (Some(h), false),
+                (.., Some(h)) if h.choice => (Some(h.words.clone()), true),
+                (.., Some(h)) => (Some(low_view::attach::reading_line(&h.name)), false),
+                _ => match props.files_line.filter(|_| idle) {
+                    Some(l) => (Some(l.to_string()), false),
+                    None => (props.note.filter(|_| idle).map(str::to_string), false),
+                },
+            };
             let sp = StatusProps {
                 state: props.state,
                 activity: props.activity,
-                hint: props
-                    .refusal
-                    .or(hint.as_deref())
-                    .or(props.note.filter(|_| !props.state.busy)),
+                hint: hint.as_deref(),
+                hint_alert: alert,
                 local: props.local(),
                 auto_compact: props.auto_compact,
                 sandbox: props.sandbox,
+                pending: props.pending,
             };
             let mut s_out = Vec::new();
             status_line::status_line(ui, &sp, sink, &mut s_out);
@@ -377,11 +411,18 @@ pub fn composer_area(
     let border = t.stroke.hairline;
     let line = look.line(Type::Body);
     let ctl_h = look.size.control;
-    // The image chips, a row above the text.
-    let chips_h = if props.images.is_empty() {
-        0.0
+    // The tray, then the choice rows, above the text.
+    let empty = Tray::default();
+    let files = props.tray.unwrap_or(&empty);
+    let now = ctx.input(|i| i.time);
+    let pad = look.size.composer_pad;
+    let tray_w = (w - 2.0 * (border + pad)).max(0.0);
+    let tray_h = tray::height(ui, files, tray_w, now);
+    let choice_h = tray::choice_height(ui, files, tray_w);
+    let chips_h = if tray_h > 0.0 {
+        tray_h + inner_gap + choice_h
     } else {
-        images::TILE + inner_gap
+        0.0
     };
     let chrome = 2.0 * border + look.size.composer_pad + 2.0 * inner_gap + ctl_h + chips_h;
 
@@ -455,7 +496,8 @@ pub fn composer_area(
         };
         let sendable = format::composer(&props.situation(draft))
             .send
-            .is_some_and(|s| s.enabled);
+            .is_some_and(|s| s.enabled)
+            && props.hold.is_none();
         if take_key(&ctx, send_mods, Key::Enter) && sendable {
             submit = true;
         }
@@ -465,8 +507,15 @@ pub fn composer_area(
             });
         }
         if take_key(&ctx, Modifiers::NONE, Key::Tab) {
-            // Tab moves on: the next widget that wants the focus takes it.
-            ctx.memory_mut(|m| m.move_focus(FocusDirection::Next));
+            // Tab goes to the tray when it has files, else on: the next widget that wants
+            // the focus takes it.
+            match files.files.first() {
+                Some(f) => {
+                    let tile = tray::tile_id(id, f.token);
+                    ctx.memory_mut(|m| m.request_focus(tile));
+                }
+                None => ctx.memory_mut(|m| m.move_focus(FocusDirection::Next)),
+            }
         }
         if take_key(&ctx, Modifiers::NONE, Key::Escape) && draft.trim().is_empty() && state.busy {
             sink.send(Op::Interrupt);
@@ -595,14 +644,7 @@ pub fn composer_area(
         );
         p.rect_filled(rail, theme::corner(1.0), c.warning);
     }
-    if props.dragged_files > 0 {
-        queued::dashed_rect(
-            &p,
-            rect.shrink(t.space.sp4),
-            t.radius.xl - t.space.sp4,
-            Stroke::new(2.0, c.accent),
-        );
-    }
+    let dragging = props.dragged_files > 0 || props.drop_words.is_some();
     // The plan shelf: a hairline under it, then its contents, before the text in the Tab
     // order.
     if let Some(sr) = shelf {
@@ -632,19 +674,45 @@ pub fn composer_area(
         child.add(ProgressBar::new("Reading the prompt", frac).thin());
     }
 
-    // The image chips, then the text.
-    let chips_at = pos2(
-        text_box.left() + border + TEXT_PAD,
-        text_box.top() + border + look.size.composer_pad,
-    );
-    let mut x = chips_at.x;
-    for (k, a) in props.images.iter().enumerate() {
-        let w = images::chip_width(ui, a, true);
-        let (_, act) = images::chip(ui, pos2(x, chips_at.y), a, id.with(("image", k)), enabled);
-        if act == Some(images::ChipAction::Remove) {
-            out.push(DockAction::RemoveImage(k));
+    // The tray and the choice rows, then the text.
+    if tray_h > 0.0 {
+        let tray_rect = Rect::from_min_size(
+            pos2(
+                text_box.left() + border + pad,
+                text_box.top() + border + pad,
+            ),
+            vec2(tray_w, tray_h),
+        );
+        let tp = TrayProps {
+            tray: files,
+            text_id: id,
+            enabled,
+            low_memory: props.low_memory,
+            now,
+        };
+        let mut acts = Vec::new();
+        tray::tray(ui, tray_rect, &tp, &mut acts);
+        tray::choice_rows(
+            ui,
+            tray_rect.left(),
+            tray_rect.bottom() + inner_gap,
+            tray_w,
+            &tp,
+            &mut acts,
+        );
+        for a in acts {
+            match a {
+                TrayAction::FocusText => ctx.memory_mut(|m| m.request_focus(id)),
+                TrayAction::FocusControls => {
+                    let add = add_button_id(&ctx, id);
+                    ctx.memory_mut(|m| match add {
+                        Some(a) => m.request_focus(a),
+                        None => m.request_focus(id),
+                    });
+                }
+                a => out.push(DockAction::Tray(a)),
+            }
         }
-        x += w + t.space.sp8;
     }
     let text_rect = Rect::from_min_size(
         pos2(
@@ -726,13 +794,14 @@ pub fn composer_area(
     } else {
         None
     };
-    let (_, add) = pickers::add_menu(&mut row, props.vision(), effort_in_add, enabled);
+    let (add_resp, add) = pickers::add_menu(&mut row, effort_in_add, enabled);
+    ctx.data_mut(|d| d.insert_temp(id.with("low-add-button"), add_resp.id));
     match add {
         Some(AddAction::Insert(choice)) => {
             insert_start(draft, choice, &ctx, id);
             walk.at = None;
         }
-        Some(AddAction::AttachImage) => out.push(DockAction::AttachImage),
+        Some(AddAction::AttachFiles) => out.push(DockAction::AttachFiles),
         Some(AddAction::Effort(level)) => sink.send(Op::SetReasoning { level }),
         None => {}
     }
@@ -787,8 +856,13 @@ pub fn composer_area(
     let stop_in = stop && !walk.stop_shown && !shown_again;
     walk.send_shown = send.is_some();
     walk.stop_shown = stop;
-    if let Some(send) = send {
-        let resp = square(&mut right, &look, Square::Send(send), send_in);
+    if let Some(mut send) = send {
+        // A file that is read or waits for a choice holds Send, and its tooltip says which.
+        let held = props.hold.map(|h| h.words.clone());
+        if held.is_some() {
+            send.enabled = false;
+        }
+        let resp = square(&mut right, &look, Square::Send(send, held), send_in);
         if resp.clicked() {
             submit = true;
             ctx.memory_mut(|m| m.request_focus(id));
@@ -853,20 +927,63 @@ pub fn composer_area(
     completion.store(&ctx, id);
     ctx.data_mut(|d| d.insert_temp(walk_id(id), walk));
 
-    match (props.dragged_files, hint) {
-        (n, _) if n > 0 => Some(drop_hint(n)),
-        (_, Some(h)) => Some(h.to_string()),
-        _ => None,
+    // While files are dragged over the chat: the dashed outline 4 inside the box, its
+    // contents faded to 40 %, and the words in the middle with the paperclip.
+    let over = Motion::fade(&ctx, id.with("low-drop"), dragging, t.motion.fast_ms);
+    if over > 0.0 {
+        let p = ui.painter().clone();
+        p.rect_filled(
+            rect.shrink(border),
+            theme::corner(t.radius.xl - border),
+            fill.gamma_multiply(0.6 * over),
+        );
+        let words = props
+            .drop_words
+            .map(str::to_string)
+            .unwrap_or_else(|| drop_hint(props.dragged_files));
+        let mut p2 = p.clone();
+        p2.multiply_opacity(over);
+        queued::dashed_rect(
+            &p2,
+            rect.shrink(t.space.sp4),
+            t.radius.xl - t.space.sp4,
+            Stroke::new(2.0, c.accent),
+        );
+        let g = look.layout(&ctx, words, Type::UiMedium, c.text, Fit::Extend);
+        let icon = t.size.fixed.icon;
+        let total = icon + t.space.sp6 + g.size().x;
+        let left = rect.center().x - total / 2.0;
+        icons::paint(
+            &p2,
+            Icon::Paperclip,
+            pos2(left + icon / 2.0, rect.center().y),
+            icon,
+            c.accent,
+        );
+        p2.galley(
+            pos2(
+                left + icon + t.space.sp6,
+                rect.center().y - g.size().y / 2.0,
+            ),
+            g,
+            c.text,
+        );
     }
+
+    hint.map(str::to_string)
 }
 
-/// "Drop to mention 2 files" (ui-spec.md 7.4).
+/// The Add button's id, as the last frame drew it (Tab from the tray goes there).
+fn add_button_id(ctx: &Context, text_id: Id) -> Option<Id> {
+    ctx.data(|d| d.get_temp::<Id>(text_id.with("low-add-button")))
+}
+
+/// What a drag of `n` files over the chat says when their names are not known.
 pub fn drop_hint(n: usize) -> String {
-    if n == 1 {
-        "Drop to mention 1 file".to_string()
-    } else {
-        format!("Drop to mention {n} files")
-    }
+    low_view::attach::drop_words(low_view::attach::Drop {
+        attach: n as u32,
+        ..Default::default()
+    })
 }
 
 /// `@path` mentions of dropped files at the caret, ten at most (ui-spec.md 7.4); returns
@@ -1011,7 +1128,8 @@ fn queued_height(state: &AppState) -> f32 {
 /// The Send and Stop buttons: `control` square, radius `r.sm` (ui-spec.md 5.17). Send
 /// fills `primary`.
 enum Square {
-    Send(format::SendButton),
+    /// Send, with the tooltip that says why it waits, when it does.
+    Send(format::SendButton, Option<String>),
     Stop,
 }
 
@@ -1020,7 +1138,7 @@ fn square(ui: &mut Ui, look: &Look, kind: Square, appeared: bool) -> Response {
     let c = look.colors();
     let side = look.size.control;
     let enabled = match &kind {
-        Square::Send(s) => s.enabled,
+        Square::Send(s, _) => s.enabled,
         Square::Stop => true,
     } && ui.is_enabled();
     let (hit, resp) = allocate(ui, vec2(side, side), sense(enabled), None);
@@ -1039,11 +1157,11 @@ fn square(ui: &mut Ui, look: &Look, kind: Square, appeared: bool) -> Response {
         let r = theme::corner(t.radius.sm);
         let icon = t.size.fixed.icon;
         match &kind {
-            Square::Send(_) if !enabled => {
+            Square::Send(..) if !enabled => {
                 p.rect_filled(rect, r, c.hover);
                 icons::paint(&p, Icon::ArrowUp, rect.center(), icon, c.text_disabled);
             }
-            Square::Send(_) => {
+            Square::Send(..) => {
                 let fill = if st.pressed {
                     crate::ui::motion::mix(c.primary, c.background, 0.24)
                 } else if st.hovered {
@@ -1075,7 +1193,11 @@ fn square(ui: &mut Ui, look: &Look, kind: Square, appeared: bool) -> Response {
         }
     }
     let (name, tip, keys) = match &kind {
-        Square::Send(s) => (s.name, s.tooltip, Keys::from(Key::Enter)),
+        Square::Send(s, held) => (
+            s.name,
+            held.as_deref().unwrap_or(s.tooltip),
+            Keys::from(Key::Enter),
+        ),
         Square::Stop => (names::STOP, names::STOP, Keys::from(Key::Escape)),
     };
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
@@ -1100,7 +1222,7 @@ mod tests {
 
     #[test]
     fn a_drop_names_how_many_files() {
-        assert_eq!(drop_hint(1), "Drop to mention 1 file");
-        assert_eq!(drop_hint(2), "Drop to mention 2 files");
+        assert_eq!(drop_hint(1), "Drop to attach 1 file");
+        assert_eq!(drop_hint(2), "Drop to attach 2 files");
     }
 }

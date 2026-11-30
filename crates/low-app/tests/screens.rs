@@ -134,11 +134,21 @@ fn harness(screen: Screen, set: impl FnOnce(&mut AppModel)) -> Harness<'static, 
     harness_with(screen, set, |_| {})
 }
 
-/// [`harness`], after `session` changed the session on screen.
+/// [`harness_with`], after `view` changed the session's view (its tray).
 fn harness_with(
     screen: Screen,
     set: impl FnOnce(&mut AppModel),
     session: impl FnOnce(&mut AppState),
+) -> Harness<'static, App> {
+    harness_view(screen, set, session, |_| {})
+}
+
+/// [`harness`], after `session` changed the session on screen and `view` its view.
+fn harness_view(
+    screen: Screen,
+    set: impl FnOnce(&mut AppModel),
+    session: impl FnOnce(&mut AppState),
+    view: impl FnOnce(&mut SessionUi),
 ) -> Harness<'static, App> {
     let mut st = fixtures::screen(screen);
     set(&mut st.model);
@@ -155,7 +165,9 @@ fn harness_with(
         cache: UiCache::default(),
         session: st.session.map(|s| {
             let term = terminal.then(|| terminal_view(s.clone()));
-            (session_ui(s), InspectorUi::default(), term)
+            let mut ui = session_ui(s);
+            view(&mut ui);
+            (ui, InspectorUi::default(), term)
         }),
         actions: Vec::new(),
     };
@@ -311,22 +323,147 @@ fn the_search_step_is_drawn_to_png() {
     LIGHT.store(false, Ordering::Relaxed);
 }
 
-/// Attached files (plan-attachments 10, the review against `mockup-attachments.html`): the
-/// attach screen (`Screen::Attach`, a message with two images and a PDF) as
-/// `egui-attach-composer.png`, `egui-attach-choice.png` and `egui-attach-transcript.png`,
-/// and their `light-` forms. The tray of `fixtures::attach_tray` and its choice row come
-/// with EGUI-DOCK, the group above the bubble with EGUI-CHAT; until then all three show
-/// the screen as it is.
+/// A picture for a capture's thumbnail: a soft gradient, as the mockup's placeholders.
+fn picture(dir: &Path, name: &str, w: u32, h: u32, tint: [u8; 3]) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+        let t = x as f32 / w as f32;
+        let u = y as f32 / h as f32;
+        let mix = |c: u8, k: f32| (f32::from(c) * (0.7 + 0.3 * k)) as u8;
+        image::Rgba([mix(tint[0], t), mix(tint[1], u), mix(tint[2], 1.0 - t), 255])
+    });
+    img.save(&path).unwrap();
+    path.display().to_string()
+}
+
+/// The tray of the mockup's first state: a picture, a PDF and notes, all ready, planned
+/// for the attach screen's Claude model.
+fn ready_tray() -> Vec<(low_types::StagedFile, low_types::FilePlan)> {
+    use low_types::{BlobId, FileBlock, FileFacts, FileForm, FileKind, StagedFile};
+    let dir = scratch().join("thumbs");
+    let thumb = picture(&dir, "shot.png", 512, 288, [59, 74, 107]);
+    let files = [
+        (
+            "a1",
+            "screenshot.png",
+            "image/png",
+            FileKind::Image,
+            412_300,
+            FileFacts {
+                width: Some(1456),
+                height: Some(819),
+                ..Default::default()
+            },
+            Some(thumb),
+        ),
+        (
+            "c3",
+            "report.pdf",
+            "application/pdf",
+            FileKind::Pdf,
+            1_843_200,
+            FileFacts {
+                pages: Some(12),
+                text_layer: Some(true),
+                text_bytes: Some(31_880),
+                ..Default::default()
+            },
+            None,
+        ),
+        (
+            "f6",
+            "notes.md",
+            "text/markdown",
+            FileKind::Text,
+            9_400,
+            FileFacts {
+                lines: Some(212),
+                text_bytes: Some(9_400),
+                ..Default::default()
+            },
+            None,
+        ),
+    ];
+    let limits = fixtures::attach_inputs();
+    let room = low_types::Room {
+        model: "claude-opus-5-5".into(),
+        free_tokens: 900_000,
+        bytes_per_token: 4.0,
+        read_tps: None,
+        input_usd_per_mtok: Some(5.0),
+        files_bytes: 0,
+        files_room: None,
+    };
+    files
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, name, media, kind, bytes, facts, thumb))| {
+            let staged = StagedFile {
+                blob: BlobId(id.repeat(32)),
+                name: name.into(),
+                media_type: media.into(),
+                kind,
+                bytes,
+                facts: facts.clone(),
+                thumb,
+            };
+            let block = FileBlock {
+                blob: staged.blob.clone(),
+                name: name.into(),
+                media_type: media.into(),
+                kind,
+                bytes,
+                facts,
+                n: i as u32 + 1,
+                form: FileForm::Auto,
+                part: None,
+                edge: None,
+            };
+            (staged, low_attach::plan(&block, &limits, &room))
+        })
+        .collect()
+}
+
+/// The attach screen with the inspector closed, its view changed by `view`.
+fn attach_harness(view: impl FnOnce(&mut SessionUi)) -> Harness<'static, App> {
+    harness_view(
+        Screen::Attach,
+        |m| {
+            let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ToggleInspector));
+        },
+        |_| {},
+        view,
+    )
+}
+
+/// Attached files (plan-attachments 10, the review against `mockup-attachments.html`), in
+/// dark and light (`light-`): `attach-composer` (a tray of three ready files, its total
+/// and the meter's share), `attach-choice` (the fixtures' tray: a PDF that waits for a
+/// choice), `attach-drop` (files dragged over the chat), `attach-transcript` (the sent
+/// message's files above its bubble).
 #[test]
 #[ignore = "draws the attachment captures: needs a GPU, writes PNGs (see the header)"]
 fn the_attach_screens_are_drawn_to_png() {
     for light in [false, true] {
         LIGHT.store(light, Ordering::Relaxed);
         let prefix = if light { "light-" } else { "" };
-        for name in ["attach-composer", "attach-choice", "attach-transcript"] {
-            let mut h = harness(Screen::Attach, |_| {});
-            write(&mut h, &format!("{prefix}{name}"));
+        let mut h = attach_harness(|v| v.set_tray(ready_tray()));
+        write(&mut h, &format!("{prefix}attach-composer"));
+        let mut h = attach_harness(|v| v.set_tray(fixtures::attach_tray()));
+        write(&mut h, &format!("{prefix}attach-choice"));
+        let mut h = attach_harness(|v| {
+            v.hold_drag(Some(vec![
+                Some("/tmp/shot.png".into()),
+                Some("/tmp/report.pdf".into()),
+            ]))
+        });
+        for _ in 0..30 {
+            h.step();
         }
+        write(&mut h, &format!("{prefix}attach-drop"));
+        let mut h = attach_harness(|_| {});
+        write(&mut h, &format!("{prefix}attach-transcript"));
     }
     LIGHT.store(false, Ordering::Relaxed);
 }

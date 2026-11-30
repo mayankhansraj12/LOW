@@ -125,8 +125,43 @@ fn tiles_h(images: u32) -> f32 {
     if images == 0 {
         0.0
     } else {
-        super::images::TILE + low_view::tokens::Tokens::get().space.sp4
+        OLD_TILE + low_view::tokens::Tokens::get().space.sp4
     }
+}
+
+/// The tile of an image an older LOW sent inline (the log holds its bytes, the cell only
+/// a count): 40 square, the `image` icon.
+const OLD_TILE: f32 = 40.0;
+
+/// The tiles of a message's inline images (an older LOW's), 4 apart.
+fn old_image_tiles(ui: &mut egui::Ui, at: egui::Pos2, n: u32, id: egui::Id) {
+    let look = crate::ui::theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let gap = t.space.sp4;
+    for k in 0..n {
+        let r = Rect::from_min_size(
+            pos2(at.x + k as f32 * (OLD_TILE + gap), at.y),
+            vec2(OLD_TILE, OLD_TILE),
+        );
+        ui.painter()
+            .rect_filled(r, crate::ui::theme::corner(t.radius.xs), c.hover);
+        crate::ui::icons::paint(
+            ui.painter(),
+            crate::ui::icons::Icon::Image,
+            r.center(),
+            t.size.fixed.icon,
+            c.text_muted,
+        );
+        ui.interact(r, id.with(("image", k)), egui::Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Image"));
+    }
+}
+
+/// The width the tiles of `n` inline images take.
+fn old_images_width(n: u32) -> f32 {
+    let gap = low_view::tokens::Tokens::get().space.sp4;
+    n as f32 * OLD_TILE + n.saturating_sub(1) as f32 * gap
 }
 
 /// The word above a steered message (ui-spec.md 5.19).
@@ -291,7 +326,7 @@ pub fn user_layout(
             .size()
             .x
             .max(more_w.unwrap_or(0.0))
-            .max(super::images::sent_width(images)),
+            .max(old_images_width(images)),
         tiles + galley.size().y + more_w.map_or(0.0, |_| t.space.sp4 + SMALL_BUTTON),
     );
     let steered =
@@ -439,7 +474,7 @@ pub fn user_paint(
     ui.painter()
         .rect_filled(bubble, theme::corner(t.radius.xl), c.user_bubble);
     if l.images > 0 {
-        super::images::sent_tiles(
+        old_image_tiles(
             ui,
             bubble.min + vec2(BUBBLE_PAD_X, BUBBLE_PAD_Y),
             l.images,

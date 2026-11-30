@@ -162,6 +162,12 @@ impl TerminalView {
         self.session.set_allow_all(hook);
     }
 
+    /// What stages and plans the files `/attach` and pasted paths bring (plan-attachments
+    /// 7.13): the host's store. Its reports are taken on the view's frames.
+    pub fn set_files(&mut self, host: std::sync::Arc<dyn low_tui::FileHost>) {
+        self.session.set_files(host);
+    }
+
     /// An event from the engine.
     pub fn apply(&mut self, event: &Event) {
         self.session.apply(event);
@@ -369,6 +375,10 @@ impl TerminalView {
         }
         self.mouse(ui, &response, origin);
         self.tick(&ctx);
+        // What staging `/attach`'s files reported (their reports ask for this frame).
+        if self.session.poll_files() {
+            self.dirty = true;
+        }
         if self.dirty {
             match self.drawn_at.map(|t| DRAW_EVERY - (now - t)) {
                 Some(wait) if wait > 0.0 => {

@@ -60,6 +60,55 @@ pub const MESSAGE: &str = "Show me what LOW can draw.";
 pub const REPLY: &str = "## What LOW draws\n\nA reply with **bold**, *italic*, `code` and a list:\n\n- one\n- two\n  - nested\n\n```rust\nfn main() {\n    println!(\"hello from the self-test\");\n}\n```\n\n> A quote, to finish.";
 
 // ---------------------------------------------------------------------------------------
+// Attached files
+
+/// Where the attach cases write their files.
+fn attach_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("low-selftest-attach-{}", std::process::id()))
+}
+
+/// The attach cases' files, written once: four pictures of different shapes and a text
+/// file.
+pub fn attach_files() -> std::io::Result<Vec<std::path::PathBuf>> {
+    let dir = attach_dir();
+    std::fs::create_dir_all(&dir)?;
+    let mut out = Vec::new();
+    for (k, (name, w, h)) in [
+        ("screenshot.png", 1456u32, 819u32),
+        ("diagram.png", 1200, 800),
+        ("photo.png", 800, 1200),
+        ("chart.png", 640, 480),
+        ("sketch.png", 900, 900),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = dir.join(name);
+        if !path.exists() {
+            let img = image::RgbaImage::from_fn(w, h, |x, y| {
+                let t = (x * 255 / w.max(1)) as u8;
+                let u = (y * 255 / h.max(1)) as u8;
+                image::Rgba([
+                    (t / 2).wrapping_add(40 * k as u8),
+                    u / 2 + 60,
+                    160u8.wrapping_add(t / 4),
+                    255,
+                ])
+            });
+            img.save(&path).map_err(std::io::Error::other)?;
+        }
+        out.push(path);
+    }
+    let notes = dir.join("notes.md");
+    if !notes.exists() {
+        let text: String = (1..=212).map(|i| format!("- note {i}\n")).collect();
+        std::fs::write(&notes, text)?;
+    }
+    out.insert(2, notes);
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------
 // The scripted model
 
 /// How the scripted model answers one request: it reads for `read` (a progress chunk
@@ -928,9 +977,46 @@ impl Screens {
                 shell.view(&first)?.focus_composer(ctx);
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }
-            // Stubs until the dock and transcript lanes draw a tray, a gallery and a drop
-            // (plan-attachments 10): the workspace, held still.
-            (Case::Attach | Case::AttachDrop, _) => {
+            // A drag of two files enters the chat area: the composer is outlined and says
+            // what a drop would do. Once its fade has ended, the drag leaves; frames must
+            // stop within `settle_ms` of that.
+            (Case::AttachDrop, 1) => {
+                (shows_first && first_view == ViewMode::Rich).then_some(())?;
+                let dir = attach_dir();
+                let paths = vec![Some(dir.join("shot.png")), Some(dir.join("report.pdf"))];
+                shell.view(&first)?.hold_drag(Some(paths));
+                Some(false)
+            }
+            (Case::AttachDrop, 2) => {
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
+                shell.view(&first)?.hold_drag(None);
+                Some(false)
+            }
+            (Case::AttachDrop, _) => {
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
+                (shows_first && first_view == ViewMode::Rich).then_some(true)
+            }
+            // A tray of three files: written here, staged by the host's store as a pick
+            // would be, read, planned, and then held still.
+            (Case::Attach, 1) => {
+                (shows_first && first_view == ViewMode::Rich).then_some(())?;
+                let paths = attach_files().ok()?;
+                let view = shell.view(&first)?;
+                view.attach_paths(ctx, &paths[..3]);
+                Some(false)
+            }
+            (Case::Attach, _) => {
+                let view = shell.view(&first)?;
+                let tray = view.tray();
+                let ready = tray.len() == 3 && tray.files.iter().all(|f| f.plan.is_some());
+                ready.then_some(())?;
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }
             (Case::Terminal, _) => {

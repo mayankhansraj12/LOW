@@ -24,8 +24,11 @@ use low_types::FileKind;
 /// What a tile is doing (ui-spec.md 5.26).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TileState {
-    /// Being read: `progress` is the share done, where a count exists.
-    Reading { progress: Option<f32> },
+    /// Being read: pages `done` of `total`, where a count exists.
+    Reading {
+        done: Option<u32>,
+        total: Option<u32>,
+    },
     /// Ready to go as its facts say.
     Ready,
     /// It waits for a choice (the choice row says which).
@@ -63,6 +66,8 @@ pub struct FileTile<'a> {
     facts: &'a str,
     kind: FileKind,
     thumb: Option<TextureId>,
+    aspect: Option<f32>,
+    id: Option<egui::Id>,
     state: TileState,
     short: Option<&'a str>,
     tooltip: Option<&'a str>,
@@ -78,6 +83,8 @@ impl<'a> FileTile<'a> {
             facts,
             kind,
             thumb: None,
+            aspect: None,
+            id: None,
             state: TileState::Ready,
             short: None,
             tooltip: None,
@@ -89,6 +96,18 @@ impl<'a> FileTile<'a> {
     /// The picture in its well: the thumbnail's texture.
     pub fn thumb(mut self, texture: Option<TextureId>) -> Self {
         self.thumb = texture;
+        self
+    }
+
+    /// The picture's width over its height, so the well shows its middle square.
+    pub fn aspect(mut self, aspect: Option<f32>) -> Self {
+        self.aspect = aspect;
+        self
+    }
+
+    /// A stable id (the tray moves focus between its tiles by it).
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = Some(id);
         self
     }
 
@@ -126,7 +145,7 @@ impl<'a> FileTile<'a> {
     /// The line under the name, as this state shows it.
     fn line(&self) -> String {
         match self.state {
-            TileState::Reading { .. } => low_view::attach::reading_facts(None, None),
+            TileState::Reading { done, total } => low_view::attach::reading_facts(done, total),
             TileState::Choice | TileState::Refused => self.short.unwrap_or(self.facts).into(),
             TileState::Ready => self.facts.into(),
         }
@@ -150,7 +169,7 @@ impl<'a> FileTile<'a> {
         let well = look.size.file_well;
         let inset = (height - well) / 2.0;
         let size = vec2(self.width(ui), height);
-        let (rect, tile) = allocate(ui, size, sense(true), None);
+        let (rect, tile) = allocate(ui, size, sense(true), self.id);
         let st = state(ui, &tile, true, self.preview);
         let close_rect = Rect::from_center_size(
             pos2(rect.right() - inset - CLOSE / 2.0, rect.center().y),
@@ -186,7 +205,7 @@ impl<'a> FileTile<'a> {
                 &p,
                 well_rect,
                 self.kind,
-                self.thumb,
+                self.thumb.map(|t| (t, self.aspect)),
                 matches!(self.state, TileState::Refused),
                 matches!(self.state, TileState::Reading { .. }),
             );
@@ -210,13 +229,9 @@ impl<'a> FileTile<'a> {
                 _ => None,
             };
             let gap = 2.0;
-            let line_g = look.layout(
-                ui.ctx(),
-                line,
-                Type::Small,
-                line_ink,
-                Fit::Truncate((text_w - glyph_room(self.state)).max(0.0)),
-            );
+            let room = (text_w - glyph_room(self.state)).max(0.0);
+            let line = fit_facts(ui, &line, room);
+            let line_g = look.layout(ui.ctx(), line, Type::Small, line_ink, Fit::Truncate(room));
             let total = name_g.size().y + gap + line_g.size().y;
             let top = rect.center().y - total / 2.0;
             p.galley(pos2(x, top), name_g.clone(), name_ink);
@@ -244,9 +259,12 @@ impl<'a> FileTile<'a> {
             }
             icons::paint(&p, Icon::Close, close_rect.center(), CLOSE_ICON, close_ink);
             if let TileState::Reading {
-                progress: Some(done),
+                done: Some(d),
+                total: Some(n),
             } = self.state
+                && n > 0
             {
+                let done = d as f32 / n as f32;
                 let track = Rect::from_min_max(
                     pos2(rect.left() + radius, rect.bottom() - 2.0),
                     pos2(rect.right() - radius, rect.bottom()),
@@ -282,6 +300,9 @@ pub struct FileCard<'a> {
     facts: &'a str,
     kind: FileKind,
     thumb: Option<TextureId>,
+    aspect: Option<f32>,
+    id: Option<egui::Id>,
+    width: Option<f32>,
     gone: Option<low_types::FileState>,
     preview: Option<Preview>,
 }
@@ -294,6 +315,9 @@ impl<'a> FileCard<'a> {
             facts,
             kind,
             thumb: None,
+            aspect: None,
+            id: None,
+            width: None,
             gone: None,
             preview: None,
         }
@@ -301,6 +325,24 @@ impl<'a> FileCard<'a> {
 
     pub fn thumb(mut self, texture: Option<TextureId>) -> Self {
         self.thumb = texture;
+        self
+    }
+
+    /// The picture's width over its height, so the well shows its middle square.
+    pub fn aspect(mut self, aspect: Option<f32>) -> Self {
+        self.aspect = aspect;
+        self
+    }
+
+    /// A stable id.
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// Its width, within 200 and 320 (the default is `file_card_w`).
+    pub fn width(mut self, w: f32) -> Self {
+        self.width = Some(w);
         self
     }
 
@@ -324,9 +366,12 @@ impl<'a> FileCard<'a> {
         let height = look.size.file_card;
         let well = look.size.file_well;
         let inset = 8.0_f32.min((height - well) / 2.0);
-        let width = f.file_card_w.min(ui.available_width().max(200.0));
+        let width = self
+            .width
+            .unwrap_or(f.file_card_w)
+            .min(ui.available_width().max(200.0));
         let enabled = self.gone.is_none();
-        let (rect, resp) = allocate(ui, vec2(width, height), sense(enabled), None);
+        let (rect, resp) = allocate(ui, vec2(width, height), sense(enabled), self.id);
         let st = state(ui, &resp, enabled, self.preview);
         let line = match self.gone {
             Some(s) => low_view::attach::gone(s).to_string(),
@@ -359,7 +404,7 @@ impl<'a> FileCard<'a> {
                 &p,
                 well_rect,
                 self.kind,
-                self.thumb.filter(|_| enabled),
+                self.thumb.filter(|_| enabled).map(|t| (t, self.aspect)),
                 !enabled,
                 false,
             );
@@ -375,7 +420,7 @@ impl<'a> FileCard<'a> {
             );
             let line_g = look.layout(
                 ui.ctx(),
-                line.clone(),
+                fit_facts(ui, &line, text_w),
                 Type::Small,
                 c.text_muted,
                 Fit::Truncate(text_w),
@@ -398,11 +443,41 @@ impl<'a> FileCard<'a> {
     }
 }
 
+/// The part of a picture of `aspect` (width over height) that fills a box of `boxed`,
+/// centred: the rest is cut.
+pub fn cover_uv(aspect: f32, boxed: f32) -> Rect {
+    if !(aspect > 0.0 && boxed > 0.0) {
+        return Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    }
+    if aspect > boxed {
+        let w = boxed / aspect;
+        Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
+    } else {
+        let h = aspect / boxed;
+        Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+    }
+}
+
 /// The room a state's glyph takes before the facts.
 fn glyph_room(state: TileState) -> f32 {
     match state {
         TileState::Choice | TileState::Refused => 16.0,
         _ => 0.0,
+    }
+}
+
+/// A facts line within `width`: its first parts give way, one at a time, so the last (the
+/// tokens) is never cut (plan-attachments 7.3).
+pub fn fit_facts(ui: &Ui, line: &str, width: f32) -> String {
+    let look = look(ui);
+    let sep = low_view::attach::SEP;
+    let mut parts: Vec<&str> = line.split(sep).collect();
+    loop {
+        let s = parts.join(sep);
+        if parts.len() <= 1 || look.text_width(ui.ctx(), &s, Type::Small) <= width {
+            return s;
+        }
+        parts.remove(0);
     }
 }
 
@@ -435,7 +510,7 @@ fn draw_well(
     p: &egui::Painter,
     rect: Rect,
     kind: FileKind,
-    thumb: Option<TextureId>,
+    thumb: Option<(TextureId, Option<f32>)>,
     disabled: bool,
     reading: bool,
 ) {
@@ -449,9 +524,9 @@ fn draw_well(
         return;
     }
     match thumb {
-        Some(id) => {
+        Some((id, aspect)) => {
             // Fill and clip: the texture's middle square.
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let uv = cover_uv(aspect.unwrap_or(1.0), rect.width() / rect.height().max(1.0));
             let mut shape =
                 egui::epaint::RectShape::filled(rect, theme::corner(radius), Color32::WHITE);
             shape = shape.with_texture(id, uv);

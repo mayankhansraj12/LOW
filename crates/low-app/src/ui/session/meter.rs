@@ -37,6 +37,9 @@ pub struct MeterProps<'a> {
     pub auto_compact: bool,
     /// The window is compact: the bar only, the numbers in its tooltip (ui-spec.md 4.5).
     pub bar_only: bool,
+    /// What the files in the tray add to the next request (plan-attachments 7.7): a share
+    /// after the used fill, and "18.2K + 45K / 1M".
+    pub pending: u32,
 }
 
 /// What the user asked for in the popover that the session carries out.
@@ -48,7 +51,39 @@ pub enum MeterAction {
 
 impl MeterProps<'_> {
     fn view(&self) -> Meter {
-        format::meter(self.meter, self.local, self.auto_compact)
+        let mut m = format::meter(self.meter, self.local, self.auto_compact);
+        if self.pending > 0 {
+            let cm = self.meter;
+            let (used, add, window) = (
+                format::tokens(cm.used),
+                format::tokens(self.pending),
+                format::tokens(cm.window),
+            );
+            let first = if self.compacts_first() {
+                " · compacts first"
+            } else {
+                ""
+            };
+            m.label = format!("{used} + {add} / {window}{first}");
+            m.spoken = format!("{}, the attached files add {add}", m.spoken);
+        }
+        m
+    }
+
+    /// Used and pending reach `compact_at`: the files' share is `meter_warn`.
+    fn compacts_first(&self) -> bool {
+        let m = self.meter;
+        m.compact_at > 0 && m.used.saturating_add(self.pending) >= m.compact_at
+    }
+
+    /// The pending share as a part of the bar, 0 to what is left of it.
+    fn pending_fill(&self) -> f32 {
+        let m = self.meter;
+        if m.window == 0 {
+            return 0.0;
+        }
+        let used = (m.used as f32 / m.window as f32).clamp(0.0, 1.0);
+        (self.pending as f32 / m.window as f32).clamp(0.0, 1.0 - used)
     }
 }
 
@@ -64,6 +99,7 @@ pub fn categories(by: &Categories) -> Vec<(&'static str, u32)> {
         ("Pinned notes", by.pins),
         ("Reasoning", by.thinking),
         ("Images", by.images),
+        ("Attached files", by.files),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -205,6 +241,40 @@ pub fn meter(
             vec2(t.size.fixed.meter_bar_w, t.size.fixed.meter_bar_h),
         );
         paint_bar(&p, &look, bar, &m);
+        // The files in the tray: the same colour at 40 % after the used fill (stripes in
+        // the high-contrast profile), `meter_warn` when they would make it compact first;
+        // it comes and goes on `smooth`.
+        let share = Motion::spring(
+            &ctx,
+            id.with("pending"),
+            props.pending_fill(),
+            Spring::smooth(),
+            Settle::UNIT,
+        )
+        .max(0.0);
+        if share > 0.0005 {
+            let base = match (props.compacts_first(), m.state) {
+                (true, _) => c.meter_warn,
+                (_, MeterState::Ok) => c.meter_ok,
+                (_, MeterState::Warning) => c.meter_warn,
+                (_, MeterState::Critical) => c.meter_crit,
+            };
+            let x0 = bar.left() + (m.fill * bar.width()).round();
+            let w = (share * bar.width()).round().max(1.0);
+            let r = Rect::from_min_size(
+                pos2(x0, bar.top()),
+                vec2(w.min(bar.right() - x0), bar.height()),
+            );
+            if look.palette.high_contrast {
+                let mut x = r.left();
+                while x < r.right() {
+                    p.vline(x + 0.5, r.y_range(), Stroke::new(1.0, base));
+                    x += 2.0;
+                }
+            } else {
+                p.rect_filled(r, theme::corner(BAR_RADIUS), base.gamma_multiply(0.4));
+            }
+        }
         if pulse > 0.0 {
             let color = match m.state {
                 MeterState::Critical => c.meter_crit,

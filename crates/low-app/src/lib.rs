@@ -11,6 +11,7 @@
 
 pub mod bus;
 pub mod effects;
+pub mod fx_files;
 pub mod fx_ipc;
 pub mod fx_mcp;
 pub mod fx_permissions;

@@ -197,7 +197,8 @@ impl Gallery {
         row(ui, |ui| {
             FileTile::new("huge.pdf", "", FileKind::Pdf)
                 .state(TileState::Reading {
-                    progress: Some(0.31),
+                    done: Some(37),
+                    total: Some(120),
                 })
                 .show(ui);
             FileTile::new("manual.pdf", "PDF · 212 pages · ≈ 310K tok", FileKind::Pdf)

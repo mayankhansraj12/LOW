@@ -19,9 +19,10 @@ use crate::ui::problems::{self, ProblemAction};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
-use crate::ui::session::images;
+use crate::ui::session::files::{self, Arrived, AttachHost, Picked, Tray};
 use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
+use crate::ui::session::tray::TrayAction;
 use crate::ui::theme::{self, Look};
 use low_core::commands::{self, UserCommand};
 use low_core::engine::EngineHandle;
@@ -31,6 +32,7 @@ use low_view::keymap::{Action as KeyAction, Keymap, Platform};
 use low_view::slash::{self, UiCommand};
 use low_view::{AppState, CellKind, Theme, UiPrefs};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Where a session's operations go.
 pub trait OpSink: Send {
@@ -93,15 +95,28 @@ pub struct SessionUi {
     keymap: Keymap,
     /// Files dragged over the chat area this frame.
     dragged: usize,
-    /// The images attached to the message being written (ui-spec.md 5.17).
-    images: Vec<images::Attached>,
-    /// Why an image was refused, and the draft it was refused at: said on the status line
-    /// until the draft changes or another image comes.
-    refusal: Option<(String, String)>,
-    /// Where picked and pasted images arrive from their threads.
-    inbox: images::Inbox,
-    /// Where pasted images are written (`<cache>/paste/`).
+    /// What a drop of them would do ("Drop to attach 2 files"), by their names.
+    drop_words: Option<String>,
+    /// A drag the self-test holds over the chat area (a window cannot be dragged onto).
+    held_drag: Option<Vec<Option<PathBuf>>>,
+    /// The files that go with the next message (plan-attachments 7.3).
+    tray: Tray,
+    /// What stages and plans them: the host's store (`None`: this view cannot attach).
+    attach: Option<Arc<dyn AttachHost>>,
+    /// Why a file was not added, and the draft and tray it was said at: on the status line
+    /// until either changes.
+    refusal: Option<(String, String, usize)>,
+    /// Files not added since the last toast that counted them.
+    refused: u32,
+    /// Where the file picker's choice arrives from its thread.
+    picked: Picked,
+    /// Where pasted pictures and long text are written (`<cache>/paste/`).
     paste_dir: PathBuf,
+    /// Low-memory mode: no thumbnails, a text-only preview.
+    low_memory: bool,
+    /// The model picker's lines for the chat's files (plan 7.10), and what they were made
+    /// for.
+    picker_lines: (u64, std::collections::HashMap<String, String>),
     /// The profiles a new session may start in (`profiles.list`) and the default's id; the
     /// built-in ones until the shell says.
     profiles: Vec<low_types::ProfileInfo>,
@@ -157,10 +172,16 @@ impl SessionUi {
             log_open: false,
             keymap: Keymap::new(Platform::current()),
             dragged: 0,
-            images: Vec::new(),
+            drop_words: None,
+            held_drag: None,
+            tray: Tray::default(),
+            attach: None,
             refusal: None,
-            inbox: images::Inbox::default(),
-            paste_dir: images::paste_dir(),
+            refused: 0,
+            picked: Picked::default(),
+            paste_dir: files::paste_dir(),
+            low_memory: false,
+            picker_lines: (0, Default::default()),
             profiles: low_core::profiles::builtin()
                 .into_iter()
                 .map(|p| p.info)
@@ -181,63 +202,258 @@ impl SessionUi {
         }
     }
 
-    /// Where pasted images are written (tests keep them in a temporary folder).
+    /// Where pasted pictures and text are written (tests keep them in a temporary folder).
     pub fn set_paste_dir(&mut self, dir: PathBuf) {
         self.paste_dir = dir;
     }
 
-    /// The images attached to the message being written.
-    pub fn images(&self) -> &[images::Attached] {
-        &self.images
+    /// What stages and plans attached files: the host's store ([`crate::fx_files`]), or a
+    /// test's fake. Without one, files cannot be attached in this view.
+    pub fn set_files(&mut self, host: Arc<dyn AttachHost>) {
+        self.attach = Some(host);
+        self.tray.replan();
     }
 
-    /// What the status line says of the last image refused, while it says it.
+    /// The host of attached files, when this view has one.
+    pub fn files_host(&self) -> Option<&Arc<dyn AttachHost>> {
+        self.attach.as_ref()
+    }
+
+    /// Low-memory mode: no thumbnails, a text-only preview.
+    pub fn set_low_memory(&mut self, on: bool) {
+        self.low_memory = on;
+    }
+
+    /// The files that go with the next message.
+    pub fn tray(&self) -> &Tray {
+        &self.tray
+    }
+
+    /// Put files in the tray as staging and planning answered them (the fixtures' tray,
+    /// `low_view::fixtures::attach_tray`): ready at once, planned as given.
+    pub fn set_tray(&mut self, files: Vec<(low_types::StagedFile, low_types::FilePlan)>) {
+        self.tray.clear();
+        for (f, plan) in files {
+            self.tray.insert(f, Some(plan));
+        }
+        let room = files::room(&self.state);
+        let plans: Vec<low_types::FilePlan> = self
+            .tray
+            .files
+            .iter()
+            .filter_map(|f| f.plan.clone())
+            .collect();
+        if !plans.is_empty() {
+            self.tray.total = Some(low_attach::total(&plans, &room));
+        }
+    }
+
+    /// What the status line says of the last file not added, while it says it.
     pub fn refusal(&self) -> Option<&str> {
-        self.refusal.as_ref().map(|(r, _)| r.as_str())
+        self.refusal.as_ref().map(|(r, _, _)| r.as_str())
     }
 
-    /// The model reads images (`AppState.vision`).
-    fn vision(&self) -> bool {
-        self.state.vision == Some(true)
+    /// Say why a file was not added, until the draft or the tray changes.
+    fn refuse(&mut self, why: String) {
+        self.refusal = Some((why, self.input.clone(), self.tray.len()));
     }
 
-    /// Attach images that arrived (picked, pasted, dropped), or say why one was refused.
-    fn take_images(&mut self, ctx: &egui::Context, came: Vec<Result<images::Attached, String>>) {
-        for r in came {
-            match r {
-                Ok(_) if !self.vision() => self.refuse(images::NO_VISION.to_string()),
-                Ok(a) => {
-                    if !self.images.iter().any(|b| b.path == a.path) {
-                        self.images.push(a);
-                    }
-                    self.refusal = None;
-                }
-                Err(e) => self.refuse(e),
-            }
+    /// Attach files (a drop, the picker, `/attach`): the first the message has room for;
+    /// a toast says how many were left out.
+    pub fn attach_paths(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+        let Some(host) = self.attach.clone() else {
+            self.refuse("This view cannot attach files.".into());
+            ctx.request_repaint();
+            return;
+        };
+        let room = self.tray.room_left();
+        let now = ctx.input(|i| i.time);
+        for p in paths.iter().take(room) {
+            let opts = low_core::attach::StageOpts {
+                source: Some("picker".into()),
+                ..Default::default()
+            };
+            self.tray.add(&host, ctx, p.clone(), opts, now);
+        }
+        if paths.len() > room {
+            let left = (paths.len() - room) as u32;
+            self.requests
+                .push(SessionRequest::Toast(low_view::attach::too_many(left)));
         }
         ctx.request_repaint();
     }
 
-    fn refuse(&mut self, why: String) {
-        self.refusal = Some((why, self.input.clone()));
-    }
-
-    /// Attach image files as a drop or the file picker gives them (checked here: a PNG or
-    /// JPEG of at most 5 MB).
-    pub fn attach_images(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
-        let came = paths.iter().map(|p| images::check(p)).collect();
-        self.take_images(ctx, came);
-    }
-
-    /// A pasted image: written as a PNG off the UI thread, then attached; without vision,
-    /// refused.
-    pub fn paste_image(&mut self, ctx: &egui::Context, image: std::sync::Arc<egui::ColorImage>) {
-        if !self.vision() {
-            self.refuse(images::NO_VISION.to_string());
+    /// A pasted picture: written as a PNG off the UI thread, then staged as "Pasted image";
+    /// its tile is in the tray at once.
+    pub fn paste_image(&mut self, ctx: &egui::Context, image: Arc<egui::ColorImage>) {
+        let Some(host) = self.attach.clone() else {
+            self.refuse("This view cannot attach files.".into());
             ctx.request_repaint();
             return;
+        };
+        if self.tray.room_left() == 0 {
+            self.requests
+                .push(SessionRequest::Toast(low_view::attach::too_many(1)));
+            return;
         }
-        self.inbox.paste(ctx, image, self.paste_dir.clone());
+        let now = ctx.input(|i| i.time);
+        let token = self.tray.push(files::PASTED_IMAGE.into(), None, now);
+        let on = self.tray.reporter(ctx, token);
+        let dir = self.paste_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("low-paste".into())
+            .spawn(move || match files::write_pasted_image(&image, &dir) {
+                Ok(path) => host.stage_as(path, paste_opts(files::PASTED_IMAGE), on),
+                Err(e) => on(files::Staging::Done(Err(e))),
+            });
+        ctx.request_repaint();
+    }
+
+    /// Long pasted text: a "Pasted text" file whose menu can put it back as text.
+    fn paste_text_file(&mut self, ctx: &egui::Context, text: String) {
+        let Some(host) = self.attach.clone() else {
+            let id = composer::text_id(&self.state.session.id.0);
+            composer::insert_at_caret(ctx, id, &mut self.input, &text);
+            return;
+        };
+        if self.tray.room_left() == 0 {
+            self.requests
+                .push(SessionRequest::Toast(low_view::attach::too_many(1)));
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let token = self.tray.push(files::PASTED_TEXT.into(), None, now);
+        if let Some(f) = self.tray.files.iter_mut().find(|f| f.token == token) {
+            f.pasted = Some(text.clone());
+        }
+        let on = self.tray.reporter(ctx, token);
+        match files::write_pasted_text(&text, &self.paste_dir) {
+            Ok(path) => host.stage_as(path, paste_opts(files::PASTED_TEXT), on),
+            Err(e) => on(files::Staging::Done(Err(e))),
+        }
+        ctx.request_repaint();
+    }
+
+    /// "Attach files…": the system's picker; its choice arrives on a later frame.
+    pub fn pick_files(&mut self, ctx: &egui::Context) {
+        files::pick(ctx, &self.picked);
+    }
+
+    /// Paths as if the picker gave them (the palette's own picker; tests).
+    pub fn picked(&self) -> &Picked {
+        &self.picked
+    }
+
+    /// The tray's work for this frame: what the picker gave, the reader's reports, and the
+    /// plan for the session's model and room.
+    fn files_frame(&mut self, ctx: &egui::Context) {
+        let picked = self.picked.take();
+        if !picked.is_empty() {
+            self.attach_paths(ctx, &picked);
+        }
+        for a in self.tray.poll() {
+            match a {
+                Arrived::Ready(words) => {
+                    crate::ui::a11y::announce(ctx, words, crate::ui::a11y::Urgency::WhenIdle);
+                }
+                Arrived::Refused(why) => {
+                    self.refused += 1;
+                    self.refuse(why);
+                }
+            }
+        }
+        // The others not added are counted once the reader is done with them all.
+        if self.refused > 1 && !self.tray.files.iter().any(|f| f.reading()) {
+            self.requests
+                .push(SessionRequest::Toast(low_view::attach::left_out(
+                    self.refused,
+                )));
+            self.refused = 0;
+        } else if self.refused == 1 && !self.tray.files.iter().any(|f| f.reading()) {
+            self.refused = 0;
+        }
+        if let Some(host) = self.attach.clone() {
+            let limits = files::limits(&self.state);
+            let room = files::room(&self.state);
+            self.tray.plan(&*host, &limits, &room);
+        }
+        if self
+            .refusal
+            .as_ref()
+            .is_some_and(|(_, draft, n)| *draft != self.input || *n != self.tray.len())
+        {
+            self.refusal = None;
+        }
+    }
+
+    /// Carry out what was done in the tray or a choice row.
+    fn tray_action(&mut self, ctx: &egui::Context, a: TrayAction) {
+        match a {
+            TrayAction::Remove(token) => {
+                self.tray.remove(token);
+            }
+            TrayAction::Preview(token) => {
+                if let Some(f) = self.tray.get(token).and_then(|f| f.staged.clone()) {
+                    self.preview_file(ctx, &f.blob, &f.name);
+                }
+            }
+            TrayAction::Form(token, form) => {
+                if let Some(f) = self.tray.get_mut(token) {
+                    f.form = form;
+                }
+            }
+            TrayAction::Pages(token, pages) => {
+                if let Some(f) = self.tray.get_mut(token) {
+                    f.part = Some(crate::ui::session::tray::pages_part(pages));
+                }
+            }
+            TrayAction::Edge(token, edge) => {
+                if let Some(f) = self.tray.get_mut(token) {
+                    f.edge = edge;
+                }
+            }
+            TrayAction::Reveal(token) => {
+                if let Some(dir) = self
+                    .tray
+                    .get(token)
+                    .and_then(|f| f.origin.as_ref())
+                    .and_then(|p| p.parent())
+                {
+                    ctx.open_url(egui::OpenUrl::new_tab(file_url(
+                        "",
+                        &dir.display().to_string(),
+                    )));
+                }
+            }
+            TrayAction::InsertText(token) => {
+                if let Some(text) = self.tray.remove(token).and_then(|f| f.pasted) {
+                    let id = composer::text_id(&self.state.session.id.0);
+                    composer::insert_at_caret(ctx, id, &mut self.input, &text);
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
+            }
+            TrayAction::Choice(token, offer) => {
+                if self.tray.choose(token, &offer) == files::Choose::Model {
+                    crate::ui::session::pickers::open_model_menu(ctx);
+                }
+            }
+            TrayAction::FocusText | TrayAction::FocusControls => {}
+        }
+        ctx.request_repaint();
+    }
+
+    /// Show a file: the system's own application on the file under its own name.
+    pub fn preview_file(&mut self, ctx: &egui::Context, blob: &low_types::BlobId, name: &str) {
+        let Some(host) = self.attach.clone() else {
+            return;
+        };
+        match host.preview_path(blob, name) {
+            Ok(path) => ctx.open_url(egui::OpenUrl::new_tab(file_url(
+                "",
+                &path.display().to_string(),
+            ))),
+            Err(e) => self.state.note(Level::Warn, e),
+        }
     }
 
     /// The keyboard map the session's own keys follow (`[keys]` of config.toml).
@@ -262,8 +478,17 @@ impl SessionUi {
                 }
                 _ => return false,
             },
-            // "Attach an image…", with a model that reads them.
-            KeyAction::Attach if self.vision() => self.inbox.pick(ctx),
+            // "Attach files…", with every model.
+            KeyAction::Attach => self.pick_files(ctx),
+            // "Go to the attached files": the tray's first tile.
+            KeyAction::GotoFiles => match self.tray.files.first() {
+                Some(f) => {
+                    let id = composer::text_id(&self.state.session.id.0);
+                    let tile = crate::ui::session::tray::tile_id(id, f.token);
+                    ctx.memory_mut(|m| m.request_focus(tile));
+                }
+                None => return false,
+            },
             KeyAction::ToggleReasoning => self.toggle_thinking(),
             KeyAction::ToggleLastTool => self.transcript.toggle_last_tool(&self.state),
             KeyAction::JumpToLatest => self.transcript.jump(),
@@ -293,9 +518,10 @@ impl SessionUi {
         if ctx.memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
-        const KEYS: [KeyAction; 8] = [
+        const KEYS: [KeyAction; 9] = [
             KeyAction::FocusComposer,
             KeyAction::Attach,
+            KeyAction::GotoFiles,
             KeyAction::SendQueuedNow,
             KeyAction::ToggleReasoning,
             KeyAction::ToggleLastTool,
@@ -489,19 +715,9 @@ impl SessionUi {
             self.applied = self.theme.name.clone();
         }
         self.session_keys(&ctx);
-        let came = self.inbox.take();
-        if !came.is_empty() {
-            self.take_images(&ctx, came);
-        }
-        if self
-            .refusal
-            .as_ref()
-            .is_some_and(|(_, draft)| *draft != self.input)
-        {
-            self.refusal = None;
-        }
         self.pastes(&ctx);
         self.drops(ui);
+        self.files_frame(&ctx);
         let look = theme::look(ui);
         let bg = look.colors().background;
         // The dock is laid out first, to know what is left above it; the transcript's
@@ -523,77 +739,122 @@ impl SessionUi {
         self.transcript_area(&mut area);
     }
 
-    /// An image pasted while the session is on screen (egui hands one when the clipboard
-    /// holds pixels and no text).
+    /// What is pasted while the session is on screen (plan-attachments 7.6): a picture
+    /// without text is a "Pasted image" file; file references are a drop; long text is a
+    /// "Pasted text" file; the rest is the text field's.
     fn pastes(&mut self, ctx: &egui::Context) {
-        let pasted: Vec<std::sync::Arc<egui::ColorImage>> = ctx.input_mut(|i| {
+        enum Took {
+            Image(Arc<egui::ColorImage>),
+            Files(Vec<PathBuf>),
+            Long(String),
+        }
+        let id = composer::text_id(&self.state.session.id.0);
+        let into_composer = ctx.memory(|m| m.has_focus(id) || m.focused().is_none());
+        let took: Vec<Took> = ctx.input_mut(|i| {
             let mut out = Vec::new();
             i.events.retain(|e| match e {
                 egui::Event::PasteImage(img) => {
-                    out.push(img.clone());
+                    out.push(Took::Image(img.clone()));
                     false
                 }
+                egui::Event::Paste(text) if into_composer => match files::pasted_text(text) {
+                    files::PastedText::Insert => true,
+                    files::PastedText::Files(paths) => {
+                        out.push(Took::Files(paths));
+                        false
+                    }
+                    files::PastedText::File => {
+                        out.push(Took::Long(text.clone()));
+                        false
+                    }
+                },
                 _ => true,
             });
             out
         });
-        for img in pasted {
-            self.paste_image(ctx, img);
+        for t in took {
+            match t {
+                Took::Image(img) => self.paste_image(ctx, img),
+                Took::Files(paths) => self.dropped(ctx, paths),
+                Took::Long(text) => self.paste_text_file(ctx, text),
+            }
         }
     }
 
-    /// Files and folders dropped on the chat area become `@path` mentions at the caret,
-    /// relative to the session's folder when inside it, ten at most (ui-spec.md 7.4); while
-    /// they are dragged over it, the composer is outlined and says what a drop does. A PNG
-    /// or JPEG is an image chip instead, with a model that reads images; without one it is
-    /// refused ("This model does not read images").
+    /// Files dragged over the chat area and dropped on it (plan-attachments 7.5): the
+    /// composer is the visible target, outlined with the drop's words while they are over
+    /// it; a drop attaches files and mentions a folder or a text file inside the project,
+    /// ten at most.
     fn drops(&mut self, ui: &egui::Ui) {
         let ctx = ui.ctx().clone();
         let area = ui.max_rect();
         let (hovered, dropped) = ctx.input_mut(|i| {
             let here = i.pointer.latest_pos().is_none_or(|p| area.contains(p));
             if !here {
-                return (0, Vec::new());
+                return (Vec::new(), Vec::new());
             }
             let dropped: Vec<PathBuf> = std::mem::take(&mut i.raw.dropped_files)
                 .into_iter()
                 .map(|f| f.path().to_path_buf())
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect();
-            (i.raw.hovered_files.len(), dropped)
+            let hovered: Vec<Option<PathBuf>> =
+                i.raw.hovered_files.iter().map(|f| f.path.clone()).collect();
+            (hovered, dropped)
         });
-        self.dragged = hovered;
-        if dropped.is_empty() {
-            return;
-        }
-        let (pictures, dropped): (Vec<PathBuf>, Vec<PathBuf>) =
-            dropped.into_iter().partition(|p| images::is_image_path(p));
-        if !pictures.is_empty() {
-            if self.vision() {
-                self.attach_images(&ctx, &pictures);
-            } else {
-                self.refuse(images::NO_VISION.to_string());
-                ctx.request_repaint();
-            }
-        }
-        if dropped.is_empty() {
-            return;
-        }
+        let hovered = match (&self.held_drag, hovered.is_empty()) {
+            (Some(held), true) => held.clone(),
+            _ => hovered,
+        };
+        self.dragged = hovered.len();
         let cwd = std::path::Path::new(&self.state.session.cwd);
-        let paths = mention_paths(&dropped, cwd);
-        let id = composer::text_id(&self.state.session.id.0);
-        let left = composer::insert_mentions(&ctx, id, &mut self.input, &paths);
-        ctx.memory_mut(|m| m.request_focus(id));
-        if left > 0 {
-            self.requests.push(SessionRequest::Toast(left_out(left)));
+        self.drop_words = (!hovered.is_empty())
+            .then(|| low_view::attach::drop_words(files::drop_preview(&hovered, cwd)));
+        if !dropped.is_empty() {
+            self.dropped(&ctx, dropped);
+        }
+    }
+
+    /// Hold a drag of `paths` over the chat area, or let it go (`None`): the self-test's
+    /// drag, as a window cannot be dragged onto from inside the app.
+    pub fn hold_drag(&mut self, paths: Option<Vec<Option<PathBuf>>>) {
+        self.held_drag = paths;
+    }
+
+    /// Dropped (or pasted) paths, by the table of 7.5.
+    fn dropped(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        let cwd = std::path::PathBuf::from(&self.state.session.cwd);
+        let routed = files::route_drop(&paths, &cwd, self.tray.room_left());
+        if !routed.attach.is_empty() {
+            self.attach_paths(ctx, &routed.attach);
+        }
+        if routed.left_out > 0 {
+            self.requests
+                .push(SessionRequest::Toast(low_view::attach::too_many(
+                    routed.left_out as u32,
+                )));
+        }
+        if !routed.mention.is_empty() {
+            let mut shown = mention_paths(&routed.mention, &cwd);
+            for (s, p) in shown.iter_mut().zip(&routed.mention) {
+                if p.is_dir() && !s.ends_with('/') {
+                    s.push('/');
+                }
+            }
+            let id = composer::text_id(&self.state.session.id.0);
+            let left = composer::insert_mentions(ctx, id, &mut self.input, &shown);
+            ctx.memory_mut(|m| m.request_focus(id));
+            if left > 0 {
+                self.requests.push(SessionRequest::Toast(left_out(left)));
+            }
         }
         ctx.request_repaint();
     }
 
     fn submit(&mut self, ctx: &egui::Context, text: String) {
         if text.trim().is_empty() {
-            // A message of images alone.
-            if !self.images.is_empty() {
+            // A message of files alone.
+            if !self.tray.is_empty() {
                 self.send_message(text);
             }
             return;
@@ -665,12 +926,27 @@ impl SessionUi {
                 "the skills list is coming to Settings › Skills",
             ),
             Some(UiCommand::Fork) => self.requests.push(SessionRequest::Fork { item: None }),
-            // The EGUI-DOCK lane attaches files (plan-attachments 7.2).
-            Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => {
-                self.state.note(
-                    Level::Info,
-                    "attach files from the add menu, or drop or paste them",
-                )
+            // `/attach`: the paths given, or the picker; `/detach n` and `/detach all`;
+            // `/files`: the Context tab's list.
+            Some(UiCommand::Attach(args)) => {
+                let paths = attach_args(&args, std::path::Path::new(&self.state.session.cwd));
+                if paths.is_empty() {
+                    self.pick_files(ctx);
+                } else {
+                    self.attach_paths(ctx, &paths);
+                }
+            }
+            Some(UiCommand::Detach(n)) => match n {
+                None => self.tray.clear(),
+                Some(n) => {
+                    if let Some(f) = self.tray.files.get(n as usize - 1) {
+                        let token = f.token;
+                        self.tray.remove(token);
+                    }
+                }
+            },
+            Some(UiCommand::Files) => {
+                self.ask(ctx, UiAction::ShowInspector(InspectorTab::Context));
             }
             None => {
                 if self.state.busy {
@@ -684,32 +960,22 @@ impl SessionUi {
         }
     }
 
-    /// Send a message with the images attached, read now (a PNG or JPEG of at most 5 MB);
-    /// a refusal keeps the message in the composer and says why.
+    /// Send a message with the tray's files; a file still read or waiting for a choice
+    /// keeps the message in the composer.
     fn send_message(&mut self, text: String) {
-        let mut sent = Vec::new();
-        if !self.images.is_empty() && !self.vision() {
+        if let Some(h) = self.tray.hold() {
             self.input = text;
-            self.refuse(images::NO_VISION.to_string());
+            self.refuse(h.words);
             return;
         }
-        for a in &self.images {
-            match low_core::images::read(&a.path) {
-                Ok(img) => sent.push(img),
-                Err(e) => {
-                    self.input = text;
-                    self.refuse(e);
-                    return;
-                }
-            }
-        }
-        self.images.clear();
+        let files = self.tray.sends();
+        self.tray.clear();
         // Sending a message follows the transcript again (ui-spec.md 7.6).
         self.transcript.jump();
         self.sink.send(Op::UserMessage {
             text,
-            images: sent,
-            files: Vec::new(),
+            images: Vec::new(),
+            files,
         });
     }
 
@@ -891,8 +1157,15 @@ impl SessionUi {
         props.sandbox = self.sandbox;
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();
-        props.images = &self.images;
-        props.refusal = self.refusal.as_ref().map(|(r, _)| r.as_str());
+        let hold = self.tray.hold();
+        let line = (!self.tray.is_empty()).then(|| self.tray.total_line(&files::room(&self.state)));
+        props.tray = Some(&self.tray);
+        props.hold = hold.as_ref();
+        props.files_line = line.as_deref();
+        props.pending = self.tray.pending_tokens();
+        props.drop_words = self.drop_words.as_deref();
+        props.refusal = self.refusal.as_ref().map(|(r, _, _)| r.as_str());
+        props.low_memory = self.low_memory;
         composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
         for a in out {
             match a {
@@ -904,13 +1177,8 @@ impl SessionUi {
                 }
                 DockAction::WantFiles => self.want_files = true,
                 DockAction::AllowEverything => self.ask(&ctx, allow_everything(&self.state)),
-                DockAction::AttachImage => self.inbox.pick(&ctx),
-                DockAction::RemoveImage(k) => {
-                    if k < self.images.len() {
-                        self.images.remove(k);
-                    }
-                    self.refusal = None;
-                }
+                DockAction::AttachFiles => self.pick_files(&ctx),
+                DockAction::Tray(a) => self.tray_action(&ctx, a),
                 DockAction::Model(ModelAction::Use { model }) => self.use_model(&model),
                 DockAction::Model(ModelAction::Manage) => {
                     self.requests.push(SessionRequest::ManageModels);
@@ -922,7 +1190,8 @@ impl SessionUi {
 
     /// The picker's models, each local one other than the current with the price of a
     /// switch once the session has had a turn: its model reads the conversation again.
-    fn choices(&self) -> Vec<ModelChoice<'static>> {
+    fn choices(&mut self) -> Vec<ModelChoice<'static>> {
+        self.update_picker_lines();
         let has_turns = ComposerProps::new(&self.state).has_turns();
         let used = self.state.meter.used;
         self.models
@@ -932,9 +1201,93 @@ impl SessionUi {
                 if has_turns && m.place == Place::ThisComputer && m.id != self.state.model {
                     m.price = low_view::format::switch_price(used, m.read_tps).map(Into::into);
                 }
+                // With files in the chat, the line says what choosing it does with them.
+                if let Some(line) = self.picker_lines.1.get(m.id.as_ref()) {
+                    m.price = Some(line.clone().into());
+                }
                 m
             })
             .collect()
+    }
+
+    /// The chat's files as blocks: the conversation's that are still in the store, then
+    /// the tray's staged ones.
+    fn chat_files(&self, host: &dyn AttachHost) -> Vec<low_types::FileBlock> {
+        let mut out = Vec::new();
+        for c in self.state.cells.iter().filter(|c| !c.files.is_empty()) {
+            for card in c.files.iter().filter(|f| f.state.is_none()) {
+                if let Some(s) = host.staged(&card.blob) {
+                    out.push(low_types::FileBlock {
+                        blob: s.blob,
+                        name: card.name.clone(),
+                        media_type: s.media_type,
+                        kind: s.kind,
+                        bytes: s.bytes,
+                        facts: s.facts,
+                        n: card.n,
+                        form: low_types::FileForm::Auto,
+                        part: None,
+                        edge: None,
+                    });
+                }
+            }
+        }
+        for (i, f) in self.tray.files.iter().enumerate() {
+            out.extend(f.block(i as u32 + 1));
+        }
+        out
+    }
+
+    /// Make the picker's lines again when the models, the chat's files or the model
+    /// changed.
+    fn update_picker_lines(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let Some(host) = self.attach.clone() else {
+            return;
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.state.model.hash(&mut h);
+        for m in &self.models {
+            m.id.hash(&mut h);
+        }
+        for c in self.state.cells.iter().filter(|c| !c.files.is_empty()) {
+            for f in &c.files {
+                f.blob.0.hash(&mut h);
+            }
+        }
+        for f in &self.tray.files {
+            f.staged.as_ref().map(|s| s.blob.0.clone()).hash(&mut h);
+            format!("{:?}{:?}", f.form, f.part).hash(&mut h);
+        }
+        let key = h.finish();
+        if self.picker_lines.0 == key {
+            return;
+        }
+        let files = self.chat_files(&*host);
+        let mut lines = std::collections::HashMap::new();
+        if !files.is_empty() {
+            let room = files::room(&self.state);
+            let now_limits = files::limits(&self.state);
+            let now: Vec<Option<low_types::FilePlan>> = files
+                .iter()
+                .map(|f| Some(host.plan(f, &now_limits, &room)))
+                .collect();
+            for m in &self.models {
+                let inputs = host.model_inputs(&m.id);
+                let mut r = room.clone();
+                r.model = crate::ui::session::pickers::model_name(&m.id).to_string();
+                if let Some((_, Some(window))) = &inputs {
+                    r.free_tokens = window.saturating_sub(self.state.meter.used);
+                }
+                let limits = inputs.as_ref().map(|(l, _)| (l, &r));
+                if let Some(line) =
+                    files::picker_line(&m.id, &self.state.model, &files, limits, &now, &*host)
+                {
+                    lines.insert(m.id.to_string(), line);
+                }
+            }
+        }
+        self.picker_lines = (key, lines);
     }
 
     /// Switch the session to another model, in place (`Op::SetModel`, ui-spec.md 11.4
@@ -969,6 +1322,59 @@ pub fn mention_paths(paths: &[PathBuf], cwd: &std::path::Path) -> Vec<String> {
             shown.display().to_string().replace('\\', "/")
         })
         .collect()
+}
+
+/// The paths `/attach` names: words split at spaces (quotes and `\\ ` keep them), `~`
+/// expanded, relative to `cwd`; flags are left out.
+pub fn attach_args(args: &str, cwd: &std::path::Path) -> Vec<PathBuf> {
+    let mut words = Vec::new();
+    let (mut cur, mut quote, mut escaped, mut any) = (String::new(), None::<char>, false, false);
+    for ch in args.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        match (ch, quote) {
+            ('\\', _) => escaped = true,
+            ('"' | '\'', None) => {
+                quote = Some(ch);
+                any = true;
+            }
+            (c, Some(q)) if c == q => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            (c, _) => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        words.push(cur);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    words
+        .into_iter()
+        .filter(|w| !w.starts_with("--") && !w.is_empty())
+        .map(|w| match (w.strip_prefix("~/"), &home) {
+            (Some(rest), Some(h)) => h.join(rest),
+            _ => {
+                let p = PathBuf::from(&w);
+                if p.is_absolute() { p } else { cwd.join(p) }
+            }
+        })
+        .collect()
+}
+
+/// How a paste is staged: under its own name, as LOW's temporary copy.
+fn paste_opts(name: &str) -> low_core::attach::StageOpts {
+    low_core::attach::StageOpts {
+        name: Some(name.to_string()),
+        temp: true,
+        source: Some("paste".into()),
+    }
 }
 
 /// "3 files were left out" (more than ten were dropped at once).

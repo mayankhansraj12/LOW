@@ -269,6 +269,7 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Settle,
         Case::Review,
         Case::Launch,
+        Case::AttachDrop,
     ] {
         put_up(&mut h, &mut screens, case);
         if case == Case::Review {

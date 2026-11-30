@@ -41,6 +41,11 @@ pub struct StatusProps<'a> {
     /// Said instead of the session's own line: "Enter saves this line to LOW.md", "Drop to
     /// mention 2 files".
     pub hint: Option<&'a str>,
+    /// The hint is said at the `warn` level: an `alert` glyph in `warning` before it, the
+    /// words in `text` ("Choose how to send manual.pdf", why a file was not added).
+    pub hint_alert: bool,
+    /// What the files in the tray add to the next request: the meter's pending share.
+    pub pending: u32,
     /// The model runs on this computer.
     pub local: bool,
     /// `context.auto_compact` is on.
@@ -173,6 +178,7 @@ pub fn status_line(
         local: props.local,
         auto_compact: props.auto_compact,
         bar_only: compact,
+        pending: props.pending,
     };
     let meter_w = meter::width(ui, &mprops);
     let meter_rect = Rect::from_min_size(
@@ -188,9 +194,15 @@ pub fn status_line(
     let mut right_edge = meter_rect.left() - gap;
 
     // Left: the session's line, or a hint instead of it.
-    let (glyph, text, detail, stops) = match props.hint {
+    let (glyph, mut text, mut detail, stops) = match props.hint {
+        Some(hint) if props.hint_alert => (None, hint.to_string(), String::new(), false),
         Some(hint) => (None, String::new(), hint.to_string(), false),
         None => (l.glyph, l.text.clone(), l.detail.clone(), l.stops),
+    };
+    let alert_w = if props.hint.is_some() && props.hint_alert {
+        t.size.fixed.status_glyph + t.space.sp6
+    } else {
+        0.0
     };
     let glyph_w = match glyph {
         // The working indicator: the mark at 16, the stepped spinner at 14 when reduced.
@@ -213,6 +225,7 @@ pub fn status_line(
         0.0
     };
     let left_w = lead
+        + alert_w
         + look.text_width(&ctx, &text, Type::Small)
         + look.text_width(&ctx, &detail, Type::Small)
         + stops_w;
@@ -248,6 +261,26 @@ pub fn status_line(
     }
 
     let mut x = rect.left() + pad;
+    if alert_w > 0.0 {
+        let g = t.size.fixed.status_glyph;
+        icons::paint(
+            ui.painter(),
+            crate::ui::icons::Icon::Alert,
+            pos2(x + g / 2.0, y),
+            g,
+            c.warning,
+        );
+        x += alert_w;
+    }
+    // The idle hint's last part, the first to go when space is short (plan-attachments
+    // 7.2): "· drop or paste files".
+    if props.hint.is_none() && matches!(activity, Activity::Fresh) && text.is_empty() {
+        let more = format!("{} · {}", detail, low_view::attach::IDLE_HINT);
+        if x + look.text_width(&ctx, &more, Type::Small) <= right_edge {
+            detail = more;
+        }
+    }
+    let _ = &mut text;
     if let Some(gl) = glyph {
         let at = pos2(x + glyph_w / 2.0, y);
         match gl {

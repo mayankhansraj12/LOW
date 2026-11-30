@@ -135,6 +135,8 @@ pub struct Shell {
     /// it fades from, and how many fades there were (each one's own tween).
     theme_fade: Option<low_view::tokens::Palette>,
     theme_fades: u32,
+    /// Attached files over the host's store (plan-attachments 4.3), for every view.
+    files: Arc<crate::fx_files::HostFiles>,
 }
 
 impl Shell {
@@ -157,6 +159,7 @@ impl Shell {
         model.settings.facts.sandbox = Some(exec.host().sandbox_status());
         let queued = model.start(saved);
         let intro = parts.options.intro.then(crate::ui::intro::Intro::new);
+        let files = crate::fx_files::HostFiles::new(exec.host(), exec.runtime().clone());
         Self {
             model,
             cache: UiCache::default(),
@@ -176,6 +179,7 @@ impl Shell {
             intro,
             theme_fade: None,
             theme_fades: 0,
+            files,
         }
     }
 
@@ -598,8 +602,10 @@ impl Shell {
         let mut switched = Vec::new();
         let mut speeds = Vec::new();
         let sandbox = self.model.sandbox_on();
+        let low_memory = theme::look_of(ctx).low_memory;
         for (id, v) in self.views.iter_mut() {
             v.ui.set_sandbox(sandbox);
+            v.ui.set_low_memory(low_memory);
             for e in v.feed.take() {
                 // A local model's turn: its reading and writing speeds join the detail
                 // panel's samples.
@@ -696,6 +702,8 @@ impl Shell {
         ui.set_embedded(true);
         ui.set_plan(plan);
         ui.set_keymap(self.model.keymap.clone());
+        // Attached files: the host's store, shared by every session's view.
+        ui.set_files(self.files.clone());
         // Tool steps, wide transcript and wrap code, as Settings › Appearance has them.
         ui.set_transcript_settings(transcript_settings(&self.exec.host().config().app));
         // The user's own commands, and the folder's when it is trusted.
@@ -756,6 +764,7 @@ impl Shell {
         let (o, theme) = (&self.options, &self.theme);
         let host = self.exec.host().clone();
         let paths = host.paths().clone();
+        let rt = self.exec.runtime().clone();
         for (id, v) in self.views.iter_mut() {
             let on_screen = shown.as_ref() == Some(id);
             let engine = &v.engine;
@@ -770,11 +779,15 @@ impl Shell {
                         gui_available: true,
                         intro: false,
                     };
+                    let wake = ctx.clone();
+                    let files = low_tui::StoreFiles::new(host.files(), rt.clone(), "terminal")
+                        .with_wake(Arc::new(move || wake.request_repaint()));
                     crate::ui::session::terminal::TerminalOpen {
                         options,
                         sink: Box::new(engine.clone()),
                         paths: Some(paths.clone()),
                         host: Some(host.clone()),
+                        files: Some(Arc::new(files)),
                     }
                 });
         }

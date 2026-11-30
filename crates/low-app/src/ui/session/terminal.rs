@@ -48,6 +48,8 @@ pub struct TerminalOpen {
     pub paths: Option<low_core::config::Paths>,
     /// The host behind `/mode allow-all`'s confirmation ([`HostAllowAll`]).
     pub host: Option<low_core::host::Host>,
+    /// What stages and plans `/attach`'s files: the host's store (`low_tui::StoreFiles`).
+    pub files: Option<std::sync::Arc<dyn low_tui::FileHost>>,
 }
 
 /// The terminal view of one session, held while its view mode is Terminal.
@@ -103,6 +105,7 @@ impl TerminalSlot {
                     sink,
                     paths,
                     host,
+                    files,
                 } = open();
                 let mut v = TerminalView::from_state(rich.state.clone(), options, sink);
                 let cwd = std::path::PathBuf::from(&rich.state.session.cwd);
@@ -111,6 +114,9 @@ impl TerminalSlot {
                 }
                 if let Some(host) = host {
                     v.set_allow_all(Box::new(HostAllowAll { host, cwd }));
+                }
+                if let Some(files) = files {
+                    v.set_files(files);
                 }
                 v.set_font_size(look_term_size());
                 let draft = rich.draft().to_string();
