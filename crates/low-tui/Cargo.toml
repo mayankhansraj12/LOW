@@ -11,6 +11,7 @@ authors.workspace = true
 low-types.workspace = true
 low-view.workspace = true
 low-core.workspace = true
+low-fx.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }
 futures-util.workspace = true
 anyhow.workspace = true

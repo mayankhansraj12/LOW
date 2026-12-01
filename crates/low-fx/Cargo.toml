@@ -1,0 +1,20 @@
+[package]
+name = "low-fx"
+description = "Runs the LOW app model's effects against a session host, without any interface: the terminal's settings area and, later, the egui app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+low-types.workspace = true
+low-core.workspace = true
+low-view.workspace = true
+low-local.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

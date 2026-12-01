@@ -24,6 +24,7 @@ low-types.workspace = true
 low-providers.workspace = true
 low-local.workspace = true
 low-core.workspace = true
+low-fx.workspace = true
 low-tui.workspace = true
 low-view.workspace = true
 low-bridge.workspace = true
