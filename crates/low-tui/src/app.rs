@@ -443,6 +443,7 @@ impl App {
             KeyCode::Down => self.menu.step(1, n),
             KeyCode::Tab if n == 0 => {
                 self.menu.all_for = Some(open.word);
+                self.menu.selected = 0;
             }
             KeyCode::Tab => self.menu_choose(open.selected),
             KeyCode::Enter if n == 0 => return false,
@@ -759,6 +760,7 @@ impl App {
                     Some(slash::Validity::Unknown) => {
                         self.menu.all_for = Some(self.composer.first_word().to_string());
                         self.menu.dismissed = None;
+                        self.menu.selected = 0;
                     }
                     Some(slash::Validity::Partial) => self.menu.dismissed = None,
                     _ => {}

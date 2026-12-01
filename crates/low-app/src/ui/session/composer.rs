@@ -11,6 +11,10 @@
 //! brings back the previous message, and Up and Down then walk the history; Shift+Tab
 //! cycles the permission mode; Tab accepts a completion, else moves the focus on; Esc closes
 //! the completion, else stops a running turn when the box is empty, and never clears text.
+//! The command the text starts with is drawn in `accent` when there is one of that name and
+//! in `warning` when there is none: the status line then says "No command /xyz · Tab to see
+//! them", Tab lists every command, and Enter keeps the text and says how to send it as text
+//! (`low_view::slash`, as in the terminal and the Mac app).
 //! Mod+L, or `/` typed while focus is outside any text field, focuses the composer.
 //!
 //! The dock, bottom-up: 8 of space, the status line, the composer with the plan shelf as its
@@ -40,6 +44,7 @@ use egui::{
 };
 use low_types::{Op, Pending, PermissionMode, RequestId};
 use low_view::format::{self, Activity, ComposerState};
+use low_view::slash::{self, Validity};
 use low_view::{AppState, CellKind};
 
 /// The text's side padding (ui-spec.md 5.17 gives 14, off the spacing grid).
@@ -307,9 +312,11 @@ pub fn dock(
                 .drop_words
                 .map(str::to_string)
                 .or_else(|| (props.dragged_files > 0).then(|| drop_hint(props.dragged_files)));
+            let unknown = unknown_words(ui.ctx(), draft, props);
             let (hint, alert) = match (props.refusal, drop.as_deref(), hint, props.hold) {
                 (Some(r), ..) => (Some(r.to_string()), true),
                 (_, Some(d), ..) => (Some(d.to_string()), false),
+                _ if unknown.is_some() => (unknown, true),
                 (_, _, Some(h), _) => (Some(h), false),
                 (.., Some(h)) if h.choice => (Some(h.words.clone()), true),
                 (.., Some(h)) => (Some(low_view::attach::reading_line(&h.name)), false),
@@ -499,12 +506,23 @@ pub fn composer_area(
             .is_some_and(|s| s.enabled)
             && props.hold.is_none();
         if take_key(&ctx, send_mods, Key::Enter) && sendable {
-            submit = true;
+            // A command no one has stays in the box, and the status line says so.
+            if command_validity(draft, props).is_some_and(|v| v != Validity::Known) {
+                ctx.data_mut(|d| d.insert_temp(tried_id(id), draft.clone()));
+            } else {
+                submit = true;
+            }
         }
         if take_key(&ctx, Modifiers::SHIFT, Key::Tab) {
             sink.send(Op::SetMode {
                 mode: state.mode.next(props.auto_allowed),
             });
+        }
+        if command_validity(draft, props) == Some(Validity::Unknown)
+            && take_key(&ctx, Modifiers::NONE, Key::Tab)
+        {
+            // Tab on a command no one has lists them all.
+            completion.show_all(completion::first_word(draft));
         }
         if take_key(&ctx, Modifiers::NONE, Key::Tab) {
             // Tab goes to the tray when it has files, else on: the next widget that wants
@@ -729,9 +747,33 @@ pub fn composer_area(
         child.disable();
     }
     let edit_out = {
+        let user = completion::user_names(props.commands);
+        let asking = matches!(state.pending.front(), Some(Pending::Ask(_)));
         let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
-            let mut job =
-                LayoutJob::single_section(buf.as_str().to_owned(), look.format(Type::Body, ink));
+            let text = buf.as_str();
+            // The command it starts with: `accent` when there is one, `warning` when not.
+            let validity = if asking {
+                None
+            } else {
+                slash::validity(text, &user)
+            };
+            let command = match validity {
+                Some(Validity::Known) if enabled => Some(c.accent),
+                Some(Validity::Unknown) if enabled => Some(c.warning),
+                _ => None,
+            };
+            let mut job = match command {
+                Some(color) => {
+                    let lead = text.len() - text.trim_start().len();
+                    let end = lead + completion::first_word(&text[lead..]).len();
+                    let mut job = LayoutJob::default();
+                    job.append(&text[..lead], 0.0, look.format(Type::Body, ink));
+                    job.append(&text[lead..end], 0.0, look.format(Type::Body, color));
+                    job.append(&text[end..], 0.0, look.format(Type::Body, ink));
+                    job
+                }
+                None => LayoutJob::single_section(text.to_owned(), look.format(Type::Body, ink)),
+            };
             job.wrap.max_width = wrap;
             ui.ctx().fonts_mut(|f| f.layout_job(job))
         };
@@ -971,6 +1013,36 @@ pub fn composer_area(
     }
 
     hint.map(str::to_string)
+}
+
+/// What is known of the command the draft starts with; `None` when it starts with none or
+/// a question waits for the draft as its answer.
+fn command_validity(draft: &str, props: &ComposerProps<'_>) -> Option<Validity> {
+    if matches!(props.state.pending.front(), Some(Pending::Ask(_))) {
+        return None;
+    }
+    slash::validity(draft, &completion::user_names(props.commands))
+}
+
+/// Where the draft Enter was pressed on with a command no one has is kept.
+fn tried_id(text_id: Id) -> Id {
+    text_id.with("low-unknown-command")
+}
+
+/// The status line's words for a draft whose command no one has: the hint while it is
+/// typed, and after Enter on it how to send it as text.
+fn unknown_words(ctx: &Context, draft: &str, props: &ComposerProps<'_>) -> Option<String> {
+    if command_validity(draft, props) != Some(Validity::Unknown) {
+        return None;
+    }
+    let name = slash::command_name(draft)?;
+    let id = text_id(&props.state.session.id.0);
+    let tried = ctx.data(|d| d.get_temp::<String>(tried_id(id)));
+    Some(if tried.as_deref() == Some(draft) {
+        slash::unknown_note(name)
+    } else {
+        slash::unknown_hint(name)
+    })
 }
 
 /// The Add button's id, as the last frame drew it (Tab from the tray goes there).

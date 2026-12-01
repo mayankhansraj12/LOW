@@ -10,8 +10,10 @@
 //! says so. The foot reads "arrows move · Enter or Tab inserts · Esc closes".
 //!
 //! Keys, with the composer focused: Up and Down move (wrapping), Enter or Tab inserts the
-//! item and a space, Esc closes and keeps the text, typing filters. Commands match by prefix
-//! first, then by subsequence; files likewise, best 50, after 80 ms without a keystroke.
+//! item and a space (Enter on a command typed in full runs it), Esc closes and keeps the
+//! text, typing filters; Tab with no command matching lists them all. Commands match by
+//! prefix first, then by subsequence (`low_view::slash::rank`, as in the terminal and the
+//! Mac app); files by the shared fuzzy scorer, best 50, after 80 ms without a keystroke.
 //!
 //! The popup never takes the focus: it stays in the composer, whose keys this module reads
 //! before the text field sees them.
@@ -152,26 +154,24 @@ pub fn commands(user: &[CommandItem]) -> impl Iterator<Item = CommandItem> + '_ 
     builtin.chain(own)
 }
 
-fn subsequence(needle: &str, hay: &str) -> bool {
-    let mut hay = hay.chars();
-    needle.chars().all(|c| hay.any(|h| h == c))
-}
-
 /// The commands for a query (typed after `/`): those starting with it, then those that
 /// contain its letters in order; the built-in ones before the user's `user`.
 pub fn match_commands(query: &str, user: &[CommandItem]) -> Vec<CommandItem> {
-    let q = query.to_lowercase();
-    let (mut prefix, mut other) = (Vec::new(), Vec::new());
-    for c in commands(user) {
-        let name = c.name[1..].to_lowercase();
-        if name.starts_with(&q) {
-            prefix.push(c);
-        } else if subsequence(&q, &name) {
-            other.push(c);
-        }
-    }
-    prefix.extend(other);
-    prefix
+    let all: Vec<CommandItem> = commands(user).collect();
+    slash::rank(query, &all, |c| c.name.as_str())
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+/// The names of the user's own commands, for `slash::validity`.
+pub fn user_names(user: &[CommandItem]) -> Vec<&str> {
+    user.iter().map(|c| c.name.as_str()).collect()
+}
+
+/// The text's first word: the command it starts with, if it starts with one.
+pub fn first_word(text: &str) -> &str {
+    text.split(char::is_whitespace).next().unwrap_or("")
 }
 
 /// At most this many files are offered (ui-spec.md 5.17).
@@ -308,7 +308,7 @@ pub fn insert(text: &mut String, token: &Token, item: &Item) -> usize {
 /// The message of the one disabled item when nothing matches.
 pub fn no_match(kind: Kind) -> &'static str {
     match kind {
-        Kind::Commands => "No commands match",
+        Kind::Commands => slash::NO_MATCH,
         Kind::Files => "No files match",
         Kind::Refs => "No turns or tool calls match",
     }
@@ -329,6 +329,10 @@ pub struct Completion {
     waiting: Option<(String, f64)>,
     /// The token and items shown last frame, which the keys act on.
     shown: Option<(Token, Vec<Item>)>,
+    /// The text's first word last frame: Enter runs the command when it is typed in full.
+    word: String,
+    /// Tab on a command no one has: every command, for this first word.
+    all: Option<String>,
     /// The pointer moved the selection: no scrolling to it.
     pointer: bool,
     /// Where the popup was drawn last frame, and the caret it was for: a press on it takes
@@ -389,10 +393,17 @@ impl Completion {
         let n = items.len();
         if take(Modifiers::NONE, Key::Escape) {
             self.dismissed = Some((token.kind, token.start, token.query.clone()));
+            self.all = None;
             self.shown = None;
             return Some(KeyAction::Handled);
         }
         if n == 0 {
+            // Tab with no command matching lists them all.
+            if token.kind == Kind::Commands && take(Modifiers::NONE, Key::Tab) {
+                let word = self.word.clone();
+                self.show_all(&word);
+                return Some(KeyAction::Handled);
+            }
             return None;
         }
         if take(Modifiers::NONE, Key::ArrowDown) {
@@ -405,12 +416,36 @@ impl Completion {
             self.pointer = false;
             return Some(KeyAction::Handled);
         }
-        if take(Modifiers::NONE, Key::Enter) || take(Modifiers::NONE, Key::Tab) {
-            let item = items.get(self.selected.min(n - 1))?.clone();
+        // Enter on a command typed in full runs it: the composer sends the text.
+        let item = items.get(self.selected.min(n - 1))?.clone();
+        if let Item::Command(c) = &item
+            && token.start == 0
+            && slash::runs_on_enter(&self.word, &c.name)
+            && ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. }
+                        if modifiers.matches_exact(Modifiers::NONE))
+                })
+            })
+        {
             self.shown = None;
+            return None;
+        }
+        if take(Modifiers::NONE, Key::Enter) || take(Modifiers::NONE, Key::Tab) {
+            self.shown = None;
+            self.all = None;
             return Some(KeyAction::Insert(token, item));
         }
         None
+    }
+
+    /// Tab on a command no one has: list every command for the text's first word `word`,
+    /// the choice to take its place.
+    pub fn show_all(&mut self, word: &str) {
+        self.all = Some(word.to_string());
+        self.dismissed = None;
+        self.selected = 0;
+        self.selected_for = None;
     }
 
     /// The token and items for the text and caret now; `files` is what file completion
@@ -426,7 +461,23 @@ impl Completion {
         user: &[CommandItem],
         cells: &[low_view::Cell],
     ) -> Option<(Token, Vec<Item>)> {
-        let token = caret.and_then(|c| token_at(text, c));
+        let word = first_word(text);
+        self.word = word.to_string();
+        if self.all.as_deref().is_some_and(|w| w != word) {
+            self.all = None;
+        }
+        // Every command, for the first word, after Tab on one no one has.
+        let every = self.all.is_some();
+        let token = if every {
+            Some(Token {
+                kind: Kind::Commands,
+                start: 0,
+                end: word.chars().count(),
+                query: String::new(),
+            })
+        } else {
+            caret.and_then(|c| token_at(text, c))
+        };
         let Some(token) = token else {
             self.shown = None;
             self.rect = None;
@@ -439,10 +490,18 @@ impl Completion {
         }
         self.dismissed = None;
         let items: Vec<Item> = match token.kind {
-            Kind::Commands => match_commands(&token.query, user)
-                .into_iter()
-                .map(Item::Command)
-                .collect(),
+            Kind::Commands => {
+                let items: Vec<Item> = match_commands(&token.query, user)
+                    .into_iter()
+                    .map(Item::Command)
+                    .collect();
+                // An alias the popup does not list (`/ask`) is a command: no popup.
+                if items.is_empty() && slash::is_known(word, &user_names(user)) {
+                    self.shown = None;
+                    return None;
+                }
+                items
+            }
             Kind::Refs => match_refs(&refs_of(cells), &token.query)
                 .into_iter()
                 .map(Item::Ref)
@@ -476,7 +535,10 @@ impl Completion {
                 self.files.iter().cloned().map(Item::File).collect()
             }
         };
-        let key = (token.kind, token.query.clone());
+        let key = (
+            token.kind,
+            format!("{}{}", if every { "*" } else { "" }, token.query),
+        );
         if self.selected_for.as_ref() != Some(&key) {
             self.selected = 0;
             self.selected_for = Some(key);
@@ -492,6 +554,7 @@ impl Completion {
     pub fn close(&mut self) {
         self.shown = None;
         self.rect = None;
+        self.all = None;
     }
 
     /// Whether the pointer works on the popup now (pressed, down or released over it).

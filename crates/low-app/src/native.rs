@@ -136,9 +136,21 @@ struct ShellWindow {
     self_test: Option<SelfTest>,
     /// Another process asked for the window (`low app`, `/app`).
     raise: Raise,
+    /// The system clipboard, which Mod+V reads (`crate::paste`).
+    clipboard: Option<Box<dyn low_tui::clipboard::Clipboard>>,
 }
 
 impl eframe::App for ShellWindow {
+    // egui-winit's clipboard keys are off: Cut, Copy and the paste of an image, copied
+    // files or text are made here from the keys.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let board = self
+            .clipboard
+            .as_mut()
+            .map(|b| &mut **b as &mut dyn low_tui::clipboard::Clipboard);
+        crate::paste::clipboard_keys(&mut raw.events, board);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let started = Instant::now();
         if self.raise.take() {
@@ -186,12 +198,14 @@ fn run_shell(
         stopped: stopped.clone(),
         self_test,
         raise,
+        clipboard: low_tui::clipboard::system(),
     };
-    let result = eframe::run_native(
-        "LOW",
-        native_options("LOW", size, renderer),
-        Box::new(move |_cc| Ok(Box::new(app))),
-    );
+    let options = eframe::NativeOptions {
+        // The app makes Cut, Copy and Paste from the keys itself (`crate::paste`).
+        clipboard_shortcuts: false,
+        ..native_options("LOW", size, renderer)
+    };
+    let result = eframe::run_native("LOW", options, Box::new(move |_cc| Ok(Box::new(app))));
     if !stopped.swap(true, Ordering::SeqCst) {
         rt.block_on(host.shutdown());
     }

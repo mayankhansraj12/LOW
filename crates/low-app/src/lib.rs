@@ -19,6 +19,7 @@ pub mod fx_review;
 pub mod fx_sandbox;
 pub mod fx_usage;
 pub mod icon;
+pub mod paste;
 pub mod persist;
 pub mod selftest;
 pub mod session_ui;
