@@ -321,7 +321,13 @@ struct Inner {
     /// Whether Allow everything is confirmed, by project folder: one flag each, shared
     /// with every engine of the project (`EngineConfig::allow_all_acked`).
     allow_all: Mutex<HashMap<PathBuf, crate::acks::Acked>>,
+    /// Told the configuration each time [`Host::reload_config`] reads it
+    /// ([`Host::on_reload`]).
+    on_reload: Mutex<Vec<ReloadHook>>,
 }
+
+/// What [`Host::on_reload`] keeps.
+type ReloadHook = Arc<dyn Fn(&Config) + Send + Sync>;
 
 /// What a banner says of a config.toml that does not read: the file as the user writes
 /// it, the line the parser points at, and the parser's words without the excerpt.
@@ -583,6 +589,8 @@ impl Front {
             tokio::select! {
                 op = ops.recv() => match op {
                     None | Some(Op::Shutdown) => break,
+                    // A hibernating engine reads the configuration when it wakes.
+                    Some(Op::Reconfigure) if self.real.is_none() => {}
                     Some(op) => {
                         if self.wake().await
                             && let Some(real) = &self.real
@@ -836,6 +844,7 @@ impl Host {
                 files,
                 prices_url: cfg.prices_url,
                 allow_all: Mutex::new(HashMap::new()),
+                on_reload: Mutex::new(Vec::new()),
             }),
         };
         host.forward_servers();
@@ -1431,11 +1440,36 @@ impl Host {
             *held = problem.clone();
             tell
         };
-        let result = read.map(|c| *self.inner.config.lock().unwrap() = c);
+        let read = read.inspect(|c| *self.inner.config.lock().unwrap() = c.clone());
         if tell {
             self.emit(AppEvent::ConfigProblem { problem });
         }
-        result
+        let config = read?;
+        // Open sessions read it too, each key as its class says (plan-tui-settings 2.8);
+        // a hibernating one reads it when it wakes.
+        let engines: Vec<EngineHandle> = {
+            let hibernating = self.inner.hibernating.lock().unwrap();
+            let slots = self.inner.slots.lock().unwrap();
+            slots
+                .iter()
+                .filter(|(id, _)| !hibernating.contains(*id))
+                .map(|(_, s)| s.engine.clone())
+                .collect()
+        };
+        for engine in engines {
+            engine.send(Op::Reconfigure);
+        }
+        let hooks = self.inner.on_reload.lock().unwrap().clone();
+        for hook in hooks {
+            hook(&config);
+        }
+        Ok(())
+    }
+
+    /// Call `hook` with the configuration each time [`Host::reload_config`] reads it: an
+    /// embedder's own sessions and model source follow it (`low`'s, [`Embedded`]).
+    pub fn on_reload(&self, hook: impl Fn(&Config) + Send + Sync + 'static) {
+        self.inner.on_reload.lock().unwrap().push(Arc::new(hook));
     }
 
     /// The projects, pinned first, then the most recently opened. `trust.toml` is read
@@ -2569,6 +2603,106 @@ impl Host {
         }
         self.inner.shared.mcp.shutdown().await;
         self.inner.hub.shutdown().await;
+    }
+}
+
+/// `low`'s own host (plan-tui-settings 5.6): what the settings area runs on in the
+/// terminal. It starts the first time it is needed ([`Embedded::host`]), so a run that
+/// never opens Settings never pays for it, and then shares the session's local models
+/// hub, MCP servers and file store, so the process has one of each, and keeps the
+/// process's session lock name ("terminal"). A configuration it reads again reaches the
+/// terminal's own session (`Op::Reconfigure`) and its model source, so a model added
+/// meanwhile can be chosen with `/model`.
+pub struct Embedded {
+    /// What starts it, until it starts.
+    start: Mutex<Option<EmbeddedStart>>,
+    host: std::sync::OnceLock<Host>,
+    /// The host's events, until the caller takes them.
+    events: Mutex<Option<mpsc::UnboundedReceiver<AppEvent>>>,
+}
+
+struct EmbeddedStart {
+    cfg: HostConfig,
+    models: Arc<crate::host_models::Standalone>,
+    session: EngineHandle,
+}
+
+impl Embedded {
+    /// The host `low` starts when it is first needed: on `paths`, with the session's model
+    /// source `models` and its `hub` (`host_models::standalone`), its MCP servers
+    /// `shared`, its `files`, and the terminal's `session`.
+    pub fn new(
+        paths: Paths,
+        models: Arc<crate::host_models::Standalone>,
+        hub: Arc<LocalHub>,
+        shared: wiring::Shared,
+        files: Arc<crate::attach::Store>,
+        session: EngineHandle,
+    ) -> Self {
+        let mut cfg = HostConfig::new(paths);
+        cfg.local_hub = Some(hub);
+        cfg.shared = Some(shared);
+        cfg.files = Some(files);
+        cfg.program = None;
+        Self::with(cfg, models, session)
+    }
+
+    /// [`Embedded::new`] from a whole `cfg` (tests: a fake model catalogue, a machine).
+    pub fn with(
+        cfg: HostConfig,
+        models: Arc<crate::host_models::Standalone>,
+        session: EngineHandle,
+    ) -> Self {
+        Self {
+            start: Mutex::new(Some(EmbeddedStart {
+                cfg,
+                models,
+                session,
+            })),
+            host: std::sync::OnceLock::new(),
+            events: Mutex::new(None),
+        }
+    }
+
+    /// The host, started now when it has not been. Call it inside a tokio runtime.
+    pub fn host(&self) -> Host {
+        self.host
+            .get_or_init(|| {
+                let EmbeddedStart {
+                    cfg,
+                    models,
+                    session,
+                } = self.start.lock().unwrap().take().expect("started once");
+                let (host, events) = Host::start(cfg);
+                *self.events.lock().unwrap() = Some(events);
+                host.on_reload(move |cfg| {
+                    models.reload(cfg.clone());
+                    session.send(Op::Reconfigure);
+                });
+                host
+            })
+            .clone()
+    }
+
+    /// The host, when it has started.
+    pub fn started(&self) -> Option<Host> {
+        self.host.get().cloned()
+    }
+
+    /// The host's events (once; `None` before it starts and after they were taken).
+    pub fn take_events(&self) -> Option<mpsc::UnboundedReceiver<AppEvent>> {
+        self.events.lock().unwrap().take()
+    }
+
+    /// Stop what the host started (its jobs and sessions), when it started. The hub and
+    /// the MCP servers are the caller's, who stops them as before.
+    pub async fn shutdown(&self) {
+        if let Some(host) = self.started() {
+            host.inner.jobs.stop_all(Duration::from_secs(3)).await;
+            for id in host.open_sessions() {
+                host.close(&id);
+            }
+        }
     }
 }
 

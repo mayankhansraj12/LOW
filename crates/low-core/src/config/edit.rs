@@ -521,15 +521,38 @@ pub fn unset_key_in(
 }
 
 /// The line (from 1) where `key` is set in the TOML `text`: a dotted key of a table
-/// (`context.warn_pct`), or a table's own header (`mcp.servers.files`), or, for a key not
-/// set, the header of its table. `None` when neither is in the text.
+/// (`context.warn_pct`), or a table's own header (`mcp.servers.files`), or the header of
+/// the nth entry, from 0, of an array of tables (`hooks.pre_tool_use[1]`, the second
+/// `[[hooks.pre_tool_use]]`; without a number, the first), or, for a key not set, the
+/// header of its table. `None` when neither is in the text.
 pub fn line_in(text: &str, key: &str) -> Option<u32> {
     let lines: Vec<String> = text.lines().map(str::to_string).collect();
     let at = |i: usize| u32::try_from(i + 1).ok();
-    // A table's header: `[mcp.servers.files]`.
+    // The headers of an array of tables: `[[hooks.pre_tool_use]]`.
+    let entries = |name: &str| -> Vec<usize> {
+        let name: Vec<&str> = name.split('.').collect();
+        (0..lines.len())
+            .filter(|&i| {
+                let t = lines[i].trim();
+                let t = t.split('#').next().unwrap_or(t).trim();
+                t.strip_prefix("[[")
+                    .and_then(|t| t.strip_suffix("]]"))
+                    .is_some_and(|t| t.split('.').map(str::trim).eq(name.iter().copied()))
+            })
+            .collect()
+    };
+    if let Some((name, n)) = key
+        .strip_suffix(']')
+        .and_then(|k| k.rsplit_once('['))
+        .and_then(|(name, n)| Some((name, n.trim().parse::<usize>().ok()?)))
+    {
+        return entries(name).get(n).copied().and_then(at);
+    }
+    // A table's header (`[mcp.servers.files]`), or an array of tables' first.
     if let Some(i) = lines
         .iter()
         .position(|l| header_name(l).as_deref() == Some(key))
+        .or_else(|| entries(key).first().copied())
     {
         return at(i);
     }

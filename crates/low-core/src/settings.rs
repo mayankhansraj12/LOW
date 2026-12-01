@@ -387,8 +387,8 @@ pub fn layers(paths: &Paths, project: Option<&Path>) -> low_view::app::settings:
 }
 
 /// The line (from 1) where `key` is in `file`, for the editor: a dotted key, a table
-/// (`mcp.servers.files`), or the header of the table a key not set would go in. `None`
-/// when the file is missing or has neither.
+/// (`mcp.servers.files`), the nth hook from 0 (`hooks.pre_tool_use[1]`), or the header of
+/// the table a key not set would go in. `None` when the file is missing or has neither.
 pub fn line_of(file: &Path, key: &str) -> Option<u32> {
     let text = std::fs::read_to_string(file).ok()?;
     edit::line_in(&text, key)
