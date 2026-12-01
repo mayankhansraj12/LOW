@@ -308,7 +308,7 @@ fn a_slash_lists_the_commands_above_the_box() {
         "{screen}"
     );
     // Eight rows, then it scrolls; its keys at its foot.
-    assert!(screen.contains(" 1/24 "), "{screen}");
+    assert!(screen.contains(" 1/26 "), "{screen}");
     assert!(screen.contains(low_view::slash::MENU_KEYS), "{screen}");
     assert!(
         screen.contains("/clear") && !screen.contains("/stats"),
@@ -320,7 +320,7 @@ fn a_slash_lists_the_commands_above_the_box() {
     }
     let screen = t.screen();
     assert!(screen.contains("›/usage"), "{screen}");
-    assert!(screen.contains(" 10/24 "), "{screen}");
+    assert!(screen.contains(" 10/26 "), "{screen}");
     assert!(!screen.contains("/help "), "{screen}");
     // Up from the first wraps to the last.
     t.s.set_draft("");

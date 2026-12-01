@@ -1325,6 +1325,13 @@ impl SessionUi {
                 "the skills list is coming to Settings › Skills",
             ),
             Some(UiCommand::Fork) => self.requests.push(SessionRequest::Fork { item: None }),
+            // The app's own pages (lane LINKS routes them; until then, where they are).
+            Some(UiCommand::Settings(_)) => self
+                .state
+                .note(Level::Info, "Settings are in the app: Ctrl+, opens them."),
+            Some(UiCommand::Models(_)) => self
+                .state
+                .note(Level::Info, "The model manager is in the app's sidebar."),
             // `/attach`: the paths given, or the picker; `/detach n` and `/detach all`;
             // `/files`: the Context tab's list.
             Some(UiCommand::Attach(args)) => {

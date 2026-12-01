@@ -95,37 +95,43 @@ pub static ROWS_TERMINAL: &[Row] = &[
         Applies::Restart,
     )),
     // General › Attached files
-    terminal_only(in_group(
-        with_default(
-            with_detail(
-                row(
-                    "attachments.max_file_mb",
-                    S::General,
-                    "Largest file",
-                    number("MB", 1, 1024),
-                    Store::Config("attachments.max_file_mb"),
+    terminal_only(applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "attachments.max_file_mb",
+                        S::General,
+                        "Largest file",
+                        number("MB", 1, 1024),
+                        Store::Config("attachments.max_file_mb"),
+                    ),
+                    "The largest file LOW attaches.",
                 ),
-                "The largest file LOW attaches.",
+                V::Int(30),
             ),
-            V::Int(30),
+            settings::ATTACHED_FILES,
         ),
-        settings::ATTACHED_FILES,
+        Applies::Restart,
     )),
-    terminal_only(in_group(
-        with_default(
-            with_detail(
-                row(
-                    "attachments.keep_days",
-                    S::General,
-                    "Remove unused files after",
-                    number("days", 0, 3650),
-                    Store::Config("attachments.keep_days"),
+    terminal_only(applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "attachments.keep_days",
+                        S::General,
+                        "Remove unused files after",
+                        number("days", 0, 3650),
+                        Store::Config("attachments.keep_days"),
+                    ),
+                    "Files no chat uses are removed after this long, once a day while LOW is idle.",
                 ),
-                "Files no chat uses are removed after this long, once a day while LOW is idle.",
+                V::Int(7),
             ),
-            V::Int(7),
+            settings::ATTACHED_FILES,
         ),
-        settings::ATTACHED_FILES,
+        Applies::Restart,
     )),
     // General › Usage history
     terminal_only(applies(
@@ -208,7 +214,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::LIMITS,
         ),
-        Applies::NextContext,
+        Applies::NewSessions,
     )),
     terminal_only(applies(
         in_group(
@@ -227,7 +233,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::LIMITS,
         ),
-        Applies::NextContext,
+        Applies::NewSessions,
     )),
     terminal_only(applies(
         in_group(
@@ -243,7 +249,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::LIMITS,
         ),
-        Applies::NextContext,
+        Applies::NewSessions,
     )),
     terminal_only(applies(
         in_group(
@@ -259,7 +265,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::LIMITS,
         ),
-        Applies::NextContext,
+        Applies::NewSessions,
     )),
     terminal_only(applies(
         in_group(
@@ -279,7 +285,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::LIMITS,
         ),
-        Applies::Now,
+        Applies::NewSessions,
     )),
     // Advanced › Sub-agents
     terminal_only(applies(
@@ -299,7 +305,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::SUB_AGENTS,
         ),
-        Applies::Now,
+        Applies::NextContext,
     )),
     terminal_only(applies(
         in_group(
@@ -316,7 +322,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             words::SUB_AGENTS,
         ),
-        Applies::Now,
+        Applies::NextContext,
     )),
     terminal_only(applies(
         in_group(
@@ -811,6 +817,17 @@ pub(crate) fn not_built(page: Page) -> Vec<Item> {
     }]
 }
 
+/// Help the terminal adds to a row of the apps' table (what the engine does with it).
+fn terminal_help(id: &str) -> Option<&'static str> {
+    match id {
+        "permissions.add_dirs" => Some(
+            "A change applies at once to the rules; the OS sandbox's writable folders stay as \
+             they were when the session opened.",
+        ),
+        _ => None,
+    }
+}
+
 /// The inspector of a stored row.
 pub(crate) fn row_detail(m: &AppModel, row: &Row, item: &Item) -> Detail {
     let s = &m.settings;
@@ -889,9 +906,14 @@ pub(crate) fn row_detail(m: &AppModel, row: &Row, item: &Item) -> Detail {
     if let Some(d) = &item.disabled {
         notes.push(d.clone());
     }
+    let help = match (row.detail, terminal_help(row.id)) {
+        (Some(d), Some(more)) => format!("{d} {more}"),
+        (Some(d), None) => d.to_string(),
+        (None, more) => more.unwrap_or_default().to_string(),
+    };
     Detail {
         title: row.label.to_string(),
-        help: row.detail.unwrap_or_default().to_string(),
+        help,
         facts,
         acts: item.acts.clone(),
         notes,
@@ -1061,7 +1083,7 @@ pub(crate) fn row_input(m: &AppModel, row: &Row, item: &Item, input: super::Inpu
         }),
         (Control::Path, I::Text(text)) => set(key, Value::String(text.trim().into())),
         (Control::Rules | Control::Folders | Control::Names, input) => {
-            let mut list = s.list(key);
+            let mut list = s.scope_list(key);
             match (item.kind, input) {
                 (Kind::AddEntry, I::Enter) => match row.control {
                     Control::Folders => Step::Edit(Editor::Path {

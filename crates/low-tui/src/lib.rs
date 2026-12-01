@@ -239,32 +239,7 @@ impl TuiSession {
     /// Open the settings area at `target`, or, with no [`AppHost`], ask the embedder for
     /// its own page.
     pub fn open_settings(&mut self, target: Target) {
-        let Some(host) = self.app.app_host.clone() else {
-            let link = match target {
-                Target::Page(low_view::app::terminal::Page::Models(_)) => Link::Models,
-                Target::Page(low_view::app::terminal::Page::Usage) => Link::Usage(None),
-                Target::Page(low_view::app::terminal::Page::Skills) => Link::Skills,
-                Target::Page(p) => Link::Settings(Some(p.slug().to_string())),
-                Target::Search(q) | Target::Row(q) => Link::Settings(Some(q)),
-                Target::Last => Link::Settings(None),
-            };
-            self.app.requests.push_back(Request::Link(link));
-            return;
-        };
-        let session = low_view::app::terminal::SessionFacts {
-            id: Some(self.app.state.session.id.clone()),
-            title: self.app.state.session.title.clone().unwrap_or_default(),
-            model: self.app.state.model.clone(),
-            mode: self.app.state.mode,
-        };
-        let mut screen = self
-            .app
-            .settings
-            .take()
-            .unwrap_or_else(|| Box::new(Screen::new(self.app.keymap.clone(), Some(session))));
-        screen.set_cwd(Some(PathBuf::from(&self.app.state.session.cwd)));
-        screen.open(target, host.as_ref());
-        self.app.settings = Some(screen);
+        self.app.open_settings(target);
     }
 
     /// The settings area is open.

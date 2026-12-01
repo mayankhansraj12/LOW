@@ -29,6 +29,11 @@ pub enum UiCommand {
     Detach(Option<u32>),
     /// `/files`: the files in context and their tokens.
     Files,
+    /// `/settings [words]` (and `/config`): the terminal's settings area, on the section
+    /// the words name or searching for them; the apps open their own Settings.
+    Settings(String),
+    /// `/models [discover|activity]`: the model manager, on that view.
+    Models(String),
 }
 
 /// `(command, arguments, description)` for help and completion.
@@ -72,6 +77,12 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     ("/memory", "reload", "re-read LOW.md / AGENTS.md"),
     ("/skills", "", "the skills this session offers"),
+    (
+        "/settings",
+        "[section or words]",
+        "settings, models and usage",
+    ),
+    ("/models", "[discover|activity]", "the model manager"),
     (
         "/attach",
         "<path>… [--text|--original|--pages a-b|--lines a-b|--tail n]",
@@ -131,6 +142,9 @@ pub const BUILTIN: &[&str] = &[
     "/unpin",
     "/memory",
     "/skills",
+    "/settings",
+    "/config",
+    "/models",
     "/fork",
     "/attach",
     "/detach",
@@ -374,6 +388,8 @@ pub fn parse(input: &str) -> Option<UiCommand> {
             command: Command::Stats,
         }),
         "/skills" => Some(UiCommand::Skills),
+        "/settings" | "/config" => Some(UiCommand::Settings(arg.to_string())),
+        "/models" => Some(UiCommand::Models(arg.to_string())),
         "/attach" => Some(UiCommand::Attach(arg.to_string())),
         "/detach" => match arg {
             "all" => Some(UiCommand::Detach(None)),
@@ -498,7 +514,7 @@ mod tests {
         assert_eq!(parse("/model"), usage);
         assert_eq!(parse("/model granite"), usage);
         // Listed for help, completion and the palette.
-        assert_eq!(completions("/mod").len(), 2);
+        assert_eq!(completions("/mod").len(), 3);
         assert!(COMMANDS.contains(&("/model", "<provider/model>", "switch this session's model")));
     }
 

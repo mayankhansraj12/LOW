@@ -1024,17 +1024,8 @@ fn projects_are_blocks_with_letters_and_two_confirmations() {
 /// The outline of a page with each item's letters under it as buttons (Enter's own first):
 /// the elements the apps draw as buttons on a block.
 fn outline(items: &[Item]) -> String {
-    let mut out = String::new();
-    for item in items {
-        out.push_str(&terminal::outline(std::slice::from_ref(item)));
-        for a in &item.acts {
-            out.push_str(&"  ".repeat(usize::from(item.depth) + 1));
-            out.push_str("button ");
-            out.push_str(&a.label);
-            out.push('\n');
-        }
-    }
-    out
+    // `terminal::outline` nests the letters itself now.
+    terminal::outline(items)
 }
 
 fn fixture(name: &str) -> std::path::PathBuf {

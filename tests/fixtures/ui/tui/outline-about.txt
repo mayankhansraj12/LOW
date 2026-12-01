@@ -3,6 +3,7 @@
 
 text LOW
 text Version
+  button Copy
 button Check for updates
 text Licence
 button Documentation

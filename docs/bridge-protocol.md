@@ -431,6 +431,8 @@ the app to carry out:
 | `switch_ui` | | Switches between the rich view and the terminal view (`/tui`, `/app`, `/gui`). |
 | `skills` | | Shows the skills the session offers (`/skills`; Settings › Skills, `skills.list`). |
 | `fork` | | Forks the session from its last message (`/fork`; `sessions.fork`) and opens the fork. |
+| `settings` | what was typed after it, or left out | Opens the app's Settings (`/settings`, `/config`), on the section the words name or searching for them. |
+| `models` | `discover` or `activity`, or left out | Opens the model manager on that view (`/models`). |
 
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and

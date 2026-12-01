@@ -196,6 +196,8 @@ pub enum Cmd {
     },
     /// Tokens and cost over time, kept on this computer (`low usage --help`).
     Usage(crate::usage_cmd::UsageArgs),
+    /// Settings, the model manager and Usage in the terminal (`low settings --help`).
+    Settings(crate::settings_cmd::SettingsArgs),
     /// Serve the app protocol (JSON lines) for the macOS app.
     #[command(hide = true)]
     Host {

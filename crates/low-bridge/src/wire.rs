@@ -904,6 +904,11 @@ pub enum SendAction {
     Skills,
     /// `/fork`: fork the session from its last message (`sessions.fork`) and open it.
     Fork,
+    /// `/settings` or `/config`: open the app's Settings; `arg` is what was typed after it
+    /// (a section's name, or words to search for).
+    Settings,
+    /// `/models`: open the model manager; `arg` is the view (`discover`, `activity`).
+    Models,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

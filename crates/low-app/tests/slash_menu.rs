@@ -148,7 +148,7 @@ fn a_slash_opens_every_command_and_enter_runs_one_typed_in_full() {
     let all = options(&h);
     assert_eq!(all.first().map(String::as_str), Some("/help"));
     assert_eq!(all.last().map(String::as_str), Some("/review"));
-    assert_eq!(all.len(), 25);
+    assert_eq!(all.len(), 27);
     // Enter on a name typed in part puts the command in; on one typed in full, sends it.
     type_in(&mut h, "mod");
     press(&mut h, Key::Enter);
@@ -174,7 +174,7 @@ fn a_command_no_one_has_is_said_and_enter_keeps_it() {
     assert_eq!(status(&h), slash::unknown_note("/xyz"));
     // Tab lists every command; the choice takes the name's place.
     press(&mut h, Key::Tab);
-    assert_eq!(options(&h).len(), 25);
+    assert_eq!(options(&h).len(), 27);
     press(&mut h, Key::ArrowDown);
     press(&mut h, Key::Enter);
     assert_eq!(h.state().draft, "/mode ");
@@ -187,7 +187,7 @@ fn a_command_no_one_has_is_said_and_enter_keeps_it() {
     press(&mut h, Key::Enter);
     assert!(h.state().submitted().is_empty());
     press(&mut h, Key::Tab);
-    assert_eq!(options(&h).len(), 25);
+    assert_eq!(options(&h).len(), 27);
     press(&mut h, Key::Enter);
     assert_eq!(h.state().draft, "/help now");
     // `//` is text.

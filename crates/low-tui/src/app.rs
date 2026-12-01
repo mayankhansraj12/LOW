@@ -21,6 +21,9 @@ pub const ACTIONS: &[Action] = &[
     Action::ToggleLastTool,
     Action::JumpToLatest,
     Action::Shortcuts,
+    Action::Settings,
+    Action::Models,
+    Action::Usage,
 ];
 
 /// A key press as the keymap writes chords. The terminal reports Command only where it
@@ -160,6 +163,38 @@ pub struct App {
 }
 
 impl App {
+    /// Open the settings area at `target` (plan-tui-settings 2.2), or, with no host to
+    /// run it, ask the embedder for its own page ([`crate::settings::Request::Link`]).
+    pub fn open_settings(&mut self, target: crate::settings::Target) {
+        use crate::settings::{Link, Request, Screen, Target};
+        use low_view::app::terminal::Page;
+        let Some(host) = self.app_host.clone() else {
+            let link = match target {
+                Target::Page(Page::Models(_)) => Link::Models,
+                Target::Page(Page::Usage) => Link::Usage(None),
+                Target::Page(Page::Skills) => Link::Skills,
+                Target::Page(p) => Link::Settings(Some(p.slug().to_string())),
+                Target::Search(q) | Target::Row(q) => Link::Settings(Some(q)),
+                Target::Last => Link::Settings(None),
+            };
+            self.requests.push_back(Request::Link(link));
+            return;
+        };
+        let session = low_view::app::terminal::SessionFacts {
+            id: Some(self.state.session.id.clone()),
+            title: self.state.session.title.clone().unwrap_or_default(),
+            model: self.state.model.clone(),
+            mode: self.state.mode,
+        };
+        let mut screen = self
+            .settings
+            .take()
+            .unwrap_or_else(|| Box::new(Screen::new(self.keymap.clone(), Some(session))));
+        screen.set_cwd(Some(PathBuf::from(&self.state.session.cwd)));
+        screen.open(target, host.as_ref());
+        self.settings = Some(screen);
+    }
+
     /// The ChatGPT plan account the session's model uses, if it uses one.
     pub fn plan(&self) -> Option<&crate::PlanAccount> {
         let provider = self.state.model.split('/').next().unwrap_or("");
@@ -366,6 +401,13 @@ impl App {
             Action::ToggleLastTool => self.state.toggle_last_tool(),
             Action::JumpToLatest if self.composer.is_empty() => self.follow(),
             Action::Shortcuts => self.modal = Some(Modal::Help),
+            Action::Settings => self.open_settings(crate::settings::Target::Last),
+            Action::Models => self.open_settings(crate::settings::Target::Page(
+                low_view::app::terminal::Page::Models(low_view::app::ModelsView::Library),
+            )),
+            Action::Usage => self.open_settings(crate::settings::Target::Page(
+                low_view::app::terminal::Page::Usage,
+            )),
             _ => return false,
         }
         true
@@ -911,6 +953,20 @@ impl App {
                 self.state.note(Level::Info, text);
             }
             Some(UiCommand::Fork) => self.fork(),
+            Some(UiCommand::Settings(words)) => {
+                self.open_settings(crate::settings::Target::from_words(&words));
+            }
+            Some(UiCommand::Models(view)) => {
+                use low_view::app::ModelsView as V;
+                let view = match view.trim() {
+                    "discover" => V::Discover,
+                    "activity" => V::Activity,
+                    _ => V::Library,
+                };
+                self.open_settings(crate::settings::Target::Page(
+                    low_view::app::terminal::Page::Models(view),
+                ));
+            }
             Some(UiCommand::Attach(args)) => self.attach(&args),
             Some(UiCommand::Detach(n)) => self.detach(n),
             Some(UiCommand::Files) => {

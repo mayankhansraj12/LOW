@@ -12,6 +12,7 @@ mod local_cmd;
 mod mcp_cmd;
 mod print;
 mod sessions_cmd;
+mod settings_cmd;
 mod setup;
 mod trust_prompt;
 mod usage_cmd;
@@ -70,6 +71,15 @@ fn main() -> ExitCode {
     }
     if let Some(Cmd::App { path, dry_run }) = &cli.command {
         return match app_cmd::run(&rt, &cli, &paths, path.as_deref(), *dry_run) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("low: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if let Some(Cmd::Settings(args)) = &cli.command {
+        return match settings_cmd::run(&rt, args.clone(), paths) {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("low: {e:#}");
@@ -136,7 +146,11 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Cmd::Setup) => setup::run(&paths).await,
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | Some(Cmd::App { .. }) | Some(Cmd::Host { .. }) | None => {
+        Some(Cmd::Tui)
+        | Some(Cmd::App { .. })
+        | Some(Cmd::Host { .. })
+        | Some(Cmd::Settings(_))
+        | None => {
             unreachable!("handled in main")
         }
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg).await,

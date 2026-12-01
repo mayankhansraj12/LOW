@@ -682,18 +682,21 @@ pub static ROWS: &[Row] = &[
         ),
         ATTACHED_FILES,
     ),
-    in_group(
-        with_default(
-            row(
-                "attachments.strip_metadata",
-                S::General,
-                "Remove location and camera details from images",
-                BOOL,
-                Store::Config("attachments.strip_metadata"),
+    applies(
+        in_group(
+            with_default(
+                row(
+                    "attachments.strip_metadata",
+                    S::General,
+                    "Remove location and camera details from images",
+                    BOOL,
+                    Store::Config("attachments.strip_metadata"),
+                ),
+                V::Bool(true),
             ),
-            V::Bool(true),
+            ATTACHED_FILES,
         ),
-        ATTACHED_FILES,
+        Applies::Restart,
     ),
     in_group(
         row(
@@ -1163,7 +1166,7 @@ pub static ROWS: &[Row] = &[
             TOKENS,
             Store::Config("context.cloud_max_tokens"),
         ),
-        Applies::NextContext,
+        Applies::Now,
     ),
     applies(
         row(
@@ -2219,6 +2222,24 @@ impl Settings {
             .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
     }
 
+    /// A list as the file in scope has it: config.toml's (with the changes made here) in
+    /// your scope, else the project's own file's, which changes write back to whole.
+    pub fn scope_list(&self, key: &str) -> Vec<String> {
+        if self.scope == Scope::User {
+            return self.list(key);
+        }
+        self.layers
+            .layer(self.scope)
+            .and_then(|l| lookup(&l.values, key))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn list(&self, key: &str) -> Vec<String> {
         self.value(key)
             .and_then(Value::as_array)
@@ -2801,6 +2822,8 @@ pub enum SettingsAction {
     },
     /// "Replace" on a conflict.
     ReplaceShortcut,
+    /// Esc on a conflict: both actions keep their chords, nothing is written.
+    CancelConflict,
     ResetShortcut(Action),
     /// "Reset all…": asks first.
     ResetAllShortcuts,
@@ -3112,6 +3135,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             s.error = None;
             Vec::new()
         }
+        A::CancelConflict => {
+            s.keybindings.conflict = None;
+            Vec::new()
+        }
         A::Draft(field, text) => {
             if let Draft::Rule(list) = &field {
                 s.row_errors.remove(list);
@@ -3330,13 +3357,17 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             fx(SettingsEffect::CheckRule { list, rule })
         }
         A::RemoveRule { list, rule } => {
-            let rules: Vec<String> = s.list(&list).into_iter().filter(|r| *r != rule).collect();
+            let rules: Vec<String> = s
+                .scope_list(&list)
+                .into_iter()
+                .filter(|r| *r != rule)
+                .collect();
             set(m, list, Value::from(rules))
         }
         A::AddFolder => fx(SettingsEffect::PickFolder),
         A::RemoveFolder(path) => {
             let dirs: Vec<String> = s
-                .list("permissions.add_dirs")
+                .scope_list("permissions.add_dirs")
                 .into_iter()
                 .filter(|d| *d != path)
                 .collect();
@@ -3348,7 +3379,7 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
                 return Vec::new();
             }
             s.drafts.remove(&Draft::MemoryFile);
-            let mut files = s.list("memory.files");
+            let mut files = s.scope_list("memory.files");
             if files.contains(&name) {
                 return Vec::new();
             }
@@ -3357,7 +3388,7 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
         }
         A::RemoveMemoryFile(name) => {
             let files: Vec<String> = s
-                .list("memory.files")
+                .scope_list("memory.files")
                 .into_iter()
                 .filter(|f| *f != name)
                 .collect();
@@ -4030,7 +4061,7 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             Ok(()) => {
                 s.row_errors.remove(&list);
                 s.drafts.remove(&Draft::Rule(list.clone()));
-                let mut rules = s.list(&list);
+                let mut rules = s.scope_list(&list);
                 if rules.contains(&rule) {
                     return Vec::new();
                 }
@@ -4043,7 +4074,7 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 return Vec::new();
             };
             let path = path.display().to_string();
-            let mut dirs = s.list("permissions.add_dirs");
+            let mut dirs = s.scope_list("permissions.add_dirs");
             if dirs.contains(&path) {
                 return Vec::new();
             }
@@ -4288,6 +4319,56 @@ mod tests {
                 .unwrap()
                 .contains("next time a model loads")
         );
+    }
+
+    #[test]
+    fn a_rule_added_for_this_project_and_you_lists_only_that_file_s_rules() {
+        let mut m = loaded();
+        m.settings.layers.folder = Some("/work/api".into());
+        m.settings.layers.project = vec![Layer {
+            scope: Scope::ProjectLocal,
+            file: "/work/api/.low/settings.local.toml".into(),
+            values: json!({"permissions": {"allow": ["grep"]}}),
+            trusted: true,
+            error: None,
+        }];
+        act(&mut m, SettingsAction::Scope(Scope::ProjectLocal));
+        assert_eq!(m.settings.scope_list("permissions.allow"), ["grep"]);
+        let fx = out(
+            &mut m,
+            SettingsOutcome::RuleChecked {
+                list: "permissions.allow".into(),
+                rule: "bash(cargo test*)".into(),
+                result: Ok(()),
+            },
+        );
+        // Your own "read" is not copied into the project's file.
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SetIn {
+                scope: Scope::ProjectLocal,
+                key: "permissions.allow".into(),
+                value: json!(["grep", "bash(cargo test*)"]),
+            })]
+        );
+        let fx = act(
+            &mut m,
+            SettingsAction::RemoveRule {
+                list: "permissions.allow".into(),
+                rule: "grep".into(),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SetIn {
+                scope: Scope::ProjectLocal,
+                key: "permissions.allow".into(),
+                value: json!(["bash(cargo test*)"]),
+            })]
+        );
+        // Your scope still reads config.toml.
+        act(&mut m, SettingsAction::Scope(Scope::User));
+        assert_eq!(m.settings.scope_list("permissions.allow"), ["read"]);
     }
 
     #[test]

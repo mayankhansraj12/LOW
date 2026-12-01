@@ -3,5 +3,6 @@
 
 text The model loads a skill when a task matches it.
 text No skills yet. A skill is a folder with a SKILL.md in ~/.config/low/skills, or in a trusted project's .low/skills.
-text A skill that is off is left out of new sessions.
+text A skill that is off is left out from a session's next context.
 button Open the skills folder
+  button Copy

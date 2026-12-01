@@ -767,6 +767,12 @@ impl Ctx {
             Some(UiCommand::Usage(range)) => (SendAction::Usage, Some(range)),
             Some(UiCommand::Skills) => (SendAction::Skills, None),
             Some(UiCommand::Fork) => (SendAction::Fork, None),
+            Some(UiCommand::Settings(words)) => {
+                (SendAction::Settings, (!words.is_empty()).then_some(words))
+            }
+            Some(UiCommand::Models(view)) => {
+                (SendAction::Models, (!view.is_empty()).then_some(view))
+            }
             // The apps attach from the add menu, a drop or a paste (plan-attachments 7.2).
             Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => (
                 SendAction::Note,

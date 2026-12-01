@@ -117,7 +117,7 @@ words! { SHARED:
     SKILLS = "Skills";
     SKILL_YOURS = "Yours · {description}";
     SKILL_PROJECT = "This project's · {description}";
-    SKILL_OFF_NOTE = "A skill that is off is left out of new sessions.";
+    SKILL_OFF_NOTE = "A skill that is off is left out from a session's next context.";
     SKILLS_EMPTY = "No skills yet. A skill is a folder with a SKILL.md in ~/.config/low/skills, or in a trusted project's .low/skills.";
     // Projects.
     NOT_DECIDED = "Not decided yet";

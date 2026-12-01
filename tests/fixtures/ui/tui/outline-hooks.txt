@@ -4,5 +4,6 @@
 text Commands LOW runs before and after tool calls and when a turn ends.
 text No hooks yet. Add one to config.toml, for example:
   text [[hooks.pre_tool_use]]
+    button Copy
 text Add or change hooks in config.toml. See docs/hooks.md.
 button Open config.toml

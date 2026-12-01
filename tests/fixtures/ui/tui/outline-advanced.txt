@@ -3,9 +3,18 @@
 
 heading Files
 button config.toml
+  button Edit
+  button Show in the file manager
+  button Copy
 button The themes folder
+  button Show in the file manager
+  button Copy
 button Sessions
+  button Show in the file manager
+  button Copy
 button Logs
+  button Show in the file manager
+  button Copy
 text credentials.toml
 heading Engine
 text Engine

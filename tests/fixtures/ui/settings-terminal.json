@@ -519,11 +519,11 @@
       "shows": "all"
     },
     "agents.enabled": {
-      "applies": "now",
+      "applies": "next_context",
       "shows": "terminal"
     },
     "agents.local": {
-      "applies": "now",
+      "applies": "next_context",
       "shows": "terminal"
     },
     "agents.max_steps": {
@@ -631,11 +631,11 @@
       "shows": "all"
     },
     "attachments.keep_days": {
-      "applies": "new_sessions",
+      "applies": "restart",
       "shows": "terminal"
     },
     "attachments.max_file_mb": {
-      "applies": "new_sessions",
+      "applies": "restart",
       "shows": "terminal"
     },
     "attachments.pdf": {
@@ -647,7 +647,7 @@
       "shows": "all"
     },
     "attachments.strip_metadata": {
-      "applies": "new_sessions",
+      "applies": "restart",
       "shows": "all"
     },
     "cache.stable_ttl": {
@@ -663,7 +663,7 @@
       "shows": "all"
     },
     "context.cloud_max_tokens": {
-      "applies": "next_context",
+      "applies": "now",
       "shows": "all"
     },
     "context.cloud_result_cap": {
@@ -727,23 +727,23 @@
       "shows": "all"
     },
     "mcp.idle_minutes": {
-      "applies": "now",
+      "applies": "new_sessions",
       "shows": "terminal"
     },
     "mcp.max_tokens_full": {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "shows": "terminal"
     },
     "mcp.max_tokens_lean": {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "shows": "terminal"
     },
     "mcp.max_tools_full": {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "shows": "terminal"
     },
     "mcp.max_tools_lean": {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "shows": "terminal"
     },
     "memory.budget_cloud": {
@@ -907,7 +907,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "new_sessions",
+      "applies": "restart",
       "control": {
         "kind": "number",
         "max": 1024,
@@ -922,7 +922,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "new_sessions",
+      "applies": "restart",
       "control": {
         "kind": "number",
         "max": 3650,
@@ -988,7 +988,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "control": {
         "kind": "number",
         "max": 500,
@@ -1003,7 +1003,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "control": {
         "kind": "number",
         "max": 4294967295,
@@ -1018,7 +1018,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "control": {
         "kind": "number",
         "max": 500,
@@ -1032,7 +1032,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "next_context",
+      "applies": "new_sessions",
       "control": {
         "kind": "number",
         "max": 4294967295,
@@ -1046,7 +1046,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "now",
+      "applies": "new_sessions",
       "control": {
         "kind": "number",
         "max": 1440,
@@ -1061,7 +1061,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "now",
+      "applies": "next_context",
       "control": {
         "kind": "toggle",
         "off": false,
@@ -1075,7 +1075,7 @@
       "shows": "terminal"
     },
     {
-      "applies": "now",
+      "applies": "next_context",
       "control": {
         "kind": "toggle",
         "off": false,

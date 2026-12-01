@@ -7,5 +7,7 @@ text-field Stop an idle model after
 menu-button Port
 text-field Memory kept free for the system
 text Models folder
+  button Open
+  button Copy
 text Hugging Face token
 button Open the model manager

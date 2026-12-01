@@ -4322,6 +4322,18 @@ In low-memory mode the sheet shows text only; an image goes to "Open". Its names
 8.3 ("Preview of {file name}", "Previous", "Next", "Open in the default app", "Close
 preview").
 
+### 6.17 The terminal's settings area
+
+The terminal's own Settings, model manager and Usage, in one full screen: `/settings`
+(`/config`), `/models`, and `low settings` with no session. It uses the apps' reducer and
+words, and adds the 20 rows no app has yet. This section is filled in when the round that
+builds it closes. Two rules hold already:
+
+- A project's shared `.low/settings.toml` is shown and opened in the editor, never written.
+  The screen writes to your config.toml, or to this project's own file for this computer
+  (`.low/settings.local.toml`).
+- In the apps' terminal view, `/settings` and `/models` open the app's own pages.
+
 ## 7. Interaction
 
 ### 7.1 Keyboard map

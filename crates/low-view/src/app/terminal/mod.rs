@@ -1116,7 +1116,8 @@ pub fn search(m: &AppModel, t: &TerminalState, query: &str) -> Vec<Hit> {
 // ---------------------------------------------------------------------------------------
 
 /// The page as an outline (`low_view::outline`'s grammar): one element a line, two spaces
-/// a level, a role and a name. A button is named by its label on the button.
+/// a level, a role and a name. A button is named by its label on the button; an item's
+/// letters are buttons nested under it.
 pub fn outline(items: &[Item]) -> String {
     let mut out = String::new();
     for item in items {
@@ -1129,6 +1130,12 @@ pub fn outline(items: &[Item]) -> String {
         out.push(' ');
         out.push_str(name);
         out.push('\n');
+        for a in &item.acts {
+            out.push_str(&"  ".repeat(usize::from(item.depth) + 1));
+            out.push_str("button ");
+            out.push_str(&a.label);
+            out.push('\n');
+        }
     }
     out
 }

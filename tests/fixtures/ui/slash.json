@@ -32,6 +32,9 @@
   "/unpin",
   "/memory",
   "/skills",
+  "/settings",
+  "/config",
+  "/models",
   "/fork",
   "/attach",
   "/detach",
@@ -61,6 +64,8 @@
   "/rewind",
   "/memory",
   "/skills",
+  "/settings",
+  "/models",
   "/attach",
   "/detach",
   "/files",
@@ -90,6 +95,8 @@
     "/rewind",
     "/memory",
     "/skills",
+    "/settings",
+    "/models",
     "/attach",
     "/detach",
     "/files",
@@ -113,6 +120,7 @@
    "expected": [
     "/mode",
     "/model",
+    "/models",
     "/mouse",
     "/memory"
    ]
@@ -130,7 +138,8 @@
    "query": "MOD",
    "expected": [
     "/mode",
-    "/model"
+    "/model",
+    "/models"
    ]
   },
   {
