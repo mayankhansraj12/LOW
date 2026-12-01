@@ -577,6 +577,9 @@ pub struct RunExtras {
     pub app_events: Option<tokio::sync::mpsc::UnboundedReceiver<low_view::app::AppAction>>,
     /// Does what needs the terminal put aside: the editor, `low setup`.
     pub requests: Option<Box<dyn Requests>>,
+    /// Reads the plan accounts again each time Settings closes: a ChatGPT sign-in or
+    /// sign-out there changes them ([`TuiSession::set_plan_accounts`]).
+    pub plans_again: Option<Box<dyn FnMut() -> Vec<PlanAccount> + Send>>,
 }
 
 /// What the embedder does for the settings area with the terminal put aside (the
@@ -712,6 +715,8 @@ pub async fn run_with(
     }
     let mut app_events = extras.app_events;
     let mut requests = extras.requests;
+    let mut plans_again = extras.plans_again;
+    let mut settings_were_open = false;
     if let Some(board) = clipboard::system() {
         session.set_clipboard(board);
     }
@@ -750,6 +755,15 @@ pub async fn run_with(
     let mut dirty = true;
 
     let result: anyhow::Result<TuiExit> = loop {
+        let settings_open = session.settings_open();
+        if settings_were_open
+            && !settings_open
+            && let Some(read) = plans_again.as_mut()
+        {
+            session.set_plan_accounts(read());
+            dirty = true;
+        }
+        settings_were_open = settings_open;
         if dirty && last_draw.elapsed() >= min_frame {
             if let Err(e) = terminal.draw(|f| session.draw(f)) {
                 break Err(e.into());

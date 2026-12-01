@@ -213,6 +213,15 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                 paths: paths.clone(),
                 host: settings_host.clone(),
             })),
+            // A sign-in in Settings changes them: read again when Settings closes.
+            plans_again: Some(Box::new({
+                let (paths, label, kind) = (paths.clone(), target.label.clone(), target.kind);
+                let plans = plans.clone();
+                move || match config::load_user(&paths) {
+                    Ok(cfg) => plan_accounts_on(&cfg, &paths, &label, kind),
+                    Err(_) => plans.clone(),
+                }
+            })),
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),
@@ -372,6 +381,16 @@ pub fn plan_accounts(
     paths: &Paths,
     target: &low_core::wiring::Target,
 ) -> Vec<PlanAccount> {
+    plan_accounts_on(cfg, paths, &target.label, target.kind)
+}
+
+/// [`plan_accounts`], for the session's model `label` (`provider/model`) of `kind`.
+fn plan_accounts_on(
+    cfg: &config::Config,
+    paths: &Paths,
+    label: &str,
+    kind: low_types::ProviderKind,
+) -> Vec<PlanAccount> {
     let keys = low_core::secrets::Keys::new(paths);
     let mut plans: Vec<PlanAccount> = low_core::settings::account_status(cfg, &keys)
         .into_iter()
@@ -381,8 +400,8 @@ pub fn plan_accounts(
             account: a.label.or(a.email),
         })
         .collect();
-    let provider = target.label.split('/').next().unwrap_or("").to_string();
-    if target.kind == low_types::ProviderKind::OpenAiResponses
+    let provider = label.split('/').next().unwrap_or("").to_string();
+    if kind == low_types::ProviderKind::OpenAiResponses
         && !plans.iter().any(|p| p.provider == provider)
     {
         plans.push(PlanAccount {

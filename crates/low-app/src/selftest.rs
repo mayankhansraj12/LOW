@@ -53,6 +53,12 @@ pub const IDLE_WINDOW: Duration = Duration::from_secs(IDLE_WINDOW_SECS as u64);
 /// Frames this soon after input are counted as caused by it.
 pub const AFTER_INPUT: Duration = Duration::from_millis(250);
 
+/// The driver always asks for its next frame within [`IDLE_WINDOW`]. A window that draws
+/// nothing for [`NUDGE_AFTER`] is brought to the front and asked again; one that draws
+/// nothing for [`STALL_AFTER`] ends the run with a stalled line ([`Watch`]).
+pub const NUDGE_AFTER: Duration = Duration::from_secs(5);
+pub const STALL_AFTER: Duration = Duration::from_secs(30);
+
 /// What the first session is asked.
 pub const MESSAGE: &str = "Show me what LOW can draw.";
 
@@ -487,6 +493,22 @@ impl Driver {
     /// Whether the window may close: the report is written.
     pub fn done(&self) -> bool {
         self.stage == Stage::Done
+    }
+
+    /// Where the run is, for the watchdog's line: a stage, or the case on screen.
+    pub fn at(&self) -> String {
+        match self.stage {
+            Stage::Opening(_) => "opening".into(),
+            Stage::Turn(_) => "turn".into(),
+            Stage::Settle(Next::Workspace, _) | Stage::Hold(Next::Workspace, _) => {
+                "workspace".into()
+            }
+            Stage::Settle(Next::Case(i), _)
+            | Stage::Hold(Next::Case(i), _)
+            | Stage::Prepare { case: i, .. } => self.cases[i].name().into(),
+            Stage::Shadows { .. } => "shadows".into(),
+            Stage::Done => "done".into(),
+        }
     }
 
     /// Call after each frame with how long it took to build.
@@ -1114,6 +1136,77 @@ pub fn paused_download() -> UnfinishedJob {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// The watchdog
+
+/// What the watchdog makes of the time since the driver last saw a frame.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict {
+    Fine,
+    /// No frame for [`NUDGE_AFTER`]: bring the window to the front and ask for a frame.
+    Nudge,
+    /// No frame for [`STALL_AFTER`]: print [`stalled_line`] and end the run.
+    Stalled {
+        at: String,
+        seconds: f64,
+    },
+}
+
+/// The time of the driver's last frame and where the run was, kept for a thread that
+/// watches it: a window the system stops drawing (covered, on another desktop) must not
+/// hang the self-test without a word.
+#[derive(Clone, Debug)]
+pub struct Watch {
+    last: Instant,
+    at: String,
+    nudged: bool,
+}
+
+impl Watch {
+    pub fn new(now: Instant) -> Watch {
+        Watch {
+            last: now,
+            at: "opening".into(),
+            nudged: false,
+        }
+    }
+
+    /// A frame reached the driver, which is now `at`.
+    pub fn progress(&mut self, now: Instant, at: String) {
+        self.last = now;
+        self.at = at;
+        self.nudged = false;
+    }
+
+    pub fn check(&mut self, now: Instant) -> Verdict {
+        let quiet = now.saturating_duration_since(self.last);
+        if quiet >= STALL_AFTER {
+            Verdict::Stalled {
+                at: self.at.clone(),
+                seconds: round1(quiet.as_secs_f64()),
+            }
+        } else if quiet >= NUDGE_AFTER && !self.nudged {
+            self.nudged = true;
+            Verdict::Nudge
+        } else {
+            Verdict::Fine
+        }
+    }
+}
+
+/// The line a stalled run prints instead of its report.
+pub fn stalled_line(at: &str, seconds: f64) -> String {
+    serde_json::json!({
+        "ui": "egui",
+        "ok": false,
+        "stalled": true,
+        "case": at,
+        "seconds": seconds,
+        "problem": format!("the window drew no frame for {seconds} s"),
+    })
+    .to_string()
+}
+
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -1167,6 +1260,31 @@ mod tests {
     fn a_screen_settles_for_at_least_the_motion_tokens_settle_time() {
         let settle_ms = low_view::Tokens::get().motion.settle_ms;
         assert!(SETTLE >= Duration::from_millis(u64::from(settle_ms)));
+    }
+
+    #[test]
+    fn the_watchdog_nudges_once_then_calls_a_quiet_window_stalled() {
+        let t = Instant::now();
+        let mut w = Watch::new(t);
+        assert_eq!(w.check(t + IDLE_WINDOW), Verdict::Fine);
+        assert_eq!(w.check(t + NUDGE_AFTER), Verdict::Nudge);
+        assert_eq!(w.check(t + NUDGE_AFTER * 2), Verdict::Fine);
+        w.progress(t + NUDGE_AFTER * 2, "settings".into());
+        assert_eq!(w.check(t + NUDGE_AFTER * 3), Verdict::Nudge);
+        let late = t + NUDGE_AFTER * 2 + STALL_AFTER;
+        assert_eq!(
+            w.check(late),
+            Verdict::Stalled {
+                at: "settings".into(),
+                seconds: STALL_AFTER.as_secs_f64()
+            }
+        );
+        let line: serde_json::Value =
+            serde_json::from_str(&stalled_line("settings", 30.0)).unwrap();
+        assert_eq!(line["ok"], false);
+        assert_eq!(line["stalled"], true);
+        assert_eq!(line["case"], "settings");
+        assert!(NUDGE_AFTER > IDLE_WINDOW + SETTLE);
     }
 
     #[test]

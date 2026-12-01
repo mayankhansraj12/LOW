@@ -3,6 +3,7 @@
 use crate::effects::Picker;
 use crate::fx_ipc::{self, Raise, Started};
 use crate::persist;
+use crate::selftest::{Verdict, Watch, stalled_line};
 use crate::setup::Setup;
 use crate::shell::{Shell, ShellOptions, ShellParts};
 use anyhow::Context as _;
@@ -200,11 +201,19 @@ fn run_shell(
         raise,
         clipboard: low_tui::clipboard::system(),
     };
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         // The app makes Cut, Copy and Paste from the keys itself (`crate::paste`).
         clipboard_shortcuts: false,
         ..native_options("LOW", size, renderer)
     };
+    if app.self_test.is_some() {
+        // A window the system stops drawing (covered by another, say) stops the self-test,
+        // which counts frames: its window stays in front, and only its window.
+        options.viewport = options
+            .viewport
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_active(true);
+    }
     let result = eframe::run_native("LOW", options, Box::new(move |_cc| Ok(Box::new(app))));
     if !stopped.swap(true, Ordering::SeqCst) {
         rt.block_on(host.shutdown());
@@ -287,6 +296,9 @@ fn self_test(
     ))));
     let report = Arc::new(Mutex::new(None));
     let (render, render_name) = renderer(cfg.app.renderer);
+    let watch = Arc::new(Mutex::new(Watch::new(Instant::now())));
+    let ctx = Arc::new(Mutex::new(None));
+    watchdog(watch.clone(), ctx.clone(), report.clone(), home.clone())?;
     let st = SelfTest {
         driver: crate::selftest::Driver::new(
             process_start,
@@ -296,6 +308,8 @@ fn self_test(
             Box::new(rss_mb),
         ),
         report: report.clone(),
+        watch,
+        ctx,
     };
     let result = run_shell(shell, None, render, rt, host, Some(st), Raise::default());
     let _ = std::fs::remove_dir_all(&home);
@@ -321,6 +335,10 @@ struct SelfTest {
     driver: crate::selftest::Driver,
     /// The report's line and whether it passed.
     report: Arc<Mutex<Option<(String, bool)>>>,
+    /// When a frame last reached the driver, for the watchdog.
+    watch: Arc<Mutex<Watch>>,
+    /// The window's context, once it has drawn, for the watchdog's nudge.
+    ctx: Arc<Mutex<Option<egui::Context>>>,
 }
 
 impl SelfTest {
@@ -328,12 +346,66 @@ impl SelfTest {
         if self.driver.done() {
             return;
         }
+        {
+            let mut slot = self.ctx.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(ctx.clone());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
         self.driver.after_frame(shell, ctx, took);
+        self.watch
+            .lock()
+            .unwrap()
+            .progress(Instant::now(), self.driver.at());
         if let Some(line) = self.driver.finished() {
             let ok = self.driver.report().ok;
             *self.report.lock().unwrap() = Some((line.to_string(), ok));
         }
     }
+}
+
+/// Watch the self-test's window from a thread of its own: a window that draws nothing for
+/// a while is brought to the front and asked for a frame, and one that still draws nothing
+/// ends the run with a stalled line (`selftest::stalled_line`) and exit code 1, never a
+/// silent hang.
+fn watchdog(
+    watch: Arc<Mutex<Watch>>,
+    ctx: Arc<Mutex<Option<egui::Context>>>,
+    report: Arc<Mutex<Option<(String, bool)>>>,
+    home: PathBuf,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("self-test watchdog".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if report.lock().unwrap().is_some() {
+                    return;
+                }
+                let verdict = watch.lock().unwrap().check(Instant::now());
+                match verdict {
+                    Verdict::Fine => {}
+                    Verdict::Nudge => {
+                        if let Some(ctx) = ctx.lock().unwrap().as_ref() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                            ctx.request_repaint();
+                        }
+                    }
+                    Verdict::Stalled { at, seconds } => {
+                        println!("{}", stalled_line(&at, seconds));
+                        eprintln!(
+                            "low-app: the self-test window drew nothing for {seconds} s at {at}"
+                        );
+                        let _ = std::fs::remove_dir_all(&home);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        })
+        .map(|_| ())
 }
 
 const HELP: &str = "LOW: an AI agent harness that runs well on low-end machines.
