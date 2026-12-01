@@ -156,8 +156,6 @@ pub mod names {
     pub const QUOTE_IN_REPLY: &str = "Quote in reply";
     /// A reference chip in prose (a link).
     pub const REFERENCE: &str = "{target}, reference";
-    /// The new-session state's profile choice (a radio group).
-    pub const PROFILE: &str = "Profile";
     /// The transcript's and the sidebar's menu items.
     pub const FORK_FROM_HERE: &str = "Fork from here";
     pub const FORK: &str = "Fork";
@@ -316,7 +314,7 @@ pub mod names {
     pub const FILE_PAGE: &str = "{file name}, page {n}";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 184] = [
+    pub const ALL: [&str; 183] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -446,7 +444,6 @@ pub mod names {
         COPY_REFERENCE_ITEM,
         QUOTE_IN_REPLY,
         REFERENCE,
-        PROFILE,
         FORK_FROM_HERE,
         FORK,
         LOADING,

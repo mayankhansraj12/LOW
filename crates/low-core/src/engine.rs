@@ -71,8 +71,8 @@ pub struct EngineConfig {
     /// folders: config.toml's `add_dirs` only. A project's own `add_dirs` widen the edit
     /// tools' path guard (in `config`) but never the sandbox.
     pub sandbox_roots: Vec<PathBuf>,
-    /// The session's profile (`code` by default), fixed for the epoch: its identity line,
-    /// tools and default mode (KIT makes them count).
+    /// The session's profile (the built-in `low` by default), fixed for the epoch: its
+    /// identity line, tools and default mode (KIT makes them count).
     pub profile: crate::profiles::ProfileSpec,
     /// The skills the session offers, sorted by name: the system prompt's index and the
     /// `skill` tool's (KIT).
@@ -482,6 +482,9 @@ struct Engine {
     /// Notes re-injected verbatim into every new epoch.
     pins: Vec<String>,
     log: Option<crate::session::SessionLog>,
+    /// A new session's log and the records it will start with, while the session is a
+    /// draft (nothing said yet); `None` once it is written, and for a resumed session.
+    draft: Option<(PathBuf, Vec<crate::session::Record>)>,
     /// Marks this process as the session's only writer; released when the engine stops.
     _lock: Option<crate::session::lock::SessionLock>,
     /// Another process has this session open, so nothing here is saved.
@@ -828,9 +831,6 @@ impl Engine {
         let mut perms =
             Permissions::new(&cfg.config.permissions, cfg.mode, &cfg.cwd, cfg.auto_basis);
         perms.add_readable(&session_dir);
-        if let Some(dir) = cfg.profile.edits_only_in() {
-            perms.edits_only_in(std::path::Path::new(dir));
-        }
         if let Some(child) = &extras.child {
             for rule in &child.granted {
                 perms.grant_session(rule.clone());
@@ -879,39 +879,41 @@ impl Engine {
                 (None, None)
             }
         };
-        let mut log = if lock_notice.is_some() {
-            None
-        } else {
+        // A resumed session appends to its log. A new one is a draft: its records wait
+        // here until the user's first message, turn or command, and a session left
+        // before that leaves nothing on disk ([`Record::starts_conversation`]).
+        let model = cfg.model_ref.to_string();
+        let (log, draft) = if lock_notice.is_some() {
+            (None, None)
+        } else if cfg.resume.is_some() {
             match crate::session::SessionLog::open(&log_path) {
-                Ok(l) => Some(l),
+                Ok(mut l) => {
+                    l.write(&crate::session::Record::Resume {
+                        at: now.clone(),
+                        model,
+                    });
+                    (Some(l), None)
+                }
                 Err(e) => {
                     tracing::warn!("sessions will not be saved: {e}");
-                    None
+                    (None, None)
                 }
             }
+        } else {
+            let header = crate::session::Record::Session {
+                v: 1,
+                id: id.clone(),
+                cwd: cfg.cwd.display().to_string(),
+                created: now.clone(),
+                model,
+                low: env!("CARGO_PKG_VERSION").to_string(),
+                // Left out for the built-in, so its log is as before.
+                profile: (cfg.profile.id() != crate::profiles::DEFAULT)
+                    .then(|| cfg.profile.id().to_string()),
+                forked_from: None,
+            };
+            (None, Some((log_path.clone(), vec![header])))
         };
-        if let Some(l) = log.as_mut() {
-            let model = cfg.model_ref.to_string();
-            l.write(&if cfg.resume.is_some() {
-                crate::session::Record::Resume {
-                    at: now.clone(),
-                    model,
-                }
-            } else {
-                crate::session::Record::Session {
-                    v: 1,
-                    id: id.clone(),
-                    cwd: cfg.cwd.display().to_string(),
-                    created: now.clone(),
-                    model,
-                    low: env!("CARGO_PKG_VERSION").to_string(),
-                    // Left out for the default, so a `code` session's log is as before.
-                    profile: (cfg.profile.id() != crate::profiles::DEFAULT)
-                        .then(|| cfg.profile.id().to_string()),
-                    forked_from: None,
-                }
-            });
-        }
         let (book, problems) = crate::pricing::PriceBook::load(&cfg.config, &cfg.paths);
         for p in problems {
             tracing::warn!("{p}");
@@ -964,6 +966,7 @@ impl Engine {
             by_mode: ByMode::default(),
             pins: Vec::new(),
             log,
+            draft,
             _lock: lock,
             lock_notice,
             logged_changes: 0,
@@ -1182,6 +1185,26 @@ impl Engine {
     }
 
     fn log(&mut self, r: crate::session::Record) {
+        if let Some((path, held)) = self.draft.as_mut() {
+            let starts = r.starts_conversation();
+            held.push(r);
+            if !starts {
+                return;
+            }
+            // The first message: the draft becomes a session on disk, its records in order.
+            let path = path.clone();
+            let held = self.draft.take().map(|d| d.1).unwrap_or_default();
+            match crate::session::SessionLog::open(&path) {
+                Ok(mut l) => {
+                    for r in &held {
+                        l.write(r);
+                    }
+                    self.log = Some(l);
+                }
+                Err(e) => tracing::warn!("sessions will not be saved: {e}"),
+            }
+            return;
+        }
         if let Some(l) = self.log.as_mut() {
             l.write(&r);
         }
@@ -1450,7 +1473,7 @@ impl Engine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             inputs: Some(self.inputs()),
-            // `None` is `code`, so a default session's snapshot is as before.
+            // `None` is the built-in, so its snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
                 .then(|| self.cfg.profile.id().to_string()),
             vision: self.caps.as_ref().map(|c| c.vision),
@@ -5670,6 +5693,9 @@ impl Engine {
             return;
         }
         self.shell_runs += 1;
+        self.log(crate::session::Record::Shell {
+            command: command.clone(),
+        });
         let tool: Arc<dyn Tool> = Arc::new(tools::Bash);
         let call = ToolCall {
             id: format!("user-shell-{}", self.shell_runs),
@@ -6921,7 +6947,7 @@ mod tests {
     async fn pins_are_listed_by_number_and_follow_pin_and_unpin() {
         let dir = tmp("pins");
         let cfg = config(
-            Arc::new(MockProvider::new([])),
+            Arc::new(MockProvider::new([MockReply::text("Hi.")])),
             dir.clone(),
             true,
             PermissionMode::Ask,
@@ -6930,6 +6956,9 @@ mod tests {
         let handle = spawn(cfg);
         let (snap, mut rx) = handle.attach().await.unwrap();
         assert!(snap.pins.is_empty());
+        // Said something, so the session is saved and can be resumed.
+        handle.send(Op::user("hi"));
+        run_until_finished(&mut rx, &handle, |_| None).await;
         let pin = |id, text: &str| low_types::Pin {
             id,
             text: text.into(),
@@ -10886,10 +10915,12 @@ mod tests {
                 .is_empty(),
             "a profile without it"
         );
-        let research = crate::profiles::builtin().remove(2);
+        let mut searcher = crate::profiles::ProfileSpec::default();
+        searcher.info.tools = vec!["read".into(), "web_search".into()];
         assert_eq!(
-            engine(&|c| c.profile = research.clone()).server_tools(),
-            search
+            engine(&|c| c.profile = searcher.clone()).server_tools(),
+            search,
+            "a profile that names it"
         );
         // Never local, nor on the ChatGPT plan route by default, whatever the model says it
         // takes.

@@ -421,7 +421,13 @@ fn lines_of(screen: Screen, session: Option<AppState>) -> Vec<Value> {
             &mut out,
             "profiles.list",
             json!({}),
-            json!({"profiles": fixtures::profiles(), "default": "code"}),
+            json!({
+                "profiles": low_core::profiles::builtin()
+                    .into_iter()
+                    .map(|p| p.info)
+                    .collect::<Vec<_>>(),
+                "default": low_core::profiles::DEFAULT,
+            }),
         );
         ask(
             &mut out,

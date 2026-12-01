@@ -226,13 +226,12 @@ enum Screens {
                 app.windowResized(to: 1280)
                 return (AnyView(RootView(model: app)), true)
             })
-        // 11. The finish round's chat (plan-finish FS-8): the new-session state with the
-        // profile choice (the start of a session in api-server, until MAC-SESSION draws the
-        // choice), and the composer with its queued row (an image chip joins it with
-        // MAC-SESSION). The providers page is `mac-settings-providers` above.
+        // 11. The finish round's chat (plan-finish FS-8): the "Start a session in
+        // api-server" state, which asks for nothing but New session, and the composer with
+        // its queued row (an image chip joins it with MAC-SESSION). The providers page is
+        // `mac-settings-providers` above.
         main("mac-new-session") { app in
             app.window.setInspector(false)
-            app.newProfile = "general"
             await app.select(nil)
         }
         main("mac-composer-queued") { $0.window.setInspector(false) }

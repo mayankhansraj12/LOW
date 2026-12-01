@@ -73,6 +73,10 @@ pub struct OpenRow {
     pub live: bool,
     /// Its title as soon as the first message is sent (before the saved list has it).
     pub title: Option<String>,
+    /// A new session with nothing said in it yet: nothing of it is saved, and leaving it
+    /// (another session, New session elsewhere, closing, quitting) discards it. The first
+    /// message, command or turn makes it a session ([`SessionFacts::talked`]).
+    pub draft: bool,
 }
 
 /// What a toast's one button does.
@@ -171,6 +175,9 @@ pub struct SessionFacts {
     pub todos_done: usize,
     /// The session's permission mode (the status's `mode`).
     pub mode: PermissionMode,
+    /// Something was said in it: a message, a turn, a command the user ran. A draft is a
+    /// session from then on.
+    pub talked: bool,
 }
 
 impl SessionFacts {
@@ -186,6 +193,14 @@ impl SessionFacts {
                 .filter(|t| t.status == TodoStatus::Done)
                 .count(),
             mode: state.mode,
+            talked: state.busy
+                || state.stats.turns > 0
+                || state.cells.iter().any(|c| {
+                    c.kind == crate::state::CellKind::User
+                        || c.call
+                            .as_deref()
+                            .is_some_and(|k| k.starts_with("user-shell-"))
+                }),
         }
     }
 
@@ -318,12 +333,6 @@ pub struct AppModel {
     pub has_model: bool,
     /// The model for new sessions (`--model`); `None` = the configured default.
     pub new_session_model: Option<String>,
-    /// The profiles a session can start with (`Host::profiles`), built-ins first.
-    pub profiles: Vec<low_types::ProfileInfo>,
-    /// The configured default profile's id (`[profiles] default`).
-    pub default_profile: String,
-    /// The profile the next new session starts with; `None` is the default.
-    pub new_session_profile: Option<String>,
     /// The skills last read, and for which project (`None`: the user's own only).
     pub skills: Vec<low_types::SkillInfo>,
     pub skills_project: Option<ProjectId>,
@@ -404,9 +413,6 @@ impl AppModel {
             first_message: None,
             has_model,
             new_session_model: None,
-            profiles: Vec::new(),
-            default_profile: "code".into(),
-            new_session_profile: None,
             skills: Vec::new(),
             skills_project: None,
             model_plan: None,
@@ -450,6 +456,7 @@ impl AppModel {
                     model: String::new(),
                     live: false,
                     title: None,
+                    draft: false,
                 });
             }
             if let Some(v) = saved.views.get(&r.id) {
@@ -464,11 +471,7 @@ impl AppModel {
             .active
             .clone()
             .filter(|a| self.open.iter().any(|o| &o.id == a));
-        let mut fx = vec![
-            Effect::LoadProjects,
-            Effect::LoadModelRows,
-            Effect::LoadProfiles,
-        ];
+        let mut fx = vec![Effect::LoadProjects, Effect::LoadModelRows];
         if self.route == Route::Workspace
             && let Some(row) = self.active_row().cloned()
         {
@@ -479,9 +482,14 @@ impl AppModel {
 
     /// What `app.toml` should contain now.
     pub fn saved(&self) -> SavedState {
+        // A draft is not kept: quitting discards it.
+        let kept = || self.open.iter().filter(|o| !o.draft);
         SavedState {
             v: STATE_VERSION,
-            active: self.active.clone(),
+            active: self
+                .active
+                .clone()
+                .filter(|a| self.open_row(a).is_some_and(|o| !o.draft)),
             collapsed: self.collapsed.iter().cloned().collect(),
             recent: self.recent.clone(),
             window: self.layout.window,
@@ -489,25 +497,19 @@ impl AppModel {
             sidebar: self.layout.sidebar,
             inspector: self.layout.inspector,
             review: self.review.prefs,
-            views: self
-                .open
-                .iter()
+            views: kept()
                 .filter_map(|o| {
                     let v = self.view(&o.id);
                     (v != ViewMode::Rich).then(|| (o.id.clone(), v))
                 })
                 .collect(),
-            kept: self
-                .open
-                .iter()
+            kept: kept()
                 .filter_map(|o| {
                     let r = self.review.of(&o.id).filter(|r| !r.kept.is_empty())?;
                     Some((o.id.clone(), r.kept.iter().cloned().collect()))
                 })
                 .collect(),
-            open: self
-                .open
-                .iter()
+            open: kept()
                 .map(|o| OpenRef {
                     project: o.project.clone(),
                     id: o.id.clone(),
@@ -536,6 +538,11 @@ impl AppModel {
 
     pub fn active_row(&self) -> Option<&OpenRow> {
         self.active.as_ref().and_then(|a| self.open_row(a))
+    }
+
+    /// Whether the session is a draft: new, with nothing said in it ([`OpenRow::draft`]).
+    pub fn is_draft(&self, id: &SessionId) -> bool {
+        self.open_row(id).is_some_and(|o| o.draft)
     }
 
     pub fn is_live(&self, id: &SessionId) -> bool {

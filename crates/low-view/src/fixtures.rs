@@ -31,7 +31,7 @@ use low_types::{
     SessionMeta, SessionStats, SessionStatus, Snapshot, Todo, TodoStatus, ToolCall, ToolKind,
     ToolSummary, TranscriptItem, UnfinishedJob,
 };
-use low_types::{JobEvent, LoadParts, LoadStage, ProfileInfo, QueueId, QueuedMessage, UsageTotals};
+use low_types::{JobEvent, LoadParts, LoadStage, QueueId, QueuedMessage, UsageTotals};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -216,20 +216,15 @@ pub fn saved(project: &ProjectId) -> Vec<Saved> {
             ),
         ],
         NOTES_SITE => vec![
-            // A general session (plan-frontier 3.3): its profile is in its listing.
-            {
-                let mut r = row(
-                    "20261126-0920-f5t1wd",
-                    "Draft the 0.4 changelog",
-                    "local/granite-4.2-8b",
-                    2,
-                    DAY,
-                    SessionStatus::Failed,
-                    Some("model ran out of memory"),
-                );
-                r.meta.profile = Some("general".into());
-                r
-            },
+            row(
+                "20261126-0920-f5t1wd",
+                "Draft the 0.4 changelog",
+                "local/granite-4.2-8b",
+                2,
+                DAY,
+                SessionStatus::Failed,
+                Some("model ran out of memory"),
+            ),
             row(
                 "20261124-1010-d8w3nc",
                 "Check for dead links",
@@ -390,32 +385,6 @@ pub fn download_progress() -> JobEvent {
         note: String::new(),
         rate: Some(14_680_064),
     }
-}
-
-/// The profiles `profiles.list` gives: the three built-in ones.
-pub fn profiles() -> Vec<ProfileInfo> {
-    [
-        (
-            "code",
-            "Code",
-            "LOW, an AI coding assistant that works in the user's project",
-        ),
-        (
-            "general",
-            "General",
-            "Works with the files in this folder: documents, data, notes and scripts",
-        ),
-        ("research", "Research", "Find, read, compare and cite"),
-    ]
-    .map(|(id, name, about)| ProfileInfo {
-        id: id.into(),
-        name: name.into(),
-        about: about.into(),
-        builtin: true,
-        default_mode: None,
-        tools: Vec::new(),
-    })
-    .to_vec()
 }
 
 /// A week's totals with the turns they took, for the "per turn" words (L-07).
@@ -1253,10 +1222,6 @@ pub fn screen(screen: Screen) -> ScreenState {
         };
     }
     m.apply(AppAction::Done(Outcome::Projects(projects())));
-    m.apply(AppAction::Done(Outcome::Profiles {
-        profiles: profiles(),
-        default: "code".into(),
-    }));
     for p in projects() {
         m.apply(AppAction::Done(Outcome::Sessions {
             project: p.id.clone(),

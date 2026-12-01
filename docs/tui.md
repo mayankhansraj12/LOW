@@ -186,7 +186,8 @@ The to-do line under the transcript ends with `…` when its steps do not fit th
 - `/skills` lists the skills the session offers ([skills.md](skills.md)).
 - `/fork` copies the session as saved so far into a new one; `low --resume ID` opens it.
   `low sessions fork ID [--at ITEM]` does the same from the command line.
-- `low --profile research` starts a session of another profile ([profiles.md](profiles.md)).
+- `low --profile <id>` starts a session as a profile of your own, an advanced option
+  ([profiles.md](profiles.md)); LOW's own works for every task.
 
 ## Attached files
 

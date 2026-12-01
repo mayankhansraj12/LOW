@@ -5,14 +5,12 @@
 //! hints in `small` `text_muted`.
 //!
 //! Under the model line, while the session's local model loads, its load sequence
-//! (`loadbar`, ui-spec.md 5.10); and below the card the profile choice (5.17, F5-03): a
-//! segmented control "Profile" of Code, General, Research and the user's own, on the
-//! session's profile. Choosing another starts the new session over in that profile (the
-//! profile is fixed once the first message is sent).
+//! (`loadbar`, ui-spec.md 5.10). Nothing else asks for a choice: LOW works the same for
+//! every task, and the composer below is ready to type.
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Fit, Look, Type};
-use crate::ui::widgets::{Card, LoadSequence, Segmented, focus_ring_inside, state};
+use crate::ui::widgets::{Card, LoadSequence, focus_ring_inside, state};
 use egui::{Align, Context, Id, Key, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use low_types::ContextMeter;
 
@@ -56,10 +54,6 @@ pub const HINTS: &str = "@ mentions a file · / lists commands · # remembers a 
 /// What the new-session state shows beyond the project and model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extras {
-    /// The profiles to choose from, as `(id, name)`; none or one: no choice is shown.
-    pub profiles: Vec<(String, String)>,
-    /// The session's profile among them.
-    pub chosen: usize,
     /// The session's local model loads: its load sequence.
     pub loading: Option<Load>,
 }
@@ -91,24 +85,6 @@ impl Load {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub suggestion: Option<Suggestion>,
-    /// Another profile was chosen: its id.
-    pub profile: Option<String>,
-}
-
-/// The profiles to choose from in the order the host lists them, and the place of the
-/// session's own (`None` is the default's).
-pub fn profile_choice(
-    profiles: &[low_types::ProfileInfo],
-    session: Option<&str>,
-    default: &str,
-) -> (Vec<(String, String)>, usize) {
-    let list: Vec<(String, String)> = profiles
-        .iter()
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .collect();
-    let want = session.unwrap_or(default);
-    let chosen = list.iter().position(|(id, _)| id == want).unwrap_or(0);
-    (list, chosen)
 }
 
 const BLOCK_W: f32 = 520.0;
@@ -172,11 +148,6 @@ fn height(ctx: &Context, look: &Look, title: &str, width: f32, extras: &Extras) 
         + 2.0 * t.stroke.hairline
         + t.space.sp12
         + look.line(Type::Small)
-        + if extras.profiles.len() > 1 {
-            t.space.sp16 + look.size.control
-        } else {
-            0.0
-        }
         + if extras.loading.is_some() {
             t.space.sp8 + LOAD_H
         } else {
@@ -187,8 +158,7 @@ fn height(ctx: &Context, look: &Look, title: &str, width: f32, extras: &Extras) 
 /// The room the load sequence takes in the block.
 const LOAD_H: f32 = 28.0;
 
-/// Draw the new-session state centred in `area`. Returns the suggestion clicked and the
-/// profile chosen.
+/// Draw the new-session state centred in `area`. Returns the suggestion clicked.
 pub fn show(
     ui: &mut Ui,
     area: Rect,
@@ -283,24 +253,7 @@ pub fn show(
     });
     ui.add_space(t.space.sp12);
     centred(&mut ui, HINTS, Type::Small, c.text_muted);
-    let mut profile = None;
-    if extras.profiles.len() > 1 {
-        ui.add_space(t.space.sp16);
-        let mut k = extras.chosen;
-        let names: Vec<&str> = extras.profiles.iter().map(|(_, n)| n.as_str()).collect();
-        let r = ui.add(Segmented::new(
-            crate::ui::a11y::names::PROFILE,
-            &mut k,
-            names.iter(),
-        ));
-        if r.changed() && k != extras.chosen {
-            profile = extras.profiles.get(k).map(|(id, _)| id.clone());
-        }
-    }
-    Outcome {
-        suggestion: chosen,
-        profile,
-    }
+    Outcome { suggestion: chosen }
 }
 
 #[cfg(test)]
@@ -325,27 +278,5 @@ mod tests {
         assert_eq!(model_line("mock/demo", &meter), "demo · Mock");
         assert_eq!(project_name("/Users/demo/code/api-server/"), "api-server");
         assert_eq!(project_name("C:\\code\\notes"), "notes");
-    }
-
-    #[test]
-    fn the_profile_choice_is_on_the_sessions_profile() {
-        let p = |id: &str, name: &str| low_types::ProfileInfo {
-            id: id.into(),
-            name: name.into(),
-            about: String::new(),
-            builtin: true,
-            default_mode: None,
-            tools: Vec::new(),
-        };
-        let list = [
-            p("code", "Code"),
-            p("general", "General"),
-            p("research", "Research"),
-        ];
-        let (shown, k) = profile_choice(&list, None, "code");
-        assert_eq!(shown.len(), 3);
-        assert_eq!(k, 0, "no profile is the default's");
-        assert_eq!(profile_choice(&list, Some("research"), "code").1, 2);
-        assert_eq!(profile_choice(&list, None, "general").1, 1);
     }
 }

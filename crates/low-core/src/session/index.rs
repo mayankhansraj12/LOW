@@ -17,7 +17,13 @@ struct Entry {
     mtime: i64,
     cwd: String,
     meta: SessionMeta,
+    /// No conversation in it ([`super::LoadedSession::is_empty`]): not listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    empty: bool,
 }
+
+/// The index's format: 2 since empty sessions are left out (every log is read again once).
+const VERSION: u32 = 2;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct IndexFile {
@@ -45,8 +51,19 @@ fn stamp(path: &Path) -> Option<(u64, i64)> {
     Some((md.len(), mtime))
 }
 
+/// A log's entry. A session opened and left before drafts existed (a header, nothing
+/// said) is not listed, and its files go when nothing else is in it and no process has it
+/// open: `None` then.
 fn summarise(path: &Path, size: u64, mtime: i64) -> Option<Entry> {
     let s = super::load(path).ok()?;
+    if s.is_empty() && !s.content && !super::lock::open_anywhere(path) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(super::lock::lock_path(path));
+        if let Some(dir) = path.file_stem().map(|stem| path.with_file_name(stem)) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        return None;
+    }
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let id = s
         .info
@@ -59,7 +76,11 @@ fn summarise(path: &Path, size: u64, mtime: i64) -> Option<Entry> {
         cwd: s.info.as_ref().map(|i| i.cwd.clone()).unwrap_or_default(),
         meta: SessionMeta {
             forked_from: s.forked_from.clone(),
-            profile: s.profile.clone(),
+            // An earlier version's built-in is the one built-in: no profile to show.
+            profile: s
+                .profile
+                .clone()
+                .filter(|p| crate::profiles::canonical(p) != crate::profiles::DEFAULT),
             title: s.title(),
             model: s.model.clone(),
             turns: s.items.iter().filter(|i| i.origin == Origin::User).count() as u32,
@@ -67,6 +88,7 @@ fn summarise(path: &Path, size: u64, mtime: i64) -> Option<Entry> {
             cost_usd: s.stats.cost_usd,
             id,
         },
+        empty: s.is_empty(),
     })
 }
 
@@ -76,9 +98,9 @@ impl SessionIndex {
         let data = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str::<IndexFile>(&t).ok())
-            .filter(|d| d.v == 1)
+            .filter(|d| d.v == VERSION)
             .unwrap_or(IndexFile {
-                v: 1,
+                v: VERSION,
                 ..Default::default()
             });
         Self {
@@ -95,8 +117,9 @@ impl SessionIndex {
         self.renamed.insert(log.to_path_buf(), title.to_string());
     }
 
-    /// The sessions saved for a project folder (`<state>/sessions/<key>/`), newest first.
-    /// Only logs that changed since the last call are read.
+    /// The sessions saved for a project folder (`<state>/sessions/<key>/`), newest first,
+    /// without those with no conversation in them. Only logs that changed since the last
+    /// call are read.
     pub fn project(&mut self, project_dir: &Path) -> Vec<SessionMeta> {
         let mut seen = Vec::new();
         if let Ok(rd) = std::fs::read_dir(project_dir) {
@@ -113,12 +136,19 @@ impl SessionIndex {
                     .entries
                     .get(&path)
                     .is_some_and(|en| en.size == size && en.mtime == mtime);
-                if !fresh && let Some(entry) = summarise(&path, size, mtime) {
-                    if self.renamed.get(&path) == Some(&entry.meta.title) {
-                        self.renamed.remove(&path);
+                if !fresh {
+                    match summarise(&path, size, mtime) {
+                        Some(entry) => {
+                            if self.renamed.get(&path) == Some(&entry.meta.title) {
+                                self.renamed.remove(&path);
+                            }
+                            self.data.entries.insert(path.clone(), entry);
+                            self.dirty = true;
+                        }
+                        // Pruned: an empty session's files are gone.
+                        None if !path.exists() => continue,
+                        None => {}
                     }
-                    self.data.entries.insert(path.clone(), entry);
-                    self.dirty = true;
                 }
                 seen.push(path);
             }
@@ -139,7 +169,7 @@ impl SessionIndex {
             .data
             .entries
             .iter()
-            .filter(|(p, _)| p.parent() == Some(project_dir))
+            .filter(|(p, e)| p.parent() == Some(project_dir) && !e.empty)
             .map(|(p, e)| {
                 let mut meta = e.meta.clone();
                 if let Some(title) = self.renamed.get(p) {
@@ -248,6 +278,65 @@ mod tests {
         let list = again.project(&dir);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "add a test");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn header(dir: &Path, id: &str) -> (PathBuf, SessionLog) {
+        let path = dir.join(format!("{id}.jsonl"));
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::Session {
+            forked_from: None,
+            profile: None,
+            v: 1,
+            id: SessionId(id.into()),
+            cwd: "/projects/demo".into(),
+            created: "2026-11-27 10:00".into(),
+            model: "mock/demo".into(),
+            low: "0.1.0".into(),
+        });
+        (path, log)
+    }
+
+    #[test]
+    fn sessions_with_nothing_said_are_not_listed_and_bare_ones_are_pruned() {
+        let home = std::env::temp_dir().join(format!("low-index-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let dir = paths.sessions_dir().join("-projects-demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_session(&dir, "talked", "fix the parser");
+        // Opened and left by an earlier version: a header and a model switch.
+        let (bare, mut log) = header(&dir, "bare");
+        log.write(&Record::Resume {
+            at: "2026-11-27 10:01".into(),
+            model: "mock/other".into(),
+        });
+        std::fs::create_dir_all(dir.join("bare/spill")).unwrap();
+        // Nothing said, but a pin: hidden, and kept.
+        let (pinned, mut log) = header(&dir, "pinned");
+        log.write(&Record::Pins {
+            pins: vec!["note".into()],
+        });
+        // A command the user ran: a conversation.
+        let (_, mut log) = header(&dir, "shell");
+        log.write(&Record::Shell {
+            command: "ls".into(),
+        });
+        // Bare, but open in a live process: kept.
+        let (held, _) = header(&dir, "held");
+        std::fs::write(
+            crate::session::lock::lock_path(&held),
+            format!(r#"{{"pid":{},"owner":"app"}}"#, std::process::id()),
+        )
+        .unwrap();
+
+        let mut idx = SessionIndex::open(&paths);
+        let mut ids: Vec<String> = idx.project(&dir).into_iter().map(|m| m.id.0).collect();
+        ids.sort();
+        assert_eq!(ids, ["shell", "talked"]);
+        assert!(!bare.exists() && !dir.join("bare").exists(), "pruned");
+        assert!(pinned.exists() && held.exists(), "kept");
+        assert_eq!(crate::session::list(&dir).len(), 2, "`low sessions` agrees");
         let _ = std::fs::remove_dir_all(&home);
     }
 

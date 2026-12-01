@@ -310,15 +310,17 @@ fn seed(home: &Home, root: &str) -> String {
         r["project"] = json!(project);
         sink.record(&record(r));
     }
-    // Its log, with its title, in the project LOW lists.
+    // Its log, with a command the user ran (lists leave out a session with nothing said
+    // in it) and its title, in the project LOW lists.
     let key = low_core::engine::project_key(std::path::Path::new(&project));
     let sessions = home.paths.sessions_dir().join(&key);
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(
         sessions.join("20261129-0915-k3f9aq.jsonl"),
         format!(
-            "{}\n{}\n",
+            "{}\n{}\n{}\n",
             session_line("20261129-0915-k3f9aq", &project),
+            json!({"t":"shell","command":"cargo test"}),
             json!({"t":"title","title":"Why does the parser reject 007?"})
         ),
     )

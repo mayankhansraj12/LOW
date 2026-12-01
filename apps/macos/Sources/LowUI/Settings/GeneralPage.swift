@@ -21,8 +21,6 @@ struct GeneralPage: View {
             CardDivider()
             CatalogRow(model, "app.on_start")
             CardDivider()
-            CatalogRow(model, "profiles.default")
-            CardDivider()
             CatalogRow(model, "tools.web_search")
             CardDivider()
             CatalogRow(model, "app.send_key")

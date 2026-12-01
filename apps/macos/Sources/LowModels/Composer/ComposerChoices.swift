@@ -95,23 +95,6 @@ public enum ComposerModes {
     public static let footnote = "Shift+Tab cycles"
 }
 
-// MARK: - Profiles
-
-/// The words of the new-session state's profile choice (5.17, F5-03).
-public enum ProfileWords {
-    /// The built-in default's id: a status without a profile is this one.
-    public static let code = "code"
-
-    /// A profile's name for its segment: the host's name, else its id with a capital.
-    public static func name(_ profile: ProfileInfo) -> String {
-        if !profile.name.isEmpty { return profile.name }
-        return profile.id.prefix(1).uppercased() + profile.id.dropFirst()
-    }
-
-    /// The choice draws as a segmented control up to this many profiles, else a picker.
-    public static let segmentsAtMost = 4
-}
-
 // MARK: - Reasoning effort
 
 /// The dot before a mode's label.

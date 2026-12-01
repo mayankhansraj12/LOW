@@ -25,7 +25,8 @@ pub enum Record {
         created: String,
         model: String,
         low: String,
-        /// The session's profile; left out for `code` and by older versions.
+        /// The session's profile; left out for the built-in and by older versions. An
+        /// earlier version's built-in id (`code`, `general`, `research`) is the built-in.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
         /// The session this one was forked from (`sessions.fork`).
@@ -108,6 +109,25 @@ pub enum Record {
     CacheKey {
         seed: String,
     },
+    /// The user ran a command of their own (`!cargo test`). Its output is not kept: the
+    /// record says the session has more than its header ([`LoadedSession::is_empty`]).
+    /// Older readers skip this record.
+    Shell {
+        command: String,
+    },
+}
+
+impl Record {
+    /// Whether this record is the user's own part of a conversation: a message they sent
+    /// (or a file it mentioned), a turn that ran, a command they ran. A new session is a
+    /// draft, kept in memory, until the first of them; then it is written and listed.
+    pub fn starts_conversation(&self) -> bool {
+        match self {
+            Record::Item { item } => matches!(item.origin, Origin::User | Origin::Mention),
+            Record::Turn { .. } | Record::Shell { .. } => true,
+            _ => false,
+        }
+    }
 }
 
 pub struct SessionLog {
@@ -169,15 +189,31 @@ pub struct LoadedSession {
     pub allowed: Vec<String>,
     /// The highest request number of its [`Record::Usage`] records: the next one is above.
     pub usage_seq: u32,
-    /// The profile its header names; `None` is `code`.
+    /// The profile its header names; `None` is the built-in, as is an earlier version's
+    /// built-in id ([`crate::profiles::canonical`]).
     pub profile: Option<String>,
     /// The session it was forked from, as its header says.
     pub forked_from: Option<SessionId>,
     /// The prompt-cache seed ([`Record::CacheKey`]); `None` is the session's id.
     pub cache_seed: Option<String>,
+    /// Commands the user ran ([`Record::Shell`]).
+    pub shell_runs: u32,
+    /// It has a record beyond its header, a model switch and an epoch's start.
+    pub content: bool,
 }
 
 impl LoadedSession {
+    /// No conversation: no message from the user, no turn, no command they ran. Lists
+    /// leave such a session out (a session opened and left before 0.x's drafts).
+    pub fn is_empty(&self) -> bool {
+        self.shell_runs == 0
+            && self.stats.turns == 0
+            && !self
+                .items
+                .iter()
+                .any(|i| matches!(i.origin, Origin::User | Origin::Mention))
+    }
+
     pub fn title(&self) -> String {
         self.info
             .as_ref()
@@ -218,6 +254,15 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
         let Ok(rec) = serde_json::from_str::<Record>(&line) else {
             continue;
         };
+        if !matches!(
+            rec,
+            Record::Session { .. }
+                | Record::Resume { .. }
+                | Record::Epoch { .. }
+                | Record::CacheKey { .. }
+        ) {
+            s.content = true;
+        }
         match rec {
             Record::Session {
                 id,
@@ -309,6 +354,7 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 }
             }
             Record::CacheKey { seed } => s.cache_seed = Some(seed),
+            Record::Shell { .. } => s.shell_runs += 1,
             Record::Usage { r } => {
                 s.usage_seq = s.usage_seq.max(r.seq);
                 // A `/compact` outside a turn is in no `Record::Turn`.
@@ -330,7 +376,8 @@ pub struct SessionSummary {
     pub turns: u32,
 }
 
-/// Sessions for a project directory, newest first.
+/// Sessions for a project directory, newest first, without those with nothing said in them
+/// ([`LoadedSession::is_empty`]).
 pub fn list(project_dir: &Path) -> Vec<SessionSummary> {
     let Ok(rd) = std::fs::read_dir(project_dir) else {
         return Vec::new();
@@ -341,7 +388,7 @@ pub fn list(project_dir: &Path) -> Vec<SessionSummary> {
         .filter_map(|e| {
             let path = e.path();
             let modified = e.metadata().ok()?.modified().ok()?;
-            let loaded = load(&path).ok()?;
+            let loaded = load(&path).ok().filter(|l| !l.is_empty())?;
             Some(SessionSummary {
                 id: path.file_stem()?.to_string_lossy().into_owned(),
                 title: loaded.title(),

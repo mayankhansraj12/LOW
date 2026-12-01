@@ -531,8 +531,9 @@ pub struct SessionOptions {
     /// The project is trusted, so its own rules (`.low/settings.toml`) apply. `None`: as
     /// the project list says, so the terminal and the app agree.
     pub trusted: Option<bool>,
-    /// The profile to run with (`--profile`, the new-session state); `None` is the resumed
-    /// log's, else `[profiles] default`. A name no profile has falls back to `code`.
+    /// The profile to run with (`--profile`); `None` is the resumed log's, else
+    /// `[profiles] default`. A name no profile has falls back to the built-in, and an
+    /// earlier version's built-in id (`code`, `general`, `research`) is it.
     pub profile: Option<String>,
 }
 
@@ -557,7 +558,8 @@ impl SessionOptions {
 }
 
 /// The profile a session runs with: the one asked for, else the resumed log's, else
-/// `[profiles] default`; `code` when none of them names a profile there is.
+/// `[profiles] default`; the built-in when none of them names a profile there is. An
+/// earlier version's built-in id is the built-in, quietly ([`crate::profiles::find`]).
 pub fn session_profile(
     asked: Option<&str>,
     resumed: Option<&str>,
@@ -606,8 +608,8 @@ pub fn engine_config(
             config.permissions.allow.push(rule.clone());
         }
     }
-    // A profile's default mode (Research: plan, General: ask) comes before config.toml's;
-    // a mode asked for on the command line or by the app wins over both.
+    // A user profile's default mode comes before config.toml's; a mode asked for on the
+    // command line or by the app wins over both.
     let resumed = resume.as_ref().and_then(|r| r.profile.as_deref());
     let profile = session_profile(opts.profile.as_deref(), resumed, &config, paths);
     let mode = opts
@@ -806,19 +808,50 @@ mod tests {
             |k| (k == "LOW_HOME").then(|| home.join("low")),
             Some(home.clone()),
         );
+        let profiles = crate::profiles::dir(&paths);
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("careful.toml"), "default_mode = \"plan\"\n").unwrap();
         let cfg = Config::default();
+        let careful = SessionOptions {
+            profile: Some("careful".into()),
+            ..SessionOptions::new(dir.clone())
+        };
+        let ec = engine_config(&careful, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::Plan, "its own mode");
+        assert_eq!(ec.profile.id(), "careful");
+        let asked = SessionOptions {
+            mode: Some(PermissionMode::AcceptEdits),
+            ..careful
+        };
+        let ec = engine_config(&asked, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AcceptEdits, "the flag wins");
+        // Research of earlier versions is the one built-in, in the user's mode.
         let research = SessionOptions {
             profile: Some("research".into()),
             ..SessionOptions::new(dir.clone())
         };
         let ec = engine_config(&research, &cfg, &paths, &mock_target(), None).unwrap();
-        assert_eq!(ec.mode, PermissionMode::Plan, "research starts in plan");
-        let asked = SessionOptions {
-            mode: Some(PermissionMode::AcceptEdits),
-            ..research
-        };
-        let ec = engine_config(&asked, &cfg, &paths, &mock_target(), None).unwrap();
-        assert_eq!(ec.mode, PermissionMode::AcceptEdits, "the flag wins");
+        assert_eq!(ec.profile, crate::profiles::ProfileSpec::default());
+        assert_eq!(ec.mode, cfg.permissions.default_mode);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_earlier_built_in_id_anywhere_is_the_one_built_in() {
+        let home = std::env::temp_dir().join(format!("low-wiring-legacy-{}", fastrand::u32(..)));
+        let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let builtin = crate::profiles::ProfileSpec::default();
+        let mut cfg = Config::default();
+        for id in ["code", "general", "research"] {
+            // Asked for (`--profile`), a resumed log's, and `[profiles] default`.
+            assert_eq!(session_profile(Some(id), None, &cfg, &paths), builtin);
+            assert_eq!(session_profile(None, Some(id), &cfg, &paths), builtin);
+            cfg.profiles.default = id.into();
+            assert_eq!(session_profile(None, None, &cfg, &paths), builtin);
+        }
+        // A config that names a profile that is gone falls back to it too.
+        cfg.profiles.default = "gone".into();
+        assert_eq!(session_profile(None, None, &cfg, &paths), builtin);
         let _ = std::fs::remove_dir_all(&home);
     }
 

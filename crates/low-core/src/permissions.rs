@@ -370,9 +370,6 @@ pub struct Permissions {
     roots: Vec<PathBuf>,
     /// LOW's own state directory (spill files) is readable.
     extra_readable: Vec<PathBuf>,
-    /// The one folder edits may go to, in every mode, and where plan mode lets them
-    /// through: the Research profile's notes ([`Permissions::edits_only_in`]).
-    edits_in: Option<PathBuf>,
 }
 
 impl Permissions {
@@ -397,14 +394,7 @@ impl Permissions {
             workspace,
             roots,
             extra_readable: Vec::new(),
-            edits_in: None,
         }
-    }
-
-    /// Edits go only under `dir` (relative to the workspace), whatever the mode; there,
-    /// plan mode allows them too, and the other modes decide as usual.
-    pub fn edits_only_in(&mut self, dir: &Path) {
-        self.edits_in = Some(self.workspace.join(dir));
     }
 
     pub fn add_readable(&mut self, dir: &Path) {
@@ -561,20 +551,6 @@ impl Permissions {
                             self.workspace.display()
                         ),
                     };
-                }
-                if let Some(dir) = &self.edits_in {
-                    if let Some(p) = paths.iter().find(|p| !p.starts_with(dir)) {
-                        return Verdict::Deny {
-                            reason: format!(
-                                "{} is outside {}: this session's profile writes only there",
-                                p.display(),
-                                dir.display()
-                            ),
-                        };
-                    }
-                    if mode == PermissionMode::Plan {
-                        return Verdict::Allow;
-                    }
                 }
                 if mode == PermissionMode::Plan {
                     return Verdict::Deny {

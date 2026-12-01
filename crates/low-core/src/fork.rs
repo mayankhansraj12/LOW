@@ -365,7 +365,7 @@ mod tests {
                 created: "2026-11-30 10:00".into(),
                 model: "anthropic/claude-opus-5-5".into(),
                 low: "0.1.0".into(),
-                profile: Some("research".into()),
+                profile: Some("writer".into()),
                 forked_from: None,
             },
         );
@@ -458,7 +458,7 @@ mod tests {
         let meta = fork_log(&log, Some(ItemId(4))).unwrap();
         assert_ne!(meta.id.0, "p1");
         assert_eq!(meta.forked_from, Some(SessionId("p1".into())));
-        assert_eq!(meta.profile.as_deref(), Some("research"));
+        assert_eq!(meta.profile.as_deref(), Some("writer"));
         assert_eq!(meta.model, "anthropic/claude-opus-5-5");
         assert_eq!((meta.turns, meta.cost_usd), (1, 0.0));
         assert_eq!(meta.title, "Reading a");

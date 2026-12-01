@@ -326,13 +326,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             for model in sessions.models.values { model.inspector.connected = up }
         }
     }
-    /// The profiles a session can start with (`profiles.list`), built-ins first.
-    public private(set) var profiles: [ProfileInfo] = []
-    /// The configured default profile's id (`[profiles] default`).
-    public private(set) var defaultProfile = "code"
-    /// The profile the next new session starts with (the new-session state's choice);
-    /// `nil` is the default.
-    public var newProfile: String?
+    /// New sessions with nothing said in them yet: nothing of them is saved, and leaving
+    /// one (another session, New session elsewhere, closing, quitting) discards it. The
+    /// first message, command or turn makes it a session ([`SessionModel.talked`]).
+    public private(set) var drafts: Set<SessionID> = []
     public private(set) var engine = EngineHealth()
     /// config.toml does not read, so the host runs on defaults (6.11).
     public internal(set) var configProblem: ConfigProblem?
@@ -444,11 +441,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             }
             model.onFork = { [weak self, id = model.id] item in
                 Task { await self?.fork(id, at: item) }
-            }
-            // The new-session state's profile choice (F5-03): the session has no turns, so
-            // it starts over as the profile chosen, and later ones start as it too.
-            model.composer.onProfile = { [weak self, id = model.id] profile in
-                Task { await self?.startOver(id, in: profile) }
             }
             // `/rewind n`, the plan strip, and the model picker.
             model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
@@ -599,7 +591,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             if !everConnected { tellLowMemoryOnce(hello) }
             everConnected = true
             await refreshProjects()
-            await loadProfiles()
             await loadDisplay()
             // The models to choose, once; events keep them current. The overview is the
             // model manager's: it reads every model file, so launch never asks for it.
@@ -687,8 +678,32 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             window.setSelection(nil)
         }
         if let previous, previous != id, !sidebar.isPlaceholder(previous) {
-            await sessions.leave(previous)
+            if isDraft(previous) {
+                await discard(previous)
+            } else {
+                await sessions.leave(previous)
+            }
         }
+    }
+
+    /// Whether a session is a draft: opened by New session, with nothing said in it yet.
+    /// One something was said in stops being one.
+    public func isDraft(_ id: SessionID) -> Bool {
+        guard drafts.contains(id) else { return false }
+        if sessions.model(for: id)?.talked == true {
+            drafts.remove(id)
+            return false
+        }
+        return true
+    }
+
+    /// Leave a draft for good: the host closes it, and its row goes. Nothing of it was
+    /// saved.
+    private func discard(_ id: SessionID) async {
+        drafts.remove(id)
+        await sessions.close(id)
+        sidebar.drop(id)
+        window.forget(id)
     }
 
     /// Show the session again after a problem ("Try again").
@@ -706,23 +721,13 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     // MARK: New sessions and projects
 
-    /// The profiles, from `profiles.list`; a host without it keeps the built-in default.
-    public func loadProfiles() async {
-        guard let list = try? await client.profiles() else { return }
-        profiles = list.profiles
-        defaultProfile = list.default
-        if let chosen = newProfile, !profiles.contains(where: { $0.id == chosen }) {
-            newProfile = nil
-        }
-    }
-
     /// "New session" (⌘N): in the project of the selected session, else in the most
     /// recently used one; with no project, the folder chooser first. `model` replaces the
-    /// default model ("Start a session" after a download); `profile` the profile chosen in
-    /// the new-session state (`newProfile` when `nil`).
-    /// Returns the session opened, `nil` when none did.
+    /// default model ("Start a session" after a download). It opens as a draft: on a draft
+    /// of the same project already, New session only shows it, and a draft left behind is
+    /// discarded. Returns the session opened (or shown), `nil` when none did.
     @discardableResult public func newSession(
-        in project: ProjectID? = nil, model chosen: String? = nil, profile: String? = nil
+        in project: ProjectID? = nil, model chosen: String? = nil
     ) async -> SessionID? {
         guard host == .connected else { return nil }
         let target =
@@ -731,6 +736,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         guard let target else {
             await addProject(thenStartSession: true)
             return nil
+        }
+        if chosen == nil, let current = selection, isDraft(current),
+            sidebar.project(of: current) == target
+        {
+            route = .workspace
+            return current
         }
         // An undecided folder with its own settings asks first; the session opens with the
         // answer applied.
@@ -742,13 +753,18 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         opening[target, default: 0] += 1
         defer { opening[target, default: 1] -= 1 }
         do {
-            let asked = (profile ?? newProfile).flatMap { $0 == defaultProfile ? nil : $0 }
-            let opened = try await client.openSession(
-                .new(project: target, model: chosen, profile: asked))
+            let opened = try await client.openSession(.new(project: target, model: chosen))
             sessions.markOpened(opened.id)
+            drafts.insert(opened.id)
             sidebar.addOpened(opened.id, project: opened.project, model: opened.model, now: now)
             sidebar.removePlaceholder(placeholder.id)
-            if selection == placeholder.id { await select(opened.id) }
+            if selection == placeholder.id {
+                await select(opened.id)
+            } else {
+                // The user went elsewhere while it opened: a draft no one sees.
+                await discard(opened.id)
+                return nil
+            }
             return opened.id
         } catch {
             sidebar.removePlaceholder(placeholder.id)
@@ -756,17 +772,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             toast(error)
             return nil
         }
-    }
-
-    /// Another profile chosen in a session that has had no message: a new session opens as
-    /// it, and the empty one closes and leaves the sidebar, as in the egui app.
-    public func startOver(_ empty: SessionID, in profile: String) async {
-        newProfile = profile == defaultProfile ? nil : profile
-        let project = sidebar.project(of: empty)
-        guard await newSession(in: project, profile: profile) != nil else { return }
-        await sessions.close(empty)
-        sidebar.drop(empty)
-        window.forget(empty)
     }
 
     /// "Fork from here", "Fork" (F5-08): a new session from `id`'s log up to and including
@@ -878,6 +883,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     }
 
     private func archive(_ id: SessionID) async {
+        // A draft has nothing saved to archive: it is only discarded.
+        if isDraft(id) {
+            if selection == id { await select(nil) } else { await discard(id) }
+            return
+        }
         guard let project = sidebar.project(of: id) else { return }
         do {
             try await sidebar.archive(id)

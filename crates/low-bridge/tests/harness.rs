@@ -170,9 +170,12 @@ async fn profiles_and_skills_are_listed_and_a_scratch_project_is_made() {
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["code", "general", "research", "writer"]);
-    assert_eq!(list["default"], "code");
-    let writer = &list["profiles"][3];
+    assert_eq!(ids, ["low", "writer"], "the one built-in, then the user's");
+    assert_eq!(list["default"], "low");
+    let low = &list["profiles"][0];
+    assert_eq!(low["builtin"], true);
+    assert!(low.get("default_mode").is_none() && low.get("tools").is_none());
+    let writer = &list["profiles"][1];
     assert_eq!(writer["builtin"], false);
     assert_eq!(writer["default_mode"], "ask");
 

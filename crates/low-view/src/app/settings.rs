@@ -202,8 +202,8 @@ pub struct Row {
     pub control: Control,
     pub store: Store,
     /// What the control shows while config.toml leaves the key out, when that is not off
-    /// or empty: the schema's default (`tools.web_search` is on, `profiles.default` is
-    /// `code`), as `settings.get` does not write defaults.
+    /// or empty: the schema's default (`tools.web_search` is on), as `settings.get` does
+    /// not write defaults.
     pub default: Option<V>,
 }
 
@@ -303,9 +303,6 @@ pub const NARRATE_HELP: &str = "After five steps in a row with nothing said, LOW
      model to say in a few words what it is doing.";
 
 pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
-
-/// The line under "New sessions start as".
-pub const PROFILE_HELP: &str = "Each new session can choose its own before its first message.";
 
 /// The line under "Let cloud models search the web".
 /// The ChatGPT plan card's toggle (`[providers.<id>] web_search`), and its note.
@@ -442,25 +439,7 @@ pub static ROWS: &[Row] = &[
         ]),
         Store::Config("app.on_start"),
     ),
-    // The general harness (plan-frontier 3.3): what a new session starts as, and web
-    // search for cloud models.
-    with_default(
-        with_detail(
-            row(
-                "profiles.default",
-                S::General,
-                "New sessions start as",
-                Control::Picker(&[
-                    c(V::Str("code"), "Code"),
-                    c(V::Str("general"), "General"),
-                    c(V::Str("research"), "Research"),
-                ]),
-                Store::Config("profiles.default"),
-            ),
-            PROFILE_HELP,
-        ),
-        V::Str("code"),
-    ),
+    // Web search for cloud models (plan-frontier 3.3).
     with_default(
         with_detail(
             row(
@@ -4968,6 +4947,7 @@ mod tests {
             model: "anthropic/claude-opus-5-5".into(),
             live: true,
             title: None,
+            draft: false,
         });
         m.active = Some(id.clone());
         out(

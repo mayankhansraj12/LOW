@@ -89,8 +89,6 @@ pub enum Action {
     OpenFile(String),
     /// A file chip's "Show in the file manager".
     RevealFile(String),
-    /// The new-session state's profile choice: start the session over in this profile.
-    Profile(String),
     /// "Quote in reply": put this quote at the composer's caret.
     Quote(String),
     /// "Fork from here": a new session from this one's log up to and including the item.
@@ -565,7 +563,7 @@ pub struct Transcript {
     card: Option<CardSpot>,
     fold: Option<(CardSpot, u32)>,
     folds: u32,
-    /// The new-session state's profile choice and load sequence.
+    /// The new-session state's load sequence.
     extras: new_session::Extras,
     /// Low-memory mode: no thumbnails; a message's images are cards.
     low_memory: bool,
@@ -648,13 +646,13 @@ impl Transcript {
         }
     }
 
-    /// What the new-session state shows beyond the project and model: the profile choice
-    /// and a loading model's load sequence.
     /// Low-memory mode: a message's images are cards, with no thumbnails.
     pub fn set_low_memory(&mut self, on: bool) {
         self.low_memory = on;
     }
 
+    /// What the new-session state shows beyond the project and model: a loading model's
+    /// load sequence.
     pub fn set_new_session(&mut self, extras: new_session::Extras) {
         self.extras = extras;
     }
@@ -753,9 +751,6 @@ impl Transcript {
                         mode: PermissionMode::Plan,
                     }));
                 }
-            }
-            if let Some(p) = o.profile {
-                out.push(Action::Profile(p));
             }
             return out;
         }

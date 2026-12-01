@@ -1740,7 +1740,7 @@ impl Host {
         self.inner.hibernating.lock().unwrap().contains(id)
     }
 
-    /// The profiles a session can run with: the built-in ones, then the user's
+    /// The profiles a session can run with: the one built-in, then the user's
     /// (`profiles.list`).
     pub fn profiles(&self) -> Vec<low_types::ProfileInfo> {
         crate::profiles::load(&self.inner.paths)
@@ -1749,9 +1749,10 @@ impl Host {
             .collect()
     }
 
-    /// `[profiles] default`: the profile a new session starts with unless one is chosen.
+    /// `[profiles] default`: the profile a new session starts with unless one is chosen;
+    /// an earlier version's built-in id is the built-in's.
     pub fn default_profile(&self) -> String {
-        self.config().profiles.default
+        crate::profiles::canonical(&self.config().profiles.default).to_string()
     }
 
     /// The skills a session in `project` would offer, sorted by name, without those
@@ -3733,6 +3734,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_session_is_a_draft_until_something_is_said() {
+        let (home, host, mut rx) = host("draft");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let new = || OpenSession::New {
+            profile: None,
+            project: p.id.clone(),
+            model: None,
+        };
+        let files = || {
+            let key = host.sessions_dir_of(&p);
+            std::fs::read_dir(key)
+                .map(|rd| {
+                    rd.flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+
+        // Opened, a mode chosen, a title given, and left: nothing on disk, nothing listed.
+        let s = host.open(new()).await.unwrap();
+        s.engine.send(Op::SetMode {
+            mode: low_types::PermissionMode::Plan,
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(files(), 0);
+        assert!(host.sessions(&p.id).is_empty());
+        host.close(&s.id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(files(), 0);
+        assert!(host.sessions(&p.id).is_empty());
+        assert!(!host.log_path(&p, &s.id).exists());
+        while rx.try_recv().is_ok() {}
+
+        // The first message makes it a session: written, then listed with its title.
+        let s = host.open(new()).await.unwrap();
+        s.engine.send(Op::user("fix the parser"));
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+        let listed = host.sessions(&p.id);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].id.clone(), listed[0].title.as_str()),
+            (s.id.clone(), "fix the parser")
+        );
+        assert!(host.log_path(&p, &s.id).is_file());
+        host.close(&s.id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while rx.try_recv().is_ok() {}
+
+        // So does a command the user runs.
+        let s = host.open(new()).await.unwrap();
+        s.engine.send(Op::Command {
+            command: low_types::Command::RunShell {
+                command: "echo hi".into(),
+                add_to_context: false,
+            },
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(host.log_path(&p, &s.id).is_file());
+        assert_eq!(host.sessions(&p.id).len(), 2);
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
     async fn archiving_hides_a_session_and_unarchiving_brings_it_back() {
         let (home, host, mut rx) = host("archive");
         let dir = home.join("proj");
@@ -3752,9 +3820,10 @@ mod tests {
             wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
             host.close(&s.id);
             ids.push(s.id);
+            // The close's own SessionsChanged is not the next session's turn.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            while rx.try_recv().is_ok() {}
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        while rx.try_recv().is_ok() {}
         assert_eq!(host.sessions(&p.id).len(), 2);
         assert!(host.sessions_archived(&p.id).is_empty());
 

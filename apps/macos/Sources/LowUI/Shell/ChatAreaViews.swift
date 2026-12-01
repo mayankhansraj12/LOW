@@ -81,23 +81,12 @@ struct ChatAreaPlaceholder: View {
             }
         case .pickSession(let project):
             if let project, let name = model.sidebar.project(project)?.name {
-                VStack(spacing: Tokens.Space.sp16) {
-                    EmptyState(
-                        ChatAreaWords.startIn(name), icon: .chat,
-                        primary: EmptyStateAction(ChatAreaWords.newSession) {
-                            Task { await model.newSession(in: project) }
-                        }
-                    )
-                    // Its own height, so the choice sits right under it.
-                    .fixedSize(horizontal: false, vertical: true)
-                    // The profile the session starts as (5.17, F5-03).
-                    if model.profiles.count > 1 {
-                        ProfileChoice(
-                            profiles: model.profiles,
-                            current: model.newProfile ?? model.defaultProfile
-                        ) { model.newProfile = $0 == model.defaultProfile ? nil : $0 }
+                EmptyState(
+                    ChatAreaWords.startIn(name), icon: .chat,
+                    primary: EmptyStateAction(ChatAreaWords.newSession) {
+                        Task { await model.newSession(in: project) }
                     }
-                }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .disabled(model.host != .connected)
             } else {

@@ -1,13 +1,17 @@
-//! Profiles: what a session is for (plan-frontier 3.3). A profile is an identity line, a
-//! set of tools, a default mode, and the skills and memory files it brings. The built-in
-//! ones are `code` (the default), `general` and `research`; the user's own live in
-//! `<config>/profiles/<id>.toml`. A session's profile is chosen when it starts and is fixed
-//! for the epoch.
+//! Profiles (plan-frontier 3.3). LOW works the same for every task: one built-in profile,
+//! `low`, with every tool, LOW's own prompt and the user's default mode. A profile is an
+//! identity line, a set of tools, a default mode, and the skills and memory files it
+//! brings; the user's own live in `<config>/profiles/<id>.toml`, an advanced option with no
+//! place in the apps' interface (`low --profile <id>`, `[profiles] default`). A session's
+//! profile is chosen when it starts and is fixed for the epoch.
+//!
+//! The ids of the three built-ins of earlier versions (`code`, `general`, `research`) are
+//! the one built-in now: a resumed session, a config or `--profile` that names one gets it
+//! ([`canonical`]).
 //!
 //! This module lists them. What a profile changes in the system prompt is
-//! [`crate::prompt::build`]'s, in the tool list [`crate::tools::registry_for`]'s, and the
-//! Research profile's one folder for notes is the permission engine's
-//! ([`ProfileSpec::edits_only_in`]). `recall` and `skill` come with every profile.
+//! [`crate::prompt::build`]'s, and in the tool list [`crate::tools::registry_for`]'s.
+//! `recall` and `skill` come with every profile.
 //!
 //! A user profile file:
 //!
@@ -26,15 +30,25 @@ use low_types::{PermissionMode, ProfileInfo};
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// The profile new sessions get when nothing chooses one (`[profiles] default`).
-pub const DEFAULT: &str = "code";
+/// The one built-in profile, which new sessions get when nothing chooses another
+/// (`[profiles] default`).
+pub const DEFAULT: &str = "low";
+
+/// The built-in profiles of earlier versions, now all [`DEFAULT`]. No user profile can
+/// take one of these ids.
+pub const LEGACY: [&str; 3] = ["code", "general", "research"];
+
+/// `id`, with an earlier version's built-in id as the one built-in.
+pub fn canonical(id: &str) -> &str {
+    if LEGACY.contains(&id) { DEFAULT } else { id }
+}
 
 /// A profile with what it brings beyond its listing. Named `ProfileSpec` because
 /// `tools::Profile` (lean or full descriptions) already exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileSpec {
     pub info: ProfileInfo,
-    /// The identity line of system block A; `None` keeps LOW's own (the built-ins').
+    /// The identity line of system block A; `None` keeps LOW's own (the built-in's).
     pub prompt: Option<String>,
     /// Extra memory files to read, relative to the session's folder.
     pub memory: Vec<String>,
@@ -43,7 +57,7 @@ pub struct ProfileSpec {
 }
 
 impl Default for ProfileSpec {
-    /// The `code` profile.
+    /// The built-in profile.
     fn default() -> Self {
         builtin().remove(0)
     }
@@ -58,65 +72,24 @@ impl ProfileSpec {
     pub fn offers(&self, name: &str) -> bool {
         self.info.tools.is_empty() || self.info.tools.iter().any(|t| t == name)
     }
-
-    /// The folder (relative to the session's) the profile's edits stay in, in every mode,
-    /// and which it may write even in plan mode: `notes` for Research.
-    pub fn edits_only_in(&self) -> Option<&'static str> {
-        (self.info.builtin && self.id() == "research").then_some(NOTES)
-    }
 }
 
-/// The folder the Research profile writes its notes in.
-pub const NOTES: &str = "notes";
-
-fn spec(info: ProfileInfo) -> ProfileSpec {
-    ProfileSpec {
-        info,
-        prompt: None,
-        memory: Vec::new(),
-        skills: Vec::new(),
-    }
-}
-
-/// The three built-in profiles, `code` first.
+/// The built-in profile: LOW for every task, with every tool, starting in the user's
+/// default mode. A list, so callers that list profiles need not know there is one.
 pub fn builtin() -> Vec<ProfileSpec> {
-    let tools = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
-    vec![
-        spec(ProfileInfo {
-            id: "code".into(),
-            name: "Code".into(),
-            about: "LOW, an AI coding assistant that works in the user's project".into(),
+    vec![ProfileSpec {
+        info: ProfileInfo {
+            id: DEFAULT.into(),
+            name: "LOW".into(),
+            about: "Code, documents, data and research, in the user's folder".into(),
             builtin: true,
             default_mode: None,
             tools: Vec::new(),
-        }),
-        spec(ProfileInfo {
-            id: "general".into(),
-            name: "General".into(),
-            about: "Works with the files in this folder: documents, data, notes and scripts".into(),
-            builtin: true,
-            default_mode: Some(PermissionMode::Ask),
-            tools: Vec::new(),
-        }),
-        spec(ProfileInfo {
-            id: "research".into(),
-            name: "Research".into(),
-            about: "Find, read, compare and cite".into(),
-            builtin: true,
-            default_mode: Some(PermissionMode::Plan),
-            tools: tools(&[
-                "read",
-                "glob",
-                "grep",
-                "fetch",
-                "web_search",
-                "todo",
-                "ask",
-                "task",
-                "write",
-            ]),
-        }),
-    ]
+        },
+        prompt: None,
+        memory: Vec::new(),
+        skills: Vec::new(),
+    }]
 }
 
 /// A user profile file, as written.
@@ -137,16 +110,18 @@ pub fn dir(paths: &Paths) -> PathBuf {
     paths.config.join("profiles")
 }
 
-/// An id a file may have: lower-case letters, digits and `-`, not a built-in's.
+/// An id a file may have: lower-case letters, digits and `-`, not a built-in's, now or
+/// earlier.
 fn usable_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !builtin().iter().any(|p| p.id() == id)
+        && id != DEFAULT
+        && !LEGACY.contains(&id)
 }
 
-/// The built-in profiles, then the user's sorted by id. A file that does not parse, or
+/// The built-in profile, then the user's sorted by id. A file that does not parse, or
 /// whose name is not a usable id (or is a built-in's), is left out.
 pub fn load(paths: &Paths) -> Vec<ProfileSpec> {
     let mut out = builtin();
@@ -188,8 +163,10 @@ pub fn load(paths: &Paths) -> Vec<ProfileSpec> {
     out
 }
 
-/// The profile `id`, built-in or the user's.
+/// The profile `id`, built-in or the user's; an earlier version's built-in id is the
+/// built-in ([`canonical`]).
 pub fn find(paths: &Paths, id: &str) -> Option<ProfileSpec> {
+    let id = canonical(id);
     load(paths).into_iter().find(|p| p.id() == id)
 }
 
@@ -210,20 +187,29 @@ mod tests {
     }
 
     #[test]
-    fn the_built_ins_come_first_with_code_the_default() {
+    fn there_is_one_built_in_with_every_tool_and_the_user_s_mode() {
         let b = builtin();
-        let ids: Vec<&str> = b.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["code", "general", "research"]);
-        assert!(b.iter().all(|p| p.info.builtin && p.prompt.is_none()));
-        assert_eq!(ProfileSpec::default().id(), DEFAULT);
-        assert_eq!(b[1].info.default_mode, Some(PermissionMode::Ask));
-        assert!(b[2].info.tools.contains(&"web_search".to_string()));
-        assert!(b[0].offers("bash") && b[1].offers("bash"));
-        assert!(b[2].offers("write") && !b[2].offers("bash") && !b[2].offers("edit"));
-        assert_eq!(
-            b.iter().map(ProfileSpec::edits_only_in).collect::<Vec<_>>(),
-            [None, None, Some(NOTES)]
-        );
+        assert_eq!(b.len(), 1);
+        let low = &b[0];
+        assert_eq!(low.id(), DEFAULT);
+        assert_eq!(low.info.name, "LOW");
+        assert!(low.info.builtin && low.prompt.is_none());
+        assert_eq!(low.info.default_mode, None, "the user's default mode");
+        for tool in ["bash", "edit", "write", "fetch", "web_search", "task"] {
+            assert!(low.offers(tool), "{tool}");
+        }
+        assert_eq!(ProfileSpec::default(), *low);
+    }
+
+    #[test]
+    fn the_earlier_built_ins_are_the_one_built_in() {
+        let p = paths("legacy");
+        for id in ["code", "general", "research", "low"] {
+            assert_eq!(canonical(id), DEFAULT);
+            assert_eq!(find(&p, id), Some(ProfileSpec::default()), "{id}");
+        }
+        assert_eq!(canonical("writer"), "writer");
+        assert!(find(&p, "writer").is_none());
     }
 
     #[test]
@@ -240,11 +226,13 @@ mod tests {
         write("broken.toml", "name = [\n");
         write("unknown-key.toml", "colour = \"red\"\n");
         write("code.toml", "name = \"Mine\"\n");
+        write("research.toml", "name = \"Mine\"\n");
+        write("low.toml", "name = \"Mine\"\n");
         write("Upper.toml", "name = \"Upper\"\n");
         write("notes.txt", "name = \"no\"\n");
         let all = load(&p);
         let ids: Vec<&str> = all.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["code", "general", "research", "analyst", "writer"]);
+        assert_eq!(ids, ["low", "analyst", "writer"]);
         let writer = find(&p, "writer").unwrap();
         assert_eq!(writer.info.name, "Writer");
         assert_eq!(writer.info.default_mode, Some(PermissionMode::AcceptEdits));
@@ -253,6 +241,7 @@ mod tests {
         assert!(!writer.info.builtin);
         assert_eq!(find(&p, "analyst").unwrap().info.name, "analyst");
         assert_eq!(find(&p, "code").unwrap(), ProfileSpec::default());
+        assert_eq!(find(&p, "research").unwrap(), ProfileSpec::default());
         assert!(find(&p, "broken").is_none());
     }
 

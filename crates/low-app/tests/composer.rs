@@ -1226,6 +1226,7 @@ fn a_queued_session_says_whom_it_waits_behind() {
             model: "local/bonsai-2.5-27b".into(),
             live: true,
             title: Some(title.into()),
+            draft: false,
         });
     }
     let s = Queued {

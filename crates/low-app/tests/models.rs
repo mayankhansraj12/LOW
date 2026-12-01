@@ -1027,6 +1027,7 @@ fn model_buttons_run_stop_and_make_default() {
         model: "local/granite-4.2-3b".into(),
         live: true,
         title: Some("Fix flaky parser test".into()),
+        draft: false,
     });
     let mut page = Page::new(m);
     open_details(&mut page.cache, "local/granite-4.2-3b");
@@ -1402,6 +1403,7 @@ fn the_foot_reads_the_models_to_choose_and_stops_a_running_model() {
             model: "local/granite-4.2-3b".into(),
             live: true,
             title: None,
+            draft: false,
         });
     }
     h.run();

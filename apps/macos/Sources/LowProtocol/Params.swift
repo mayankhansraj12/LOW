@@ -208,13 +208,14 @@ public struct ForkParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `profiles.list`.
+/// `profiles.list`: the one built-in (`low`), then the user's own. The app offers no
+/// choice of them; it is kept for compatibility.
 public struct ProfileList: Codable, Hashable, Sendable {
     public var profiles: [ProfileInfo]
     /// `[profiles] default`.
     public var `default`: String
 
-    public init(profiles: [ProfileInfo], default: String = "code") {
+    public init(profiles: [ProfileInfo], default: String = "low") {
         self.profiles = profiles
         self.default = `default`
     }

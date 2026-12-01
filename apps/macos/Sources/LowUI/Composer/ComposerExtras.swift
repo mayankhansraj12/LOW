@@ -5,8 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // What the composer holds besides its text: the tray of attached files with their choice
-// rows (plan-attachments 7.3, 7.4), the drop target's words (7.5), and the new-session
-// state's profile choice above the box (F5-03).
+// rows (plan-attachments 7.3, 7.4) and the drop target's words (7.5).
 
 /// The tray (plan-attachments 7.3): the files that go with the message, inside the box
 /// above the text. Tiles flow from the left, `sp6` apart, and wrap; two rows show (102
@@ -380,56 +379,6 @@ struct DropWords: View {
             Text(words).lowFont(.uiMedium).foregroundStyle(look.color(.text))
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// The new-session state's profile choice (5.17, 6.12, F5-03): a segmented control of the
-/// profiles (a picker past four), named "Profile". It shows above the composer while a
-/// session has no turns, and can stand in the chat area's "Start a session" state over
-/// `AppModel.newProfile`; the profile is fixed once the first message is sent.
-public struct ProfileChoice: View {
-    let profiles: [ProfileInfo]
-    let current: String
-    let choose: @MainActor (String) -> Void
-
-    public init(
-        profiles: [ProfileInfo], current: String, choose: @escaping @MainActor (String) -> Void
-    ) {
-        self.profiles = profiles
-        self.current = current
-        self.choose = choose
-    }
-
-    /// Over a session's composer: its profile, and a change goes to the app.
-    init(model: ComposerModel, profiles: [ProfileInfo]) {
-        self.init(profiles: profiles, current: model.profile) { [model] in
-            model.chooseProfile($0)
-        }
-    }
-
-    public var body: some View {
-        let current = current
-        let choose = choose
-        if profiles.count <= ProfileWords.segmentsAtMost {
-            Segmented(
-                A11y.profile,
-                selection: Binding(get: { current }, set: { choose($0) }),
-                segments: profiles.map { Segment($0.id, ProfileWords.name($0)) }
-            )
-            .fixedSize()
-            .help(profiles.first { $0.id == current }?.about ?? "")
-        } else {
-            LowPicker(
-                profiles.first { $0.id == current }.map(ProfileWords.name) ?? current,
-                name: A11y.profile, kind: .outlined,
-                menu: profiles.map { profile in
-                    .item(
-                        MenuItem(
-                            ProfileWords.name(profile), detail: profile.about,
-                            isCurrent: profile.id == current, id: profile.id
-                        ) { choose(profile.id) })
-                })
-        }
     }
 }
 

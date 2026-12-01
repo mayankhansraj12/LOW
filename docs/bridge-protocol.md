@@ -140,6 +140,10 @@ whole message. The host answers anything it does not know with `bad_params` or
    `session.attach`, then `session.seen`. Leaving it: `session.detach`; its engine keeps
    running and its status keeps arriving as `app.event`. The app keeps the three most recent
    session models so going back is instant (it attaches again for the latest state).
+   A new session is a draft: the host writes and lists nothing of it until its first
+   message, `!command` or turn, so `sessions.list` leaves it out until then (the app keeps
+   its own transient row). An app that leaves a draft closes it (`session.close`), and
+   nothing of it remains.
 4. **Time limits.** A request that has no reply after 10 s fails on the client.
    `session.open` gets 180 s. Opening never waits for a model: a local model loads on the
    session's first message that needs it, or on `models.run`. Opening can still ask a
@@ -344,8 +348,9 @@ is a `SessionStatus` (section 13), `idle` for sessions that are not open. `detai
 them (section 8).
 
 **`sessions.list`** `{"project":…, "archived":?}` → `{"sessions":[SessionRow]}`, newest
-first. `archived: true` lists the archived sessions instead of the others.
-`unknown_project`.
+first. `archived: true` lists the archived sessions instead of the others. A session with
+nothing said in it (no message, turn or command: a draft, or one an earlier version saved
+when it was opened and left) is not listed. `unknown_project`.
 
 **`sessions.rename`** `{"project":…, "id":…, "title":"…"}` → `{}`. The session may be
 open or not; an open one's engine takes the title too. The title is kept on one line, at
@@ -359,8 +364,7 @@ session stays open. Sends `sessions_changed` when that changed anything. Errors:
 `unknown_project`, `unknown_session`.
 
 **`projects.scratch`** `{}` → `Project`: a new folder under `<data>/scratch/`, added as a
-trusted project with `"scratch": true`, for a General or Research session that has no
-project. The apps list its sessions under "No project".
+trusted project with `"scratch": true`, for a session that has no project. The apps list its sessions under "No project".
 
 **`sessions.fork`** `{"project":…, "id":…, "at":4}` → `SessionRow`: copy the saved
 session's log up to item `at` (all of it without `at`) into a new session with the same
@@ -469,10 +473,12 @@ its name) is its message's. A turn's files come right after the turn. At most `l
   `1.f` its files).
 - Words: the refs whose title holds them, ignoring case, the newest first.
 
-**`profiles.list`** `{}` → `{"profiles":[ProfileInfo…], "default":"code"}`: the built-in
-profiles (`code`, `general`, `research`) and then the user's own from
-`<config>/profiles/<id>.toml`. `ProfileInfo` is `{id, name, about, builtin,
-default_mode?, tools?}` (`tools` left out: all of them).
+**`profiles.list`** `{}` → `{"profiles":[ProfileInfo…], "default":"low"}`: the one
+built-in profile (`low`) and then the user's own from `<config>/profiles/<id>.toml`.
+`ProfileInfo` is `{id, name, about, builtin, default_mode?, tools?}` (`tools` left out:
+all of them). The apps no longer offer a choice of profiles and do not call it; it stays,
+unchanged in shape, for compatibility. `default` is `[profiles] default` with an earlier
+built-in's id (`code`, `general`, `research`) given as `low`.
 
 **`skills.list`** `{"project":…}` → `{"skills":[SkillInfo…]}`, sorted by name: the user's
 skills in `<config>/skills`, and a trusted project's `.low/skills` (an untrusted project's
@@ -1233,7 +1239,7 @@ Sent whole whenever any part changes.
 | `modes` | `[PermissionMode]`, left out when empty | The modes this session offers, in ladder order: `plan`, `ask`, `accept-edits`, `auto` (only when `auto_allowed`), `allow-all`. Mode pickers list exactly these (Allow everything last, under a separator, and not in the Shift+Tab cycle). Left out by an older host: offer the first three, and `auto` by `auto_allowed` (frontier S1). |
 | `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it (ui-spec.md 7.9). Left out by an older host: show the cost as before. Changes with the model. |
 | `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
-| `profile` | string? | The session's profile (`code`, `general`, `research`, or the user's own); left out by an engine that does not say. |
+| `profile` | string? | The session's profile when it is one of the user's own; left out for the built-in (`low`, and the earlier `code`, `general` and `research`) and by an engine that does not say. |
 | `vision` | bool? | The model reads images; left out when not known (offer none). |
 | `pdf` | bool? | The model reads a PDF itself; left out when not known. |
 | `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
@@ -1750,9 +1756,9 @@ Finish-round additions (all optional, so older peers read them unchanged):
 | Type | Addition |
 |---|---|
 | `Op` | `user_message` gains `images: [{media_type, data}]` (left out when none; the apps send paths through `session.send` instead). New `steer {text, queued?}` (section 7.3) |
-| `OpenSession` | `new` gains `profile?` |
+| `OpenSession` | `new` gains `profile?` (the apps send none since the one-profile round; the host still reads it, and an earlier built-in's id is `low`) |
 | `Project` | `scratch` (left out when false) |
-| `SessionMeta`, `SessionRow` | `profile?` (left out for `code`), `forked_from?` |
+| `SessionMeta`, `SessionRow` | `profile?` (left out for the built-in), `forked_from?` |
 | `LocalState` | `loading` gains `stage?`, `progress?` (float), `eta_ms?`, `parts?` `{weights_mib, kv_mib, compute_mib}` |
 | `ExternalRequest` | `open` gains `at?`: a handle to scroll to (`low://session/{id}#6.3`) |
 | `ModelRow` | `hint?` |

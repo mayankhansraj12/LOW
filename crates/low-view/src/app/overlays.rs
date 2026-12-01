@@ -303,9 +303,7 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
     match target {
         Target::Step(_) => Vec::new(),
         Target::Session { project, id } => reduce::select(m, project, id),
-        Target::Project(p) | Target::Choice(Choice::Project(p)) => {
-            reduce::new_session_with(m, p, None)
-        }
+        Target::Project(p) | Target::Choice(Choice::Project(p)) => reduce::new_session(m, p),
         // The session on screen moves to the model in place (D12); without one, a new
         // session starts with it.
         Target::Choice(Choice::Model(model)) => match (&session, m.current_project().cloned()) {

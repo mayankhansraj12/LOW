@@ -35,6 +35,14 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
         }
         AppAction::SessionFacts { id, facts } => {
             let before = m.facts.insert(id.clone(), facts).unwrap_or_default();
+            // Something was said in a draft: it is a session now, kept and restored.
+            let mut saved = Vec::new();
+            if facts.talked
+                && let Some(row) = m.open.iter_mut().find(|o| o.id == id && o.draft)
+            {
+                row.draft = false;
+                saved.push(Effect::SaveState);
+            }
             let first =
                 before.files == 0 && before.todos == 0 && (facts.files > 0 || facts.todos > 0);
             // It opens once by itself, the first time the session on screen changes a file
@@ -50,7 +58,7 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
                 };
                 return vec![Effect::SaveState];
             }
-            Vec::new()
+            saved
         }
         AppAction::SessionCommands { id, commands } => {
             m.user_commands.insert(id, commands);
@@ -241,8 +249,31 @@ fn close_sidebar_drawer(m: &mut AppModel) {
     }
 }
 
-/// Put a session on screen, resuming it if no engine runs for it.
+/// The draft on screen, if one is and it is not `keep`, is discarded: its engine stops,
+/// its row goes, and nothing of it was saved. The caller puts something else on screen.
+fn leave_draft(m: &mut AppModel, keep: Option<&SessionId>) -> Vec<Effect> {
+    let Some(id) = m
+        .active
+        .clone()
+        .filter(|a| Some(a) != keep && m.is_draft(a))
+    else {
+        return Vec::new();
+    };
+    m.open.retain(|o| o.id != id);
+    m.statuses.remove(&id);
+    m.details.remove(&id);
+    m.facts.remove(&id);
+    m.user_commands.remove(&id);
+    m.views.remove(&id);
+    m.recent.retain(|r| *r != id);
+    m.active = None;
+    vec![Effect::Close(id)]
+}
+
+/// Put a session on screen, resuming it if no engine runs for it. A draft left behind is
+/// discarded.
 pub(super) fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
+    let mut left = leave_draft(m, Some(&id));
     m.starting = None;
     if m.open_row(&id).is_none() {
         m.open.push(OpenRow {
@@ -251,6 +282,7 @@ pub(super) fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec
             model: String::new(),
             live: false,
             title: None,
+            draft: false,
         });
     }
     m.active = Some(id.clone());
@@ -259,17 +291,29 @@ pub(super) fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec
     }
     close_sidebar_drawer(m);
     mark_seen(m, &id);
-    let mut fx = m.resume(&project, &id);
-    fx.push(Effect::SaveState);
-    fx
+    left.extend(m.resume(&project, &id));
+    left.push(Effect::SaveState);
+    left
 }
 
+/// "New session": on a draft of the same project already, it only shows it.
 pub(super) fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
+    if !m.engine.is_down()
+        && m.active_row()
+            .is_some_and(|r| r.draft && r.project == project)
+    {
+        if !matches!(m.route, Route::Onboarding(_)) {
+            m.route = Route::Workspace;
+        }
+        close_sidebar_drawer(m);
+        return Vec::new();
+    }
     let model = m.new_session_model.clone();
     new_session_with(m, project, model)
 }
 
-/// A new session in a project, with a model of its own (`None`: the default).
+/// A new session in a project, with a model of its own (`None`: the default). It opens as
+/// a draft, and a draft on screen is discarded.
 pub(super) fn new_session_with(
     m: &mut AppModel,
     project: ProjectId,
@@ -279,6 +323,7 @@ pub(super) fn new_session_with(
         // "New session" is disabled while the engine is down (ui-spec.md 6.11).
         return Vec::new();
     }
+    let mut left = leave_draft(m, None);
     m.starting = Some(Starting::Project(project.clone()));
     if !matches!(m.route, Route::Onboarding(_)) {
         m.route = Route::Workspace;
@@ -288,15 +333,16 @@ pub(super) fn new_session_with(
         .iter()
         .any(|r| matches!(r, OpenSession::New { project: p, .. } if *p == project));
     if busy {
-        return Vec::new();
+        return left;
     }
     let req = OpenSession::New {
-        profile: m.new_session_profile.clone(),
+        profile: None,
         project,
         model,
     };
     m.opening.push(req.clone());
-    vec![Effect::Open(req)]
+    left.push(Effect::Open(req));
+    left
 }
 
 pub(super) fn add_folder_then_start(m: &mut AppModel, path: std::path::PathBuf) -> Vec<Effect> {
@@ -427,11 +473,6 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             Some(p) => new_session(m, p),
             None => vec![Effect::PickFolder],
         },
-        UiAction::SetNewProfile(profile) => {
-            // The default's own id is the same as none: the host picks it.
-            m.new_session_profile = profile.filter(|p| *p != m.default_profile);
-            Vec::new()
-        }
         UiAction::NewScratchSession => {
             if m.engine.is_down() {
                 return Vec::new();
@@ -879,17 +920,7 @@ fn models(m: &mut AppModel, a: ModelsAction) -> Vec<Effect> {
         ModelsAction::StartSession(model) => match m.current_project().cloned() {
             Some(project) => {
                 m.route = Route::Workspace;
-                m.starting = Some(Starting::Project(project.clone()));
-                let req = OpenSession::New {
-                    profile: None,
-                    project,
-                    model: Some(model),
-                };
-                if m.opening.contains(&req) {
-                    return Vec::new();
-                }
-                m.opening.push(req.clone());
-                vec![Effect::Open(req)]
+                new_session_with(m, project, Some(model))
             }
             None => vec![Effect::PickFolder],
         },
@@ -965,15 +996,21 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                     model,
                     live: true,
                     title: None,
+                    draft: matches!(&request, OpenSession::New { .. }),
                 }),
             }
             m.statuses.entry(id.clone()).or_default();
-            if matches!(&request, OpenSession::New { .. })
-                && m.starting == Some(Starting::Project(project))
-            {
-                m.starting = None;
-                m.active = Some(id);
-                close_sidebar_drawer(m);
+            if matches!(&request, OpenSession::New { .. }) {
+                if m.starting == Some(Starting::Project(project)) {
+                    m.starting = None;
+                    m.active = Some(id);
+                    close_sidebar_drawer(m);
+                } else {
+                    // The user went elsewhere while it opened: a draft no one sees.
+                    m.open.retain(|o| o.id != id);
+                    m.statuses.remove(&id);
+                    return vec![Effect::Close(id)];
+                }
             }
             vec![Effect::SaveState]
         }
@@ -1146,17 +1183,6 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 Vec::new()
             }
         },
-        Outcome::Profiles { profiles, default } => {
-            m.profiles = profiles;
-            m.default_profile = default;
-            if m.new_session_profile
-                .as_ref()
-                .is_some_and(|p| !m.profiles.iter().any(|x| &x.id == p))
-            {
-                m.new_session_profile = None;
-            }
-            Vec::new()
-        }
         Outcome::Skills { project, skills } => {
             m.skills = skills;
             m.skills_project = project;
@@ -1286,14 +1312,7 @@ mod tests {
     fn workspace() -> AppModel {
         let mut m = AppModel::new(true);
         let fx = m.start(&SavedState::default());
-        assert_eq!(
-            fx,
-            [
-                Effect::LoadProjects,
-                Effect::LoadModelRows,
-                Effect::LoadProfiles
-            ]
-        );
+        assert_eq!(fx, [Effect::LoadProjects, Effect::LoadModelRows]);
         let fx = done(
             &mut m,
             Outcome::Projects(vec![project("a", "alpha"), project("b", "beta")]),
@@ -1376,7 +1395,6 @@ mod tests {
             [
                 Effect::LoadProjects,
                 Effect::LoadModelRows,
-                Effect::LoadProfiles,
                 Effect::Open(resume_req("b", "b1"))
             ]
         );
@@ -1455,34 +1473,133 @@ mod tests {
         assert!(side[1].sessions[0].active);
     }
 
+    /// Opens a new session in `p` as `id`, which becomes active, and returns its effects.
+    fn opened(m: &mut AppModel, p: &str, id: &str) -> Vec<Effect> {
+        let mut fx = ui(m, UiAction::NewSession(Some(pid(p))));
+        fx.extend(done(
+            m,
+            Outcome::Opened {
+                request: new_req(p),
+                id: sid(id),
+                project: pid(p),
+                model: "mock/demo".into(),
+            },
+        ));
+        fx
+    }
+
+    fn talked(m: &mut AppModel, id: &str) -> Vec<Effect> {
+        reduce(
+            m,
+            AppAction::SessionFacts {
+                id: sid(id),
+                facts: SessionFacts {
+                    talked: true,
+                    ..Default::default()
+                },
+            },
+        )
+    }
+
     #[test]
-    fn a_new_session_starts_as_the_profile_chosen_and_a_fork_opens_when_made() {
+    fn a_new_session_is_a_draft_until_something_is_said_and_leaving_discards_it() {
         let mut m = workspace();
-        done(
+        opened(&mut m, "a", "new1");
+        assert!(m.is_draft(&sid("new1")));
+        assert_eq!(m.active, Some(sid("new1")));
+        // New session again only shows it: no second draft.
+        assert!(ui(&mut m, UiAction::NewSession(Some(pid("a")))).is_empty());
+        assert_eq!(m.open.iter().filter(|o| o.draft).count(), 1);
+        // Choosing a mode says nothing; quitting keeps nothing of it.
+        reduce(
             &mut m,
-            Outcome::Profiles {
-                profiles: ["code", "research"]
-                    .map(|id| low_types::ProfileInfo {
-                        id: id.into(),
-                        name: id.into(),
-                        about: String::new(),
-                        builtin: true,
-                        default_mode: None,
-                        tools: Vec::new(),
-                    })
-                    .to_vec(),
-                default: "code".into(),
+            AppAction::SessionFacts {
+                id: sid("new1"),
+                facts: SessionFacts {
+                    mode: low_types::PermissionMode::Plan,
+                    ..Default::default()
+                },
             },
         );
-        ui(&mut m, UiAction::SetNewProfile(Some("research".into())));
-        let fx = ui(&mut m, UiAction::NewSession(Some(pid("a"))));
-        assert!(matches!(
-            fx.as_slice(),
-            [Effect::Open(OpenSession::New { profile: Some(p), .. })] if p == "research"
-        ));
-        // The default's own id is the same as none.
-        ui(&mut m, UiAction::SetNewProfile(Some("code".into())));
-        assert_eq!(m.new_session_profile, None);
+        assert!(m.is_draft(&sid("new1")));
+        let saved = m.saved();
+        assert!(saved.open.iter().all(|o| o.id != sid("new1")));
+        assert_eq!(saved.active, None);
+        // Leaving it for another session discards it.
+        let fx = ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("a"),
+                id: sid("a1"),
+            },
+        );
+        assert_eq!(fx[0], Effect::Close(sid("new1")));
+        assert!(m.open_row(&sid("new1")).is_none());
+        assert!(
+            m.sidebar()
+                .iter()
+                .all(|p| p.sessions.iter().all(|s| s.id != sid("new1")))
+        );
+        // So does New session in another project.
+        opened(&mut m, "a", "new2");
+        let fx = ui(&mut m, UiAction::NewSession(Some(pid("b"))));
+        assert_eq!(fx, [Effect::Close(sid("new2")), Effect::Open(new_req("b"))]);
+        // The first message makes it a session: kept, and left like any other.
+        done(
+            &mut m,
+            Outcome::Opened {
+                request: new_req("b"),
+                id: sid("new3"),
+                project: pid("b"),
+                model: "mock/demo".into(),
+            },
+        );
+        assert_eq!(talked(&mut m, "new3"), [Effect::SaveState]);
+        assert!(!m.is_draft(&sid("new3")));
+        assert!(m.saved().open.iter().any(|o| o.id == sid("new3")));
+        let fx = ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("a"),
+                id: sid("a1"),
+            },
+        );
+        assert!(!fx.contains(&Effect::Close(sid("new3"))));
+        assert!(m.open_row(&sid("new3")).is_some());
+        // Closing a draft stops it too.
+        opened(&mut m, "a", "new4");
+        let fx = ui(&mut m, UiAction::CloseSession(sid("new4")));
+        assert!(fx.contains(&Effect::Close(sid("new4"))));
+    }
+
+    #[test]
+    fn a_draft_that_opens_after_the_user_left_is_closed() {
+        let mut m = workspace();
+        ui(&mut m, UiAction::NewSession(Some(pid("a"))));
+        ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("b"),
+                id: sid("b1"),
+            },
+        );
+        let fx = done(
+            &mut m,
+            Outcome::Opened {
+                request: new_req("a"),
+                id: sid("late"),
+                project: pid("a"),
+                model: "mock/demo".into(),
+            },
+        );
+        assert_eq!(fx, [Effect::Close(sid("late"))]);
+        assert!(m.open_row(&sid("late")).is_none());
+        assert_eq!(m.active, Some(sid("b1")));
+    }
+
+    #[test]
+    fn a_fork_opens_when_made_and_a_scratch_folder_starts_a_session() {
+        let mut m = workspace();
         // Fork: the host makes it, then it is listed first and selected.
         let fx = ui(
             &mut m,

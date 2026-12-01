@@ -423,6 +423,9 @@ mod tests {
             model: "mock/m".into(),
             low: "0.1.0".into(),
         });
+        log.write(&crate::session::Record::Shell {
+            command: "ls".into(),
+        });
         let mut index = SessionIndex::open(&paths);
         let mut p = Projects::load(&paths);
         assert_eq!(p.discover(&paths, &mut index), 1);

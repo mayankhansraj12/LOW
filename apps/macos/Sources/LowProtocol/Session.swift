@@ -754,7 +754,7 @@ public struct Status: Codable, Hashable, Sendable {
     public var billing: Billing?
     /// The price its requests are costed at, when one applies.
     public var price: Rate?
-    /// The session's profile; `nil` from an engine that does not say (`code`).
+    /// The session's profile; `nil` for the built-in, or from an engine that does not say.
     public var profile: String?
     /// Whether the model reads images; `nil` when not known (offer none).
     public var vision: Bool?

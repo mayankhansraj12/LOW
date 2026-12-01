@@ -122,12 +122,24 @@ fn an_unknown_profile_is_refused_with_the_ones_there_are() {
     ]);
     assert!(!o.status.success());
     assert!(
-        stderr(&o).contains(
-            "there is no profile `nope`; the profiles are code, general, research, writer"
-        ),
+        stderr(&o).contains("there is no profile `nope`; the profiles are low, writer"),
         "{}",
         stderr(&o)
     );
+    // The built-ins of earlier versions are the one built-in, without a word.
+    for id in ["code", "general", "research"] {
+        let o = h.low(&[
+            "--base-url",
+            "http://127.0.0.1:9",
+            "--model",
+            "x",
+            "--profile",
+            id,
+            "-p",
+            "hi",
+        ]);
+        assert!(!stderr(&o).contains("profile"), "{id}: {}", stderr(&o));
+    }
 }
 
 #[test]
@@ -180,6 +192,11 @@ fn sessions_lists_the_saved_sessions_of_this_folder_only() {
         created: "2026-11-28T09:30:00Z".into(),
         model: "mock/scripted".into(),
         low: env!("CARGO_PKG_VERSION").into(),
+    })
+    .unwrap();
+    // A command the user ran: something was said (a log with nothing said is not listed).
+    log.append(&Record::Shell {
+        command: "cargo test".into(),
     })
     .unwrap();
     log.append(&Record::Title {

@@ -49,7 +49,7 @@ extension DockViewsTests {
         #expect(ModePicker.menuWidth == 320)
     }
 
-    @Test("the tray, its choice row, the profile choice and the model picker's popover draw")
+    @Test("the tray, its choice row and the model picker's popover draw")
     func harnessViews() async throws {
         let host = FakeHost()
         host.replyHarness()
@@ -58,9 +58,6 @@ extension DockViewsTests {
             SessionState(
                 id: "s1", cwd: "/p", totalCells: 0, cells: [],
                 status: Status(model: "anthropic/claude-opus-5-5", vision: true)))
-        await composer.loadProfiles()
-        let profiles = try #require(composer.profileChoice)
-        #expect(draws(ProfileChoice(model: composer, profiles: profiles)))
         #expect(draws(ComposerView(model: composer)))
         host.replyAttach(plans: [
             FakeHost.demoFiles[0].blob: FilePlan(

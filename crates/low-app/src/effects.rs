@@ -349,10 +349,6 @@ impl Executor {
                 from: id.clone(),
                 result: h.fork(&project, &id, at).map_err(|e| e.to_string()),
             }),
-            Effect::LoadProfiles => self.blocking(|h, _| Outcome::Profiles {
-                profiles: h.profiles(),
-                default: h.default_profile(),
-            }),
             Effect::LoadSkills(project) => self.blocking(move |h, _| Outcome::Skills {
                 skills: h.skills(project.as_ref()),
                 project,

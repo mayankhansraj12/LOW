@@ -895,7 +895,6 @@ fn chat_area(
                             })
                             .collect();
                         s.view.set_models(choices);
-                        s.view.set_profiles(&model.profiles, &model.default_profile);
                         // A link named a block of this session: scroll to it, once.
                         if let Some((at, handle)) = &model.reveal
                             && *at == id

@@ -1,7 +1,9 @@
 //! `profiles.list`, `skills.list`, `projects.scratch`, `sessions.fork` and
 //! `complete.refs`: the general harness's methods (plan-finish F5-02).
 //!
-//! - `profiles.list`: the built-in profiles, then the user's, and `[profiles] default`.
+//! - `profiles.list`: the one built-in profile (`low`), then the user's, and
+//!   `[profiles] default`. The apps offer no choice of them; the method stays for
+//!   compatibility and for a client that wants the user's own.
 //! - `skills.list`: the user's skills and, for a trusted project, its `.low/skills`.
 //! - `projects.scratch`: a new folder under `<data>/scratch/`, added as a trusted project
 //!   flagged `scratch` and named for when it was made ("Scratch 30 Nov 10:15").

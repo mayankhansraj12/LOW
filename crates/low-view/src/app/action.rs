@@ -14,7 +14,7 @@ use super::usage::{UsageAction, UsageEffect, UsageOutcome};
 use crate::keymap::Action;
 use low_types::overview::{MemoryPlan, ModelsOverview, RepoFiles};
 use low_types::{
-    AppEvent, ExternalRequest, ItemId, JobId, JobSpec, ModelRow, OpenSession, ProfileInfo, Project,
+    AppEvent, ExternalRequest, ItemId, JobId, JobSpec, ModelRow, OpenSession, Project,
     ProjectFlags, ProjectId, SessionId, SessionMeta, SkillInfo, UnfinishedJob,
 };
 use std::fmt;
@@ -91,9 +91,6 @@ pub enum UiAction {
     },
     /// A new session in a project (`None` = the current project, or ask for a folder).
     NewSession(Option<ProjectId>),
-    /// The profile the next new session starts with: the new-session state's control
-    /// (plan-frontier 3.3); `None` is the configured default.
-    SetNewProfile(Option<String>),
     /// A new session in a new scratch folder (a general session without a project).
     NewScratchSession,
     /// The session's view has scrolled to the block a link named (`AppModel.reveal`), or
@@ -413,11 +410,6 @@ pub enum Outcome {
         from: SessionId,
         result: Result<SessionMeta, String>,
     },
-    /// The profiles a session can start with (`Host::profiles`), and the default's id.
-    Profiles {
-        profiles: Vec<ProfileInfo>,
-        default: String,
-    },
     /// The skills of a project (`None`: the user's own only), for Settings › Skills.
     Skills {
         project: Option<ProjectId>,
@@ -600,8 +592,6 @@ pub enum Effect {
         id: SessionId,
         at: Option<ItemId>,
     },
-    /// Read the profiles, answered with `Outcome::Profiles`.
-    LoadProfiles,
     /// Read the skills of a project, answered with `Outcome::Skills`.
     LoadSkills(Option<ProjectId>),
     /// `Host::plan_local`: a local model's memory at a context size and KV cache type,

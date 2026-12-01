@@ -338,12 +338,6 @@ fn every_row_writes_its_key_and_value() {
         ),
         (
             Section::General,
-            "profiles.default",
-            vec![Pick("New sessions start as", "Research")],
-            c("profiles.default", json!("research")),
-        ),
-        (
-            Section::General,
             "tools.web_search",
             vec![Toggle("Let cloud models search the web")],
             c("tools.web_search", json!(false)),

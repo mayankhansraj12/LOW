@@ -524,12 +524,14 @@ mod tests {
                 .map(|t| t.name().to_string())
                 .collect::<Vec<_>>()
         };
-        let [code, general, research] = crate::profiles::builtin().try_into().unwrap();
         let all: Vec<String> = registry().iter().map(|t| t.name().to_string()).collect();
-        assert_eq!(names(&code), all);
-        assert_eq!(names(&general), all);
+        assert_eq!(names(&crate::profiles::ProfileSpec::default()), all);
+        let mut reader = crate::profiles::ProfileSpec::default();
+        reader.info.tools = ["read", "glob", "grep", "fetch", "todo", "ask", "write"]
+            .map(String::from)
+            .to_vec();
         assert_eq!(
-            names(&research),
+            names(&reader),
             [
                 "ask", "fetch", "glob", "grep", "read", "recall", "todo", "write"
             ]

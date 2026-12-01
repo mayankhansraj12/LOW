@@ -562,12 +562,14 @@ The `task` tool runs a read-only sub-agent with its own limits;
 
 ```toml
 [profiles]
-default = "code"   # or "general", "research", or one of your own
+default = "writer"   # one of your own; "low" (LOW's own) when left out
 ```
 
-The profile a new session starts with when none is chosen (`low --profile`, the apps'
-new-session view). Your own profiles are files in `<config>/profiles/<id>.toml`;
-[profiles.md](profiles.md) describes them and the built-in ones.
+Advanced. The profile new sessions start with, in the terminal and in the apps, unless
+`low --profile` names another. LOW's own, `low`, works for every task and is the default;
+your own profiles are files in `<config>/profiles/<id>.toml`, described in
+[profiles.md](profiles.md). The earlier built-ins (`code`, `general`, `research`) mean
+`low`, and an id no profile has falls back to it.
 
 ## `[skills]`
 

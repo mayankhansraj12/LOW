@@ -137,9 +137,10 @@ pub enum PdfSetting {
     Text,
 }
 
-/// `[profiles]`: `default = "code"` (or `general`, `research`, or one of the user's
-/// `<config>/profiles/<id>.toml`), the profile a new session starts with unless one is
-/// chosen (`--profile`, the new-session state).
+/// `[profiles]`: `default = "low"` (the one built-in) or one of the user's
+/// `<config>/profiles/<id>.toml`, the profile a new session starts with unless `--profile`
+/// names another. An earlier version's built-in id (`code`, `general`, `research`) is the
+/// built-in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProfilesConfig {
@@ -149,7 +150,7 @@ pub struct ProfilesConfig {
 impl Default for ProfilesConfig {
     fn default() -> Self {
         Self {
-            default: "code".into(),
+            default: crate::profiles::DEFAULT.into(),
         }
     }
 }

@@ -122,6 +122,7 @@ struct ComposerTextView: NSViewRepresentable {
         coordinator.push(text: model.draft, caret: model.caret)
         textView.placeholder = placeholder
         textView.isEditable = isEnabled
+        coordinator.colourCommand()
         return scroll
     }
 
@@ -142,6 +143,7 @@ struct ComposerTextView: NSViewRepresentable {
             coordinator.appliedRevision = revision
             coordinator.push(text: model.draft, caret: model.caret)
         }
+        coordinator.colourCommand()
         if coordinator.appliedFocus != focusRequest {
             coordinator.appliedFocus = focusRequest
             // After this update, when the view is in its window.
@@ -255,6 +257,27 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !applying, let textView else { return }
             model.edited(textView.string, caret: textView.selectedRange().location)
+            colourCommand()
+        }
+
+        /// The command the text starts with in `accent` when there is one of that name, in
+        /// `warning` when there is none (as a temporary attribute: the text is unchanged).
+        func colourCommand() {
+            guard let textView, let layout = textView.layoutManager, let look else { return }
+            let all = NSRange(location: 0, length: (textView.string as NSString).length)
+            layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
+            guard textView.isEditable, textView.string == model.draft,
+                let range = model.commandRange
+            else { return }
+            let colour: Color? =
+                switch model.commandValidity {
+                case .known?: look.color(.accent)
+                case .unknown?: look.color(.warning)
+                default: nil
+                }
+            guard let colour, NSMaxRange(range) <= all.length else { return }
+            layout.addTemporaryAttribute(
+                .foregroundColor, value: NSColor(colour), forCharacterRange: range)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -374,25 +397,46 @@ final class ComposerNSTextView: NSTextView {
     /// 6,000 characters as "Pasted text"; other text, and text with an image (copied from a
     /// browser), is inserted.
     override func paste(_ sender: Any?) {
-        let board = NSPasteboard.general
+        switch ComposerNSTextView.pasteAction(NSPasteboard.general) {
+        case .files(let files): coordinator?.dropped(files)
+        case .image(let data): coordinator?.pasted(image: data)
+        case .longText(let text): coordinator?.pasted(longText: text)
+        case .text, .nothing: super.paste(sender)
+        }
+    }
+
+    /// What ⌘V does with the pasteboard (plan-attachments 7.6).
+    enum PasteAction: Equatable {
+        case files([URL])
+        case image(Data)
+        case longText(String)
+        case text
+        case nothing
+    }
+
+    static func pasteAction(_ board: NSPasteboard) -> PasteAction {
         let files =
             board.readObjects(
                 forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
             ?? []
-        if !files.isEmpty {
-            coordinator?.dropped(files)
-            return
-        }
+        if !files.isEmpty { return .files(files) }
         let text = board.string(forType: .string)
-        if text == nil, let data = ComposerNSTextView.imageData(board) {
-            coordinator?.pasted(image: data)
-            return
+        if text == nil, let data = imageData(board) { return .image(data) }
+        if let text, ComposerFiles.pastesAsFile(text) { return .longText(text) }
+        return text == nil ? .nothing : .text
+    }
+
+    /// Paste is on whenever ⌘V would do something: a plain-text view enables it only for
+    /// text, so a screenshot (PNG or TIFF, no text) on the pasteboard left it off and ⌘V
+    /// did nothing.
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable {
+            switch ComposerNSTextView.pasteAction(NSPasteboard.general) {
+            case .files, .image, .longText: return true
+            case .text, .nothing: break
+            }
         }
-        if let text, ComposerFiles.pastesAsFile(text) {
-            coordinator?.pasted(longText: text)
-            return
-        }
-        super.paste(sender)
+        return super.validateMenuItem(item)
     }
 
     /// PNG or JPEG data of the pasteboard's image; a TIFF (what a copied screenshot is) is

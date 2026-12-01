@@ -240,16 +240,7 @@ public enum SettingsCatalog {
                 SettingChoice("new", "Start with a new session"),
             ]),
             store: .config("app.on_start")),
-        // The general harness (plan-frontier 3.3): what a new session starts as, and web
-        // search for cloud models.
-        SettingRow(
-            "profiles.default", .general, label: "New sessions start as",
-            detail: "Each new session can choose its own before its first message.",
-            control: .picker([
-                SettingChoice("code", "Code"), SettingChoice("general", "General"),
-                SettingChoice("research", "Research"),
-            ]),
-            store: .config("profiles.default"), defaultValue: "code"),
+        // Web search for cloud models (plan-frontier 3.3).
         SettingRow(
             "tools.web_search", .general, label: "Let cloud models search the web",
             detail: "Each search asks first unless you allow it. Local models never search.",

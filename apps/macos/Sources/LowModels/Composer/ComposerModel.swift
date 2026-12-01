@@ -57,6 +57,10 @@ import Observation
     public private(set) var hostQueue = false
     /// The session has had a turn.
     public private(set) var hasTurns = false
+    /// The user said something here: a message, a command they ran, files sent. A new
+    /// session is a draft until then (`AppModel.drafts`), and this is known at once,
+    /// before the host's updates come back.
+    public private(set) var said = false
     /// The project folder: the history is the project's.
     public private(set) var cwd = ""
     /// Every model to choose (`models.list`), which the app keeps; the model picker lists
@@ -80,11 +84,6 @@ import Observation
     public internal(set) var trayFocusRequest = 0
     /// The last announcement for assistive technology ("Attached Pasted image").
     public internal(set) var announcement: String?
-    /// The profiles a new session can start as (`profiles.list`), read once while the
-    /// session has no turns; the profile choice shows when there are two or more.
-    public private(set) var profiles: [ProfileInfo] = []
-    /// The configured default profile's id (`[profiles] default`).
-    public private(set) var defaultProfile = "code"
     /// A mode asked for and not yet confirmed by the host, so Shift+Tab pressed twice
     /// quickly moves on twice.
     private var requestedMode: PermissionMode?
@@ -106,9 +105,6 @@ import Observation
     @ObservationIgnored public var onIntent: (@MainActor (ComposerIntent) -> Void)?
     /// Told when the host took a message: the transcript follows the end again.
     @ObservationIgnored public var onSent: (@MainActor () -> Void)?
-    /// Set by the app: another profile chosen in the new-session state (F5-03). The
-    /// profile is fixed when a session opens, so the app starts the session again as it.
-    @ObservationIgnored public var onProfile: (@MainActor (String) -> Void)?
     /// Where a pasted image is written before it is sent (`<cache>/paste/`); `nil` takes
     /// the host's cache folder from `hello`.
     @ObservationIgnored public var pasteFolder: URL?
@@ -147,7 +143,6 @@ import Observation
     @ObservationIgnored private var refTask: Task<Void, Never>?
     /// The tray's plans asked for: an answer to an older one is dropped.
     @ObservationIgnored var planRound = 0
-    @ObservationIgnored private var profilesAsked = false
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -415,7 +410,11 @@ import Observation
             ? try await client.send(session, text: text)
             : try await client.send(session, text: text, files: files)
         lastResult = result
-        if result.action == .sent { onSent?() }
+        if result.action == .sent {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !files.isEmpty || ComposerModel.isMessage(t) || t.hasPrefix("!") { said = true }
+            onSent?()
+        }
         let arrived = arrivedWhileSending ?? []
         if !hostQueue, result.action == .sent, wasBusy, ComposerModel.isMessage(text),
             !arrived.contains(where: { $0 == text || $0.hasPrefix(text) })
@@ -809,34 +808,6 @@ import Observation
     /// `queued.send_now`: "Send now" on the oldest queued row.
     public func sendFirstNow() {
         if let first = queued.first { sendNow(first.id) }
-    }
-
-    // MARK: - Profiles (F5-03)
-
-    /// The session's profile id (`Status.profile`; `nil` there is `code`).
-    public var profile: String { status?.profile ?? ProfileWords.code }
-
-    /// The new-session state's profile choice: while the session has no turns, and two or
-    /// more profiles can be chosen.
-    public var profileChoice: [ProfileInfo]? {
-        guard !hasTurns, !holdsMessage, profiles.count > 1 else { return nil }
-        return profiles
-    }
-
-    /// Read the profiles once, while the session has no turns.
-    public func loadProfiles() async {
-        guard !hasTurns, !profilesAsked else { return }
-        profilesAsked = true
-        guard let list = try? await client.profiles() else { return }
-        profiles = list.profiles
-        defaultProfile = list.default
-    }
-
-    /// Another profile in the choice: the app starts the session again as it. Fixed once
-    /// the first message is sent.
-    public func chooseProfile(_ id: String) {
-        guard !hasTurns, id != profile else { return }
-        onProfile?(id)
     }
 
     /// A path relative to the project when it is inside it.

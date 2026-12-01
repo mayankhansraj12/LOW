@@ -1,6 +1,5 @@
 //! Settings › General (ui-spec.md 6.4): its cards under group titles (D2-11). "Start":
-//! the default view, what LOW does when it starts, the profile new sessions start as,
-//! web search and the send key. "Notifications". "Attached files" (plan-attachments
+//! the default view, what LOW does when it starts, web search and the send key. "Notifications". "Attached files" (plan-attachments
 //! 7.12): image detail, PDFs, image details removed, and the store's size with "Clean
 //! up…". "The low command" and update checks.
 //! "Skills": the skills LOW found, each with a toggle (F5-04).
@@ -38,7 +37,6 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         &[
             "app.default_view",
             "app.on_start",
-            "profiles.default",
             "tools.web_search",
             "app.send_key",
         ],

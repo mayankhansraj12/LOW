@@ -54,6 +54,12 @@ pub fn holder(log: &Path) -> Option<LockInfo> {
         .filter(|i| i.pid != std::process::id() && low_local::server::pid_alive(i.pid))
 }
 
+/// Whether any live process has the session at `log` open, this one included.
+pub fn open_anywhere(log: &Path) -> bool {
+    read(&lock_path(log))
+        .is_some_and(|i| i.pid == std::process::id() || low_local::server::pid_alive(i.pid))
+}
+
 /// Held while a session is open; removing the file on drop.
 #[derive(Debug)]
 pub struct SessionLock {

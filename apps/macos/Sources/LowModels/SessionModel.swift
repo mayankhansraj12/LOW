@@ -81,6 +81,13 @@ public enum AttachState: Equatable, Sendable {
     /// Set by the app: a button of the problem's error block (6.11).
     @ObservationIgnored public var onProblem: (@MainActor (ProblemAction) -> Void)?
 
+    /// Something was said in the session: a message or command sent from here, a turn, or
+    /// one running. A new session is a draft until then.
+    public var talked: Bool {
+        composer.said || composer.hasTurns || status.busy
+            || transcript.cells.contains { $0.kind == .user }
+    }
+
     /// The error block at the end of the transcript, when the session's problem has one
     /// (6.11).
     public var problemBlock: ProblemBlock? { status.status?.problem?.block }

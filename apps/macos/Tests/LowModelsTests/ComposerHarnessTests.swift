@@ -4,7 +4,7 @@ import LowModels
 import LowProtocol
 import Testing
 
-/// The general harness in the composer (plan-finish F5): Send now, attached files, the profile
+/// The general harness in the composer (plan-finish F5): Send now, attached files, the draft
 /// choice, `#` completion, the load words and the two-line mode descriptions.
 extension ComposerTests {
     /// A folder of its own under the temporary folder, for image files.
@@ -299,39 +299,22 @@ extension ComposerTests {
                 files: files, plans: [], now: nil) == nil)
     }
 
-    // MARK: Profiles (F5-03)
+    // MARK: Drafts
 
-    @Test("the profile choice shows while the session has no turns, and a change goes to the app")
-    func profileChoice() async throws {
+    @Test("a message, a command or files say something; a mode or a model does not")
+    func said() async throws {
         let host = FakeHost()
-        host.replyHarness()
+        host.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
         let composer = try Kit.composer(host)
-        var chosen: [String] = []
-        composer.onProfile = { chosen.append($0) }
-        #expect(composer.profileChoice == nil)
-        await composer.loadProfiles()
-        #expect(composer.profileChoice?.map(\.id) == ["code", "general", "research"])
-        #expect(composer.profile == "code")
-        composer.chooseProfile("code")
-        composer.chooseProfile("research")
-        #expect(chosen == ["research"])
-        // Asked once.
-        await composer.loadProfiles()
-        #expect(host.params(of: "profiles.list").count == 1)
-        // A session's own profile is the current one.
-        composer.reset(Kit.state(Status(model: "local/granite-4.2-3b", profile: "general")))
-        #expect(composer.profile == "general")
-        // Once the session has turns the choice is fixed.
-        let turned = try Kit.composer(
-            host, Kit.state(cells: [Cell(index: 0, version: 1, kind: .user, text: "hi")]))
-        await turned.loadProfiles()
-        #expect(turned.profileChoice == nil)
-        turned.onProfile = { chosen.append($0) }
-        turned.chooseProfile("general")
-        #expect(chosen == ["research"])
-        #expect(
-            ProfileWords.name(ProfileInfo(id: "notes", name: "", about: "", builtin: false))
-                == "Notes")
+        #expect(!composer.said)
+        _ = try await composer.send("/mode plan")
+        _ = try await composer.send("/model anthropic/claude-opus-5-5")
+        #expect(!composer.said, "choosing a mode or a model keeps a draft")
+        _ = try await composer.send("!ls")
+        #expect(composer.said)
+        let other = try Kit.composer(host)
+        _ = try await other.send("fix the parser")
+        #expect(other.said)
     }
 
     // MARK: Words

@@ -2792,6 +2792,7 @@ mod tests {
                 model: "local/granite-4.2-3b".into(),
                 live: true,
                 title: Some(title.into()),
+                draft: false,
             });
         }
         (m, a, b)

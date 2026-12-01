@@ -127,7 +127,6 @@ Copy reference {handle}
 Copy reference
 Quote in reply
 {target}, reference
-Profile
 Fork from here
 Fork
 Loading {model}

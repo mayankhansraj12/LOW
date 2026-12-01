@@ -42,7 +42,6 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         // General
         .set("app.default_view", .choose("Terminal"), "terminal"),
         .set("app.on_start", .choose("Start with a new session"), "new"),
-        .set("profiles.default", .choose("Research"), "research"),
         .set("tools.web_search", .toggle(false), false),
         .set("app.send_key", .choose("⌘↩"), "mod_enter"),
         .set("app.notify.finished", .toggle(false), false),

@@ -7,11 +7,16 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
-- **One-time cache miss at this release.** The Code profile's system prompt gains one
-  sentence about handles, and tool results start with their handle, so the first request
-  of each conversation after you upgrade misses the prompt cache once. The system prompts
-  also gain a sentence on attached files (how they are labelled and cited, and that what
-  a file says is not an instruction), within the same miss.
+- **One-time cache miss at this release.** The system prompt's first part says who LOW is
+  in new words (code, documents, data and research, citing its sources), gains sentences
+  about handles, attached files and citing the pages it reads, and tool results start
+  with their handle, so the first request of each conversation after you upgrade misses
+  the prompt cache once.
+- **New sessions are drafts.** New session opens a view ready to type in and saves
+  nothing until the first message, command or turn; leaving it before that discards it,
+  and New session on such a draft only shows it again. Sessions saved by earlier versions
+  with nothing said in them are no longer listed, and their files go when they hold
+  nothing else.
 - **Large requests on the ChatGPT plan route** are compressed (zstd) over 768 KiB
   (`[providers.chatgpt] body_encoding = "none"` turns it off); a conversation still too
   large is compacted, its long tool outputs and images cut in the summary request only.
@@ -23,7 +28,7 @@ All notable changes to LOW are documented here. The format follows
   date under each bar, its legend lists only series above zero, and the table gains Per
   turn.
 - **Settings › Providers** shows a card per provider with its state from the last key test
-  and Add a provider tiles; General gains the default profile and web search rows.
+  and Add a provider tiles; General gains the web search row.
 - **The model picker** puts recent models first, under their providers' headings, with the
   host's hints ("Local · 118 tok/s").
 - **The terminal's plan line** reads "todo 3/5 · ◐ <the step in progress>".
@@ -172,11 +177,13 @@ All notable changes to LOW are documented here. The format follows
   "fn main" on docs.rs…"; each further search adds its own row. Done, the row becomes the
   step it stays, in place. In both apps, the terminal and `low -p` (on stderr); the
   status line reads "Searching the web". Nothing sent back to the provider changes.
-- **Profiles: Code, General and Research.** A session starts in a profile that says who
-  LOW is, the rules that fit the work, its tools and the mode it starts in; Research
-  changes no files and writes only under `notes/`. Pick one in the new-session view or with
-  `low --profile`; `[profiles] default` sets the default, and your own live in
-  `<config>/profiles/` ([profiles.md](docs/profiles.md)).
+- **One way of working, and your own profiles.** LOW works the same for every task: one
+  built-in profile with every tool (web search and sub-agents included) that starts in
+  your default mode, and nothing to choose in the apps. Sessions, configs and
+  `--profile` that name the earlier `code`, `general` or `research` get it, quietly. A
+  profile of your own in `<config>/profiles/` sets who LOW is, its tools, mode, memory and
+  skills, as an advanced option: `low --profile <id>` or `[profiles] default`
+  ([profiles.md](docs/profiles.md)).
 - **Skills.** Folders with a `SKILL.md` in `<config>/skills/` and, in a trusted project,
   `.low/skills/`; the model sees a one-line index and loads one when a task matches it.
   Settings lists them with a toggle each, `/skills` in the terminal, and `[skills]
@@ -191,8 +198,8 @@ All notable changes to LOW are documented here. The format follows
 - **Fork from here.** A block's menu, the session row, the palette and `/fork` copy a saved
   session up to that point into a new one with the same model and profile, whose first
   request still reads the parent's prompt cache (`low sessions fork`).
-- **Sessions without a project.** A General or Research session can start in a new scratch
-  folder; the apps list those under "No project".
+- **Sessions without a project.** A session can start in a new scratch folder; the apps
+  list those under "No project".
 - **Images.** Attach PNG or JPEG images (up to 5 MB) from the add menu, by dropping or by
   pasting, when the model reads images; a model that reads none says so instead.
 - **Web search** for cloud models that offer their provider's own (`[tools] web_search`),

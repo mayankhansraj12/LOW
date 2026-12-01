@@ -24,9 +24,10 @@ chat view.
 - **Any model, switched mid-session.** One model picker lists this computer's models,
   your ChatGPT plan's, your API providers' and your servers', and switches the session's
   model in place (`/model` does the same).
-- **Profiles, skills and forks.** A session starts as Code, General or Research (or a
-  profile of your own), which sets what LOW is for, its tools and its starting mode
-  ([docs/profiles.md](docs/profiles.md)). Skills are folders of instructions the model
+- **One way of working, skills and forks.** LOW works the same for every task, code,
+  documents, data or research with cited sources, and a new session is ready to type in;
+  your own profiles are an advanced option ([docs/profiles.md](docs/profiles.md)).
+  Skills are folders of instructions the model
   loads when a task matches ([docs/skills.md](docs/skills.md)). Every message and tool
   result has a handle (`#6.3`) you can cite, copy or quote, and "Fork from here" carries a
   conversation on in a new session that reuses its cache.
@@ -132,7 +133,7 @@ Everything the app does is also available in a terminal:
 low setup                # first run: choose a local model or a cloud provider
 low                      # the terminal interface in the current project
 low app .                # open this folder in the app (the running one, or start it)
-low --profile research   # start as another profile (Code is the default)
+low --profile writer     # advanced: run as a profile of your own (docs/profiles.md)
 low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
 low local catalog        # suggested models that fit this machine
 low local pull granite-4.2-8b                            # download the right file

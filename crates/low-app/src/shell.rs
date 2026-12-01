@@ -272,9 +272,25 @@ impl Shell {
     /// Feed an action from outside the frame loop (start-up arguments, tests). Its effects
     /// run on the next frame.
     pub fn dispatch(&mut self, action: AppAction) {
+        // A draft the user just said something in is a session before anything leaves it.
+        self.note_talked();
         let fx = reduce(&mut self.model, action);
         self.queued.extend(fx);
         self.bus.waker().now();
+    }
+
+    /// Tell the model of the drafts something was said in since the last frame.
+    fn note_talked(&mut self) {
+        let talked: Vec<(SessionId, SessionFacts)> = self
+            .views
+            .iter()
+            .filter(|(id, v)| self.model.is_draft(id) && v.ui.facts().talked)
+            .map(|(id, v)| (id.clone(), v.ui.facts()))
+            .collect();
+        for (id, facts) in talked {
+            let fx = reduce(&mut self.model, AppAction::SessionFacts { id, facts });
+            self.queued.extend(fx);
+        }
     }
 
     /// The look of the shell's theme with the `[app]` settings of `config.toml`.
@@ -614,6 +630,7 @@ impl Shell {
                     | Outcome::LocalAdded(Ok(_))
             )
         );
+        self.note_talked();
         let fx = reduce(&mut self.model, action);
         if settings_written {
             self.config_changed(ctx);
@@ -678,7 +695,7 @@ impl Shell {
                 switched.push((id.clone(), v.ui.state.model.clone()));
             }
             // The header and the inspector's badges show what the session's state says.
-            let f = SessionFacts::of(&v.ui.state);
+            let f = v.ui.facts();
             if self.model.facts.get(id) != Some(&f) {
                 facts.push((id.clone(), f));
             }

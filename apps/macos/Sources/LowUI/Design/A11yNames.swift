@@ -180,8 +180,6 @@ public enum A11y {
     public static let quoteInReply = "Quote in reply"
     /// A reference chip in prose.
     public static let referenceTemplate = "{target}, reference"
-    /// The new-session state's profile choice.
-    public static let profile = "Profile"
     /// The transcript's and the sidebar's menu items.
     public static let forkFromHere = "Fork from here"
     public static let fork = "Fork"
@@ -365,7 +363,7 @@ public enum A11y {
         stepperTemplate, localModelsView, library, discover, activity, thisComputer,
         modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, sendNow,
         copyReferenceTemplate, copyReference, quoteInReply, referenceTemplate,
-        profile, forkFromHere, fork,
+        forkFromHere, fork,
         loadingTemplate, spend, tokens, cache,
         speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,

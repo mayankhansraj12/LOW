@@ -398,8 +398,8 @@ struct AppModelShellTests {
         #expect(picker.asked == 1)
     }
 
-    @Test("a new session starts as the profile chosen; Fork asks the host for the fork")
-    func profilesAndFork() async throws {
+    @Test("Fork asks the host for the fork; a new session names no profile")
+    func fork() async throws {
         let host = twoSessions()
         host.fake.replyHarness()
         host.fake.on(RPC.SessionsFork.self) { _ in
@@ -407,11 +407,6 @@ struct AppModelShellTests {
                 id: "s1-fork", title: "Fork", model: "m", turns: 1, updated: 0, status: .idle)
         }
         let app = await app(host)
-        #expect(app.profiles.map(\.id) == ["code", "general", "research"])
-        app.newProfile = "research"
-        await app.newSession(in: api)
-        #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == "research")
-        app.newProfile = "code"
         await app.newSession(in: api)
         #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == nil)
         await app.fork("s1", at: 4)
@@ -419,23 +414,46 @@ struct AppModelShellTests {
         #expect(fork["id"] == "s1" && fork["project"] == "api" && fork["at"] == 4)
     }
 
-    @Test("another profile in an empty session starts over in it and closes the empty one")
-    func profileStartsOver() async throws {
+    @Test("a new session is a draft: New session shows it again, leaving discards it")
+    func drafts() async throws {
         let host = twoSessions()
+        host.fake.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
         let app = await app(host)
-        let empty = try #require(await app.newSession(in: api))
-        #expect(app.sidebar.row(empty) != nil)
+        let first = try #require(await app.newSession(in: api))
+        #expect(app.isDraft(first))
+        #expect(app.sidebar.row(first) != nil, "its row lives while it is open")
         host.fake.clearCalls()
-        await app.startOver(empty, in: "research")
-        let opened = try #require(app.selection)
-        #expect(opened != empty)
-        #expect(app.sidebar.project(of: opened) == api)
-        #expect(host.fake.params(of: "session.open").last?["new"]?["profile"] == "research")
-        #expect(empty == "new-1")
+        // New session again in the same project: the same draft, nothing opened.
+        #expect(await app.newSession(in: api) == first)
+        #expect(await app.newSession() == first)
+        #expect(host.fake.params(of: "session.open").isEmpty)
+        // Leaving it for another session discards it.
+        await app.select("s1")
         #expect(host.fake.params(of: "session.close").map { $0["id"] } == ["new-1"])
-        #expect(app.sidebar.row(empty) == nil)
-        #expect(app.sessions.model(for: empty) == nil)
-        #expect(app.newProfile == "research")
+        #expect(app.sidebar.row(first) == nil)
+        #expect(app.sessions.model(for: first) == nil)
+        #expect(!app.drafts.contains(first))
+        // So does New session in another project.
+        let second = try #require(await app.newSession(in: api))
+        host.fake.clearCalls()
+        let third = try #require(await app.newSession(in: notes))
+        #expect(second == "new-2" && third == "new-3")
+        #expect(host.fake.params(of: "session.close").map { $0["id"] } == ["new-2"])
+        #expect(app.sidebar.row(second) == nil)
+        // Something said: a session, kept when left.
+        let model = try #require(app.sessions.model(for: third))
+        _ = try await model.composer.send("fix the parser")
+        #expect(!app.isDraft(third))
+        host.fake.clearCalls()
+        await app.select("s1")
+        #expect(host.fake.params(of: "session.close").isEmpty)
+        #expect(app.sidebar.row(third) != nil)
+        // Archiving a draft only discards it.
+        let fourth = try #require(await app.newSession(in: api))
+        await app.requestArchive(fourth)
+        #expect(app.sidebar.row(fourth) == nil)
+        #expect(app.selection == nil)
+        #expect(host.fake.params(of: "sessions.archive").isEmpty)
     }
 
     @Test("archiving offers Undo; a working session asks first")

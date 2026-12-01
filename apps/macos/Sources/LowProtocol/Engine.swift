@@ -234,7 +234,7 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
     public var status: SessionStatus
     /// A few words about what an open session is doing (from `app.event` `status`).
     public var detail: String?
-    /// The profile it ran with; `nil` for `code` and older logs.
+    /// The profile it ran with; `nil` for the built-in and older logs.
     public var profile: String?
     /// The session it was forked from (`sessions.fork`).
     public var forkedFrom: SessionID?
@@ -628,7 +628,7 @@ enum TypeData: String, CodingKey {
 /// `{"resume":{"project":..,"id":..}}`.
 public enum OpenSession: Codable, Hashable, Sendable {
     /// A new session, with the default model unless one is named, and the default
-    /// profile (`[profiles] default`) unless one is named.
+    /// profile (`[profiles] default`) unless one is named (the app names none).
     case new(project: ProjectID, model: String? = nil, profile: String? = nil)
     case resume(project: ProjectID, id: SessionID)
 

@@ -52,20 +52,11 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         on(M.name) { _ in try JSONValue(encoding: result) }
     }
 
-    /// The three built-in profiles, as `profiles.list` lists them before any of the user's.
+    /// The one built-in profile, as `profiles.list` lists it before any of the user's.
     public static let builtinProfiles: [ProfileInfo] = [
         ProfileInfo(
-            id: "code", name: "Code",
-            about: "LOW, an AI coding assistant that works in the user's project",
-            builtin: true),
-        ProfileInfo(
-            id: "general", name: "General",
-            about: "Works with the files in this folder: documents, data, notes and scripts",
-            builtin: true, defaultMode: .ask),
-        ProfileInfo(
-            id: "research", name: "Research", about: "Find, read, compare and cite",
-            builtin: true, defaultMode: .plan,
-            tools: ["read", "glob", "grep", "fetch", "web_search", "todo", "ask", "task", "write"]),
+            id: "low", name: "LOW",
+            about: "Code, documents, data and research, in the user's folder", builtin: true)
     ]
 
     /// Answer the general harness's lists as a host would: `profiles.list` with
@@ -74,7 +65,7 @@ public final class FakeHost: LowClient, @unchecked Sendable {
     public func replyHarness(
         profiles: [ProfileInfo] = FakeHost.builtinProfiles, skills: [SkillInfo] = []
     ) {
-        reply(RPC.ProfilesList.self, with: ProfileList(profiles: profiles, default: "code"))
+        reply(RPC.ProfilesList.self, with: ProfileList(profiles: profiles, default: "low"))
         reply(RPC.SkillsList.self, with: SkillList(skills: skills))
         let count = ScratchCount()
         on(RPC.ProjectsScratch.self) { _ in

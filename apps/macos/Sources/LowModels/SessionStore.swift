@@ -99,8 +99,8 @@ import Observation
         await model.detach()
     }
 
-    /// Close the session in the host and forget its model: a session that never had a
-    /// message, left for one in another profile.
+    /// Close the session in the host and forget its model: a draft left behind (a new
+    /// session with nothing said in it).
     public func close(_ id: SessionID) async {
         if let model = models.removeValue(forKey: id) {
             willLeave?(model)

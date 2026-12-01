@@ -47,8 +47,8 @@ pub struct Cli {
     #[arg(long)]
     pub show_thinking: bool,
 
-    /// What the session is for: code (the default), general, research, or one of yours
-    /// in <config>/profiles (docs/profiles.md).
+    /// Advanced: run as one of your own profiles in <config>/profiles (docs/profiles.md).
+    /// LOW's own, `low`, is the default and works for every task.
     #[arg(long, value_name = "ID", global = true)]
     pub profile: Option<String>,
 

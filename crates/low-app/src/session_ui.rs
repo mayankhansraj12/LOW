@@ -45,6 +45,31 @@ impl OpSink for EngineHandle {
     }
 }
 
+/// A session's sink that notes when the user said something: a message, a steer, a
+/// command they ran. A new session is a draft until then ([`SessionUi::talked`]); the
+/// note is at once, before the engine's events come back.
+struct Noting {
+    inner: Box<dyn OpSink>,
+    said: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl OpSink for Noting {
+    fn send(&self, op: Op) {
+        let says = matches!(
+            &op,
+            Op::UserMessage { .. }
+                | Op::Steer { .. }
+                | Op::Command {
+                    command: low_types::Command::RunShell { .. }
+                }
+        );
+        self.inner.send(op);
+        if says {
+            self.said.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 pub struct GuiOptions {
     pub theme: Theme,
     pub themes_dir: PathBuf,
@@ -56,6 +81,8 @@ pub struct GuiOptions {
 pub struct SessionUi {
     pub state: AppState,
     sink: Box<dyn OpSink>,
+    /// The user said something through `sink` ([`Noting`]).
+    said: Arc<std::sync::atomic::AtomicBool>,
     input: String,
     theme: Theme,
     themes: Vec<String>,
@@ -128,10 +155,6 @@ pub struct SessionUi {
         low_types::BlobId,
         (Option<String>, Option<low_types::FileState>),
     >,
-    /// The profiles a new session may start in (`profiles.list`) and the default's id; the
-    /// built-in ones until the shell says.
-    profiles: Vec<low_types::ProfileInfo>,
-    default_profile: String,
 }
 
 /// What the session view asks of the shell around it.
@@ -156,9 +179,14 @@ pub enum SessionRequest {
 
 impl SessionUi {
     pub fn new(snapshot: &Snapshot, sink: Box<dyn OpSink>, opts: GuiOptions) -> Self {
+        let said = Arc::new(std::sync::atomic::AtomicBool::new(false));
         Self {
             state: AppState::new(snapshot, opts.prefs.show_thinking),
-            sink,
+            sink: Box::new(Noting {
+                inner: sink,
+                said: said.clone(),
+            }),
+            said,
             input: String::new(),
             themes: low_view::theme::available(&opts.themes_dir),
             applied: String::new(),
@@ -197,23 +225,6 @@ impl SessionUi {
             removing: None,
             cards: Default::default(),
             context_files: (0, None),
-            profiles: low_core::profiles::builtin()
-                .into_iter()
-                .map(|p| p.info)
-                .collect(),
-            default_profile: low_core::profiles::DEFAULT.to_string(),
-        }
-    }
-
-    /// The profiles a new session may start in, and the default's id (`AppModel.profiles`,
-    /// `default_profile`): the new-session state's choice.
-    pub fn set_profiles(&mut self, profiles: &[low_types::ProfileInfo], default: &str) {
-        // Called every frame: only a change is copied.
-        if !profiles.is_empty() && self.profiles != profiles {
-            self.profiles = profiles.to_vec();
-        }
-        if !default.is_empty() && self.default_profile != default {
-            self.default_profile = default.to_string();
         }
     }
 
@@ -1077,6 +1088,14 @@ impl SessionUi {
     }
 
     /// Send text as if typed in the composer and submitted.
+    /// What the shell keeps of the session's state ([`SessionFacts`]): its own, and
+    /// whether the user said something here, even before the engine answers.
+    pub fn facts(&self) -> low_view::app::SessionFacts {
+        let mut f = low_view::app::SessionFacts::of(&self.state);
+        f.talked |= self.said.load(std::sync::atomic::Ordering::Relaxed);
+        f
+    }
+
     pub fn send_user_text(&mut self, text: &str) {
         self.transcript.jump();
         self.sink.send(Op::user(text.to_string()));
@@ -1389,11 +1408,6 @@ impl SessionUi {
     /// the user did in it.
     fn transcript_area(&mut self, ui: &mut egui::Ui) {
         if self.state.cells.is_empty() {
-            let (profiles, chosen) = crate::ui::session::new_session::profile_choice(
-                &self.profiles,
-                self.state.profile.as_deref(),
-                &self.default_profile,
-            );
             let since = self.state.phase_since.elapsed().as_secs_f64();
             let loading = self
                 .state
@@ -1401,11 +1415,7 @@ impl SessionUi {
                 .as_ref()
                 .map(|l| crate::ui::session::new_session::Load::of(l, since));
             self.transcript
-                .set_new_session(crate::ui::session::new_session::Extras {
-                    profiles,
-                    chosen,
-                    loading,
-                });
+                .set_new_session(crate::ui::session::new_session::Extras { loading });
         }
         let Self {
             transcript,
@@ -1477,17 +1487,6 @@ impl SessionUi {
                         &path,
                     )));
                 }
-            }
-            // Another profile for a session that has had no message: it starts over in
-            // that one, and the empty session goes.
-            Action::Profile(id) => {
-                let old = self.state.session.id.clone();
-                self.requests
-                    .push(SessionRequest::Ui(UiAction::SetNewProfile(Some(id))));
-                self.requests
-                    .push(SessionRequest::Ui(UiAction::NewSession(None)));
-                self.requests
-                    .push(SessionRequest::Ui(UiAction::CloseSession(old)));
             }
             Action::Quote(text) => self.quote(ctx, &text),
             Action::Fork(item) => self.requests.push(SessionRequest::Fork { item }),

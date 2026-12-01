@@ -19,7 +19,7 @@ public enum ComposerCompletionKind: Hashable, Sendable {
     /// The one disabled item when nothing matches.
     public var emptyText: String {
         switch self {
-        case .commands: "No commands match"
+        case .commands: ComposerCommands.noMatch
         case .files: "No files match"
         case .refs: "No turns or results match"
         }
@@ -168,5 +168,88 @@ public struct ComposerCompletion: Hashable, Sendable {
             rest = rest[rest.index(after: i)...]
         }
         return true
+    }
+}
+
+// MARK: - The command menu's words and checks
+
+/// What the composer knows of the command its text starts with, as the terminal and the
+/// egui app know it (`low_view::slash`; `tests/fixtures/ui/slash.json` holds the vectors all
+/// three pass).
+public enum ComposerCommandValidity: Hashable, Sendable {
+    /// A built-in command, an alias of one, or one of the user's: drawn in `accent`.
+    case known
+    /// Still being typed: the popup lists the commands it may become.
+    case partial
+    /// No command has this name: drawn in `warning`, the status line says so, Tab lists
+    /// every command and Enter keeps the text.
+    case unknown
+}
+
+public enum ComposerCommands {
+    /// The popup's one disabled row when no command matches.
+    public static let noMatch = "No commands match"
+    /// The popup's foot.
+    public static let keys = "↑↓ move · Enter or Tab inserts · Esc closes"
+
+    /// The status line while the text's command is unknown.
+    public static func unknownHint(_ name: String) -> String {
+        "No command \(name) · Tab to see them"
+    }
+
+    /// The status line after Enter on an unknown command; the text stays in the box.
+    public static func unknownNote(_ name: String) -> String {
+        "No command \(name) · Tab to see them, or start with // to send it as text"
+    }
+
+    /// Every name the host reads as a built-in command, aliases included. `Hello.commands`
+    /// lists the commands, not their aliases (`/ask`, `/new`, `/exit`, …).
+    public static let builtin = [
+        "/help", "/?", "/quit", "/exit", "/q", "/plan", "/ask", "/edits", "/auto", "/mode",
+        "/model", "/effort", "/reasoning", "/context", "/ctx", "/compact", "/clear", "/new",
+        "/stats", "/usage", "/pin", "/unpin", "/memory", "/skills", "/fork", "/attach",
+        "/detach", "/files", "/theme", "/thinking", "/mouse", "/rewind", "/undo", "/app",
+        "/gui", "/tui",
+    ]
+
+    /// The text's first word, after any leading white space.
+    public static func firstWord(_ text: String) -> String {
+        let trimmed = text.drop { $0.isWhitespace }
+        return String(trimmed.prefix { !$0.isWhitespace })
+    }
+
+    /// The command a line starts with: not `//`, `# note` or `!command`.
+    public static func commandName(_ line: String) -> String? {
+        let word = firstWord(line)
+        guard word.hasPrefix("/"), !word.hasPrefix("//") else { return nil }
+        return word
+    }
+
+    /// Whether `name` is a command: built in, an alias, or among `names` (the host's
+    /// commands and the user's own).
+    public static func isKnown(_ name: String, names: [String]) -> Bool {
+        builtin.contains(name) || names.contains(name)
+    }
+
+    /// Enter in the popup runs the command when its name is typed in full; otherwise it
+    /// puts the chosen command in.
+    public static func runsOnEnter(typed: String, name: String) -> Bool {
+        typed == name
+    }
+
+    /// What is known of the command `line` starts with; `nil` when it starts with none.
+    /// `commands` are the commands the popup offers (the host's, then the user's).
+    public static func validity(_ line: String, commands: [CommandInfo])
+        -> ComposerCommandValidity?
+    {
+        guard let name = commandName(line) else { return nil }
+        if isKnown(name, names: commands.map(\.name)) { return .known }
+        let trimmed = line.drop { $0.isWhitespace }
+        let typing = trimmed.count == name.count
+        let query = String(name.dropFirst())
+        if typing, !ComposerCompletion.commands(commands, matching: query).isEmpty {
+            return .partial
+        }
+        return .unknown
     }
 }

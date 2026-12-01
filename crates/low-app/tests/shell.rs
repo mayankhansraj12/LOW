@@ -748,11 +748,21 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(pid.clone()))));
     let mut h = harness(shell);
     wait(&mut h, "the first session", |h| h.state().view_count() == 1);
+    // Something said in it, so it is a session and not a draft New session discards.
+    let said = |h: &mut Harness<'_, Shell>, text: &str| {
+        h.state_mut().active_view().unwrap().send_user_text(text);
+        wait(h, "the reply", |h| {
+            let id = h.state().model().active.clone().unwrap();
+            !h.state().model().is_draft(&id)
+        });
+    };
+    said(&mut h, "first");
     h.state_mut()
         .dispatch(AppAction::Ui(UiAction::NewSession(Some(pid.clone()))));
     wait(&mut h, "the second session", |h| {
         h.state().view_count() == 2
     });
+    said(&mut h, "second");
     h.get_by_role_and_label(Role::Button, "Sidebar").click();
     h.run();
     let model = h.state().model();
@@ -776,11 +786,61 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     assert_eq!(next.open.len(), 2);
     assert_eq!(
         fx.len(),
-        4,
-        "load the projects, the models to choose and the profiles, resume the active \
-         session: {fx:?}"
+        3,
+        "load the projects and the models to choose, resume the active session: {fx:?}"
     );
     assert!(!next.layout.sidebar.visible);
+}
+
+/// New session opens a draft: New session again shows it, leaving it discards it, and
+/// nothing of it is written or listed.
+#[test]
+fn a_new_session_is_a_draft_until_something_is_said() {
+    let mut env = Env::new("draft", vec![vec![MockReply::text("hi")]]);
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let a = env.folder("alpha");
+    let b = env.folder("beta");
+    env.host.add_project(&a).unwrap();
+    env.host.add_project(&b).unwrap();
+    let (pa, pb) = (project_id(&env.host, &a), project_id(&env.host, &b));
+    let host = env.host.clone();
+    let shell = env.shell(AppModel::new(true), a.clone(), None);
+    let mut h = harness(shell);
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(pa.clone()))));
+    wait(&mut h, "the draft", |h| h.state().view_count() == 1);
+    let first = h.state().model().active.clone().unwrap();
+    assert!(h.state().model().is_draft(&first));
+    // Again: the same draft.
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(pa.clone()))));
+    h.run();
+    assert_eq!(h.state().model().active, Some(first.clone()));
+    assert_eq!(h.state().view_count(), 1);
+    // Elsewhere: the draft goes, and a new one opens there.
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(pb.clone()))));
+    wait(&mut h, "the other draft", |h| {
+        h.state()
+            .model()
+            .active
+            .as_ref()
+            .is_some_and(|a| *a != first)
+            && h.state().view_count() == 1
+    });
+    assert!(h.state().model().open_row(&first).is_none());
+    assert!(host.sessions(&pa).is_empty(), "nothing listed");
+    // Said something: a session, listed with its row.
+    let second = h.state().model().active.clone().unwrap();
+    h.state_mut()
+        .active_view()
+        .unwrap()
+        .send_user_text("fix the parser");
+    wait(&mut h, "the session to be listed", |h| {
+        !h.state().model().is_draft(&second) && !host.sessions(&pb).is_empty()
+    });
+    assert_eq!(host.sessions(&pb)[0].id, second);
+    h.state_mut().finish();
 }
 
 /// Low-memory mode on: a neutral toast says so once, ever (ui-spec.md 10.3); streamed text

@@ -831,47 +831,27 @@ fn send_now_steers_the_running_turn_with_the_queued_message() {
     );
 }
 
-/// A new session offers its profiles; choosing another starts the session over in it.
+/// A new session asks for nothing: no profile to choose, the composer ready to type.
 #[test]
-fn the_new_session_state_offers_the_profiles() {
-    use low_app::session_ui::SessionRequest;
-    use low_view::app::UiAction;
+fn the_new_session_state_offers_no_profiles() {
     let rec = Recorder::default();
     let mut h = harness(false, &rec);
-    h.run();
-    let group = h.get_by_role_and_label(Role::RadioGroup, "Profile");
-    let _ = group;
-    assert!(
-        h.query_by_role_and_label(Role::RadioButton, "Code")
-            .is_some()
-    );
-    h.get_by_role_and_label(Role::RadioButton, "Research")
-        .click();
-    h.run();
-    assert_eq!(
-        h.state_mut().take_requests(),
-        [
-            SessionRequest::Ui(UiAction::SetNewProfile(Some("research".into()))),
-            SessionRequest::Ui(UiAction::NewSession(None)),
-            SessionRequest::Ui(UiAction::CloseSession(SessionId("test-session".into()))),
-        ]
-    );
-    // Once the session has a message, the choice is gone.
-    h.state_mut()
-        .apply(&Event::ItemCommitted(low_types::TranscriptItem {
-            id: low_types::ItemId(1),
-            epoch: 0,
-            turn: 1,
-            origin: low_types::Origin::User,
-            message: low_types::Message::user_text("hello"),
-            tokens: Default::default(),
-            shown: Default::default(),
-        }));
     h.run();
     assert!(
         h.query_by_role_and_label(Role::RadioGroup, "Profile")
             .is_none()
     );
+    for name in ["Code", "General", "Research"] {
+        assert!(
+            h.query_by_role_and_label(Role::RadioButton, name).is_none(),
+            "{name}"
+        );
+    }
+    assert!(
+        h.query_by_label_contains("Explain how this project is organised")
+            .is_some()
+    );
+    assert!(h.state_mut().take_requests().is_empty());
 }
 
 /// The mode menu is 320 wide, so its descriptions wrap instead of being cut.

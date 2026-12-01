@@ -1769,10 +1769,10 @@ tool results by their handle (`complete.refs`): rows "#6 Fix the flaky parser te
 "#6.3 bash cargo test -p parser"; Enter inserts `#6.3`. `# ` with a space at the start of a
 line stays "remember a note".
 
-**New-session state** (6.12) shows the profile choice above the composer: a segmented
-control of the profiles (`profiles.list`: Code, General, Research and the user's own;
-"Code" by default or `[profiles] default`). It is fixed once the first message is sent;
-`OpenSession::New.profile` carries it.
+**New-session state** (6.12) asks for no choice: LOW works the same for every task (one
+built-in profile, docs/profiles.md), and the composer is ready to type. A user's own
+profiles stay an advanced option of the command line and config.toml, with no control in
+the apps.
 
 **Special first characters.** `/` at the start opens command completion. `@` at the start
 or after a space opens file completion. A line starting with `# ` is a note for `LOW.md`:
@@ -3978,9 +3978,18 @@ buttons.
 - In the very first session only, one more line: "LOW asks before it edits files or runs
   commands. The mode picker changes that."
 
-- Above the composer, the profile choice (5.17). A session without a project (General or
-  Research, started from "No project") works in a scratch folder under `<data>/scratch/`
+- Nothing above the composer: it is ready to type. A session without a project (started
+  from "No project") works in a scratch folder under `<data>/scratch/`
   (`projects.scratch`), listed under "No project" in the sidebar.
+
+**A new session is a draft** until something is said in it: New session opens this view
+and writes nothing. The first message (or a `!command`, a send with files, or a slash
+command that runs a turn) writes the session, gives it its title and keeps its row.
+Choosing a model or a mode keeps it a draft. Its row, "New session", lives only while it
+is open: leaving it (another session, New session in another project, closing it,
+quitting) discards it without a word, and New session on a draft of the same project only
+shows it again. Sessions saved by earlier versions with nothing said in them are not
+listed.
 
 After onboarding was skipped: a neutral app banner, "No model is set up.", with "Set up a
 model".
@@ -4708,7 +4717,6 @@ Braces mark the parts that vary.
 | A block's handle | button | Copy reference {handle} | |
 | A block's menu (5.19): its handle, and a quote of it in the composer | menu item | Copy reference; Quote in reply | |
 | Reference chip | link | {target}, reference | "{handle or path:line}" |
-| Profile choice | radio group | Profile | the chosen profile's name |
 | Fork from here, Fork | menu item | Fork from here; Fork | |
 | Load sequence | progress indicator | Loading {model} | "{stage}, about {n} seconds left" or "{stage}, {n} seconds" |
 | Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric (Speed has none: it opens "Speed by who pays") |
@@ -5447,7 +5455,7 @@ sub-agent makes.
 
 | Where | Words |
 |---|---|
-| The new-session state's profile choice (5.17) | Another profile in a session that has had no message starts over: a new session opens in that profile, and the empty one closes and leaves the sidebar, in both apps. Later new sessions start in it too; the choice is fixed once the first message is sent. |
+| The new-session state (5.17, 6.12) | No profile choice (since the one-profile round): LOW works the same for every task. A new session is a draft until something is said in it, and leaving it discards it, in both apps. |
 | A queued message (5.17) | "Send now" steers the running turn with it (`queued.send_now`); the user cell it becomes is marked steered. ⇧⌘I (Ctrl+Shift+I) was "Attach an image" (`composer.attach_image`) with a vision model. |
 | The Review tab's changes pill (D2-18) | "1 file changed · Show", "3 files changed · Show"; named the same (8.3, `{files} changed · Show`). |
 | The model detail panel | Its close is "Close details" in both apps (the Mac said "Close the details"). |
