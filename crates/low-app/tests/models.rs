@@ -1070,6 +1070,7 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
     let mut m = loaded(fresh, None);
     m.projects.push(low_types::Project {
         scratch: false,
+        broad: None,
         id: ProjectId("p".into()),
         name: "api-server".into(),
         path: "/code/api-server".into(),

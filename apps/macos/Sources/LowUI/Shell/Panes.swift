@@ -66,6 +66,8 @@ public struct WorkspaceView: View {
         }
         // Asked before an undecided folder's first session opens (docs/trust.md).
         .trustDialog(model.trust)
+        // Asked before a chat works in a very broad folder, the home folder (docs/trust.md).
+        .broadDialog(model.broad)
         // Asked the first time Allow everything is chosen in a project (6.15).
         .allowAllDialog(model)
         .onGeometryChange(for: Double.self) {
@@ -78,6 +80,12 @@ public struct WorkspaceView: View {
         }
         .environment(window)
         .environment(\.openUsage) { [model] in model.openUsage($0) }
+        .environment(\.isScratchFolder) { [model] path in
+            model.sidebar.projects.contains { $0.scratch && $0.path == path }
+        }
+        .environment(\.chooseFolder) { [model] in
+            Task { await model.addProject(thenStartSession: true) }
+        }
     }
 }
 

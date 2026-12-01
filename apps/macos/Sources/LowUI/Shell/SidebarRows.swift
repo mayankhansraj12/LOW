@@ -128,12 +128,6 @@ struct ProjectRowView: View, Equatable {
             await model.newSession(in: head.id)
             return
         }
-        do {
-            let project = try await model.client.scratchProject()
-            await model.refreshProjects()
-            await model.newSession(in: project.id)
-        } catch {
-            model.toast("\(error)", level: .error)
-        }
+        await model.newScratchSession()
     }
 }

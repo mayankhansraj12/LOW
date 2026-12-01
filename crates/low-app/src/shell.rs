@@ -716,6 +716,12 @@ impl Shell {
         for (id, v) in self.views.iter_mut() {
             v.ui.set_sandbox(sandbox);
             v.ui.set_low_memory(low_memory);
+            let scratch = self
+                .model
+                .project_of(id)
+                .and_then(|p| self.model.project(p))
+                .is_some_and(|p| p.scratch);
+            v.ui.set_scratch(scratch);
             for e in v.feed.take() {
                 // A local model's turn: its reading and writing speeds join the detail
                 // panel's samples.

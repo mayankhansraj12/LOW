@@ -99,6 +99,57 @@ Settings › Projects shows each folder's answer with its "Trusted" toggle, and 
 decided yet" for a folder that has not been answered. The toggle changes the answer;
 trusting asks first.
 
+## Very broad folders
+
+Some folders are too broad to work in without asking, since LOW can read everything in
+them: your home folder, `/`, `/Users`, `/home`, `/root`, a drive's root (`C:\`) or
+`C:\Users`, and your home folder's own `Desktop`, `Documents` and `Downloads`. Folders
+inside them are not: `~/code/api` and `~/Documents/thesis` are projects like any other.
+(The rule is `low_core::project::broad`.)
+
+No chat works in one of these without asking:
+
+- **The terminal**, started in one, asks before the interface opens:
+
+  ```text
+  This is your home folder. LOW can read everything in it.
+    s  Use a scratch folder (default)
+    w  Work here
+    c  Cancel
+  [S/w/c]
+  ```
+
+  (or "This is a very broad folder." for the others). **Use a scratch folder**, the
+  default, starts the session in a new scratch folder and says where; **Work here**
+  starts it in the folder and remembers the answer, so it is not asked again; **Cancel**
+  starts nothing. `low --resume` and `low -c` of a session that lives there do not ask.
+- **`low -p`** never asks, so scripts go on; it prints one line on stderr, `low: working
+  in your home folder (~); LOW can read everything in it`.
+- **The apps** never start a new chat in one without asking. New session, when the
+  project it would use (the selected session's, or the most recent) is such a folder,
+  starts in a new scratch folder under "No project" instead; the new-session view says
+  where the chat works and offers "Choose a folder…". A new session in such a project by
+  name (its "New session here"), or such a folder added as a project (Open folder…, a
+  folder dropped on the window, `low app ~`), asks the same question in a dialog. A folder
+  added only for this is removed again unless the answer is Work here. A project that is
+  already listed (an earlier version may have listed your home folder) is kept; the
+  first new chat in it asks.
+
+Work here is kept in `acks.toml` in the state folder, under `[work_here]`, by the folder's
+full path, and applies to the terminal and both apps:
+
+```toml
+[work_here]
+"/Users/you" = 1795773600
+```
+
+Remove the line to be asked again. "Forget confirmations" in Settings › Permissions
+clears Allow everything's confirmations, not these.
+
+The new-session view of both apps always says where a chat works ("Working in
+~/code/api-server"), and the project's name in the header shows its folder when you
+point at it.
+
 ## Where answers are kept
 
 Answers are kept in `trust.toml` in the state folder (`~/.local/state/low/` on macOS and

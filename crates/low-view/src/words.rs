@@ -56,6 +56,24 @@ words! { SHARED:
     RESET_SHORTCUTS_DETAIL = "Every shortcut goes back to its default.";
     REMOVE_MODEL = "Remove {id}?";
     REMOVE_MODEL_DETAIL = "The {size} file is deleted from this computer.";
+    // A very broad folder (docs/trust.md): asked before a chat works in it, in the
+    // terminal and in both apps.
+    BROAD_HOME = "This is your home folder.";
+    BROAD_WIDE = "This is a very broad folder.";
+    BROAD_DETAIL = "LOW can read everything in it.";
+    USE_SCRATCH = "Use a scratch folder";
+    WORK_HERE = "Work here";
+    /// The terminal, after "Use a scratch folder".
+    SCRATCH_STARTED = "Working in a new scratch folder: {path}";
+    /// The terminal, after "Work here".
+    WORK_HERE_KEPT = "Working in {path}. LOW won't ask about this folder again.";
+    /// `low -p` in a very broad folder: one line on stderr, and the run goes on.
+    BROAD_PRINT_HOME = "low: working in your home folder ({path}); LOW can read everything in it";
+    BROAD_PRINT_WIDE = "low: working in a very broad folder ({path}); LOW can read everything in it";
+    /// The new-session view's line: where the chat works.
+    WORKING_IN = "Working in {path}";
+    /// Beside it in a scratch folder: pick a folder of the user's instead.
+    CHOOSE_FOLDER = "Choose a folder…";
     // Buttons.
     CHECK_NOW = "Check now";
     LOCATE = "Locate…";

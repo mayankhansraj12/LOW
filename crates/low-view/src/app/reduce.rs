@@ -85,7 +85,9 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
     if m.active != before {
         fx.extend(overlays::shown(m));
     }
-    // An undecided folder's first session waits for "Trust this folder?".
+    // A new chat in a very broad folder waits for "This is your home folder." first, and
+    // an undecided folder's first session for "Trust this folder?".
+    let fx = super::broad::hold(m, fx);
     super::trust::hold(m, fx)
 }
 
@@ -469,6 +471,17 @@ fn pane_width(current: &mut f32, pane: Pane, w: f32) -> Vec<Effect> {
 pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
     match a {
         UiAction::SelectSession { project, id } => select(m, project, id),
+        UiAction::NewSession(None)
+            if m.current_project()
+                .is_some_and(|p| super::broad::implicit_goes_to_scratch(m, p)) =>
+        {
+            // The current or last project is the home folder (or as broad): a scratch
+            // folder rather than a chat there nobody asked for.
+            if m.engine.is_down() {
+                return Vec::new();
+            }
+            vec![Effect::Scratch]
+        }
         UiAction::NewSession(project) => match project.or_else(|| m.current_project().cloned()) {
             Some(p) => new_session(m, p),
             None => vec![Effect::PickFolder],
@@ -732,6 +745,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::Usage(a) => super::usage::reduce(m, a),
         UiAction::Review(a) => super::review::reduce(m, a),
         UiAction::Trust(a) => super::trust::reduce(m, a),
+        UiAction::Broad(a) => super::broad::reduce(m, a),
         UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
         UiAction::DismissPlanWelcome => {
             m.plan_welcome = false;
@@ -1032,6 +1046,8 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         Outcome::ProjectAdded(Ok(p)) => {
             let id = p.id.clone();
             let name = p.name.clone();
+            let new = !m.projects.iter().any(|x| x.id == id);
+            let broad = p.broad.filter(|_| !m.broad.answered.contains(&id));
             m.projects.retain(|x| x.id != id);
             m.projects.insert(0, p);
             if m.route == Route::Onboarding(Step::Project) {
@@ -1040,7 +1056,17 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             }
             let mut fx = vec![Effect::LoadSessions(id.clone())];
             match m.after_add.take() {
-                Some(AfterAdd::NewSession) => fx.extend(new_session(m, id)),
+                Some(AfterAdd::NewSession) => {
+                    // A very broad folder asks before its session; one added only now
+                    // goes again unless the answer is "Work here".
+                    if new && broad.is_some() {
+                        m.broad.added = Some(id.clone());
+                    }
+                    fx.extend(new_session(m, id))
+                }
+                Some(AfterAdd::Toast) if let Some(kind) = broad => {
+                    super::broad::ask_added(m, id, kind, new);
+                }
                 Some(AfterAdd::Toast) => {
                     m.toast_with(
                         Level::Info,
@@ -1139,8 +1165,10 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             project,
             result,
         } => {
-            // Opens that waited for a trust answer to be written go now, written or not.
+            // Opens that waited for a trust answer, or "Work here", to be written go now,
+            // written or not.
             let mut fx = super::trust::written(m, &project);
+            fx.extend(super::broad::written(m, &project));
             if let Err(e) = result {
                 m.toast(Level::Error, change_failed(what, &e));
                 // Back to the lists as the host has them.
@@ -1270,6 +1298,7 @@ mod tests {
     fn project(id: &str, name: &str) -> Project {
         Project {
             scratch: false,
+            broad: None,
             id: pid(id),
             path: PathBuf::from(format!("/work/{name}")),
             name: name.into(),

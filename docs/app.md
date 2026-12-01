@@ -165,6 +165,21 @@ started is handed over, so the model does not read the conversation again.
 With `[ui] frontend = "gui"` in `config.toml`, plain `low` opens the app instead of the
 terminal interface ([config.md](config.md)).
 
+## Where a chat works
+
+The new-session view says where the chat works, "Working in ~/code/api-server", and the
+project's name in the header shows its folder when you point at it.
+
+A very broad folder (your home folder, `/`, the top-level Desktop, Documents or
+Downloads) is never worked in without asking. New session, when the project it would use
+is one, starts in a new scratch folder under "No project" instead, with "Choose a
+folder…" beside the folder's line to pick one of yours. Naming such a project ("New
+session here"), or adding such a folder (Open folder…, a dropped folder, `low app ~`),
+asks first: "This is your home folder. LOW can read everything in it.", with **Use a
+scratch folder** (the default), **Work here** (remembered, here and in the terminal) and
+**Cancel**. See [trust.md](trust.md#very-broad-folders). `low-app` started from such a
+folder does not open it as a project.
+
 ## Where files live
 
 LOW keeps four folders. `LOW_HOME` moves all four under one folder (`config`, `data`,

@@ -12,7 +12,16 @@
 //! A missing file has no confirmations, and so does one that does not parse; entries that
 //! are not integers are skipped. Writing re-reads the file first, so a confirmation another
 //! LOW process wrote meanwhile is kept. "Forget confirmations" (Settings › Permissions,
-//! `permissions.forget_acks`) empties it.
+//! `permissions.forget_acks`) empties `[allow_all]`.
+//!
+//! `[work_here]` keeps, the same way, the very broad folders (the home folder, `/`, the
+//! top-level Desktop; [`crate::project::broad`]) where the user chose "Work here" when
+//! asked, so a chat there asks no more (docs/trust.md):
+//!
+//! ```toml
+//! [work_here]
+//! "/Users/me" = 1795773600
+//! ```
 //!
 //! The confirmation lets the mode be chosen; it never chooses it. A session's engine
 //! learns it through [`Acked`], a flag the host shares with every engine of the project
@@ -27,17 +36,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The table the Allow everything confirmations are kept in.
 const ALLOW_ALL: &str = "allow_all";
+/// The table the "Work here" answers for very broad folders are kept in.
+const WORK_HERE: &str = "work_here";
 
 /// The start of every `acks.toml` LOW writes.
 const HEADER: &str = "# Projects where \"Allow everything\" was confirmed, with when (Unix seconds).\n\
                       # Choosing the mode there asks no more; it is never chosen by itself.\n\
-                      # Settings > Permissions > \"Forget confirmations\" empties this file.\n\n";
+                      # Settings > Permissions > \"Forget confirmations\" empties [allow_all].\n\
+                      # [work_here]: very broad folders (such as the home folder) where\n\
+                      # \"Work here\" was chosen, so a chat there asks no more.\n\n";
 
 /// The recorded confirmations, by canonical folder path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Acks {
     file: PathBuf,
     allow_all: BTreeMap<PathBuf, i64>,
+    work_here: BTreeMap<PathBuf, i64>,
 }
 
 /// The folder as confirmations are kept: canonical when it exists.
@@ -53,10 +67,12 @@ impl Acks {
 
     /// [`Acks::load`] from a file of its own (tests).
     pub fn load_file(file: PathBuf) -> Acks {
-        let allow_all = std::fs::read_to_string(&file)
-            .map(|t| read(&t))
-            .unwrap_or_default();
-        Acks { file, allow_all }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        Acks {
+            allow_all: read(&text, ALLOW_ALL),
+            work_here: read(&text, WORK_HERE),
+            file,
+        }
     }
 
     /// Whether Allow everything was confirmed in `folder`.
@@ -80,20 +96,44 @@ impl Acks {
 
     /// [`Acks::ack`] at a given time (tests).
     pub fn ack_at(&mut self, folder: &Path, at: i64) -> std::io::Result<()> {
-        // What another process wrote is kept.
-        if let Ok(text) = std::fs::read_to_string(&self.file) {
-            for (path, when) in read(&text) {
-                self.allow_all.entry(path).or_insert(when);
-            }
-        }
+        self.merge();
         self.allow_all.entry(canonical(folder)).or_insert(at);
         self.save()
     }
 
-    /// Forget every confirmation ("Forget confirmations"), and write the file.
+    /// Whether the user chose "Work here" in the very broad folder `folder`.
+    pub fn works_here(&self, folder: &Path) -> bool {
+        self.work_here.contains_key(folder) || self.work_here.contains_key(&canonical(folder))
+    }
+
+    /// Record that the user chose "Work here" in the very broad folder `folder`, and write
+    /// the file. Choosing it again keeps the first time.
+    pub fn work_here(&mut self, folder: &Path) -> std::io::Result<()> {
+        self.merge();
+        self.work_here
+            .entry(canonical(folder))
+            .or_insert_with(|| jiff::Timestamp::now().as_second());
+        self.save()
+    }
+
+    /// Forget every Allow everything confirmation ("Forget confirmations"), and write the
+    /// file. The "Work here" answers stay.
     pub fn forget_all(&mut self) -> std::io::Result<()> {
+        self.merge();
         self.allow_all.clear();
         self.save()
+    }
+
+    /// Keep what another process wrote since the file was read.
+    fn merge(&mut self) {
+        if let Ok(text) = std::fs::read_to_string(&self.file) {
+            for (path, when) in read(&text, ALLOW_ALL) {
+                self.allow_all.entry(path).or_insert(when);
+            }
+            for (path, when) in read(&text, WORK_HERE) {
+                self.work_here.entry(path).or_insert(when);
+            }
+        }
     }
 
     /// The folders with a confirmation, in path order.
@@ -107,24 +147,25 @@ impl Acks {
     }
 
     fn save(&self) -> std::io::Result<()> {
-        #[derive(serde::Serialize)]
-        struct Doc {
-            allow_all: BTreeMap<String, i64>,
-        }
-        let doc = Doc {
-            allow_all: self
-                .allow_all
+        let table = |name: &str, rows: &BTreeMap<PathBuf, i64>| -> std::io::Result<String> {
+            let rows: BTreeMap<String, i64> = rows
                 .iter()
                 .map(|(p, t)| (p.to_string_lossy().into_owned(), *t))
-                .collect(),
+                .collect();
+            let mut doc = BTreeMap::new();
+            doc.insert(name.to_string(), rows);
+            let text = toml::to_string(&doc).map_err(std::io::Error::other)?;
+            // An empty table still names itself, so the file reads as what it is.
+            Ok(if text.trim().is_empty() {
+                format!("[{name}]\n")
+            } else {
+                text
+            })
         };
-        let body = toml::to_string(&doc).map_err(std::io::Error::other)?;
-        // An empty table still names itself, so the file reads as what it is.
-        let body = if self.allow_all.is_empty() {
-            format!("[{ALLOW_ALL}]\n")
-        } else {
-            body
-        };
+        let mut body = table(ALLOW_ALL, &self.allow_all)?;
+        if !self.work_here.is_empty() {
+            body = format!("{body}\n{}", table(WORK_HERE, &self.work_here)?);
+        }
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -134,12 +175,12 @@ impl Acks {
     }
 }
 
-/// The confirmations in `acks.toml`'s text; entries that are not integers are skipped.
-fn read(text: &str) -> BTreeMap<PathBuf, i64> {
+/// The entries of `acks.toml`'s table `table`; those that are not integers are skipped.
+fn read(text: &str, table: &str) -> BTreeMap<PathBuf, i64> {
     let Ok(doc) = toml::from_str::<toml::Table>(text) else {
         return BTreeMap::new();
     };
-    doc.get(ALLOW_ALL)
+    doc.get(table)
         .and_then(toml::Value::as_table)
         .into_iter()
         .flatten()
@@ -260,6 +301,31 @@ mod tests {
         let acks = Acks::load_file(file);
         assert!(!acks.acked(Path::new("/x")));
         assert!(acks.acked(Path::new("/y")));
+    }
+
+    #[test]
+    fn work_here_is_kept_beside_the_confirmations_and_outlives_forgetting_them() {
+        let dir = temp();
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let file = dir.join("acks.toml");
+        let mut acks = Acks::load_file(file.clone());
+        assert!(!acks.works_here(&home));
+        acks.work_here(&home).unwrap();
+        acks.ack_at(&home, 5).unwrap();
+        let back = Acks::load_file(file.clone());
+        assert!(back.works_here(&home) && back.acked(&home));
+        assert!(!back.works_here(&dir));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("[allow_all]") && text.contains("[work_here]"),
+            "{text}"
+        );
+        // "Forget confirmations" is about Allow everything only.
+        let mut back = back;
+        back.forget_all().unwrap();
+        let back = Acks::load_file(file);
+        assert!(!back.acked(&home) && back.works_here(&home));
     }
 
     #[test]

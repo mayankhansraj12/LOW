@@ -147,6 +147,16 @@ public struct ModelRef: Codable, Hashable, Sendable, CustomStringConvertible {
     public var description: String { "\(provider)/\(model)" }
 }
 
+/// What kind of very broad folder a project is (`Project.broad`), for the words of the
+/// question asked before a chat works there.
+public enum BroadFolder: String, Codable, Hashable, Sendable {
+    /// The user's home folder: "This is your home folder."
+    case home
+    /// `/`, `/Users`, the top-level Desktop, Documents or Downloads: "This is a very broad
+    /// folder."
+    case wide
+}
+
 public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var id: ProjectID
     public var path: String
@@ -164,11 +174,14 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// A scratch folder (`projects.scratch`) for a session without a project: listed under
     /// "No project". Left out on the wire when false.
     public var scratch: Bool
+    /// A very broad folder (the home folder, `/`, the top-level Desktop) where the user has
+    /// not chosen "Work here": a new chat there asks first. Left out on the wire otherwise.
+    public var broad: BroadFolder?
 
     public init(
         id: ProjectID, path: String, name: String, lastOpened: Int, pinned: Bool = false,
         trusted: Bool = false, trustPending: Bool = false, missing: Bool = false,
-        scratch: Bool = false
+        scratch: Bool = false, broad: BroadFolder? = nil
     ) {
         self.id = id
         self.path = path
@@ -179,6 +192,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.trustPending = trustPending
         self.missing = missing
         self.scratch = scratch
+        self.broad = broad
     }
 
     enum CodingKeys: String, CodingKey {
@@ -191,6 +205,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         case trustPending = "trust_pending"
         case missing
         case scratch
+        case broad
     }
 
     public init(from decoder: any Decoder) throws {
@@ -204,6 +219,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         trustPending = try c.decodeIfPresent(Bool.self, forKey: .trustPending) ?? false
         missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
         scratch = try c.decodeIfPresent(Bool.self, forKey: .scratch) ?? false
+        broad = try? c.decodeIfPresent(BroadFolder.self, forKey: .broad)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -217,6 +233,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         if trustPending { try c.encode(true, forKey: .trustPending) }
         if missing { try c.encode(true, forKey: .missing) }
         if scratch { try c.encode(true, forKey: .scratch) }
+        try c.encodeIfPresent(broad, forKey: .broad)
     }
 }
 

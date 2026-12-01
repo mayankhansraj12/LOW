@@ -4,13 +4,16 @@
 //! composer and does not send it; the last also switches to Plan mode), and a line of
 //! hints in `small` `text_muted`.
 //!
-//! Under the model line, while the session's local model loads, its load sequence
-//! (`loadbar`, ui-spec.md 5.10). Nothing else asks for a choice: LOW works the same for
-//! every task, and the composer below is ready to type.
+//! Under the model line, the folder the chat works in, "Working in ~/code/api-server", in
+//! `small` `text_muted`, so where a chat works is always said (docs/trust.md); in a
+//! scratch folder, "Choose a folder…" beside it picks one of the user's instead. Then,
+//! while the session's local model loads, its load sequence (`loadbar`, ui-spec.md 5.10).
+//! Nothing else asks for a choice: LOW works the same for every task, and the composer
+//! below is ready to type.
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Fit, Look, Type};
-use crate::ui::widgets::{Card, LoadSequence, focus_ring_inside, state};
+use crate::ui::widgets::{Button, Card, LoadSequence, focus_ring_inside, state};
 use egui::{Align, Context, Id, Key, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use low_types::ContextMeter;
 
@@ -56,6 +59,15 @@ pub const HINTS: &str = "@ mentions a file · / lists commands · # remembers a 
 pub struct Extras {
     /// The session's local model loads: its load sequence.
     pub loading: Option<Load>,
+    /// The folder the chat works in, as shown ("~/code/api-server").
+    pub folder: Option<String>,
+    /// The folder is a scratch folder: "Choose a folder…" is offered beside it.
+    pub scratch: bool,
+}
+
+/// The line that says where the chat works: "Working in ~/code/api-server".
+pub fn folder_line(folder: &str) -> String {
+    low_view::words::fill(low_view::words::WORKING_IN, &[("path", folder)])
 }
 
 /// A loading model, as the load sequence draws it.
@@ -85,6 +97,8 @@ impl Load {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub suggestion: Option<Suggestion>,
+    /// "Choose a folder…" was clicked.
+    pub choose_folder: bool,
 }
 
 const BLOCK_W: f32 = 520.0;
@@ -148,6 +162,16 @@ fn height(ctx: &Context, look: &Look, title: &str, width: f32, extras: &Extras) 
         + 2.0 * t.stroke.hairline
         + t.space.sp12
         + look.line(Type::Small)
+        + if extras.folder.is_some() {
+            t.space.sp4 + look.line(Type::Small)
+        } else {
+            0.0
+        }
+        + if extras.scratch {
+            t.space.sp4 + crate::ui::widgets::button::SMALL_H
+        } else {
+            0.0
+        }
         + if extras.loading.is_some() {
             t.space.sp8 + LOAD_H
         } else {
@@ -171,7 +195,12 @@ pub fn show(
     let t = look.tokens();
     let c = look.colors();
     let w = area.width().min(BLOCK_W);
-    let title = format!("What should we do in {project}?");
+    // A scratch folder's name is a time, not a project's.
+    let title = if extras.scratch || project.is_empty() {
+        "What should we do?".to_string()
+    } else {
+        format!("What should we do in {project}?")
+    };
     let h = height(ui.ctx(), &look, &title, w, extras);
     let top = (area.center().y - h / 2.0).max(area.top());
     let block = Rect::from_min_size(pos2(area.center().x - w / 2.0, top), vec2(w, h));
@@ -196,6 +225,17 @@ pub fn show(
     centred(&mut ui, &title, Type::Title, c.text_strong);
     ui.add_space(t.space.sp4);
     centred(&mut ui, model, Type::Ui, c.text_muted);
+    let mut choose_folder = false;
+    if let Some(folder) = &extras.folder {
+        ui.add_space(t.space.sp4);
+        centred(&mut ui, &folder_line(folder), Type::Small, c.text_muted);
+        if extras.scratch {
+            ui.add_space(t.space.sp4);
+            choose_folder = ui
+                .add(Button::new(low_view::words::CHOOSE_FOLDER).ghost().small())
+                .clicked();
+        }
+    }
     if let Some(l) = &extras.loading {
         ui.add_space(t.space.sp8);
         let r = ui.allocate_exact_size(vec2(w, LOAD_H), Sense::hover()).0;
@@ -253,7 +293,10 @@ pub fn show(
     });
     ui.add_space(t.space.sp12);
     centred(&mut ui, HINTS, Type::Small, c.text_muted);
-    Outcome { suggestion: chosen }
+    Outcome {
+        suggestion: chosen,
+        choose_folder,
+    }
 }
 
 #[cfg(test)]
@@ -278,5 +321,6 @@ mod tests {
         assert_eq!(model_line("mock/demo", &meter), "demo · Mock");
         assert_eq!(project_name("/Users/demo/code/api-server/"), "api-server");
         assert_eq!(project_name("C:\\code\\notes"), "notes");
+        assert_eq!(folder_line("~/code/api"), "Working in ~/code/api");
     }
 }

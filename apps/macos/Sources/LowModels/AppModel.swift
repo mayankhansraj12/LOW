@@ -315,6 +315,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let notifications: NotificationPolicy
     /// "Trust this folder?" before the first session of an undecided folder (`Trust.swift`).
     public let trust: TrustModel
+    /// The question before a chat works in a very broad folder (the home folder).
+    public let broad: BroadModel
     /// Allow everything's confirmation and "Forget confirmations" (`AllowAll.swift`).
     public let allowAll: AllowAllModel
     public var palette: PaletteModel?
@@ -403,6 +405,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
         trust = TrustModel(client: client)
+        broad = BroadModel(client: client)
         allowAll = AllowAllModel(client: client)
         display = DisplayPrefs()
         settings.activeProject = { [weak self] in
@@ -731,23 +734,40 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// default model ("Start a session" after a download). It opens as a draft: on a draft
     /// of the same project already, New session only shows it, and a draft left behind is
     /// discarded. Returns the session opened (or shown), `nil` when none did.
+    ///
+    /// A very broad folder (`Project.broad`, the home folder) is never worked in without
+    /// asking: when it is the project New session would use, a new scratch folder is used
+    /// instead; when it is the project named, `BroadModel` asks first.
     @discardableResult public func newSession(
         in project: ProjectID? = nil, model chosen: String? = nil
     ) async -> SessionID? {
         guard host == .connected else { return nil }
-        let target =
+        var target =
             project ?? selection.flatMap { sidebar.project(of: $0) }
             ?? sidebar.mostRecentProject?.id
-        guard let target else {
+        guard let named = target else {
             await addProject(thenStartSession: true)
             return nil
         }
         if chosen == nil, let current = selection, isDraft(current),
-            sidebar.project(of: current) == target
+            sidebar.project(of: current) == named
         {
             route = .workspace
             return current
         }
+        if broad.needsAnswer(sidebar.project(named)) != nil {
+            let choice: BroadModel.Choice =
+                project == nil
+                ? .scratch : await broad.ask(sidebar.project(named)) { toast($0) } ?? .workHere
+            switch choice {
+            case .cancel: return nil
+            case .workHere: break
+            case .scratch:
+                guard let scratch = await scratchProject() else { return nil }
+                target = scratch
+            }
+        }
+        guard let target else { return nil }
         // An undecided folder with its own settings asks first; the session opens with the
         // answer applied.
         await trust.ensureAnswered(sidebar.project(target)) { toast($0) }
@@ -793,6 +813,25 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
     }
 
+    /// A new scratch folder (`projects.scratch`), listed under "No project"; `nil` (and a
+    /// toast) when the host could not make one.
+    private func scratchProject() async -> ProjectID? {
+        do {
+            let project = try await client.scratchProject()
+            await refreshProjects()
+            return project.id
+        } catch {
+            toast(error)
+            return nil
+        }
+    }
+
+    /// A new session in a new scratch folder: "No project"'s New session here.
+    @discardableResult public func newScratchSession() async -> SessionID? {
+        guard host == .connected, let project = await scratchProject() else { return nil }
+        return await newSession(in: project)
+    }
+
     /// ⇧⌘N: the sidebar opens its menu of projects.
     public func newSessionIn() {
         window.setSidebar(true)
@@ -805,10 +844,20 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         await addProject(path: url.path, thenStartSession: thenStartSession)
     }
 
-    /// A folder chosen or dropped becomes a project (7.4).
+    /// A folder chosen or dropped becomes a project (7.4). A very broad folder (the home
+    /// folder) asks first; one added only for this is removed again unless the answer is
+    /// "Work here", and "Use a scratch folder" starts a session in a new scratch folder.
     public func addProject(path: String, thenStartSession: Bool = false) async {
+        let known = Set(sidebar.projects.map(\.id))
         do {
             let project = try await sidebar.add(path: path)
+            if let choice = await broad.ask(project, failed: { toast($0) }), choice != .workHere {
+                if !known.contains(project.id) {
+                    try? await sidebar.remove(project.id)
+                }
+                if choice == .scratch { await newScratchSession() }
+                return
+            }
             sidebar.setOpen(project.id, true)
             if thenStartSession {
                 await newSession(in: project.id)

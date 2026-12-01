@@ -7,6 +7,17 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **LOW no longer works in your home folder without asking.** `low` started in a very
+  broad folder (the home folder, `/`, `/Users`, a drive's root, the top-level Desktop,
+  Documents or Downloads) asks first: "This is your home folder. LOW can read everything
+  in it.", with Use a scratch folder (the default), Work here (remembered in `acks.toml`,
+  so it is not asked again) and Cancel. `low -p` goes on and says so on stderr. In both
+  apps, New session never starts in such a folder: when it is the last project, the chat
+  starts in a new scratch folder instead; naming it, or adding it as a project, asks the
+  same question. A home folder listed as a project by an earlier version is kept and asks
+  the first time. The new-session view says where each chat works, and the header's
+  project name shows its folder. `projects.update` gains `work_here` and `Project` gains
+  `broad` on the bridge (docs/trust.md).
 - The terminal's launch animation now plays on every start by default (`[ui] intro =
   "always"`), as the app's does; `"once"` keeps the old behaviour.
 - **One-time cache miss at this release.** The system prompt's first part says who LOW is

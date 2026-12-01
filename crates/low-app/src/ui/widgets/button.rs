@@ -48,7 +48,7 @@ pub enum Size {
 /// The least width of a button in a dialog's action row (ui-spec.md 5.2).
 const DIALOG_MIN_W: f32 = 72.0;
 /// The height of a small button (fixed in both densities).
-const SMALL_H: f32 = 24.0;
+pub const SMALL_H: f32 = 24.0;
 /// The chevron of a button with a menu.
 const CHEVRON: f32 = 12.0;
 

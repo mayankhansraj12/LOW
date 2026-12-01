@@ -55,6 +55,7 @@ fn asking() -> AppModel {
     let mut m = AppModel::new(true);
     m.apply(AppAction::Done(Outcome::Projects(vec![Project {
         scratch: false,
+        broad: None,
         id: pid(),
         path: PathBuf::from("/Users/demo/code/website"),
         name: "website".into(),

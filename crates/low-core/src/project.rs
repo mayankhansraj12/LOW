@@ -5,10 +5,16 @@
 //!
 //! Whether a project is trusted comes from `trust.toml` ([`crate::trust`]), not from this
 //! file: `Project::trusted` and `Project::trust_pending` are filled in from it.
+//!
+//! A very broad folder ([`broad`]: the home folder, `/`, the top-level Desktop, ...) is
+//! never worked in without asking: `Project::broad` says so until the user chooses "Work
+//! here", which `acks.toml` keeps ([`crate::acks`]).
 
+use crate::acks::Acks;
 use crate::config::Paths;
 use crate::session::index::SessionIndex;
 use crate::trust::{self, Trust};
+pub use low_types::Broad;
 use low_types::{Project, ProjectFlags, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,6 +33,104 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+// ---------------------------------------------------------------------------------------
+// Very broad folders
+// ---------------------------------------------------------------------------------------
+
+/// The names of the home folder's own folders that are as broad as the home folder.
+const BROAD_IN_HOME: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+/// The names of the folders right under a root that hold every user's home folder.
+const BROAD_UNDER_ROOT: [&str; 3] = ["Users", "home", "root"];
+
+/// What kind of very broad folder `path` is, if it is one: the one rule for a folder LOW
+/// does not work in without asking (docs/trust.md). Judged against the real home folder;
+/// [`broad_in`] takes another.
+pub fn broad(path: &Path) -> Option<Broad> {
+    broad_in(path, std::env::home_dir().as_deref())
+}
+
+/// Whether `path` is a very broad folder ([`broad`]).
+pub fn is_broad(path: &Path) -> bool {
+    broad(path).is_some()
+}
+
+/// [`broad`] with the home folder given (`None`: no home folder is known):
+///
+/// - the home folder itself is [`Broad::Home`];
+/// - `/` (or a drive's root, `C:\`), the folders that hold the home folders (`/Users`,
+///   `/home`, `/root`, `C:\Users`), and the home folder's own `Desktop`, `Documents` and
+///   `Downloads` are [`Broad::Wide`].
+///
+/// Folders inside them are not: `~/code/api` and `~/Documents/thesis` are projects. Paths
+/// are compared by their real path when they exist, and without regard to case on macOS
+/// and Windows.
+pub fn broad_in(path: &Path, home: Option<&Path>) -> Option<Broad> {
+    // As written and as the real path: `/home` is a link on macOS, `~` may be one too.
+    let forms = |p: &Path| {
+        let written: PathBuf = p.components().collect();
+        let real = real(p);
+        if real == written {
+            vec![written]
+        } else {
+            vec![written, real]
+        }
+    };
+    let paths = forms(path);
+    if let Some(home) = home {
+        let homes = forms(home);
+        let any = |f: &dyn Fn(&Path) -> PathBuf| {
+            paths.iter().any(|p| homes.iter().any(|h| same(p, &f(h))))
+        };
+        if any(&|h| h.to_path_buf()) {
+            return Some(Broad::Home);
+        }
+        if BROAD_IN_HOME.iter().any(|name| any(&|h| h.join(name))) {
+            return Some(Broad::Wide);
+        }
+    }
+    let wide = |p: &PathBuf| {
+        let Some(parent) = p.parent() else {
+            return true;
+        };
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        parent.parent().is_none()
+            && name.is_some_and(|n| BROAD_UNDER_ROOT.iter().any(|b| same_name(b, &n)))
+    };
+    paths.iter().any(wide).then_some(Broad::Wide)
+}
+
+/// Whether the terminal asks before working in `path`: the kind of very broad folder it
+/// is ([`broad_in`], against `home`), unless the user chose "Work here" in it.
+pub fn broad_unanswered(paths: &Paths, path: &Path, home: Option<&Path>) -> Option<Broad> {
+    broad_in(path, home).filter(|_| !Acks::load(paths).works_here(path))
+}
+
+/// `path`'s real path when it exists (no `\\?\` prefix on Windows), without `.` and
+/// trailing separators.
+fn real(path: &Path) -> PathBuf {
+    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let p = match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) => PathBuf::from(rest),
+        None => p,
+    };
+    p.components().collect()
+}
+
+/// Whether file systems here usually ignore case (macOS, Windows).
+const FOLD_CASE: bool = cfg!(any(target_os = "macos", windows));
+
+fn same_name(a: &str, b: &str) -> bool {
+    if FOLD_CASE {
+        a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    same_name(&a.to_string_lossy(), &b.to_string_lossy())
+}
+
 fn display_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -43,17 +147,31 @@ pub struct Projects {
     file: PathBuf,
     list: Vec<Project>,
     trust: Trust,
+    broad: BroadFacts,
     paths: Paths,
     /// `trust.toml` as it was when read: its modification time and size.
     trust_version: Option<(std::time::SystemTime, u64)>,
 }
 
-/// `p.trusted` and `p.trust_pending` as `trust.toml` and the folder say, and `p.missing`
-/// as the disk does.
-fn with_trust(trust: &Trust, p: &mut Project) {
+/// What `Project::broad` is judged by: the home folder, and the "Work here" answers.
+struct BroadFacts {
+    home: Option<PathBuf>,
+    acks: Acks,
+}
+
+impl BroadFacts {
+    fn of(&self, path: &Path) -> Option<Broad> {
+        broad_in(path, self.home.as_deref()).filter(|_| !self.acks.works_here(path))
+    }
+}
+
+/// `p.trusted` and `p.trust_pending` as `trust.toml` and the folder say, `p.missing` as
+/// the disk does, and `p.broad` as the folder and `acks.toml` do.
+fn with_trust(trust: &Trust, broad: &BroadFacts, p: &mut Project) {
     p.trusted = trust.decision(&p.path) == Some(true);
     p.trust_pending = trust::is_pending(trust, &p.path);
     p.missing = !p.path.is_dir();
+    p.broad = if p.scratch { None } else { broad.of(&p.path) };
 }
 
 /// A file's modification time and size, to see that it changed.
@@ -84,16 +202,35 @@ impl Projects {
             }
             trust_version = version_of(trust.file());
         }
+        let broad = BroadFacts {
+            home: std::env::home_dir(),
+            acks: Acks::load(paths),
+        };
         for p in &mut list {
-            with_trust(&trust, p);
+            with_trust(&trust, &broad, p);
         }
         Self {
             file,
             list,
             trust,
+            broad,
             paths: paths.clone(),
             trust_version,
         }
+    }
+
+    /// Judge very broad folders against `home` rather than the real home folder (tests,
+    /// and a host told its home: `HostConfig::home`).
+    pub fn set_home(&mut self, home: Option<PathBuf>) {
+        self.broad.home = home;
+        for p in &mut self.list {
+            with_trust(&self.trust, &self.broad, p);
+        }
+    }
+
+    /// The kind of very broad folder `path` is, unless the user chose "Work here" in it.
+    pub fn broad(&self, path: &Path) -> Option<Broad> {
+        self.broad.of(path)
     }
 
     /// Read `trust.toml` again when another process (a terminal `low`) wrote an answer
@@ -105,8 +242,10 @@ impl Projects {
             self.trust = Trust::load(&self.paths);
             self.trust_version = now;
         }
+        // A terminal `low` may have been told "Work here" meanwhile.
+        self.broad.acks = Acks::load(&self.paths);
         for p in &mut self.list {
-            with_trust(&self.trust, p);
+            with_trust(&self.trust, &self.broad, p);
         }
     }
 
@@ -115,7 +254,7 @@ impl Projects {
     pub fn list(&self) -> Vec<Project> {
         let mut v = self.list.clone();
         for p in &mut v {
-            with_trust(&self.trust, p);
+            with_trust(&self.trust, &self.broad, p);
         }
         v.sort_by(|a, b| {
             b.pinned
@@ -154,11 +293,12 @@ impl Projects {
         // A project moved here ([`Projects::relocate`]) keeps the id of its old folder.
         if let Some(p) = self.list.iter_mut().find(|p| p.id == id || p.path == path) {
             p.last_opened = now_secs();
-            with_trust(&self.trust, p);
+            with_trust(&self.trust, &self.broad, p);
             return Ok(p.clone());
         }
         let mut p = Project {
             scratch: false,
+            broad: None,
             id,
             name: display_name(&path),
             path,
@@ -168,7 +308,7 @@ impl Projects {
             trust_pending: false,
             missing: false,
         };
-        with_trust(&self.trust, &mut p);
+        with_trust(&self.trust, &self.broad, &mut p);
         self.list.push(p.clone());
         Ok(p)
     }
@@ -192,7 +332,7 @@ impl Projects {
     /// asked about again.
     pub fn update(&mut self, id: &ProjectId, flags: &ProjectFlags) -> Option<(Project, bool)> {
         let p = self.list.iter_mut().find(|p| &p.id == id)?;
-        with_trust(&self.trust, p);
+        with_trust(&self.trust, &self.broad, p);
         let before = p.clone();
         let mut answered = false;
         if let Some(pinned) = flags.pinned {
@@ -203,7 +343,15 @@ impl Projects {
         }
         if let Some(trusted) = flags.trusted {
             answered = self.trust.record(&p.path, trusted);
-            with_trust(&self.trust, p);
+            with_trust(&self.trust, &self.broad, p);
+        }
+        // Kept only for a folder that is broad; another has nothing to remember.
+        if flags.work_here == Some(true) && self.broad.of(&p.path).is_some() {
+            // Written at once: `acks.toml` keeps it, not `projects.toml`.
+            if let Err(e) = self.broad.acks.work_here(&p.path) {
+                tracing::warn!("cannot write {}: {e}", self.broad.acks.file().display());
+            }
+            with_trust(&self.trust, &self.broad, p);
         }
         if let Some(name) = &flags.name {
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -260,7 +408,7 @@ impl Projects {
         {
             self.trust.record(&path, trusted);
         }
-        with_trust(&self.trust, p);
+        with_trust(&self.trust, &self.broad, p);
         Some((p.clone(), old))
     }
 
@@ -277,6 +425,8 @@ impl Projects {
             return 0;
         };
         let mut added = 0;
+        let scratch_root = crate::scratch::root(paths);
+        let scratch_root = std::fs::canonicalize(&scratch_root).unwrap_or(scratch_root);
         for e in rd.flatten() {
             let dir = e.path();
             if !dir.is_dir() {
@@ -291,7 +441,9 @@ impl Projects {
                 continue;
             }
             let mut p = Project {
-                scratch: false,
+                // A scratch folder a terminal `low` made ("Use a scratch folder").
+                scratch: path.starts_with(&scratch_root),
+                broad: None,
                 id: project_id(&path),
                 name: display_name(&path),
                 last_opened: sessions.first().map(|s| s.updated).unwrap_or(0),
@@ -301,7 +453,7 @@ impl Projects {
                 trust_pending: false,
                 missing: false,
             };
-            with_trust(&self.trust, &mut p);
+            with_trust(&self.trust, &self.broad, &mut p);
             self.list.push(p);
             added += 1;
         }
@@ -342,6 +494,115 @@ mod tests {
     }
 
     #[test]
+    fn very_broad_folders_are_the_home_folder_its_top_folders_and_roots() {
+        let (root, _) = home("broad");
+        let me = root.join("me");
+        for d in [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "code/api",
+            "Documents/thesis",
+        ] {
+            std::fs::create_dir_all(me.join(d)).unwrap();
+        }
+        let home = Some(me.as_path());
+        assert_eq!(broad_in(&me, home), Some(Broad::Home));
+        assert_eq!(broad_in(&me.join("."), home), Some(Broad::Home));
+        assert_eq!(broad_in(&me.join("code/.."), home), Some(Broad::Home));
+        for d in ["Desktop", "Documents", "Downloads"] {
+            assert_eq!(broad_in(&me.join(d), home), Some(Broad::Wide), "{d}");
+        }
+        for d in ["code", "code/api", "Documents/thesis"] {
+            assert_eq!(broad_in(&me.join(d), home), None, "{d}");
+        }
+        // A home folder's top folders, but not the user's home: a project like any other.
+        assert_eq!(broad_in(&me.join("Desktop"), None), None);
+        assert_eq!(broad_in(&root, home), None);
+        // The roots, and the folders that hold everyone's home folder, whoever asks.
+        for d in ["/", "/Users", "/home", "/root", "/Users/", "/home/."] {
+            assert_eq!(broad_in(Path::new(d), home), Some(Broad::Wide), "{d}");
+            assert_eq!(broad_in(Path::new(d), None), Some(Broad::Wide), "{d}");
+        }
+        for d in [
+            "/Users/someone/code",
+            "/home/someone/src",
+            "/opt",
+            "/usr/local",
+        ] {
+            assert_eq!(broad_in(Path::new(d), home), None, "{d}");
+        }
+        if FOLD_CASE {
+            assert_eq!(broad_in(Path::new("/users"), None), Some(Broad::Wide));
+            let upper = PathBuf::from(me.to_string_lossy().to_uppercase());
+            assert_eq!(broad_in(&upper, home), Some(Broad::Home));
+        }
+        if cfg!(windows) {
+            for d in [r"C:\", r"D:\", r"C:\Users", r"c:\users\"] {
+                assert_eq!(broad_in(Path::new(d), None), Some(Broad::Wide), "{d}");
+            }
+            assert_eq!(broad_in(Path::new(r"C:\Users\me\code"), None), None);
+        }
+        // The real home folder is broad, as `is_broad` judges it.
+        if let Some(h) = std::env::home_dir() {
+            assert!(is_broad(&h));
+        }
+        assert!(is_broad(Path::new("/")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_broad_project_says_so_until_the_user_chooses_work_here() {
+        let (root, paths) = home("work-here");
+        let me = root.join("me");
+        let api = me.join("code/api");
+        std::fs::create_dir_all(&api).unwrap();
+        let mut p = Projects::load(&paths);
+        p.set_home(Some(me.clone()));
+        let home_project = p.add(&me).unwrap();
+        let api_project = p.add(&api).unwrap();
+        assert_eq!(home_project.broad, Some(Broad::Home));
+        assert_eq!(api_project.broad, None);
+        assert_eq!(broad_unanswered(&paths, &me, Some(&me)), Some(Broad::Home));
+        p.save().unwrap();
+        // Listed as broad after a reload too; projects.toml is not what decides it.
+        let mut again = Projects::load(&paths);
+        again.set_home(Some(me.clone()));
+        assert_eq!(
+            again.get(&home_project.id).unwrap().broad,
+            Some(Broad::Home)
+        );
+
+        let work_here = ProjectFlags {
+            work_here: Some(true),
+            ..Default::default()
+        };
+        let (now, changed) = again.update(&home_project.id, &work_here).unwrap();
+        assert!(changed && now.broad.is_none());
+        assert!(
+            !again.update(&home_project.id, &work_here).unwrap().1,
+            "once"
+        );
+        // Remembered in acks.toml, for the terminal and every app.
+        assert!(Acks::load(&paths).works_here(&me));
+        assert_eq!(broad_unanswered(&paths, &me, Some(&me)), None);
+        let mut third = Projects::load(&paths);
+        third.set_home(Some(me.clone()));
+        assert_eq!(third.get(&home_project.id).unwrap().broad, None);
+        // Another process's answer is read on refresh.
+        let mut other = Projects::load(&paths);
+        other.set_home(Some(me.clone()));
+        let desktop = me.join("Desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let d = other.add(&desktop).unwrap();
+        assert_eq!(d.broad, Some(Broad::Wide));
+        Acks::load(&paths).work_here(&desktop).unwrap();
+        other.refresh();
+        assert_eq!(other.get(&d.id).unwrap().broad, None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn add_list_save_and_reload() {
         let (home, paths) = home("basic");
         let a = home.join("alpha");
@@ -376,6 +637,7 @@ mod tests {
         let pa = p.add(&a).unwrap();
         let flags = ProjectFlags {
             scratch: None,
+            work_here: None,
             pinned: Some(true),
             trusted: Some(true),
             name: Some("  Alpha\n  app ".into()),

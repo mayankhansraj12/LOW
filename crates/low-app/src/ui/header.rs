@@ -151,7 +151,8 @@ fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
 }
 
 /// The project in the crumb: `ui` `text_muted`, a menu on click.
-fn project_crumb(ui: &mut Ui, name: &str, room: f32) -> Response {
+/// The project's name, a menu; its tooltip says the folder the session works in.
+fn project_crumb(ui: &mut Ui, name: &str, folder: &str, room: f32) -> Response {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -177,8 +178,13 @@ fn project_crumb(ui: &mut Ui, name: &str, room: f32) -> Response {
             g,
             c.text_muted,
         );
-        if cut {
-            widgets::tooltip::show(&resp, name, None);
+        if !open {
+            let tip = if cut {
+                format!("{name}\n{folder}")
+            } else {
+                folder.to_string()
+            };
+            widgets::tooltip::show(&resp, &tip, None);
         }
     }
     let name = name.to_string();
@@ -310,15 +316,15 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         return;
     };
     let id = row_s.id.clone();
-    let project = model
+    let (project, folder) = model
         .project(&row_s.project)
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| "(unknown folder)".into());
+        .map(|p| (p.name.clone(), low_core::config::Paths::pretty(&p.path)))
+        .unwrap_or_else(|| ("(unknown folder)".into(), String::new()));
     let title_text = model.title(&id);
     l.spacing_mut().item_spacing.x = t.space.sp6;
     if !compact {
         let room = (l.available_width() * 0.4).max(0.0);
-        let crumb = project_crumb(&mut l, &project, room);
+        let crumb = project_crumb(&mut l, &project, &folder, room);
         let entries = [
             MenuEntry::item("New session here"),
             MenuEntry::item("Show in the file manager"),

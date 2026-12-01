@@ -128,6 +128,7 @@ pub const DOWNLOAD_JOB: u64 = 4;
 pub fn projects() -> Vec<Project> {
     let project = |id: &str, name: &str, pinned: bool| Project {
         scratch: false,
+        broad: None,
         id: ProjectId(id.into()),
         path: PathBuf::from(format!("{HOME}/code/{name}")),
         name: name.into(),

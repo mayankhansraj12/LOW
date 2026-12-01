@@ -567,3 +567,38 @@ fn export_copies_the_attached_files_by_turn_and_number() {
         stderr(&out)
     );
 }
+
+#[test]
+fn print_in_the_home_folder_goes_on_and_says_so_once() {
+    let h = Home::new("broadp");
+    // The project folder stands in for the home folder (`HOME` points at it).
+    let script = h.root.join("script.txt");
+    std::fs::write(&script, "Hello.").unwrap();
+    let run = |home: &Path| {
+        h.command(&["-p", "what is this"])
+            .env("HOME", home)
+            .env("LOW_MOCK_SCRIPT", &script)
+            .env("LOW_MOCK_PACE_MS", "0")
+            .output()
+            .unwrap()
+    };
+    let out = run(&h.project());
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "Hello.", "the run goes on");
+    let said: Vec<String> = stderr(&out)
+        .lines()
+        .filter(|l| l.contains("home folder"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(said.len(), 1, "{}", stderr(&out));
+    assert!(
+        said[0].starts_with("low: working in your home folder (")
+            && said[0].ends_with("); LOW can read everything in it"),
+        "{}",
+        said[0]
+    );
+    // Somewhere else is home: nothing said.
+    let out = run(&h.root.join("elsewhere"));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("home folder"), "{}", stderr(&out));
+}

@@ -323,6 +323,52 @@ fn the_search_step_is_drawn_to_png() {
     LIGHT.store(false, Ordering::Relaxed);
 }
 
+/// The question before a chat works in the home folder (docs/trust.md), over the
+/// workspace, and a new session in a scratch folder saying where it works:
+/// `egui-broad-dialog.png` and `egui-new-session-scratch.png`.
+#[test]
+#[ignore = "draws a capture: needs a GPU, writes PNGs (see the header)"]
+fn the_broad_folder_question_is_drawn_to_png() {
+    let home = low_types::ProjectId("1f0c6a7d9e22".into());
+    let mut h = harness(Screen::Workspace, |m| {
+        let mut projects = m.projects.clone();
+        projects.push(low_types::Project {
+            scratch: false,
+            broad: Some(low_types::Broad::Home),
+            id: home.clone(),
+            path: "/Users/demo".into(),
+            name: "demo".into(),
+            last_opened: 0,
+            pinned: false,
+            trusted: true,
+            trust_pending: false,
+            missing: false,
+        });
+        let _ = low_view::app::reduce(
+            m,
+            AppAction::Done(low_view::app::Outcome::Projects(projects)),
+        );
+        let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::NewSession(Some(home))));
+        assert!(m.broad.asking.is_some());
+    });
+    write(&mut h, "broad-dialog");
+    let mut h = harness_view(
+        Screen::Workspace,
+        |m| {
+            if let Some(id) = m.active.clone() {
+                m.facts.remove(&id);
+            }
+        },
+        |s| {
+            let mut snap = snapshot(s);
+            snap.session.cwd = "/Users/demo/.local/share/low/scratch/20261201-1015".into();
+            *s = AppState::new(&snap, false);
+        },
+        |v| v.set_scratch(true),
+    );
+    write(&mut h, "new-session-scratch");
+}
+
 /// A picture for a capture's thumbnail: a soft gradient, as the mockup's placeholders.
 fn picture(dir: &Path, name: &str, w: u32, h: u32, tint: [u8; 3]) -> String {
     std::fs::create_dir_all(dir).unwrap();

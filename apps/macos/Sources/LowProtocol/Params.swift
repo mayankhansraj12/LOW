@@ -31,16 +31,25 @@ public struct ProjectUpdate: Codable, Hashable, Sendable {
     public var trusted: Bool?
     /// "Locate…": the folder the project lives in now. Its id, sessions, pin and trust stay.
     public var path: String?
+    /// "Work here" in a very broad folder (`Project.broad`): remembered, so a new chat
+    /// there asks no more.
+    public var workHere: Bool?
 
     public init(
         id: ProjectID, name: String? = nil, pinned: Bool? = nil, trusted: Bool? = nil,
-        path: String? = nil
+        path: String? = nil, workHere: Bool? = nil
     ) {
         self.id = id
         self.name = name
         self.pinned = pinned
         self.trusted = trusted
         self.path = path
+        self.workHere = workHere
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, pinned, trusted, path
+        case workHere = "work_here"
     }
 }
 

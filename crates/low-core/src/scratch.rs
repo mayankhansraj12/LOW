@@ -21,6 +21,25 @@ pub fn create(paths: &Paths) -> io::Result<PathBuf> {
     create_in(&root(paths), &stamp)
 }
 
+/// A new scratch folder, listed in `projects.toml` as a trusted project flagged `scratch`
+/// (so the apps show its sessions under "No project"): what the terminal's "Use a scratch
+/// folder" starts in. The app's host makes its own through `Host::scratch_project`.
+pub fn create_project(paths: &Paths) -> io::Result<low_types::Project> {
+    let dir = create(paths)?;
+    let mut projects = crate::project::Projects::load(paths);
+    let p = projects.add(&dir)?;
+    let flags = low_types::ProjectFlags {
+        trusted: Some(true),
+        scratch: Some(true),
+        ..Default::default()
+    };
+    let (p, _) = projects
+        .update(&p.id, &flags)
+        .ok_or_else(|| io::Error::other("the scratch folder was not listed"))?;
+    projects.save()?;
+    Ok(p)
+}
+
 /// A new folder `stamp` (or `stamp-2`, ...) in `dir`; never one that is there already.
 fn create_in(dir: &Path, stamp: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
@@ -90,6 +109,13 @@ mod tests {
         for other in ["notes", "20261130-10", "20261130-1015-x", "20261340-1015"] {
             assert_eq!(name(&dir.join(other)), None, "{other}");
         }
+
+        // The terminal's "Use a scratch folder": listed, trusted and flagged.
+        let p = create_project(&paths).unwrap();
+        assert!(p.scratch && p.trusted && p.broad.is_none());
+        let listed = crate::project::Projects::load(&paths);
+        assert!(listed.list().iter().any(|l| l.id == p.id && l.scratch));
+        assert!(crate::trust::is_trusted(&paths, &p.path));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

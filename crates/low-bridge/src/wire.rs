@@ -699,6 +699,10 @@ pub struct ProjectUpdate {
     /// while one of its sessions is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// "Work here" in a very broad folder (`Project.broad`): remembered, so a new chat
+    /// there no longer asks and the project is listed without `broad`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_here: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

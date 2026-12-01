@@ -124,6 +124,12 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         cli.model = Some(r.model.clone());
     }
     if let Some(prompt) = cli.print.clone() {
+        // A very broad folder (the home folder): never asked, so scripts go on; said once.
+        let cwd = std::env::current_dir()?;
+        if let Some(note) = trust_prompt::print_note(&paths, &cwd, std::env::home_dir().as_deref())
+        {
+            eprintln!("{note}");
+        }
         let prompt = agent_print::with_stdin(prompt)?;
         // `LOW_MOCK_SCRIPT=<file>` (hidden): the scripted model, as in the terminal.
         let target = match interactive::paced::from_env() {

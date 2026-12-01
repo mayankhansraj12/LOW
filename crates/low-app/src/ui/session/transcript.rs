@@ -76,6 +76,9 @@ impl Settings {
 pub enum Action {
     /// Put this text in the composer, in place of its draft (a new-session suggestion).
     Compose(String),
+    /// The new session's "Choose a folder…" (in a scratch folder): pick one of the
+    /// user's folders and start there instead.
+    ChooseFolder,
     /// Insert `@path ` at the composer's caret (a file chip's "Mention in the composer").
     Mention(String),
     /// Send an operation to the engine (a suggestion that switches to Plan mode).
@@ -744,6 +747,9 @@ impl Transcript {
             let project = new_session::project_name(&state.session.cwd);
             let model = new_session::model_line(&state.model, &state.meter);
             let o = new_session::show(ui, area, project, &model, &self.extras, id.with("new"));
+            if o.choose_folder {
+                out.push(Action::ChooseFolder);
+            }
             if let Some(s) = o.suggestion {
                 out.push(Action::Compose(s.text().to_string()));
                 if s.plans() {

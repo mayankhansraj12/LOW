@@ -363,6 +363,9 @@ pub struct AppModel {
     pub plan_welcome: bool,
     /// The trust dialog of a folder opened for the first time, and the open it holds.
     pub trust: super::trust::TrustState,
+    /// The question before a chat works in a very broad folder (the home folder), and
+    /// the open it holds.
+    pub broad: super::broad::BroadState,
     /// Settings › MCP servers.
     pub mcp: super::mcp::McpModel,
     /// Allow everything's confirmation dialog and "Forget confirmations".
@@ -430,6 +433,7 @@ impl AppModel {
             notify: NotifyState::default(),
             plan_welcome: false,
             trust: Default::default(),
+            broad: Default::default(),
             mcp: Default::default(),
             permissions: Default::default(),
             usage: Default::default(),

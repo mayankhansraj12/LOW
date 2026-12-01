@@ -206,6 +206,8 @@ pub enum UiAction {
     Review(ReviewAction),
     /// The trust dialog of a folder opened for the first time.
     Trust(TrustAction),
+    /// The question before a chat works in a very broad folder (the home folder).
+    Broad(super::broad::BroadAction),
     /// "Insert the old message", the button of the toast a rewind shows when the
     /// composer kept a draft (ui-spec.md 6.10): the rewound message goes into the
     /// session's composer beside the draft.

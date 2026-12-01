@@ -141,6 +141,8 @@ pub struct SessionUi {
     paste_dir: PathBuf,
     /// Low-memory mode: no thumbnails, a text-only preview.
     low_memory: bool,
+    /// The session works in a scratch folder ("No project").
+    scratch: bool,
     /// The model picker's lines for the chat's files (plan 7.10), and what they were made
     /// for.
     picker_lines: (u64, std::collections::HashMap<String, String>),
@@ -202,6 +204,7 @@ impl SessionUi {
             settings: Settings::default(),
             plan: false,
             sandbox: None,
+            scratch: false,
             models: Vec::new(),
             queue: None,
             cache_note: None,
@@ -965,6 +968,12 @@ impl SessionUi {
     /// Whether commands run inside the OS sandbox ([`AppModel::sandbox_on`]).
     ///
     /// [`AppModel::sandbox_on`]: low_view::app::AppModel::sandbox_on
+    /// The session works in a scratch folder: its new-session view offers "Choose a
+    /// folder…".
+    pub fn set_scratch(&mut self, on: bool) {
+        self.scratch = on;
+    }
+
     pub fn set_sandbox(&mut self, on: Option<bool>) {
         self.sandbox = on;
     }
@@ -1419,8 +1428,16 @@ impl SessionUi {
                 .loading
                 .as_ref()
                 .map(|l| crate::ui::session::new_session::Load::of(l, since));
+            let folder = Some(low_core::config::Paths::pretty(std::path::Path::new(
+                &self.state.session.cwd,
+            )))
+            .filter(|f| !f.is_empty());
             self.transcript
-                .set_new_session(crate::ui::session::new_session::Extras { loading });
+                .set_new_session(crate::ui::session::new_session::Extras {
+                    loading,
+                    folder,
+                    scratch: self.scratch,
+                });
         }
         let Self {
             transcript,
@@ -1472,6 +1489,7 @@ impl SessionUi {
                 composer::set_caret(ctx, id, self.input.chars().count());
                 ctx.memory_mut(|m| m.request_focus(id));
             }
+            Action::ChooseFolder => self.ask(ctx, UiAction::OpenFolder),
             Action::Mention(path) => self.mention(ctx, &format!("@{path} ")),
             Action::Op(op) => self.sink.send(op),
             Action::Rewind(item) => {

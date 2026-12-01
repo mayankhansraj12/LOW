@@ -173,7 +173,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `projects.list` | `{}` | `{projects}` | R1 |
 | `projects.add` | `{path}` | `Project` | R1 |
 | `projects.remove` | `{id}` | `{}` | R1 |
-| `projects.update` | `{id, name?, pinned?, trusted?, path?}` | `Project` | R4 (`path`: S4) |
+| `projects.update` | `{id, name?, pinned?, trusted?, path?, work_here?}` | `Project` | R4 (`path`: S4; `work_here`: broad folders) |
 | `projects.scratch` | `{}` | `Project` | finish HOST |
 | `sessions.list` | `{project, archived?}` | `{sessions}` | R1 |
 | `sessions.rename` | `{project, id, title}` | `{}` | R4 |
@@ -312,6 +312,18 @@ folder is not there any more (moved, deleted, a disk not mounted); its sessions 
 folder-missing banner with Locate… and Remove the project, and the composer is disabled
 (`problems.jsonl`, W3 DATA).
 
+`broad` (optional, left out otherwise): `"home"` or `"wide"`. The folder is a very broad
+one (`"home"`: the user's home folder; `"wide"`: `/`, `/Users`, `/home`, `/root`, a drive's
+root or `C:\Users`, or the home folder's own `Desktop`, `Documents` or `Downloads`;
+`low_core::project::broad`, docs/trust.md), and the user has not chosen "Work here" in it.
+No chat works in it without asking: a new session started without naming a project goes to
+a new scratch folder (`projects.scratch`) instead, and one in the project by name asks
+first, "This is your home folder." (or "This is a very broad folder.") "LOW can read
+everything in it.", with "Use a scratch folder" (the default), "Work here" and "Cancel".
+"Work here" is `projects.update` `work_here: true`; the host keeps it in `acks.toml`
+(`[work_here]`), so the terminal does not ask either, and lists the project without
+`broad` from then on. Resuming a saved session there asks nothing.
+
 **`projects.list`** `{}` → `{"projects":[Project]}`, pinned first, then the most recently
 opened.
 
@@ -322,10 +334,12 @@ is already listed returns it. `io` when the path does not exist or is not a fold
 **`projects.remove`** `{"id":…}` → `{}`. Removing an unknown project is not an error. The
 folder and its sessions are left on disk. Sends `projects_changed`.
 
-**`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?, "path":?}` → the
-updated `Project`. Fields left out stay as they are; an empty `name` goes back to the
-folder's name. `unknown_project`. Sends `projects_changed` when anything changed. A session
-reads `trusted` when it opens, so sessions already open keep the trust they started with.
+**`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?, "path":?,
+"work_here":?}` → the updated `Project`. Fields left out stay as they are; an empty `name`
+goes back to the folder's name. `unknown_project`. Sends `projects_changed` when anything
+changed. A session reads `trusted` when it opens, so sessions already open keep the trust
+they started with. `work_here: true` answers "Work here" for a `broad` project: it is
+remembered for the folder and `broad` goes (only `true` is recorded).
 
 `path` moves the project to another folder: "Locate…" on the folder-missing banner, or a
 folder the user moved (S4). It is done first, before the other fields. The project keeps
@@ -1010,7 +1024,9 @@ the app's socket (`<state>/app.sock`): `{"kind":"open","project"?,"session"?,
 "owned_server"?}` (`low app PATH`, `low app --resume ID`, `/app` in the terminal
 interface: open the folder, adding it as a project, and the saved session, and come to
 the front; `owned_server` is a local model's server the sender started and hands over), or
-`{"kind":"focus"}` (come to the front). It is never sent as an `app.event`
+`{"kind":"focus"}` (come to the front). A very broad folder (`Project.broad`) that is no
+project yet is not added by the host: the app adds it (`projects.add`), asks, and removes
+it again unless the answer is "Work here". It is never sent as an `app.event`
 (`external.jsonl`).
 
 A `server` event says a local model's llama-server changed state, whichever session or
@@ -1774,7 +1790,8 @@ Finish-round additions (all optional, so older peers read them unchanged):
 |---|---|
 | `Op` | `user_message` gains `images: [{media_type, data}]` (left out when none; the apps send paths through `session.send` instead). New `steer {text, queued?}` (section 7.3) |
 | `OpenSession` | `new` gains `profile?` (the apps send none since the one-profile round; the host still reads it, and an earlier built-in's id is `low`) |
-| `Project` | `scratch` (left out when false) |
+| `Project` | `scratch` (left out when false), `broad?` (`"home"`, `"wide"`) |
+| `ProjectUpdate` | `work_here?` (`projects.update`) |
 | `SessionMeta`, `SessionRow` | `profile?` (left out for the built-in), `forked_from?` |
 | `LocalState` | `loading` gains `stage?`, `progress?` (float), `eta_ms?`, `parts?` `{weights_mib, kv_mib, compute_mib}` |
 | `ExternalRequest` | `open` gains `at?`: a handle to scroll to (`low://session/{id}#6.3`) |

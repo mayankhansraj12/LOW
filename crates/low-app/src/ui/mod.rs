@@ -14,6 +14,7 @@
 
 pub mod a11y;
 pub mod banners;
+pub mod broad;
 pub mod failure;
 pub mod fonts;
 pub mod frame;

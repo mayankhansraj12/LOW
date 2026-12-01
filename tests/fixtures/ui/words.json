@@ -10,6 +10,11 @@
     "ADD_PROVIDER": "Add a provider",
     "BACK_TO_USAGE": "‹ Usage",
     "BENCHMARK": "Benchmark",
+    "BROAD_DETAIL": "LOW can read everything in it.",
+    "BROAD_HOME": "This is your home folder.",
+    "BROAD_PRINT_HOME": "low: working in your home folder ({path}); LOW can read everything in it",
+    "BROAD_PRINT_WIDE": "low: working in a very broad folder ({path}); LOW can read everything in it",
+    "BROAD_WIDE": "This is a very broad folder.",
     "BROWSE_CATALOG": "Browse the catalog",
     "CACHE_HEALTH": "Cache health",
     "CANCEL": "Cancel",
@@ -17,6 +22,7 @@
     "CHECKING": "Checking…",
     "CHECK_AGAIN": "Check again",
     "CHECK_NOW": "Check now",
+    "CHOOSE_FOLDER": "Choose a folder…",
     "CLEAN_UP": "Clean up…",
     "CLEAN_UP_QUESTION": "Remove {n} files that no chat uses ({size})?",
     "CLEAR_FINISHED": "Clear finished",
@@ -111,6 +117,7 @@
     "SANDBOX_VERIFIED": "Verified",
     "SAVE": "Save",
     "SAVE_AND_TEST": "Save and test",
+    "SCRATCH_STARTED": "Working in a new scratch folder: {path}",
     "SEARCH_SETTINGS": "Search settings",
     "SEARCH_SHORTCUTS": "Search shortcuts",
     "SEE_LIMITS": "See your limits",
@@ -153,9 +160,13 @@
     "TRY_AGAIN": "Try again",
     "USAGE_THIS_MONTH": "Usage this month",
     "USED_BY": "Used by {title}",
+    "USE_SCRATCH": "Use a scratch folder",
     "VISION": "Vision",
     "WHAT_IS_THIS": "What is this?",
     "WHEN_YOU_WORK": "When you work",
-    "WHERE_IT_WENT": "Where it went"
+    "WHERE_IT_WENT": "Where it went",
+    "WORKING_IN": "Working in {path}",
+    "WORK_HERE": "Work here",
+    "WORK_HERE_KEPT": "Working in {path}. LOW won't ask about this folder again."
   }
 }

@@ -438,11 +438,11 @@ fn low_memory(app: &config::AppConfig, total_ram_mib: Option<u64>) -> bool {
     }
 }
 
-/// The current folder, when it looks like a project (not `/` from the Dock, not home).
+/// The current folder, when it looks like a project: not `/` from the Dock, not home, nor
+/// any other very broad folder (`low_core::project::is_broad`).
 fn useful_cwd() -> Option<PathBuf> {
     let d = std::env::current_dir().ok()?;
-    let home = std::env::home_dir();
-    (d.parent().is_some() && home.as_deref() != Some(d.as_path())).then_some(d)
+    (!low_core::project::is_broad(&d)).then_some(d)
 }
 
 /// The `low-app` program.

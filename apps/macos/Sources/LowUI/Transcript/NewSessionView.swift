@@ -3,11 +3,20 @@ import LowProtocol
 import SwiftUI
 
 /// A new session (ui-spec 6.12), centred in the transcript in a block 520 wide: "What
-/// should we do in api-server?", a line about the model, three suggestions that go into
-/// the composer without being sent, and a line of hints.
+/// should we do in api-server?", a line about the model, the folder the chat works in
+/// ("Working in ~/code/api-server", with "Choose a folder…" in a scratch folder; see
+/// docs/trust.md), three suggestions that go into the composer without being sent, and a
+/// line of hints.
 struct NewSessionView: View {
     let model: TranscriptModel
     @Environment(\.look) private var look
+    @Environment(\.isScratchFolder) private var isScratchFolder
+    @Environment(\.chooseFolder) private var chooseFolder
+
+    /// A folder as the view says it: the home folder as `~`.
+    static func folder(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
 
     /// A suggestion: its icon, its sentence, and whether it also switches to Plan mode.
     struct Suggestion: Hashable {
@@ -24,10 +33,11 @@ struct NewSessionView: View {
 
     static let hints = "@ mentions a file · / lists commands · # remembers a note"
 
-    /// "What should we do in api-server?"
-    static func title(cwd: String) -> String {
+    /// "What should we do in api-server?"; in a scratch folder, whose name is a time,
+    /// "What should we do?".
+    static func title(cwd: String, scratch: Bool = false) -> String {
         let project = URL(fileURLWithPath: cwd).lastPathComponent
-        return project.isEmpty || project == "/"
+        return scratch || project.isEmpty || project == "/"
             ? "What should we do?" : "What should we do in \(project)?"
     }
 
@@ -52,8 +62,9 @@ struct NewSessionView: View {
     }
 
     var body: some View {
+        let scratch = isScratchFolder?(model.cwd) == true
         VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
-            Text(NewSessionView.title(cwd: model.cwd))
+            Text(NewSessionView.title(cwd: model.cwd, scratch: scratch))
                 .lowFont(.title)
                 .foregroundStyle(look.color(.textStrong))
             if !model.modelName.isEmpty {
@@ -64,6 +75,20 @@ struct NewSessionView: View {
                 )
                 .lowFont(.ui)
                 .foregroundStyle(look.color(.textMuted))
+            }
+            if !model.cwd.isEmpty {
+                HStack(spacing: Tokens.Space.sp8) {
+                    Text(BroadModel.workingIn(NewSessionView.folder(model.cwd)))
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if scratch, let chooseFolder {
+                        LowButton(BroadModel.chooseFolder, variant: .ghost, size: .small) {
+                            chooseFolder()
+                        }
+                    }
+                }
             }
             Card {
                 ForEach(Array(NewSessionView.suggestions.enumerated()), id: \.offset) { i, s in

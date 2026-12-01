@@ -209,6 +209,7 @@ mod tests {
         let mut m = AppModel::new(true);
         let project = Project {
             scratch: false,
+            broad: None,
             id: ProjectId("api".into()),
             path: "/w/api".into(),
             name: "api-server".into(),

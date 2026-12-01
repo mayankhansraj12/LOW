@@ -125,6 +125,7 @@ mod tests {
     fn project(id: &str, pending: bool) -> Project {
         Project {
             scratch: false,
+            broad: None,
             id: ProjectId(id.into()),
             path: format!("/w/{id}").into(),
             name: id.into(),

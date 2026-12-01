@@ -290,6 +290,8 @@ struct ProjectCrumb: View {
         }
         .pressReporting()
         .focusEffectDisabled()
+        // Where the session works, always to hand (docs/trust.md).
+        .help(model.sidebar.project(project).map { NewSessionView.folder($0.path) } ?? "")
         .background {
             if menuOpen {
                 NativeMenuHost(entries: menu, above: false, look: look) { menuOpen = false }

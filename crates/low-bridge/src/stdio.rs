@@ -157,7 +157,14 @@ pub(crate) async fn listen_for_others(bridge: &Bridge) -> Option<low_core::ipc::
             if let Some(model) = owned_server {
                 ctx.host.local_hub().adopt(model);
             }
+            // A very broad folder (the home folder) is left for the app to add, after its
+            // question ("This is your home folder."), unless it is a project already.
+            let ask_first = |folder: &std::path::Path| {
+                ctx.host.broad(folder).is_some()
+                    && !ctx.host.projects().iter().any(|p| p.path == folder)
+            };
             if let Some(folder) = project
+                && !ask_first(folder)
                 && let Err(e) = ctx.host.add_project(folder)
             {
                 return IpcReply::refused(

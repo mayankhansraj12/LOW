@@ -98,6 +98,9 @@ pub struct HostConfig {
     /// What the session lock files say holds the sessions this host opens (`"app"`);
     /// `None` leaves the process's name as it is (`low`'s embedded host: "terminal").
     pub program: Option<&'static str>,
+    /// The home folder very broad folders are judged by (`Project::broad`); the user's
+    /// own by default, another in tests.
+    pub home: Option<PathBuf>,
 }
 
 impl HostConfig {
@@ -120,6 +123,7 @@ impl HostConfig {
             shared: None,
             files: None,
             program: Some("app"),
+            home: std::env::home_dir(),
         }
     }
 }
@@ -755,6 +759,7 @@ impl Host {
         let mut index = SessionIndex::open(&cfg.paths);
         let archive = Archive::load(&cfg.paths);
         let mut projects = Projects::load(&cfg.paths);
+        projects.set_home(cfg.home.clone());
         if projects.discover(&cfg.paths, &mut index) > 0 {
             let _ = projects.save();
         }
@@ -1502,6 +1507,14 @@ impl Host {
         };
         self.emit(AppEvent::ProjectsChanged);
         Ok(p)
+    }
+
+    /// The kind of very broad folder `path` is (the home folder, `/`, the top-level
+    /// Desktop, ...), unless the user chose "Work here" in it: a new chat there asks first.
+    pub fn broad(&self, path: &Path) -> Option<low_types::Broad> {
+        let mut ps = self.inner.projects.lock().unwrap();
+        ps.refresh();
+        ps.broad(path)
     }
 
     pub fn remove_project(&self, id: &ProjectId) {
@@ -4184,6 +4197,7 @@ mod tests {
 
         let flags = ProjectFlags {
             scratch: None,
+            work_here: None,
             pinned: Some(true),
             trusted: Some(true),
             name: Some("Parser kit".into()),
@@ -4215,6 +4229,74 @@ mod tests {
         drop(host);
         let (again, _rx) = start(&home);
         assert_eq!(again.project(&p.id), Some(renamed));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The owner's case: a terminal `low` run in the home folder left a session there, so
+    /// the home folder became a project. It is listed as broad (a new chat asks, and one
+    /// started without naming a project goes to a scratch folder), until "Work here".
+    #[tokio::test]
+    async fn a_home_folder_project_is_broad_until_work_here() {
+        let home = std::env::temp_dir().join(format!("low-host-broad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let me = home.join("me");
+        std::fs::create_dir_all(&me).unwrap();
+        let me = std::fs::canonicalize(&me).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let dir = paths.sessions_dir().join(engine::project_key(&me));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut log = crate::session::SessionLog::open(&dir.join("s1.jsonl")).unwrap();
+        log.write(&crate::session::Record::Session {
+            forked_from: None,
+            profile: None,
+            v: 1,
+            id: SessionId("s1".into()),
+            cwd: me.display().to_string(),
+            created: "2026-11-30 10:00".into(),
+            model: "mock/m".into(),
+            low: "0.1.0".into(),
+        });
+        log.write(&crate::session::Record::Shell {
+            command: "ls".into(),
+        });
+        drop(log);
+        let start_in = |me: &Path| {
+            let mut cfg = HostConfig::new(paths.clone());
+            cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
+            cfg.home = Some(me.to_path_buf());
+            Host::start(cfg)
+        };
+        let (host, _rx) = start_in(&me);
+        let listed = host.projects();
+        let mine = listed.iter().find(|p| p.path == me).expect("discovered");
+        assert_eq!(mine.broad, Some(low_types::Broad::Home));
+        assert_eq!(host.broad(&me), Some(low_types::Broad::Home));
+        assert_eq!(
+            host.broad(&me.join("Downloads")),
+            Some(low_types::Broad::Wide)
+        );
+        // What a new chat goes to instead: a scratch folder, never broad.
+        let scratch = host.scratch_project().unwrap();
+        assert!(scratch.scratch && scratch.trusted && scratch.broad.is_none());
+        // The project is kept; "Work here" remembers the folder.
+        let now = host
+            .set_project_flags(
+                &mine.id,
+                ProjectFlags {
+                    work_here: Some(true),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(now.broad, None);
+        assert_eq!(host.broad(&me), None);
+        assert!(crate::acks::Acks::load(&paths).works_here(&me));
+        host.shutdown().await;
+        drop(host);
+        let (again, _rx) = start_in(&me);
+        assert_eq!(again.project(&mine.id).unwrap().broad, None, "remembered");
+        again.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
 

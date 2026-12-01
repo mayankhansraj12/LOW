@@ -581,6 +581,7 @@ fn fixture(platform: Platform) -> AppModel {
     let p = ProjectId("p1".into());
     m.apply(AppAction::Done(Outcome::Projects(vec![Project {
         scratch: false,
+        broad: None,
         id: p.clone(),
         path: "/projects/demo".into(),
         name: "demo".into(),

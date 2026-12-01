@@ -104,8 +104,12 @@ pub fn serve_request(host: &Host, bus: &Bus, raise: &Raise, request: ExternalReq
             // The sender started it and leaves it running: this app stops it as its own.
             host.local_hub().adopt(model);
         }
-        if let Some(folder) = project {
-            // Known to the model by its path before the request arrives.
+        // Known to the model by its path before the request arrives; a very broad folder
+        // (the home folder) that is no project yet is added after its question instead.
+        let ask_first = |folder: &std::path::Path| {
+            host.broad(folder).is_some() && !host.projects().iter().any(|p| p.path == folder)
+        };
+        if let Some(folder) = project.as_deref().filter(|f| !ask_first(f)) {
             match host.add_project(folder) {
                 Ok(_) => bus.action(AppAction::Done(Outcome::Projects(host.projects()))),
                 Err(e) => {

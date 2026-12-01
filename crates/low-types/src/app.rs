@@ -42,6 +42,24 @@ pub struct Project {
     /// false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub scratch: bool,
+    /// A very broad folder (the home folder, `/`, the top-level Desktop, ...; see
+    /// `low_core::project::broad`) where the user has not chosen "Work here": a new chat
+    /// there asks first, and one started without naming a project goes to a scratch
+    /// folder instead. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broad: Option<Broad>,
+}
+
+/// What kind of very broad folder a [`Project`] is, for the words of the question asked
+/// before a chat works there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Broad {
+    /// The user's home folder: "This is your home folder."
+    Home,
+    /// `/`, `/Users`, a drive's root, the top-level Desktop, Documents or Downloads: "This
+    /// is a very broad folder."
+    Wide,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -62,6 +80,10 @@ pub struct ProjectFlags {
     /// (`projects.scratch`): the apps list it under "No project".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch: Option<bool>,
+    /// "Work here" in a very broad folder ([`Project::broad`]): remembered in `acks.toml`,
+    /// so a new chat there no longer asks. Only `true` is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_here: Option<bool>,
 }
 
 /// A saved session, as the sidebar lists it.

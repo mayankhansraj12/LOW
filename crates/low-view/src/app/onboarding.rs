@@ -2272,6 +2272,7 @@ mod tests {
     fn project(id: &str) -> Project {
         Project {
             scratch: false,
+            broad: None,
             id: ProjectId(id.into()),
             path: PathBuf::from(format!("/work/{id}")),
             name: id.into(),

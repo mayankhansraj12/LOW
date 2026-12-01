@@ -87,8 +87,22 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             "the terminal interface needs an interactive terminal; use `low app`, or `low -p \"...\"` in scripts"
         );
     }
-    // Before the interface starts: a folder with its own settings or commands asks first.
-    let cwd = std::env::current_dir()?;
+    // Before the interface starts: a very broad folder (the home folder) asks where to
+    // work, unless the session resumed already lives there.
+    let mut cwd = std::env::current_dir()?;
+    if !resumed {
+        use crate::trust_prompt::BroadChoice;
+        match crate::trust_prompt::ask_broad(&paths, &cwd)? {
+            BroadChoice::Scratch(dir) => {
+                // The session, its tools and its settings all work in the new folder.
+                std::env::set_current_dir(&dir)?;
+                cwd = dir;
+            }
+            BroadChoice::Cancel => return Ok(ExitCode::SUCCESS),
+            BroadChoice::NotAsked | BroadChoice::WorkHere => {}
+        }
+    }
+    // Then a folder with its own settings or commands asks first.
     crate::trust_prompt::ask(&paths, &cwd)?;
     // A trusted folder may name its own default model.
     if cli.model.is_none() && cli.base_url.is_none() {

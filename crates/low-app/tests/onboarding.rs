@@ -774,6 +774,7 @@ fn the_project_step_lists_folders_from_the_terminal() {
         .as_secs() as i64;
     m.projects.push(low_types::Project {
         scratch: false,
+        broad: None,
         id: low_types::ProjectId("api".into()),
         path: PathBuf::from("/work/api-server"),
         name: "api-server".into(),

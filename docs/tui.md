@@ -7,6 +7,20 @@ is drawn as steps, the status line, Settings, the Model manager and Usage, and t
 for T1 ("scrolling up while a chat runs
 makes it vanish") in real terminals.
 
+## Before the interface starts
+
+Two questions may come first, on the plain terminal:
+
+- In a very broad folder (your home folder, `/`, the top-level Desktop, Documents or
+  Downloads), "This is your home folder. LOW can read everything in it." with **Use a
+  scratch folder** (the default: the session starts in a new scratch folder, and LOW says
+  where), **Work here** (remembered for the folder) and **Cancel**. A resumed session that
+  lives there does not ask. See [trust.md](trust.md#very-broad-folders).
+- In a folder with its own settings or commands, "Trust this folder?"
+  ([trust.md](trust.md#trusting-a-folder)).
+
+`low -p` asks neither; in a very broad folder it says so in one line on stderr.
+
 ## The launch
 
 When LOW starts, its mark assembles from dots and docks into the header. It lasts 2.0

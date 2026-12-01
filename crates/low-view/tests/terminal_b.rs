@@ -950,6 +950,7 @@ fn project(id: &str, name: &str, trusted: bool, missing: bool) -> low_types::Pro
         trust_pending: !trusted,
         missing,
         scratch: false,
+        broad: None,
     }
 }
 

@@ -112,11 +112,15 @@ impl Paths {
         self.cache.join("calibration.json")
     }
 
-    /// Show a path with `~` for the home directory (for display only).
+    /// Show a path with `~` for the home directory (for display only); the home directory
+    /// itself is `~`.
     pub fn pretty(path: &Path) -> String {
         if let Some(home) = std::env::home_dir()
             && let Ok(rest) = path.strip_prefix(&home)
         {
+            if rest.as_os_str().is_empty() {
+                return "~".to_string();
+            }
             return format!("~/{}", rest.display());
         }
         path.display().to_string()

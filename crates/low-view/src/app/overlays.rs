@@ -513,6 +513,7 @@ pub(crate) mod fixture {
     fn project(id: &str, name: &str) -> Project {
         Project {
             scratch: false,
+            broad: None,
             id: pid(id),
             path: PathBuf::from(format!("/work/{name}")),
             name: name.into(),

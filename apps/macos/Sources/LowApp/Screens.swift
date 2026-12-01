@@ -210,6 +210,19 @@ enum Screens {
                 let app = try await screen("onboarding", theme: "low-dark")
                 return (AnyView(RootView(model: app)), true)
             })
+        // The question before a chat works in the home folder (docs/trust.md), as its
+        // sheet shows it.
+        out.append(
+            Shot(name: "mac-broad-dialog", size: CGSize(width: 480, height: 220)) {
+                let app = try await screen("workspace", theme: "low-dark")
+                let home = Project(
+                    id: "home", path: "/Users/demo", name: "demo", lastOpened: 0, broad: .home)
+                let view = BroadDialogView(broad: app.broad, ask: .init(project: home, kind: .home))
+                    .padding(Tokens.Space.sp20)
+                    .lowRoot(app.look).environment(\.keymap, app.keymap)
+                    .preferredColorScheme(.dark)
+                return (AnyView(view), false)
+            })
         // 9. The terminal view.
         out.append(
             Shot(name: "mac-terminal", size: window, band: band("low-dark")) {
