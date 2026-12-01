@@ -125,7 +125,7 @@ pub struct Choice {
     pub detail: Option<&'static str>,
 }
 
-const fn c(value: V, label: &'static str) -> Choice {
+pub(crate) const fn c(value: V, label: &'static str) -> Choice {
     Choice {
         value,
         label,
@@ -205,6 +205,107 @@ pub struct Row {
     /// or empty: the schema's default (`tools.web_search` is on), as `settings.get` does
     /// not write defaults.
     pub default: Option<V>,
+    /// Which interfaces draw the row (plan-tui-settings 1.2).
+    pub shows: Shows,
+    /// When a change of the row reaches a session (plan-tui-settings 2.8).
+    pub applies: Applies,
+}
+
+/// Which interfaces draw a row. The terminal shows every row: an `Apps` row on its
+/// Desktop app page, as a setting of the LOW app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Shows {
+    /// The two apps and the terminal.
+    #[default]
+    All,
+    /// A setting of the LOW app (`[app]`, `[app.notify]`, the app's look).
+    Apps,
+    /// Only the terminal draws it so far (plan-tui-settings 1.5, question Q2).
+    Terminal,
+}
+
+/// When a change reaches a session (plan-tui-settings 2.8). The inspector and the foot
+/// say [`Applies::words`]; after a change that does not apply at once, the status line
+/// says [`Applies::saved`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Applies {
+    /// At once, also in an open session (`Op::Reconfigure`).
+    Now,
+    /// From a session's next context: a compaction, /clear or a change of model, so the
+    /// prompt cache is not broken in the middle of one.
+    NextContext,
+    /// To sessions opened afterwards.
+    #[default]
+    NewSessions,
+    /// The next time a local model loads.
+    NextLoad,
+    /// When LOW restarts.
+    Restart,
+    /// In the LOW app.
+    App,
+}
+
+impl Applies {
+    pub const ALL: [Applies; 6] = [
+        Applies::Now,
+        Applies::NextContext,
+        Applies::NewSessions,
+        Applies::NextLoad,
+        Applies::Restart,
+        Applies::App,
+    ];
+
+    /// The inspector's "Applies" line.
+    pub fn words(self) -> &'static str {
+        match self {
+            Applies::Now => "now",
+            Applies::NextContext => "from a session's next context",
+            Applies::NewSessions => "to sessions opened afterwards",
+            Applies::NextLoad => "the next time a model loads",
+            Applies::Restart => "when LOW restarts",
+            Applies::App => "in the LOW app",
+        }
+    }
+
+    /// The status line after a change, when the change does not apply at once.
+    pub fn saved(self) -> Option<&'static str> {
+        match self {
+            Applies::Now | Applies::App => None,
+            Applies::NextContext => Some(
+                "Saved. It applies from this session's next context: a compaction, /clear or \
+                 a change of model.",
+            ),
+            Applies::NewSessions => {
+                Some("Saved. It applies to sessions opened afterwards, not to this one.")
+            }
+            Applies::NextLoad => Some("Saved. It applies the next time a model loads."),
+            Applies::Restart => Some("Saved. It takes effect when LOW restarts."),
+        }
+    }
+
+    /// Its name in the fixtures: `now`, `next_context`, `new_sessions`, `next_load`,
+    /// `restart`, `app`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Applies::Now => "now",
+            Applies::NextContext => "next_context",
+            Applies::NewSessions => "new_sessions",
+            Applies::NextLoad => "next_load",
+            Applies::Restart => "restart",
+            Applies::App => "app",
+        }
+    }
+}
+
+impl Shows {
+    /// Its name in the fixtures: `all`, `apps`, `terminal`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shows::All => "all",
+            Shows::Apps => "apps",
+            Shows::Terminal => "terminal",
+        }
+    }
 }
 
 impl Row {
@@ -232,12 +333,12 @@ impl Row {
     }
 }
 
-const BOOL: Control = Control::Toggle {
+pub(crate) const BOOL: Control = Control::Toggle {
     on: V::Bool(true),
     off: V::Bool(false),
 };
 
-const fn row(
+pub(crate) const fn row(
     id: &'static str,
     section: Section,
     label: &'static str,
@@ -253,20 +354,36 @@ const fn row(
         control,
         store,
         default: None,
+        shows: Shows::All,
+        applies: Applies::NewSessions,
     }
 }
 
-const fn with_default(mut r: Row, value: V) -> Row {
+/// A setting of the LOW app: the terminal shows it on its Desktop app page, and a change
+/// applies in the app.
+pub(crate) const fn apps_only(mut r: Row) -> Row {
+    r.shows = Shows::Apps;
+    r.applies = Applies::App;
+    r
+}
+
+/// A row whose change applies other than to new sessions.
+pub(crate) const fn applies(mut r: Row, a: Applies) -> Row {
+    r.applies = a;
+    r
+}
+
+pub(crate) const fn with_default(mut r: Row, value: V) -> Row {
     r.default = Some(value);
     r
 }
 
-const fn with_detail(mut r: Row, detail: &'static str) -> Row {
+pub(crate) const fn with_detail(mut r: Row, detail: &'static str) -> Row {
     r.detail = Some(detail);
     r
 }
 
-const fn in_group(mut r: Row, group: &'static str) -> Row {
+pub(crate) const fn in_group(mut r: Row, group: &'static str) -> Row {
     r.group = Some(group);
     r
 }
@@ -419,7 +536,7 @@ use Section as S;
 /// map (shortcuts), in page order.
 pub static ROWS: &[Row] = &[
     // General
-    with_detail(
+    apps_only(with_detail(
         row(
             "app.default_view",
             S::General,
@@ -428,8 +545,8 @@ pub static ROWS: &[Row] = &[
             Store::Config("app.default_view"),
         ),
         TERMINAL_LIMITS,
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.on_start",
         S::General,
         "When LOW starts",
@@ -438,22 +555,25 @@ pub static ROWS: &[Row] = &[
             c(V::Str("new"), "Start with a new session"),
         ]),
         Store::Config("app.on_start"),
-    ),
+    )),
     // Web search for cloud models (plan-frontier 3.3).
-    with_default(
-        with_detail(
-            row(
-                "tools.web_search",
-                S::General,
-                "Let cloud models search the web",
-                BOOL,
-                Store::Config("tools.web_search"),
+    applies(
+        with_default(
+            with_detail(
+                row(
+                    "tools.web_search",
+                    S::General,
+                    "Let cloud models search the web",
+                    BOOL,
+                    Store::Config("tools.web_search"),
+                ),
+                WEB_SEARCH_HELP,
             ),
-            WEB_SEARCH_HELP,
+            V::Bool(true),
         ),
-        V::Bool(true),
+        Applies::NextContext,
     ),
-    row(
+    apps_only(row(
         "app.send_key",
         S::General,
         "Send with",
@@ -462,49 +582,49 @@ pub static ROWS: &[Row] = &[
             c(V::Str("mod_enter"), "Mod+Enter"),
         ]),
         Store::Config("app.send_key"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.finished",
         S::General,
         "Notify when a session finishes",
         BOOL,
         Store::Config("app.notify.finished"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.needs_user",
         S::General,
         "Notify when a session needs approval or asks",
         BOOL,
         Store::Config("app.notify.needs_user"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.failed",
         S::General,
         "Notify when a session fails",
         BOOL,
         Store::Config("app.notify.failed"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.downloads",
         S::General,
         "Notify when a download finishes",
         BOOL,
         Store::Config("app.notify.downloads"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.background_only",
         S::General,
         "Only when LOW is in the background",
         BOOL,
         Store::Config("app.notify.background_only"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.notify.sound",
         S::General,
         "Play a sound",
         BOOL,
         Store::Config("app.notify.sound"),
-    ),
+    )),
     // Attached files (plan-attachments 6.5, 7.12).
     in_group(
         with_default(
@@ -586,35 +706,38 @@ pub static ROWS: &[Row] = &[
         UPDATES_HELP,
     ),
     // Appearance
-    row(
-        "theme",
-        S::Appearance,
-        "Theme",
-        Control::Themes,
-        Store::PrefsTheme,
+    applies(
+        row(
+            "theme",
+            S::Appearance,
+            "Theme",
+            Control::Themes,
+            Store::PrefsTheme,
+        ),
+        Applies::Now,
     ),
-    row(
+    apps_only(row(
         "ui.follow_system",
         S::Appearance,
         "Follow the system's light or dark setting",
         BOOL,
         Store::Config("ui.follow_system"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "ui.theme_light",
         S::Appearance,
         "Light theme",
         Control::ThemePicker,
         Store::Config("ui.theme_light"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "ui.theme_dark",
         S::Appearance,
         "Dark theme",
         Control::ThemePicker,
         Store::Config("ui.theme_dark"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.density",
         S::Appearance,
         "Density",
@@ -623,8 +746,8 @@ pub static ROWS: &[Row] = &[
             c(V::Str("compact"), "Compact"),
         ]),
         Store::Config("app.density"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.text_scale",
         S::Appearance,
         "Text size",
@@ -637,8 +760,8 @@ pub static ROWS: &[Row] = &[
             c(V::Int(150), "150 %"),
         ]),
         Store::Config("app.text_scale"),
-    ),
-    with_detail(
+    )),
+    apps_only(with_detail(
         row(
             "app.wide_transcript",
             S::Appearance,
@@ -647,29 +770,35 @@ pub static ROWS: &[Row] = &[
             Store::Config("app.wide_transcript"),
         ),
         "A transcript column 960 points wide instead of 760.",
-    ),
-    row(
-        "show_thinking",
-        S::Appearance,
-        "Show reasoning",
-        BOOL,
-        Store::PrefsShowThinking,
-    ),
-    with_detail(
+    )),
+    applies(
         row(
-            "ui.reasoning",
+            "show_thinking",
             S::Appearance,
-            "What reasoning shows",
-            Control::Picker(&[
-                c(V::Str("notes"), "Progress notes"),
-                c(V::Str("summaries"), "Summaries"),
-                c(V::Str("off"), "Nothing"),
-            ]),
-            Store::Config("ui.reasoning"),
+            "Show reasoning",
+            BOOL,
+            Store::PrefsShowThinking,
         ),
-        REASONING_HELP,
+        Applies::Now,
     ),
-    row(
+    applies(
+        with_detail(
+            row(
+                "ui.reasoning",
+                S::Appearance,
+                "What reasoning shows",
+                Control::Picker(&[
+                    c(V::Str("notes"), "Progress notes"),
+                    c(V::Str("summaries"), "Summaries"),
+                    c(V::Str("off"), "Nothing"),
+                ]),
+                Store::Config("ui.reasoning"),
+            ),
+            REASONING_HELP,
+        ),
+        Applies::NextContext,
+    ),
+    apps_only(row(
         "app.tool_steps",
         S::Appearance,
         "Tool steps",
@@ -679,22 +808,25 @@ pub static ROWS: &[Row] = &[
             c(V::Str("open"), "Open"),
         ]),
         Store::Config("app.tool_steps"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.wrap_code",
         S::Appearance,
         "Wrap code",
         BOOL,
         Store::Config("app.wrap_code"),
+    )),
+    applies(
+        row(
+            "app.reduce_motion",
+            S::Appearance,
+            "Reduce motion",
+            BOOL,
+            Store::Config("app.reduce_motion"),
+        ),
+        Applies::Now,
     ),
-    row(
-        "app.reduce_motion",
-        S::Appearance,
-        "Reduce motion",
-        BOOL,
-        Store::Config("app.reduce_motion"),
-    ),
-    row(
+    apps_only(row(
         "app.motion",
         S::Appearance,
         "Motion",
@@ -705,8 +837,8 @@ pub static ROWS: &[Row] = &[
             c(V::Str("reduced"), "Reduced"),
         ]),
         Store::Config("app.motion"),
-    ),
-    row(
+    )),
+    apps_only(row(
         "app.intro",
         S::Appearance,
         "Launch animation",
@@ -716,8 +848,8 @@ pub static ROWS: &[Row] = &[
             c(V::Str("never"), "Never"),
         ]),
         Store::Config("app.intro"),
-    ),
-    with_detail(
+    )),
+    apps_only(with_detail(
         row(
             "app.low_memory",
             S::Appearance,
@@ -730,7 +862,7 @@ pub static ROWS: &[Row] = &[
             Store::Config("app.low_memory"),
         ),
         LOW_MEMORY_EFFECT,
-    ),
+    )),
     // Providers
     in_group(
         with_detail(
@@ -759,40 +891,52 @@ pub static ROWS: &[Row] = &[
         "Defaults",
     ),
     // Local models
-    row(
-        "local.server_binary",
-        S::LocalModels,
-        "llama-server program",
-        Control::Path,
-        Store::Config("local.server_binary"),
+    applies(
+        row(
+            "local.server_binary",
+            S::LocalModels,
+            "llama-server program",
+            Control::Path,
+            Store::Config("local.server_binary"),
+        ),
+        Applies::NextLoad,
     ),
-    row(
-        "local.keep_alive",
-        S::LocalModels,
-        "Keep models loaded",
-        Control::Picker(&[
-            c(V::Str("session"), "Until LOW quits"),
-            c(V::Str("always"), "Always"),
-        ]),
-        Store::Config("local.keep_alive"),
+    applies(
+        row(
+            "local.keep_alive",
+            S::LocalModels,
+            "Keep models loaded",
+            Control::Picker(&[
+                c(V::Str("session"), "Until LOW quits"),
+                c(V::Str("always"), "Always"),
+            ]),
+            Store::Config("local.keep_alive"),
+        ),
+        Applies::NextLoad,
     ),
-    row(
-        "local.port",
-        S::LocalModels,
-        "Port",
-        Control::Port,
-        Store::Config("local.port"),
+    applies(
+        row(
+            "local.port",
+            S::LocalModels,
+            "Port",
+            Control::Port,
+            Store::Config("local.port"),
+        ),
+        Applies::NextLoad,
     ),
-    row(
-        "local.gpu_headroom_mib",
-        S::LocalModels,
-        "Memory kept free for the system",
-        Control::Number {
-            unit: "MiB",
-            min: 0,
-            max: u32::MAX as i64,
-        },
-        Store::Config("local.gpu_headroom_mib"),
+    applies(
+        row(
+            "local.gpu_headroom_mib",
+            S::LocalModels,
+            "Memory kept free for the system",
+            Control::Number {
+                unit: "MiB",
+                min: 0,
+                max: u32::MAX as i64,
+            },
+            Store::Config("local.gpu_headroom_mib"),
+        ),
+        Applies::NextLoad,
     ),
     row(
         "local.models_folder",
@@ -858,45 +1002,57 @@ pub static ROWS: &[Row] = &[
         ),
         "Sandbox",
     ),
-    in_group(
-        row(
-            "permissions.allow",
-            S::Permissions,
-            "Allow",
-            Control::Rules,
-            Store::Config("permissions.allow"),
+    applies(
+        in_group(
+            row(
+                "permissions.allow",
+                S::Permissions,
+                "Allow",
+                Control::Rules,
+                Store::Config("permissions.allow"),
+            ),
+            "Rules",
         ),
-        "Rules",
+        Applies::Now,
     ),
-    in_group(
-        row(
-            "permissions.ask",
-            S::Permissions,
-            "Ask first",
-            Control::Rules,
-            Store::Config("permissions.ask"),
+    applies(
+        in_group(
+            row(
+                "permissions.ask",
+                S::Permissions,
+                "Ask first",
+                Control::Rules,
+                Store::Config("permissions.ask"),
+            ),
+            "Rules",
         ),
-        "Rules",
+        Applies::Now,
     ),
-    in_group(
-        row(
-            "permissions.deny",
-            S::Permissions,
-            "Deny",
-            Control::Rules,
-            Store::Config("permissions.deny"),
+    applies(
+        in_group(
+            row(
+                "permissions.deny",
+                S::Permissions,
+                "Deny",
+                Control::Rules,
+                Store::Config("permissions.deny"),
+            ),
+            "Rules",
         ),
-        "Rules",
+        Applies::Now,
     ),
-    in_group(
-        row(
-            "permissions.add_dirs",
-            S::Permissions,
+    applies(
+        in_group(
+            row(
+                "permissions.add_dirs",
+                S::Permissions,
+                "Folders LOW may also write to",
+                Control::Folders,
+                Store::Config("permissions.add_dirs"),
+            ),
             "Folders LOW may also write to",
-            Control::Folders,
-            Store::Config("permissions.add_dirs"),
         ),
-        "Folders LOW may also write to",
+        Applies::Now,
     ),
     in_group(
         with_detail(
@@ -912,136 +1068,178 @@ pub static ROWS: &[Row] = &[
         "Always protected",
     ),
     // Context
-    with_detail(
-        row(
-            "context.auto_compact",
-            S::Context,
-            "Compact automatically",
-            BOOL,
-            Store::Config("context.auto_compact"),
-        ),
-        "Off: LOW only suggests it.",
-    ),
-    row(
-        "context.warn_pct",
-        S::Context,
-        "Warn at",
-        PERCENT,
-        Store::Config("context.warn_pct"),
-    ),
-    row(
-        "context.compact_pct_local",
-        S::Context,
-        "Compact at, local models",
-        PERCENT,
-        Store::Config("context.compact_pct_local"),
-    ),
-    row(
-        "context.compact_pct_cloud",
-        S::Context,
-        "Compact at, cloud models",
-        PERCENT,
-        Store::Config("context.compact_pct_cloud"),
-    ),
-    with_detail(
-        row(
-            "context.max_read_secs_per_result",
-            S::Context,
-            "Longest tool result, local models",
-            Control::Number {
-                unit: "s",
-                min: 0,
-                max: u32::MAX as i64,
-            },
-            Store::Config("context.max_read_secs_per_result"),
-        ),
-        READ_SECS_HELP,
-    ),
-    row(
-        "context.cloud_result_cap",
-        S::Context,
-        "Longest tool result, cloud models",
-        TOKENS,
-        Store::Config("context.cloud_result_cap"),
-    ),
-    row(
-        "context.cloud_max_tokens",
-        S::Context,
-        "Largest window for cloud models",
-        TOKENS,
-        Store::Config("context.cloud_max_tokens"),
-    ),
-    row(
-        "memory.files",
-        S::Context,
-        "Memory files",
-        Control::Names,
-        Store::Config("memory.files"),
-    ),
-    row(
-        "memory.budget_local",
-        S::Context,
-        "Memory budget, local",
-        TOKENS,
-        Store::Config("memory.budget_local"),
-    ),
-    row(
-        "memory.budget_cloud",
-        S::Context,
-        "Memory budget, cloud",
-        TOKENS,
-        Store::Config("memory.budget_cloud"),
-    ),
-    in_group(
+    applies(
         with_detail(
             row(
-                "cache.stable_ttl",
+                "context.auto_compact",
                 S::Context,
-                "Keep the instructions cached for",
-                Control::Picker(TTLS),
-                Store::Config("cache.stable_ttl"),
+                "Compact automatically",
+                BOOL,
+                Store::Config("context.auto_compact"),
             ),
-            CACHE_HELP,
+            "Off: LOW only suggests it.",
         ),
-        "Prompt cache",
+        Applies::Now,
     ),
-    in_group(
+    applies(
         row(
-            "cache.tail_ttl",
+            "context.warn_pct",
             S::Context,
-            "Keep the conversation cached for",
-            Control::Picker(TTLS),
-            Store::Config("cache.tail_ttl"),
+            "Warn at",
+            PERCENT,
+            Store::Config("context.warn_pct"),
         ),
-        "Prompt cache",
+        Applies::Now,
     ),
-    with_detail(
+    applies(
         row(
-            "agent.narrate",
+            "context.compact_pct_local",
             S::Context,
-            "Remind the model to say what it is doing",
-            Control::Toggle {
-                on: V::Str("on"),
-                off: V::Str("off"),
-            },
-            Store::Config("agent.narrate"),
+            "Compact at, local models",
+            PERCENT,
+            Store::Config("context.compact_pct_local"),
         ),
-        NARRATE_HELP,
+        Applies::Now,
+    ),
+    applies(
+        row(
+            "context.compact_pct_cloud",
+            S::Context,
+            "Compact at, cloud models",
+            PERCENT,
+            Store::Config("context.compact_pct_cloud"),
+        ),
+        Applies::Now,
+    ),
+    applies(
+        with_detail(
+            row(
+                "context.max_read_secs_per_result",
+                S::Context,
+                "Longest tool result, local models",
+                Control::Number {
+                    unit: "s",
+                    min: 0,
+                    max: u32::MAX as i64,
+                },
+                Store::Config("context.max_read_secs_per_result"),
+            ),
+            READ_SECS_HELP,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        row(
+            "context.cloud_result_cap",
+            S::Context,
+            "Longest tool result, cloud models",
+            TOKENS,
+            Store::Config("context.cloud_result_cap"),
+        ),
+        Applies::Now,
+    ),
+    applies(
+        row(
+            "context.cloud_max_tokens",
+            S::Context,
+            "Largest window for cloud models",
+            TOKENS,
+            Store::Config("context.cloud_max_tokens"),
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        row(
+            "memory.files",
+            S::Context,
+            "Memory files",
+            Control::Names,
+            Store::Config("memory.files"),
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        row(
+            "memory.budget_local",
+            S::Context,
+            "Memory budget, local",
+            TOKENS,
+            Store::Config("memory.budget_local"),
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        row(
+            "memory.budget_cloud",
+            S::Context,
+            "Memory budget, cloud",
+            TOKENS,
+            Store::Config("memory.budget_cloud"),
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        in_group(
+            with_detail(
+                row(
+                    "cache.stable_ttl",
+                    S::Context,
+                    "Keep the instructions cached for",
+                    Control::Picker(TTLS),
+                    Store::Config("cache.stable_ttl"),
+                ),
+                CACHE_HELP,
+            ),
+            "Prompt cache",
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        in_group(
+            row(
+                "cache.tail_ttl",
+                S::Context,
+                "Keep the conversation cached for",
+                Control::Picker(TTLS),
+                Store::Config("cache.tail_ttl"),
+            ),
+            "Prompt cache",
+        ),
+        Applies::NextContext,
+    ),
+    applies(
+        with_detail(
+            row(
+                "agent.narrate",
+                S::Context,
+                "Remind the model to say what it is doing",
+                Control::Toggle {
+                    on: V::Str("on"),
+                    off: V::Str("off"),
+                },
+                Store::Config("agent.narrate"),
+            ),
+            NARRATE_HELP,
+        ),
+        Applies::Now,
     ),
     // Advanced
-    with_detail(
-        row(
-            "advanced.renderer",
-            S::Advanced,
-            "Renderer",
-            Control::Picker(&[
-                c(V::Str("auto"), "Automatic"),
-                c(V::Str("opengl"), "OpenGL"),
-                c(V::Str("wgpu"), "wgpu"),
-            ]),
-            Store::Config("app.renderer"),
-        ),
-        "Takes effect when LOW restarts.",
+    applies(
+        apps_only(with_detail(
+            row(
+                "advanced.renderer",
+                S::Advanced,
+                "Renderer",
+                Control::Picker(&[
+                    c(V::Str("auto"), "Automatic"),
+                    c(V::Str("opengl"), "OpenGL"),
+                    c(V::Str("wgpu"), "wgpu"),
+                ]),
+                Store::Config("app.renderer"),
+            ),
+            "Takes effect when LOW restarts.",
+        )),
+        Applies::Restart,
     ),
     row(
         "advanced.files",
@@ -1244,6 +1442,153 @@ pub fn unavailable_reason(row: &Row) -> Option<String> {
             "{name} is not in config.toml yet, so this cannot be changed here."
         )),
         _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Layers and scope (plan-tui-settings 2.7)
+// ---------------------------------------------------------------------------------------
+
+/// Whether a project's settings files may hold `key`, a dotted key of config.toml. It
+/// mirrors `low_core::config::project` (a test there keeps the two the same): the default
+/// model and effort, `[permissions]`, `[context]`, `[memory]`, `[anthropic]`, an MCP
+/// server's table and `[hooks]`.
+pub fn project_may_set(key: &str) -> bool {
+    let mut parts = key.split('.');
+    let first = parts.next().unwrap_or_default();
+    match first {
+        "default_model" | "default_effort" => parts.next().is_none(),
+        "permissions" | "context" | "memory" | "anthropic" | "hooks" => parts.next().is_some(),
+        "mcp" => parts.next() == Some("servers") && parts.next().is_some(),
+        _ => false,
+    }
+}
+
+/// Why a row cannot be written to a project's file: shown once in the foot.
+pub const PROJECT_HOLDS: &str = "A project's settings hold only the default model and effort, \
+     permissions, context, memory, the Claude fallback, MCP servers and hooks.";
+
+/// Providers' intro, naming where keys are really kept (`[secrets] store`).
+pub fn providers_intro(file_store: bool) -> &'static str {
+    if file_store {
+        "Where models come from. Keys are kept in credentials.toml, readable only by you, or \
+         read from your environment, never in config.toml."
+    } else {
+        "Where models come from. Keys are kept in the system keychain or read from your \
+         environment, never from config.toml."
+    }
+}
+
+/// The line under a key's field, naming the store that will be used.
+pub fn key_help(file_store: bool) -> &'static str {
+    if file_store {
+        "Stored in credentials.toml, readable only by you. Never written to config.toml."
+    } else {
+        "Stored in the system keychain. Never written to config.toml."
+    }
+}
+
+/// Which file Settings writes to (the header's scope chip). LOW never writes a project's
+/// shared `.low/settings.toml` (owner decision Q5): [`Scope::Project`] names that layer
+/// where a value comes from, and is never the scope of a write.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Scope {
+    /// config.toml (and ui.toml for the theme and "Show reasoning").
+    #[default]
+    User,
+    /// `<project>/.low/settings.toml`, kept with the repository: read-only here.
+    Project,
+    /// `<project>/.low/settings.local.toml`, this computer's own, not for committing.
+    ProjectLocal,
+}
+
+impl Scope {
+    /// The header's chip: "your settings", "this project", "this project, only you".
+    pub fn words(self) -> &'static str {
+        match self {
+            Scope::User => "your settings",
+            Scope::Project => "this project",
+            Scope::ProjectLocal => "this project, only you",
+        }
+    }
+
+    /// Settings may write to it.
+    pub fn writable(self) -> bool {
+        self != Scope::Project
+    }
+}
+
+/// One of a project's settings files, as written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layer {
+    /// [`Scope::Project`] or [`Scope::ProjectLocal`].
+    pub scope: Scope,
+    /// The file's path, with `~`.
+    pub file: String,
+    /// What the file sets, as JSON (nothing filled in).
+    pub values: Value,
+    /// The folder is trusted, so LOW reads the file.
+    pub trusted: bool,
+    /// Why the file does not parse.
+    pub error: Option<String>,
+}
+
+/// Where each value comes from (plan-tui-settings 2.7), lowest first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layers {
+    /// `Config::default()` as JSON.
+    pub defaults: Value,
+    /// config.toml's own keys, as written (nothing filled in).
+    pub user: Value,
+    /// The project's files that exist: `.low/settings.toml`, then `.low/settings.local.toml`.
+    pub project: Vec<Layer>,
+    /// Values the command line set for this run, by key: (`default_model`, `--model`).
+    pub flags: Vec<(String, String)>,
+    /// The folder of the project Settings is open in, as a full path; `None` outside a
+    /// project (then only [`Scope::User`] can be chosen).
+    pub folder: Option<String>,
+}
+
+impl Layers {
+    /// The layer of `scope`, when its file exists.
+    pub fn layer(&self, scope: Scope) -> Option<&Layer> {
+        self.project.iter().find(|l| l.scope == scope)
+    }
+
+    fn layer_mut(&mut self, scope: Scope) -> &mut Layer {
+        if let Some(i) = self.project.iter().position(|l| l.scope == scope) {
+            return &mut self.project[i];
+        }
+        self.project.push(Layer {
+            scope,
+            values: Value::Object(Map::new()),
+            ..Layer::default()
+        });
+        self.project.sort_by_key(|l| l.scope);
+        self.project
+            .iter_mut()
+            .find(|l| l.scope == scope)
+            .expect("just added")
+    }
+
+    /// Where the value of `key` in effect comes from, highest first: a flag, this
+    /// project only for you, this project, config.toml; `None` for the default. A
+    /// project's file counts only in a trusted folder.
+    pub fn source(&self, key: &str) -> Option<Scope> {
+        for l in self.project.iter().rev() {
+            if l.trusted && lookup(&l.values, key).is_some() {
+                return Some(l.scope);
+            }
+        }
+        lookup(&self.user, key).is_some().then_some(Scope::User)
+    }
+
+    /// The flag that sets `key` for this run (`--model`).
+    pub fn flag(&self, key: &str) -> Option<&str> {
+        self.flags
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, f)| f.as_str())
     }
 }
 
@@ -1665,6 +2010,9 @@ pub struct Loaded {
     pub theme: String,
     pub show_thinking: bool,
     pub facts: Facts,
+    /// Where each value comes from: the defaults, config.toml's own keys, the project's
+    /// files. The apps leave it empty.
+    pub layers: Layers,
 }
 
 /// A dialog that asks before a change.
@@ -1790,6 +2138,11 @@ pub struct Settings {
     /// The project being renamed.
     pub renaming: Option<ProjectId>,
     pub confirm: Option<Confirm>,
+    /// The file changes are written to (the terminal's `s`); the apps stay on
+    /// [`Scope::User`].
+    pub scope: Scope,
+    /// Where each value comes from (from `Loaded`, and `TerminalOutcome::Layers`).
+    pub layers: Layers,
     /// What the server accepted for each key written since the last load.
     confirmed: BTreeMap<String, Value>,
     /// Writes on the way, per key.
@@ -2357,6 +2710,9 @@ pub enum SettingsAction {
     Theme(String),
     /// Appearance › Show reasoning.
     ShowThinking(bool),
+    /// The file changes are written to. [`Scope::Project`] is never taken: LOW does not
+    /// write a project's shared settings (owner decision Q5).
+    Scope(Scope),
     DismissError,
     /// A field's text changed.
     Draft(Draft, String),
@@ -2507,6 +2863,19 @@ pub enum SettingsEffect {
     /// reload the host's configuration: "Default" effort, "Automatic" port, a custom
     /// server removed.
     Unset(String),
+    /// [`SettingsEffect::Set`] in a project's file of this computer
+    /// (`.low/settings.local.toml`), made when missing; answered with `SavedIn`.
+    SetIn {
+        scope: Scope,
+        key: String,
+        value: Value,
+    },
+    /// [`SettingsEffect::Unset`] in a project's file of this computer; answered with
+    /// `SavedIn`.
+    UnsetIn {
+        scope: Scope,
+        key: String,
+    },
     /// Give an action of the keyboard map these chords in `[keys]` (`[]`: none), or back to
     /// its default (`None`), and reload the host's configuration.
     SetKeys {
@@ -2578,6 +2947,13 @@ pub enum SettingsOutcome {
         key: String,
         value: Value,
         result: Result<(), String>,
+    },
+    /// A write to a project's file (`SetIn`, `UnsetIn`). On success `layers` is the
+    /// project's files as they are now.
+    SavedIn {
+        scope: Scope,
+        key: String,
+        result: Result<Layers, String>,
     },
     /// A `ui.toml` write.
     Prefs(Result<(), String>),
@@ -2703,6 +3079,12 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
                 theme: None,
                 show_thinking: Some(on),
             })
+        }
+        A::Scope(scope) => {
+            if scope.writable() && (scope == Scope::User || s.layers.folder.is_some()) {
+                s.scope = scope;
+            }
+            Vec::new()
         }
         A::DismissError => {
             s.error = None;
@@ -3263,6 +3645,9 @@ fn put_account(s: &mut Settings, provider: &str, account: AccountInfo) {
 
 fn set(m: &mut AppModel, key: String, value: Value) -> Vec<Effect> {
     let s = &mut m.settings;
+    if s.scope != Scope::User {
+        return set_in(s, key, value);
+    }
     if key == "local.port" && !value.is_null() {
         s.port_fixed = false;
     }
@@ -3272,6 +3657,43 @@ fn set(m: &mut AppModel, key: String, value: Value) -> Vec<Effect> {
         return fx(SettingsEffect::Unset(key));
     }
     fx(SettingsEffect::Set { key, value })
+}
+
+/// A change in a project's file of this computer: shown at once in its layer, which the
+/// answer replaces. A key a project cannot hold is refused here.
+fn set_in(s: &mut Settings, key: String, value: Value) -> Vec<Effect> {
+    let scope = s.scope;
+    if !scope.writable() || !project_may_set(&key) {
+        s.error = Some(PROJECT_HOLDS.to_string());
+        return Vec::new();
+    }
+    s.error = None;
+    *s.pending.entry(key.clone()).or_default() += 1;
+    let layer = s.layers.layer_mut(scope);
+    if value.is_null() {
+        remove(&mut layer.values, &key);
+        return fx(SettingsEffect::UnsetIn { scope, key });
+    }
+    put(&mut layer.values, &key, value.clone());
+    fx(SettingsEffect::SetIn { scope, key, value })
+}
+
+/// Take a dotted key out of a JSON object.
+fn remove(config: &mut Value, key: &str) {
+    let (table, last) = match key.rsplit_once('.') {
+        Some((t, k)) => (Some(t), k),
+        None => (None, key),
+    };
+    let mut at = config;
+    for part in table.into_iter().flat_map(|t| t.split('.')) {
+        match at.get_mut(part) {
+            Some(next) => at = next,
+            None => return,
+        }
+    }
+    if let Value::Object(map) = at {
+        map.remove(last);
+    }
 }
 
 /// Change a project: shown at once; the host's re-list puts it right if it fails.
@@ -3324,7 +3746,12 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 theme,
                 show_thinking,
                 facts,
+                layers,
             } = *l;
+            s.layers = layers;
+            if s.layers.folder.is_none() {
+                s.scope = Scope::User;
+            }
             s.config = config;
             s.parse_error = error;
             s.keys = keys;
@@ -3417,6 +3844,26 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 }
             }
             fx
+        }
+        O::SavedIn { key, result, .. } => {
+            let left = s.pending.get(&key).copied().unwrap_or(1).saturating_sub(1);
+            if left == 0 {
+                s.pending.remove(&key);
+            } else {
+                s.pending.insert(key.clone(), left);
+            }
+            match result {
+                Ok(layers) => s.layers.project = layers.project,
+                Err(e) => {
+                    s.error = Some(e);
+                    // What the file holds now: the answer to a read of the layers.
+                    let folder = s.layers.folder.clone().map(PathBuf::from);
+                    return vec![Effect::Terminal(super::action::TerminalEffect::Layers(
+                        folder,
+                    ))];
+                }
+            }
+            Vec::new()
         }
         O::Prefs(result) => {
             let before = s.prefs_before.take();
@@ -3789,6 +4236,142 @@ mod tests {
             })),
         );
         m
+    }
+
+    #[test]
+    fn the_apps_rows_are_marked_and_each_row_says_when_it_applies() {
+        let apps: Vec<&str> = ROWS
+            .iter()
+            .filter(|r| r.shows == Shows::Apps)
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(apps.len(), 21, "{apps:?}");
+        assert!(ROWS.iter().all(|r| r.shows != Shows::Terminal));
+        for r in ROWS {
+            if r.shows == Shows::Apps {
+                let restart = r.id == "advanced.renderer";
+                assert_eq!(r.applies == Applies::Restart, restart, "{}", r.id);
+                assert!(restart || r.applies == Applies::App, "{}", r.id);
+            }
+        }
+        let class = |id: &str| row_by_id(id).unwrap().applies;
+        assert_eq!(class("context.warn_pct"), Applies::Now);
+        assert_eq!(class("cache.tail_ttl"), Applies::NextContext);
+        assert_eq!(class("default_model"), Applies::NewSessions);
+        assert_eq!(class("local.port"), Applies::NextLoad);
+        assert_eq!(Applies::Now.saved(), None);
+        assert!(
+            Applies::NextLoad
+                .saved()
+                .unwrap()
+                .contains("next time a model loads")
+        );
+    }
+
+    #[test]
+    fn a_project_holds_only_a_session_s_settings() {
+        for key in [
+            "default_model",
+            "default_effort",
+            "permissions.allow",
+            "context.warn_pct",
+            "memory.files",
+            "anthropic.fallbacks",
+            "mcp.servers.files.enabled",
+            "hooks.pre_tool_use",
+        ] {
+            assert!(project_may_set(key), "{key}");
+        }
+        for key in [
+            "ui.theme",
+            "app.density",
+            "local.port",
+            "mcp.max_tools_full",
+            "sandbox.enabled",
+            "default_model.x",
+            "permissions",
+        ] {
+            assert!(!project_may_set(key), "{key}");
+        }
+        assert!(providers_intro(true).contains("credentials.toml"));
+        assert!(key_help(false).contains("keychain"));
+    }
+
+    #[test]
+    fn a_change_in_this_project_for_you_goes_to_its_file_and_never_to_the_shared_one() {
+        let mut m = loaded();
+        // Outside a project only your settings can be chosen.
+        act(&mut m, SettingsAction::Scope(Scope::ProjectLocal));
+        assert_eq!(m.settings.scope, Scope::User);
+        m.settings.layers.folder = Some("/work/api".into());
+        act(&mut m, SettingsAction::Scope(Scope::Project));
+        assert_eq!(
+            m.settings.scope,
+            Scope::User,
+            "the shared file is never written"
+        );
+        act(&mut m, SettingsAction::Scope(Scope::ProjectLocal));
+        assert_eq!(m.settings.scope, Scope::ProjectLocal);
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "context.warn_pct".into(),
+                value: json!(60),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SetIn {
+                scope: Scope::ProjectLocal,
+                key: "context.warn_pct".into(),
+                value: json!(60),
+            })]
+        );
+        // Shown at once in its layer; your own value is untouched.
+        let layer = m.settings.layers.layer(Scope::ProjectLocal).unwrap();
+        assert_eq!(lookup(&layer.values, "context.warn_pct"), Some(&json!(60)));
+        assert_eq!(m.settings.int("context.warn_pct"), Some(70));
+        // A key a project cannot hold is refused before any write.
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "app.density".into(),
+                value: json!("compact"),
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(m.settings.error.as_deref(), Some(PROJECT_HOLDS));
+        // A failed write reads the layers again.
+        let fx = out(
+            &mut m,
+            SettingsOutcome::SavedIn {
+                scope: Scope::ProjectLocal,
+                key: "context.warn_pct".into(),
+                result: Err("cannot write".into()),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Terminal(
+                super::super::action::TerminalEffect::Layers(Some(PathBuf::from("/work/api")))
+            )]
+        );
+        assert_eq!(m.settings.error.as_deref(), Some("cannot write"));
+        // "Default" takes the key out of the file.
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "context.warn_pct".into(),
+                value: Value::Null,
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::UnsetIn {
+                scope: Scope::ProjectLocal,
+                key: "context.warn_pct".into(),
+            })]
+        );
     }
 
     #[test]

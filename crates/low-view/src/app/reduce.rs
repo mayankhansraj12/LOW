@@ -1,6 +1,6 @@
 //! [`reduce`]: the only place the app model changes.
 
-use super::action::{AppAction, Effect, HostChange, Outcome, Request, UiAction};
+use super::action::{AppAction, Effect, HostChange, Outcome, Request, TerminalOutcome, UiAction};
 use super::layout::{InspectorTab, WindowSize, clamp_width};
 use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
 use super::models::{FileList, LOOKUP, ModelsAction, PullEnd, ServerOp};
@@ -1241,6 +1241,13 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         Outcome::Mcp(o) => super::mcp::done(m, o),
         Outcome::Permissions(o) => super::permissions::done(m, o),
         Outcome::Usage(o) => super::usage::done(m, o),
+        // Where values come from, read again (a write to a project's file failed, or the
+        // terminal asked); the rest is the terminal's own state.
+        Outcome::Terminal(TerminalOutcome::Layers(l)) => {
+            m.settings.layers = *l;
+            Vec::new()
+        }
+        Outcome::Terminal(_) => Vec::new(),
     }
 }
 

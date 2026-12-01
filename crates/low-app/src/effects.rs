@@ -365,6 +365,8 @@ impl Executor {
             }
             Effect::Scratch => self
                 .blocking(|h, _| Outcome::Scratch(h.scratch_project().map_err(|e| e.to_string()))),
+            // The terminal's settings area's own reads; this app never raises them.
+            Effect::Terminal(_) => {}
         }
         None
     }
@@ -545,6 +547,14 @@ impl Executor {
             }),
             E::Reveal(path) => {
                 ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", path.display())));
+            }
+            // The app writes only your own settings: it never changes scope.
+            E::SetIn { scope, key, .. } | E::UnsetIn { scope, key } => {
+                return now(SettingsOutcome::SavedIn {
+                    scope,
+                    key,
+                    result: Err("The app writes only your own settings.".into()),
+                });
             }
         }
         None
@@ -803,6 +813,7 @@ pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
         theme,
         show_thinking,
         facts,
+        layers: Default::default(),
     }
 }
 

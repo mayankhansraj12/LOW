@@ -77,6 +77,7 @@ fn harness(s: SandboxStatus) -> Harness<'static, Page> {
             sandbox: Some(s),
             ..Facts::default()
         },
+        layers: Default::default(),
     };
     m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
         Box::new(loaded),

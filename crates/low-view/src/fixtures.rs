@@ -1309,6 +1309,7 @@ pub fn screen(screen: Screen) -> ScreenState {
                     theme: "low-dark".into(),
                     show_thinking: false,
                     facts: Default::default(),
+                    layers: Default::default(),
                 }),
             ))));
             m.route = Route::Settings(SettingsSection::Providers);

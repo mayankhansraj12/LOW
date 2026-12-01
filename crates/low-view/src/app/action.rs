@@ -423,6 +423,8 @@ pub enum Outcome {
     },
     /// The scratch project the host made for a new general session, or why it could not.
     Scratch(Result<Project, String>),
+    /// The terminal's settings area's own reads.
+    Terminal(TerminalOutcome),
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -604,4 +606,61 @@ pub enum Effect {
     /// `Host::scratch_project`: a new scratch folder, trusted, answered with
     /// `Outcome::Scratch`.
     Scratch,
+    /// The terminal's settings area's own reads (plan-tui-settings 5.4); the apps never
+    /// raise them.
+    Terminal(TerminalEffect),
+}
+
+/// What the terminal's settings area reads besides what the apps' Settings read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalEffect {
+    /// Where each value comes from, for the project in this folder (`None`: no project);
+    /// answered with `TerminalOutcome::Layers`.
+    Layers(Option<PathBuf>),
+    /// What the store of attached files holds; answered with `TerminalOutcome::Storage`.
+    Storage,
+    /// Remove the attached files no chat uses; answered with `TerminalOutcome::CleanedUp`.
+    CleanUp,
+    /// The memory files LOW would read in this folder; answered with
+    /// `TerminalOutcome::MemoryFiles`.
+    MemoryFiles(PathBuf),
+    /// In how many projects Allow everything was confirmed; answered with
+    /// `TerminalOutcome::Acks`.
+    Acks,
+}
+
+/// What came of a [`TerminalEffect`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum TerminalOutcome {
+    Layers(Box<super::settings::Layers>),
+    Storage(Result<StoreUsage, String>),
+    CleanedUp(Result<Swept, String>),
+    MemoryFiles(Vec<MemoryFile>),
+    Acks(usize),
+}
+
+/// What the store of attached files holds (`low_core::attach::StoreUsage`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoreUsage {
+    pub files: u32,
+    pub bytes: u64,
+    /// Files no chat uses.
+    pub unused_files: u32,
+    pub unused_bytes: u64,
+}
+
+/// What a clean-up removed (`low_core::attach::Swept`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub removed: u32,
+    pub bytes: u64,
+}
+
+/// A memory file LOW would read in a folder, in the order it reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryFile {
+    /// Its path, with `~`.
+    pub path: String,
+    /// Its tokens; `None` when the file is not there.
+    pub tokens: Option<u32>,
 }

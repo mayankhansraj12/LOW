@@ -28,8 +28,8 @@ pub mod trust;
 pub mod usage;
 
 pub use action::{
-    ApiKey, AppAction, Effect, HostChange, LocalModelChange, Notification, Outcome, Request,
-    UiAction,
+    ApiKey, AppAction, Effect, HostChange, LocalModelChange, MemoryFile, Notification, Outcome,
+    Request, StoreUsage, Swept, TerminalEffect, TerminalOutcome, UiAction,
 };
 pub use layout::{
     InspectorState, InspectorTab, Layout, OpenRef, SavedState, SidebarState, ViewMode, WindowSize,

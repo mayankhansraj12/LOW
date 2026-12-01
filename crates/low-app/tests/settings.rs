@@ -191,6 +191,7 @@ fn model() -> AppModel {
             total_ram_mib: Some(16 * 1024),
             ..Facts::default()
         },
+        layers: Default::default(),
     };
     m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
         Box::new(loaded),
@@ -983,6 +984,7 @@ fn a_custom_server_is_removed_with_its_key() {
         theme: "low-dark".into(),
         show_thinking: false,
         facts: Facts::default(),
+        layers: Default::default(),
     };
     m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
         Box::new(loaded),
