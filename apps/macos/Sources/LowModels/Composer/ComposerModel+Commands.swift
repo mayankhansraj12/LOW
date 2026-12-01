@@ -70,3 +70,19 @@ extension ComposerModel {
         return true
     }
 }
+
+extension ComposerModel {
+    /// The app's page a command asked for, from this composer (`session.send`'s answer) or
+    /// from the terminal program (`term.input`'s): `/settings` and `/config` open Settings,
+    /// `/models` the model manager, `/usage` the Usage screen, `/skills` Settings where the
+    /// skills are.
+    public func openLink(_ link: SendResult) {
+        switch link.action {
+        case .settings: onIntent?(.openSettings(link.arg))
+        case .models: onIntent?(.openModels(link.arg))
+        case .usage: onIntent?(.openUsage(link.arg))
+        case .skills: onIntent?(.openSettings("skills"))
+        default: break
+        }
+    }
+}

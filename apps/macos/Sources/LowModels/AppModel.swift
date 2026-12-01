@@ -363,6 +363,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Set by the window's palette: what it does with the choices the app model leaves to
     /// it, for a palette the composer opens (`/help`, `/theme`).
     @ObservationIgnored public var paletteHandOff: (@MainActor (PaletteItem.Target) -> Void)?
+    /// The terminal views may show the terminal's launch animation (ui-spec 6.14); the app
+    /// turns it on outside the self-test and the demo. Set before sessions open.
+    @ObservationIgnored public var terminalIntro = false
     /// Set by the app's scenes: bring the main window forward, for Settings' "Run setup
     /// again" and "Open the model manager".
     @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
@@ -453,7 +456,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 case .manageModels: self?.openModels()
                 case .allowEverything: Task { await self?.chooseAllowAll() }
                 case .toggleThinking: break
-                case .help, .pickTheme, .note, .quit, .switchView, .openUsage:
+                case .help, .pickTheme, .note, .quit, .switchView, .openUsage, .openSettings,
+                    .openModels:
                     self?.composerIntent(intent, for: id)
                 }
             }
@@ -465,6 +469,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 self?.toast(Toast(id: 0, kind: .info, title: text))
             }
             model.terminal.onLeftOut = leftOut
+            model.terminal.introAllowed = self?.terminalIntro ?? false
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
             }

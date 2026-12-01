@@ -207,8 +207,8 @@ public enum ComposerCommands {
     public static let builtin = [
         "/help", "/?", "/quit", "/exit", "/q", "/plan", "/ask", "/edits", "/auto", "/mode",
         "/model", "/effort", "/reasoning", "/context", "/ctx", "/compact", "/clear", "/new",
-        "/stats", "/usage", "/pin", "/unpin", "/memory", "/skills", "/fork", "/attach",
-        "/detach", "/files", "/theme", "/thinking", "/mouse", "/rewind", "/undo", "/app",
+        "/stats", "/usage", "/pin", "/unpin", "/memory", "/skills", "/settings", "/config",
+        "/models", "/fork", "/attach", "/detach", "/files", "/theme", "/thinking", "/mouse", "/rewind", "/undo", "/app",
         "/gui", "/tui",
     ]
 

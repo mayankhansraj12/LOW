@@ -1467,6 +1467,11 @@ pub struct TermSize {
     pub id: SessionId,
     pub cols: u16,
     pub rows: u16,
+    /// `term.open` only: the client may show the terminal's launch animation in this view
+    /// (its reduce motion is off, it is not a scripted run). The host plays it when
+    /// `[ui] intro` says it is due, once a host run. Left out: no launch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub intro: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1476,7 +1481,7 @@ pub struct TermInputParams {
     pub input: TermInput,
 }
 
-/// `{"key":{...}}`, `{"text":"é"}`, `{"paste":"..."}` or `{"scroll":3}`.
+/// `{"key":{...}}`, `{"text":"é"}`, `{"paste":"..."}`, `{"scroll":3}` or `{"click":[x,y]}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TermInput {
@@ -1486,6 +1491,9 @@ pub enum TermInput {
     Paste(String),
     /// Lines to scroll the transcript: positive up, negative down.
     Scroll(i32),
+    /// A click on the cell at column `x`, row `y`: it ends the launch animation while that
+    /// plays; otherwise nothing yet.
+    Click([u16; 2]),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -31,6 +31,16 @@ import Observation
     /// The shortest time between two resizes while the area changes size (6.2: ten a second).
     public static let resizeInterval: Duration = .milliseconds(100)
 
+    /// Set by the app: its terminal views may show the terminal's launch animation (ui-spec
+    /// 6.14). Off in the self-test and the demo. The host plays it once a run, when
+    /// `[ui] intro` says it is due.
+    @ObservationIgnored public var introAllowed = false
+    /// Set by the view: reduce motion is on (the system's, the app's, low-memory mode).
+    @ObservationIgnored public var still = false
+    /// How long after an open that offered the launch a click is sent to end it.
+    public static let introWindow: Duration = .seconds(3)
+    @ObservationIgnored private var introUntil: Duration?
+
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
@@ -154,16 +164,30 @@ import Observation
 
     /// Send one input now, waiting for the answer.
     public func send(_ input: TermInput) async throws {
-        try await client.termInput(session, input)
+        if let link = try await client.termInput(session, input) { onLink?(link) }
     }
+
+    /// Set by the session: the app's page an input asked for (`/settings`, `/config`,
+    /// `/models` in the terminal program), in `session.send`'s shape.
+    @ObservationIgnored public var onLink: (@MainActor (SendResult) -> Void)?
 
     /// Send one input after those before it. A key or text clears the selection.
     public func input(_ input: TermInput) {
         switch input {
         case .key, .text, .paste: selection = nil
-        case .scroll: break
+        case .scroll, .click: break
         }
         enqueue(.input(input))
+    }
+
+    /// A click on a cell: while the launch may be playing, it goes to the host, which ends
+    /// the launch; otherwise it stays here.
+    public func click(_ cell: TermCursor) {
+        guard let until = introUntil, env.ticker.now() < until else {
+            introUntil = nil
+            return
+        }
+        input(.click(cell))
     }
 
     /// Text inserted at once (Mod+V, the context menu's Paste).
@@ -293,7 +317,11 @@ import Observation
     private func perform(_ item: Work) async {
         switch item {
         case .open(let size):
-            guard let frame = try? await client.termOpen(session, cols: size.cols, rows: size.rows)
+            let intro = introAllowed && !still
+            if intro { introUntil = env.ticker.now() + Self.introWindow }
+            guard
+                let frame = try? await client.termOpen(
+                    session, cols: size.cols, rows: size.rows, intro: intro)
             else { return }
             apply(frame)
             if active { isOpen = true }
@@ -301,7 +329,7 @@ import Observation
             try? await client.termResize(session, cols: size.cols, rows: size.rows)
         case .input(let input):
             // `not_attached` once the session closed: the grid keeps its last picture.
-            try? await client.termInput(session, input)
+            if let link = try? await client.termInput(session, input) { onLink?(link) }
         case .close:
             try? await client.termClose(session)
         }

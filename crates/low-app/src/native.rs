@@ -495,6 +495,8 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
             state_file: Some(state_file),
         },
     );
+    // The first terminal view of the run plays the terminal's launch when it is due.
+    shell.allow_terminal_intro(true);
     let raise = Raise::default();
     if started.resume.is_some() || started.owned_server.is_some() {
         // As a running app takes it: the server adopted, the session opened.

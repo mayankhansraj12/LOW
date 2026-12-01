@@ -258,11 +258,28 @@ pub fn show(
             context_menu(ui, &response, term, id, out);
             drops(ui, area, term);
         });
+    for link in term.take_links() {
+        out.extend(link_actions(&link, id));
+    }
     if term.exit().is_some() {
         out.push(UiAction::SetView {
             id: id.clone(),
             view: ViewMode::Rich,
         });
+    }
+}
+
+/// What a page the terminal program asked for opens in the app (plan-tui-settings 5.7):
+/// Settings at the section the words name (or searching for them), Skills where the app
+/// keeps them, the model manager, Usage on its range.
+pub fn link_actions(link: &low_tui::Link, id: &SessionId) -> Vec<UiAction> {
+    use crate::session_ui::{settings_actions, usage_action};
+    use low_tui::Link;
+    match link {
+        Link::Settings(words) => settings_actions(words.as_deref().unwrap_or(""), id),
+        Link::Skills => settings_actions("skills", id),
+        Link::Models => vec![UiAction::OpenModels(low_view::app::ModelsView::Library)],
+        Link::Usage(range) => vec![usage_action(range.as_deref().unwrap_or(""), id)],
     }
 }
 

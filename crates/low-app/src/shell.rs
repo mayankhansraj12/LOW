@@ -139,6 +139,9 @@ pub struct Shell {
     files: Arc<crate::fx_files::HostFiles>,
     /// The store's usage is being read, or swept, for Settings › General.
     storage_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// The first terminal view shown in this run may play the terminal's launch
+    /// ([`Shell::allow_terminal_intro`]); cleared once one was built with it.
+    terminal_intro: bool,
 }
 
 impl Shell {
@@ -183,7 +186,15 @@ impl Shell {
             theme_fades: 0,
             files,
             storage_busy: Arc::default(),
+            terminal_intro: false,
         }
+    }
+
+    /// Let the first terminal view of this run play the terminal's launch animation when
+    /// `[ui] intro` says it is due (ui-spec.md 6.14). The app turns it on; the self-test
+    /// and the tests leave it off.
+    pub fn allow_terminal_intro(&mut self, on: bool) {
+        self.terminal_intro = on;
     }
 
     /// Settings › General's "Storage": the attached-files store's size, read off the UI
@@ -834,6 +845,10 @@ impl Shell {
         let host = self.exec.host().clone();
         let paths = host.paths().clone();
         let rt = self.exec.runtime().clone();
+        // The terminal's launch, for the first terminal view of the run, never over the
+        // app's own launch.
+        let mut intro = self.terminal_intro && self.intro.is_none();
+        let offered = intro;
         for (id, v) in self.views.iter_mut() {
             let on_screen = shown.as_ref() == Some(id);
             let engine = &v.engine;
@@ -846,7 +861,12 @@ impl Shell {
                         prefs_file: o.prefs_file.clone(),
                         auto_allowed: o.auto_allowed,
                         gui_available: true,
-                        intro: false,
+                        intro: std::mem::take(&mut intro)
+                            && crate::term::TerminalView::intro_due(
+                                host.config().ui.intro,
+                                &o.prefs,
+                                !theme::look_of(ctx).transitions(),
+                            ),
                     };
                     let wake = ctx.clone();
                     let files = low_tui::StoreFiles::new(host.files(), rt.clone(), "terminal")
@@ -859,6 +879,9 @@ impl Shell {
                         files: Some(Arc::new(files)),
                     }
                 });
+        }
+        if offered && !intro {
+            self.terminal_intro = false;
         }
     }
 

@@ -194,7 +194,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `profiles.list` | `{}` | `{profiles, default}` | finish HOST |
 | `skills.list` | `{project?}` | `{skills}` | finish HOST |
 | `term.open` | `{id, cols, rows}` | `TermFrame` | R3 |
-| `term.input` | `{id, key}`, `{id, text}`, `{id, paste}` or `{id, scroll}` | `{}` | R3 |
+| `term.input` | `{id, key}`, `{id, text}`, `{id, paste}`, `{id, scroll}` or `{id, click}` | `{}` or `{action, arg?}` | R3 |
 | `term.resize` | `{id, cols, rows}` | `{}` | R3 |
 | `term.close` | `{id}` | `{}` | R3 |
 | `jobs.start` | `{spec}` | `{job}` | R2 |
@@ -507,19 +507,32 @@ waits like a queued message.
 
 **`term.open`** `{"id":…, "cols":80, "rows":24}` → a full `TermFrame` (section 10).
 Opening again replaces the view. `cols` is 1 to 1000 and `rows` 1 to 500, else
-`bad_params`. `unknown_session`.
+`bad_params`. `unknown_session`. `"intro": true` (optional): the client may show the
+terminal's launch animation in this view (its reduce motion is off, it is not a scripted
+run). The host plays it when `[ui] intro` says it is due, at most once a host run; the
+reply's frame is then the launch's first, and frames follow until it ends.
 
-**`term.input`** sends what the user did, as one of four members beside `id`:
+**`term.input`** sends what the user did, as one of five members beside `id`:
 
 ```json
 {"id":"…","key":{"code":"char","ch":"t","mods":["ctrl"]}}
 {"id":"…","text":"é"}
 {"id":"…","paste":"fn main() {}"}
 {"id":"…","scroll":3}
+{"id":"…","click":[3,4]}
 ```
+
+A click is on a cell; it ends the launch while that plays, and does nothing otherwise.
 
 → `{}`. Changed rows follow as `term.frame`, after the reply. `bad_params` for a key that
 is not one (section 10); `not_attached` when no terminal view is open.
+
+When the input asked for one of the app's pages (`/settings`, `/config`, `/models` or the
+keymap's Settings, Model manager and Usage in the terminal program, which has no settings
+area of its own here), the reply carries it in `session.send`'s shape instead:
+`{"action":"settings","arg":"providers"}`, `{"action":"models"}`,
+`{"action":"usage","arg":"week"}`, `{"action":"skills"}`. A client that does not know it
+reads the reply as `{}`.
 
 **`term.resize`** `{"id":…, "cols":100, "rows":30}` → `{}`; a full frame follows. The same
 limits as `term.open`; `not_attached`.

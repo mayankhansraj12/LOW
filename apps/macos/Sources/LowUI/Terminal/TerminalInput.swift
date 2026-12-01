@@ -246,8 +246,11 @@ final class TerminalInputView: NSView, @preconcurrency NSTextInputClient, NSMenu
 
     override func mouseDown(with event: NSEvent) {
         takeFocus()
-        dragStart = cell(at: event)
+        let at = cell(at: event)
+        dragStart = at
         model?.selection = nil
+        // A click ends the launch animation while it plays.
+        model?.click(at)
     }
 
     override func mouseDragged(with event: NSEvent) {

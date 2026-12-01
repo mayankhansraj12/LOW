@@ -313,6 +313,11 @@ public enum ComposerIntent: Hashable, Sendable {
     case switchView
     /// `/usage`: the Usage screen, on the range given (or `session`).
     case openUsage(String?)
+    /// `/settings` or `/config`: Settings, on the section the words name, or searching for
+    /// them.
+    case openSettings(String?)
+    /// `/models`: the model manager, on the view given (`discover`, `activity`).
+    case openModels(String?)
     /// Another model in the model picker: the session moves to it (`Op::SetModel`), and
     /// keeps its conversation (5.17, D12).
     case chooseModel(String)

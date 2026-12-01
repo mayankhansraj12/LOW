@@ -100,20 +100,28 @@ pub struct TerminalView {
     /// Keyboard input the terminal program received: how much, and the last key.
     inputs: u64,
     last_key: Option<KeyEvent>,
+    /// The launch animation is to start once the grid has its size ([`TuiOptions::intro`]).
+    intro_due: bool,
+    /// When the launch started (egui input time), while it plays.
+    intro_start: Option<f64>,
+    /// `ui.toml`, where a launch that played is noted.
+    prefs_file: std::path::PathBuf,
 }
 
 impl TerminalView {
     /// `sender` receives the engine operations the TUI sends (an `EngineHandle` in the app).
     pub fn new(snapshot: &Snapshot, options: TuiOptions, sender: Box<dyn OpSink>) -> Self {
         let id = snapshot.session.id.0.as_str();
-        Self::with_session(TuiSession::new(snapshot, options), id, sender)
+        let intro = (options.intro, options.prefs_file.clone());
+        Self::with_session(TuiSession::new(snapshot, options), id, sender, intro)
     }
 
     /// The view of a session whose state another view holds: it takes over mid-turn, with
     /// no second attach. Apply the events that follow that state.
     pub fn from_state(state: AppState, options: TuiOptions, sender: Box<dyn OpSink>) -> Self {
         let id = state.session.id.0.clone();
-        Self::with_session(TuiSession::from_state(state, options), &id, sender)
+        let intro = (options.intro, options.prefs_file.clone());
+        Self::with_session(TuiSession::from_state(state, options), &id, sender, intro)
     }
 
     /// The user's `[keys]` and commands for a session in `cwd`, from the files in `paths`
@@ -122,7 +130,12 @@ impl TerminalView {
         self.session.configure(paths, cwd);
     }
 
-    fn with_session(mut session: TuiSession, id: &str, sender: Box<dyn OpSink>) -> Self {
+    fn with_session(
+        mut session: TuiSession,
+        id: &str,
+        sender: Box<dyn OpSink>,
+        (intro_due, prefs_file): (bool, std::path::PathBuf),
+    ) -> Self {
         // We draw the cells ourselves, so the theme's colours can be exact.
         session.set_truecolor(true);
         let Ok(terminal) = Terminal::new(TestBackend::new(80, 24));
@@ -153,6 +166,9 @@ impl TerminalView {
             origin: Pos2::ZERO,
             inputs: 0,
             last_key: None,
+            intro_due,
+            intro_start: None,
+            prefs_file,
         }
     }
 
@@ -322,6 +338,20 @@ impl TerminalView {
         &self.session
     }
 
+    /// The app's pages the terminal program asked for since the last call: with no
+    /// settings area of its own here, `/settings`, `/config`, `/models` and the keymap's
+    /// Settings, Model manager and Usage ask for the app's (plan-tui-settings 2.2, 5.7).
+    /// Its other requests come only from a settings area, which this view never opens.
+    pub fn take_links(&mut self) -> Vec<low_tui::Link> {
+        let mut links = Vec::new();
+        while let Some(r) = self.session.take_request() {
+            if let low_tui::Request::Link(link) = r {
+                links.push(link);
+            }
+        }
+        links
+    }
+
     /// Draw the view into all the space `ui` has left, the grid 8 in from each side, and
     /// handle its input.
     pub fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {
@@ -349,8 +379,19 @@ impl TerminalView {
                     self.resized_at = Some(now);
                     self.selection = None;
                     self.dirty = true;
+                    // The launch goes on at the new size (the panel settling, a drag),
+                    // from where it was; a size too small for it ends it.
+                    if self.intro_start.is_some() {
+                        self.next_tick = now;
+                        if !self.session.start_intro(cols, rows) {
+                            self.end_intro();
+                        }
+                    }
                 }
             }
+        }
+        if self.intro_due && (cols, rows) == self.size() {
+            self.start_intro(cols, rows, now);
         }
 
         if std::mem::take(&mut self.focus_pending) || response.clicked() || response.drag_started()
@@ -510,6 +551,20 @@ impl TerminalView {
                 row.clamp(0.0, f32::from(rows - 1)) as u16,
             )
         };
+        // A click or the wheel ends the launch, and does nothing else.
+        if self.session.intro_live()
+            && (response.clicked()
+                || response.drag_started()
+                || (response.hovered()
+                    && ui.input(|i| {
+                        i.events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    })))
+        {
+            self.end_intro();
+            return;
+        }
         let before = self.selection;
         if response.drag_started() {
             if let Some(start) = ui.input(|i| i.pointer.press_origin()) {
@@ -559,9 +614,84 @@ impl TerminalView {
         }
     }
 
+    /// Whether a terminal view shown now plays the launch animation (ui-spec.md 6.14):
+    /// `[ui] intro` with `ui.toml`'s `intro_seen`; never with `LOW_INTRO=0` or reduced
+    /// motion (`still`: the app's reduce motion, `[app] motion = "reduced"`, low-memory
+    /// mode). The shell asks once an app run, for the first terminal view it shows; the
+    /// view checks the grid's size itself.
+    pub fn intro_due(
+        setting: low_types::IntroSetting,
+        prefs: &low_view::UiPrefs,
+        still: bool,
+    ) -> bool {
+        let off = std::env::var("LOW_INTRO").is_ok_and(|v| v.trim() == "0");
+        !off && !still && prefs.intro_due(setting, env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Whether the launch animation plays.
+    pub fn intro_live(&self) -> bool {
+        self.session.intro_live()
+    }
+
+    /// Start the launch animation once, for the grid's first size (ui-spec.md 6.14: the
+    /// whole launch from 64 x 20, the mini form from 40 x 12, else none), and note in
+    /// `ui.toml` that it played.
+    fn start_intro(&mut self, cols: u16, rows: u16, now: f64) {
+        self.intro_due = false;
+        if self.session.start_intro(cols, rows) {
+            self.intro_start = Some(now);
+            self.next_tick = now;
+            self.dirty = true;
+            let _ = low_view::UiPrefs::mark_intro_seen(&self.prefs_file, env!("CARGO_PKG_VERSION"));
+        }
+    }
+
+    /// End the launch at once (a click, the wheel): the next drawing is the interface.
+    fn end_intro(&mut self) {
+        if self.intro_start.take().is_some() || self.session.intro_live() {
+            self.session.end_intro();
+            self.dirty = true;
+        }
+    }
+
+    /// Move the launch on while it plays, at its own frame rate (drawn at most 25 times a
+    /// second); once it ends, the next drawing is the interface and nothing ticks.
+    fn tick_intro(&mut self, ctx: &egui::Context) -> bool {
+        let Some(start) = self.intro_start else {
+            return false;
+        };
+        let now = ctx.input(|i| i.time);
+        if !self.session.intro_live() {
+            // A key ended it.
+            self.intro_start = None;
+            self.dirty = true;
+            return false;
+        }
+        if now >= self.next_tick {
+            let live = self
+                .session
+                .intro_at(Duration::from_secs_f64((now - start).max(0.0)));
+            self.dirty = true;
+            if !live {
+                self.intro_start = None;
+                return false;
+            }
+            let every = self
+                .session
+                .intro_interval()
+                .unwrap_or(Duration::from_millis(33));
+            self.next_tick = now + every.as_secs_f64();
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64((self.next_tick - now).max(0.001)));
+        true
+    }
+
     /// Move the spinner while a turn runs: a few frames a second, fewer while a local model
     /// reads (that can take minutes), none at all when idle.
     fn tick(&mut self, ctx: &egui::Context) {
+        if self.tick_intro(ctx) {
+            return;
+        }
         let state = self.session.state();
         if !state.busy {
             return;

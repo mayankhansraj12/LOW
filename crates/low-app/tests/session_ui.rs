@@ -150,6 +150,48 @@ fn window_commands_go_to_the_shell() {
             low_view::keymap::Action::Quit
         ))]
     );
+    // `/settings` and `/config` open the app's Settings, at the section the word names or
+    // searching for it; `/models` the model manager, on its view.
+    use low_view::app::ModelsView;
+    use low_view::app::settings::SettingsAction;
+    assert_eq!(
+        send(&mut h, "/settings"),
+        [SessionRequest::Ui(UiAction::OpenSettings(
+            SettingsSection::General
+        ))]
+    );
+    assert_eq!(
+        send(&mut h, "/config prov"),
+        [SessionRequest::Ui(UiAction::OpenSettings(
+            SettingsSection::Providers
+        ))]
+    );
+    assert_eq!(
+        send(&mut h, "/settings cache"),
+        [
+            SessionRequest::Ui(UiAction::OpenSettings(SettingsSection::General)),
+            SessionRequest::Ui(UiAction::Settings(SettingsAction::Search("cache".into())))
+        ]
+    );
+    assert_eq!(
+        send(&mut h, "/models discover"),
+        [SessionRequest::Ui(UiAction::OpenModels(
+            ModelsView::Discover
+        ))]
+    );
+    assert_eq!(
+        send(&mut h, "/models"),
+        [SessionRequest::Ui(UiAction::OpenModels(
+            ModelsView::Library
+        ))]
+    );
+    // `/skills`: General, where the app keeps its skills.
+    assert_eq!(
+        send(&mut h, "/skills"),
+        [SessionRequest::Ui(UiAction::OpenSettings(
+            SettingsSection::General
+        ))]
+    );
     // `/mode allow-all` asks first, through the same confirmation as the mode menu.
     let session = h.state().state.session.id.clone();
     assert_eq!(

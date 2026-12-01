@@ -299,6 +299,11 @@ public enum SendAction: String, WireEnum {
     case skills
     /// `/fork`: fork the session from its last message and open the fork.
     case fork
+    /// `/settings` or `/config`: open Settings; `arg` is what was typed after it (a
+    /// section's name, or words to search for).
+    case settings
+    /// `/models`: open the model manager; `arg` is the view (`discover`, `activity`).
+    case models
     case unknown
 }
 

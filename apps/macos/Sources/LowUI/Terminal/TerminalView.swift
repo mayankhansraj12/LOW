@@ -49,7 +49,11 @@ public struct TerminalView: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .onChange(of: fit, initial: true) { _, size in model.fit(size) }
+            .onChange(of: fit, initial: true) { _, size in
+                // No launch animation with reduced motion (the system's, the app's).
+                model.still = look.motion == .reduced
+                model.fit(size)
+            }
         }
         .background(look.color(.background))
         .overlay {

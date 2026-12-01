@@ -1289,12 +1289,7 @@ impl SessionUi {
             Some(UiCommand::Quit) => self.ask(ctx, UiAction::Invoke(KeyAction::Quit)),
             // `/usage`: the Usage screen, on that range or this session's drill-down.
             Some(UiCommand::Usage(range)) => {
-                let session = (range == "session").then(|| self.state.session.id.clone());
-                let range = low_types::UsageRange::parse(&range);
-                self.ask(
-                    ctx,
-                    UiAction::Usage(low_view::app::usage::UsageAction::Open { range, session }),
-                )
+                self.ask(ctx, usage_action(&range, &self.state.session.id))
             }
             Some(UiCommand::ToggleThinking) => self.toggle_thinking(),
             // `/tui`, `/app`: the session's other view, the terminal one (ui-spec.md 6.2).
@@ -1319,19 +1314,22 @@ impl SessionUi {
             }
             Some(UiCommand::Theme(Some(name))) => self.set_theme(&name),
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
-            // Settings › Skills comes with the app lanes (F5-04).
-            Some(UiCommand::Skills) => self.state.note(
-                Level::Info,
-                "the skills list is coming to Settings › Skills",
-            ),
+            // `/skills`: Settings where the app keeps its skills (General).
+            Some(UiCommand::Skills) => {
+                for a in settings_actions("skills", &self.state.session.id) {
+                    self.ask(ctx, a);
+                }
+            }
             Some(UiCommand::Fork) => self.requests.push(SessionRequest::Fork { item: None }),
-            // The app's own pages (lane LINKS routes them; until then, where they are).
-            Some(UiCommand::Settings(_)) => self
-                .state
-                .note(Level::Info, "Settings are in the app: Ctrl+, opens them."),
-            Some(UiCommand::Models(_)) => self
-                .state
-                .note(Level::Info, "The model manager is in the app's sidebar."),
+            // `/settings [words]` (and `/config`), `/models [view]`: the app's own pages.
+            Some(UiCommand::Settings(words)) => {
+                for a in settings_actions(&words, &self.state.session.id) {
+                    self.ask(ctx, a);
+                }
+            }
+            Some(UiCommand::Models(view)) => {
+                self.ask(ctx, UiAction::OpenModels(models_view(&view)))
+            }
             // `/attach`: the paths given, or the picker; `/detach n` and `/detach all`;
             // `/files`: the Context tab's list.
             Some(UiCommand::Attach(args)) => {
@@ -1799,6 +1797,69 @@ fn file_url(cwd: &str, path: &str) -> String {
 /// The transcript's settings from `[app]`, for the shell to hand on.
 pub fn transcript_settings(app: &low_core::config::AppConfig) -> Settings {
     transcript::Settings::of(app)
+}
+
+/// What `/settings [words]` (and `/config`) opens in the app (plan-tui-settings 2.2): no
+/// words, Settings; a section's name or the start of one (`prov`, `mcp`, `keys`), that
+/// section; the Skills page, General (where the app keeps its skills); the model manager
+/// or Usage, those screens; a row's id, the row's section; anything else, Settings
+/// searching for the words. The terminal view's links come here too.
+pub fn settings_actions(words: &str, session: &low_types::SessionId) -> Vec<UiAction> {
+    use low_view::app::SettingsSection;
+    use low_view::app::settings::SettingsAction;
+    use low_view::app::settings::Target;
+    use low_view::app::terminal::{self, Page};
+    let w = words.trim();
+    let open = |s| UiAction::OpenSettings(s);
+    let search = |s, q: &str| {
+        vec![
+            open(s),
+            UiAction::Settings(SettingsAction::Search(q.into())),
+        ]
+    };
+    let page = if w.is_empty() {
+        Some(Page::Section(SettingsSection::General))
+    } else if let Some(p) = Page::find(w) {
+        Some(p)
+    } else if let Some(Page::Section(section)) = terminal::page_of(w) {
+        // A row's id: its section, the row highlighted.
+        let target = Target {
+            section,
+            row: Some(w.to_string()),
+        };
+        return vec![UiAction::Settings(SettingsAction::Open(Some(target)))];
+    } else {
+        terminal::page_of(w)
+    };
+    match page {
+        Some(Page::Section(s)) => vec![open(s)],
+        Some(Page::Skills) => vec![open(SettingsSection::General)],
+        Some(Page::Models(view)) => vec![UiAction::OpenModels(view)],
+        Some(Page::Usage) => vec![usage_action("", session)],
+        // Hooks and the terminal's Desktop app page: the app's rows that mention them.
+        Some(p @ (Page::Hooks | Page::DesktopApp)) => search(SettingsSection::General, p.title()),
+        None => search(SettingsSection::General, w),
+    }
+}
+
+/// `/models [discover|activity]`: the model manager on that view (the library otherwise).
+pub fn models_view(word: &str) -> low_view::app::ModelsView {
+    use low_view::app::ModelsView as V;
+    match word.trim() {
+        "discover" => V::Discover,
+        "activity" => V::Activity,
+        _ => V::Library,
+    }
+}
+
+/// `/usage [range|session]`: the Usage screen on that range, or this session's requests.
+pub fn usage_action(range: &str, session: &low_types::SessionId) -> UiAction {
+    let range = range.trim();
+    let session = (range == "session").then(|| session.clone());
+    UiAction::Usage(low_view::app::usage::UsageAction::Open {
+        range: low_types::UsageRange::parse(range),
+        session,
+    })
 }
 
 /// The mode picker's Allow everything for this session: its confirmation first.

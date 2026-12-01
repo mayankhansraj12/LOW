@@ -153,7 +153,7 @@ struct TerminalViewTests {
 
     private func scriptedHost() -> FakeHost {
         let host = FakeHost()
-        host.reply(RPC.TermInput.self, with: Empty())
+        host.reply(RPC.TermInput.self, with: TermInputResult())
         host.reply(RPC.TermResize.self, with: Empty())
         host.reply(RPC.TermClose.self, with: Empty())
         host.reply(

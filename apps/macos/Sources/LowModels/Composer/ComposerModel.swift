@@ -504,12 +504,13 @@ import Observation
         switch result.action {
         case .sent, .unknown:
             break
-        // `/skills` and `/fork`: Settings › Skills and "Fork from here" carry them out once
-        // the session lanes build them (plan-finish F5-04, F5-08).
-        case .skills, .fork:
+        // `/fork`: "Fork from here" carries it out once the session lanes build it
+        // (plan-finish F5-08).
+        case .fork:
             break
-        case .usage:
-            onIntent?(.openUsage(result.arg))
+        // `/skills` opens Settings where the skills are.
+        case .usage, .settings, .models, .skills:
+            openLink(result)
         case .help:
             onIntent?(.help)
         case .theme:

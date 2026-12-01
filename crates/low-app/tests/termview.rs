@@ -230,6 +230,68 @@ fn typed_keys_reach_the_engine_and_the_grid_shows_the_tui() {
     assert!(h.output().platform_output.ime.is_some());
 }
 
+/// With no settings area of its own, `/settings`, `/config` and `/models` in the terminal
+/// program ask for the app's pages, which the app opens (plan-tui-settings 5.7).
+#[test]
+fn settings_and_models_in_the_terminal_open_the_apps_pages() {
+    use low_app::ui::session::terminal::link_actions;
+    use low_tui::Link;
+    use low_view::app::settings::SettingsAction;
+    use low_view::app::{ModelsView, SettingsSection, UiAction};
+    let rec = Recorder::default();
+    let mut h = harness(&rec);
+    h.run();
+    let run = |h: &mut Harness<'_, TerminalView>, line: &str| {
+        for c in line.chars() {
+            h.event(Event::Text(c.to_string()));
+        }
+        h.key_press(Key::Enter);
+        h.run();
+        h.state_mut().take_links()
+    };
+    let id = low_types::SessionId("term-test".into());
+    let links = run(&mut h, "/settings prov");
+    assert_eq!(links, [Link::Settings(Some("providers".into()))]);
+    assert_eq!(
+        link_actions(&links[0], &id),
+        [UiAction::OpenSettings(SettingsSection::Providers)]
+    );
+    let links = run(&mut h, "/config");
+    assert_eq!(links, [Link::Settings(None)]);
+    assert_eq!(
+        link_actions(&links[0], &id),
+        [UiAction::OpenSettings(SettingsSection::General)]
+    );
+    let links = run(&mut h, "/settings cache");
+    assert_eq!(links, [Link::Settings(Some("cache".into()))]);
+    assert_eq!(
+        link_actions(&links[0], &id),
+        [
+            UiAction::OpenSettings(SettingsSection::General),
+            UiAction::Settings(SettingsAction::Search("cache".into()))
+        ]
+    );
+    let links = run(&mut h, "/models");
+    assert_eq!(links, [Link::Models]);
+    assert_eq!(
+        link_actions(&links[0], &id),
+        [UiAction::OpenModels(ModelsView::Library)]
+    );
+    // Skills live in General in the app; Usage opens on its range.
+    assert_eq!(
+        link_actions(&Link::Skills, &id),
+        [UiAction::OpenSettings(SettingsSection::General)]
+    );
+    assert_eq!(
+        link_actions(&Link::Usage(Some("session".into())), &id),
+        [UiAction::Usage(low_view::app::usage::UsageAction::Open {
+            range: None,
+            session: Some(id.clone()),
+        })]
+    );
+    assert!(rec.ops().is_empty(), "nothing reached the engine");
+}
+
 #[test]
 fn an_idle_view_neither_draws_nor_repaints() {
     let rec = Recorder::default();
@@ -251,6 +313,93 @@ fn an_idle_view_neither_draws_nor_repaints() {
         Duration::MAX,
         "no repaint scheduled"
     );
+}
+
+fn intro_harness(rec: &Recorder, intro: bool) -> Harness<'static, TerminalView> {
+    let options = TuiOptions { intro, ..options() };
+    let view = TerminalView::new(&snapshot(), options, Box::new(rec.clone()));
+    // 60 frames a second, as a display draws them.
+    Harness::builder()
+        .with_size(egui::vec2(900.0, 560.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, view: &mut TerminalView| {
+                view.show(ui);
+            },
+            view,
+        )
+}
+
+/// The terminal's launch (ui-spec.md 6.14) in the app's terminal view: it starts once the
+/// grid has its size when the shell offers it, plays at its own pace, and leaves the view
+/// idle; a key or a click skips it; offered nothing, the view never plays it.
+#[test]
+fn the_launch_plays_when_offered_and_a_key_or_a_click_skips_it() {
+    use low_types::IntroSetting;
+    use low_view::UiPrefs;
+    // When the shell offers it: `[ui] intro`, `intro_seen`, reduced motion.
+    let seen = UiPrefs {
+        intro_seen: Some(low_view::prefs::minor_version(env!("CARGO_PKG_VERSION")).into()),
+        ..UiPrefs::default()
+    };
+    if std::env::var("LOW_INTRO").is_err() {
+        assert!(TerminalView::intro_due(IntroSetting::Always, &seen, false));
+        assert!(TerminalView::intro_due(
+            IntroSetting::Once,
+            &UiPrefs::default(),
+            false
+        ));
+    }
+    assert!(!TerminalView::intro_due(IntroSetting::Once, &seen, false));
+    assert!(!TerminalView::intro_due(
+        IntroSetting::Never,
+        &UiPrefs::default(),
+        false
+    ));
+    assert!(!TerminalView::intro_due(
+        IntroSetting::Always,
+        &UiPrefs::default(),
+        true
+    ));
+
+    // Not offered: the interface from the first frame, and nothing ticks.
+    let rec = Recorder::default();
+    let mut h = intro_harness(&rec, false);
+    h.run();
+    assert!(!h.state().intro_live());
+    assert_eq!(root_repaint_delay(&h), Duration::MAX);
+
+    // Offered: it plays, frame after frame, then the interface, and the view goes idle.
+    let mut h = intro_harness(&rec, true);
+    h.run_steps(2);
+    assert!(h.state().intro_live(), "the launch plays");
+    let first = h.state().renders();
+    h.run_steps(30);
+    assert!(h.state().intro_live());
+    assert!(h.state().renders() > first + 5, "it draws its frames");
+    assert!(root_repaint_delay(&h) < Duration::from_millis(100));
+    h.run_steps(120);
+    assert!(!h.state().intro_live(), "it ends after its two seconds");
+    h.run();
+    let renders = h.state().renders();
+    h.run_steps(5);
+    assert_eq!(h.state().renders(), renders, "idle again");
+    assert_eq!(root_repaint_delay(&h), Duration::MAX);
+
+    // A key skips it (Esc is spent on that), a click too; neither reaches the engine.
+    let mut h = intro_harness(&rec, true);
+    h.run_steps(2);
+    assert!(h.state().intro_live());
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().intro_live());
+    let mut h = intro_harness(&rec, true);
+    h.run_steps(2);
+    assert!(h.state().intro_live());
+    h.get_by_role(Role::Terminal).click();
+    h.run_steps(2);
+    assert!(!h.state().intro_live());
+    assert!(rec.ops().is_empty(), "{:?}", rec.ops());
 }
 
 #[test]

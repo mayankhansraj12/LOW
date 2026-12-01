@@ -27,6 +27,8 @@ struct LowApp: App {
             model.sidebar.folderExists = { FileManager.default.fileExists(atPath: $0) }
         }
         _model = State(initialValue: model)
+        // The first terminal view may play the terminal's launch (the host decides).
+        model.terminalIntro = !(options.demo || options.selfTest)
         // Decided before the host answers, from `[app] intro` as the app last read it and
         // the minor version it last played, both kept in the defaults; the self-test starts
         // it in its `launch` case.

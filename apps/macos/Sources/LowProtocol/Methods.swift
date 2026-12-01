@@ -191,7 +191,7 @@ public enum RPC {
 
     public enum TermInput: RPCMethod {
         public typealias Params = TermInputParams
-        public typealias Result = Empty
+        public typealias Result = TermInputResult
         public static let name = "term.input"
     }
 

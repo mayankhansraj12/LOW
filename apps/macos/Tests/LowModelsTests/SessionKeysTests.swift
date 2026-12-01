@@ -132,6 +132,45 @@ struct SessionKeysTests {
         #expect(handed.isEmpty)
     }
 
+    @Test("/settings and /config open Settings on a section or a search; /models the manager")
+    func settingsAndModels() async throws {
+        let (_, app) = await app()
+        var handed: [PaletteItem.Target] = []
+        app.paletteHandOff = { handed.append($0) }
+        let composer = try #require(app.sessions.model(for: id)).composer
+
+        composer.openLink(SendResult(action: .settings, arg: "prov"))
+        #expect(app.settings.section == .providers)
+        #expect(handed.last == .action("settings.providers"))
+        composer.openLink(SendResult(action: .settings, arg: "keys"))
+        #expect(handed.last == .action("settings.keybindings"))
+        // No words: the section last shown.
+        composer.openLink(SendResult(action: .settings))
+        #expect(handed.last == .action("settings.keybindings"))
+        // Words that name no section: Settings searching for them.
+        composer.openLink(SendResult(action: .settings, arg: "cache"))
+        #expect(app.settings.query == "cache")
+        #expect(handed.count == 4)
+        // The skills are in Context.
+        composer.openLink(SendResult(action: .skills))
+        #expect(handed.last == .action("settings.context"))
+
+        composer.openLink(SendResult(action: .models, arg: "discover"))
+        #expect(app.route == .models)
+        #expect(app.models.tab == .discover)
+        app.back()
+        composer.openLink(SendResult(action: .settings, arg: "models"))
+        #expect(app.route == .models)
+        #expect(handed.count == 5)
+
+        // A window that has not handed its way of opening Settings yet says where it is.
+        app.paletteHandOff = nil
+        app.back()
+        composer.openLink(SendResult(action: .settings, arg: "mcp"))
+        #expect(app.settings.section == .mcp)
+        #expect(app.toasts.last?.title == AppModel.settingsInTheApp)
+    }
+
     @Test("/tui switches to the terminal view and back; /quit closes the session's view")
     func switchAndQuit() async throws {
         let (_, app) = await app()

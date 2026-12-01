@@ -66,11 +66,12 @@ pub struct TuiOptions {
     pub auto_allowed: bool,
     /// The binary was built with the GUI (so `/gui` can switch).
     pub gui_available: bool,
-    /// Play the launch animation (ui-spec.md 6.14) before the main loop, if the terminal
-    /// is large enough for it. The embedder decides from what it knows (`[ui] intro` with
-    /// [`UiPrefs::intro_due`], `LOW_INTRO`, `TERM`, a resumed session); the apps' terminal
-    /// view always passes `false`. Whoever plays it notes it with
-    /// [`UiPrefs::mark_intro_seen`].
+    /// Play the launch animation (ui-spec.md 6.14), if the screen is large enough for it.
+    /// The embedder decides from what it knows (`[ui] intro` with [`UiPrefs::intro_due`],
+    /// `LOW_INTRO`, `TERM`, a resumed session, reduce motion). `low` plays it before the
+    /// main loop; the apps' terminal view offers it for the first terminal view of a run
+    /// and starts it with [`TuiSession::start_intro`] once the grid has its size. Whoever
+    /// plays it notes it with [`UiPrefs::mark_intro_seen`].
     pub intro: bool,
 }
 

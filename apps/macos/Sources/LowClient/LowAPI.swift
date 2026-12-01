@@ -167,12 +167,18 @@ extension LowClient {
 
     // MARK: Terminal view
 
-    public func termOpen(_ id: SessionID, cols: Int, rows: Int) async throws -> TermFrame {
-        try await call(RPC.TermOpen.self, TermSize(id: id, cols: cols, rows: rows))
+    /// `term.open`; `intro`: the view may show the terminal's launch animation.
+    public func termOpen(_ id: SessionID, cols: Int, rows: Int, intro: Bool = false)
+        async throws -> TermFrame
+    {
+        try await call(
+            RPC.TermOpen.self, TermSize(id: id, cols: cols, rows: rows, intro: intro ? true : nil))
     }
 
-    public func termInput(_ id: SessionID, _ input: TermInput) async throws {
-        _ = try await call(RPC.TermInput.self, TermInputParams(id: id, input: input))
+    /// `term.input`: the app's page the input asked for comes back, if it asked for one.
+    @discardableResult
+    public func termInput(_ id: SessionID, _ input: TermInput) async throws -> SendResult? {
+        try await call(RPC.TermInput.self, TermInputParams(id: id, input: input)).link
     }
 
     public func termResize(_ id: SessionID, cols: Int, rows: Int) async throws {

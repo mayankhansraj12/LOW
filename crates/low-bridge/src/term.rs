@@ -25,8 +25,8 @@ use crate::dispatch::{Ctx, Reply, unknown_session};
 use crate::session_view::Views;
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
-    self, Envelope, ErrorKind, Notification, Request, RpcError, TermFrame, TermInput,
-    TermInputParams, TermKey, TermLine, TermRun, TermSize, attr,
+    self, Envelope, ErrorKind, Notification, Request, RpcError, SendAction, SendResult, TermFrame,
+    TermInput, TermInputParams, TermKey, TermLine, TermRun, TermSize, attr,
 };
 use low_core::engine::EngineHandle;
 use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession, UiPrefs};
@@ -106,6 +106,9 @@ async fn open(ctx: &Arc<Ctx>, p: &TermSize) -> Reply {
         return unknown_session(&p.id);
     };
     let mut view = TermView::new(ctx, &snap, engine, p.cols, p.rows);
+    if intro_due(ctx, p.intro) {
+        view.start_intro(&ctx.host.paths().state.join("ui.toml"));
+    }
     view.draw();
     let frame = view.frame().expect("the first frame is full");
     let terms = ctx.state::<Terms>();
@@ -152,17 +155,44 @@ async fn input(ctx: &Arc<Ctx>, p: &TermInputParams) -> Reply {
     if tx.send(cmd).is_err() {
         return not_open(&p.id);
     }
-    match answered.await {
-        Err(_) => not_open(&p.id),
-        Ok(None) => Reply::empty().then(move || drop(queued)),
+    let Ok(Answer { exit, link }) = answered.await else {
+        return not_open(&p.id);
+    };
+    // A page of the app's the input asked for, in `session.send`'s shape; `{}` otherwise.
+    let reply = match &link {
+        Some(link) => Reply::ok(link),
+        None => Reply::empty(),
+    };
+    match exit {
+        None => reply.then(move || drop(queued)),
         // The terminal program ended and its view closed: the app shows the rich view.
-        Ok(Some(exit)) => {
+        Some(exit) => {
             let (out, line) = (ctx.out.clone(), exit_line(&p.id, exit));
-            Reply::empty().then(move || {
+            reply.then(move || {
                 tokio::spawn(async move { out.send(line).await });
             })
         }
     }
+}
+
+/// What one input did: how it ended the terminal program, if it did, and the page of the
+/// app's it asked for, if it did.
+struct Answer {
+    exit: Option<TuiExit>,
+    link: Option<SendResult>,
+}
+
+/// The app's page a link asks for, as `session.send` answers the same command in the rich
+/// view (plan-tui-settings 5.7): the terminal view here has no settings area of its own.
+fn link_result(link: low_tui::Link) -> SendResult {
+    use low_tui::Link;
+    let (action, arg) = match link {
+        Link::Settings(words) => (SendAction::Settings, words.filter(|w| !w.is_empty())),
+        Link::Models => (SendAction::Models, None),
+        Link::Usage(range) => (SendAction::Usage, range),
+        Link::Skills => (SendAction::Skills, None),
+    };
+    SendResult { action, arg }
 }
 
 async fn resize(ctx: &Arc<Ctx>, p: &TermSize) -> Reply {
@@ -193,6 +223,27 @@ fn close(ctx: &Ctx, id: &SessionId) -> Reply {
     }
     Reply::empty()
 }
+
+/// Whether the view `term.open` opens plays the terminal's launch animation (ui-spec.md
+/// 6.14): the client offers it (`intro`: its reduce motion is off, it is not a scripted
+/// run), only the first view the client offers it for in this host run, and `[ui] intro`
+/// with `ui.toml`'s `intro_seen` says it is due; never with `LOW_INTRO=0` or the app's
+/// reduced motion. The view checks the grid's size itself.
+fn intro_due(ctx: &Ctx, offered: bool) -> bool {
+    if !offered || ctx.state::<IntroOffered>().0.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    let cfg = ctx.host.config();
+    let off = std::env::var("LOW_INTRO").is_ok_and(|v| v.trim() == "0")
+        || cfg.app.reduce_motion
+        || cfg.app.motion == low_types::MotionSetting::Reduced;
+    let prefs = UiPrefs::load(&ctx.host.paths().state.join("ui.toml"));
+    !off && prefs.intro_due(cfg.ui.intro, env!("CARGO_PKG_VERSION"))
+}
+
+/// A view was offered the launch animation in this host run.
+#[derive(Default)]
+struct IntroOffered(std::sync::atomic::AtomicBool);
 
 /// `term.exit` (proposed): the terminal program ended, `gui` for `/gui` or `/tui` and
 /// `quit` for `/quit`, Ctrl+D and Ctrl+C on an empty prompt.
@@ -290,10 +341,11 @@ impl Terms {
 enum Cmd {
     /// The `term.open` reply is queued: frames may follow.
     Start,
-    /// Answered with how the terminal program ended, if this ended it.
+    /// Answered with how the terminal program ended, if this ended it, and the app's page
+    /// it asked for.
     Input {
         input: Input,
-        answer: oneshot::Sender<Option<TuiExit>>,
+        answer: oneshot::Sender<Answer>,
         queued: oneshot::Receiver<()>,
     },
     Resize {
@@ -316,6 +368,8 @@ enum Input {
     Paste(String),
     /// Lines up (negative: down).
     Scroll(i32),
+    /// A click on a cell: it ends the launch.
+    Click,
     Nothing,
 }
 
@@ -335,6 +389,7 @@ impl Input {
             }
             TermInput::Paste(text) => Input::Paste(text.clone()),
             TermInput::Scroll(lines) => Input::Scroll(*lines),
+            TermInput::Click(_) => Input::Click,
         })
     }
 }
@@ -457,6 +512,8 @@ struct TermView {
     deferred: Option<Event>,
     /// Woken when a file `/attach` stages has news (`TuiSession::poll_files`).
     staged: Arc<tokio::sync::Notify>,
+    /// When the launch animation started, while it plays.
+    intro_start: Option<Instant>,
 }
 
 impl TermView {
@@ -494,6 +551,40 @@ impl TermView {
             screen: Screen::new(defaults),
             deferred: None,
             staged,
+            intro_start: None,
+        }
+    }
+
+    /// Start the launch animation for the grid's size, and note in `ui.toml` that it
+    /// played (the whole launch from 64 x 20, the mini form from 40 x 12, else none).
+    fn start_intro(&mut self, prefs_file: &std::path::Path) {
+        let area = self.terminal.backend().buffer().area;
+        if self.tui.start_intro(area.width, area.height) {
+            self.intro_start = Some(Instant::now());
+            let _ = UiPrefs::mark_intro_seen(prefs_file, env!("CARGO_PKG_VERSION"));
+        }
+    }
+
+    /// The launch animation plays.
+    fn intro_live(&self) -> bool {
+        self.intro_start.is_some() && self.tui.intro_live()
+    }
+
+    /// Move the launch to the frame due now; true when there is something new to draw.
+    fn intro_tick(&mut self) -> bool {
+        let Some(start) = self.intro_start else {
+            return false;
+        };
+        if !self.tui.intro_at(start.elapsed()) {
+            self.intro_start = None;
+        }
+        true
+    }
+
+    /// End the launch at once: the next drawing is the interface.
+    fn end_intro(&mut self) {
+        if self.intro_start.take().is_some() {
+            self.tui.end_intro();
         }
     }
 
@@ -538,18 +629,41 @@ impl TermView {
         }
     }
 
-    /// Hand the input to the terminal interface; returns how it ended, if it did.
-    fn input(&mut self, input: Input) -> Option<TuiExit> {
+    /// Hand the input to the terminal interface; returns how it ended, if it did, and the
+    /// app's page it asked for.
+    fn input(&mut self, input: Input) -> Answer {
         self.flush();
         match input {
             Input::Key(key) => self.key(key),
             Input::Paste(text) => self.tui.on_paste(&text),
             // Lines up on the wire; the interface counts toward the end. It holds the
             // window while lines arrive, and never touches the message box (plan 4.1).
+            // A click or the wheel ends the launch, and does nothing else.
+            Input::Scroll(_) | Input::Click if self.intro_live() => self.end_intro(),
             Input::Scroll(lines) => self.tui.on_scroll(-lines.clamp(-MAX_SCROLL, MAX_SCROLL)),
-            Input::Nothing => {}
+            Input::Click | Input::Nothing => {}
         }
-        self.tui.exit()
+        // A key or a paste ended it.
+        if !self.tui.intro_live() {
+            self.intro_start = None;
+        }
+        Answer {
+            exit: self.tui.exit(),
+            link: self.links(),
+        }
+    }
+
+    /// The last of the app's pages the terminal interface asked for (`/settings`,
+    /// `/config`, `/models`, the keymap's Settings, Model manager and Usage). Its other
+    /// requests come only from a settings area, which it never opens here: no host is set.
+    fn links(&mut self) -> Option<SendResult> {
+        let mut link = None;
+        while let Some(r) = self.tui.take_request() {
+            if let low_tui::Request::Link(l) = r {
+                link = Some(link_result(l));
+            }
+        }
+        link
     }
 
     fn key(&mut self, key: KeyEvent) {
@@ -573,6 +687,13 @@ impl TermView {
     fn resize(&mut self, cols: u16, rows: u16) {
         self.terminal.backend_mut().resize(cols, rows);
         self.screen.full = true;
+        // The launch goes on at the new size from where it was; a size too small for it
+        // ends it.
+        if self.intro_live() && !self.tui.start_intro(cols, rows) {
+            self.intro_start = None;
+        } else if let Some(start) = self.intro_start {
+            self.tui.intro_at(start.elapsed());
+        }
     }
 
     fn busy(&self) -> bool {
@@ -580,16 +701,25 @@ impl TermView {
     }
 
     fn tick_interval(&self) -> Duration {
-        if self.tui.state().phase == Phase::Reading {
+        if let Some(every) = self
+            .intro_live()
+            .then(|| self.tui.intro_interval())
+            .flatten()
+        {
+            every
+        } else if self.tui.state().phase == Phase::Reading {
             READING_SPINNER_INTERVAL
         } else {
             SPINNER_INTERVAL
         }
     }
 
-    /// Move the spinner; true when there is something new to draw.
+    /// Move the launch, or the spinner; true when there is something new to draw.
     fn tick(&mut self) -> bool {
         self.flush();
+        if self.intro_start.is_some() {
+            return self.intro_tick();
+        }
         self.tui.tick()
     }
 
@@ -952,8 +1082,9 @@ impl ViewTask {
                 reserving = None;
             }
             let now = Instant::now();
-            // The spinner moves while a turn runs, and only while it can be seen.
-            if shown && self.view.busy() {
+            // The spinner moves while a turn runs, and the launch while it plays, only while
+            // they can be seen.
+            if shown && (self.view.busy() || self.view.intro_live()) {
                 next_tick.get_or_insert(now + self.view.tick_interval());
             } else {
                 next_tick = None;
@@ -976,9 +1107,10 @@ impl ViewTask {
                     None | Some(Cmd::Stop) => break,
                     Some(Cmd::Start) => started = true,
                     Some(Cmd::Input { input, answer, queued }) => {
-                        let exit = self.view.input(input);
+                        let answered = self.view.input(input);
+                        let exit = answered.exit;
                         dirty = true;
-                        let _ = answer.send(exit);
+                        let _ = answer.send(answered);
                         if exit.is_some() {
                             break;
                         }

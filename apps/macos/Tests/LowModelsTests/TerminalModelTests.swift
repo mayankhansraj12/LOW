@@ -172,7 +172,7 @@ struct TerminalModelTests {
     @Test("keys, text, pastes and the wheel go out in order, as `term.input`")
     func inputOrder() async throws {
         let host = FakeHost()
-        host.reply(RPC.TermInput.self, with: Empty())
+        host.reply(RPC.TermInput.self, with: TermInputResult())
         let term = TerminalModel(session: sid, client: host, env: .testing())
         term.input(.key(.char("h")))
         term.input(.text("é"))
@@ -190,6 +190,29 @@ struct TerminalModelTests {
                 .key(.char("h")), .text("é"), .paste("llo"), .scroll(1), .scroll(2),
                 .key(TermKey(.enter, mods: [.alt])),
             ])
+    }
+
+    @Test("a page the terminal program asks for comes back from `term.input`, for the app")
+    func links() async throws {
+        let host = FakeHost()
+        host.reply(RPC.TermInput.self, with: TermInputResult(action: .settings, arg: "providers"))
+        let term = TerminalModel(session: sid, client: host, env: .testing())
+        var asked: [SendResult] = []
+        term.onLink = { asked.append($0) }
+        term.input(.key(TermKey(.enter)))
+        await term.idle()
+        #expect(asked == [SendResult(action: .settings, arg: "providers")])
+        // `{}`: nothing to open.
+        host.reply(RPC.TermInput.self, with: TermInputResult())
+        term.input(.key(.char("x")))
+        await term.idle()
+        #expect(asked.count == 1)
+        // As the host writes them.
+        let models = try Wire.decoder().decode(
+            TermInputResult.self, from: Data(#"{"action":"models"}"#.utf8))
+        #expect(models.link == SendResult(action: .models))
+        let empty = try Wire.decoder().decode(TermInputResult.self, from: Data("{}".utf8))
+        #expect(empty.link == nil)
     }
 
     @Test("the first size opens; later sizes resize at most ten times a second; leaving closes")
@@ -245,10 +268,56 @@ struct TerminalModelTests {
         #expect(term.isOpen)
     }
 
+    @Test("an open offers the launch unless motion is reduced; a click soon after ends it")
+    func introOffer() async throws {
+        let ticker = ManualTicker()
+        let host = FakeHost()
+        host.reply(
+            RPC.TermOpen.self,
+            with: TermFrame(id: sid, seq: 1, cols: 80, rows: 24, full: true, lines: []))
+        host.reply(RPC.TermInput.self, with: TermInputResult())
+        host.reply(RPC.TermClose.self, with: Empty())
+        let term = TerminalModel(session: sid, client: host, env: .testing(ticker: ticker))
+        let offered = {
+            try host.params(of: "term.open").map { try $0.decode(TermSize.self).intro }
+        }
+        // Not allowed (the self-test, the demo, the tests): never offered.
+        term.fit(TermGridSize(cols: 80, rows: 24))
+        await term.idle()
+        term.click(TermCursor(x: 3, y: 4))
+        await term.idle()
+        #expect(try offered() == [nil])
+        #expect(host.params(of: "term.input").isEmpty)
+
+        term.introAllowed = true
+        term.leave()
+        term.fit(TermGridSize(cols: 80, rows: 24))
+        await term.idle()
+        #expect(try offered() == [nil, true])
+        // A click while it may play goes to the host; later ones stay here.
+        term.click(TermCursor(x: 3, y: 4))
+        await term.idle()
+        ticker.advance(by: TerminalModel.introWindow)
+        term.click(TermCursor(x: 5, y: 6))
+        await term.idle()
+        let sent = try host.params(of: "term.input").map {
+            try $0.decode(TermInputParams.self).input
+        }
+        #expect(sent == [.click(TermCursor(x: 3, y: 4))])
+        #expect(host.params(of: "term.input").first?["click"] == .array([.number(3), .number(4)]))
+
+        // Reduced motion: not offered.
+        term.still = true
+        term.leave()
+        term.fit(TermGridSize(cols: 80, rows: 24))
+        await term.idle()
+        #expect(try offered() == [nil, true, nil])
+    }
+
     @Test("dropped files are pasted as @path mentions, relative to the project inside it")
     func drops() async throws {
         let host = FakeHost()
-        host.reply(RPC.TermInput.self, with: Empty())
+        host.reply(RPC.TermInput.self, with: TermInputResult())
         let term = TerminalModel(session: sid, client: host, env: .testing())
         term.reset(
             SessionState(
@@ -266,7 +335,7 @@ struct TerminalModelTests {
     @Test("a drag selects cells in reading order; copy takes them, paste sends the clipboard")
     func selection() async throws {
         let host = FakeHost()
-        host.reply(RPC.TermInput.self, with: Empty())
+        host.reply(RPC.TermInput.self, with: TermInputResult())
         let env = AppEnvironment.testing()
         let term = TerminalModel(session: sid, client: host, env: env)
         term.apply(

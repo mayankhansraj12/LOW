@@ -5,11 +5,16 @@ public struct TermSize: Codable, Hashable, Sendable {
     public var id: SessionID
     public var cols: Int
     public var rows: Int
+    /// `term.open` only: the view may show the terminal's launch animation (reduce motion
+    /// is off, it is not a scripted run); the host plays it when `[ui] intro` says it is
+    /// due, once a host run. `nil`: no launch.
+    public var intro: Bool?
 
-    public init(id: SessionID, cols: Int, rows: Int) {
+    public init(id: SessionID, cols: Int, rows: Int, intro: Bool? = nil) {
         self.id = id
         self.cols = cols
         self.rows = rows
+        self.intro = intro
     }
 }
 
@@ -21,9 +26,12 @@ public enum TermInput: Hashable, Sendable {
     case paste(String)
     /// Lines to scroll the transcript: positive up, negative down.
     case scroll(Int)
+    /// A click on a cell: it ends the launch animation while that plays.
+    case click(TermCursor)
 }
 
-/// `term.input`: `{"id":..,"key":{...}}`, or `"text"`, `"paste"` or `"scroll"` in its place.
+/// `term.input`: `{"id":..,"key":{...}}`, or `"text"`, `"paste"`, `"scroll"` or `"click"` in
+/// its place.
 public struct TermInputParams: Codable, Hashable, Sendable {
     public var id: SessionID
     public var input: TermInput
@@ -39,6 +47,7 @@ public struct TermInputParams: Codable, Hashable, Sendable {
         case text
         case paste
         case scroll
+        case click
     }
 
     public init(from decoder: any Decoder) throws {
@@ -50,6 +59,8 @@ public struct TermInputParams: Codable, Hashable, Sendable {
             input = .text(text)
         } else if let paste = try c.decodeIfPresent(String.self, forKey: .paste) {
             input = .paste(paste)
+        } else if let at = try c.decodeIfPresent([Int].self, forKey: .click), at.count == 2 {
+            input = .click(TermCursor(x: at[0], y: at[1]))
         } else {
             input = .scroll(try c.decode(Int.self, forKey: .scroll))
         }
@@ -63,6 +74,7 @@ public struct TermInputParams: Codable, Hashable, Sendable {
         case .text(let text): try c.encode(text, forKey: .text)
         case .paste(let text): try c.encode(text, forKey: .paste)
         case .scroll(let lines): try c.encode(lines, forKey: .scroll)
+        case .click(let at): try c.encode([at.x, at.y], forKey: .click)
         }
     }
 }
@@ -236,6 +248,24 @@ public struct TermAttr: OptionSet, Hashable, Sendable {
     /// Crossed-out text (proposed, protocol section 16). A client that does not know the
     /// bit draws the text plain.
     public static let crossedOut = TermAttr(rawValue: 32)
+}
+
+/// What `term.input` answers: `{}`, or the app's page the terminal program asked for, in
+/// `session.send`'s shape (`/settings`, `/config`, `/models`: the terminal view has no
+/// settings area of its own).
+public struct TermInputResult: Codable, Hashable, Sendable {
+    public var action: SendAction?
+    public var arg: String?
+
+    public init(action: SendAction? = nil, arg: String? = nil) {
+        self.action = action
+        self.arg = arg
+    }
+
+    /// The page to open, as `session.send` hands it back.
+    public var link: SendResult? {
+        action.map { SendResult(action: $0, arg: arg) }
+    }
 }
 
 /// `term.exit` (proposed, protocol section 16): the terminal program ended. The host has

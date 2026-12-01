@@ -176,6 +176,9 @@ public enum AttachState: Equatable, Sendable {
     private func connectParts() {
         transcript.onRequest = { [weak self] in self?.serveTranscript() }
         composer.onSent = { [weak transcript] in transcript?.didSend() }
+        // The terminal program's `/settings` and `/models`: the app's pages, as from the
+        // composer.
+        terminal.onLink = { [weak composer] in composer?.openLink($0) }
         // "Comment to the agent": the reference, then the user's words.
         inspector.onComment = { [weak composer] in composer?.insertText($0 + " ") }
         inspector.onRewound = { [weak self] in self?.restore($0) }

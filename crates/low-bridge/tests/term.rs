@@ -775,3 +775,125 @@ async fn attach_in_the_terminal_view_stages_into_the_hosts_store() {
     }
     c.shutdown().await;
 }
+
+/// The terminal view has no settings area here: `/settings`, `/config` and `/models` answer
+/// `term.input` with the app's page to open, in `session.send`'s shape (plan-tui-settings
+/// 5.7); any other input answers `{}`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_and_models_in_the_terminal_view_ask_the_app_for_its_pages() {
+    let home = Home::new("term-links");
+    let mut c = Client::start(&home, MockScript::replies([echo()]));
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("proj")).await;
+    c.ok("term.open", json!({"id": id, "cols": 80, "rows": 24}))
+        .await;
+    let enter = json!({"id": id, "key": {"code": "enter", "mods": []}});
+    for (line, want) in [
+        (
+            "/settings prov",
+            json!({"action": "settings", "arg": "providers"}),
+        ),
+        ("/config", json!({"action": "settings"})),
+        (
+            "/settings cache",
+            json!({"action": "settings", "arg": "cache"}),
+        ),
+        ("/models", json!({"action": "models"})),
+    ] {
+        let typed = c.ok("term.input", json!({"id": id, "paste": line})).await;
+        assert_eq!(typed, json!({}), "{line}");
+        assert_eq!(c.ok("term.input", enter.clone()).await, want, "{line}");
+    }
+    // The rich view's composer answers the same.
+    let sent = c
+        .ok("session.send", json!({"id": id, "text": "/settings prov"}))
+        .await;
+    assert_eq!(sent, json!({"action": "settings", "arg": "prov"}));
+    let sent = c
+        .ok("session.send", json!({"id": id, "text": "/models"}))
+        .await;
+    assert_eq!(sent, json!({"action": "models"}));
+    c.shutdown().await;
+}
+
+/// The terminal's launch (ui-spec.md 6.14) in the app's terminal view: `term.open` with
+/// `intro` plays it when `[ui] intro` says it is due, once a host run, and frames follow
+/// until the interface is back; without `intro` the interface comes at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_launch_plays_once_when_the_app_offers_it() {
+    if std::env::var("LOW_INTRO").is_ok() {
+        return;
+    }
+    let home = Home::new("term-intro");
+    let mut c = Client::start(&home, MockScript::replies([echo()]));
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("proj")).await;
+    let open = |intro: bool| {
+        let mut p = json!({"id": id, "cols": 80, "rows": 24});
+        if intro {
+            p["intro"] = json!(true);
+        }
+        p
+    };
+    // Not offered: the interface.
+    let plain = Grid::new(c.ok("term.open", open(false)).await).text();
+    c.ok("term.close", json!({"id": id})).await;
+    let ui_toml = home.paths.state.join("ui.toml");
+    assert!(!ui_toml.exists());
+
+    // Offered: the launch, then frames until the interface is back, then none.
+    let mut g = Grid::new(c.ok("term.open", open(true)).await);
+    assert_ne!(g.text(), plain, "the launch's first frame");
+    // Frames until it has ended (a launch is two seconds), then the interface, and none.
+    let mut frames = 0;
+    while let Some(f) = c.wait_for(Duration::from_millis(500), is_frame).await {
+        g.apply(&frame_of(&f));
+        frames += 1;
+        assert!(frames < 200, "it never ends");
+    }
+    assert!(frames > 10, "it played: {frames} frames");
+    assert_eq!(g.text(), plain);
+    let seen = std::fs::read_to_string(&ui_toml).unwrap();
+    assert!(seen.contains("intro_seen"), "{seen}");
+    c.ok("term.close", json!({"id": id})).await;
+
+    // Once a host run.
+    let again = Grid::new(c.ok("term.open", open(true)).await).text();
+    assert_eq!(again, plain);
+    c.ok("term.close", json!({"id": id})).await;
+    c.shutdown().await;
+
+    // `[ui] intro = "once"` (the default): seen for this version, so not in the next run.
+    let mut c = Client::start(&home, MockScript::replies([echo()]));
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("proj")).await;
+    let open = json!({"id": id, "cols": 80, "rows": 24, "intro": true});
+    assert_eq!(Grid::new(c.ok("term.open", open).await).text(), plain);
+    c.shutdown().await;
+
+    // A key skips it, or a click (`[ui] intro = "always"`): the view goes quiet at once.
+    let config = home.paths.config.join("config.toml");
+    std::fs::create_dir_all(&home.paths.config).unwrap();
+    std::fs::write(&config, "[ui]\nintro = \"always\"\n").unwrap();
+    for skip in [
+        json!({"key": {"code": "esc", "mods": []}}),
+        json!({"click": [3, 4]}),
+    ] {
+        let mut c = Client::start(&home, MockScript::replies([echo()]));
+        c.hello().await;
+        let (_, id) = c.new_session(&home.folder("proj")).await;
+        let open = json!({"id": id, "cols": 80, "rows": 24, "intro": true});
+        let mut g = Grid::new(c.ok("term.open", open).await);
+        let first = g.text();
+        let mut input = skip.clone();
+        input["id"] = json!(id);
+        c.ok("term.input", input).await;
+        while let Some(f) = c.wait_for(Duration::from_millis(300), is_frame).await {
+            g.apply(&frame_of(&f));
+        }
+        assert_ne!(g.text(), first, "{skip}: the interface");
+        let idle = c.wait_for(Duration::from_millis(500), is_frame).await;
+        assert!(idle.is_none(), "{skip}: still playing: {idle:?}");
+        c.shutdown().await;
+    }
+}
