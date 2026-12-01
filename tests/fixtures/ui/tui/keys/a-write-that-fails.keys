@@ -1,0 +1,11 @@
+# A write that fails: the reason shows at the top of the page and the toggle goes back.
+page general
+key enter
+fail config.toml is read-only
+key down
+key down
+key down
+key space
+effect Set tools.web_search Bool(false)
+expect "config.toml is read-only"
+expect "[x] on"

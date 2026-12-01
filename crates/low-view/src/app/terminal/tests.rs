@@ -145,8 +145,7 @@ fn general_shows_its_rows_in_words_with_their_marks() {
     let (_, facts) = foot(&d);
     assert_eq!(
         facts,
-        "Default Automatic · config.toml [attachments] image_detail · to sessions opened \
-         afterwards"
+        "Default Automatic · config.toml [attachments] image_detail · new sessions"
     );
     // The headings are the plan's groups, in order.
     let headings: Vec<&str> = items

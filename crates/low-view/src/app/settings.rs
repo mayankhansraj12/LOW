@@ -271,6 +271,19 @@ impl Applies {
         }
     }
 
+    /// The short form for the foot: "now", "next context", "new sessions", "next load",
+    /// "restart", "the app".
+    pub fn tag(self) -> &'static str {
+        match self {
+            Applies::Now => "now",
+            Applies::NextContext => "next context",
+            Applies::NewSessions => "new sessions",
+            Applies::NextLoad => "next load",
+            Applies::Restart => "restart",
+            Applies::App => "the app",
+        }
+    }
+
     /// The status line after a change, when the change does not apply at once.
     pub fn saved(self) -> Option<&'static str> {
         match self {

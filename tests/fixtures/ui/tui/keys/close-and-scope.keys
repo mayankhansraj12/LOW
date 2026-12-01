@@ -1,0 +1,8 @@
+# Outside a project, s says so; Esc goes back one level, then closes.
+page context
+key s
+expect "This folder is not a project."
+key enter
+key esc
+key esc
+reply Close

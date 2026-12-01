@@ -150,6 +150,13 @@ pub struct App {
     pub clipboard: Option<Box<dyn crate::clipboard::Clipboard>>,
     /// Where pasted images are written before they are staged.
     pub paste_dir: PathBuf,
+    /// The settings area while it is open (plan-tui-settings 5.3): it takes the keys and
+    /// the whole screen until Esc.
+    pub settings: Option<Box<crate::settings::Screen>>,
+    /// What runs the settings area's effects; `None`: `/settings` asks the embedder.
+    pub app_host: Option<std::sync::Arc<dyn crate::settings::AppHost>>,
+    /// What the settings area asked of the embedder, oldest first.
+    pub requests: std::collections::VecDeque<crate::settings::Request>,
 }
 
 impl App {
@@ -213,6 +220,9 @@ impl App {
             menu: Default::default(),
             clipboard: None,
             paste_dir: std::env::temp_dir().join("low-paste"),
+            settings: None,
+            app_host: None,
+            requests: Default::default(),
         }
     }
 

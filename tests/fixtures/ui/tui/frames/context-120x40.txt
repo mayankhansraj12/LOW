@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Compact automatically                          [x] on  │ Compact at, cloud models
+  General               │   Warn at                                          70 %  │ The fill of the context window at
+  Appearance            │   Compact at, local models                         85 % ●│ which LOW compacts the
+  Providers             │▌  Compact at, cloud models                         80 %  │ conversation, or suggests it.
+  Local models          │   Longest tool result, local models                15 s  │
+  Permissions           │   Longest tool result, cloud models        10000 tokens  │ Value      80 %
+  MCP servers           │   Largest window for cloud models         200000 tokens  │ Default    80 %
+  Hooks                 │                                                          │ Range      0 to 100
+  Skills                │ Memory files                                             │ Stored in  config.toml
+  Keybindings           │     LOW.md                                               │            [context]
+▌ Context               │     AGENTS.md                                            │            compact_pct_cloud
+  Projects              │     + Add a file name…                                   │ Applies    now
+  Desktop app           │   Memory budget, local                      2000 tokens  │
+  Advanced              │   Memory budget, cloud                      8000 tokens  │
+  About                 │                                                          │
+ ────────────────────── │ Memory files in this folder                              │
+  Model manager         │     ~/.config/low/LOW.md                     212 tokens  │
+  Usage                 │     LOW.md                                  1.4K tokens  │
+                        │     LOW.local.md                              not there  │
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │   Keep the instructions cached for             1 hour ▾  │
+                        │   Keep the conversation cached for          5 minutes ▾  │
+                        │   Remind the model to say what it is doing       [x] on  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

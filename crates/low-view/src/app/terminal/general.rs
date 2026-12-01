@@ -80,8 +80,7 @@ fn own(m: &AppModel, t: &TerminalState, slot: &str) -> Option<Vec<Item>> {
                     id: format!("{slot}#clean"),
                     kind: Kind::Button,
                     depth: 1,
-                    label: "Storage".into(),
-                    value: words::CLEAN_UP.into(),
+                    label: words::CLEAN_UP.into(),
                     disabled: (unused == 0).then(|| words::NO_FILE_UNUSED.into()),
                     ..Item::default()
                 },

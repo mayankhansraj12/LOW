@@ -34,6 +34,33 @@ pub trait Clipboard: Send {
     fn text(&mut self) -> Option<String>;
     /// The image, as PNG bytes, if one is there.
     fn image(&mut self) -> Option<Vec<u8>>;
+    /// Put `text` on the clipboard; `false` when this clipboard cannot (the run loop then
+    /// sends OSC 52, plan-tui-settings 5.3).
+    fn set_text(&mut self, text: &str) -> bool {
+        let _ = text;
+        false
+    }
+}
+
+/// OSC 52's sequence that asks the terminal to copy `text`: whether it did cannot be
+/// known, so the text stays on screen either way.
+pub fn osc52(text: &str) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4 + 8);
+    for chunk in b.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    format!("\x1b]52;c;{out}\x07")
 }
 
 /// What a paste takes from `board`: copied files first, then text, then an image.

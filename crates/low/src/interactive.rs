@@ -172,6 +172,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                 rt.handle().clone(),
                 "cli",
             ))),
+            // The settings area's host arrives with `/settings` (lane CLI).
+            ..Default::default()
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),

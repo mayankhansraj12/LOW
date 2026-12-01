@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › General                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ This terminal
+▌ General           │   Plain low opens               The terminal interface ▾
+  Appearance        │   The wheel scrolls the chat                      [x] on
+  Providers         │   Launch animation                                Once ▾
+  Local models      │
+  Permissions       │ Tools
+  MCP servers       │   Let cloud models search the web                 [x] on
+  Hooks             │
+  Skills            │ Attached files
+  Keybindings       │▌  Image detail                                Standard ▾ ●
+  Context           │   PDFs                                       Automatic ▾
+  Projects          │   Remove location and camera details from images  [x] on
+  Desktop app       │   Largest file                                     30 MB
+  Advanced          │   Remove unused files after                       7 days
+  About             │   Storage         214 MB in 37 files · 12 are in no chat
+ ────────────────── │     Clean up…
+  Model manager     │
+  Usage             │   ↓ 8 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Automatic sends up to what the model reads, 2576 px on newer Claude mo… i more
+ ● Default Automatic · config.toml [attachments] image_detail · new sessions
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  ? keys  Esc back

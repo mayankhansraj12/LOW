@@ -3208,6 +3208,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "ratatui",
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "unicode-width",

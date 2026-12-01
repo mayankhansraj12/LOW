@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › General                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ This terminal                                            │ Image detail
+▌ General               │   Plain low opens              The terminal interface ▾  │ Automatic sends up to what the
+  Appearance            │   The wheel scrolls the chat                     [x] on  │ model reads, 2576 px on newer
+  Providers             │   Launch animation                               Once ▾  │ Claude models. Standard stops at
+  Local models          │                                                          │ 1568 px and uses about a third of
+  Permissions           │ Tools                                                    │ the tokens.
+  MCP servers           │   Let cloud models search the web                [x] on  │
+  Hooks                 │                                                          │ Value      Standard
+  Skills                │ Attached files                                           │ Default    Automatic
+  Keybindings           │▌  Image detail                               Standard ▾ ●│ Choices    Automatic · Standard
+  Context               │   PDFs                                      Automatic ▾  │ Stored in  config.toml
+  Projects              │   Remove location and camera details from images [x] on  │            [attachments]
+  Desktop app           │   Largest file                                    30 MB  │            image_detail
+  Advanced              │   Remove unused files after                      7 days  │ Applies    to sessions opened
+  About                 │   Storage        214 MB in 37 files · 12 are in no chat  │            afterwards
+ ────────────────────── │     Clean up…                                            │
+  Model manager         │                                                          │ ● changed from the default · r
+  Usage                 │ Usage history                                            │ resets it
+                        │   Keep the usage history                         [x] on  │
+                        │   Open Usage                                          ›  │
+                        │                                                          │
+                        │ The low command                                          │
+                        │   The low command    Installed at /opt/homebrew/bin/low  │
+                        │                                                          │
+                        │ Updates                                                  │
+                        │ · Check for updates                       ( Check now )  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  / search  ? keys  Esc back

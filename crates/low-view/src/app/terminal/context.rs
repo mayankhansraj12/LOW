@@ -34,9 +34,34 @@ fn memory_here(t: &TerminalState) -> Vec<Item> {
         .collect()
 }
 
+/// The help of the rows the apps leave without one (plan-tui-settings 3.10, new words).
+fn help(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "context.warn_pct" => "The context meter turns yellow at this fill.",
+        "context.compact_pct_local" | "context.compact_pct_cloud" => {
+            "The fill of the context window at which LOW compacts the conversation, or \
+             suggests it."
+        }
+        "context.cloud_max_tokens" => {
+            "A cloud model's window is capped here, even when the model allows more."
+        }
+        "memory.files" => {
+            "Checked in each folder from the repository's root down; the first one found is \
+             read."
+        }
+        _ => return None,
+    })
+}
+
 pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
     if let Some(row) = item.row().filter(|r| r.key().is_some()) {
-        return rows::row_detail(m, row, item);
+        let mut d = rows::row_detail(m, row, item);
+        if d.help.is_empty()
+            && let Some(h) = help(row.id)
+        {
+            d.help = h.into();
+        }
+        return d;
     }
     let mut d = Detail {
         title: item.label.clone(),

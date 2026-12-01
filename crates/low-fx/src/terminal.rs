@@ -75,5 +75,7 @@ pub(crate) fn run(env: &Env, effect: TerminalEffect) -> TerminalOutcome {
         TerminalEffect::Acks => {
             TerminalOutcome::Acks(low_core::acks::Acks::load(paths).folders().count())
         }
+        // Run on the runtime by the executor (it may start llama-server).
+        TerminalEffect::Doctor => TerminalOutcome::Doctor(String::new()),
     }
 }

@@ -16,6 +16,7 @@ mod menu;
 pub mod mouse;
 mod refs;
 mod render;
+pub mod settings;
 mod store_files;
 mod style;
 
@@ -34,7 +35,9 @@ pub use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 pub use files::{FileHost, Staging};
 pub use low_view::UiPrefs;
+pub use settings::{AppHost, Chrome, Link, Reply, Request, Screen, Target};
 pub use store_files::{StoreFiles, Wake};
+pub use style::Palette;
 
 /// Where the interface sends engine operations: an [`EngineHandle`], or any `Fn(Op)` (an
 /// embedder's own sink, or a recorder in tests).
@@ -208,12 +211,100 @@ impl TuiSession {
         {
             return;
         }
+        if let (Some(screen), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
+        {
+            let reply = screen.on_key(key, host.as_ref());
+            self.reply(reply, ops);
+            return;
+        }
         self.app.on_key(key, ops);
+    }
+
+    /// Do what the settings area answered.
+    fn reply(&mut self, reply: Reply, ops: &dyn OpSender) {
+        match reply {
+            Reply::Stay => {}
+            Reply::Close => self.close_settings(),
+            Reply::Ask(r) => self.app.requests.push_back(r),
+            Reply::Op(op) => ops.send(op),
+        }
+    }
+
+    /// What runs the settings area's effects (`low`'s embedded host). Without one,
+    /// `/settings` asks the embedder to open its own page ([`Request::Link`]).
+    pub fn set_app_host(&mut self, host: std::sync::Arc<dyn AppHost>) {
+        self.app.app_host = Some(host);
+    }
+
+    /// Open the settings area at `target`, or, with no [`AppHost`], ask the embedder for
+    /// its own page.
+    pub fn open_settings(&mut self, target: Target) {
+        let Some(host) = self.app.app_host.clone() else {
+            let link = match target {
+                Target::Page(low_view::app::terminal::Page::Models(_)) => Link::Models,
+                Target::Page(low_view::app::terminal::Page::Usage) => Link::Usage(None),
+                Target::Page(low_view::app::terminal::Page::Skills) => Link::Skills,
+                Target::Page(p) => Link::Settings(Some(p.slug().to_string())),
+                Target::Search(q) | Target::Row(q) => Link::Settings(Some(q)),
+                Target::Last => Link::Settings(None),
+            };
+            self.app.requests.push_back(Request::Link(link));
+            return;
+        };
+        let session = low_view::app::terminal::SessionFacts {
+            id: Some(self.app.state.session.id.clone()),
+            title: self.app.state.session.title.clone().unwrap_or_default(),
+            model: self.app.state.model.clone(),
+            mode: self.app.state.mode,
+        };
+        let mut screen = self
+            .app
+            .settings
+            .take()
+            .unwrap_or_else(|| Box::new(Screen::new(self.app.keymap.clone(), Some(session))));
+        screen.set_cwd(Some(PathBuf::from(&self.app.state.session.cwd)));
+        screen.open(target, host.as_ref());
+        self.app.settings = Some(screen);
+    }
+
+    /// The settings area is open.
+    pub fn settings_open(&self) -> bool {
+        self.app.settings.is_some()
+    }
+
+    /// Back to the chat, as it was: the draft, the tray, the scroll position.
+    pub fn close_settings(&mut self) {
+        if let Some(mut screen) = self.app.settings.take() {
+            screen.close();
+        }
+    }
+
+    /// An action from the settings area's host (an outcome that took time, a host event).
+    /// Returns whether there is something new to draw.
+    pub fn on_app(&mut self, action: low_view::app::AppAction) -> bool {
+        match (self.app.settings.as_mut(), self.app.app_host.clone()) {
+            (Some(screen), Some(host)) => screen.on_app(action, host.as_ref()),
+            _ => false,
+        }
+    }
+
+    /// The oldest thing the settings area asked of the embedder.
+    pub fn take_request(&mut self) -> Option<Request> {
+        self.app.requests.pop_front()
+    }
+
+    /// Something on the settings area is running: the run loop ticks while it is.
+    pub fn settings_busy(&self) -> bool {
+        self.app.settings.as_ref().is_some_and(|s| s.busy())
     }
 
     /// Pasted text, inserted into the message box as typed (it ends the launch).
     pub fn on_paste(&mut self, text: &str) {
         self.app.intro = None;
+        if let Some(screen) = self.app.settings.as_mut() {
+            screen.on_paste(text);
+            return;
+        }
         self.app.on_paste(text);
     }
 
@@ -274,9 +365,14 @@ impl TuiSession {
     /// on the "lines below" label follows the end again. `ops` gets what acts on the
     /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
-        let _ = ops;
         // A click or the wheel ends the launch, and does nothing else.
         if self.app.intro.take().is_some() {
+            return;
+        }
+        if let (Some(screen), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
+        {
+            let reply = screen.on_mouse(event, host.as_ref());
+            self.reply(reply, ops);
             return;
         }
         // Over the command menu the wheel moves its choice, and a click picks a row.
@@ -489,6 +585,73 @@ pub struct RunExtras {
     pub allow_all: Option<Box<dyn AllowAll>>,
     /// Stages and plans attached files ([`TuiSession::set_files`]).
     pub files: Option<std::sync::Arc<dyn FileHost>>,
+    /// Runs the settings area's effects ([`TuiSession::set_app_host`]).
+    pub app_host: Option<std::sync::Arc<dyn AppHost>>,
+    /// What the host sends the settings area later (`low_fx::Executor`'s sink).
+    pub app_events: Option<tokio::sync::mpsc::UnboundedReceiver<low_view::app::AppAction>>,
+    /// Does what needs the terminal put aside: the editor, `low setup`.
+    pub requests: Option<Box<dyn Requests>>,
+}
+
+/// What the embedder does for the settings area with the terminal put aside (the
+/// alternate screen left, the mouse off): open the editor, ask `low setup`'s questions.
+pub trait Requests: Send {
+    /// Do `request` (`Request::Edit` or `Request::Setup`); the words to say after, if any.
+    fn handle(&mut self, request: Request) -> Option<String>;
+}
+
+impl AppHost for low_fx::Executor {
+    fn run(&self, effect: low_view::app::Effect) -> Option<low_view::app::Outcome> {
+        low_fx::Executor::run(self, effect)
+    }
+
+    fn project(&self) -> Option<low_types::ProjectId> {
+        None
+    }
+}
+
+/// Do what the settings area asked: copy (the clipboard, else OSC 52), open, show; the
+/// editor and setup through `requests` with the terminal put aside. Returns the words for
+/// the status line.
+fn do_request(
+    request: Request,
+    session: &mut TuiSession,
+    requests: &mut Option<Box<dyn Requests>>,
+    terminal: &mut ratatui::DefaultTerminal,
+) -> Option<String> {
+    match request {
+        Request::Copy(text) => {
+            let copied = session
+                .app
+                .clipboard
+                .as_mut()
+                .is_some_and(|b| b.set_text(&text));
+            if !copied {
+                use std::io::Write;
+                let mut out = std::io::stdout();
+                let _ = out.write_all(clipboard::osc52(&text).as_bytes());
+                let _ = out.flush();
+            }
+            Some("Copied".into())
+        }
+        Request::Open(url) => low_core::open::open_url(&url).err(),
+        Request::Reveal(path) => low_core::open::reveal(&path).err(),
+        Request::Link(_) => None,
+        r @ (Request::Edit { .. } | Request::Setup) => {
+            let Some(h) = requests.as_mut() else {
+                return Some(low_view::words::NOT_BUILT.into());
+            };
+            let mouse = MOUSE_ON.load(std::sync::atomic::Ordering::SeqCst);
+            set_mouse_reporting(false);
+            ratatui::restore();
+            let said = h.handle(r);
+            *terminal = ratatui::init();
+            let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+            set_mouse_reporting(mouse);
+            let _ = terminal.clear();
+            said
+        }
+    }
 }
 
 /// Mouse reporting is on in the terminal now: the panic hook turns it off.
@@ -558,6 +721,11 @@ pub async fn run_with(
     if let Some(files) = extras.files {
         session.set_files(files);
     }
+    if let Some(host) = extras.app_host {
+        session.set_app_host(host);
+    }
+    let mut app_events = extras.app_events;
+    let mut requests = extras.requests;
     if let Some(board) = clipboard::system() {
         session.set_clipboard(board);
     }
@@ -606,6 +774,14 @@ pub async fn run_with(
         if let Some(exit) = session.exit() {
             break Ok(exit);
         }
+        while let Some(r) = session.take_request() {
+            if let Some(words) = do_request(r, &mut session, &mut requests, &mut terminal)
+                && let Some(screen) = session.app.settings.as_mut()
+            {
+                screen.say(words);
+            }
+            dirty = true;
+        }
         tokio::select! {
             ev = events.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => {
@@ -642,7 +818,10 @@ pub async fn run_with(
                 session.app.on_staging(token, s);
                 dirty = true;
             }
-            _ = tick.tick(), if session.state().busy || dirty => {
+            Some(a) = next_app(&mut app_events) => {
+                dirty |= session.on_app(a);
+            }
+            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() => {
                 if session.tick() {
                     dirty = true;
                 }
@@ -650,6 +829,123 @@ pub async fn run_with(
         }
     };
 
+    set_mouse_reporting(false);
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    ratatui::restore();
+    result
+}
+
+/// The next action of the settings area's host; never, without a receiver.
+async fn next_app(
+    rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<low_view::app::AppAction>>,
+) -> Option<low_view::app::AppAction> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// `low settings`: the settings area on its own, with no session, until it is closed.
+pub async fn run_settings(
+    host: std::sync::Arc<dyn AppHost>,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<low_view::app::AppAction>,
+    opts: TuiOptions,
+    target: Target,
+    mut requests: Option<Box<dyn Requests>>,
+) -> anyhow::Result<()> {
+    let paths = low_core::config::Paths::resolve();
+    let keys = low_core::config::load_user(&paths)
+        .map(|c| c.keys)
+        .unwrap_or_default();
+    let keymap =
+        low_view::keymap::Keymap::from_config(low_view::keymap::Platform::current(), &keys).0;
+    let pal = style::Palette::new(opts.theme.clone());
+    let chrome = Chrome {
+        ascii: mark::ascii_from_env(|k| std::env::var(k).ok()),
+        ..Chrome::default()
+    };
+    let mut screen = Screen::new(keymap, None);
+    screen.open(target, host.as_ref());
+    let mut terminal = ratatui::init();
+    install_panic_hook();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let mouse = mouse_allowed()
+        && low_core::config::load_user(&paths)
+            .map(|c| c.ui.mouse)
+            .unwrap_or(true);
+    set_mouse_reporting(mouse);
+    let mut term_events = EventStream::new();
+    let mut board = clipboard::system();
+    let result: anyhow::Result<()> = loop {
+        // Drawn after every key, answer and resize; never while idle.
+        if let Err(e) = terminal.draw(|f| {
+            screen.draw(f, f.area(), &pal, &chrome);
+            if let Some((x, y)) = screen.cursor() {
+                f.set_cursor_position((x, y));
+            }
+        }) {
+            break Err(e.into());
+        }
+        let reply = tokio::select! {
+            ev = term_events.next() => match ev {
+                Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => {
+                    screen.on_key(k, host.as_ref())
+                }
+                Some(Ok(TermEvent::Mouse(m))) => screen.on_mouse(m, host.as_ref()),
+                Some(Ok(TermEvent::Paste(text))) => {
+                    screen.on_paste(&text);
+                    Reply::Stay
+                }
+                Some(Ok(_)) => Reply::Stay,
+                Some(Err(e)) => break Err(e.into()),
+                None => break Ok(()),
+            },
+            Some(a) = events.recv() => {
+                screen.on_app(a, host.as_ref());
+                Reply::Stay
+            }
+        };
+        match reply {
+            Reply::Close => break Ok(()),
+            Reply::Stay | Reply::Op(_) => {}
+            Reply::Ask(Request::Copy(text)) => {
+                if !board.as_mut().is_some_and(|b| b.set_text(&text)) {
+                    use std::io::Write;
+                    let _ = std::io::stdout().write_all(clipboard::osc52(&text).as_bytes());
+                }
+            }
+            Reply::Ask(Request::Open(url)) => {
+                if let Err(e) = low_core::open::open_url(&url) {
+                    screen.say(e);
+                }
+            }
+            Reply::Ask(Request::Reveal(path)) => {
+                if let Err(e) = low_core::open::reveal(&path) {
+                    screen.say(e);
+                }
+            }
+            Reply::Ask(Request::Link(_)) => {}
+            Reply::Ask(r @ (Request::Edit { .. } | Request::Setup)) => match requests.as_mut() {
+                None => screen.say(low_view::words::NOT_BUILT.into()),
+                Some(h) => {
+                    set_mouse_reporting(false);
+                    ratatui::restore();
+                    let said = h.handle(r);
+                    terminal = ratatui::init();
+                    let _ = crossterm::execute!(
+                        std::io::stdout(),
+                        crossterm::event::EnableBracketedPaste
+                    );
+                    set_mouse_reporting(mouse);
+                    let _ = terminal.clear();
+                    screen.open(Target::Last, host.as_ref());
+                    if let Some(w) = said {
+                        screen.say(w);
+                    }
+                }
+            },
+        }
+    };
     set_mouse_reporting(false);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();

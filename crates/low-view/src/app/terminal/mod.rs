@@ -468,6 +468,9 @@ impl TerminalState {
             Page::Section(Section::Permissions) => {
                 out.push(Effect::Terminal(TerminalEffect::Acks));
             }
+            // The user's skills (`AppHost::project` adds nothing here: the terminal's
+            // project's skills come with the session's own list later).
+            Page::Skills => out.push(Effect::LoadSkills(None)),
             _ => {}
         }
         out
@@ -483,6 +486,8 @@ pub fn done(t: &mut TerminalState, o: &TerminalOutcome) {
         TerminalOutcome::CleanedUp(s) => t.cleaned = Some(s.clone()),
         TerminalOutcome::MemoryFiles(f) => t.memory = f.clone(),
         TerminalOutcome::Acks(n) => t.acks = Some(*n),
+        // The screen shows it as it arrives.
+        TerminalOutcome::Doctor(_) => {}
     }
 }
 
@@ -810,7 +815,11 @@ pub fn foot(d: &Detail) -> (String, String) {
         parts.push(format!("{file}{key}"));
     }
     if let Some((_, v)) = fact(words::APPLIES) {
-        parts.push(v);
+        let tag = settings::Applies::ALL
+            .iter()
+            .find(|a| a.words() == v)
+            .map_or(v.clone(), |a| a.tag().to_string());
+        parts.push(tag);
     }
     (help, parts.join(" · "))
 }
@@ -860,6 +869,11 @@ pub enum Step {
     Ask(Ask),
     /// Say this on the status line ("Already the default").
     Say(String),
+    /// Show a text in a scrolling box: a log, a long note.
+    Show {
+        title: String,
+        text: String,
+    },
     Nothing,
 }
 
@@ -948,6 +962,9 @@ pub enum Ask {
     Go(Page),
     /// An effect for the host (`TerminalEffect::CleanUp`).
     Run(Effect),
+    /// `low doctor`'s report, shown in a scrolling box when it arrives (Diagnostics ›
+    /// View): the screen runs `TerminalEffect::Doctor`.
+    Doctor,
 }
 
 /// What a key on an item does.

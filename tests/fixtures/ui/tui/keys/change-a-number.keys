@@ -1,0 +1,19 @@
+# Context › Warn at: Enter opens the field, a number out of range is refused, a good one
+# is written and shown.
+page context
+key enter
+key down
+key enter
+key backspace
+key backspace
+type 170
+expect "Type a whole number from 0 to 100."
+key enter
+expect "Type a whole number from 0 to 100."
+key backspace
+key backspace
+key backspace
+type 55
+key enter
+effect Set context.warn_pct Number(55)
+expect "55 %"

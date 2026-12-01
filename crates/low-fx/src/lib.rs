@@ -164,6 +164,20 @@ impl Executor {
                 self.write(Effect::ReloadConfig);
                 None
             }
+            Effect::Terminal(low_view::app::TerminalEffect::Doctor) => {
+                let (host, out) = (self.env.host.clone(), self.out.clone());
+                self.rt.spawn(async move {
+                    let text = low_core::diagnostics::report(host.paths(), &host.config()).await;
+                    out(AppAction::Done(Outcome::Terminal(
+                        low_view::app::TerminalOutcome::Doctor(text),
+                    )));
+                });
+                None
+            }
+            Effect::LoadSkills(project) => Some(Outcome::Skills {
+                skills: self.env.host.skills(project.as_ref()),
+                project,
+            }),
             Effect::Terminal(t) => {
                 self.blocking(move |env| Some(Outcome::Terminal(terminal::run(env, t))));
                 None

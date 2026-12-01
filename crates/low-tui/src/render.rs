@@ -920,6 +920,22 @@ fn fmt_k(n: u32) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    // The settings area takes the whole screen while it is open.
+    if let Some(screen) = app.settings.as_mut() {
+        let chrome = crate::settings::Chrome {
+            session: true,
+            busy: app.state.busy,
+            waiting: !app.state.pending.is_empty(),
+            failed: app.failed,
+            mode: app.state.mode,
+            ascii: app.ascii,
+        };
+        screen.draw(f, f.area(), &app.pal, &chrome);
+        if let Some((x, y)) = screen.cursor() {
+            f.set_cursor_position((x, y));
+        }
+        return;
+    }
     // The launch (ui-spec.md 6.14): over the interface, or on its own.
     if let Some(intro) = app.intro.take() {
         if intro.over_interface() {

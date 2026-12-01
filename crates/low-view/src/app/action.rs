@@ -627,6 +627,9 @@ pub enum TerminalEffect {
     /// In how many projects Allow everything was confirmed; answered with
     /// `TerminalOutcome::Acks`.
     Acks,
+    /// What `low doctor` prints, to show in the screen (Diagnostics › View); answered
+    /// with `TerminalOutcome::Doctor`.
+    Doctor,
 }
 
 /// What came of a [`TerminalEffect`].
@@ -637,6 +640,8 @@ pub enum TerminalOutcome {
     CleanedUp(Result<Swept, String>),
     MemoryFiles(Vec<MemoryFile>),
     Acks(usize),
+    /// `low doctor`'s report.
+    Doctor(String),
 }
 
 /// What the store of attached files holds (`low_core::attach::StoreUsage`).
