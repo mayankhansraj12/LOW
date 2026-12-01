@@ -1386,10 +1386,8 @@ const COPY_MARK: &str = "Copy: ";
 /// The status line's start for an address the embedder opens (`Effect::OpenUrl`).
 const OPEN_MARK: &str = "Open: ";
 
-/// The status line's words while `low doctor`'s report is made.
-const DIAGNOSING: &str = "Making the diagnostics…";
-/// After the session's question on the status line.
-const ESC_CHAT: &str = "Esc returns to the chat";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+use low_view::words::{DIAGNOSING, ESC_CHAT};
 
 /// A key in a secret field: a character is added, Backspace takes the last one, Ctrl+U
 /// clears. The key never leaves its `ApiKey`.

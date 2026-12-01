@@ -14,20 +14,10 @@ use crate::words;
 /// `exit_plan`, `task`, `todo` or `write` (`low_core::engine::CHILD_NEVER`).
 pub(crate) const SUB_AGENT_TOOLS: &[&str] =
     &["bash", "fetch", "glob", "grep", "read", "recall", "skill"];
-/// A name that is no tool a sub-agent can have.
-pub(crate) const NOT_A_TOOL: &str = "{name} is not a tool a sub-agent can have. The tools are: \
-     {tools}.";
-/// credentials.toml's value: its path is never shown.
-pub(crate) const NEVER_OPENED: &str = "never opened from here";
-/// The inspector of config.toml.
-pub(crate) const CONFIG_HELP: &str = "LOW's settings file. Enter opens it in your editor \
-     ($VISUAL, then $EDITOR, then vi); LOW reads it again when the editor closes, and says so \
-     if it does not parse.";
-/// The inspector of the themes folder, Sessions and Logs.
-pub(crate) const FOLDER_HELP: &str = "Enter shows the folder in the file manager.";
-
-/// The inspector of the two diagnostics buttons.
-pub(crate) const DIAGNOSTICS_HELP: &str = "What low doctor prints, to read here or to copy.";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    CONFIG_HELP, DIAGNOSTICS_HELP, FOLDER_HELP, NEVER_OPENED, NOT_A_TOOL,
+};
 
 /// The files and folders of Advanced › Files: id, label, path.
 fn files(m: &AppModel) -> Vec<(&'static str, String, String)> {

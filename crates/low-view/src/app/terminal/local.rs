@@ -13,11 +13,8 @@ use crate::app::settings::{Section, SettingsAction, lookup};
 use crate::words;
 use serde_json::Value;
 
-/// The help of "Memory kept free for the system" (3.4).
-pub(crate) const HEADROOM_HELP: &str =
-    "Memory LOW leaves to the system and other applications when it fits a model.";
-/// The port's two choices.
-pub(crate) const FIXED: &str = "Fixed";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{FIXED, HEADROOM_HELP};
 
 /// A path with the home folder as `~`.
 pub(crate) fn tilde(path: &str) -> String {

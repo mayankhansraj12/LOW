@@ -18,15 +18,10 @@ use crate::app::settings::{Scope, Section};
 use crate::words;
 use low_types::{McpScope, McpServerInfo, McpState};
 
-// Words of this page that `low_view::words` does not have yet (plan-tui-settings 4.4).
-pub(crate) const SERVERS_OF: &str = "Servers of";
-pub(crate) const YOUR_SERVERS_ONLY: &str = "Your servers only";
-pub(crate) const TOOLS_N: &str = "Tools ({n})";
-pub(crate) const TURN_ON_FIRST: &str = "Turn it on, or trust the project, first";
-pub(crate) const KEY_FOR: &str = "Key for {server}";
-pub(crate) const KEY_SENT_ONLY: &str =
-    "Kept in the keychain (or credentials.toml), and sent only to this server's address.";
-pub(crate) const REFRESHING: &str = "Refreshing tools…";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    KEY_FOR, KEY_SENT_ONLY, REFRESHING, SERVERS_OF, TOOLS_N, TURN_ON_FIRST, YOUR_SERVERS_ONLY,
+};
 /// The longest command line or address a block shows; the rest is cut in the middle.
 const TARGET_MAX: usize = 60;
 

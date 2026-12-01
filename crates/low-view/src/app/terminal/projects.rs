@@ -17,9 +17,8 @@ use crate::words;
 use low_types::{Project, ProjectId};
 use std::path::Path;
 
-// Words of this page that `low_view::words` does not have yet (plan-tui-settings 4.4).
-pub(crate) const STORED_IN_STATE: &str = "trust.toml and projects.toml, in LOW's state folder";
-pub(crate) const COPY_PATH: &str = "Copy the path";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{COPY_PATH, STORED_IN_STATE};
 
 pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
     let groups = layout(Page::Section(Section::Projects));

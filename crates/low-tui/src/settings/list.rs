@@ -258,8 +258,8 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
     out
 }
 
-/// After a write that failed: Enter on the banner takes it away.
-const DISMISS: &str = "Enter dismisses";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+use low_view::words::DISMISS;
 
 /// The line a parse error names ("… at line 14, column 9 …").
 pub(crate) fn parse_line(error: &str) -> Option<u32> {

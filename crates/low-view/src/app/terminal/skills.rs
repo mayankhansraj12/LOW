@@ -14,8 +14,8 @@ use std::path::Path;
 
 /// The key the skills' switches write.
 const KEY: &str = "skills.disabled";
-/// The inspector's name for a skill's `SKILL.md`.
-pub(crate) const FILE: &str = "File";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::FILE;
 
 /// The folder of the user's own skills, beside config.toml.
 fn skills_dir(m: &AppModel) -> String {

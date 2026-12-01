@@ -37,11 +37,8 @@ pub(crate) const MARKS: &[(&str, &str)] = &[
     ("✗", "not saved (the foot says why)"),
 ];
 
-/// The title of the keys' box.
-pub(crate) const KEYS_TITLE: &str = "Keys in Settings";
-
-/// What any key does in a box of text.
-pub(crate) const ANY_KEY: &str = "any key closes";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use low_view::words::{ANY_KEY, KEYS_TITLE};
 
 /// The keys' box as lines, `width` cells wide.
 pub(crate) fn keys_lines(width: usize, ascii: bool) -> Vec<String> {

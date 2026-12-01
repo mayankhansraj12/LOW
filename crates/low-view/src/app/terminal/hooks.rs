@@ -12,17 +12,10 @@ use crate::app::settings::{Applies, Scope, lookup};
 use crate::words;
 use serde_json::Value;
 
-/// The inspector's names for a hook's parts.
-pub(crate) const MATCH: &str = "Match";
-pub(crate) const COMMAND: &str = "Command";
-pub(crate) const TIME_LIMIT: &str = "Time limit";
-/// The tag of a project's hook the project's trust does not cover yet.
-pub(crate) const NEEDS_TRUST: &str = "Needs trust";
-/// The inspector's note on every hook.
-pub(crate) const READ_ONLY: &str = "Hooks are read-only here. e opens the file at this hook.";
-/// What the empty page offers to copy.
-pub(crate) const EXAMPLE: &str =
-    "[[hooks.pre_tool_use]]\nmatch = \"bash(git push*)\"\ncommand = \"scripts/check-push.sh\"";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    COMMAND, HOOKS_EXAMPLE as EXAMPLE, HOOKS_READ_ONLY as READ_ONLY, MATCH, NEEDS_TRUST, TIME_LIMIT,
+};
 /// A hook's time limit when it names none.
 const TIMEOUT_SECS: u64 = 30;
 

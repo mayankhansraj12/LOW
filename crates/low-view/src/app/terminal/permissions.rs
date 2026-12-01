@@ -20,16 +20,10 @@ use crate::words;
 use low_types::{Op, PermissionMode, SandboxState};
 use serde_json::Value;
 
-// Words of this page that `low_view::words` does not have yet (plan-tui-settings 4.4).
-pub(crate) const MODE: &str = "Mode";
-pub(crate) const MODE_HELP: &str = "{mode} · Shift+Tab or /mode changes it.";
-pub(crate) const REMOVE_RULES_QUESTION: &str = "Remove the {n} rules of {list}?";
-pub(crate) const PROJECT_RULE: &str = "It is the project's rule, so it is read-only here. e \
-     opens .low/settings.toml, where it is kept.";
-pub(crate) const LOCAL_RULE: &str = "It is this project's rule for you alone, so it is \
-     read-only here. s switches to this project's settings for you, where x removes it.";
-pub(crate) const RULES_ADD_UP: &str = "Rules add up across your settings and a trusted project's.";
-pub(crate) const ADD_A_RULE: &str = "Add a rule…";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    ADD_A_RULE, LOCAL_RULE, MODE, MODE_HELP, PROJECT_RULE, REMOVE_RULES_QUESTION, RULES_ADD_UP,
+};
 
 /// The three rule lists, with their titles.
 const LISTS: [(&str, &str); 3] = [

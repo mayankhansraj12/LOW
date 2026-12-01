@@ -152,7 +152,7 @@ pub(crate) fn hints(s: &Screen, ascii: bool) -> Vec<String> {
     if um.prices_open {
         return vec![
             format!("{arrows} scroll"),
-            format!("u {}", terminal_words::CHECK_PRICES),
+            format!("u {}", low_view::words::CHECK_PRICES),
             "Esc Close".into(),
         ];
     }
@@ -180,11 +180,6 @@ pub(crate) fn hints(s: &Screen, ascii: bool) -> Vec<String> {
         "? keys".into(),
         "Esc back".into(),
     ]
-}
-
-/// Words of the terminal's Usage page that are not `low_view::words`.
-mod terminal_words {
-    pub const CHECK_PRICES: &str = "Check for latest prices";
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1195,7 +1190,7 @@ fn prices_box(
                     format!(
                         "{} scroll · u {} · Esc Close",
                         g(a, "↑↓", "up/down"),
-                        terminal_words::CHECK_PRICES
+                        low_view::words::CHECK_PRICES
                     ),
                     pal.muted(),
                 ));

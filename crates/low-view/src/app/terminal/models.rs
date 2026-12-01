@@ -22,41 +22,14 @@ use low_types::overview::{CatalogEntry, Fit, InstalledModel, MemoryPlan};
 // The words only the terminal's model manager has (plan-tui-settings 3.15)
 // ---------------------------------------------------------------------------------------
 
-pub(crate) const ADD_A_MODEL: &str = "Add a model…";
-pub(crate) const EMPTY_NOTE: &str =
-    "Pick one from the catalog. LOW chooses the file that fits this computer.";
-pub(crate) const LLAMA_MISSING: &str = "llama.cpp was not found. Local models need it.";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    ADD_A_MODEL, AT_SIZE, AUTOMATIC_NOT_SAVED, BENCH_HELP, BENCH_OF, CLEAR_FILTERS, COPIED_INSTALL,
+    COULD_NOT_LOOK, EMPTY_NOTE, FILTERS, HAS_MODEL, HIDDEN, HIDDEN_ONE, KV_CACHE, LLAMA_MISSING,
+    LOCATE, LOG_EMPTY, MEASURING, MEASURING_SHORT, MEMORY, NO_ACTIVITY_NOTE, NO_MATCH_NOTE,
+    SEARCH_LABEL, SEARCH_PLACEHOLDER, SPEEDS, TOO_BIG_NOTE, UNMEASURED, USES_IT, WAITING, WORKING,
+};
 pub(crate) const INSTALL_COMMAND: &str = "brew install llama.cpp";
-pub(crate) const COPIED_INSTALL: &str = "Copied the install command";
-pub(crate) const LOCATE: &str = "Locate…";
-pub(crate) const COULD_NOT_LOOK: &str = "Could not look at this computer: {error}";
-pub(crate) const SEARCH_PLACEHOLDER: &str = "Search, or paste a Hugging Face address";
-pub(crate) const SEARCH_LABEL: &str = "Search the catalog";
-pub(crate) const FILTERS: &str = "Filters";
-pub(crate) const TOO_BIG_NOTE: &str = "It needs more memory than this computer has.";
-pub(crate) const HIDDEN: &str =
-    "{n} larger models are hidden: they need more memory than this computer has.";
-pub(crate) const HIDDEN_ONE: &str =
-    "1 larger model is hidden: it needs more memory than this computer has.";
-pub(crate) const NO_MATCH_NOTE: &str = "Try other words, or fewer filters.";
-pub(crate) const CLEAR_FILTERS: &str = "Clear the filters";
-pub(crate) const NO_ACTIVITY_NOTE: &str = "Downloads, model loads and benchmarks appear here.";
-pub(crate) const BENCH_OF: &str = "Benchmark of {model}";
-pub(crate) const MEASURING: &str = "Measuring how fast it reads and writes";
-pub(crate) const MEASURING_SHORT: &str = "Measuring";
-pub(crate) const BENCH_HELP: &str = "Measure how fast this model reads and writes on this computer";
-pub(crate) const UNMEASURED: &str = "Benchmark measures them.";
-pub(crate) const SPEEDS: &str = "Speeds";
-pub(crate) const MEMORY: &str = "Memory";
-pub(crate) const KV_CACHE: &str = "KV cache";
-pub(crate) const LOG_EMPTY: &str = "Nothing in the log yet.";
-pub(crate) const HAS_MODEL: &str = "Has the model";
-pub(crate) const WAITING: &str = "Waiting";
-pub(crate) const USES_IT: &str = "Uses it";
-pub(crate) const WORKING: &str = "working it out";
-pub(crate) const AT_SIZE: &str = "At {ctx}: {verdict}";
-pub(crate) const AUTOMATIC_NOT_SAVED: &str =
-    "Automatic is the size LOW picks. Choose a size to use it.";
 /// The KV cache types the control offers (the Mac's control).
 pub const KV_TYPES: [&str; 3] = ["f16", "q8_0", "q4_0"];
 

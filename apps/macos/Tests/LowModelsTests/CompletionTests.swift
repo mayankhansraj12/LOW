@@ -39,7 +39,8 @@ struct CompletionTests {
             ComposerCompletion.commands(commands, matching: q).map(\.name)
         }
         #expect(names("co") == ["/context", "/compact"])
-        #expect(names("m") == ["/mode", "/model", "/memory", "/mouse", "/compact", "/theme"])
+        #expect(
+            names("m") == ["/mode", "/model", "/memory", "/models", "/mouse", "/compact", "/theme"])
         #expect(names("TH") == ["/theme", "/thinking", "/attach", "/detach"])
         #expect(names("zz").isEmpty)
         // Every slash command for an empty query; `# <note>` is not one.
@@ -53,11 +54,11 @@ struct CompletionTests {
         Kit.type("/", into: composer)
         let open = try #require(composer.completion)
         #expect(open.kind == .commands && open.isVisible)
-        #expect(open.items.count == 24)
+        #expect(open.items.count == 26)
         Kit.type("/m", into: composer)
         #expect(
             composer.completion?.items.map(\.insert) == [
-                "/mode", "/model", "/memory", "/mouse", "/compact", "/theme",
+                "/mode", "/model", "/memory", "/models", "/mouse", "/compact", "/theme",
             ])
         #expect(composer.completion?.selected == 0)
         #expect(composer.key(.down) == .handled)
@@ -116,7 +117,7 @@ struct CompletionTests {
                 == "No command /zz · Tab to see them, or start with // to send it as text")
         // Tab lists every command; the choice takes the name's place.
         #expect(composer.key(.tab) == .handled)
-        #expect(composer.completion?.items.count == 24)
+        #expect(composer.completion?.items.count == 26)
         #expect(composer.key(.down) == .handled)
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "/mode ")
@@ -124,7 +125,7 @@ struct CompletionTests {
         Kit.type("/zz now", into: composer)
         #expect(composer.completion == nil)
         #expect(composer.key(.tab) == .handled)
-        #expect(composer.completion?.items.count == 24)
+        #expect(composer.completion?.items.count == 26)
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "/help now")
         // Esc closes the list.

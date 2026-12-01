@@ -472,14 +472,27 @@ of their own. Downloads go on when you leave the screen.
 `/usage` opens the apps' Usage page full width, in their words: the range (`1` to `5`:
 Today, 7 days, 30 days, Year, All), five tiles (Spend, Tokens, Cache, Speed, Work), what is
 not in the total (local models, a ChatGPT plan, requests with no price), the chart, where
-it went, when you work (Year and All), cache health, and the table, grouped by model,
-project, provider, day or session (`g`), with filters (`f`). Enter on a table row filters
-to it, narrows the range to a day, or opens a session's requests, with its waterfall and
-`c` Copy resume command. `x` exports the rows or the requests as CSV or JSON to a path
-you type; `p` shows the prices and where each comes from, and `u` checks for the latest
-prices ("Price updates are not set up in this build." while the build has no address).
-The chart is drawn in block characters, and a stacked series is a fill (`█ ▓ ▒ ░`), not
-only a colour.
+it went, when you work (Year and All), cache health, and the table. Its keys are on the
+foot (the `?` box lists only the keys every Settings page shares):
+
+| Key | What it does |
+|---|---|
+| `Tab`, `Shift+Tab` | the next and previous part of the page |
+| `1` to `5` | the range |
+| `m` | the chart's metric: cost, tokens, cache, requests |
+| `k` | stack the chart by nothing, model, project or kind; `l` shows or hides a stacked series |
+| `←` `→`, `v`, Enter | on the chart: move along the bars, start a span, narrow to the bar or the span |
+| `g` | group the table by model, project, provider, day or session |
+| `f` | filters; `o` sorts the table |
+| Enter | on a table row: filter to it, narrow the range to a day, or open a session's requests |
+| `h` | on cache health: what it means |
+| `x` | export the rows (or a session's requests) as CSV or JSON to a path you type |
+| `p` | the prices and where each comes from; there `u` checks for the latest prices ("Price updates are not set up in this build." while the build has no address) |
+| Esc | undo the last narrowing, then back |
+
+A session's requests show its waterfall, with `c` Copy resume command, `e` Show earlier,
+`x` Export… and Esc ‹ Usage. The chart is drawn in block characters, and a stacked series
+is a fill (`█ ▓ ▒ ░`), not only a colour.
 
 ## T1 in real terminals
 

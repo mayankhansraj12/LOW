@@ -32,22 +32,12 @@ use serde_json::Value;
 /// The act that is Enter's on a block: drawn as "Enter" in the hints and the inspector.
 pub(crate) const ENTER: char = '\n';
 
-// Words of this page that `low_view::words` does not have yet (plan-tui-settings 4.4).
-pub(crate) const SIGN_OUT_QUESTION: &str = "Sign out of ChatGPT?";
-pub(crate) const SIGN_OUT_DETAIL: &str =
-    "LOW asks OpenAI to end the sign-in, then forgets it on this computer.";
-pub(crate) const NO_MODELS_LISTED: &str = "No models listed yet";
-pub(crate) const TEST_TO_LIST: &str = "Test the key to list them";
-pub(crate) const KEY_NEVER_SHOWN: &str =
-    "Tests run only when you ask. The key itself is never shown.";
-pub(crate) const ADDRESS_HOLDS_NO_TOKEN: &str =
-    "The address is a page on this computer that forwards to OpenAI. It holds no token.";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    ADDRESS_HOLDS_NO_TOKEN, KEY_NEVER_SHOWN, NO_MODELS_LISTED, NO_MODELS_YET, NOT_WORKING,
+    OPENAI_COMPATIBLE, SAVING, SET_UP_FIRST, SIGN_OUT_DETAIL, SIGN_OUT_QUESTION, TEST_TO_LIST,
+};
 pub(crate) const KEYCHAIN_OFF: &str = words::KEYCHAIN_OFF;
-pub(crate) const NO_MODELS_YET: &str = "No models yet";
-pub(crate) const SET_UP_FIRST: &str = "Set up a model first";
-pub(crate) const NOT_WORKING: &str = "Not working · the test failed";
-pub(crate) const OPENAI_COMPATIBLE: &str = "OpenAI-compatible";
-pub(crate) const SAVING: &str = "Saving…";
 
 /// The glyphs of a state (2.12: never colour alone). `LOW_ASCII` is the renderer's.
 pub(crate) const GOOD: &str = "●";

@@ -361,6 +361,143 @@ words! { NEW:
     DESKTOP_INTRO = "These apply in the LOW app, not in this terminal. They are kept in the same config.toml.";
     EDITOR_PLACEHOLDER = "the system's default";
     USE_IN_THIS_SESSION = "Use in this session";
+    // Advanced.
+    /// A name that is no tool a sub-agent can have.
+    NOT_A_TOOL = "{name} is not a tool a sub-agent can have. The tools are: \
+     {tools}.";
+    /// credentials.toml's value: its path is never shown.
+    NEVER_OPENED = "never opened from here";
+    /// The inspector of config.toml.
+    CONFIG_HELP = "LOW's settings file. Enter opens it in your editor \
+     ($VISUAL, then $EDITOR, then vi); LOW reads it again when the editor closes, and says so \
+     if it does not parse.";
+    /// The inspector of the themes folder, Sessions and Logs.
+    FOLDER_HELP = "Enter shows the folder in the file manager.";
+    /// The inspector of the two diagnostics buttons.
+    DIAGNOSTICS_HELP = "What low doctor prints, to read here or to copy.";
+    // Appearance.
+    /// The banner, and the reason every theme is dim, when `NO_COLOR` is set (2.12).
+    NO_COLOR_IS_SET = "NO_COLOR is set: the mono theme is used.";
+    /// The inspector of a theme.
+    THEME_HELP = "The terminal and the app share the themes. Moving over a \
+     theme previews it; Enter keeps it.";
+    THEMES_NOTE = "Your own themes are files in the themes folder; a theme \
+     that does not parse is listed with the reason and cannot be chosen.";
+    PREVIEW = "Preview";
+    THEME_KEY = "theme (wins over config.toml [ui] theme)";
+    SHOW_THINKING_HELP = "Ctrl+T switches it in the chat.";
+    REDUCE_MOTION_HELP = "No launch animation and a still working light, here and in the app.";
+    // Hooks.
+    /// The inspector's names for a hook's parts.
+    MATCH = "Match";
+    COMMAND = "Command";
+    TIME_LIMIT = "Time limit";
+    /// The tag of a project's hook the project's trust does not cover yet.
+    NEEDS_TRUST = "Needs trust";
+    /// The inspector's note on every hook.
+    HOOKS_READ_ONLY = "Hooks are read-only here. e opens the file at this hook.";
+    /// What the empty page offers to copy.
+    HOOKS_EXAMPLE = "[[hooks.pre_tool_use]]\nmatch = \"bash(git push*)\"\ncommand = \"scripts/check-push.sh\"";
+    // Local models.
+    /// The help of "Memory kept free for the system" (3.4).
+    HEADROOM_HELP = "Memory LOW leaves to the system and other applications when it fits a model.";
+    /// The port's two choices.
+    FIXED = "Fixed";
+    // MCP servers.
+    SERVERS_OF = "Servers of";
+    YOUR_SERVERS_ONLY = "Your servers only";
+    TOOLS_N = "Tools ({n})";
+    TURN_ON_FIRST = "Turn it on, or trust the project, first";
+    KEY_FOR = "Key for {server}";
+    KEY_SENT_ONLY = "Kept in the keychain (or credentials.toml), and sent only to this server's address.";
+    REFRESHING = "Refreshing tools…";
+    // The model manager.
+    ADD_A_MODEL = "Add a model…";
+    EMPTY_NOTE = "Pick one from the catalog. LOW chooses the file that fits this computer.";
+    LLAMA_MISSING = "llama.cpp was not found. Local models need it.";
+    COPIED_INSTALL = "Copied the install command";
+    COULD_NOT_LOOK = "Could not look at this computer: {error}";
+    SEARCH_PLACEHOLDER = "Search, or paste a Hugging Face address";
+    SEARCH_LABEL = "Search the catalog";
+    FILTERS = "Filters";
+    TOO_BIG_NOTE = "It needs more memory than this computer has.";
+    HIDDEN = "{n} larger models are hidden: they need more memory than this computer has.";
+    HIDDEN_ONE = "1 larger model is hidden: it needs more memory than this computer has.";
+    NO_MATCH_NOTE = "Try other words, or fewer filters.";
+    CLEAR_FILTERS = "Clear the filters";
+    NO_ACTIVITY_NOTE = "Downloads, model loads and benchmarks appear here.";
+    BENCH_OF = "Benchmark of {model}";
+    MEASURING = "Measuring how fast it reads and writes";
+    MEASURING_SHORT = "Measuring";
+    BENCH_HELP = "Measure how fast this model reads and writes on this computer";
+    UNMEASURED = "Benchmark measures them.";
+    SPEEDS = "Speeds";
+    MEMORY = "Memory";
+    KV_CACHE = "KV cache";
+    LOG_EMPTY = "Nothing in the log yet.";
+    HAS_MODEL = "Has the model";
+    WAITING = "Waiting";
+    USES_IT = "Uses it";
+    WORKING = "working it out";
+    AT_SIZE = "At {ctx}: {verdict}";
+    AUTOMATIC_NOT_SAVED = "Automatic is the size LOW picks. Choose a size to use it.";
+    // Providers.
+    SIGN_OUT_QUESTION = "Sign out of ChatGPT?";
+    SIGN_OUT_DETAIL = "LOW asks OpenAI to end the sign-in, then forgets it on this computer.";
+    NO_MODELS_LISTED = "No models listed yet";
+    TEST_TO_LIST = "Test the key to list them";
+    KEY_NEVER_SHOWN = "Tests run only when you ask. The key itself is never shown.";
+    ADDRESS_HOLDS_NO_TOKEN = "The address is a page on this computer that forwards to OpenAI. It holds no token.";
+    NO_MODELS_YET = "No models yet";
+    SET_UP_FIRST = "Set up a model first";
+    NOT_WORKING = "Not working · the test failed";
+    OPENAI_COMPATIBLE = "OpenAI-compatible";
+    SAVING = "Saving…";
+    // Permissions.
+    MODE = "Mode";
+    MODE_HELP = "{mode} · Shift+Tab or /mode changes it.";
+    REMOVE_RULES_QUESTION = "Remove the {n} rules of {list}?";
+    PROJECT_RULE = "It is the project's rule, so it is read-only here. e \
+     opens .low/settings.toml, where it is kept.";
+    LOCAL_RULE = "It is this project's rule for you alone, so it is \
+     read-only here. s switches to this project's settings for you, where x removes it.";
+    RULES_ADD_UP = "Rules add up across your settings and a trusted project's.";
+    ADD_A_RULE = "Add a rule…";
+    // Projects.
+    STORED_IN_STATE = "trust.toml and projects.toml, in LOW's state folder";
+    COPY_PATH = "Copy the path";
+    // Skills.
+    /// The inspector's name for a skill's `SKILL.md`.
+    FILE = "File";
+    // Usage.
+    LOADING = "◌ Loading";
+    USAGE_EMPTY_NOTE = "The tokens and cost of every request appear here.";
+    CHECK_PRICES = "Check for latest prices";
+    CHECKING_PRICES = "Checking…";
+    PROMPT_CACHING = "Prompt caching";
+    ALL_PROJECTS = "All projects";
+    ALL_MODELS = "All models";
+    ALL_PROVIDERS = "All providers";
+    ALL_KINDS = "All kinds";
+    SORT_BY = "Sort by";
+    LEGEND = "Legend";
+    SAVE_TO = "Save to";
+    PRICE_COPIED = "Copied the price row";
+    LAST_SHOWN = "The last series shown cannot be hidden.";
+    APPROXIMATE = "Approximate";
+    // The screen's lists.
+    /// After a write that failed: Enter on the banner takes it away.
+    DISMISS = "Enter dismisses";
+    // The keys' box.
+    /// The title of the keys' box.
+    KEYS_TITLE = "Keys in Settings";
+    /// What any key does in a box of text.
+    ANY_KEY = "any key closes";
+    // The screen's status line.
+    /// The status line's words while `low doctor`'s report is made.
+    DIAGNOSING = "Making the diagnostics…";
+    /// After the session's question on the status line.
+    ESC_CHAT = "Esc returns to the chat";
 }
 
 #[cfg(test)]

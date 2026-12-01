@@ -1072,7 +1072,8 @@ fn the_outlines_of_the_pages_with_lists_are_the_pages() {
 
 /// Every element of the apps' Providers outline that is not a pointer-only control is on
 /// the terminal's page: the navigation is the terminal's own, the page's title is its
-/// breadcrumb, and "Open config.toml" is `e`.
+/// breadcrumb, "Open config.toml" is `e`, an "About …" button is `i`, and a radio group's
+/// radios are the choices of the terminal's row of the same name.
 #[cfg(feature = "fixtures")]
 #[test]
 fn the_providers_page_has_every_element_of_the_apps_outline() {
@@ -1093,7 +1094,11 @@ fn the_providers_page_has_every_element_of_the_apps_outline() {
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
     {
         let n = name(line);
-        if n == "Providers" || n == "Open config.toml" {
+        if n == "Providers"
+            || n == "Open config.toml"
+            || n.starts_with("About ")
+            || line.trim_start().starts_with("radio ")
+        {
             continue;
         }
         assert!(

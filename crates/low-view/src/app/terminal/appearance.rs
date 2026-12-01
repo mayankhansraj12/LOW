@@ -15,18 +15,11 @@ use crate::words;
 use low_types::Level;
 use std::path::Path;
 
-/// The banner, and the reason every theme is dim, when `NO_COLOR` is set (2.12).
-pub(crate) const NO_COLOR_IS_SET: &str = "NO_COLOR is set: the mono theme is used.";
-/// The inspector of a theme.
-pub(crate) const THEME_HELP: &str = "The terminal and the app share the themes. Moving over a \
-     theme previews it; Enter keeps it.";
-pub(crate) const THEMES_NOTE: &str = "Your own themes are files in the themes folder; a theme \
-     that does not parse is listed with the reason and cannot be chosen.";
-pub(crate) const PREVIEW: &str = "Preview";
-pub(crate) const THEME_KEY: &str = "theme (wins over config.toml [ui] theme)";
-pub(crate) const SHOW_THINKING_HELP: &str = "Ctrl+T switches it in the chat.";
-pub(crate) const REDUCE_MOTION_HELP: &str =
-    "No launch animation and a still working light, here and in the app.";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    NO_COLOR_IS_SET, PREVIEW, REDUCE_MOTION_HELP, SHOW_THINKING_HELP, THEME_HELP, THEME_KEY,
+    THEMES_NOTE,
+};
 
 pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
     let mut out = Vec::new();

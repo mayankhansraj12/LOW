@@ -23,25 +23,13 @@ use low_types::{
 // The words only the terminal's Usage has (plan-tui-settings 3.16)
 // ---------------------------------------------------------------------------------------
 
-pub(crate) const LOADING: &str = "◌ Loading";
-pub(crate) const EMPTY_NOTE: &str = "The tokens and cost of every request appear here.";
-pub(crate) const CHECK_PRICES: &str = "Check for latest prices";
-pub(crate) const CHECKING_PRICES: &str = "Checking…";
-pub(crate) const PROMPT_CACHING: &str = "Prompt caching";
-pub(crate) const FILTERS: &str = "Filters";
-pub(crate) const ALL_PROJECTS: &str = "All projects";
-pub(crate) const ALL_MODELS: &str = "All models";
-pub(crate) const ALL_PROVIDERS: &str = "All providers";
-pub(crate) const ALL_KINDS: &str = "All kinds";
-pub(crate) const SORT_BY: &str = "Sort by";
-pub(crate) const LEGEND: &str = "Legend";
-pub(crate) const SAVE_TO: &str = "Save to";
-pub(crate) const OPEN_IN_TERMINAL: &str =
-    "This terminal shows one session. Resume it with the command.";
-pub(crate) const PRICE_COPIED: &str = "Copied the price row";
+// Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
+pub(crate) use crate::words::{
+    ALL_KINDS, ALL_MODELS, ALL_PROJECTS, ALL_PROVIDERS, APPROXIMATE, CHECK_PRICES, CHECKING_PRICES,
+    FILTERS, LAST_SHOWN, LEGEND, LOADING, ONE_SESSION as OPEN_IN_TERMINAL, PRICE_COPIED,
+    PROMPT_CACHING, SAVE_TO, SORT_BY, USAGE_EMPTY_NOTE as EMPTY_NOTE,
+};
 pub(crate) const PLAN_LIMITS_URL: &str = low_types::CHATGPT_USAGE_URL;
-pub(crate) const LAST_SHOWN: &str = "The last series shown cannot be hidden.";
-pub(crate) const APPROXIMATE: &str = "Approximate";
 
 /// The ranges of the head, in order (`1` to `5`).
 pub const RANGES: [(UsageRange, &str); 5] = [
