@@ -867,6 +867,22 @@ impl LocalHub {
         models.entry(model.to_string()).or_default().adopted = true;
     }
 
+    /// Let go of `model`'s server, ready and started by this hub, for another process of
+    /// this program to adopt (`/app` from the terminal): the hub forgets it, so neither
+    /// its timers nor [`LocalHub::shutdown`] stop it. `false` (and nothing changes) when
+    /// the hub has no such server.
+    pub fn hand_over(&self, model: &str) -> bool {
+        let mut models = self.models.lock().unwrap();
+        let ours = models
+            .get(model)
+            .is_some_and(|e| e.ready() && e.owned() && e.load.is_none());
+        if ours && let Some(mut e) = models.remove(model) {
+            e.cancel_idle();
+            e.cancel_grace();
+        }
+        ours
+    }
+
     /// Give up every start under way and, under `keep_alive = "session"`, stop the
     /// servers this hub owns.
     pub async fn shutdown(&self) {

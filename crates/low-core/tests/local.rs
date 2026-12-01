@@ -720,3 +720,270 @@ async fn a_load_s_stage_share_time_left_and_parts_reach_the_apps() {
     assert!(r.host.stop_local("tiny").await.unwrap());
     r.host.shutdown().await;
 }
+
+// ---------------------------------------------------------------------------------------
+// `low` in a terminal: the session opens on its local model without starting it, and the
+// first message loads it (through a hub of its own, as `/model` does).
+
+struct Term {
+    home: PathBuf,
+    paths: Paths,
+    cfg: Config,
+    fake: Arc<Fake>,
+    dir: PathBuf,
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+async fn term_rig(tag: &str) -> Term {
+    let home = std::env::temp_dir().join(format!("low-term-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(
+        home.join("config/config.toml"),
+        "default_model = \"local/tiny\"\n\n[secrets]\nstore = \"file\"\n\n\
+         [[local.models]]\nid = \"tiny\"\npath = \"/models/tiny.gguf\"\n\n\
+         [[local.models]]\nid = \"other\"\npath = \"/models/other.gguf\"\n",
+    )
+    .unwrap();
+    let h = home.clone();
+    let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+    let cfg = low_core::config::load_user(&paths).unwrap();
+    let port = fake_llama(Arc::new(AtomicU64::new(0))).await;
+    let fake = Arc::new(Fake {
+        paths: paths.clone(),
+        port,
+        starts: AtomicUsize::new(0),
+        stops: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+        load: Mutex::new(Duration::from_millis(50)),
+        fail: Mutex::new(None),
+    });
+    let dir = home.join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    Term {
+        home,
+        paths,
+        cfg,
+        fake,
+        dir,
+    }
+}
+
+/// A session as `low` opens one in a terminal (`interactive::run`).
+struct Opened {
+    models: Arc<low_core::host_models::Standalone>,
+    hub: Arc<low_core::local_hub::LocalHub>,
+    engine: low_core::engine::EngineHandle,
+    snap: low_types::Snapshot,
+    events: mpsc::UnboundedReceiver<low_types::Event>,
+}
+
+async fn open_terminal(
+    t: &Term,
+    model: Option<&str>,
+    resume: Option<low_core::session::LoadedSession>,
+) -> Opened {
+    use low_core::wiring;
+    let (models, hub) =
+        low_core::host_models::standalone_with(t.cfg.clone(), t.paths.clone(), t.fake.clone());
+    let req = wiring::ModelRequest {
+        model: model.map(str::to_string),
+        ..Default::default()
+    };
+    let target = models.open(&req, &|_| {}).await.unwrap();
+    let ec = wiring::engine_config(
+        &wiring::SessionOptions::new(t.dir.clone()),
+        &t.cfg,
+        &t.paths,
+        &target,
+        resume,
+    )
+    .unwrap();
+    let shared = wiring::Shared::new(&t.paths, low_core::secrets::Keys::new(&t.paths));
+    let extras = low_core::engine::Extras {
+        models: Some(models.clone()),
+        local_events: Some(hub.subscribe()),
+        ..wiring::extras(&ec, &shared)
+    };
+    let engine = low_core::engine::spawn_with(ec, extras);
+    let (snap, events) = engine.attach().await.unwrap();
+    let (_, follow) = engine.attach().await.unwrap();
+    models.follow(snap.session.id.clone(), follow);
+    Opened {
+        models,
+        hub,
+        engine,
+        snap,
+        events,
+    }
+}
+
+impl Opened {
+    /// Send `text` and return the answer and the server events said until its turn ended.
+    async fn turn(&mut self, text: &str) -> (String, Vec<ServerEvent>) {
+        use low_types::Event;
+        self.engine.send(Op::user(text));
+        let events = &mut self.events;
+        tokio::time::timeout(PATIENCE, async {
+            let (mut answer, mut server) = (String::new(), Vec::new());
+            loop {
+                match events.recv().await.expect("the session stopped") {
+                    Event::TextDelta { text, .. } => answer.push_str(&text),
+                    Event::Server(e) => server.push(e),
+                    Event::TurnFinished { .. } => return (answer, server),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_terminal_opens_without_starting_its_local_model_and_the_first_message_loads_it() {
+    let t = term_rig("open").await;
+    let mut s = open_terminal(&t, None, None).await;
+    assert_eq!(s.snap.model, ModelRef::new("local", "tiny"));
+    assert!(s.snap.server.is_none(), "not loaded");
+    assert_eq!(s.snap.place, Some(low_types::ModelPlace::Local));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(t.fake.starts(), 0, "opening starts nothing");
+    assert_eq!(s.hub.state("tiny"), LocalState::Stopped);
+
+    let (answer, server) = s.turn("hi").await;
+    assert_eq!(answer, "hello");
+    assert_eq!(t.fake.starts(), 1, "the first message started it");
+    assert!(
+        matches!(server.first(), Some(ServerEvent::Loading { .. })),
+        "{server:?}"
+    );
+    assert!(
+        server.iter().any(|e| matches!(
+            e,
+            ServerEvent::Stage {
+                eta_ms: Some(3_000),
+                ..
+            }
+        )),
+        "the load's stage and time left reach the interface: {server:?}"
+    );
+    assert!(
+        matches!(server.last(), Some(ServerEvent::Ready { ctx: 4096, .. })),
+        "{server:?}"
+    );
+    let (answer, _) = s.turn("again").await;
+    assert_eq!(answer, "hello");
+    assert_eq!(t.fake.starts(), 1, "loaded once");
+
+    // `/model` still moves it, and the other model loads on the next message.
+    s.engine.send(Op::SetModel {
+        model: ModelRef::new("local", "other"),
+    });
+    let (answer, _) = s.turn("and now").await;
+    assert_eq!(answer, "hello");
+    assert_eq!(t.fake.starts(), 2);
+    assert!(matches!(s.hub.state("other"), LocalState::Ready { .. }));
+
+    s.engine.send(Op::Shutdown);
+    s.hub.shutdown().await;
+    assert_eq!(s.hub.state("other"), LocalState::Stopped, "stopped at exit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_terminal_session_is_lazy_too_and_hands_its_server_to_the_app() {
+    let t = term_rig("resume").await;
+    let mut s = open_terminal(&t, Some("local/tiny"), None).await;
+    assert_eq!(
+        s.models.hand_over(),
+        None,
+        "nothing loaded: nothing to hand over"
+    );
+    let (answer, _) = s.turn("hi").await;
+    assert_eq!(answer, "hello");
+    let id = s.snap.session.id.clone();
+    let cwd = PathBuf::from(&s.snap.session.cwd);
+    s.engine.send(Op::Shutdown);
+    s.engine.closed().await;
+    s.hub.shutdown().await;
+    assert_eq!(t.fake.starts(), 1);
+
+    let log = t
+        .paths
+        .sessions_dir()
+        .join(low_core::engine::project_key(&cwd))
+        .join(format!("{}.jsonl", id.0));
+    let loaded = low_core::session::load(&log).unwrap();
+    // `low --resume` opens on the session's own model.
+    let model = loaded.model.clone();
+    let mut s = open_terminal(&t, Some(&model), Some(loaded)).await;
+    assert_eq!(s.snap.session.id, id);
+    assert!(s.snap.server.is_none());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(t.fake.starts(), 1, "resuming starts nothing");
+    let (answer, _) = s.turn("back").await;
+    assert_eq!(answer, "hello");
+    assert_eq!(t.fake.starts(), 2);
+
+    // `/app`: the loaded server goes with the session; the hub no longer stops it.
+    assert_eq!(s.models.hand_over().as_deref(), Some("tiny"));
+    s.engine.send(Op::Shutdown);
+    s.hub.shutdown().await;
+    assert_eq!(
+        t.fake.stops.load(Ordering::SeqCst),
+        1,
+        "only the first run's"
+    );
+    assert!(
+        matches!(s.hub.state("tiny"), LocalState::Ready { owned: false, .. }),
+        "left running for the app"
+    );
+    let _ = t.fake.stop("tiny").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_runs_already_is_used_as_it_is() {
+    let t = term_rig("running").await;
+    // Another process started it: its record is there.
+    let rec = ServerRecord {
+        model_id: "tiny".into(),
+        pid: std::process::id(),
+        port: t.fake.port,
+        api_key: "key".into(),
+        base_url: format!("http://127.0.0.1:{}/v1", t.fake.port),
+        model_path: "/models/tiny.gguf".into(),
+        spec_hash: "fake".into(),
+        log: t.paths.logs_dir().join("fake.log"),
+        started_unix: 1,
+        n_ctx: Some(4096),
+    };
+    std::fs::create_dir_all(t.paths.servers_dir()).unwrap();
+    std::fs::write(
+        t.fake.record_path("tiny"),
+        serde_json::to_string(&rec).unwrap(),
+    )
+    .unwrap();
+    let s = open_terminal(&t, None, None).await;
+    assert!(
+        s.snap
+            .server
+            .as_ref()
+            .is_some_and(|s| s.ready && s.port == t.fake.port),
+        "the session sees it ready: {:?}",
+        s.snap.server
+    );
+    assert_eq!(t.fake.starts(), 0);
+    assert!(matches!(
+        s.hub.state("tiny"),
+        LocalState::Ready { owned: false, .. }
+    ));
+    assert_eq!(s.models.hand_over(), None, "not ours to hand over");
+    s.engine.send(Op::Shutdown);
+    s.hub.shutdown().await;
+    assert_eq!(t.fake.stops.load(Ordering::SeqCst), 0, "left alone");
+}

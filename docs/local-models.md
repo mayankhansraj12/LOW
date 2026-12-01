@@ -165,6 +165,10 @@ sampling settings are described in [config.md](config.md).
 
 ### Servers between sessions
 
+A local model loads when you send the first message, in the terminal (`low`, `low --resume`)
+as in the app; opening a session never starts it, and a server already running for it is
+used as it is. `low -p` loads it at once, since it sends straight away.
+
 A started server keeps running while you use it and is reused by later runs with the same
 settings (it shows in `low local ps`). With `keep_alive = "session"` (the default), LOW
 stops the servers it started when you quit. `"always"` leaves them running, so the next

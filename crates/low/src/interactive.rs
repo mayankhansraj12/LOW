@@ -94,14 +94,16 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         cli.model = project_default_model(&cfg, &paths, &cwd);
     }
 
+    // `/model` moves the session to another model; a local model, the one it opens on
+    // included, loads through a hub of its own when a message needs it (never on open).
+    let (models, hub) = {
+        let _rt = rt.enter();
+        low_core::host_models::standalone(cfg.clone(), paths.clone())
+    };
+    let mocked = mock.is_some();
     let target = match mock {
         Some(target) => target,
-        None => rt.block_on(low_core::wiring::resolve(
-            &cli.model_request(),
-            &cfg,
-            &paths,
-            &crate::local_cmd::progress,
-        ))?,
+        None => rt.block_on(models.open(&cli.model_request(), &crate::local_cmd::progress))?,
     };
     let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
@@ -119,19 +121,26 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
     // One store of attached files, for the engine and `/attach` (plan-attachments 4.3).
     let files = low_core::attach::Store::open(&paths, &cfg.attachments);
-    // `/model` moves the session to another model; those load through a hub of its own.
-    let (handle, hub) = {
+    if mocked {
+        // Ready as made.
+        models.started_on(ec.model_ref.clone());
+    }
+    let handle = {
         let _rt = rt.enter();
-        let (models, hub) =
-            low_core::host_models::standalone(cfg.clone(), paths.clone(), ec.model_ref.clone());
         let extras = engine::Extras {
-            models: Some(models),
+            models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
             files: Some(files.clone()),
             ..low_core::wiring::extras(&ec, &shared)
         };
-        (engine::spawn_with(ec, extras), hub)
+        engine::spawn_with(ec, extras)
     };
+    // The hub hears when a turn uses the local model: an idle server stops between turns,
+    // never during one.
+    if let Some((snap, events)) = rt.block_on(handle.attach()) {
+        let _rt = rt.enter();
+        models.follow(snap.session.id, events);
+    }
 
     let prefs_path = prefs_file(&paths);
     let load_theme = |prefs: &UiPrefs| {
@@ -171,6 +180,11 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                     // Nothing to hand over to: back to the terminal interface.
                     eprintln!("low: found no LOW app; install low-app next to low, or on PATH");
                     continue;
+                }
+                // The server the session's model loaded on, when this process started it,
+                // goes with the session: the app adopts it and does not load it again.
+                if owned.is_none() {
+                    owned = models.hand_over();
                 }
                 break hand_off(rt, &handle, &paths, owned.clone(), app, &app_cmd::Detached).map(
                     |handed| {

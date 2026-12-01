@@ -524,6 +524,11 @@ pub fn load_stage_words(stage: low_types::LoadStage) -> &'static str {
     }
 }
 
+/// An idle session's local model that has no server yet: it loads when a message needs
+/// it, never before (the Mac app's new session says "The model loads when you send your
+/// first message.").
+pub const NOT_LOADED: &str = "Not loaded · the model loads when you send a message";
+
 /// The load sequence's words (ui-spec.md 5.10): "Loading bonsai-2.5-27b · about 9 s left"
 /// when the host knows the time left, else the stage and the time so far ("Loading
 /// bonsai-2.5-27b · reading the model · 3 s"), else only the time so far. `elapsed_secs`

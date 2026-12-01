@@ -1383,10 +1383,33 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
             }
         }
     } else if !st.busy {
-        Line::from(s(
-            "  Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc stop",
-            pal.muted(),
-        ))
+        let keys =
+            "Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc stop";
+        // A local model that has not loaded: it loads with the next message.
+        let local = st.place == Some(low_types::ModelPlace::Local);
+        if local && !st.loaded && st.loading.is_none() {
+            Line::from(s(
+                format!("  {} · {keys}", low_view::format::NOT_LOADED),
+                pal.muted(),
+            ))
+        } else {
+            Line::from(s(format!("  {keys}"), pal.muted()))
+        }
+    } else if let Some(l) = &st.loading {
+        // The session's local model loads (ui-spec.md 5.10): its stage and the time left.
+        let mut text = low_view::format::load_line(
+            &l.model,
+            l.stage,
+            l.eta_ms,
+            st.phase_since.elapsed().as_secs_f64(),
+        );
+        if let (Some(need), Some(budget)) = (l.needed_mib, l.budget_mib) {
+            text += &format!(" · needs {}", low_view::format::memory_of(need, budget));
+        }
+        let mut spans = working_light(app);
+        spans.push(s(text, pal.muted()));
+        spans.push(s("   esc to stop", pal.muted()));
+        Line::from(spans)
     } else {
         let text = match &st.phase {
             Phase::Reading => match &st.reading {

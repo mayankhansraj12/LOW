@@ -243,6 +243,9 @@ pub struct AppState {
     /// The session's local model loads (from `Event::Server`): until it is ready, it
     /// exits, or the turn ends.
     pub loading: Option<Loading>,
+    /// The session's local model has a server ready (the snapshot's, then
+    /// `Event::Server`). A local model that has none loads with the next message.
+    pub loaded: bool,
     /// What keeps the session from going on as it is, for its banner (ui-spec.md 6.11),
     /// from the snapshot and `Event::Problem`.
     pub problem: Option<low_types::SessionProblem>,
@@ -391,6 +394,7 @@ impl AppState {
             shell: None,
             compaction: None,
             loading: None,
+            loaded: snap.server.as_ref().is_some_and(|s| s.ready),
             problem: snap.problem.clone(),
             place: snap.place,
             auto_allowed: snap.auto_allowed,
@@ -1111,6 +1115,8 @@ impl AppState {
                     self.reasoning_control = reasoning_control.clone();
                 }
                 self.place = *place;
+                // Another model: a local one loads with the next message.
+                self.loaded = false;
             }
             Event::Problem(p) => self.problem = p.clone(),
             Event::ReasoningChanged { level } => self.reasoning = *level,
@@ -1242,6 +1248,7 @@ impl AppState {
     fn server(&mut self, e: &ServerEvent) {
         match e {
             ServerEvent::Loading { model } => {
+                self.loaded = false;
                 self.loading = Some(Loading {
                     model: model.clone(),
                     needed_mib: None,
@@ -1260,7 +1267,14 @@ impl AppState {
                     l.budget_mib = Some(*free_mib);
                 }
             }
-            ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => self.loading = None,
+            ServerEvent::Ready { .. } => {
+                self.loading = None;
+                self.loaded = true;
+            }
+            ServerEvent::Exited { .. } => {
+                self.loading = None;
+                self.loaded = false;
+            }
             ServerEvent::Stage {
                 stage,
                 progress,

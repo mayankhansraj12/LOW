@@ -435,20 +435,26 @@ impl ModelsEnv {
     }
 }
 
-/// A [`ModelSource`] for a session outside a host: the terminal `low`, so `/model` can
-/// move it to another model. The model it started on is ready as the caller made it (a
-/// local one's server already runs); the models it moves to load through `hub`, a local
-/// models hub of its own, whose servers the caller stops with [`LocalHub::shutdown`]
-/// when it is done. Call it from inside a tokio runtime.
-pub fn standalone(
+/// A [`ModelSource`] for a session outside a host: the terminal `low`. A local model the
+/// hub serves opens without its server ([`Standalone::open_local`]) and loads through
+/// `hub`, a local models hub of its own, when the session's first message needs it, as
+/// do the models `/model` moves it to; another model is ready as the caller made it
+/// ([`Standalone::started_on`]). The caller stops the hub's servers with
+/// [`LocalHub::shutdown`] when it is done. Call it from inside a tokio runtime.
+pub fn standalone(cfg: Config, paths: Paths) -> (Arc<Standalone>, Arc<LocalHub>) {
+    let starter = Arc::new(crate::local_hub::ManagerStarter::new(paths.clone()));
+    standalone_with(cfg, paths, starter)
+}
+
+/// [`standalone`], with servers started by `starter` (a fake in tests).
+pub fn standalone_with(
     cfg: Config,
     paths: Paths,
-    started_on: ModelRef,
-) -> (Arc<dyn ModelSource>, Arc<LocalHub>) {
+    starter: Arc<dyn crate::local_hub::Starter>,
+) -> (Arc<Standalone>, Arc<LocalHub>) {
     let config = Arc::new(Mutex::new(cfg));
     let source = config.clone();
     let read: ConfigSource = Arc::new(move || source.lock().unwrap().clone());
-    let starter = Arc::new(crate::local_hub::ManagerStarter::new(paths.clone()));
     let hub = LocalHub::new(paths.clone(), read.clone(), starter);
     let keys = Keys::new(&paths);
     let env = Arc::new(ModelsEnv {
@@ -463,17 +469,123 @@ pub fn standalone(
     });
     let models = Standalone {
         inner: HostModels::new(env, None),
-        started_on: Mutex::new(Some(started_on)),
+        started_on: Mutex::new(None),
     };
     (Arc::new(models), hub)
 }
 
-/// [`standalone`]'s source: [`HostModels`], except for the model the session started on
-/// while it is on it.
-struct Standalone {
+/// [`standalone`]'s source: [`HostModels`], except for a model the caller readied while
+/// the session is on it.
+pub struct Standalone {
     inner: HostModels,
     /// The model the caller readied, until the session moves to another.
     started_on: Mutex<Option<ModelRef>>,
+}
+
+impl Standalone {
+    /// The session's model for `req` (or the configured default). A local model the hub
+    /// serves opens without its server ([`Standalone::open_local`]); any other is resolved
+    /// now, `on_server` hearing of a server that starts for it, and is ready as made. A
+    /// local model whose config cannot say what to load (a server another program started
+    /// for a name config.toml does not know) is resolved too, so its server is adopted.
+    pub async fn open(
+        &self,
+        req: &ModelRequest,
+        on_server: wiring::ServerProgress<'_>,
+    ) -> anyhow::Result<Target> {
+        let env = &self.inner.env;
+        let cfg = (env.config)();
+        if let Some(m) = requested(&cfg, req).filter(|m| lazy_local(&cfg, m)) {
+            match self.open_local(&m.model) {
+                Ok(t) => return Ok(t),
+                Err(e) => tracing::debug!("{m} does not open lazily: {e}"),
+            }
+        }
+        let t =
+            wiring::resolve_in(req, &cfg, &env.paths, on_server, &env.keys, &env.chatgpt).await?;
+        let model = t
+            .label
+            .parse()
+            .unwrap_or_else(|_| ModelRef::new("local", t.model.clone()));
+        self.started_on(model);
+        Ok(t)
+    }
+
+    /// The session starts on `model`, which the caller readied (a cloud model, a server
+    /// it runs): there is nothing to do for it until the session moves to another.
+    pub fn started_on(&self, model: ModelRef) {
+        *self.started_on.lock().unwrap() = Some(model);
+    }
+
+    /// The session starts on local model `name`, which the hub serves: its target from
+    /// config alone ([`local_target`]). Nothing starts now; its first message loads it,
+    /// or uses the server that runs for it already.
+    pub fn open_local(&self, name: &str) -> Result<Target, String> {
+        let cfg = (self.inner.env.config)();
+        let (key, target) = local_target(&cfg, &self.inner.env.paths, &self.inner.env.hub, name)?;
+        *self.inner.local.lock().unwrap() = Some(key);
+        Ok(target)
+    }
+
+    /// The hub's key of the session's local model now, if it has one.
+    pub fn local(&self) -> Option<String> {
+        self.inner.local()
+    }
+
+    /// Follow the session's events (an attach of its engine) so the hub knows when a
+    /// turn, or a compaction outside one, uses its local model: an idle server stops
+    /// only between turns. Ends when the engine does.
+    pub fn follow(
+        self: &Arc<Self>,
+        user: UserKey,
+        mut events: tokio::sync::mpsc::UnboundedReceiver<low_types::Event>,
+    ) {
+        use low_types::Event;
+        let me = self.clone();
+        tokio::spawn(async move {
+            let hub = me.inner.env.hub.clone();
+            let mut holding: Option<String> = None;
+            let mut in_turn = false;
+            while let Some(ev) = events.recv().await {
+                let begins = matches!(ev, Event::TurnStarted { .. })
+                    || matches!(&ev, Event::CompactionStarted(c) if !c.in_turn);
+                let ends = matches!(ev, Event::TurnFinished { .. })
+                    || (matches!(ev, Event::CompactionFinished { .. }) && !in_turn);
+                if matches!(ev, Event::TurnStarted { .. }) {
+                    in_turn = true;
+                }
+                if matches!(ev, Event::TurnFinished { .. }) {
+                    in_turn = false;
+                }
+                if begins
+                    && holding.is_none()
+                    && let Some(m) = me.local()
+                {
+                    hub.turn_began(&m, user.clone());
+                    holding = Some(m);
+                }
+                if ends && let Some(m) = holding.take() {
+                    hub.turn_ended(&m, user.clone());
+                }
+            }
+            if let Some(m) = holding {
+                hub.turn_ended(&m, user);
+            }
+        });
+    }
+
+    /// For `/app`: the server of the session's local model, when the hub started it and
+    /// it is ready, under `keep_alive = "session"`. The hub lets go of it (its shutdown
+    /// leaves it running), so the app can adopt it; the caller stops it when the app does
+    /// not take it. `None`: nothing loaded, or not this process's to hand over.
+    pub fn hand_over(&self) -> Option<String> {
+        let cfg = (self.inner.env.config)();
+        if cfg.local.keep_alive != crate::config::KeepAlive::Session {
+            return None;
+        }
+        let key = self.local()?;
+        self.inner.env.hub.hand_over(&key).then_some(key)
+    }
 }
 
 #[async_trait::async_trait]
@@ -1093,7 +1205,8 @@ hide = ["gpt-6.1-sol"]
         )
         .unwrap();
         let tiny = ModelRef::new("local", "tiny");
-        let (source, hub) = standalone(cfg, paths, tiny.clone());
+        let (source, hub) = standalone(cfg, paths);
+        source.started_on(tiny.clone());
         let never = CancellationToken::new();
         let ready = source.ready(&tiny, &|_| {}, &never).await;
         assert!(matches!(ready, Ok(None)), "the caller started it");

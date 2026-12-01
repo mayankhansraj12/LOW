@@ -1589,6 +1589,68 @@ mod tests {
         assert!(!status.contains("cached 17.9K"), "{status}");
     }
 
+    /// A local model that has not loaded says so until a message loads it; the load shows
+    /// its stage and time left, as the apps' load sequence does.
+    #[test]
+    fn a_local_model_not_loaded_says_so_and_its_load_shows_the_time_left() {
+        let mut snap = snapshot();
+        snap.place = Some(low_types::ModelPlace::Local);
+        let mut tui = TuiSession::new(&snap, options());
+        let mut term = Terminal::new(TestBackend::new(140, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains(low_view::format::NOT_LOADED),
+            "{}",
+            screen(&term)
+        );
+
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.apply(&Event::Server(low_types::ServerEvent::Loading {
+            model: "bonsai".into(),
+        }));
+        tui.apply(&Event::Server(low_types::ServerEvent::Stage {
+            stage: low_types::LoadStage::Weights,
+            progress: Some(0.4),
+            eta_ms: Some(3_000),
+        }));
+        term.draw(|f| tui.draw(f)).unwrap();
+        let all = screen(&term);
+        assert!(all.contains("Loading bonsai · about 3 s left"), "{all}");
+        assert!(!all.contains("Not loaded"), "{all}");
+
+        tui.apply(&Event::Server(low_types::ServerEvent::Ready {
+            ctx: 4096,
+            port: 1,
+        }));
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        term.draw(|f| tui.draw(f)).unwrap();
+        let all = screen(&term);
+        assert!(
+            !all.contains("Not loaded") && !all.contains("Loading"),
+            "{all}"
+        );
+
+        // A server that already runs: nothing to say.
+        snap.server = Some(low_types::ServerStatus {
+            model: "bonsai".into(),
+            port: 1,
+            ctx: 4096,
+            ready: true,
+        });
+        let mut tui = TuiSession::new(&snap, options());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(!screen(&term).contains("Not loaded"));
+        // A cloud model: nothing either.
+        snap.server = None;
+        snap.place = Some(low_types::ModelPlace::Cloud);
+        let mut tui = TuiSession::new(&snap, options());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(!screen(&term).contains("Not loaded"));
+    }
+
     /// While a turn runs the activity line shows the working light: the mark's bars with
     /// the dot moving along the lower bar, in accent; the diamond while it waits.
     #[test]

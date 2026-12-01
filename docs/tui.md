@@ -90,6 +90,10 @@ approval or a question waits it is a still `◆` in `warning`. With `LOW_ASCII=1
 turning bar (`| / - \`). It is drawn only while a turn runs, at the 100 ms tick: an idle
 terminal draws nothing.
 
+A local model loads when you send the first message, not when `low` opens: until then the
+activity line says `Not loaded · the model loads when you send a message`, and while it
+loads, its stage and the time left (`Loading bonsai-2.5-27b · about 9 s left`).
+
 After a turn, the status bar gives the share of that turn's prompt that was read from the
 prompt cache: `97 % cached` (rounded down; a local model's reused KV cache counts). Before
 the first turn has finished it shows what the server holds instead, `cached 18K`.
