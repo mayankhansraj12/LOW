@@ -6,15 +6,30 @@ import SwiftUI
 /// per server: its name, chips (`yours` or `this project`, `stdio` or `http`), the state's
 /// words and the Enabled toggle; the command line or URL cut in the middle; what the state
 /// means; the Tools disclosure; and Refresh tools, Set key… or Remove key, and Show log.
-/// The foot says where servers are added.
+/// "Limits" says how many tools and how many tokens of their descriptions a session is
+/// offered, and when an idle server stops. The foot says where servers are added.
 struct McpPage: View {
     let model: SettingsModel
     @State private var mcp: McpModel?
+
+    /// The rows of "Limits", in order.
+    static let limits = SettingsCatalog.rows(in: .mcp)
+        .filter { $0.group == SettingsCatalog.limits }.map(\.id)
 
     var body: some View {
         SettingsNote(McpModel.intro)
         if let mcp {
             McpServers(mcp: mcp, projects: model.projects)
+        }
+        SettingsGroupTitle(SettingsCatalog.limits)
+        Card {
+            ForEach(Array(McpPage.limits.enumerated()), id: \.element) { i, id in
+                if i > 0 { CardDivider() }
+                CatalogRow(model, id)
+            }
+        }
+        if let note = SettingApplies.note(McpPage.limits.compactMap(SettingsCatalog.row)) {
+            SettingsNote(note)
         }
         SettingsNote(McpModel.foot + " See docs/mcp.md.")
             .task {

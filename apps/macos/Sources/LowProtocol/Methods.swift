@@ -426,6 +426,13 @@ public enum RPC {
         public static let name = "permissions.forget_acks"
     }
 
+    /// How many projects have their Allow everything confirmation; runs nothing.
+    public enum PermissionsAcks: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = AcksCount
+        public static let name = "permissions.acks"
+    }
+
     /// One request to LOW's releases page, only when the user asks.
     public enum AppCheckUpdates: RPCMethod {
         public typealias Params = Empty
@@ -559,7 +566,8 @@ public enum RPC {
         RulesCheck.self,
         McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
         SandboxStatus.self, SandboxCheck.self, PermissionsAllowAllInfo.self,
-        PermissionsAckAllowAll.self, PermissionsForgetAcks.self, AppCheckUpdates.self,
+        PermissionsAckAllowAll.self, PermissionsForgetAcks.self, PermissionsAcks.self,
+        AppCheckUpdates.self,
         AppDiagnostics.self,
         UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
         UsageUpdatePrices.self,

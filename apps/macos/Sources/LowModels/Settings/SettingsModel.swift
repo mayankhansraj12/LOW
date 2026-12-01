@@ -49,6 +49,14 @@ import Observation
     /// The last failed write, for the error banner.
     public internal(set) var writeError: String?
 
+    // MARK: Allow everything
+
+    /// How many projects have their Allow everything confirmation (`permissions.acks`),
+    /// once asked.
+    public internal(set) var acks: Int?
+    /// "Forget confirmations" is under way.
+    public internal(set) var forgettingAcks = false
+
     // MARK: Pages
 
     /// The MCP servers page's model, once the page has made one: `mcp_changed` reaches it.
@@ -486,9 +494,14 @@ import Observation
     /// Every row search looks at: the catalog's, the providers', the shortcuts' and the
     /// projects'.
     public var searchRows: [(id: String, section: SettingsSection, words: String)] {
-        var rows = SettingsCatalog.rows.filter { !$0.eguiOnly }.map {
+        var rows = SettingsCatalog.every.filter { !$0.eguiOnly }.map {
             (id: $0.id, section: $0.section, words: $0.words)
         }
+        rows.append(
+            (
+                id: Self.allowEverythingRow, section: .permissions,
+                words: "\(Self.allowEverything) \(Self.forgetConfirmations)"
+            ))
         rows += (accounts + providers).map {
             (id: "provider.\($0.id)", section: .providers, words: $0.name)
         }

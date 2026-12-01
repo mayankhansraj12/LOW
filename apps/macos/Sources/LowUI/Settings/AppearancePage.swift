@@ -3,8 +3,9 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › Appearance (6.4): the theme cards, following the system's light or dark
-/// setting, density, text size, the transcript's width, reasoning, tool steps, code
-/// wrapping, reduced motion and low-memory mode.
+/// setting, density, text size, the transcript's width, reasoning and what it shows, tool
+/// steps, code wrapping, reduced motion, the app's motion and launch animation, and
+/// low-memory mode.
 struct AppearancePage: View {
     let model: SettingsModel
 
@@ -28,11 +29,17 @@ struct AppearancePage: View {
             CardDivider()
             CatalogRow(model, "show_thinking")
             CardDivider()
+            CatalogRow(model, "ui.reasoning")
+            CardDivider()
             CatalogRow(model, "app.tool_steps")
             CardDivider()
             CatalogRow(model, "app.wrap_code")
             CardDivider()
             ReduceMotionRow(model: model)
+            CardDivider()
+            CatalogRow(model, "app.motion")
+            CardDivider()
+            CatalogRow(model, "app.intro")
             CardDivider()
             LowMemoryRow(model: model)
         }

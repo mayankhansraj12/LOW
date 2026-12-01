@@ -117,7 +117,7 @@ struct SettingsContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: Tokens.Space.sp16) {
-                        SettingsHead(section: model.section)
+                        SettingsHead(section: model.section, fileStore: model.fileStore)
                         page
                     }
                     .frame(maxWidth: Tokens.Layout.settingsColumn, alignment: .leading)

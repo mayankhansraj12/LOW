@@ -3,8 +3,10 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › Permissions (6.4): the default mode as radio cards, the OS sandbox (its
-/// switches, its status with "Check again" and its probes), the allow, ask and deny rules (each checked by the host's parser before it is added), the folders LOW may also
-/// write to, and what is always protected.
+/// switches, its status with "Check again" and its probes), the allow, ask and deny rules
+/// (each checked by the host's parser before it is added), the folders LOW may also write
+/// to, Allow everything's confirmations ("Forget confirmations"), and what is always
+/// protected.
 struct PermissionsPage: View {
     let model: SettingsModel
 
@@ -19,6 +21,7 @@ struct PermissionsPage: View {
         RuleCard(model: model, list: "permissions.ask")
         RuleCard(model: model, list: "permissions.deny")
         FoldersGroup(model: model)
+        AllowEverythingGroup(model: model)
         if let row = SettingsCatalog.row("permissions.protected") {
             VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
                 SettingsGroupTitle(row.label)
@@ -225,5 +228,48 @@ private struct SandboxGroup: View {
             }
             .padding(.horizontal, Tokens.Space.sp12)
         }
+    }
+}
+
+/// "Allow everything": in how many projects the mode was confirmed, and "Forget
+/// confirmations", which asks first and is disabled while no project is confirmed. Every
+/// project asks again afterwards; a session in the mode stays in it.
+private struct AllowEverythingGroup: View {
+    let model: SettingsModel
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            SettingsGroupTitle(SettingsModel.allowEverything)
+            Card {
+                SettingsRow(
+                    model.acks == nil
+                        ? SettingsModel.allowEverything : SettingsModel.acksLine(model.acks),
+                    detail: SettingsModel.forgetDetail
+                ) {
+                    LowButton(A11y.forgetConfirmations, isLoading: model.forgettingAcks) {
+                        asking = true
+                    }
+                    .fixedSize()
+                    .disabled(
+                        model.acks == nil || model.forgetReason != nil,
+                        reason: model.forgetReason
+                    )
+                    .confirmationDialog(
+                        SettingsModel.forgetQuestion, isPresented: $asking,
+                        titleVisibility: .visible
+                    ) {
+                        Button(SettingsModel.forgetConfirmations, role: .destructive) {
+                            Task { await model.forgetConfirmations() }
+                        }
+                    } message: {
+                        Text(SettingsModel.forgetDetail)
+                    }
+                }
+            }
+        }
+        .task { await model.loadAcks() }
+        .settingsHighlight(model.isHighlighted(SettingsModel.allowEverythingRow))
+        .id(SettingsModel.allowEverythingRow)
     }
 }

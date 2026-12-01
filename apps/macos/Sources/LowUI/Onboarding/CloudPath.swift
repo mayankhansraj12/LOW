@@ -17,7 +17,10 @@ struct CloudPathView: View {
     let submit: () -> Void
     @Environment(\.look) private var look
 
-    static let help = "Stored in the system keychain. Never written to config.toml."
+    /// The help under the key field, naming the store the key goes to.
+    @MainActor static func help(_ model: OnboardingModel.CloudPath) -> String {
+        SettingsCatalog.keyHelp(fileStore: model.fileStore)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp16) {
@@ -86,7 +89,8 @@ struct CloudPathView: View {
                         onSubmit: submit)
                     test.frame(height: look.size.input)
                 }
-                Text(CloudPathView.help).lowFont(.small).foregroundStyle(look.color(.textMuted))
+                Text(CloudPathView.help(model)).lowFont(.small).foregroundStyle(
+                    look.color(.textMuted))
             }
         }
     }

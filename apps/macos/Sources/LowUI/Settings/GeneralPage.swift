@@ -3,8 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › General (6.4): the default view, what LOW does when it starts, the send key,
-/// notifications, attached files (plan-attachments 7.12), the `low` command and update
-/// checks.
+/// notifications, attached files (plan-attachments 7.12) with the largest file and how long
+/// unused ones are kept, the usage history, the `low` command and update checks.
 struct GeneralPage: View {
     let model: SettingsModel
 
@@ -56,7 +56,15 @@ struct GeneralPage: View {
             CardDivider()
             CatalogRow(model, "attachments.strip_metadata")
             CardDivider()
+            CatalogRow(model, "attachments.max_file_mb")
+            CardDivider()
+            CatalogRow(model, "attachments.keep_days")
+            CardDivider()
             StorageRow(model: model)
+        }
+        SettingsGroupTitle(SettingsCatalog.usageHistory)
+        Card {
+            CatalogRow(model, "usage.record")
         }
         SettingsGroupTitle(GeneralPage.lowCommand)
         Card {

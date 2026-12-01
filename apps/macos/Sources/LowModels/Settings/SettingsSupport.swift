@@ -41,13 +41,17 @@ public struct SettingsHooks {
 public struct SettingsSystem: Sendable {
     public var isSet: @Sendable (String) -> Bool
     public var fileExists: @Sendable (String) -> Bool
+    /// A variable's value, when it is set.
+    public var value: @Sendable (String) -> String?
 
     public init(
         isSet: @escaping @Sendable (String) -> Bool,
-        fileExists: @escaping @Sendable (String) -> Bool
+        fileExists: @escaping @Sendable (String) -> Bool,
+        value: @escaping @Sendable (String) -> String? = { _ in nil }
     ) {
         self.isSet = isSet
         self.fileExists = fileExists
+        self.value = value
     }
 
     /// This process's environment (the host inherits it) and file system.
@@ -55,7 +59,8 @@ public struct SettingsSystem: Sendable {
         isSet: { name in
             !(ProcessInfo.processInfo.environment[name] ?? "").isEmpty
         },
-        fileExists: { FileManager.default.fileExists(atPath: $0) })
+        fileExists: { FileManager.default.fileExists(atPath: $0) },
+        value: { ProcessInfo.processInfo.environment[$0] })
 }
 
 /// A provider's key check (`jobs.start` with `validate_key`), as its row shows it.

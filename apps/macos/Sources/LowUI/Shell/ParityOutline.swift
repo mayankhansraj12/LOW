@@ -540,8 +540,8 @@ public enum ParityOutline {
 
     /// Settings on Providers (6.4), in its own window: the search field and the sections,
     /// then the page: the ChatGPT plan card, a group per provider with its controls, "Add a
-    /// provider" with its tiles (`ProvidersPage.outline`), the defaults and "Open
-    /// config.toml".
+    /// provider" with its tiles (`ProvidersPage.outline`), the defaults, where keys are kept
+    /// and "Open config.toml".
     @MainActor static func settings(_ model: SettingsModel) -> [Line] {
         var out = [Line(depth: 0, role: "text-field", name: SettingsNav.searchName)]
         for section in SettingsSection.allCases {
@@ -555,6 +555,18 @@ public enum ParityOutline {
         for key in ["default_model", "default_effort"] {
             if let row = SettingsCatalog.row(key) {
                 out.append(Line(depth: 0, role: "menu-button", name: row.label))
+            }
+        }
+        // Where keys are kept: the keychain or a private file.
+        if let store = SettingsCatalog.row("secrets.store") {
+            out.append(Line(depth: 0, role: "heading", name: SettingsCatalog.whereKeys))
+            out.append(Line(depth: 0, role: "radio-group", name: store.label))
+            for choice in store.choices {
+                out.append(Line(depth: 1, role: "radio", name: choice.label))
+            }
+            // The rest of its note, behind `info`.
+            if SettingsNoteWords.note(store).more != nil {
+                out.append(Line(depth: 0, role: "button", name: A11y.aboutRow(store.label)))
             }
         }
         if !model.files.isEmpty {

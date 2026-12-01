@@ -107,6 +107,20 @@ struct ProvidersPage: View {
             CardDivider()
             CatalogRow(model, "default_effort")
         }
+        SettingsGroupTitle(SettingsCatalog.whereKeys)
+        Card {
+            SecretStoreRow(model: model)
+                .disabled(model.keychainOff, reason: SettingsModel.keychainOffText)
+        }
+        if model.keychainOff {
+            SettingsNote(SettingsModel.keychainOffText)
+        } else if let note = SettingApplies.note(
+            SettingsCatalog.rows(in: .providers).filter {
+                $0.group == SettingsCatalog.whereKeys
+            })
+        {
+            SettingsNote(note)
+        }
         HStack(spacing: Tokens.Space.sp16) {
             Text(ProvidersPage.savedNote)
                 .lowFont(.small)
@@ -513,9 +527,6 @@ private struct KeyEditor: View {
     let provider: String
     @Environment(\.look) private var look
 
-    /// The help line (the mockup's words).
-    static let help = "Stored in the system keychain. Never written to config.toml."
-
     var body: some View {
         let testing = model.keyTests[provider] == .testing
         let empty = model.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -540,7 +551,9 @@ private struct KeyEditor: View {
                     }
                     .foregroundStyle(look.color(.error))
                 } else {
-                    Text(KeyEditor.help).lowFont(.small).foregroundStyle(look.color(.textMuted))
+                    Text(SettingsCatalog.keyHelp(fileStore: model.fileStore))
+                        .lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
                 }
                 Spacer(minLength: 0)
                 KeyTestView(test: model.keyTests[provider])
@@ -574,7 +587,8 @@ private struct ServerForm: View {
                         "Address", text: binding(\.address),
                         placeholder: "http://10.0.0.5:8000/v1")
                     SecretField(
-                        "API key", text: binding(\.key), help: "Optional. " + KeyEditor.help,
+                        "API key", text: binding(\.key),
+                        help: "Optional. " + SettingsCatalog.keyHelp(fileStore: model.fileStore),
                         error: draft.error)
                     HStack(spacing: Tokens.Space.sp8) {
                         LowButton("Save", variant: .primary, isLoading: draft.isSaving) {
@@ -628,5 +642,48 @@ private struct DefaultModelRow: View {
             }
         }
         return entries
+    }
+}
+
+/// "Keep keys and sign-ins in": the system keychain or a private file (`[secrets] store`).
+/// A change asks first, as keys already saved in the other store are not moved, and takes
+/// effect when LOW restarts.
+private struct SecretStoreRow: View {
+    let model: SettingsModel
+    @State private var asking: JSONValue?
+
+    var body: some View {
+        if let row = SettingsCatalog.row("secrets.store") {
+            let note = SettingsNoteWords.note(row)
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(label: row.label, text: note.more)
+                    Segmented(
+                        row.label,
+                        selection: Binding(
+                            get: { model.current(row) ?? .null },
+                            set: { value in
+                                if value != model.current(row) { asking = value }
+                            }),
+                        segments: row.choices.map { Segment($0.value, $0.label) }
+                    )
+                    .fixedSize()
+                }
+            }
+            .confirmationDialog(
+                asking.map(SettingsModel.storeQuestion) ?? "",
+                isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(asking.map { row.label(of: $0) } ?? "") {
+                    if let value = asking { Task { await model.change(row, to: value) } }
+                    asking = nil
+                }
+            } message: {
+                Text(SettingsModel.storeDetail)
+            }
+            .settingsHighlight(model.isHighlighted(row.id))
+            .id(row.id)
+        }
     }
 }

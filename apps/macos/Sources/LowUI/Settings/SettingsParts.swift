@@ -19,6 +19,8 @@ enum SettingsMetrics {
 /// A page's title in `title` type, and its one or two lines in `ui` `text_muted`, 4 below.
 struct SettingsHead: View {
     let section: SettingsSection
+    /// Keys are kept in credentials.toml, which the Providers intro names.
+    var fileStore = false
     @Environment(\.look) private var look
 
     var body: some View {
@@ -27,7 +29,7 @@ struct SettingsHead: View {
                 .lowFont(.title)
                 .foregroundStyle(look.color(.textStrong))
                 .accessibilityAddTraits(.isHeader)
-            if let intro = section.intro {
+            if let intro = section.intro(fileStore: fileStore) {
                 Text(intro)
                     .lowFont(.ui)
                     .foregroundStyle(look.color(.textMuted))
@@ -263,7 +265,7 @@ extension SettingsModel {
     /// The value of a number row.
     func numberBinding(_ key: String) -> Binding<Int> {
         Binding(
-            get: { self.int(key) ?? 0 },
+            get: { self.int(key) ?? SettingsCatalog.row(key)?.defaultValue?.intValue ?? 0 },
             set: { n in Task { await self.set(key, .number(Double(n))) } })
     }
 }

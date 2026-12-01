@@ -495,6 +495,16 @@ public struct AllowAllInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// How many projects have their Allow everything confirmation (`permissions.acks`):
+/// what Settings › Permissions › "Forget confirmations" says, disabled at 0.
+public struct AcksCount: Codable, Hashable, Sendable {
+    public var count: Int
+
+    public init(count: Int) {
+        self.count = count
+    }
+}
+
 /// The OS sandbox's status (`Hello.sandbox`, `sandbox.status`, `app.event` `sandbox`).
 public struct SandboxStatus: Codable, Hashable, Sendable {
     public var kind: SandboxKind

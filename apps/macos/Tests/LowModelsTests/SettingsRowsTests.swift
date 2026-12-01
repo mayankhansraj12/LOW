@@ -164,12 +164,39 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         // Advanced
         .set("anthropic.fallbacks", .toggle(false), "off"),
     ]
+
+    /// The rows the terminal's round added that the Mac shows too (`SettingsCatalog.added`).
+    static let added: [RowCase] = [
+        .set("attachments.max_file_mb", .value(50), 50),
+        .set("attachments.keep_days", .value(0), 0),
+        .set("usage.record", .toggle(false), false),
+        .set("secrets.store", .choose("A private file"), "file"),
+        .set("local.idle_minutes", .value(0), 0),
+        .set("mcp.max_tools_full", .value(20), 20),
+        .set("mcp.max_tokens_full", .value(4000), 4000),
+        .set("mcp.max_tools_lean", .value(0), 0),
+        .set("mcp.max_tokens_lean", .value(500), 500),
+        .set("mcp.idle_minutes", .value(30), 30),
+        .set("agents.enabled", .toggle(false), false),
+        .set("agents.local", .toggle(true), true),
+        .set("agents.max_steps", .value(40), 40),
+        .set("agents.timeout_secs", .value(600), 600),
+        .set("agents.max_tokens", .value(0), 0),
+        .set(
+            "agents.tools", .act { await $0.addName("ls", to: "agents.tools") },
+            ["bash", "fetch", "glob", "grep", "read", "ls"]),
+        .set(
+            "app.editor", .act { await $0.setText(" code -g {path}:{line} ", for: "app.editor") },
+            "code -g {path}:{line}"),
+    ]
 }
 
 @MainActor
 @Suite("Settings rows write what 6.4 says")
 struct SettingsRowsTests {
-    @Test("changing each row's control sends the stated key and value", arguments: RowCase.all)
+    @Test(
+        "changing each row's control sends the stated key and value",
+        arguments: RowCase.all + RowCase.added)
     func eachRow(_ c: RowCase) async throws {
         let (host, model) = try await SettingsFixture.playing()
         switch c.change {
@@ -199,8 +226,8 @@ struct SettingsRowsTests {
 
     @Test("every row that stores a value is in the table, and the rest store nothing")
     func coverage() {
-        let tested = Set(RowCase.all.map(\.row))
-        for row in SettingsCatalog.rows {
+        let tested = Set((RowCase.all + RowCase.added).map(\.row))
+        for row in SettingsCatalog.every {
             switch row.store {
             case .config, .prefsTheme, .prefsShowThinking:
                 #expect(tested.contains(row.id), "\(row.id) has no case")
@@ -372,6 +399,7 @@ struct SettingsRowsTests {
         case .path: return kind("path")
         case .fact: return kind("fact")
         case .actions: return kind("actions")
+        case .text(let placeholder): return ["kind": "text", "placeholder": .string(placeholder)]
         }
     }
 

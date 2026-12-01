@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › Advanced (6.4): LOW's files, the engine, falling back after a refusal,
-/// diagnostics and setup. The renderer is the egui app's.
+/// diagnostics and setup; then sub-agents and their limits, and the command the Review tab
+/// opens files with. The renderer is the egui app's.
 struct AdvancedPage: View {
     let model: SettingsModel
 
@@ -56,6 +57,24 @@ struct AdvancedPage: View {
                     .disabled(setup == nil, reason: AdvancedPage.setupReason)
             }
         }
+        SettingsGroupTitle(SettingsCatalog.subAgents)
+        Card {
+            CatalogRow(model, "agents.enabled")
+            CardDivider()
+            CatalogRow(model, "agents.local")
+            CardDivider()
+            CatalogRow(model, "agents.max_steps")
+            CardDivider()
+            CatalogRow(model, "agents.timeout_secs")
+            CardDivider()
+            CatalogRow(model, "agents.max_tokens")
+            CardDivider()
+            NamesRow(model: model, id: "agents.tools")
+        }
+        SettingsGroupTitle(SettingsCatalog.review)
+        Card {
+            TextRow(model: model, id: "app.editor")
+        }
     }
 
     private func row(
@@ -89,5 +108,93 @@ private struct SettingsFileRow: View {
                 LowButton("Open") { model.open(file) }
             }
         }
+    }
+}
+
+/// A list of names typed into a field (`agents.tools`): a row per name with a remove
+/// button, then the field and "Add".
+private struct NamesRow: View {
+    let model: SettingsModel
+    let id: String
+    @State private var draft = ""
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let row = SettingsCatalog.row(id), let key = row.key {
+            let names = model.list(key)
+            VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                Text(row.label).lowFont(.uiMedium).foregroundStyle(look.color(.text))
+                if let detail = row.detail {
+                    Text(detail).lowFont(.small).foregroundStyle(look.color(.textMuted))
+                }
+                ForEach(names, id: \.self) { name in
+                    HStack(spacing: Tokens.Space.sp8) {
+                        Text(name)
+                            .lowFont(.codeSmall)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        IconButton(.trash, name: "Remove \(name)", size: .small) {
+                            Task { await model.removeName(name, from: key) }
+                        }
+                    }
+                    .frame(minHeight: look.scaled(SettingsMetrics.ruleRow))
+                }
+                HStack(spacing: Tokens.Space.sp8) {
+                    LowField(
+                        name: "New name, \(row.label)", text: $draft, size: .small, onSubmit: add)
+                    LowButton("Add", action: add)
+                        .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(.vertical, Tokens.Space.sp8)
+            .padding(.horizontal, Tokens.Space.sp12)
+            .settingsHighlight(model.isHighlighted(id))
+            .id(id)
+        }
+    }
+
+    private func add() {
+        let name = draft
+        draft = ""
+        if let key = SettingsCatalog.row(id)?.key {
+            Task { await model.addName(name, to: key) }
+        }
+    }
+}
+
+/// A line of text (`app.editor`): written when Return is pressed or the field loses focus;
+/// an empty one takes the key out of config.toml and means the placeholder.
+private struct TextRow: View {
+    let model: SettingsModel
+    let id: String
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let row = SettingsCatalog.row(id), let key = row.key,
+            case .text(let placeholder) = row.control
+        {
+            let note = SettingsNoteWords.note(row)
+            SettingsRow(row.label, detail: note.line) {
+                HStack(spacing: Tokens.Space.sp8) {
+                    SettingsInfo(label: row.label, text: note.more)
+                    LowField(
+                        name: row.label, text: $text, placeholder: placeholder, size: .small,
+                        onSubmit: { write(key) }
+                    )
+                    .focused($focused)
+                    .frame(width: LowPicker.width)
+                }
+            }
+            .onAppear { text = model.string(key) ?? "" }
+            .onChange(of: focused) { _, now in
+                if !now { write(key) }
+            }
+            .settingsHighlight(model.isHighlighted(id))
+            .id(id)
+        }
+    }
+
+    private func write(_ key: String) {
+        Task { await model.setText(text, for: key) }
     }
 }

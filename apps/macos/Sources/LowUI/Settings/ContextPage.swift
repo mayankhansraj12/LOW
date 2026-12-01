@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// Settings › Context (6.4): compaction, the warning and compaction points, how long a tool
-/// result may be, the largest window for cloud models, the memory files and their budgets.
+/// result may be, the largest window for cloud models, the memory files and their budgets,
+/// the prompt cache's lifetimes, the narration reminder and the skills.
 struct ContextPage: View {
     let model: SettingsModel
 
@@ -27,6 +28,17 @@ struct ContextPage: View {
             MemoryFilesRow(model: model)
             CardDivider()
             MemoryBudgetRow(model: model)
+        }
+        if let group = SettingsCatalog.row("cache.stable_ttl")?.group {
+            SettingsGroupTitle(group)
+        }
+        Card {
+            CatalogRow(model, "cache.stable_ttl")
+            CardDivider()
+            CatalogRow(model, "cache.tail_ttl")
+        }
+        Card {
+            CatalogRow(model, "agent.narrate")
         }
         SkillsCard(model: model)
     }

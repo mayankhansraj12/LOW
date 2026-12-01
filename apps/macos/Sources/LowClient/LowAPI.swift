@@ -391,6 +391,11 @@ extension LowClient {
         _ = try await call(RPC.PermissionsForgetAcks.self)
     }
 
+    /// How many projects have their Allow everything confirmation.
+    public func acksCount() async throws -> Int {
+        try await call(RPC.PermissionsAcks.self).count
+    }
+
     /// Ask LOW's releases page for the latest version (one request).
     public func checkUpdates() async throws -> UpdateInfo {
         try await call(RPC.AppCheckUpdates.self)

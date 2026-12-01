@@ -4,14 +4,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Settings › Local models (6.4): the llama-server program, keeping models loaded, the
-/// port, memory kept free, the models folder and the Hugging Face token; then "Open the
-/// model manager".
+/// port, memory kept free, when an idle model stops, the models folder and the Hugging Face
+/// token; then "Open the model manager".
 struct LocalModelsPage: View {
     let model: SettingsModel
 
     /// Why "Open the model manager" cannot run: the app gave Settings no way to reach the
     /// main window.
     static let managerReason = "The model manager opens in the main window."
+
+    /// The rows that apply the next time a model loads, which the note under the card says.
+    static let loading = [
+        "local.server_binary", "local.keep_alive", "local.port", "local.gpu_headroom_mib",
+        "local.idle_minutes",
+    ]
 
     var body: some View {
         Card {
@@ -23,9 +29,14 @@ struct LocalModelsPage: View {
             CardDivider()
             CatalogRow(model, "local.gpu_headroom_mib")
             CardDivider()
+            CatalogRow(model, "local.idle_minutes")
+            CardDivider()
             ModelsFolderRow(model: model)
             CardDivider()
             HFTokenRow(model: model)
+        }
+        if let note = SettingApplies.note(LocalModelsPage.loading.compactMap(SettingsCatalog.row)) {
+            SettingsNote(note)
         }
         let open = model.hooks.openModelManager
         LowButton("Open the model manager") { open?() }

@@ -120,6 +120,17 @@ extension OnboardingModel {
             }
         }
 
+        /// Keys go to credentials.toml: a key the host has is kept there, or `LOW_KEYCHAIN`
+        /// turns the keychain off for the host this app starts. Before any key is saved, a
+        /// `[secrets] store = "file"` cannot be told from here, so the help names the
+        /// keychain.
+        public var fileStore: Bool {
+            if saved.values.contains(where: { $0.source == .file }) { return true }
+            let off = ["off", "0", "no", "false", "file"]
+            return SettingsSystem.live.value("LOW_KEYCHAIN").map { off.contains($0.lowercased()) }
+                ?? false
+        }
+
         /// What replaces the key field when a key is found: "Using ANTHROPIC_API_KEY from
         /// your environment".
         public var savedKeyText: String? {

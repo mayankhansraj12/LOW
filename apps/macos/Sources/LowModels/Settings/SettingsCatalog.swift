@@ -58,12 +58,11 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Senda
     }
 
     /// The lines under the page's title. The specification words them for Providers only
-    /// (its mockup); the other pages start with their first card.
-    public var intro: String? {
+    /// (its mockup); the other pages start with their first card. They name the store keys
+    /// are kept in: the system keychain, or credentials.toml with `[secrets] store = "file"`.
+    public func intro(fileStore: Bool) -> String? {
         switch self {
-        case .providers:
-            "Where models come from. Keys are kept in the system keychain or read from your "
-                + "environment, never from config.toml."
+        case .providers: SettingsCatalog.providersIntro(fileStore: fileStore)
         default: nil
         }
     }
@@ -117,6 +116,8 @@ public enum SettingControl: Hashable, Sendable {
     case fact
     /// Buttons only.
     case actions
+    /// A line of text, with what an empty one means (`app.editor`).
+    case text(placeholder: String)
 
     /// A toggle storing `true` or `false`.
     public static let bool = SettingControl.toggle(on: true, off: false)
@@ -153,13 +154,17 @@ public struct SettingRow: Identifiable, Hashable, Sendable {
     /// What the control shows while config.toml leaves the key out, when that is not off
     /// or empty: the schema's default, as `settings.get` does not write defaults.
     public var defaultValue: JSONValue?
+    /// When a change of it reaches a session.
+    public var applies: SettingApplies
 
     public init(
         _ id: String, _ section: SettingsSection, group: String? = nil, label: String,
         detail: String? = nil, control: SettingControl, store: SettingStore,
-        eguiOnly: Bool = false, defaultValue: JSONValue? = nil
+        eguiOnly: Bool = false, defaultValue: JSONValue? = nil,
+        applies: SettingApplies = .newSessions
     ) {
         self.defaultValue = defaultValue
+        self.applies = applies
         self.id = id
         self.section = section
         self.group = group
@@ -192,10 +197,14 @@ public struct SettingRow: Identifiable, Hashable, Sendable {
 
 /// The rows of 6.4 that do not come from the host.
 public enum SettingsCatalog {
-    /// Every row, in page order.
+    /// Every row of `settings-rows.json` (`low_view`'s `ROWS`), in page order.
     public static let rows: [SettingRow] =
         general + appearance + providers + localModels + permissions + context + advanced
         + about
+
+    /// Every row the Mac has: `rows`, then the rows the terminal's round added that the apps
+    /// show too (`added`).
+    public static let every: [SettingRow] = rows + added
 
     /// A row by its id.
     public static func row(_ id: String) -> SettingRow? {
@@ -204,10 +213,26 @@ public enum SettingsCatalog {
 
     /// The rows of one section, in page order. The egui app's own rows are left out.
     public static func rows(in section: SettingsSection) -> [SettingRow] {
-        rows.filter { $0.section == section && !$0.eguiOnly }
+        every.filter { $0.section == section && !$0.eguiOnly }
     }
 
-    private static let index = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    private static let index = Dictionary(uniqueKeysWithValues: every.map { ($0.id, $0) })
+
+    /// The intro of Providers, naming the store keys are kept in.
+    public static func providersIntro(fileStore: Bool) -> String {
+        fileStore
+            ? "Where models come from. Keys are kept in credentials.toml, readable only by you, "
+                + "or read from your environment, never in config.toml."
+            : "Where models come from. Keys are kept in the system keychain or read from your "
+                + "environment, never from config.toml."
+    }
+
+    /// The line under a key's field, naming the store the key goes to.
+    public static func keyHelp(fileStore: Bool) -> String {
+        fileStore
+            ? "Stored in credentials.toml, readable only by you. Never written to config.toml."
+            : "Stored in the system keychain. Never written to config.toml."
+    }
 
     /// The sentence under "Default view" (6.2: the terminal view's limits).
     public static let terminalLimits =
@@ -232,43 +257,44 @@ public enum SettingsCatalog {
             control: .segmented([
                 SettingChoice("rich", "Rich"), SettingChoice("terminal", "Terminal"),
             ]),
-            store: .config("app.default_view")),
+            store: .config("app.default_view"), applies: .app),
         SettingRow(
             "app.on_start", .general, label: "When LOW starts",
             control: .picker([
                 SettingChoice("reopen", "Reopen the last sessions"),
                 SettingChoice("new", "Start with a new session"),
             ]),
-            store: .config("app.on_start")),
+            store: .config("app.on_start"), applies: .app),
         // Web search for cloud models (plan-frontier 3.3).
         SettingRow(
             "tools.web_search", .general, label: "Let cloud models search the web",
             detail: "Each search asks first unless you allow it. Local models never search.",
-            control: .bool, store: .config("tools.web_search"), defaultValue: true),
+            control: .bool, store: .config("tools.web_search"), defaultValue: true,
+            applies: .nextContext),
         // macOS writes keys as symbols (9.2): Enter is ↩ and Mod+Enter ⌘↩.
         SettingRow(
             "app.send_key", .general, label: "Send with",
             control: .segmented([SettingChoice("enter", "↩"), SettingChoice("mod_enter", "⌘↩")]),
-            store: .config("app.send_key")),
+            store: .config("app.send_key"), applies: .app),
         SettingRow(
             "app.notify.finished", .general, label: "Notify when a session finishes",
-            control: .bool, store: .config("app.notify.finished")),
+            control: .bool, store: .config("app.notify.finished"), applies: .app),
         SettingRow(
             "app.notify.needs_user", .general,
             label: "Notify when a session needs approval or asks", control: .bool,
-            store: .config("app.notify.needs_user")),
+            store: .config("app.notify.needs_user"), applies: .app),
         SettingRow(
             "app.notify.failed", .general, label: "Notify when a session fails", control: .bool,
-            store: .config("app.notify.failed")),
+            store: .config("app.notify.failed"), applies: .app),
         SettingRow(
             "app.notify.downloads", .general, label: "Notify when a download finishes",
-            control: .bool, store: .config("app.notify.downloads")),
+            control: .bool, store: .config("app.notify.downloads"), applies: .app),
         SettingRow(
             "app.notify.background_only", .general, label: "Only when LOW is in the background",
-            control: .bool, store: .config("app.notify.background_only")),
+            control: .bool, store: .config("app.notify.background_only"), applies: .app),
         SettingRow(
             "app.notify.sound", .general, label: "Play a sound", control: .bool,
-            store: .config("app.notify.sound")),
+            store: .config("app.notify.sound"), applies: .app),
         // Attached files (plan-attachments 7.12).
         SettingRow(
             "attachments.image_detail", .general, group: "Attached files", label: "Image detail",
@@ -290,7 +316,7 @@ public enum SettingsCatalog {
         SettingRow(
             "attachments.strip_metadata", .general, group: "Attached files",
             label: "Remove location and camera details from images", control: .bool,
-            store: .config("attachments.strip_metadata"), defaultValue: true),
+            store: .config("attachments.strip_metadata"), defaultValue: true, applies: .restart),
         SettingRow(
             "attachments.storage", .general, group: "Attached files", label: "Storage",
             control: .actions, store: .none),
@@ -307,77 +333,78 @@ public enum SettingsCatalog {
 
     static let appearance: [SettingRow] = [
         SettingRow(
-            "theme", .appearance, label: "Theme", control: .themes, store: .prefsTheme),
+            "theme", .appearance, label: "Theme", control: .themes, store: .prefsTheme,
+            applies: .now),
         SettingRow(
             "ui.follow_system", .appearance, label: "Follow the system's light or dark setting",
-            control: .bool, store: .config("ui.follow_system")),
+            control: .bool, store: .config("ui.follow_system"), applies: .app),
         SettingRow(
             "ui.theme_light", .appearance, label: "Light theme", control: .themePicker,
-            store: .config("ui.theme_light")),
+            store: .config("ui.theme_light"), applies: .app),
         SettingRow(
             "ui.theme_dark", .appearance, label: "Dark theme", control: .themePicker,
-            store: .config("ui.theme_dark")),
+            store: .config("ui.theme_dark"), applies: .app),
         SettingRow(
             "app.density", .appearance, label: "Density",
             control: .segmented([
                 SettingChoice("comfortable", "Comfortable"), SettingChoice("compact", "Compact"),
             ]),
-            store: .config("app.density")),
+            store: .config("app.density"), applies: .app),
         SettingRow(
             "app.text_scale", .appearance, label: "Text size",
             control: .segmented(
                 [85, 92, 100, 110, 125, 150].map { SettingChoice(.number(Double($0)), "\($0) %") }),
-            store: .config("app.text_scale")),
+            store: .config("app.text_scale"), applies: .app),
         SettingRow(
             "app.wide_transcript", .appearance, label: "Wide transcript",
             detail: "A transcript column 960 points wide instead of 760.", control: .bool,
-            store: .config("app.wide_transcript")),
+            store: .config("app.wide_transcript"), applies: .app),
         SettingRow(
             "show_thinking", .appearance, label: "Show reasoning", control: .bool,
-            store: .prefsShowThinking),
+            store: .prefsShowThinking, applies: .now),
         SettingRow(
             "ui.reasoning", .appearance, label: "What reasoning shows", detail: reasoningHelp,
             control: .picker([
                 SettingChoice("notes", "Progress notes"), SettingChoice("summaries", "Summaries"),
                 SettingChoice("off", "Nothing"),
             ]),
-            store: .config("ui.reasoning")),
+            store: .config("ui.reasoning"), applies: .nextContext),
         SettingRow(
             "app.tool_steps", .appearance, label: "Tool steps",
             control: .picker([
                 SettingChoice("grouped", "Steps"), SettingChoice("each", "Each on its own row"),
                 SettingChoice("open", "Open"),
             ]),
-            store: .config("app.tool_steps")),
+            store: .config("app.tool_steps"), applies: .app),
         SettingRow(
             "app.wrap_code", .appearance, label: "Wrap code", control: .bool,
-            store: .config("app.wrap_code")),
+            store: .config("app.wrap_code"), applies: .app),
         // On macOS the system's setting decides (9.2), shown as a fact; the key is the
         // egui app's.
         SettingRow(
             "app.reduce_motion", .appearance, label: "Reduce motion", control: .fact,
-            store: .none),
+            store: .none, applies: .now),
         SettingRow(
             "app.motion", .appearance, label: "Motion",
             control: .picker([
                 SettingChoice("auto", "Automatic"), SettingChoice("full", "Full"),
                 SettingChoice("balanced", "Balanced"), SettingChoice("reduced", "Reduced"),
             ]),
-            store: .config("app.motion")),
+            store: .config("app.motion"), applies: .app),
         SettingRow(
             "app.intro", .appearance, label: "Launch animation",
             control: .picker([
                 SettingChoice("always", "Every launch"), SettingChoice("once", "Once"),
                 SettingChoice("never", "Never"),
             ]),
-            store: .config("app.intro")),
+            store: .config("app.intro"), applies: .app),
         SettingRow(
             "app.low_memory", .appearance, label: "Low-memory mode", detail: lowMemoryEffect,
             control: .picker([
                 SettingChoice("auto", "Automatic"), SettingChoice("on", "On"),
                 SettingChoice("off", "Off"),
             ]),
-            store: .config("app.low_memory")),
+            store: .config("app.low_memory"), applies: .app),
     ]
 
     // MARK: - Providers
@@ -404,20 +431,21 @@ public enum SettingsCatalog {
     static let localModels: [SettingRow] = [
         SettingRow(
             "local.server_binary", .localModels, label: "llama-server program", control: .path,
-            store: .config("local.server_binary")),
+            store: .config("local.server_binary"), applies: .nextLoad),
         SettingRow(
             "local.keep_alive", .localModels, label: "Keep models loaded",
             control: .picker([
                 SettingChoice("session", "Until LOW quits"), SettingChoice("always", "Always"),
             ]),
-            store: .config("local.keep_alive")),
+            store: .config("local.keep_alive"), applies: .nextLoad),
         SettingRow(
             "local.port", .localModels, label: "Port",
-            control: .automaticOrNumber(range: 1...65_535), store: .config("local.port")),
+            control: .automaticOrNumber(range: 1...65_535), store: .config("local.port"),
+            applies: .nextLoad),
         SettingRow(
             "local.gpu_headroom_mib", .localModels, label: "Memory kept free for the system",
             control: .number(unit: "MiB", range: u32),
-            store: .config("local.gpu_headroom_mib")),
+            store: .config("local.gpu_headroom_mib"), applies: .nextLoad),
         SettingRow(
             "local.models_folder", .localModels, label: "Models folder", control: .actions,
             store: .none),
@@ -460,17 +488,17 @@ public enum SettingsCatalog {
             store: .none),
         SettingRow(
             "permissions.allow", .permissions, group: "Rules", label: "Allow", control: .rules,
-            store: .config("permissions.allow")),
+            store: .config("permissions.allow"), applies: .now),
         SettingRow(
             "permissions.ask", .permissions, group: "Rules", label: "Ask first", control: .rules,
-            store: .config("permissions.ask")),
+            store: .config("permissions.ask"), applies: .now),
         SettingRow(
             "permissions.deny", .permissions, group: "Rules", label: "Deny", control: .rules,
-            store: .config("permissions.deny")),
+            store: .config("permissions.deny"), applies: .now),
         SettingRow(
             "permissions.add_dirs", .permissions, group: "Folders LOW may also write to",
             label: "Folders LOW may also write to", control: .folders,
-            store: .config("permissions.add_dirs")),
+            store: .config("permissions.add_dirs"), applies: .now),
         SettingRow(
             "permissions.protected", .permissions, group: "Always protected",
             label: "Always protected",
@@ -499,54 +527,57 @@ public enum SettingsCatalog {
         SettingRow(
             "context.auto_compact", .context, label: "Compact automatically",
             detail: "Off: LOW only suggests it.", control: .bool,
-            store: .config("context.auto_compact")),
+            store: .config("context.auto_compact"), applies: .now),
         SettingRow(
             "context.warn_pct", .context, label: "Warn at",
-            control: .number(unit: "%", range: percent), store: .config("context.warn_pct")),
+            control: .number(unit: "%", range: percent), store: .config("context.warn_pct"),
+            applies: .now),
         SettingRow(
             "context.compact_pct_local", .context, label: "Compact at, local models",
             control: .number(unit: "%", range: percent),
-            store: .config("context.compact_pct_local")),
+            store: .config("context.compact_pct_local"), applies: .now),
         SettingRow(
             "context.compact_pct_cloud", .context, label: "Compact at, cloud models",
             control: .number(unit: "%", range: percent),
-            store: .config("context.compact_pct_cloud")),
+            store: .config("context.compact_pct_cloud"), applies: .now),
         SettingRow(
             "context.max_read_secs_per_result", .context,
             label: "Longest tool result, local models",
             detail: "Output is cut to what the model reads in this time, between 600 and 4,000 "
                 + "tokens. The rest is saved to a file the model can page through.",
             control: .number(unit: "s", range: u32),
-            store: .config("context.max_read_secs_per_result")),
+            store: .config("context.max_read_secs_per_result"), applies: .now),
         SettingRow(
             "context.cloud_result_cap", .context, label: "Longest tool result, cloud models",
             control: .number(unit: "tokens", range: u32),
-            store: .config("context.cloud_result_cap")),
+            store: .config("context.cloud_result_cap"), applies: .now),
         SettingRow(
             "context.cloud_max_tokens", .context, label: "Largest window for cloud models",
             control: .number(unit: "tokens", range: u32),
-            store: .config("context.cloud_max_tokens")),
+            store: .config("context.cloud_max_tokens"), applies: .now),
         SettingRow(
             "memory.files", .context, label: "Memory files", control: .names,
-            store: .config("memory.files")),
+            store: .config("memory.files"), applies: .nextContext),
         SettingRow(
             "memory.budget_local", .context, label: "Memory budget, local",
-            control: .number(unit: "tokens", range: u32), store: .config("memory.budget_local")),
+            control: .number(unit: "tokens", range: u32), store: .config("memory.budget_local"),
+            applies: .nextContext),
         SettingRow(
             "memory.budget_cloud", .context, label: "Memory budget, cloud",
-            control: .number(unit: "tokens", range: u32), store: .config("memory.budget_cloud")),
+            control: .number(unit: "tokens", range: u32), store: .config("memory.budget_cloud"),
+            applies: .nextContext),
         SettingRow(
             "cache.stable_ttl", .context, group: "Prompt cache",
             label: "Keep the instructions cached for", detail: cacheHelp,
-            control: .picker(ttlChoices), store: .config("cache.stable_ttl")),
+            control: .picker(ttlChoices), store: .config("cache.stable_ttl"), applies: .nextContext),
         SettingRow(
             "cache.tail_ttl", .context, group: "Prompt cache",
             label: "Keep the conversation cached for", control: .picker(ttlChoices),
-            store: .config("cache.tail_ttl")),
+            store: .config("cache.tail_ttl"), applies: .nextContext),
         SettingRow(
             "agent.narrate", .context, label: "Remind the model to say what it is doing",
             detail: narrateHelp, control: .toggle(on: "on", off: "off"),
-            store: .config("agent.narrate")),
+            store: .config("agent.narrate"), applies: .now),
     ]
 
     /// `[cache]`'s lifetimes.
@@ -576,7 +607,7 @@ public enum SettingsCatalog {
                 SettingChoice("auto", "Automatic"), SettingChoice("opengl", "OpenGL"),
                 SettingChoice("wgpu", "wgpu"),
             ]),
-            store: .unavailable("the renderer"), eguiOnly: true),
+            store: .unavailable("the renderer"), eguiOnly: true, applies: .restart),
         SettingRow(
             "advanced.files", .advanced, label: "Files", control: .actions, store: .none),
         SettingRow(
@@ -590,6 +621,111 @@ public enum SettingsCatalog {
             store: .none),
         SettingRow(
             "advanced.setup", .advanced, label: "Setup", control: .actions, store: .none),
+    ]
+
+    // MARK: - Added by the terminal's round
+
+    /// The groups the added rows sit in.
+    public static let usageHistory = "Usage history"
+    public static let whereKeys = "Where keys are kept"
+    public static let limits = "Limits"
+    public static let subAgents = "Sub-agents"
+    public static let review = "Review"
+
+    /// The rows the terminal's settings round added for keys no app had a control for
+    /// (plan-tui-settings 1.5) that the apps show too: `low_view`'s `ROWS_TERMINAL` whose
+    /// `shows` is not the terminal alone, checked against `settings-terminal.json`. The
+    /// terminal's own (what plain `low` opens, its mouse, its launch) are left out.
+    public static let added: [SettingRow] = [
+        SettingRow(
+            "attachments.max_file_mb", .general, group: "Attached files", label: "Largest file",
+            detail: "The largest file LOW attaches.", control: .number(unit: "MB", range: 1...1024),
+            store: .config("attachments.max_file_mb"), defaultValue: 30, applies: .restart),
+        SettingRow(
+            "attachments.keep_days", .general, group: "Attached files",
+            label: "Remove unused files after",
+            detail: "Files no chat uses are removed after this long, once a day while LOW is "
+                + "idle.",
+            control: .number(unit: "days", range: 0...3650),
+            store: .config("attachments.keep_days"), defaultValue: 7, applies: .restart),
+        SettingRow(
+            "usage.record", .general, group: usageHistory, label: "Keep the usage history",
+            detail: "Every request's tokens and cost, kept on this computer. Off: the history "
+                + "stops; each session's own log still keeps its requests.",
+            control: .bool, store: .config("usage.record"), defaultValue: true, applies: .now),
+        SettingRow(
+            "secrets.store", .providers, group: whereKeys, label: "Keep keys and sign-ins in",
+            detail: "The keychain may ask for your password. The file is credentials.toml in "
+                + "LOW's config folder, readable only by you.",
+            control: .segmented([
+                SettingChoice("keychain", "The system keychain"),
+                SettingChoice("file", "A private file"),
+            ]),
+            store: .config("secrets.store"), defaultValue: "keychain", applies: .restart),
+        SettingRow(
+            "local.idle_minutes", .localModels, label: "Stop an idle model after",
+            detail: "A model LOW started stops after this long without a turn.",
+            control: .number(unit: "min", range: 0...1440), store: .config("local.idle_minutes"),
+            defaultValue: 15, applies: .nextLoad),
+        SettingRow(
+            "mcp.max_tools_full", .mcp, group: limits, label: "Most tools offered to cloud models",
+            detail: "Tools beyond the limit are left out, and each server's block says how many "
+                + "are offered.",
+            control: .number(unit: "", range: 0...500), store: .config("mcp.max_tools_full"),
+            defaultValue: 40),
+        SettingRow(
+            "mcp.max_tokens_full", .mcp, group: limits,
+            label: "Most tokens for their descriptions, cloud models",
+            detail: "What the tools' descriptions may add to every prompt.",
+            control: .number(unit: "tokens", range: u32), store: .config("mcp.max_tokens_full"),
+            defaultValue: 6000),
+        SettingRow(
+            "mcp.max_tools_lean", .mcp, group: limits, label: "Most tools offered to local models",
+            control: .number(unit: "", range: 0...500), store: .config("mcp.max_tools_lean"),
+            defaultValue: 8),
+        SettingRow(
+            "mcp.max_tokens_lean", .mcp, group: limits,
+            label: "Most tokens for their descriptions, local models",
+            control: .number(unit: "tokens", range: u32), store: .config("mcp.max_tokens_lean"),
+            defaultValue: 1000),
+        SettingRow(
+            "mcp.idle_minutes", .mcp, group: limits, label: "Stop an idle server after",
+            detail: "A server with no call for this long is stopped; the next call starts it "
+                + "again.",
+            control: .number(unit: "min", range: 1...1440), store: .config("mcp.idle_minutes"),
+            defaultValue: 10),
+        SettingRow(
+            "agents.enabled", .advanced, group: subAgents, label: "Let the model start sub-agents",
+            detail: "The task tool runs a read-only sub-agent with limits of its own.",
+            control: .bool, store: .config("agents.enabled"), defaultValue: true,
+            applies: .nextContext),
+        SettingRow(
+            "agents.local", .advanced, group: subAgents, label: "Also for local models",
+            detail: "Off, because a sub-agent would push the conversation out of a local "
+                + "server's cache.",
+            control: .bool, store: .config("agents.local"), applies: .nextContext),
+        SettingRow(
+            "agents.max_steps", .advanced, group: subAgents, label: "Most steps",
+            control: .number(unit: "", range: 1...500), store: .config("agents.max_steps"),
+            defaultValue: 25, applies: .now),
+        SettingRow(
+            "agents.timeout_secs", .advanced, group: subAgents, label: "Time limit",
+            control: .number(unit: "s", range: 10...86_400), store: .config("agents.timeout_secs"),
+            defaultValue: 900, applies: .now),
+        SettingRow(
+            "agents.max_tokens", .advanced, group: subAgents, label: "Most input tokens",
+            detail: "Over the sub-agent's whole run.", control: .number(unit: "tokens", range: u32),
+            store: .config("agents.max_tokens"), defaultValue: 300_000, applies: .now),
+        SettingRow(
+            "agents.tools", .advanced, group: subAgents, label: "Tools",
+            detail: "The built-in tools a sub-agent gets.", control: .names,
+            store: .config("agents.tools"), applies: .now),
+        SettingRow(
+            "app.editor", .advanced, group: review, label: "Open files with",
+            detail: "The command the Review tab runs to open a file at a line: code -g "
+                + "{path}:{line}. Empty: the system's default application.",
+            control: .text(placeholder: "the system's default"), store: .config("app.editor"),
+            applies: .app),
     ]
 
     // MARK: - About
