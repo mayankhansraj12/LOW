@@ -470,6 +470,7 @@ pub fn standalone_with(
     let models = Standalone {
         inner: HostModels::new(env, None),
         started_on: Mutex::new(None),
+        config,
     };
     (Arc::new(models), hub)
 }
@@ -480,6 +481,8 @@ pub struct Standalone {
     inner: HostModels,
     /// The model the caller readied, until the session moves to another.
     started_on: Mutex<Option<ModelRef>>,
+    /// The configuration its models and hub read.
+    config: Arc<Mutex<Config>>,
 }
 
 impl Standalone {
@@ -509,6 +512,18 @@ impl Standalone {
             .unwrap_or_else(|_| ModelRef::new("local", t.model.clone()));
         self.started_on(model);
         Ok(t)
+    }
+
+    /// Read `cfg` from now on: a model added or changed while `low` runs can be chosen
+    /// with `/model`, and the hub starts servers with the new `[local]` settings. A server
+    /// running keeps its settings until it starts again.
+    pub fn reload(&self, cfg: Config) {
+        *self.config.lock().unwrap() = cfg;
+    }
+
+    /// The configuration it reads now.
+    pub fn config(&self) -> Config {
+        self.config.lock().unwrap().clone()
     }
 
     /// The session starts on `model`, which the caller readied (a cloud model, a server

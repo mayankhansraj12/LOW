@@ -13,6 +13,7 @@ use crate::config::{self, Config, ConfigError, Paths, ProviderType, edit};
 use crate::permissions::Rule;
 use crate::secrets::{self, Keys};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// config.toml as the engine reads it, with defaults filled in, and why it does not parse
 /// (the defaults are returned then).
@@ -72,6 +73,10 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["attachments", "image_detail" | "pdf"] => Value::String(String::new()),
         ["attachments", "strip_metadata"] => Value::Bool(true),
         ["attachments", "max_file_mb" | "keep_days"] => Value::from(0),
+        // Left out of the serialised defaults too (plan-tui-settings 1.3, finding 5).
+        ["secrets", "store"] => Value::String(String::new()),
+        ["usage", "record"] => Value::Bool(true),
+        ["app", "editor"] => Value::String(String::new()),
         ["mcp", "servers", ..] => return Err(unknown()),
         _ => {
             let defaults = serde_json::to_value(Config::default()).expect("the config serialises");
@@ -234,6 +239,159 @@ pub fn unset(paths: &Paths, key: &str) -> Result<(), SetError> {
     unset_target(key).map_err(SetError::Key)?;
     edit::unset_key(paths, key)?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Scopes and layers (plan-tui-settings 2.7)
+// ---------------------------------------------------------------------------------------
+
+/// Which file a write goes to: the terminal's settings area's scope, the same type.
+pub use low_view::app::settings::Scope;
+
+/// The start of a project's `.low/settings.local.toml` that LOW makes.
+const NEW_LOCAL_FILE: &str = "# This computer's own settings for this project, not for committing. LOW reads\n\
+                              # them once you trust the project. See docs/trust.md.\n";
+
+/// The file of `scope`: config.toml, or one of the project folder `project`'s files.
+/// `None` for a project's scope outside a project.
+pub fn file_of(paths: &Paths, scope: Scope, project: Option<&Path>) -> Option<PathBuf> {
+    match scope {
+        Scope::User => Some(paths.config_file()),
+        Scope::Project => project.map(config::project::settings_file),
+        Scope::ProjectLocal => project.map(config::project::local_file),
+    }
+}
+
+/// Why a write to `scope` is refused before anything is read: LOW never writes a
+/// project's shared `.low/settings.toml` (owner decision Q5), a project's file holds only
+/// a session's settings, and a project's scope needs a project.
+fn refused(scope: Scope, key: &str, project: Option<&Path>) -> Option<String> {
+    match scope {
+        Scope::User => None,
+        Scope::Project => Some(
+            "LOW does not write a project's shared .low/settings.toml; edit it by hand.".into(),
+        ),
+        Scope::ProjectLocal if project.is_none() => Some("This folder is not a project.".into()),
+        Scope::ProjectLocal if !low_view::app::settings::project_may_set(key) => Some(format!(
+            "`{key}` belongs in config.toml: {}",
+            low_view::app::settings::PROJECT_HOLDS
+        )),
+        Scope::ProjectLocal => None,
+    }
+}
+
+/// [`set`] in `scope`'s file. A project's own file of this computer (`.low/settings.local
+/// .toml`) is made with its folder when missing, and checked as the engine reads it
+/// (`config::project::parse_layer`), so a key a project may not hold is refused in the
+/// engine's own words. The shared `.low/settings.toml` is never written.
+pub fn set_in(
+    paths: &Paths,
+    scope: Scope,
+    project: Option<&Path>,
+    key: &str,
+    value: toml::Value,
+) -> Result<(), SetError> {
+    if let Some(why) = refused(scope, key, project) {
+        return Err(SetError::Key(why));
+    }
+    let at = locate(key).map_err(SetError::Key)?;
+    let value = if at.float { floats(value) } else { value };
+    match scope {
+        Scope::User => write(paths, &at, value)?,
+        _ => {
+            let file = file_of(paths, scope, project).expect("refused outside a project");
+            let check = file.clone();
+            edit::set_value_in(
+                &file,
+                at.table.as_deref(),
+                &at.key,
+                value,
+                NEW_LOCAL_FILE,
+                |text| config::project::parse_layer(text, &check).map(drop),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// [`unset`] in `scope`'s file; a file or key that is not there is no error.
+pub fn unset_in(
+    paths: &Paths,
+    scope: Scope,
+    project: Option<&Path>,
+    key: &str,
+) -> Result<(), SetError> {
+    if let Some(why) = refused(scope, key, project) {
+        return Err(SetError::Key(why));
+    }
+    match scope {
+        Scope::User => unset(paths, key),
+        _ => {
+            unset_target(key).map_err(SetError::Key)?;
+            let file = file_of(paths, scope, project).expect("refused outside a project");
+            let check = file.clone();
+            edit::unset_key_in(&file, key, |text| {
+                config::project::parse_layer(text, &check).map(drop)
+            })?;
+            Ok(())
+        }
+    }
+}
+
+/// A TOML table as JSON.
+fn json_of(table: &toml::Table) -> Value {
+    serde_json::to_value(table).unwrap_or(Value::Null)
+}
+
+/// Where each value comes from (plan-tui-settings 2.7): LOW's defaults, config.toml's own
+/// keys, and the project folder `project`'s files that exist, each as written, with
+/// whether LOW reads them (the folder is trusted) and why one does not parse. Command-line
+/// flags are the caller's to add.
+pub fn layers(paths: &Paths, project: Option<&Path>) -> low_view::app::settings::Layers {
+    use low_view::app::settings::{Layer, Layers};
+    let defaults = serde_json::to_value(Config::default()).unwrap_or(Value::Null);
+    let user = std::fs::read_to_string(paths.config_file())
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
+        .map_or_else(|| Value::Object(Default::default()), |t| json_of(&t));
+    let mut out = Layers {
+        defaults,
+        user,
+        folder: project.map(|p| p.display().to_string()),
+        ..Layers::default()
+    };
+    let Some(dir) = project else {
+        return out;
+    };
+    let trusted = crate::trust::is_trusted(paths, dir);
+    for (scope, file) in [
+        (Scope::Project, config::project::settings_file(dir)),
+        (Scope::ProjectLocal, config::project::local_file(dir)),
+    ] {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let (values, error) = match config::project::parse_layer(&text, &file) {
+            Ok(l) => (json_of(l.table()), None),
+            Err(e) => (Value::Object(Default::default()), Some(e.to_string())),
+        };
+        out.project.push(Layer {
+            scope,
+            file: file.display().to_string(),
+            values,
+            trusted,
+            error,
+        });
+    }
+    out
+}
+
+/// The line (from 1) where `key` is in `file`, for the editor: a dotted key, a table
+/// (`mcp.servers.files`), or the header of the table a key not set would go in. `None`
+/// when the file is missing or has neither.
+pub fn line_of(file: &Path, key: &str) -> Option<u32> {
+    let text = std::fs::read_to_string(file).ok()?;
+    edit::line_in(&text, key)
 }
 
 /// Give an action of the keyboard map its chords in `[keys]` (one is written as a string,
@@ -563,6 +721,132 @@ mod tests {
         let h = home.clone();
         let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
         (home, paths)
+    }
+
+    #[test]
+    fn the_three_keys_left_out_of_the_defaults_can_be_set() {
+        for key in ["secrets.store", "usage.record", "app.editor"] {
+            assert!(locate(key).is_ok(), "{key}");
+        }
+        let (_home, paths) = temp_paths("three-keys");
+        set(&paths, "secrets.store", toml::Value::String("file".into())).unwrap();
+        set(&paths, "usage.record", toml::Value::Boolean(false)).unwrap();
+        set(
+            &paths,
+            "app.editor",
+            toml::Value::String("code -g {path}:{line}".into()),
+        )
+        .unwrap();
+        let (cfg, error) = get(&paths);
+        assert_eq!(error, None);
+        assert_eq!(cfg.secrets.store, config::SecretStore::File);
+        assert!(!cfg.usage.record);
+        assert_eq!(cfg.app.editor.as_deref(), Some("code -g {path}:{line}"));
+    }
+
+    #[test]
+    fn a_project_may_set_what_the_engine_reads_from_a_project() {
+        // low_view's project_may_set says what config::project::parse_layer accepts, for
+        // every key the settings area can show.
+        let dir = std::env::temp_dir().join(format!("low-may-set-{}", std::process::id()));
+        let file = dir.join("settings.toml");
+        let rows = low_view::app::settings::ROWS
+            .iter()
+            .chain(low_view::app::terminal::ROWS_TERMINAL);
+        for key in rows.filter_map(|r| r.key()) {
+            let Ok(at) = locate(key) else { continue };
+            let defaults = serde_json::to_value(Config::default()).unwrap();
+            let value = key
+                .split('.')
+                .try_fold(&defaults, |v, p| v.get(p))
+                .and_then(|v| toml_value(v, at.float))
+                .unwrap_or_else(|| {
+                    // A default of none: a value the key takes.
+                    let sample = if key == "default_effort" {
+                        "high"
+                    } else {
+                        "local/x"
+                    };
+                    toml::Value::String(sample.into())
+                });
+            let mut doc = toml::Table::new();
+            let mut t = &mut doc;
+            for part in at.table.iter().flat_map(|t| t.split('.')) {
+                t = t
+                    .entry(part)
+                    .or_insert_with(|| toml::Value::Table(Default::default()))
+                    .as_table_mut()
+                    .unwrap();
+            }
+            t.insert(at.key.clone(), value);
+            let text = toml::to_string(&doc).unwrap();
+            let accepted = config::project::parse_layer(&text, &file).is_ok();
+            assert_eq!(
+                low_view::app::settings::project_may_set(key),
+                accepted,
+                "{key}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_change_for_this_project_and_you_goes_to_its_own_file() {
+        let (home, paths) = temp_paths("scope");
+        let project = home.join("api");
+        std::fs::create_dir_all(&project).unwrap();
+        let p = Some(project.as_path());
+        // Your settings: config.toml.
+        set_in(
+            &paths,
+            Scope::User,
+            p,
+            "context.warn_pct",
+            toml::Value::Integer(60),
+        )
+        .unwrap();
+        assert_eq!(get(&paths).0.context.warn_pct, 60);
+        // This project, only you: the file and its folder are made.
+        set_in(
+            &paths,
+            Scope::ProjectLocal,
+            p,
+            "context.warn_pct",
+            toml::Value::Integer(50),
+        )
+        .unwrap();
+        let local = config::project::local_file(&project);
+        let text = std::fs::read_to_string(&local).unwrap();
+        assert!(text.starts_with("# This computer's own settings"), "{text}");
+        assert!(text.contains("[context]\nwarn_pct = 50"), "{text}");
+        // A key a project cannot hold, the shared file, and no project are refused, and
+        // nothing is written.
+        for (scope, key, project) in [
+            (Scope::ProjectLocal, "app.density", p),
+            (Scope::Project, "context.warn_pct", p),
+            (Scope::ProjectLocal, "context.warn_pct", None),
+        ] {
+            let e = set_in(&paths, scope, project, key, toml::Value::Integer(1));
+            assert!(matches!(e, Err(SetError::Key(_))), "{scope:?} {key}");
+        }
+        assert!(!config::project::settings_file(&project).exists());
+        // The layers say where each value comes from.
+        let l = layers(&paths, p);
+        assert_eq!(l.folder.as_deref(), Some(project.to_str().unwrap()));
+        assert_eq!(l.user["context"]["warn_pct"], json!(60));
+        assert_eq!(l.project.len(), 1);
+        assert_eq!(l.project[0].scope, Scope::ProjectLocal);
+        assert_eq!(l.project[0].values["context"]["warn_pct"], json!(50));
+        assert!(!l.project[0].trusted);
+        assert_eq!(l.defaults["context"]["warn_pct"], json!(70));
+        // Where the editor opens.
+        assert_eq!(line_of(&local, "context.warn_pct"), Some(4));
+        assert_eq!(line_of(&local, "context"), Some(3));
+        assert_eq!(line_of(&local, "context.auto_compact"), Some(3));
+        assert_eq!(line_of(&local, "memory.files"), None);
+        // Back to the layer below.
+        unset_in(&paths, Scope::ProjectLocal, p, "context.warn_pct").unwrap();
+        let l = layers(&paths, p);
+        assert_eq!(l.project[0].values["context"].get("warn_pct"), None);
     }
 
     #[test]

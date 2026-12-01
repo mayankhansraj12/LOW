@@ -1829,6 +1829,9 @@ impl Engine {
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
             Op::Prewarm => self.prewarm().await,
+            // Accepted and not acted on yet: lane ENG reads the configuration again here
+            // (plan-tui-settings 5.5).
+            Op::Reconfigure => {}
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}

@@ -88,6 +88,16 @@ pub struct HostConfig {
     /// Where "Check for latest prices" asks (tests); `None` uses
     /// [`crate::pricing::PRICES_URL`].
     pub prices_url: Option<String>,
+    /// The local models hub to use instead of a new one: the terminal `low`'s, so a model
+    /// its session runs is the host's too, and Stop stops it once (plan-tui-settings 5.5).
+    pub local_hub: Option<Arc<LocalHub>>,
+    /// The MCP servers to share instead of new ones (`low`'s session's).
+    pub shared: Option<wiring::Shared>,
+    /// The store of attached files to share instead of opening another.
+    pub files: Option<Arc<crate::attach::Store>>,
+    /// What the session lock files say holds the sessions this host opens (`"app"`);
+    /// `None` leaves the process's name as it is (`low`'s embedded host: "terminal").
+    pub program: Option<&'static str>,
 }
 
 impl HostConfig {
@@ -106,6 +116,10 @@ impl HostConfig {
             hibernate_after: None,
             update_api: None,
             prices_url: None,
+            local_hub: None,
+            shared: None,
+            files: None,
+            program: Some("app"),
         }
     }
 }
@@ -706,8 +720,11 @@ impl Front {
 
 impl Host {
     pub fn start(cfg: HostConfig) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
-        // The sessions it opens are open in the app, as another process sees it.
-        crate::session::lock::set_program("app");
+        // The sessions it opens are open in the app, as another process sees it (an
+        // embedded host leaves the process's own name).
+        if let Some(program) = cfg.program {
+            crate::session::lock::set_program(program);
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let mut config_problem = None;
         let config = match config::load_user(&cfg.paths) {
@@ -744,7 +761,9 @@ impl Host {
         } else {
             HIBERNATE_AFTER
         });
-        let shared = wiring::Shared::new(&cfg.paths, keys.clone());
+        let shared = cfg
+            .shared
+            .unwrap_or_else(|| wiring::Shared::new(&cfg.paths, keys.clone()));
         let mut env = JobEnv {
             hub: cfg.hub,
             endpoints: cfg.endpoints,
@@ -758,12 +777,16 @@ impl Host {
         let starter = cfg
             .starter
             .unwrap_or_else(|| Arc::new(ManagerStarter::new(cfg.paths.clone())));
-        let hub = LocalHub::with_times(
-            cfg.paths.clone(),
-            read.clone(),
-            starter,
-            cfg.hub_times.unwrap_or_default(),
-        );
+        // An adopted hub reads its owner's configuration, which the owner keeps current
+        // (`Standalone::reload`).
+        let hub = cfg.local_hub.unwrap_or_else(|| {
+            LocalHub::with_times(
+                cfg.paths.clone(),
+                read.clone(),
+                starter,
+                cfg.hub_times.unwrap_or_default(),
+            )
+        });
         hub.set_low_memory(low_memory);
         env.local = Some(hub.clone());
         // A server the process that re-executed this one started is ours to stop.
@@ -784,7 +807,9 @@ impl Host {
         });
         let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
         let usage = Arc::new(crate::usage::Store::open(&cfg.paths));
-        let files = crate::attach::Store::open(&cfg.paths, &config.lock().unwrap().attachments);
+        let files = cfg.files.unwrap_or_else(|| {
+            crate::attach::Store::open(&cfg.paths, &config.lock().unwrap().attachments)
+        });
         let host = Host {
             inner: Arc::new(Inner {
                 paths: cfg.paths,
@@ -2585,6 +2610,34 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let (host, rx) = start(&home);
         (home, host, rx)
+    }
+
+    #[tokio::test]
+    async fn an_embedded_host_uses_the_hub_servers_and_files_it_is_given() {
+        let home = std::env::temp_dir().join(format!("low-host-embedded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let (models, hub) = crate::host_models::standalone(Config::default(), paths.clone());
+        let shared = wiring::Shared::new(&paths, Keys::new(&paths));
+        let files = crate::attach::Store::open(&paths, &Default::default());
+        let mut cfg = HostConfig::new(paths);
+        cfg.local_hub = Some(hub.clone());
+        cfg.shared = Some(shared.clone());
+        cfg.files = Some(files.clone());
+        cfg.program = None;
+        let (host, _rx) = Host::start(cfg);
+        assert!(Arc::ptr_eq(host.local_hub(), &hub));
+        assert!(Arc::ptr_eq(&host.files(), &files));
+        assert!(Arc::ptr_eq(&host.inner.shared.mcp, &shared.mcp));
+        // The terminal's model source reads a new configuration when told.
+        let mut cfg = Config::default();
+        cfg.context.warn_pct = 55;
+        models.reload(cfg);
+        assert_eq!(models.config().context.warn_pct, 55);
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[tokio::test]

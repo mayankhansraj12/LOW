@@ -30,6 +30,7 @@ pub mod login_path;
 pub mod mcp;
 pub mod memory;
 pub mod models;
+pub mod open;
 pub mod permissions;
 pub mod pricing;
 pub mod profiles;

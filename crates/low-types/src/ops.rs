@@ -332,6 +332,12 @@ pub enum Op {
     /// screen and its model is ready and free; it never starts a server. At most once per
     /// context epoch; ignored while a turn runs.
     Prewarm,
+    /// Read the configuration again (config.toml and the trusted project's files), after
+    /// Settings changed it (plan-tui-settings 5.5). What a session may change at once
+    /// applies at once; what would change a request's prefix waits for the next context
+    /// epoch; what only a new session takes is left. A file that does not parse changes
+    /// nothing and is said once in a notice. Answered by nothing else.
+    Reconfigure,
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,

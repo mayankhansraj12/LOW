@@ -245,12 +245,34 @@ pub fn set_value(
     key: &str,
     value: toml::Value,
 ) -> Result<(), ConfigError> {
-    let file = real_target(&paths.config_file());
+    let file = paths.config_file();
+    let check_file = real_target(&file);
+    set_value_in(
+        &file,
+        table,
+        key,
+        value,
+        "# LOW configuration. See docs/config.md for every setting.\n",
+        |text| parse(text, &check_file).map(drop),
+    )
+}
+
+/// [`set_value`] in any TOML settings file (a project's `.low/settings.local.toml`): a
+/// missing file, and its folder, are made, the file starting with `new_file`; `check`
+/// (the file's schema) must accept the result, or nothing is written.
+pub fn set_value_in(
+    file: &Path,
+    table: Option<&str>,
+    key: &str,
+    value: toml::Value,
+    new_file: &str,
+    check: impl FnOnce(&str) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let file = real_target(file);
     let text = read_or_empty(&file)?;
     let mut new_text = with_value(&text, table, key, &value);
     if text.is_empty() {
-        new_text =
-            format!("# LOW configuration. See docs/config.md for every setting.\n{new_text}");
+        new_text = format!("{new_file}{new_text}");
     }
     let bad = |message: String| ConfigError::Parse {
         path: file.display().to_string(),
@@ -267,7 +289,7 @@ pub fn set_value(
     if t.get(key) != Some(&value) {
         return Err(bad(format!("could not set {key}; edit the file by hand")));
     }
-    parse(&new_text, &file)?;
+    check(&new_text)?;
     write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))
 }
 
@@ -424,6 +446,18 @@ fn write_unset(
     edit: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<(), ConfigError> {
     let file = real_target(&paths.config_file());
+    let check_file = file.clone();
+    write_unset_in(&file, path, edit, |text| parse(text, &check_file).map(drop))
+}
+
+/// [`write_unset`] in any TOML settings file, checked by `check`.
+fn write_unset_in(
+    file: &Path,
+    path: &[&str],
+    edit: impl FnOnce(&str) -> Result<String, String>,
+    check: impl FnOnce(&str) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let file = real_target(file);
     let text = read_or_empty(&file)?;
     let bad = |message: String| ConfigError::Parse {
         path: file.display().to_string(),
@@ -450,7 +484,7 @@ fn write_unset(
     if pruned(new_doc) != pruned(expected) {
         return Err(cannot());
     }
-    parse(&new_text, &file)?;
+    check(&new_text)?;
     write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))
 }
 
@@ -473,6 +507,42 @@ fn pruned(doc: toml::Table) -> toml::Table {
 pub fn unset_key(paths: &Paths, key: &str) -> Result<(), ConfigError> {
     let parts: Vec<&str> = key.split('.').collect();
     write_unset(paths, &parts, |t| unset(t, key))
+}
+
+/// [`unset_key`] in any TOML settings file (a project's `.low/settings.local.toml`),
+/// checked by `check`. A file or key that is not there is no error.
+pub fn unset_key_in(
+    file: &Path,
+    key: &str,
+    check: impl FnOnce(&str) -> Result<(), ConfigError>,
+) -> Result<(), ConfigError> {
+    let parts: Vec<&str> = key.split('.').collect();
+    write_unset_in(file, &parts, |t| unset(t, key), check)
+}
+
+/// The line (from 1) where `key` is set in the TOML `text`: a dotted key of a table
+/// (`context.warn_pct`), or a table's own header (`mcp.servers.files`), or, for a key not
+/// set, the header of its table. `None` when neither is in the text.
+pub fn line_in(text: &str, key: &str) -> Option<u32> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = |i: usize| u32::try_from(i + 1).ok();
+    // A table's header: `[mcp.servers.files]`.
+    if let Some(i) = lines
+        .iter()
+        .position(|l| header_name(l).as_deref() == Some(key))
+    {
+        return at(i);
+    }
+    let (table, last) = match key.rsplit_once('.') {
+        Some((t, k)) => (Some(t), k),
+        None => (None, key),
+    };
+    let (start, end) = section(&lines, table)?;
+    if let Some(i) = (start..end).find(|&i| key_of(&lines[i]) == Some(last)) {
+        return at(i);
+    }
+    // The table's header, when the key is not set in it.
+    table.and_then(|_| start.checked_sub(1)).and_then(at)
 }
 
 /// Take `key` of `[table]` out of config.toml, a key that may have dots of its own
