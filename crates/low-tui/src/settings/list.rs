@@ -28,6 +28,8 @@ struct Row {
     at: u16,
     /// A line drawn in its own colours (the theme preview), in place of the parts.
     rich: Vec<Span<'static>>,
+    /// The caret's column in `right`, on a field's row.
+    caret: Option<usize>,
 }
 
 /// The value as drawn: the words with the marks of its kind.
@@ -74,6 +76,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                     style: pal.text().add_modifier(Modifier::BOLD),
                     at: 1,
                     rich: Vec::new(),
+                    caret: None,
                 });
                 continue;
             }
@@ -87,6 +90,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                         style: pal.muted(),
                         at: 0,
                         rich: Vec::new(),
+                        caret: None,
                     });
                 }
                 continue;
@@ -120,6 +124,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                         style,
                         at: 3,
                         rich: Vec::new(),
+                        caret: None,
                     });
                 }
                 out.push(blank());
@@ -128,6 +133,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
             _ => {}
         }
         let mut right = value(item, ascii);
+        let mut caret = None;
         let mut under: Vec<String> = Vec::new();
         match &s.popup {
             Some(Popup::Field {
@@ -136,12 +142,18 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                 editor,
                 pick: None,
             }) if on.id == item.id => {
-                right = editors::field_text(line, ascii, true);
-                if let Editor::Number { unit, .. } = editor
-                    && !unit.is_empty()
-                {
-                    right = format!("{right} {unit}");
-                }
+                let unit = match editor {
+                    Editor::Number { unit, .. } if !unit.is_empty() => format!(" {unit}"),
+                    _ => String::new(),
+                };
+                // The field takes what the label leaves of the row, and scrolls inside it.
+                let left_w = 2 + indent.saturating_sub(2) + label(item, ascii).width();
+                let room = width
+                    .saturating_sub(2 + left_w + 1 + 4 + unit.width())
+                    .max(8);
+                let (text, at) = editors::field_view(line, room, ascii);
+                right = format!("{text}{unit}");
+                caret = Some(at);
             }
             Some(Popup::Chord { item: on }) if on.id == item.id => {
                 right = format!("{}…", words::PRESS_KEYS);
@@ -179,6 +191,15 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
         if let Some(tag) = &item.tag {
             right = format!("{right}   {tag}");
         }
+        // Typed text (a pasted link in a search) and a tag can be any length: cut them, so
+        // the row's label stays.
+        if caret.is_none() && (item.kind == Kind::TextValue || item.tag.is_some()) {
+            let left_w = 2 + indent.saturating_sub(2) + label(item, ascii).width();
+            let max = width.saturating_sub(2 + left_w + 1).max(8);
+            if right.width() > max {
+                right = cut(&right, max, ascii);
+            }
+        }
         let mark = if item.marks.failed {
             g(ascii, "✗", "x")
         } else if item.marks.pending {
@@ -207,6 +228,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
             style,
             at: indent as u16,
             rich: Vec::new(),
+            caret,
         });
         for l in &item.lines {
             out.push(Row {
@@ -217,6 +239,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                 style: pal.muted(),
                 at: 0,
                 rich: Vec::new(),
+                caret: None,
             });
         }
         for l in under {
@@ -228,6 +251,7 @@ fn rows_of(s: &Screen, items: &[Item], width: usize, pal: &Palette, ascii: bool)
                 style: editors::field_style(pal),
                 at: 0,
                 rich: Vec::new(),
+                caret: None,
             });
         }
     }
@@ -322,6 +346,7 @@ fn blank() -> Row {
         style: Style::new(),
         at: 0,
         rich: Vec::new(),
+        caret: None,
     }
 }
 
@@ -385,8 +410,9 @@ pub(crate) fn draw(
             room.saturating_sub(right_w + 1)
         };
         let left = cut(&left, left_room.max(1), chrome.ascii);
-        let pad = room.saturating_sub(left.width() + right_w);
-        let right = cut(&row.right, room.saturating_sub(left.width()), chrome.ascii);
+        let left_w = left.width();
+        let pad = room.saturating_sub(left_w + right_w);
+        let right = cut(&row.right, room.saturating_sub(left_w), chrome.ascii);
         let mark = format!("{:>2}", row.mark);
         let style = if first && rows_focus {
             pal.selected()
@@ -405,6 +431,10 @@ pub(crate) fn draw(
         }
         if first && rows_focus && s.popup.is_none() {
             s.cursor = Some((area.x + row.at, y));
+        }
+        // A field's caret, for a screen reader.
+        if let Some(c) = row.caret {
+            s.cursor = Some((area.x + (left_w + pad + c) as u16, y));
         }
     }
 }

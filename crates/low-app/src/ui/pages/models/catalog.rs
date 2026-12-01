@@ -20,7 +20,7 @@ use low_view::app::{
     AppModel, FileList, LOOKUP, ModelState, ModelsAction, ModelsState, UiAction, file_fit,
     recommended_because,
 };
-use low_view::format;
+use low_view::{format, words};
 
 /// Row heights: models 48, the folded row 40, the file table's rows 28.
 const ROW: f32 = 48.0;
@@ -42,31 +42,57 @@ const TOO_BIG: &str = "It needs more memory than this computer has.";
 /// The search field's name and placeholder.
 const SEARCH: &str = "Search the catalog";
 const SEARCH_HINT: &str = "Search, or paste a Hugging Face address";
+/// The search field is at least this wide beside its buttons; else they go under it.
+const SEARCH_MIN_W: f32 = 200.0;
 
 pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
     let s = &model.models;
     let look = look(ui);
     let c = look.colors();
     let st = cache.get::<ModelsUi>();
-    // The search field and "Add a .gguf file…"; the chips under them.
-    ui.horizontal(|ui| {
-        let add = Button::new("Add a .gguf file…").small();
-        let add_w = add.width(ui) + ui.spacing().item_spacing.x;
-        ui.allocate_ui(
-            vec2((ui.available_width() - add_w).max(120.0), 32.0),
-            |ui| {
-                ui.add(
-                    TextField::new(&mut st.query, SEARCH)
-                        .search()
-                        .placeholder(SEARCH_HINT)
-                        .full_width(),
-                );
-            },
-        );
-        if ui.add(add).clicked() {
+    // The search field, "Add from Hugging Face…" and "Add a .gguf file…"; the chips under
+    // them. In a narrow column the buttons go under the field.
+    let buttons = || {
+        [
+            Button::new(words::ADD_FROM_HF).small(),
+            Button::new(words::ADD_GGUF).small(),
+        ]
+    };
+    let gap = ui.spacing().item_spacing.x;
+    let buttons_w: f32 = buttons().iter().map(|b| b.width(ui) + gap).sum();
+    let beside = ui.available_width() - buttons_w >= SEARCH_MIN_W;
+    let mut open_hf = false;
+    let mut add = |ui: &mut Ui| {
+        let [hf, file] = buttons();
+        open_hf = ui.add(hf).clicked();
+        if ui.add(file).clicked() {
             out.push(UiAction::Models(ModelsAction::AddFile));
         }
+    };
+    ui.horizontal(|ui| {
+        let field_w = if beside {
+            ui.available_width() - buttons_w
+        } else {
+            ui.available_width()
+        };
+        ui.allocate_ui(vec2(field_w, 32.0), |ui| {
+            ui.add(
+                TextField::new(&mut st.query, SEARCH)
+                    .search()
+                    .placeholder(SEARCH_HINT)
+                    .full_width(),
+            );
+        });
+        if beside {
+            add(ui);
+        }
     });
+    if !beside {
+        ui.horizontal(|ui| add(ui));
+    }
+    if open_hf {
+        super::hf::open(st, false);
+    }
     ui.horizontal(|ui| {
         for (key, label) in ModelsState::FILTERS {
             // "Fits this Mac" on macOS, "Fits this computer" elsewhere (plan-tui-settings 4.3).
@@ -95,18 +121,29 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let shown = s.files.contains_key(LOOKUP) && s.lookup == spec;
+                    // The address is cut to what is left beside the button (a long link
+                    // would push the button out of the card).
                     ui.horizontal(|ui| {
                         super::icon(ui, Icon::Download, c.text_muted);
-                        text(ui, &spec, Type::Code, c.text);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if !shown
-                                && ui
-                                    .add(Button::new(crate::ui::a11y::names::LOOK_UP_HF).small())
-                                    .clicked()
-                            {
-                                out.push(UiAction::Models(ModelsAction::LookUp(spec.clone())));
-                            }
-                        });
+                        let look_up = (!shown)
+                            .then(|| Button::new(crate::ui::a11y::names::LOOK_UP_HF).small());
+                        let bw = look_up
+                            .as_ref()
+                            .map_or(0.0, |b| b.width(ui) + ui.spacing().item_spacing.x);
+                        let room = (ui.available_width() - bw).max(0.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(room, ui.available_height()),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_width(room);
+                                text(ui, &spec, Type::Code, c.text);
+                            },
+                        );
+                        if let Some(b) = look_up
+                            && ui.add(b).clicked()
+                        {
+                            out.push(UiAction::Models(ModelsAction::LookUp(spec.clone())));
+                        }
                     });
                     if shown {
                         file_table(ui, s, LOOKUP, &spec, out);
@@ -385,6 +422,18 @@ pub(crate) fn file_table(
     spec: &str,
     out: &mut Vec<UiAction>,
 ) -> bool {
+    files(ui, s, key, Some(spec), out)
+}
+
+/// The table of [`file_table`], with its "Download <size>" only when `download` gives the
+/// spec to ask for (the Hugging Face dialog has its own, among its actions).
+pub(crate) fn files(
+    ui: &mut Ui,
+    s: &ModelsState,
+    key: &str,
+    download: Option<&str>,
+    out: &mut Vec<UiAction>,
+) -> bool {
     let look = look(ui);
     let t = look.tokens();
     let col = look.colors();
@@ -433,8 +482,7 @@ pub(crate) fn file_table(
             }
             for (i, f) in files.files.iter().enumerate() {
                 let (rect, _) = ui.allocate_exact_size(vec2(w, FILE_ROW), Sense::hover());
-                let first_part = f.label.split(" (").next().unwrap_or(&f.label);
-                let here = installed.iter().any(|n| n == first_part);
+                let here = is_installed(&installed, &f.label);
                 let on = picked == Some(i);
                 let resp = ui.interact(rect, ui.scope_id().with(("file", key, i)), Sense::click());
                 if resp.hovered() {
@@ -540,9 +588,10 @@ pub(crate) fn file_table(
             // The foot: the download of the picked file, and why the recommended one.
             ui.add_space(t.space.sp8);
             ui.horizontal(|ui| {
-                if let Some(f) = picked.and_then(|i| files.files.get(i)) {
-                    let first_part = f.label.split(" (").next().unwrap_or(&f.label);
-                    let here = installed.iter().any(|n| n == first_part);
+                if let Some(spec) = download
+                    && let Some(f) = picked.and_then(|i| files.files.get(i))
+                {
+                    let here = is_installed(&installed, &f.label);
                     let label = format!("Download {}", format::bytes(f.size));
                     let b = Button::new(label).primary().small();
                     let b = if here {
@@ -564,6 +613,17 @@ pub(crate) fn file_table(
             });
         });
     started
+}
+
+/// Whether the file of a table's row (its label, "name.gguf (2 parts)") is installed.
+fn is_installed(installed: &[String], label: &str) -> bool {
+    let first_part = label.split(" (").next().unwrap_or(label);
+    installed.iter().any(|n| n == first_part)
+}
+
+/// Whether the file of a table's row (its label) is installed already.
+pub(crate) fn file_installed(s: &ModelsState, label: &str) -> bool {
+    is_installed(&installed_files(s), label)
 }
 
 /// The file names of the installed models.

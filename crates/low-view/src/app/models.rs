@@ -1656,35 +1656,10 @@ impl ModelsState {
     }
 
     /// A Hugging Face address typed in Discover's search field, as a pull spec:
-    /// `owner/repo` (or a file under it), with or without `https://huggingface.co/`.
+    /// `owner/repo` (or a file under it), with or without `https://huggingface.co/`
+    /// ([`super::hf::parse`]).
     pub fn hf_address(text: &str) -> Option<String> {
-        let t = text.trim();
-        let bare = t
-            .strip_prefix("https://")
-            .or_else(|| t.strip_prefix("http://"))
-            .unwrap_or(t);
-        let (bare, linked) = match bare
-            .strip_prefix("huggingface.co/")
-            .or_else(|| bare.strip_prefix("hf.co/"))
-        {
-            Some(rest) => (rest, true),
-            None => (bare, false),
-        };
-        let bare = bare.trim_end_matches('/');
-        let mut parts = bare.split('/');
-        let (owner, repo) = (parts.next()?, parts.next()?);
-        let word = |s: &str| {
-            !s.is_empty()
-                && s.chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-        };
-        (word(owner) && word(repo) && (linked || !t.contains("://"))).then(|| {
-            if linked {
-                bare.to_string()
-            } else {
-                t.to_string()
-            }
-        })
+        super::hf::parse(text).map(|a| a.spec)
     }
 
     /// A Discover row's verdict, first on its second line: "Fits · 64K context",

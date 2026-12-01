@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 /// Discover (6.5, plan-frontier 5.4): the search field, which also takes a Hugging Face
-/// address, and the filter chips (Fits this Mac, Small, Coding, Vision); then a card
+/// address, and the filter chips (Fits this Mac, Small, Coding, Vision) with "Add from
+/// Hugging Face…" at their right, which opens `HfDialog` empty; then a card
 /// listing the suggested models, smallest first, each row 48 high and leading with its
 /// verdict; the models whose smallest file cannot fit are folded into a last row, 40 high,
 /// until "Show". A row's Download becomes its own progress ring while the file comes in,
@@ -12,6 +13,16 @@ struct CatalogView: View {
     @Bindable var model: ModelsModel
     @State private var lookingUp = false
     @State private var address = ""
+    @State private var lookUpOnOpen = false
+
+    /// "Add a model from Hugging Face" with `text` in its field; looked up at once when it
+    /// came from the search field.
+    private func open(_ text: String, lookUp: Bool) {
+        address = text
+        lookUpOnOpen = lookUp
+        model.lookup = .idle
+        lookingUp = true
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
@@ -19,23 +30,30 @@ struct CatalogView: View {
                 ModelsWords.searchCatalog, text: $model.query,
                 placeholder: ModelsWords.searchPlaceholder)
             HStack(spacing: Tokens.Space.sp6) {
-                ForEach(ModelsModel.CatalogFilter.allCases, id: \.self) { filter in
-                    FilterChip(filter.label, isOn: model.filters.contains(filter)) {
-                        model.toggle(filter)
+                HStack(spacing: Tokens.Space.sp6) {
+                    ForEach(ModelsModel.CatalogFilter.allCases, id: \.self) { filter in
+                        FilterChip(filter.label, isOn: model.filters.contains(filter)) {
+                            model.toggle(filter)
+                        }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text(ModelsWords.filters))
+                Spacer(minLength: Tokens.Space.sp8)
+                // The dialog, empty: for a model the catalog does not list.
+                LowButton(ModelsWords.addFromHuggingFace, variant: .ghost, icon: .plus) {
+                    open("", lookUp: false)
+                }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(ModelsWords.filters))
         }
         .lowSheet(isPresented: $lookingUp) {
-            LookUpDialog(model: model, address: $address) { lookingUp = false }
+            HfDialog(model: model, address: $address, lookUpOnOpen: lookUpOnOpen) {
+                lookingUp = false
+            }
         }
-        if let found = model.queryAddress {
+        if model.queryAddress != nil {
             LowButton(ModelsWords.lookUpOnHuggingFace, icon: .search) {
-                address = found
-                model.lookup = .idle
-                lookingUp = true
+                open(model.query.trimmingCharacters(in: .whitespacesAndNewlines), lookUp: true)
             }
         }
         let rows = model.discoverRows

@@ -343,7 +343,66 @@ enum Screens {
                     return (AnyView(RootView(model: app)), true)
                 })
         }
+        // 16. "Add a model from Hugging Face" (ui-spec 6.5), as its sheet shows it.
+        for (name, text, state) in hfShots {
+            out.append(
+                Shot(name: name, size: CGSize(width: 680, height: 560)) {
+                    try await hfDialog(text, state: state)
+                })
+        }
         return out
+    }
+
+    static let hfLink =
+        "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf"
+
+    /// "Add a model from Hugging Face": empty; the long link as pasted; looked up, its
+    /// files listed; the lookup under way; failed; and words that are not an address.
+    static let hfShots: [(String, String, String)] = [
+        ("mac-hf-empty", "", "typed"), ("mac-hf-long", hfLink, "typed"),
+        ("mac-hf-files", hfLink, "files"), ("mac-hf-looking", hfLink, "looking"),
+        ("mac-hf-failed", "Qwen/Qwen3-VL-4B-Instruct", "failed"),
+        ("mac-hf-invalid", "qwen 4b", "typed"),
+    ]
+
+    /// The dialog on the models screen with `text` in its field: as typed, looked up, being
+    /// looked up, or failed.
+    static func hfDialog(_ text: String, state: String) async throws -> (AnyView, Bool) {
+        let app = try await screen("models", theme: "low-dark")
+        let host = try require(app.client as? FakeHost, "the fake host")
+        host.on(RPC.ModelsFiles.self) { _ in
+            RepoFiles(
+                repo: "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+                files: [
+                    RepoFile(
+                        label: "Qwen3VL-4B-Instruct-Q4_K_M.gguf", size: 2_497_000_000, fit: .fits,
+                        ctx: 65536),
+                    RepoFile(
+                        label: "Qwen3VL-4B-Instruct-Q8_0.gguf", size: 4_280_000_000, fit: .fits,
+                        ctx: 32768, kv: "q8_0"),
+                    RepoFile(
+                        label: "Qwen3VL-4B-Instruct-F16.gguf", size: 8_050_000_000, fit: .tight,
+                        ctx: 8192),
+                ], recommended: 0, targetCtx: 65536)
+        }
+        let spec = HfAddress.parse(text)?.spec ?? ""
+        switch state {
+        case "looking": app.models.lookup = .reading(spec: spec)
+        case "failed":
+            app.models.lookup = .failed(
+                spec: spec, message: "no model repo `\(spec)` with revision `main`")
+        default: app.models.lookup = .idle
+        }
+        let view = HfDialog(
+            model: app.models, address: .constant(text), lookUpOnOpen: state == "files",
+            onChooseFile: {}, close: {}
+        )
+        .padding(Tokens.Space.sp20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(app.look.color(.background))
+        .lowRoot(app.look).environment(\.keymap, app.keymap)
+        .preferredColorScheme(.dark)
+        return (AnyView(view), false)
     }
 
     /// Open the step of the session's first web search, and that search's row.

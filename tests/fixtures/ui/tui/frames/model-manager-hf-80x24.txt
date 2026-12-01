@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                ● ask
+────────────────────────────────────────────────────────────────────────────────
+ Model man┌─ Add a model from Hugging Face ──────────────────────────┐tivity 1
+          │ Paste a model's Hugging Face address. LOW lists its GGUF │
+▌  Search │ files so you can pick one to download.                   │ address
+          │                                                          │ Face… )
+   Filters│ Hugging Face address                                     │Vision ▾
+   ▸ Grani│ [ …uct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf▏ ] │nstalled
+     Apach│ ✓ Qwen/Qwen3-VL-4B-Instruct-GGUF ·                       │
+     a sma│ Qwen3VL-4B-Instruct-Q4_K_M.gguf                          │
+   ▸ Qwen3│                                                          │Download
+     Apach│ On huggingface.co, open a model's page and copy the      │
+     reads│ address from your browser. Or type owner/name.           │
+   ▸ Phi-5│ For example:                                             │Download
+     Apach│   https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF  │
+     small│   Qwen/Qwen3-VL-4B-Instruct-GGUF                         │
+   1 large│ Only GGUF models work with LOW's local runner. Their     │ Too big
+          │ names usually end in -GGUF.                              │ file… )
+   Files a│                                                          │
+          │ Enter Look up · Esc Cancel · Ctrl+U clear                │
+──────────└──────────────────────────────────────────────────────────┘──────────
+
+
+ Enter Look up  Ctrl+U clear  Esc Cancel

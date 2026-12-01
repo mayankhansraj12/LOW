@@ -136,7 +136,11 @@ fn grid(
                             let h = row_h - banner_h[k];
                             model_card(ui, model, m, server, h, cache, out);
                         }
-                        None => add_tile(ui, row_h, out),
+                        None => {
+                            if add_tile(ui, row_h) {
+                                super::hf::open(cache.get::<super::ModelsUi>(), true);
+                            }
+                        }
                     }
                 });
             }
@@ -498,8 +502,9 @@ fn card_content(
     }
 }
 
-/// "Add a model": a tile the height of its row, which opens Discover.
-fn add_tile(ui: &mut Ui, h: f32, out: &mut Vec<UiAction>) {
+/// "Add a model": a tile the height of its row, which opens "Add a model from Hugging
+/// Face" (as the Mac app's does). True when it was clicked.
+fn add_tile(ui: &mut Ui, h: f32) -> bool {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -545,9 +550,7 @@ fn add_tile(ui: &mut Ui, h: f32, out: &mut Vec<UiAction>) {
         );
     }
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, ADD_A_MODEL));
-    if resp.clicked() {
-        out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Discover)));
-    }
+    resp.clicked()
 }
 
 /// The cloud providers: one line each, with its default model when it is theirs.

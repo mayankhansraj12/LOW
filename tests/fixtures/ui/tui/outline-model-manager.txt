@@ -13,7 +13,7 @@ group granite-4.2-3b
   button Benchmark
   button Make default
   button Remove…
-button Add a model…
+button Add a model from Hugging Face…
 heading Cloud
   text Anthropic · 1 model
 text Files are kept in /Users/demo/.local/share/low/models.
@@ -22,6 +22,8 @@ text Model manager
 text This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models
 text Memory
 text-field Search the catalog
+button Add from Hugging Face…
+  button Add from Hugging Face…
 menu-button Filters
   button Filters
 group ▸ IBM Granite 4.2 3B

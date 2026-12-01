@@ -882,13 +882,10 @@ extension ModelsModel {
     }
 
     /// The search field holds a Hugging Face address ("owner/repo", "hf.co/…", a
-    /// huggingface.co link): the repository to look up, as typed.
+    /// huggingface.co link): what to look up, as a pull spec (`HfAddress.parse`,
+    /// `low_view`'s `ModelsState::hf_address`).
     public var queryAddress: String? {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty, !text.contains(" ") else { return nil }
-        if text.contains("huggingface.co/") || text.hasPrefix("hf.co/") { return text }
-        let parts = text.split(separator: "/", omittingEmptySubsequences: false)
-        return parts.count == 2 && parts.allSatisfy({ !$0.isEmpty }) ? text : nil
+        HfAddress.parse(query)?.spec
     }
 
     /// "Fits · 64K context": what a catalog row leads with.

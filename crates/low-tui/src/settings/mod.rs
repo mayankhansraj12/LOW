@@ -11,6 +11,7 @@
 
 mod chart;
 mod editors;
+mod hf;
 mod inspect;
 pub mod layout;
 mod list;
@@ -178,6 +179,9 @@ enum Popup {
         /// What `y` does, in the hint: "Remove".
         verb: String,
     },
+    /// "Add a model from Hugging Face" (`hf`): the address typed, and whether Enter
+    /// asked for it to be looked up (the dialog closes onto its files once they come).
+    Hf { line: editors::Line, asked: bool },
     /// A box of text that scrolls: the keys, an item's details, a log, the diagnostics.
     Text {
         title: String,
@@ -542,6 +546,7 @@ impl Screen {
                 self.after(effects, host);
             }
         }
+        hf::settle(self, host);
         true
     }
 
@@ -550,7 +555,7 @@ impl Screen {
     pub fn on_paste(&mut self, text: &str) {
         let clean: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
         match (&mut self.popup, self.focus) {
-            (Some(Popup::Field { line, .. }), _) => line.insert(&clean),
+            (Some(Popup::Field { line, .. } | Popup::Hf { line, .. }), _) => line.insert(&clean),
             (Some(Popup::Choice { filter, .. }), _) => filter.insert(&clean),
             (Some(Popup::Secret { key, .. }), _) => {
                 *key = ApiKey::new(format!("{}{clean}", key.expose()));
@@ -962,6 +967,10 @@ impl Screen {
                 item,
             },
             Editor::Chord => Popup::Chord { item },
+            Editor::HfAddress { ref text } => Popup::Hf {
+                line: editors::Line::new(text),
+                asked: false,
+            },
         });
     }
 
@@ -1129,6 +1138,7 @@ impl Screen {
                 });
                 Reply::Stay
             }
+            Popup::Hf { line, asked } => hf::key(self, line, asked, key, host),
             Popup::Field {
                 item,
                 editor,

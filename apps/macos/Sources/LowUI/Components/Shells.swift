@@ -83,9 +83,10 @@ public struct PopoverShell<Content: View>: View {
     }
 }
 
-/// A dialog (5.11): 440 wide, padding 20; the title in `heading`, the text in `ui`
-/// `text_muted`, then the content, then the actions at the bottom right, 8 apart, the main
-/// action last and each at least 72 wide. Mark the default button with
+/// A dialog (5.11): 440 wide (a dialog with a wide table may ask for more), padding 20;
+/// the title in `heading`, the text in `ui` `text_muted`, then the content (no wider than
+/// the width inside the padding, `inner`), then the actions at the bottom right, 8 apart,
+/// the main action last and each at least 72 wide. Mark the default button with
 /// `.keyboardShortcut(.defaultAction)` and Cancel with `.keyboardShortcut(.cancelAction)`:
 /// Enter runs the default and Esc cancels. When the main action destroys something it is a
 /// solid danger button and Cancel is the default. On macOS a dialog is a sheet
@@ -93,19 +94,26 @@ public struct PopoverShell<Content: View>: View {
 public struct DialogShell<Content: View, Actions: View>: View {
     let title: String
     let message: String?
+    let width: CGFloat
     let content: Content
     let actions: Actions
     @Environment(\.look) private var look
     @Environment(\.inSystemPresentation) private var inSystem
 
     public init(
-        _ title: String, message: String? = nil, @ViewBuilder content: () -> Content,
-        @ViewBuilder actions: () -> Actions
+        _ title: String, message: String? = nil, width: CGFloat = Tokens.Layout.dialogW,
+        @ViewBuilder content: () -> Content, @ViewBuilder actions: () -> Actions
     ) {
         self.title = title
         self.message = message
+        self.width = width
         self.content = content()
         self.actions = actions()
+    }
+
+    /// The width inside the padding, which the content fills.
+    public static func inner(_ width: CGFloat) -> CGFloat {
+        max(0, width - 2 * Tokens.Space.sp20)
     }
 
     /// Role and name (8.3): a dialog named by its title.
@@ -136,7 +144,7 @@ public struct DialogShell<Content: View, Actions: View>: View {
             .padding(.top, Tokens.Space.sp20)
         }
         .padding(Tokens.Space.sp20)
-        .frame(width: Tokens.Layout.dialogW, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .foregroundStyle(look.color(.text))
         Group {
             if inSystem {

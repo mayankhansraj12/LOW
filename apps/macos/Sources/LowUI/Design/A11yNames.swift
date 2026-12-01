@@ -302,6 +302,11 @@ public enum A11y {
     public static let addAProvider = "Add a provider"
     /// A Discover model's look-up of its files.
     public static let lookUpOnHuggingFace = "Look up on Hugging Face"
+    /// "Add a model from Hugging Face": Discover's button that opens it, the dialog, and its
+    /// address field (`low_view::words`' ADD_FROM_HF, HF_TITLE, HF_FIELD).
+    public static let addFromHuggingFace = "Add from Hugging Face…"
+    public static let hfDialog = "Add a model from Hugging Face"
+    public static let hfField = "Hugging Face address"
     /// A web search's row in a step (a disclosure): "Web search: rust 2027 edition".
     public static let webSearchTemplate = "Web search: {query}"
     /// One of a search's results (a link): "Announcing Rust 2027, blog.rust-lang.org".
@@ -369,7 +374,8 @@ public enum A11y {
         seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
         copyLink, copyReply, copyOutput, moreContextActions, filesChangedTemplate,
         addAModel, downloads, closeDetails, contextSize, aboutRowTemplate, addAProvider,
-        lookUpOnHuggingFace, webSearchTemplate, webResultTemplate, sources, sourceTemplate,
+        lookUpOnHuggingFace, addFromHuggingFace, hfDialog, hfField, webSearchTemplate,
+        webResultTemplate, sources, sourceTemplate,
         attachFiles, attachments, fileTileTemplate, fileImageTemplate, removeFileTemplate,
         moreImagesTemplate, moreFilesTemplate, needsAChoiceTemplate, previewOfTemplate, previous,
         next, openInTheDefaultApp, closePreview, filesInContext, fileRowTemplate,

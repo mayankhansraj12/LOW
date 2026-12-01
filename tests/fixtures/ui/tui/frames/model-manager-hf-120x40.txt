@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Model manager                                                                     Library 3   [Discover]   Activity 1
+ This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models · llama.cpp b6123                  ( Check again )
+ Memory ▕█████████████████████████████████████████████░░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB · bonsai-2.5-27b 7.9 GB
+
+▌  Search the catalog                                                          Search, or paste a Hugging Face address
+                                                                                            ( Add from Hugging Face… )
+   Filters                                                 [x] Fits this computer  [ ] Small  [ ] Coding  [ ] Vision ▾
+   ▸ Granite 4.2 8B                                                                                        ✓ Installed
+     Apache-2.0 · from 3.0 GB · ✓ Fits · 64K context
+     a small gener┌─ Add a model from Hugging Face ──────────────────────────────────────────────────┐
+   ▸ Qwen3.5 4B   │ Paste a model's Hugging Face address. LOW lists its GGUF files so you can pick   │        Download
+     Apache-2.0 · │ one to download.                                                                 │
+     reads images │                                                                                  │
+   ▸ Phi-5 mini   │ Hugging Face address                                                             │        Download
+     Apache-2.0 · │ [ …o/Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf▏ ] │
+     small and qui│ ✓ Qwen/Qwen3-VL-4B-Instruct-GGUF · Qwen3VL-4B-Instruct-Q4_K_M.gguf               │
+   1 larger model │                                                                                  │       ✗ Too big
+                  │ On huggingface.co, open a model's page and copy the address from your browser.   │ a .gguf file… )
+   Files are kept │ Or type owner/name.                                                              │
+                  │ For example:                                                                     │
+                  │   https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF                          │
+                  │   Qwen/Qwen3-VL-4B-Instruct-GGUF                                                 │
+                  │ Only GGUF models work with LOW's local runner. Their names usually end in -GGUF. │
+                  │                                                                                  │
+                  │ Enter Look up · Esc Cancel · Ctrl+U clear                                        │
+                  └──────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Enter Look up  Ctrl+U clear  Esc Cancel

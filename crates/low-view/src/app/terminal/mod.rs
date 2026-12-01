@@ -920,6 +920,12 @@ pub enum Editor {
     Chord,
     /// Several fields, Tab between them.
     Form(Vec<Field>),
+    /// "Add a model from Hugging Face" (`app::hf`): a dialog with the address field, what
+    /// it is for and where to find one, and the address checked as it is typed. Enter
+    /// looks it up; the screen keeps the dialog open until its files are listed.
+    HfAddress {
+        text: String,
+    },
 }
 
 /// A field of a form.

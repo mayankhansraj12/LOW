@@ -1,0 +1,20 @@
+ ┌─ Add a model from Hugging Face ────────────────────────┐
+─│ Paste a model's Hugging Face address. LOW lists its    │─
+ │ GGUF files so you can pick one to download.            │
+ │                                                        │
+▌│ Hugging Face address                                   │
+ │ [ …t-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf▏ ] │
+…│ ✓ Qwen/Qwen3-VL-4B-Instruct-GGUF ·                     │
+ │ Qwen3VL-4B-Instruct-Q4_K_M.gguf                        │
+ │                                                        │
+ │ On huggingface.co, open a model's page and copy the    │
+ │ address from your browser. Or type owner/name.         │
+ │ For example:                                           │
+ │ https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF  │
+ │ Qwen/Qwen3-VL-4B-Instruct-GGUF                         │
+ │ Only GGUF models work with LOW's local runner. Their   │
+ │ names usually end in -GGUF.                            │
+─│                                                        │─
+ │ Enter Look up · Esc Cancel · Ctrl+U clear              │
+ └────────────────────────────────────────────────────────┘
+ Enter Look up  Ctrl+U clear  Esc Cancel

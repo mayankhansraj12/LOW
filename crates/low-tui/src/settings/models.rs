@@ -173,14 +173,18 @@ pub(crate) fn hints(s: &Screen, ascii: bool) -> Vec<String> {
             v.push(format!("Enter {}", words::DETAILS.to_lowercase()));
             v.extend(acts);
             v.push("1 2 3 view".into());
-            v.push("a Add a model…".into());
+            v.push(format!("a {}", words::ADD_FROM_HF));
         }
         ModelsView::Discover => {
             v.push("Enter open or download".into());
             v.push("Space pick a file".into());
-            v.extend(acts.into_iter().filter(|a| !a.starts_with("f ")));
+            v.extend(
+                acts.into_iter()
+                    .filter(|a| !a.starts_with("f ") && !a.starts_with("a ")),
+            );
             v.push("f filters".into());
             v.push("/ search".into());
+            v.push(format!("a {}", words::ADD_FROM_HF));
             v.push(format!("g {}", words::ADD_GGUF));
         }
         ModelsView::Activity => {

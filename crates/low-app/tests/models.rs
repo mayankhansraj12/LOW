@@ -353,9 +353,14 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         [("Benchmark".into(), true), ("Details".into(), true)],
         "a running default model: no Make default, no Remove"
     );
-    // "Add a model" opens Discover, where the installed model runs.
+    // "Add a model" opens "Add a model from Hugging Face" (the Mac app's tile does too);
+    // Discover shows the installed model running.
     click(&mut h, "Add a model");
-    assert_eq!(h.state().model.models.tab, ModelsTab::Discover);
+    assert_eq!(h.state().model.models.tab, ModelsTab::Library);
+    assert!(h.state_mut().cache.get::<ModelsUi>().hf.is_some());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    tab(&mut h, ModelsTab::Discover);
     assert_outline(
         &h,
         &[
@@ -1954,4 +1959,366 @@ fn the_model_manager_states_are_drawn_to_png() {
         let mut h = page(m);
         shot(&mut h, name);
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// "Add a model from Hugging Face" (`low_view::app::hf`)
+
+/// The long Hugging Face link the owner pasted.
+const LONG_HF_LINK: &str = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf";
+
+use low_app::ui::a11y::hf as hf_names;
+use low_app::ui::pages::models::hf::{EMPTY, HfDialog};
+use low_view::app::LOOKUP;
+use low_view::words;
+
+fn hf_open(h: &mut Harness<'_, Page>) -> Option<HfDialog> {
+    h.state_mut().cache.get::<ModelsUi>().hf.clone()
+}
+
+/// The dialog's text, set as a paste would.
+fn hf_type(h: &mut Harness<'_, Page>, text: &str) {
+    h.state_mut()
+        .cache
+        .get::<ModelsUi>()
+        .hf
+        .as_mut()
+        .unwrap()
+        .text = text.into();
+    h.run();
+}
+
+/// Whether the button named `name` can be used.
+fn enabled(h: &Harness<'_, Page>, name: &str) -> bool {
+    let n = h.get_by_label(name);
+    !n.accesskit_node().is_disabled()
+}
+
+/// Two GGUF files of the Qwen repository, the first recommended.
+fn qwen_files() -> low_types::overview::RepoFiles {
+    low_types::overview::RepoFiles {
+        repo: "Qwen/Qwen3-VL-4B-Instruct-GGUF".into(),
+        files: vec![
+            low_types::overview::RepoFile {
+                label: "Qwen3VL-4B-Instruct-Q4_K_M.gguf".into(),
+                size: 2_500_000_000,
+                fit: Fit::Fits,
+                ctx: Some(32768),
+                kv: None,
+            },
+            low_types::overview::RepoFile {
+                label: "Qwen3VL-4B-Instruct-Q8_0.gguf".into(),
+                size: 4_300_000_000,
+                fit: Fit::NoFit,
+                ctx: None,
+                kv: None,
+            },
+        ],
+        recommended: Some(0),
+        target_ctx: Some(32768),
+    }
+}
+
+/// Discover's "Add from Hugging Face…" opens the dialog: what it is for, the field (with
+/// the focus), where to find an address, an example, GGUF only, how to paste. Esc closes
+/// it, whatever is typed.
+#[test]
+fn the_hugging_face_dialog_opens_from_discover_and_says_what_it_is_for() {
+    let (fresh, _) = fixture();
+    let mut h = harness(Page::new(loaded(fresh, None)));
+    tab(&mut h, ModelsTab::Discover);
+    assert_outline(&h, &[hf_names::ADD_FROM_HF, words::ADD_GGUF]);
+    click(&mut h, hf_names::ADD_FROM_HF);
+    assert_eq!(
+        hf_open(&mut h),
+        Some(HfDialog {
+            text: String::new(),
+            from_library: false
+        })
+    );
+    let paste = words::fill(
+        words::HF_PASTE,
+        &[("keys", low_app::ui::pages::models::hf::paste_keys())],
+    );
+    assert_outline(
+        &h,
+        &[
+            words::HF_WHAT,
+            words::HF_WHERE,
+            words::HF_FOR_EXAMPLE,
+            words::HF_EXAMPLE_LINK,
+            words::HF_EXAMPLE_NAME,
+            words::HF_GGUF_ONLY,
+            &paste,
+            // Drawn right to left: the main action first.
+            hf_names::LOOK_UP,
+            words::CANCEL,
+        ],
+    );
+    assert!(
+        h.get_by_label(hf_names::FIELD).is_focused(),
+        "the field has the focus"
+    );
+    // Only from the Library: "Add a .gguf file…" is Discover's own button here.
+    assert_eq!(count(&h, Role::Button, words::ADD_GGUF), 1);
+    // A paste lands in the field.
+    h.event(egui::Event::Paste("qwen 4b".into()));
+    h.run();
+    assert_eq!(hf_open(&mut h).unwrap().text, "qwen 4b");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(hf_open(&mut h), None, "Esc cancels at once");
+    assert!(h.state().effects.is_empty());
+    assert_eq!(count(&h, Role::Button, hf_names::LOOK_UP), 0);
+}
+
+/// The Library's "Add a model" tile opens the dialog, with "Add a .gguf file…" among its
+/// actions; that asks for the file and closes it.
+#[test]
+fn the_library_tile_opens_the_hugging_face_dialog() {
+    let (_, running) = fixture();
+    let mut h = harness(Page::new(loaded(running, None)));
+    click(&mut h, names_add_a_model());
+    assert_eq!(h.state().model.models.tab, ModelsTab::Library, "it stays");
+    assert_eq!(hf_open(&mut h).map(|d| d.from_library), Some(true));
+    assert_outline(&h, &[hf_names::LOOK_UP, words::ADD_GGUF, words::CANCEL]);
+    click(&mut h, words::ADD_GGUF);
+    assert_eq!(h.state().effects, [Effect::PickModelFile]);
+    assert_eq!(hf_open(&mut h), None);
+}
+
+fn names_add_a_model() -> &'static str {
+    low_app::ui::a11y::names::ADD_A_MODEL
+}
+
+/// The line under the field follows what is typed and the lookup; "Look up" is usable
+/// only for an address not being looked up; Enter looks up the address's spec; a failure
+/// is said in the dialog's words; the files found are its table, and "Download <size>"
+/// downloads the picked one and closes the dialog.
+#[test]
+fn the_hugging_face_dialog_checks_looks_up_and_downloads() {
+    let (fresh, _) = fixture();
+    let mut h = harness(Page::new(loaded(fresh, None)));
+    tab(&mut h, ModelsTab::Discover);
+    click(&mut h, hf_names::ADD_FROM_HF);
+    // Empty: no line, "Look up" waits, and Enter does not close the dialog.
+    assert!(!enabled(&h, hf_names::LOOK_UP));
+    assert!(!outline(&h).iter().any(|l| l == EMPTY));
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert!(
+        hf_open(&mut h).is_some(),
+        "Enter with nothing to look up keeps it open"
+    );
+    assert!(h.state().effects.is_empty());
+    // Not an address.
+    hf_type(&mut h, "qwen 4b");
+    assert_outline(&h, &[words::HF_NOT_ADDRESS]);
+    assert!(!enabled(&h, hf_names::LOOK_UP));
+    // An address: the repository and the file it names.
+    hf_type(&mut h, LONG_HF_LINK);
+    assert_outline(
+        &h,
+        &["✓ Qwen/Qwen3-VL-4B-Instruct-GGUF · Qwen3VL-4B-Instruct-Q4_K_M.gguf"],
+    );
+    assert!(enabled(&h, hf_names::LOOK_UP));
+    // Enter looks up the spec, not the link.
+    h.get_by_label(hf_names::FIELD).focus();
+    h.run();
+    h.state_mut().effects.clear();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let spec = "Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf";
+    assert_eq!(
+        h.state().effects,
+        [Effect::ListFiles {
+            key: LOOKUP.into(),
+            spec: spec.into(),
+        }]
+    );
+    assert!(hf_open(&mut h).is_some());
+    assert_outline(&h, &[words::HF_LOOKING]);
+    assert!(!enabled(&h, hf_names::LOOK_UP), "not twice");
+    // It failed: why, in the dialog's words; it can be looked up again.
+    feed(
+        &mut h,
+        AppAction::Done(Outcome::Files {
+            key: LOOKUP.into(),
+            result: Err("cannot reach https://huggingface.co: error sending request".into()),
+        }),
+    );
+    assert_outline(&h, &[words::HF_UNREACHABLE]);
+    assert!(enabled(&h, hf_names::LOOK_UP));
+    // Found: the files, the recommended one picked, and its download as the main action.
+    click(&mut h, hf_names::LOOK_UP);
+    feed(
+        &mut h,
+        AppAction::Done(Outcome::Files {
+            key: LOOKUP.into(),
+            result: Ok(qwen_files()),
+        }),
+    );
+    assert_outline(
+        &h,
+        &[
+            "✓ Qwen/Qwen3-VL-4B-Instruct-GGUF · Qwen3VL-4B-Instruct-Q4_K_M.gguf · 2 GGUF files",
+            words::HF_PICK,
+            "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+            "Recommended",
+            "Qwen3VL-4B-Instruct-Q8_0.gguf",
+            "Download 2.5 GB",
+            words::CANCEL,
+        ],
+    );
+    assert!(
+        !outline(&h).iter().any(|l| l == words::HF_WHERE),
+        "the help gives way to the table"
+    );
+    // One download button: the dialog's, not the table's too.
+    assert_eq!(count(&h, Role::Button, "Download 2.5 GB"), 1);
+    click(&mut h, "Qwen3VL-4B-Instruct-Q8_0.gguf");
+    click(&mut h, "Download 4.3 GB");
+    let job = pull(spec, Some("Qwen3VL-4B-Instruct-Q8_0.gguf"));
+    assert_eq!(
+        h.state().effects,
+        [Effect::StartJob {
+            spec: job.clone(),
+            purpose: JobPurpose::Pull(job)
+        }]
+    );
+    assert_eq!(hf_open(&mut h), None, "the download closes it");
+}
+
+/// The long link fits: the field is inside the dialog, the dialog inside a small window,
+/// and Discover's card for a pasted link keeps its button inside the card.
+#[test]
+fn a_long_link_fits_the_field_the_dialog_and_the_card() {
+    let (fresh, _) = fixture();
+    for (w, ht) in [(1180.0, 900.0), (560.0, 520.0)] {
+        let mut m = loaded(fresh.clone(), None);
+        m.apply(AppAction::Ui(UiAction::Models(ModelsAction::Tab(
+            ModelsTab::Discover,
+        ))));
+        let mut p = Page::new(m);
+        p.cache.get::<ModelsUi>().query = LONG_HF_LINK.into();
+        let mut h = Harness::builder()
+            .with_size(vec2(w, ht))
+            .with_max_steps(12)
+            .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+            .build_ui_state(|ui, p: &mut Page| p.show(ui), p);
+        h.run();
+        // The card: the address cut short before the button, the button in the column
+        // (whose right edge is that of "Add a .gguf file…").
+        let spec = low_view::app::ModelsState::hf_address(LONG_HF_LINK).unwrap();
+        let address = h
+            .query_all_by(|n| n.role() == Role::Label && n.value().as_deref() == Some(&spec))
+            .next()
+            .expect("the address in the card")
+            .rect();
+        let button = h.get_by_label(low_app::ui::a11y::names::LOOK_UP_HF).rect();
+        let column = h.get_by_label(words::ADD_GGUF).rect().right();
+        assert!(
+            address.right() <= button.left() + 0.5,
+            "{w}: the address {address:?} runs under the button {button:?}"
+        );
+        assert!(
+            button.right() <= column + 0.5,
+            "{w}: the card's button {button:?} goes past the column ({column})"
+        );
+        // The dialog with the link in it.
+        click(&mut h, hf_names::ADD_FROM_HF);
+        hf_type(&mut h, LONG_HF_LINK);
+        let dialog =
+            low_app::ui::widgets::Dialog::rect(&h.ctx, low_app::ui::pages::models::hf::DIALOG)
+                .expect("the dialog");
+        let field = h.get_by_label(hf_names::FIELD).rect();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, ht));
+        assert!(
+            window.contains_rect(dialog),
+            "{w}: the dialog {dialog:?} is outside the window"
+        );
+        assert!(
+            dialog.left() >= 24.0 - 0.5 && dialog.right() <= w - 24.0 + 0.5,
+            "{w}: the dialog {dialog:?} keeps 24 from the sides"
+        );
+        assert!(
+            dialog.contains_rect(field),
+            "{w}: the field {field:?} is outside the dialog {dialog:?}"
+        );
+        assert!(
+            field.width() > dialog.width() - 64.0,
+            "{w}: the field is full width"
+        );
+    }
+}
+
+/// Discover with the long link, and the dialog: with it, with words that are not an
+/// address, and with the files found. `LOW_SHOT_PREFIX` names them (before / after).
+#[test]
+#[ignore = "draws the Hugging Face input's captures: needs a GPU, writes PNGs"]
+fn the_hugging_face_input_is_drawn_to_png() {
+    let prefix = std::env::var("LOW_SHOT_PREFIX").unwrap_or_else(|_| "after".into());
+    let (fresh, _) = fixture();
+    let build = |w: f32, ht: f32, p: Page| {
+        Harness::builder()
+            .with_size(vec2(w, ht))
+            .with_pixels_per_point(2.0)
+            .with_max_steps(12)
+            .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+            .build_ui_state(|ui, p: &mut Page| p.show(ui), p)
+    };
+    let discover = || {
+        let mut m = loaded(fresh.clone(), None);
+        m.apply(AppAction::Ui(UiAction::Models(ModelsAction::Tab(
+            ModelsTab::Discover,
+        ))));
+        m
+    };
+    for (w, ht) in [(1180.0, 760.0), (640.0, 640.0)] {
+        let mut p = Page::new(discover());
+        p.cache.get::<ModelsUi>().query = LONG_HF_LINK.into();
+        let mut h = build(w, ht, p);
+        shot(&mut h, &format!("{prefix}-discover-long-link-{w}"));
+    }
+    if prefix == "before" {
+        return;
+    }
+    let dialog = |text: &str, from_library: bool| {
+        let mut p = Page::new(discover());
+        p.cache.get::<ModelsUi>().hf = Some(HfDialog {
+            text: text.into(),
+            from_library,
+        });
+        p
+    };
+    for (w, ht) in [(1180.0, 760.0), (640.0, 640.0)] {
+        let mut h = build(w, ht, dialog("", true));
+        shot(&mut h, &format!("{prefix}-dialog-empty-{w}"));
+        let mut h = build(w, ht, dialog(LONG_HF_LINK, false));
+        shot(&mut h, &format!("{prefix}-dialog-long-link-{w}"));
+    }
+    let mut h = build(1180.0, 760.0, dialog("qwen 4b", false));
+    shot(&mut h, &format!("{prefix}-dialog-invalid"));
+    let mut h = build(1180.0, 760.0, dialog(LONG_HF_LINK, false));
+    let spec = low_view::app::ModelsState::hf_address(LONG_HF_LINK).unwrap();
+    h.state_mut()
+        .model
+        .apply(AppAction::Ui(UiAction::Models(ModelsAction::LookUp(spec))));
+    shot(&mut h, &format!("{prefix}-dialog-looking"));
+    h.state_mut().model.apply(AppAction::Done(Outcome::Files {
+        key: LOOKUP.into(),
+        result: Ok(qwen_files()),
+    }));
+    shot(&mut h, &format!("{prefix}-dialog-files"));
+    let mut h = build(1180.0, 760.0, dialog("owner/no-such-model", false));
+    h.state_mut()
+        .model
+        .apply(AppAction::Ui(UiAction::Models(ModelsAction::LookUp(
+            "owner/no-such-model".into(),
+        ))));
+    h.state_mut().model.apply(AppAction::Done(Outcome::Files {
+        key: LOOKUP.into(),
+        result: Err("no model repo `owner/no-such-model` with revision `main`".into()),
+    }));
+    shot(&mut h, &format!("{prefix}-dialog-failed"));
 }

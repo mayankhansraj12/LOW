@@ -315,13 +315,14 @@ public enum ModelsOutline {
 
     // MARK: Discover
 
-    /// Discover: the search field, the filter chips, "Look up …" for an address, the rows,
-    /// the folded row and where the files are kept.
+    /// Discover: the search field, the filter chips, "Add from Hugging Face…", "Look up …"
+    /// for an address, the rows, the folded row and where the files are kept.
     @MainActor static func discover(_ model: ModelsModel) -> [A11yDescriptor] {
         var out = [SearchField.descriptor(ModelsWords.searchCatalog, value: model.query)]
         out += ModelsModel.CatalogFilter.allCases.map {
             IconButton.descriptor(name: $0.label, isOn: model.filters.contains($0))
         }
+        out.append(LowButton.descriptor(ModelsWords.addFromHuggingFace))
         if model.queryAddress != nil {
             out.append(LowButton.descriptor(ModelsWords.lookUpOnHuggingFace))
         }

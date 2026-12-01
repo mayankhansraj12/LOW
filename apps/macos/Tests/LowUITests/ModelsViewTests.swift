@@ -52,6 +52,7 @@ struct ModelsViewTests {
     private let discoverHead = [
         "text field | Search the catalog", "toggle button | Fits this Mac",
         "toggle button | Small", "toggle button | Coding", "toggle button | Vision",
+        "button | Add from Hugging Face…",
     ]
     private let files = "text | Files are kept in /Users/demo/.local/share/low/models."
     private let failed = [

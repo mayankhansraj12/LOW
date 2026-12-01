@@ -5,6 +5,7 @@
  Memory ▕█████████████████████████████████████████████░░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB · bonsai-2.5-27b 7.9 GB
 
 ▌  Search the catalog                                                          Search, or paste a Hugging Face address
+                                                                                            ( Add from Hugging Face… )
    Filters                                                 [x] Fits this computer  [ ] Small  [ ] Coding  [ ] Vision ▾
    ▸ Granite 4.2 8B                                                                                        ✓ Installed
      Apache-2.0 · from 3.0 GB · ✓ Fits · 64K context
@@ -34,7 +35,6 @@
 
 
 
-
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
- ↑↓ move  Enter open or download  Space pick a file  f filters  / search  g Add a .gguf file…  ? keys  Esc back
+ ↑↓ move  Enter open or download  Space pick a file  f filters  / search  a Add from Hugging Face…  g Add a .gguf file……

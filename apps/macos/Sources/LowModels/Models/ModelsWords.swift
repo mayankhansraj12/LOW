@@ -21,14 +21,54 @@ public enum ModelsWords {
     public static let chooseFile = "Choose a .gguf file…"
     /// The heading of the providers under the cards.
     public static let cloud = "Cloud"
+    /// Discover's button that opens "Add a model from Hugging Face" empty (`ADD_FROM_HF`).
     public static let addFromHuggingFace = "Add from Hugging Face…"
     public static let addFile = "Add a .gguf file…"
-    /// The dialog of "Add from Hugging Face…": its title, its field and its main button.
-    public static let lookUpTitle = "Add a model"
-    public static let lookUpField = "Repository or file address"
+
+    // "Add a model from Hugging Face" (6.5): `low_view::words`' shared words
+    // (`tests/fixtures/ui/words.json`), as the terminal and the egui app say them.
+    public static let hfTitle = "Add a model from Hugging Face"
+    public static let hfWhat =
+        "Paste a model's Hugging Face address. LOW lists its GGUF files so you can pick one "
+        + "to download."
+    public static let hfWhere =
+        "On huggingface.co, open a model's page and copy the address from your browser. Or "
+        + "type owner/name."
+    public static let hfForExample = "For example"
+    public static let hfExampleLink = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF"
+    public static let hfExampleName = "Qwen/Qwen3-VL-4B-Instruct-GGUF"
+    public static let hfGGUFOnly =
+        "Only GGUF models work with LOW's local runner. Their names usually end in -GGUF."
+    /// The field's label and accessible name.
+    public static let hfField = "Hugging Face address"
+    public static let hfPlaceholder = "huggingface.co/owner/name, or owner/name"
+    public static let hfNotAddress = "That isn't a Hugging Face model address"
+    public static let hfLooking = "Looking up…"
+    public static let hfFiles = "{n} GGUF files"
+    public static let hfFilesOne = "1 GGUF file"
+    public static let hfPick = "Pick a file, then Download."
+    public static let hfNoGGUF =
+        "{repo} has no GGUF files, so LOW can't run it. Look for a version whose name ends "
+        + "in -GGUF."
+    public static let hfNoRepo =
+        "Hugging Face has no public model at {repo}. Check the address; a private or gated "
+        + "model needs a Hugging Face token (Settings › Local models)."
+    public static let hfNoFile = "{repo} has no file that matches. Paste the model's page instead."
+    public static let hfUnreachable =
+        "Couldn't reach Hugging Face. Check your connection, then try again."
+    public static let hfPaste = "Paste with {keys}"
+    /// "Paste with ⌘V".
+    public static var hfPasteHint: String { fill(hfPaste, ["keys": "⌘V"]) }
+    /// The dialog's main button before its files are listed (`LOOK_UP`).
     public static let lookUp = "Look up"
-    public static let readingFiles = "Reading the file list"
     public static let recommended = "Recommended"
+
+    /// A template with its `{name}`s replaced, as `low_view::words::fill` does it.
+    public static func fill(_ template: String, _ values: [String: String]) -> String {
+        values.reduce(template) { out, pair in
+            out.replacingOccurrences(of: "{\(pair.key)}", with: pair.value)
+        }
+    }
     /// The file table's button: "Download 6.0 GB".
     public static func downloadSize(_ bytes: Int64) -> String {
         "Download \(ModelsFormat.bytes(Int(bytes)))"

@@ -1,11 +1,12 @@
-//! The dialog (ui-spec.md 5.11): 440 wide, padding 20, radius `r.xl`, `overlay` with a
-//! `border` outline and the modal shadow, over `scrim`. A title in `heading`, text in `ui`
-//! `text_muted`, the contents, then the actions at the bottom right, 8 apart, the main
-//! action last. Focus stays inside; it starts on the first field, else on the default
-//! button. Enter runs the default button and Esc cancels. When the main action destroys
-//! something it is a solid danger button, Cancel is the default, and a click on the scrim
-//! does nothing. A dialog that asks for a deliberate answer (Allow everything) keeps the
-//! scrim from closing it too ([`Dialog::scrim_keeps_open`]).
+//! The dialog (ui-spec.md 5.11): 440 wide (or wider for one that holds a table,
+//! [`Dialog::width`], never wider than the window less 24 on each side), padding 20,
+//! radius `r.xl`, `overlay` with a `border` outline and the modal shadow, over `scrim`. A
+//! title in `heading`, text in `ui` `text_muted`, the contents, then the actions at the
+//! bottom right, 8 apart, the main action last. Focus stays inside; it starts on the first
+//! field, else on the default button. Enter runs the default button and Esc cancels. When
+//! the main action destroys something it is a solid danger button, Cancel is the default,
+//! and a click on the scrim does nothing. A dialog that asks for a deliberate answer (Allow
+//! everything) keeps the scrim from closing it too ([`Dialog::scrim_keeps_open`]).
 
 use super::button::Button;
 use crate::ui::theme::{Elevation, Fit, Type, look_of};
@@ -86,8 +87,15 @@ pub struct Dialog<'a> {
     cancel_default: bool,
     /// A click on the scrim does not close it, though the main action is not destructive.
     scrim_keeps_open: bool,
+    /// Wider than `dialog_w` (a file table): this, within the window.
+    width: Option<f32>,
     actions: Vec<DialogAction<'a>>,
 }
+
+/// The least a dialog keeps between itself and each side of the window.
+pub const DIALOG_MARGIN: f32 = 24.0;
+/// The narrowest a wider dialog becomes in a small window.
+const DIALOG_MIN_W: f32 = 280.0;
 
 impl<'a> Dialog<'a> {
     pub fn new(id_salt: impl egui::AsIdSalt, title: impl Into<Cow<'a, str>>) -> Self {
@@ -98,7 +106,28 @@ impl<'a> Dialog<'a> {
             destructive: false,
             cancel_default: false,
             scrim_keeps_open: false,
+            width: None,
             actions: Vec::new(),
+        }
+    }
+
+    /// Wider than the usual 440 (a dialog that holds a table), but never wider than the
+    /// window less [`DIALOG_MARGIN`] on each side.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// The dialog's outer width: `dialog_w`, or the width asked for within the window (at
+    /// least 280 however small the window).
+    pub fn outer_width(&self, ctx: &Context) -> f32 {
+        let usual = look_of(ctx).tokens().layout.dialog_w;
+        match self.width {
+            None => usual,
+            Some(w) => {
+                let room = ctx.content_rect().width() - 2.0 * DIALOG_MARGIN;
+                w.min(room).max(DIALOG_MIN_W.min(w))
+            }
         }
     }
 
@@ -157,6 +186,11 @@ impl<'a> Dialog<'a> {
         self.id.with("opened")
     }
 
+    /// Where the dialog of `id_salt` was last drawn, while it is shown.
+    pub fn rect(ctx: &Context, id_salt: impl egui::AsIdSalt) -> Option<egui::Rect> {
+        ctx.memory(|m| m.area_rect(Id::unique(("low-dialog", id_salt))))
+    }
+
     /// Forget that the dialog was shown, so focus starts afresh the next time.
     pub fn reset(ctx: &Context, id_salt: impl egui::AsIdSalt) {
         let id = Id::unique(("low-dialog", id_salt)).with("opened");
@@ -169,7 +203,7 @@ impl<'a> Dialog<'a> {
         let t = look.tokens();
         let c = look.colors();
         let pad = t.space.sp20;
-        let width = t.layout.dialog_w;
+        let width = self.outer_width(ctx);
         let inner_w = width - 2.0 * (pad + t.stroke.hairline);
         let first = !ctx
             .data(|d| d.get_temp::<bool>(self.opened_id()))

@@ -10,7 +10,7 @@
      would use 3.1 of 10.6 GB at 64K context                             │ Memory ▕██████████▓▓▒░░░░░▏ 7.9 of 10.6 GB
    qwen3-vl-4b                 ○ Stopped · 3.1 GB · Fits · reads images  │   █ Weights 6.1   ▓ KV cache 1.4   ▒ Compute…
      would use 3.6 of 10.6 GB at 32K context                             │ ✓ Fits · at 64K context · KV cache q8_0
-   + Add a model…                                                        │
+   + Add a model from Hugging Face…                                      │
                                                                          │  Context size   Automatic  4K  8K  16K  32K …
  Cloud                                                                   │  KV cache       f16  [q8_0]  q4_0
      Anthropic · 2 models                                                │
@@ -37,4 +37,4 @@
                                                                          │
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
- ↑↓ move  Enter details  s Stop  b Benchmark  d Make default  1 2 3 view  a Add a model…  ? keys  Esc back
+ ↑↓ move  Enter details  s Stop  b Benchmark  d Make default  1 2 3 view  a Add from Hugging Face…  ? keys  Esc back

@@ -276,6 +276,11 @@ pub mod names {
     pub const ADD_A_PROVIDER: &str = "Add a provider";
     /// A Discover model's look-up of its files.
     pub const LOOK_UP_HF: &str = low_view::app::LOOK_UP_HF;
+    /// "Add a model from Hugging Face": Discover's button that opens it, the dialog, and
+    /// its address field (`low_view::app::hf`).
+    pub const ADD_FROM_HF: &str = low_view::words::ADD_FROM_HF;
+    pub const HF_DIALOG: &str = low_view::words::HF_TITLE;
+    pub const HF_FIELD: &str = low_view::words::HF_FIELD;
     /// A web search's row in the transcript (`low_view::search`).
     pub const WEB_SEARCH: &str = low_view::search::A11Y_ROW;
     /// One of a web search's results, a link.
@@ -314,7 +319,7 @@ pub mod names {
     pub const FILE_PAGE: &str = "{file name}, page {n}";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 183] = [
+    pub const ALL: [&str; 186] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -478,6 +483,9 @@ pub mod names {
         ABOUT_ROW,
         ADD_A_PROVIDER,
         LOOK_UP_HF,
+        ADD_FROM_HF,
+        HF_DIALOG,
+        HF_FIELD,
         WEB_SEARCH,
         WEB_RESULT,
         SOURCES,
@@ -509,6 +517,22 @@ pub mod names {
         }
         out
     }
+}
+
+/// The names of "Add a model from Hugging Face" (`low_view::app::hf`): the shared words of
+/// `low_view::words`, so the terminal, this app and the Mac app name its parts alike. The
+/// button, the dialog and the field are rows of 8.3's table ([`names`]).
+pub mod hf {
+    /// Discover's button that opens the dialog.
+    pub const ADD_FROM_HF: &str = super::names::ADD_FROM_HF;
+    /// The dialog.
+    pub const DIALOG: &str = super::names::HF_DIALOG;
+    /// Its address field.
+    pub const FIELD: &str = super::names::HF_FIELD;
+    /// Its main action before the files are listed.
+    pub const LOOK_UP: &str = low_view::words::LOOK_UP;
+    /// Its other action when opened from the Library.
+    pub const ADD_GGUF: &str = low_view::words::ADD_GGUF;
 }
 
 /// How soon an announcement interrupts (ui-spec.md 8.3).

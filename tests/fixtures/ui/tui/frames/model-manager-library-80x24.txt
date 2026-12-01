@@ -11,7 +11,7 @@
      would use 3.1 of 10.6 GB at 64K context
    qwen3-vl-4b                        ○ Stopped · 3.1 GB · Fits · reads images
      would use 3.6 of 10.6 GB at 32K context
-   + Add a model…
+   + Add a model from Hugging Face…
 
  Cloud
      Anthropic · 2 models

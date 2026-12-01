@@ -4813,6 +4813,7 @@ Braces mark the parts that vary.
 | A settings row's info button, and its popover | button | About {label} | |
 | The Providers page's add tiles | group | Add a provider | |
 | A Discover model's look-up of its files | button | Look up on Hugging Face | |
+| "Add a model from Hugging Face" (6.5): Discover's button that opens it, the dialog, its address field | button; dialog; text field | Add from Hugging Face…; Add a model from Hugging Face; Hugging Face address | the address read, "Qwen/Qwen3-VL-4B-Instruct-GGUF", or why not |
 | A web search's row in the transcript, the results it opens to (links) | button, expandable; link | Web search: {query}; {title}, {domain} | "5 results", or "failed, search limit reached"; expanded or collapsed |
 | The pages an answer cited, and each (one per domain) | group; link | Sources; Source {domain} | |
 | The add menu's first item (5.26) | menu item | Attach files | |

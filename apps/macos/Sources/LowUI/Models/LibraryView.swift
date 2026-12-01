@@ -10,9 +10,10 @@ import UniformTypeIdentifiers
 /// where the files are kept. Empty: "No local models yet", with "Add a .gguf file…" beside
 /// "Browse the catalog".
 ///
-/// "Add a model" asks for a repository or a file's address, looks it up (`models.files`)
-/// and shows its files as the catalog's file table: the recommended one chosen, then
-/// "Download"; or it chooses a `.gguf` file and adds it to config.toml (`models.add_file`).
+/// "Add a model" opens "Add a model from Hugging Face" (`HfDialog`): it reads a model's
+/// address, looks it up (`models.files`) and shows its files as the catalog's file table,
+/// the recommended one chosen, then "Download"; or it chooses a `.gguf` file and adds it to
+/// config.toml (`models.add_file`).
 struct LibraryView: View {
     let model: ModelsModel
     let onStartSession: ((String) -> Void)?
@@ -43,7 +44,7 @@ struct LibraryView: View {
         CloudList(rows: model.cloudRows)
         FilesKept(folder: model.modelsFolder)
             .lowSheet(isPresented: $adding) {
-                LookUpDialog(model: model, address: $address, onChooseFile: chooseFile) {
+                HfDialog(model: model, address: $address, onChooseFile: chooseFile) {
                     adding = false
                 }
             }
@@ -56,7 +57,7 @@ struct LibraryView: View {
             alignment: .top)
     ]
 
-    /// "Add a model": the dialog, empty.
+    /// "Add a model": "Add a model from Hugging Face", empty.
     private func open() {
         address = ""
         model.lookup = .idle
@@ -160,99 +161,6 @@ struct CloudList: View {
             }
             .padding(.top, Tokens.Space.sp8)
         }
-    }
-}
-
-/// "Add a model" (6.5): the address and "Look up"; once looked up, the files as the
-/// catalog shows them (a radio, the file, its size, how it would run, "Recommended"), and
-/// "Download {size}" for the one chosen. "Choose a .gguf file…" adds a file instead.
-struct LookUpDialog: View {
-    let model: ModelsModel
-    @Binding var address: String
-    var onChooseFile: (() -> Void)?
-    let close: () -> Void
-    @State private var picked: Int?
-    @Environment(\.look) private var look
-
-    private var spec: String { address.trimmingCharacters(in: .whitespaces) }
-
-    /// The files of the address in the field, once looked up.
-    private var files: RepoFiles? {
-        if case .files(let asked, let files) = model.lookup, asked == spec { return files }
-        return nil
-    }
-
-    var body: some View {
-        DialogShell(ModelsWords.lookUpTitle) {
-            VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
-                LowField(
-                    name: ModelsWords.lookUpField, text: $address, placeholder: "owner/repo",
-                    error: failure, onSubmit: lookUp)
-                switch model.lookup {
-                case .reading(let asked) where asked == spec:
-                    HStack(spacing: Tokens.Space.sp8) {
-                        Spinner(.row, isAnimating: true)
-                        Text(ModelsWords.readingFiles)
-                            .lowFont(.small)
-                            .foregroundStyle(look.color(.textMuted))
-                    }
-                    .accessibilityElement(children: .combine)
-                default:
-                    EmptyView()
-                }
-                if let files {
-                    RepoFileTable(files: files, picked: chosen(files)) { picked = $0 }
-                }
-            }
-            .frame(width: 560, alignment: .leading)
-        } actions: {
-            if let onChooseFile {
-                LowButton(ModelsWords.chooseFile, variant: .ghost) { onChooseFile() }
-                Spacer(minLength: Tokens.Space.sp8)
-            }
-            LowButton("Cancel") { close() }
-                .keyboardShortcut(.cancelAction)
-            if let files, let i = chosen(files) {
-                LowButton(ModelsWords.downloadSize(files.files[i].size), variant: .primary) {
-                    let file = files.files[i].file
-                    close()
-                    Task {
-                        await model.download(files.repo, file: file)
-                        model.tab = .activity
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-            } else {
-                LowButton(ModelsWords.lookUp, variant: .primary) { lookUp() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(spec.isEmpty || model.lookup == .reading(spec: spec))
-            }
-        }
-        .onChange(of: spec) { picked = nil }
-        .task {
-            // Opened with an address (Discover's "Look up"): look it up at once.
-            if !spec.isEmpty, model.lookup == .idle { lookUp() }
-        }
-    }
-
-    private var failure: String? {
-        if case .failed(let asked, let message) = model.lookup, asked == spec {
-            return ModelsFormat.sentence(message)
-        }
-        return nil
-    }
-
-    /// The file chosen: the user's, else the recommended one, else the first that fits.
-    private func chosen(_ files: RepoFiles) -> Int? {
-        if let picked, files.files.indices.contains(picked) { return picked }
-        return files.recommended ?? files.files.firstIndex { $0.fit != .noFit }
-    }
-
-    private func lookUp() {
-        let spec = spec
-        guard !spec.isEmpty else { return }
-        picked = nil
-        Task { await model.lookUp(spec) }
     }
 }
 

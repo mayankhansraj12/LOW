@@ -24,7 +24,7 @@ use low_types::overview::{CatalogEntry, Fit, InstalledModel, MemoryPlan};
 
 // Words kept in `low_view::words::NEW` (plan-tui-settings 4.4).
 pub(crate) use crate::words::{
-    ADD_A_MODEL, AT_SIZE, AUTOMATIC_NOT_SAVED, BENCH_HELP, BENCH_OF, CLEAR_FILTERS, COPIED_INSTALL,
+    AT_SIZE, AUTOMATIC_NOT_SAVED, BENCH_HELP, BENCH_OF, CLEAR_FILTERS, COPIED_INSTALL,
     COULD_NOT_LOOK, EMPTY_NOTE, FILTERS, HAS_MODEL, HIDDEN, HIDDEN_ONE, KV_CACHE, LLAMA_MISSING,
     LOCATE, LOG_EMPTY, MEASURING, MEASURING_SHORT, MEMORY, NO_ACTIVITY_NOTE, NO_MATCH_NOTE,
     SEARCH_LABEL, SEARCH_PLACEHOLDER, SPEEDS, TOO_BIG_NOTE, UNMEASURED, USES_IT, WAITING, WORKING,
@@ -378,7 +378,7 @@ fn library(m: &AppModel, _t: &TerminalState, out: &mut Vec<Item>) {
         out.push(Item {
             id: "+add".into(),
             kind: Kind::AddEntry,
-            label: ADD_A_MODEL.trim_start_matches("+ ").into(),
+            label: format!("{}…", words::HF_TITLE),
             ..Item::default()
         });
     }
@@ -830,6 +830,13 @@ fn discover(m: &AppModel, t: &TerminalState, out: &mut Vec<Item>) {
         },
         ..Item::default()
     });
+    out.push(Item {
+        id: "+hf".into(),
+        kind: Kind::Button,
+        value: words::ADD_FROM_HF.into(),
+        acts: vec![Act::new('a', words::ADD_FROM_HF, Does::Run)],
+        ..Item::default()
+    });
     if let Some(addr) = ModelsState::hf_address(query) {
         out.push(Item {
             id: "lookup".into(),
@@ -868,7 +875,7 @@ fn discover(m: &AppModel, t: &TerminalState, out: &mut Vec<Item>) {
     let (fitting, _) = s.discover(&on, query);
     let others: Vec<&str> = on.iter().copied().filter(|f| *f != "fits").collect();
     let (_, too_big) = s.discover(&others, query);
-    if fitting.is_empty() && too_big.is_empty() {
+    if fitting.is_empty() && too_big.is_empty() && ModelsState::hf_address(query).is_none() {
         out.push(text("nomatch", words::NO_MODEL_MATCHES));
         out.push(text("nomatch.note", NO_MATCH_NOTE));
         out.push(Item {
@@ -1073,6 +1080,13 @@ pub(crate) fn detail(m: &AppModel, t: &TerminalState, item: &Item) -> Detail {
 }
 
 /// Go to a view of the model manager.
+/// "Add a model from Hugging Face", empty.
+fn hf_dialog() -> Step {
+    Step::Edit(Editor::HfAddress {
+        text: String::new(),
+    })
+}
+
 fn go(v: ModelsView) -> Step {
     Step::Ask(Ask::Go(Page::Models(v)))
 }
@@ -1132,7 +1146,7 @@ fn page_input(t: &mut TerminalState, input: &Input) -> Option<Step> {
         Input::Act('1') => Some(go(ModelsView::Library)),
         Input::Act('2') => Some(go(ModelsView::Discover)),
         Input::Act('3') => Some(go(ModelsView::Activity)),
-        Input::Act('a') if view(t) == ModelsView::Library => Some(go(ModelsView::Discover)),
+        Input::Act('a') if view(t) != ModelsView::Activity => Some(hf_dialog()),
         Input::Act('g') => Some(Step::Edit(Editor::Path {
             folder: false,
             text: String::new(),
@@ -1269,7 +1283,8 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
             folder: false,
             text: String::new(),
         }),
-        ("+add", Input::Enter) | ("+browse", Input::Enter) => go(ModelsView::Discover),
+        ("+add", Input::Enter) | ("+hf", Input::Enter) => hf_dialog(),
+        ("+browse", Input::Enter) => go(ModelsView::Discover),
         ("+browse", Input::Act('g')) | ("+add-gguf", Input::Enter) => Step::Edit(Editor::Path {
             folder: false,
             text: String::new(),

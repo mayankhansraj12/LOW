@@ -229,6 +229,7 @@ pub(crate) fn draw(s: &mut Screen, f: &mut Frame, area: Rect, pal: &Palette, chr
     foot(s, f, &fr, item.as_ref(), detail.as_ref(), pal, chrome);
     hints(s, f, fr.hints, fr.parts, item.as_ref(), pal, chrome);
     popups(s, f, fr.rows, pal, chrome);
+    super::hf::draw(s, f, area, pal, chrome);
 }
 
 /// The text of the field open on the selected row, and what is wrong with it, for the
@@ -281,22 +282,7 @@ fn popups(s: &mut Screen, f: &mut Frame, area: Rect, pal: &Palette, chrome: &Chr
         }
         _ => {}
     }
-    // A field's caret, for a screen reader.
-    if let Some(Popup::Field { item, line, .. }) = &popup
-        && let Some((r, _)) = s.hit.rows.iter().find(|(_, i)| *i == item.id)
-    {
-        let text = editors::field_text(line, chrome.ascii, true);
-        let unit = match &popup {
-            Some(Popup::Field {
-                editor: Editor::Number { unit, .. },
-                ..
-            }) if !unit.is_empty() => unit.width() + 1,
-            _ => 0,
-        };
-        let start = (r.x + r.width).saturating_sub((2 + unit + text.width()) as u16);
-        let (a, _) = line.split();
-        s.cursor = Some((start + 2 + a.width() as u16, r.y));
-    }
+    // A field's caret is put where the list draws it (`list::draw`).
 }
 
 /// Under 40 × 10: the header, then "Make the terminal larger" and how to leave.
@@ -862,6 +848,11 @@ fn hints(
             v
         }
         (Some(Popup::Text { .. }), _) => vec![esc(popup::ANY_KEY)],
+        (Some(Popup::Hf { .. }), _) => vec![
+            hint(format!("Enter {}", words::LOOK_UP), KeyCode::Enter, 0),
+            hint("Ctrl+U clear", KeyCode::Null, 1),
+            esc(format!("Esc {}", words::CANCEL).as_str()),
+        ],
         (None, Focus::Search) => vec![
             hint("type to filter", KeyCode::Null, 3),
             hint(format!("{arrows} move"), KeyCode::Down, 1),

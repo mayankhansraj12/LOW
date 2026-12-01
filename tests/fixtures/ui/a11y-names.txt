@@ -161,6 +161,9 @@ Context size
 About {label}
 Add a provider
 Look up on Hugging Face
+Add from Hugging Face…
+Add a model from Hugging Face
+Hugging Face address
 Web search: {query}
 {title}, {domain}
 Sources

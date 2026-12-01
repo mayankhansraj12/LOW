@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod catalog;
 pub mod detail;
+pub mod hf;
 pub mod library;
 
 use crate::ui::UiCache;
@@ -50,6 +51,8 @@ pub struct ModelsUi {
     pub filters: Vec<&'static str>,
     /// Discover's search field.
     pub query: String,
+    /// "Add a model from Hugging Face", while it is open.
+    pub hf: Option<hf::HfDialog>,
 }
 
 /// Open a local model's detail panel (a card's "Details", the captures).
@@ -87,6 +90,7 @@ pub fn models_page(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut
         })
         .inner;
     detail::show(ui, page, model, cache, out);
+    hf::show(ui.ctx(), model, cache, out);
 }
 
 fn head(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {

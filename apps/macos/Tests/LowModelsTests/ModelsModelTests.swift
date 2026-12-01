@@ -634,12 +634,16 @@ struct ModelsModelTests {
         models.query = "granite"
         #expect(ids() == ["granite-4.2-3b"])
         #expect(models.queryAddress == nil)
-        for address in [
-            "ibm-granite/granite-4.2-8b-GGUF", "hf.co/Qwen/Qwen3-8B-GGUF",
-            "https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF",
+        for (address, spec) in [
+            ("ibm-granite/granite-4.2-8b-GGUF", "ibm-granite/granite-4.2-8b-GGUF"),
+            ("hf.co/Qwen/Qwen3-8B-GGUF", "Qwen/Qwen3-8B-GGUF"),
+            (
+                "https://huggingface.co/ibm-granite/granite-4.2-8b-GGUF",
+                "ibm-granite/granite-4.2-8b-GGUF"
+            ),
         ] {
             models.query = address
-            #expect(models.queryAddress == address)
+            #expect(models.queryAddress == spec)
             // An address filters nothing.
             #expect(ids().count == 3)
         }

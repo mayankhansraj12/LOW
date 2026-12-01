@@ -182,6 +182,28 @@ words! { SHARED:
     CLOUD = "Cloud";
     THIS_COMPUTER = "This computer";
     FILES_KEPT_IN = "Files are kept in {dir}.";
+    // The model manager's "Add a model from Hugging Face" (`app::hf`).
+    ADD_FROM_HF = "Add from Hugging Face…";
+    HF_TITLE = "Add a model from Hugging Face";
+    HF_WHAT = "Paste a model's Hugging Face address. LOW lists its GGUF files so you can pick one to download.";
+    HF_WHERE = "On huggingface.co, open a model's page and copy the address from your browser. Or type owner/name.";
+    HF_FOR_EXAMPLE = "For example";
+    HF_EXAMPLE_LINK = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF";
+    HF_EXAMPLE_NAME = "Qwen/Qwen3-VL-4B-Instruct-GGUF";
+    HF_GGUF_ONLY = "Only GGUF models work with LOW's local runner. Their names usually end in -GGUF.";
+    HF_FIELD = "Hugging Face address";
+    HF_PLACEHOLDER = "huggingface.co/owner/name, or owner/name";
+    HF_NOT_ADDRESS = "That isn't a Hugging Face model address";
+    HF_LOOKING = "Looking up…";
+    HF_FILES = "{n} GGUF files";
+    HF_FILES_ONE = "1 GGUF file";
+    HF_PICK = "Pick a file, then Download.";
+    HF_NO_GGUF = "{repo} has no GGUF files, so LOW can't run it. Look for a version whose name ends in -GGUF.";
+    HF_NO_REPO = "Hugging Face has no public model at {repo}. Check the address; a private or gated model needs a Hugging Face token (Settings › Local models).";
+    HF_NO_FILE = "{repo} has no file that matches. Paste the model's page instead.";
+    HF_UNREACHABLE = "Couldn't reach Hugging Face. Check your connection, then try again.";
+    HF_PASTE = "Paste with {keys}";
+    LOOK_UP = "Look up";
     // Usage.
     RANGE_TODAY = "Today";
     RANGE_7_DAYS = "7 days";

@@ -175,11 +175,90 @@ pub(crate) fn filters(editor: &Editor) -> bool {
     matches!(editor, Editor::Choice { filter, choices, .. } if *filter || choices.len() > 8)
 }
 
-/// The text a field shows between its brackets: dots for a secret, the text otherwise.
-pub(crate) fn field_text(line: &Line, ascii: bool, caret: bool) -> String {
-    let bar = if caret { g(ascii, "▏", "|") } else { "" };
+/// What of a line shows in a field `room` cells wide (the caret's cell counted), scrolled
+/// so the caret is in view: the text before the caret and after it, and whether each end
+/// is cut (drawn as "…", one cell each).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub before: String,
+    pub after: String,
+    pub cut_left: bool,
+    pub cut_right: bool,
+}
+
+pub(crate) fn window(line: &Line, room: usize) -> Window {
+    use unicode_width::UnicodeWidthChar;
+    let room = room.max(4);
     let (a, b) = line.split();
-    format!("[ {a}{bar}{b} ]")
+    if a.width() + 1 + b.width() <= room {
+        return Window {
+            before: a.into(),
+            after: b.into(),
+            cut_left: false,
+            cut_right: false,
+        };
+    }
+    // Before the caret: all of it when it fits with the caret and room for "…" on the
+    // right, else its end after "…".
+    let (before, cut_left) = if a.width() + 2 <= room {
+        (a.to_string(), false)
+    } else {
+        let mut keep = Vec::new();
+        let mut w = 0;
+        for c in a.chars().rev() {
+            let cw = c.width().unwrap_or(0);
+            // "…", the caret, and "…" on the right when something follows.
+            let spare = if b.is_empty() { 2 } else { 3 };
+            if w + cw + spare > room {
+                break;
+            }
+            keep.push(c);
+            w += cw;
+        }
+        (keep.into_iter().rev().collect(), true)
+    };
+    let used = before.width() + 1 + usize::from(cut_left);
+    let left = room.saturating_sub(used);
+    let (after, cut_right) = if b.width() <= left {
+        (b.to_string(), false)
+    } else {
+        let mut keep = String::new();
+        let mut w = 0;
+        for c in b.chars() {
+            let cw = c.width().unwrap_or(0);
+            if w + cw + 1 > left {
+                break;
+            }
+            keep.push(c);
+            w += cw;
+        }
+        (keep, true)
+    };
+    Window {
+        before,
+        after,
+        cut_left,
+        cut_right,
+    }
+}
+
+/// A field on a row, at most `room` cells between its brackets (the caret's cell counted),
+/// scrolled to the caret: its text, and the caret's column in it.
+pub(crate) fn field_view(line: &Line, room: usize, ascii: bool) -> (String, usize) {
+    let v = window(line, room);
+    let more = g(ascii, "…", "~");
+    let lead = if v.cut_left { more } else { "" };
+    let tail = if v.cut_right { more } else { "" };
+    let caret = 2 + lead.width() + v.before.width();
+    (
+        format!(
+            "[ {lead}{}{}{}{tail} ]",
+            v.before,
+            g(ascii, "▏", "|"),
+            v.after
+        ),
+        caret,
+    )
 }
 
 /// A secret's field: one dot a character typed, never a character of the key.
