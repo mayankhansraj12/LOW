@@ -1,5 +1,5 @@
 //! The model manager's Discover (plan-frontier 5.4, ui-spec.md 6.5): the catalog. A
-//! search field that also takes a Hugging Face address, the filter chips (Fits this Mac,
+//! search field that also takes a Hugging Face address, the filter chips (Fits this Mac or computer,
 //! Small, Coding, Vision), then the suggested models smallest first. A row leads with its
 //! verdict; opening it shows its files and how each would run here. Its Download button
 //! becomes a ring while it downloads, then "Run". The models too big for this computer are
@@ -69,6 +69,12 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     });
     ui.horizontal(|ui| {
         for (key, label) in ModelsState::FILTERS {
+            // "Fits this Mac" on macOS, "Fits this computer" elsewhere (plan-tui-settings 4.3).
+            let label = if key == "fits" {
+                ModelsState::fits_label(false)
+            } else {
+                label
+            };
             let on = st.filters.contains(&key);
             if ui.add(Chip::new(label).clickable().selected(on)).clicked() {
                 if on {

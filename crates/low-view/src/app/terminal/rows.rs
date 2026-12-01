@@ -1,4 +1,4 @@
-//! The rows only the terminal has (plan-tui-settings 1.5), and what every stored row
+//! The rows the terminal round added (plan-tui-settings 1.5), and what every stored row
 //! shows and does: its value in words, who set it, its inspector and its keys. A page
 //! module makes its own items and hands the rows of its layout to [`row_items`],
 //! [`row_detail`] and [`row_input`].
@@ -21,8 +21,12 @@ const fn number(unit: &'static str, min: i64, max: i64) -> Control {
     Control::Number { unit, min, max }
 }
 
-/// The 20 rows for keys no app has a control for yet, in the order of the pages that
-/// show them. Their help and choices are the terminal's new words (4.4).
+/// The 20 rows the terminal round added for keys no interface had a control for, in the
+/// order of the terminal's pages. Their help and choices are the terminal's new words
+/// (4.4). Since owner decision Q2 the apps draw 17 of them too (`Shows::All`, and
+/// `app.editor` as an app row); `ui.frontend`, `ui.mouse` and `ui.intro` stay the
+/// terminal's own (`Shows::Terminal`). They stay out of `settings::ROWS`, so
+/// settings-rows.json does not list them.
 pub static ROWS_TERMINAL: &[Row] = &[
     // General › This terminal
     terminal_only(applies(
@@ -93,7 +97,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
         Applies::Restart,
     )),
     // General › Attached files
-    terminal_only(applies(
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -111,8 +115,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             settings::ATTACHED_FILES,
         ),
         Applies::Restart,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -130,9 +134,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             settings::ATTACHED_FILES,
         ),
         Applies::Restart,
-    )),
+    ),
     // General › Usage history
-    terminal_only(applies(
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -151,9 +155,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::USAGE_HISTORY,
         ),
         Applies::Now,
-    )),
+    ),
     // Providers › Where keys are kept
-    terminal_only(applies(
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -175,9 +179,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::WHERE_KEYS,
         ),
         Applies::Restart,
-    )),
+    ),
     // Local models
-    terminal_only(applies(
+    applies(
         with_default(
             with_detail(
                 row(
@@ -192,9 +196,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             V::Int(15),
         ),
         Applies::NextLoad,
-    )),
+    ),
     // MCP servers › Limits
-    terminal_only(applies(
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -213,8 +217,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::LIMITS,
         ),
         Applies::NewSessions,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -232,8 +236,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::LIMITS,
         ),
         Applies::NewSessions,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 row(
@@ -248,8 +252,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::LIMITS,
         ),
         Applies::NewSessions,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 row(
@@ -264,8 +268,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::LIMITS,
         ),
         Applies::NewSessions,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -284,9 +288,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::LIMITS,
         ),
         Applies::NewSessions,
-    )),
+    ),
     // Advanced › Sub-agents
-    terminal_only(applies(
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -304,8 +308,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::NextContext,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_detail(
                 row(
@@ -321,8 +325,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::NextContext,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 row(
@@ -337,8 +341,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::Now,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 row(
@@ -353,8 +357,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::Now,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_default(
                 with_detail(
@@ -372,8 +376,8 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::Now,
-    )),
-    terminal_only(applies(
+    ),
+    applies(
         in_group(
             with_detail(
                 row(
@@ -388,9 +392,9 @@ pub static ROWS_TERMINAL: &[Row] = &[
             words::SUB_AGENTS,
         ),
         Applies::Now,
-    )),
+    ),
     // Desktop app › Review
-    terminal_only(apps_only(in_group(
+    apps_only(in_group(
         with_detail(
             row(
                 "app.editor",
@@ -405,7 +409,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
              Empty: the system's default application.",
         ),
         words::REVIEW,
-    ))),
+    )),
 ];
 
 /// A number with its unit, or the word its zero means: "70 %", "15 s", "Never".

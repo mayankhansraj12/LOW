@@ -322,6 +322,7 @@ words! { NEW:
     REMOVE_SERVER_DETAIL = "Its section leaves config.toml, and its saved key goes too.";
     STORE_FILE_QUESTION = "Keep keys in a private file?";
     STORE_KEYCHAIN_QUESTION = "Keep keys in the system keychain?";
+    KEYCHAIN_OFF = "LOW_KEYCHAIN=off is set: keys go to credentials.toml for this run.";
     STORE_DETAIL = "Keys and sign-ins saved in the keychain are not read any more. Add them again in Providers. LOW never moves them for you.";
     OPEN_ADDRESS = "If the page did not open, open this address on this computer:";
     COPY_ADDRESS = "Copy the address";

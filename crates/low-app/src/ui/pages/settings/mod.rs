@@ -2,7 +2,8 @@
 //!
 //! [`settings_page`] draws the navigation (Back to sessions, search, the ten sections) and
 //! the section shown, from `model.settings`; every change goes out as a
-//! [`SettingsAction`]. The rows come from [`low_view::app::settings::ROWS`]; most draw
+//! [`SettingsAction`]. The rows come from [`low_view::app::settings::app_rows`] (the
+//! table's, and the terminal round's rows the apps took); most draw
 //! through [`table_row`], the rest have their section's own code. While a search stands,
 //! sections without a match are drawn in `text_disabled` and matching rows sit on the
 //! `accent_soft` layer. The look follows the page: a theme, density, text size, reduced
@@ -33,8 +34,8 @@ use egui::{
     StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use low_view::app::settings::{
-    Confirm, Control, Row, SearchResult, Section, Settings, SettingsAction, Store, row_note,
-    rows_in, unavailable_reason,
+    Applies, Confirm, Control, Row, SearchResult, Section, Settings, SettingsAction, Store,
+    app_rows, row_note, unavailable_reason,
 };
 use low_view::app::{AppModel, UiAction};
 use serde_json::Value;
@@ -337,7 +338,14 @@ fn content(ui: &mut Ui, p: &mut Page) {
                 w,
             );
             as_heading(&title, section.title());
-            if let Some(intro) = section.intro() {
+            let intro = match section {
+                Section::Providers => Some(low_view::app::settings::providers_intro(keys_in_file(
+                    ui.ctx(),
+                    p.s,
+                ))),
+                _ => section.intro(),
+            };
+            if let Some(intro) = intro {
                 ui.add_space(t.space.sp4);
                 text(
                     ui,
@@ -455,9 +463,52 @@ pub fn table_card<'r>(ui: &mut Ui, p: &mut Page, rows: impl IntoIterator<Item = 
     });
 }
 
-/// The rows of a section with these ids, in table order.
+/// The rows of a section with these ids, in table order ([`app_rows`]).
 pub fn rows_of(section: Section, ids: &[&str]) -> Vec<&'static Row> {
-    rows_in(section).filter(|r| ids.contains(&r.id)).collect()
+    app_rows()
+        .filter(|r| r.section == section && ids.contains(&r.id))
+        .collect()
+}
+
+/// A row the app draws, by id.
+pub fn row(id: &str) -> &'static Row {
+    low_view::app::settings::app_row(id).unwrap_or_else(|| panic!("no row {id}"))
+}
+
+/// Keys and sign-ins go to credentials.toml: `[secrets] store = "file"`, or
+/// `LOW_KEYCHAIN=off` for this run (the terminal's test, plan-tui-settings 4.3).
+pub fn keys_in_file(ctx: &egui::Context, s: &Settings) -> bool {
+    s.str("secrets.store") == Some("file") || keychain_off(ctx)
+}
+
+fn keychain_off_id() -> egui::Id {
+    egui::Id::unique("low-settings-keychain-off")
+}
+
+/// `LOW_KEYCHAIN=off` is set: the keychain is not used in this run. A test can say
+/// otherwise with [`set_keychain_off`].
+pub fn keychain_off(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(keychain_off_id()))
+        .unwrap_or_else(|| std::env::var("LOW_KEYCHAIN").is_ok_and(|v| v == "off"))
+}
+
+/// Decide [`keychain_off`] for this context, whatever the environment says (tests).
+pub fn set_keychain_off(ctx: &egui::Context, off: bool) {
+    ctx.data_mut(|d| d.insert_temp(keychain_off_id(), off));
+}
+
+/// The line under a group whose rows all apply alike, when that is not at once: "A change
+/// applies to sessions opened afterwards." (the row's `applies`, plan-tui-settings 2.8).
+pub fn applies_note(ui: &mut Ui, rows: &[&Row]) {
+    let Some(first) = rows.first() else { return };
+    let class: Applies = first.applies;
+    if rows.iter().any(|r| r.applies != class) {
+        return;
+    }
+    if let Some(note) = class.note() {
+        ui.add_space(look(ui).tokens().space.sp6);
+        small(ui, note);
+    }
 }
 
 /// The description a row shows: its detail, or why it cannot be changed.
@@ -584,7 +635,12 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
             if (changed || i != before)
                 && let (Store::Config(key), Some(c)) = (row.store, choices.get(i))
             {
-                p.set(key, c.value.json());
+                if key == "secrets.store" {
+                    // Keys saved in the other store are not read any more: ask first.
+                    providers::ask_store(ui.ctx(), c.value.json());
+                } else {
+                    p.set(key, c.value.json());
+                }
             }
         }
         Control::Picker(choices) => {
@@ -611,7 +667,11 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
         }
         Control::Number { unit, min, max } => {
             let Some(key) = row.key() else { return };
-            let before = p.s.int(key).unwrap_or(0);
+            // The row's default while config.toml leaves the key out.
+            let before =
+                p.s.current(row)
+                    .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+                    .unwrap_or(0);
             let mut v = before;
             described(row, None).show(ui, |ui| {
                 ui.set_max_width(140.0);
@@ -691,8 +751,96 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
                 });
             }
         }
+        Control::Text { placeholder } => text_row(ui, p, row, placeholder),
+        Control::Names => names_row(ui, p, row),
         _ => {}
     });
+}
+
+/// A line of text (`app.editor`): kept while it is typed in, written when the field is
+/// left or Enter is pressed; empty takes the key out of config.toml.
+fn text_row(ui: &mut Ui, p: &mut Page, row: &Row, placeholder: &str) {
+    let Some(key) = row.key() else { return };
+    let saved = p.s.str(key).unwrap_or("").to_string();
+    let id = egui::Id::unique(("low-settings-text", row.id));
+    let mut text = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| saved.clone());
+    let mut done = false;
+    let look = look(ui);
+    let t = look.tokens();
+    described(row, None).show(ui, |_| ());
+    ui.horizontal(|ui| {
+        ui.add_space(t.space.sp12);
+        let w = ui.available_width() - t.space.sp12;
+        ui.allocate_ui(vec2(w, look.size.input), |ui| {
+            let r = ui.add(TextField::new(&mut text, row.label).placeholder(placeholder));
+            done = r.lost_focus();
+            if r.has_focus() || r.changed() {
+                ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            }
+        });
+    });
+    ui.add_space(t.space.sp8);
+    if done {
+        ui.data_mut(|d| d.remove::<String>(id));
+        let typed = text.trim();
+        if typed != saved {
+            let value = if typed.is_empty() {
+                Value::Null
+            } else {
+                Value::String(typed.to_string())
+            };
+            p.set(key, value);
+        }
+    }
+}
+
+/// A list of names typed into a field (`agents.tools`): each with a `trash` button, then a
+/// field and "Add". The whole list is written on each change.
+fn names_row(ui: &mut Ui, p: &mut Page, row: &Row) {
+    let Some(key) = row.key() else { return };
+    let look = look(ui);
+    let t = look.tokens();
+    let list = p.s.list(key);
+    described(row, None).show(ui, |_| ());
+    for name in &list {
+        if permissions::list_row(ui, name, Type::CodeSmall, &format!("Remove {name}")) {
+            let rest: Vec<Value> = list
+                .iter()
+                .filter(|n| *n != name)
+                .map(|n| Value::String(n.clone()))
+                .collect();
+            p.set(key, Value::Array(rest));
+        }
+    }
+    let id = egui::Id::unique(("low-settings-names", row.id));
+    let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    let mut add = false;
+    let field = format!("New entry for {}", row.label);
+    ui.horizontal(|ui| {
+        ui.add_space(t.space.sp12);
+        let w = ui.available_width() - t.space.sp12 - 72.0;
+        ui.allocate_ui(vec2(w, look.size.input), |ui| {
+            let r = ui.add(TextField::new(&mut text, field.as_str()));
+            add = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        });
+        if ui
+            .add(crate::ui::widgets::Button::new("Add").small())
+            .clicked()
+        {
+            add = true;
+        }
+    });
+    ui.add_space(t.space.sp8);
+    let typed = text.trim().to_string();
+    if add && !typed.is_empty() && !list.contains(&typed) {
+        let mut all: Vec<Value> = list.into_iter().map(Value::String).collect();
+        all.push(Value::String(typed));
+        p.set(key, Value::Array(all));
+        text.clear();
+    }
+    ui.data_mut(|d| d.insert_temp(id, text));
 }
 
 /// A small button at the right of a row; `reason` disables it.

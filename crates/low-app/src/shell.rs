@@ -139,6 +139,9 @@ pub struct Shell {
     files: Arc<crate::fx_files::HostFiles>,
     /// The store's usage is being read, or swept, for Settings › General.
     storage_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// "Forget confirmations" was under way at the last frame: once it ends, the count of
+    /// confirmed projects is read again.
+    acks_forgetting: bool,
     /// The first terminal view shown in this run may play the terminal's launch
     /// ([`Shell::allow_terminal_intro`]); cleared once one was built with it.
     terminal_intro: bool,
@@ -186,6 +189,7 @@ impl Shell {
             theme_fades: 0,
             files,
             storage_busy: Arc::default(),
+            acks_forgetting: false,
             terminal_intro: false,
         }
     }
@@ -238,6 +242,31 @@ impl Shell {
                 busy.store(false, Ordering::SeqCst);
                 ctx.request_repaint();
             });
+    }
+
+    /// Settings › Permissions' "Forget confirmations": how many projects are confirmed,
+    /// read when Settings opens and again after a forget (`Host::acks_count`, a small
+    /// file).
+    fn acks(&mut self, ctx: &egui::Context) {
+        use crate::ui::pages::settings::permissions::Acks;
+        let forgetting = self.model.permissions.forgetting;
+        let ended = std::mem::replace(&mut self.acks_forgetting, forgetting) && !forgetting;
+        let on_page = matches!(self.model.route, Route::Settings(_));
+        let known = Acks::of(ctx).count.is_some();
+        if !on_page {
+            if known {
+                Acks::put(ctx, Acks::default());
+            }
+            return;
+        }
+        if !known || ended {
+            Acks::put(
+                ctx,
+                Acks {
+                    count: Some(self.exec.host().acks_count()),
+                },
+            );
+        }
     }
 
     pub fn model(&self) -> &AppModel {
@@ -394,6 +423,7 @@ impl Shell {
         }
         self.drain(&ctx);
         self.storage(&ctx);
+        self.acks(&ctx);
         let r = ctx
             .input(|i| i.viewport().inner_rect)
             .unwrap_or_else(|| ctx.content_rect());

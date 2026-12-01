@@ -224,7 +224,8 @@ pub enum Shows {
     All,
     /// A setting of the LOW app (`[app]`, `[app.notify]`, the app's look).
     Apps,
-    /// Only the terminal draws it so far (plan-tui-settings 1.5, question Q2).
+    /// Only the terminal draws it: what plain `low` opens, the wheel, the terminal's
+    /// launch (plan-tui-settings 1.5; owner decision Q2 gave the apps the rest).
     Terminal,
 }
 
@@ -297,6 +298,19 @@ impl Applies {
             }
             Applies::NextLoad => Some("Saved. It applies the next time a model loads."),
             Applies::Restart => Some("Saved. It takes effect when LOW restarts."),
+        }
+    }
+
+    /// The sentence an app's page shows under a row or a group whose change does not
+    /// apply at once: "A change applies to sessions opened afterwards." `None` for
+    /// [`Applies::Now`] and [`Applies::App`].
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Applies::Now | Applies::App => None,
+            Applies::NextContext => Some("A change applies from a session's next context."),
+            Applies::NewSessions => Some(SANDBOX_APPLIES),
+            Applies::NextLoad => Some("A change applies the next time a model loads."),
+            Applies::Restart => Some("A change takes effect when LOW restarts."),
         }
     }
 
@@ -1343,6 +1357,22 @@ pub static ROWS: &[Row] = &[
         Store::None,
     ),
 ];
+
+/// Every row an app draws: [`ROWS`], then the rows of the terminal round the apps took
+/// (`terminal::ROWS_TERMINAL` but for `Shows::Terminal`; owner decision Q2). The second
+/// part is not in settings-rows.json.
+pub fn app_rows() -> impl Iterator<Item = &'static Row> {
+    ROWS.iter().chain(
+        super::terminal::ROWS_TERMINAL
+            .iter()
+            .filter(|r| r.shows != Shows::Terminal),
+    )
+}
+
+/// A row an app draws ([`app_rows`]) by its id.
+pub fn app_row(id: &str) -> Option<&'static Row> {
+    app_rows().find(|r| r.id == id)
+}
 
 /// A row of [`ROWS`] by its id.
 pub fn row_by_id(id: &str) -> Option<&'static Row> {
@@ -2645,10 +2675,19 @@ impl Settings {
     /// Every row search looks at: the table's, the providers', the shortcuts' and the
     /// projects'.
     pub fn search_rows(&self, projects: &[low_types::Project]) -> Vec<(String, Section, String)> {
-        let mut rows: Vec<(String, Section, String)> = ROWS
-            .iter()
+        let mut rows: Vec<(String, Section, String)> = app_rows()
             .map(|r| (r.id.to_string(), r.section, r.words()))
             .collect();
+        // Permissions › Allow everything, which is no row of the table.
+        rows.push((
+            "permissions.allow_all".into(),
+            Section::Permissions,
+            format!(
+                "{} {}",
+                crate::words::ALLOW_EVERYTHING,
+                crate::words::FORGET_CONFIRMATIONS
+            ),
+        ));
         rows.extend(
             self.providers()
                 .iter()

@@ -1,7 +1,8 @@
 //! Settings › Local models (ui-spec.md 6.4): the llama-server program, how long models stay
-//! loaded, the port, the memory kept free, the models folder and the Hugging Face token.
+//! loaded, when an idle one stops, the port, the memory kept free (all of which apply the
+//! next time a model loads), the models folder and the Hugging Face token.
 
-use super::{Page, gap, lit, row_button, rows_of};
+use super::{Page, applies_note, gap, lit, row_button, rows_of};
 use crate::ui::theme::{Type, look};
 use crate::ui::widgets::{Button, Card, MenuEntry, MenuItem, NumberField, Picker, SettingsRow};
 use egui::Ui;
@@ -38,7 +39,16 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             }
         });
         Card::separator(ui);
-        for row in rows_of(Section::LocalModels, &["local.keep_alive"]) {
+        for (i, row) in rows_of(
+            Section::LocalModels,
+            &["local.keep_alive", "local.idle_minutes"],
+        )
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 {
+                Card::separator(ui);
+            }
             super::table_row(ui, p, row);
         }
         Card::separator(ui);
@@ -48,6 +58,19 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             super::table_row(ui, p, row);
         }
     });
+    applies_note(
+        ui,
+        &rows_of(
+            Section::LocalModels,
+            &[
+                "local.server_binary",
+                "local.keep_alive",
+                "local.idle_minutes",
+                "local.port",
+                "local.gpu_headroom_mib",
+            ],
+        ),
+    );
     gap(ui);
     Card::new().show(ui, |ui| {
         lit(ui, p.lit("local.models_folder"), |ui| {

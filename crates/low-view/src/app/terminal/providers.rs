@@ -42,8 +42,7 @@ pub(crate) const KEY_NEVER_SHOWN: &str =
     "Tests run only when you ask. The key itself is never shown.";
 pub(crate) const ADDRESS_HOLDS_NO_TOKEN: &str =
     "The address is a page on this computer that forwards to OpenAI. It holds no token.";
-pub(crate) const KEYCHAIN_OFF: &str =
-    "LOW_KEYCHAIN=off is set: keys go to credentials.toml for this run.";
+pub(crate) const KEYCHAIN_OFF: &str = words::KEYCHAIN_OFF;
 pub(crate) const NO_MODELS_YET: &str = "No models yet";
 pub(crate) const SET_UP_FIRST: &str = "Set up a model first";
 pub(crate) const NOT_WORKING: &str = "Not working · the test failed";

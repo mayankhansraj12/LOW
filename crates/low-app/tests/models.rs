@@ -294,7 +294,7 @@ fn the_overview_fixture_yields_the_outline_of_each_view() {
         &h,
         &[
             "Add a .gguf file…",
-            "Fits this Mac",
+            low_view::app::ModelsState::fits_label(false),
             "Small",
             "Coding",
             "Vision",

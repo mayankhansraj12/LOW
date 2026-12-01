@@ -218,7 +218,10 @@ impl Widget for Segmented<'_> {
             }
         }
 
-        // Segments, nested under the group in the accessibility tree.
+        // Segments, nested under the group in the accessibility tree. The group's node is
+        // made first, so they nest under it also in a disabled `Ui`.
+        let name = self.name.to_string();
+        resp.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, enabled, &name));
         let child = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -335,7 +338,6 @@ impl Widget for Segmented<'_> {
         if *self.value != before {
             resp.mark_changed();
         }
-        let name = self.name.to_string();
         resp.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, enabled, &name));
         resp
     }

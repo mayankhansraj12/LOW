@@ -7,10 +7,13 @@
 //! - The Tools disclosure, and the buttons Refresh tools, Set key… or Remove key, and
 //!   Show log.
 //!
+//! "Limits": how many tools, and how many tokens of their descriptions, cloud and local
+//! models are offered, and when an idle server stops.
+//!
 //! The foot says where servers are added and opens config.toml; with no server, the page
 //! shows an example table.
 
-use super::{Page, gap, small, text};
+use super::{Page, applies_note, gap, rows_of, small, subheading, table_card, text};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{Type, look};
 use crate::ui::widgets::{Button, Card, Chip, Disclosure, TextField, Toggle};
@@ -53,6 +56,20 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         card(ui, p, server);
         ui.add_space(look.tokens().space.sp8);
     }
+    gap(ui);
+    subheading(ui, low_view::words::LIMITS);
+    let limits = rows_of(
+        low_view::app::settings::Section::Mcp,
+        &[
+            "mcp.max_tools_full",
+            "mcp.max_tokens_full",
+            "mcp.max_tools_lean",
+            "mcp.max_tokens_lean",
+            "mcp.idle_minutes",
+        ],
+    );
+    table_card(ui, p, limits.iter().copied());
+    applies_note(ui, &limits);
     gap(ui);
     small(ui, m::FOOT);
     ui.horizontal(|ui| {

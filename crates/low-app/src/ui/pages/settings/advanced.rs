@@ -1,10 +1,12 @@
 //! Settings › Advanced (ui-spec.md 6.4): the renderer, the files LOW keeps, the engine,
-//! Claude's refusal fallbacks, diagnostics and setup.
+//! Claude's refusal fallbacks, diagnostics and setup; then "Sub-agents" (`[agents]`) and
+//! "Review": the command that opens a file at a line (`[app] editor`).
 
-use super::{Page, gap, lit, row_button, table_row};
+use super::{Page, gap, lit, row_button, rows_of, subheading, table_card, table_row};
 use crate::ui::widgets::{Button, Card, SettingsRow};
 use egui::Ui;
-use low_view::app::settings::{SettingsAction, row_by_id};
+use low_view::app::settings::{Section, SettingsAction, row_by_id};
+use low_view::words;
 use std::path::PathBuf;
 
 /// Why "Restart the engine" cannot run: the engine runs inside the app.
@@ -78,4 +80,21 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
                 });
         });
     });
+    gap(ui);
+    subheading(ui, words::SUB_AGENTS);
+    let agents = rows_of(
+        Section::Advanced,
+        &[
+            "agents.enabled",
+            "agents.local",
+            "agents.max_steps",
+            "agents.timeout_secs",
+            "agents.max_tokens",
+            "agents.tools",
+        ],
+    );
+    table_card(ui, p, agents);
+    gap(ui);
+    subheading(ui, words::REVIEW);
+    table_card(ui, p, rows_of(Section::Advanced, &["app.editor"]));
 }

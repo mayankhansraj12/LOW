@@ -1,6 +1,8 @@
 //! Settings › Providers (ui-spec.md 6.4, plan-frontier 5.4): the "Use your ChatGPT plan"
 //! card until ChatGPT has been signed in to, then one card per provider, "Add a provider"
-//! as a row of tiles, the defaults, and the line about config.toml.
+//! as a row of tiles, the defaults, where keys are kept (`[secrets] store`, asked before
+//! it changes), and the line about config.toml. The intro and a key's help name the store
+//! really used (plan-tui-settings 4.3).
 //!
 //! A provider's card has a monogram tile (ink, one letter; no third-party logos), its name
 //! and a state line with a dot from its last key test ("Connected · tested today, 420 ms"),
@@ -11,7 +13,9 @@
 //! Keys go through secret fields: drawn as dots, never logged, never in a tooltip. A
 //! ChatGPT account shows who is signed in, never a token.
 
-use super::{Page, gap, rows_of, small, subheading, table_card};
+use super::{
+    Page, applies_note, gap, keychain_off, keys_in_file, rows_of, small, subheading, table_card,
+};
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{
@@ -25,12 +29,16 @@ use low_view::app::settings::{
 };
 use low_view::app::usage::UsageAction;
 use low_view::app::{ApiKey, UiAction, chatgpt};
+use low_view::words;
+use serde_json::Value;
 use std::path::PathBuf;
 
 /// The monogram tile's side.
 const TILE: f32 = 32.0;
-/// The help line under a key field.
-pub const KEY_HELP: &str = "Stored in the system keychain. Never written to config.toml.";
+/// The help line under a key field, naming the store used.
+pub fn key_help(ctx: &egui::Context, s: &settings::Settings) -> &'static str {
+    settings::key_help(keys_in_file(ctx, s))
+}
 /// The group of tiles that add a provider, and its tiles.
 pub const ADD_A_PROVIDER: &str = crate::ui::a11y::names::ADD_A_PROVIDER;
 const TILES: [&str; 5] = [
@@ -77,6 +85,8 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         rows_of(Section::Providers, &["default_model", "default_effort"]),
     );
     gap(ui);
+    where_keys(ui, p);
+    gap(ui);
     ui.horizontal(|ui| {
         small(ui, low_view::app::settings::SAVED_IN_PLACE);
     });
@@ -87,6 +97,62 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         p.send(SettingsAction::Reveal(PathBuf::from(
             &p.s.facts.config_file,
         )));
+    }
+}
+
+fn store_id() -> egui::Id {
+    egui::Id::unique("low-settings-store-ask")
+}
+
+/// A change of "Keep keys and sign-ins in" waits for its question.
+pub fn ask_store(ctx: &egui::Context, to: Value) {
+    ctx.data_mut(|d| d.insert_temp(store_id(), to));
+}
+
+/// "Where keys are kept": `[secrets] store`, disabled while `LOW_KEYCHAIN=off` decides for
+/// this run, and the question before a change (keys saved in the other store are not read
+/// any more, and LOW never moves them).
+fn where_keys(ui: &mut Ui, p: &mut Page) {
+    subheading(ui, words::WHERE_KEYS);
+    let rows = rows_of(Section::Providers, &["secrets.store"]);
+    let off = keychain_off(ui.ctx());
+    Card::new().show(ui, |ui| {
+        for row in &rows {
+            ui.add_enabled_ui(!off, |ui| super::table_row(ui, p, row));
+        }
+    });
+    if off {
+        ui.add_space(look(ui).tokens().space.sp6);
+        small(ui, words::KEYCHAIN_OFF);
+    } else {
+        applies_note(ui, &rows);
+    }
+    let ctx = ui.ctx().clone();
+    let Some(to) = ctx.data(|d| d.get_temp::<Value>(store_id())) else {
+        return;
+    };
+    let question = if to.as_str() == Some("file") {
+        words::STORE_FILE_QUESTION
+    } else {
+        words::STORE_KEYCHAIN_QUESTION
+    };
+    // The answer is the choice's own label, as on the Mac.
+    let choice = rows
+        .first()
+        .and_then(|r| r.choices().iter().find(|c| c.value.json() == to))
+        .map_or("Change", |c| c.label);
+    match widgets::Dialog::new("low-settings-store", question)
+        .text(words::STORE_DETAIL)
+        .action(widgets::DialogAction::cancel("Cancel"))
+        .action(widgets::DialogAction::main(choice))
+        .show(&ctx, |_| ())
+    {
+        Some(widgets::DialogOutcome::Action(1)) => {
+            ctx.data_mut(|d| d.remove::<Value>(store_id()));
+            p.set("secrets.store", to);
+        }
+        Some(_) => ctx.data_mut(|d| d.remove::<Value>(store_id())),
+        None => {}
     }
 }
 
@@ -501,6 +567,15 @@ fn account_form(ui: &mut Ui, p: &mut Page) {
     let t = look.tokens();
     Card::new().padded().show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = t.space.sp8;
+        let w = ui.available_width();
+        let title = super::text(
+            ui,
+            chatgpt::ADD_ACCOUNT,
+            Type::UiMedium,
+            look.colors().text,
+            w,
+        );
+        title.widget_info(|| WidgetInfo::labeled(Role::Heading, true, chatgpt::ADD_ACCOUNT));
         let mut name = d.name.clone();
         let mut submit = false;
         let r = ui.add(
@@ -729,7 +804,7 @@ fn key_form(
                 p.send(SettingsAction::SaveKey);
             }
             ui.horizontal(|ui| {
-                small(ui, KEY_HELP);
+                small(ui, key_help(ui.ctx(), p.s));
             });
             if testing {
                 ui.horizontal(|ui| {
@@ -772,7 +847,7 @@ fn server_form(ui: &mut Ui, p: &mut Page) {
             TextField::new(&mut key, "API key (optional)")
                 .labelled()
                 .secret()
-                .help(KEY_HELP),
+                .help(key_help(ui.ctx(), p.s)),
         );
         if let Some(e) = &d.error {
             super::text(

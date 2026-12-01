@@ -1,17 +1,55 @@
 //! Settings › Permissions (ui-spec.md 6.4): the default mode as radio cards, the rule
 //! cards (each rule checked by the engine's parser before it is added; one that does not
 //! parse leaves the field in its error state with the parser's message), the folders LOW
-//! may also write to, and what is always protected.
+//! may also write to, "Allow everything" with "Forget confirmations" (asked first, off
+//! while no project is confirmed), and what is always protected.
 
-use super::{Page, gap, lit, small, subheading, table_row};
+use super::{Page, applies_note, gap, lit, small, subheading, table_row};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{Fit, Type, look};
 use crate::ui::widgets::{Button, Card, Disclosure, IconButton, RadioCard, SettingsRow, TextField};
 use egui::{Align, Key, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use low_view::app::UiAction;
+use low_view::app::permissions::PermissionsAction;
 use low_view::app::settings::{
-    AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SANDBOX_APPLIES,
-    SettingsAction, row_by_id,
+    AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SettingsAction,
+    row_by_id,
 };
+use low_view::words;
+
+/// The id search knows "Allow everything" by (the Mac's too).
+pub const ALLOW_EVERYTHING_ROW: &str = "permissions.allow_all";
+
+/// How many projects have their Allow everything confirmation, as the shell last read it
+/// (`Host::acks_count`): kept in the context's data, as the page has no host of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Acks {
+    /// `None` until the shell has read it.
+    pub count: Option<u32>,
+}
+
+impl Acks {
+    fn id() -> egui::Id {
+        egui::Id::unique("low-settings-acks")
+    }
+
+    pub fn of(ctx: &egui::Context) -> Acks {
+        ctx.data(|d| d.get_temp(Self::id())).unwrap_or_default()
+    }
+
+    pub fn put(ctx: &egui::Context, a: Acks) {
+        ctx.data_mut(|d| d.insert_temp(Self::id(), a));
+    }
+}
+
+/// "Confirmed in 3 projects", "Confirmed in 1 project", "Not confirmed in any project".
+pub fn acks_words(n: u32) -> String {
+    match n {
+        0 => words::NOT_CONFIRMED.into(),
+        1 => words::CONFIRMED_IN_ONE.into(),
+        n => words::fill(words::CONFIRMED_IN, &[("n", &n.to_string())]),
+    }
+}
 
 /// The sandbox's status in a line: its state, what it is and when it was checked, and why
 /// when it is not verified.
@@ -145,8 +183,13 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             }
         });
     });
-    ui.add_space(t.space.sp6);
-    small(ui, SANDBOX_APPLIES);
+    applies_note(
+        ui,
+        &[
+            row_by_id("sandbox.enabled").expect("a row"),
+            row_by_id("sandbox.network").expect("a row"),
+        ],
+    );
     gap(ui);
     subheading(ui, "Rules");
     small(ui, RULES_HELP);
@@ -175,6 +218,8 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         });
     });
     gap(ui);
+    allow_everything(ui, p);
+    gap(ui);
     subheading(ui, "Always protected");
     lit(ui, p.lit("permissions.protected"), |ui| {
         Card::new().padded().show(ui, |ui| {
@@ -187,6 +232,66 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             );
         });
     });
+}
+
+/// "Allow everything": how many projects are confirmed, and "Forget confirmations", which
+/// asks first and is off while none is.
+fn allow_everything(ui: &mut Ui, p: &mut Page) {
+    use crate::ui::widgets::{Dialog, DialogAction, DialogOutcome};
+    subheading(ui, words::ALLOW_EVERYTHING);
+    let ctx = ui.ctx().clone();
+    let count = Acks::of(&ctx).count;
+    let forgetting = p.model.permissions.forgetting;
+    let error = p.model.permissions.error.clone();
+    let ask_id = egui::Id::unique("low-settings-forget");
+    lit(ui, p.lit(ALLOW_EVERYTHING_ROW), |ui| {
+        Card::new().show(ui, |ui| {
+            let label = count.map_or_else(|| words::ALLOW_EVERYTHING.to_string(), acks_words);
+            let none = (count == Some(0)).then_some(words::NO_PROJECT_CONFIRMED);
+            // Off, without a reason, until the count is known.
+            let unknown = count.is_none();
+            let clicked = SettingsRow::new(label.as_str())
+                .description(words::FORGET_DETAIL)
+                .show(ui, |ui| {
+                    let b = Button::new(words::FORGET_CONFIRMATIONS)
+                        .small()
+                        .loading(forgetting);
+                    let b = match none {
+                        Some(why) => b.disabled(why),
+                        None => b,
+                    };
+                    ui.add_enabled(!unknown, b).clicked()
+                });
+            if clicked && !forgetting && !unknown && none.is_none() {
+                ctx.data_mut(|d| d.insert_temp(ask_id, true));
+            }
+            if let Some(e) = &error {
+                let t = look(ui).tokens();
+                ui.horizontal(|ui| {
+                    ui.add_space(t.space.sp12);
+                    let w = ui.available_width() - t.space.sp12;
+                    super::text(ui, e, Type::Small, look(ui).colors().error, w);
+                });
+                ui.add_space(t.space.sp8);
+            }
+        });
+    });
+    if ctx.data(|d| d.get_temp::<bool>(ask_id)).unwrap_or(false) {
+        match Dialog::new("low-forget-acks", words::FORGET_QUESTION)
+            .text(words::FORGET_DETAIL)
+            .destructive()
+            .action(DialogAction::cancel("Cancel"))
+            .action(DialogAction::main(words::FORGET_CONFIRMATIONS))
+            .show(&ctx, |_| ())
+        {
+            Some(DialogOutcome::Action(1)) => {
+                ctx.data_mut(|d| d.remove::<bool>(ask_id));
+                p.out.push(UiAction::Permissions(PermissionsAction::Forget));
+            }
+            Some(_) => ctx.data_mut(|d| d.remove::<bool>(ask_id)),
+            None => {}
+        }
+    }
 }
 
 /// A row of a list: its text, and a small `trash` button at the right; true when the

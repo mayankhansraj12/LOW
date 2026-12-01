@@ -520,27 +520,27 @@
     },
     "agents.enabled": {
       "applies": "next_context",
-      "shows": "terminal"
+      "shows": "all"
     },
     "agents.local": {
       "applies": "next_context",
-      "shows": "terminal"
+      "shows": "all"
     },
     "agents.max_steps": {
       "applies": "now",
-      "shows": "terminal"
+      "shows": "all"
     },
     "agents.max_tokens": {
       "applies": "now",
-      "shows": "terminal"
+      "shows": "all"
     },
     "agents.timeout_secs": {
       "applies": "now",
-      "shows": "terminal"
+      "shows": "all"
     },
     "agents.tools": {
       "applies": "now",
-      "shows": "terminal"
+      "shows": "all"
     },
     "anthropic.fallbacks": {
       "applies": "new_sessions",
@@ -560,7 +560,7 @@
     },
     "app.editor": {
       "applies": "app",
-      "shows": "terminal"
+      "shows": "apps"
     },
     "app.intro": {
       "applies": "app",
@@ -632,11 +632,11 @@
     },
     "attachments.keep_days": {
       "applies": "restart",
-      "shows": "terminal"
+      "shows": "all"
     },
     "attachments.max_file_mb": {
       "applies": "restart",
-      "shows": "terminal"
+      "shows": "all"
     },
     "attachments.pdf": {
       "applies": "new_sessions",
@@ -708,7 +708,7 @@
     },
     "local.idle_minutes": {
       "applies": "next_load",
-      "shows": "terminal"
+      "shows": "all"
     },
     "local.keep_alive": {
       "applies": "next_load",
@@ -728,23 +728,23 @@
     },
     "mcp.idle_minutes": {
       "applies": "new_sessions",
-      "shows": "terminal"
+      "shows": "all"
     },
     "mcp.max_tokens_full": {
       "applies": "new_sessions",
-      "shows": "terminal"
+      "shows": "all"
     },
     "mcp.max_tokens_lean": {
       "applies": "new_sessions",
-      "shows": "terminal"
+      "shows": "all"
     },
     "mcp.max_tools_full": {
       "applies": "new_sessions",
-      "shows": "terminal"
+      "shows": "all"
     },
     "mcp.max_tools_lean": {
       "applies": "new_sessions",
-      "shows": "terminal"
+      "shows": "all"
     },
     "memory.budget_cloud": {
       "applies": "next_context",
@@ -796,7 +796,7 @@
     },
     "secrets.store": {
       "applies": "restart",
-      "shows": "terminal"
+      "shows": "all"
     },
     "show_thinking": {
       "applies": "now",
@@ -840,7 +840,7 @@
     },
     "usage.record": {
       "applies": "now",
-      "shows": "terminal"
+      "shows": "all"
     }
   },
   "rows_terminal": [
@@ -919,7 +919,7 @@
       "id": "attachments.max_file_mb",
       "key": "attachments.max_file_mb",
       "label": "Largest file",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "restart",
@@ -934,7 +934,7 @@
       "id": "attachments.keep_days",
       "key": "attachments.keep_days",
       "label": "Remove unused files after",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "now",
@@ -948,7 +948,7 @@
       "id": "usage.record",
       "key": "usage.record",
       "label": "Keep the usage history",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "restart",
@@ -970,7 +970,7 @@
       "id": "secrets.store",
       "key": "secrets.store",
       "label": "Keep keys and sign-ins in",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "next_load",
@@ -985,7 +985,7 @@
       "id": "local.idle_minutes",
       "key": "local.idle_minutes",
       "label": "Stop an idle model after",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "new_sessions",
@@ -1000,7 +1000,7 @@
       "id": "mcp.max_tools_full",
       "key": "mcp.max_tools_full",
       "label": "Most tools offered to cloud models",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "new_sessions",
@@ -1015,7 +1015,7 @@
       "id": "mcp.max_tokens_full",
       "key": "mcp.max_tokens_full",
       "label": "Most tokens for their descriptions, cloud models",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "new_sessions",
@@ -1029,7 +1029,7 @@
       "id": "mcp.max_tools_lean",
       "key": "mcp.max_tools_lean",
       "label": "Most tools offered to local models",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "new_sessions",
@@ -1043,7 +1043,7 @@
       "id": "mcp.max_tokens_lean",
       "key": "mcp.max_tokens_lean",
       "label": "Most tokens for their descriptions, local models",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "new_sessions",
@@ -1058,7 +1058,7 @@
       "id": "mcp.idle_minutes",
       "key": "mcp.idle_minutes",
       "label": "Stop an idle server after",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "next_context",
@@ -1072,7 +1072,7 @@
       "id": "agents.enabled",
       "key": "agents.enabled",
       "label": "Let the model start sub-agents",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "next_context",
@@ -1085,7 +1085,7 @@
       "id": "agents.local",
       "key": "agents.local",
       "label": "Also for local models",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "now",
@@ -1099,7 +1099,7 @@
       "id": "agents.max_steps",
       "key": "agents.max_steps",
       "label": "Most steps",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "now",
@@ -1113,7 +1113,7 @@
       "id": "agents.timeout_secs",
       "key": "agents.timeout_secs",
       "label": "Time limit",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "now",
@@ -1128,7 +1128,7 @@
       "id": "agents.max_tokens",
       "key": "agents.max_tokens",
       "label": "Most input tokens",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "now",
@@ -1139,7 +1139,7 @@
       "id": "agents.tools",
       "key": "agents.tools",
       "label": "Tools",
-      "shows": "terminal"
+      "shows": "all"
     },
     {
       "applies": "app",
@@ -1151,7 +1151,7 @@
       "id": "app.editor",
       "key": "app.editor",
       "label": "Open files with",
-      "shows": "terminal"
+      "shows": "apps"
     }
   ],
   "words": {
@@ -1206,6 +1206,7 @@
     "IN_THE_APP": "Settings are in the app: Ctrl+, opens them.",
     "IS_FOLDER": "That is a folder.",
     "I_MORE": "i more",
+    "KEYCHAIN_OFF": "LOW_KEYCHAIN=off is set: keys go to credentials.toml for this run.",
     "KEY_FROM_ENV": "This key comes from {VAR} in your environment.",
     "LET_SEARCH": "Let {provider} models search the web",
     "LICENCE": "Licence",

@@ -1,7 +1,8 @@
 //! Settings › General (ui-spec.md 6.4): its cards under group titles (D2-11). "Start":
 //! the default view, what LOW does when it starts, web search and the send key. "Notifications". "Attached files" (plan-attachments
 //! 7.12): image detail, PDFs, image details removed, and the store's size with "Clean
-//! up…". "The low command" and update checks.
+//! up…", with the largest file and how long unused files are kept. "Usage history": keep
+//! it or not. "The low command" and update checks.
 //! "Skills": the skills LOW found, each with a toggle (F5-04).
 
 use super::{Page, lit, row_button, rows_of, small, subheading, table_card};
@@ -15,16 +16,16 @@ use serde_json::Value;
 /// Why "Install…" cannot run.
 pub const INSTALL_REASON: &str = "Installing the command is not built into this app yet.";
 /// The group titles of the page (D2-11).
-pub const GROUPS: [&str; 5] = [
+pub const GROUPS: [&str; 6] = [
     "Start",
     "Notifications",
     low_view::app::settings::ATTACHED_FILES,
+    low_view::words::USAGE_HISTORY,
     "The low command",
     "Skills",
 ];
 /// What the Skills card says with none.
-pub const NO_SKILLS: &str = "No skills yet. A skill is a folder with a SKILL.md in \
-     ~/.config/low/skills, or in a trusted project's .low/skills.";
+pub const NO_SKILLS: &str = low_view::words::SKILLS_EMPTY;
 
 pub fn show(ui: &mut Ui, p: &mut Page) {
     // The skills are read once, the first time the page shows.
@@ -60,6 +61,9 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     attached_files(ui, p);
     super::gap(ui);
     subheading(ui, GROUPS[3]);
+    table_card(ui, p, rows_of(Section::General, &["usage.record"]));
+    super::gap(ui);
+    subheading(ui, GROUPS[4]);
     Card::new().show(ui, |ui| {
         let installed = p.s.facts.low_command.clone();
         lit(ui, p.lit("general.low_command"), |ui| {
@@ -149,6 +153,8 @@ fn attached_files(ui: &mut Ui, p: &mut Page) {
             "attachments.image_detail",
             "attachments.pdf",
             "attachments.strip_metadata",
+            "attachments.max_file_mb",
+            "attachments.keep_days",
         ],
     );
     let ctx = ui.ctx().clone();
@@ -198,7 +204,7 @@ fn attached_files(ui: &mut Ui, p: &mut Page) {
 /// "Skills": each skill LOW found, with where it is from and a toggle; off writes it to
 /// `[skills] disabled`.
 fn skills(ui: &mut Ui, p: &mut Page) {
-    subheading(ui, GROUPS[4]);
+    subheading(ui, GROUPS[5]);
     let list = p.model.skills.clone();
     if list.is_empty() {
         let look = look(ui);
@@ -239,5 +245,5 @@ fn skills(ui: &mut Ui, p: &mut Page) {
             }
         }
     });
-    small(ui, "A skill that is off is left out of new sessions.");
+    small(ui, low_view::words::SKILL_OFF_NOTE);
 }

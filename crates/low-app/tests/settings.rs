@@ -16,8 +16,8 @@ use low_app::ui::theme::{self, Look};
 use low_types::{AccountInfo, AppEvent, JobEvent, JobId, SignInState};
 use low_view::Palette;
 use low_view::app::settings::{
-    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction,
-    SettingsEffect, SettingsJob, SettingsOutcome, Store,
+    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, Section, SettingsAction,
+    SettingsEffect, SettingsJob, SettingsOutcome, Store, app_rows,
 };
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, Step, UiAction};
 use low_view::keymap::{Action, Chord, Keymap, Platform};
@@ -218,7 +218,11 @@ fn harness_with(model: AppModel) -> Harness<'static, Page> {
     Harness::builder()
         .with_size(vec2(1200.0, 2400.0))
         .with_max_steps(24)
-        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .with_context_setup(|ctx| {
+            theme::apply(ctx, Look::new(&low_view::theme::low_dark()));
+            // The tests run with LOW_KEYCHAIN=off; the page is drawn as without it.
+            low_app::ui::pages::settings::set_keychain_off(ctx, false);
+        })
         .build_ui_state(
             |ui, p: &mut Page| p.frame(ui),
             Page {
@@ -661,9 +665,121 @@ fn every_row_writes_its_key_and_value() {
             vec![Toggle("Fall back to another Claude model after a refusal")],
             c("anthropic.fallbacks", json!("off")),
         ),
+        // The terminal round's rows the apps took (plan-tui-settings 1.5, owner Q2).
+        (
+            Section::General,
+            "attachments.max_file_mb",
+            vec![Number("Largest file", "50")],
+            c("attachments.max_file_mb", json!(50)),
+        ),
+        (
+            Section::General,
+            "attachments.keep_days",
+            vec![Number("Remove unused files after", "14")],
+            c("attachments.keep_days", json!(14)),
+        ),
+        (
+            Section::General,
+            "usage.record",
+            vec![Toggle("Keep the usage history")],
+            c("usage.record", json!(false)),
+        ),
+        (
+            Section::Providers,
+            "secrets.store",
+            // It asks first; the answer is the choice's label.
+            vec![Choose("A private file"), Press("A private file")],
+            c("secrets.store", json!("file")),
+        ),
+        (
+            Section::LocalModels,
+            "local.idle_minutes",
+            vec![Number("Stop an idle model after", "30")],
+            c("local.idle_minutes", json!(30)),
+        ),
+        (
+            Section::Mcp,
+            "mcp.max_tools_full",
+            vec![Number("Most tools offered to cloud models", "30")],
+            c("mcp.max_tools_full", json!(30)),
+        ),
+        (
+            Section::Mcp,
+            "mcp.max_tokens_full",
+            vec![Number(
+                "Most tokens for their descriptions, cloud models",
+                "5000",
+            )],
+            c("mcp.max_tokens_full", json!(5000)),
+        ),
+        (
+            Section::Mcp,
+            "mcp.max_tools_lean",
+            vec![Number("Most tools offered to local models", "4")],
+            c("mcp.max_tools_lean", json!(4)),
+        ),
+        (
+            Section::Mcp,
+            "mcp.max_tokens_lean",
+            vec![Number(
+                "Most tokens for their descriptions, local models",
+                "800",
+            )],
+            c("mcp.max_tokens_lean", json!(800)),
+        ),
+        (
+            Section::Mcp,
+            "mcp.idle_minutes",
+            vec![Number("Stop an idle server after", "20")],
+            c("mcp.idle_minutes", json!(20)),
+        ),
+        (
+            Section::Advanced,
+            "agents.enabled",
+            vec![Toggle("Let the model start sub-agents")],
+            c("agents.enabled", json!(false)),
+        ),
+        (
+            Section::Advanced,
+            "agents.local",
+            vec![Toggle("Also for local models")],
+            c("agents.local", json!(true)),
+        ),
+        (
+            Section::Advanced,
+            "agents.max_steps",
+            vec![Number("Most steps", "40")],
+            c("agents.max_steps", json!(40)),
+        ),
+        (
+            Section::Advanced,
+            "agents.timeout_secs",
+            vec![Number("Time limit", "600")],
+            c("agents.timeout_secs", json!(600)),
+        ),
+        (
+            Section::Advanced,
+            "agents.max_tokens",
+            vec![Number("Most input tokens", "200000")],
+            c("agents.max_tokens", json!(200000)),
+        ),
+        (
+            Section::Advanced,
+            "agents.tools",
+            vec![Add("New entry for Tools", "ls")],
+            c(
+                "agents.tools",
+                json!(["bash", "fetch", "glob", "grep", "read", "ls"]),
+            ),
+        ),
+        (
+            Section::Advanced,
+            "app.editor",
+            vec![Add("Open files with", "code -g {path}:{line}")],
+            c("app.editor", json!("code -g {path}:{line}")),
+        ),
     ];
-    let stored: BTreeSet<&str> = ROWS
-        .iter()
+    let stored: BTreeSet<&str> = app_rows()
         .filter(|r| {
             matches!(
                 r.store,
@@ -1152,6 +1268,26 @@ fn writes_reach_config_toml_through_the_host() {
         "{text}"
     );
     assert_eq!(host.config().context.warn_pct, 60, "the host reads it back");
+    // The three keys settings::locate once refused write through too (plan-tui-settings
+    // 1.3, finding 5).
+    for (key, value) in [
+        ("secrets.store", json!("file")),
+        ("usage.record", json!(false)),
+        ("app.editor", json!("code -g {path}:{line}")),
+    ] {
+        let fx = m.apply(AppAction::Ui(UiAction::Settings(SettingsAction::Set {
+            key: key.into(),
+            value: value.clone(),
+        })));
+        run(&mut m, fx);
+        wait(&mut m, &|m| m.settings.pending() == 0);
+        assert_eq!(m.settings.error, None, "{key}");
+        assert_eq!(m.settings.value(key), Some(&value), "{key}");
+    }
+    let c = host.config();
+    assert_eq!(c.secrets.store, low_core::config::SecretStore::File);
+    assert!(!c.usage.record);
+    assert_eq!(c.app.editor.as_deref(), Some("code -g {path}:{line}"));
     // A value the schema refuses is not written, and the control goes back.
     let fx = m.apply(AppAction::Ui(UiAction::Settings(SettingsAction::Set {
         key: "context.warn_pct".into(),
@@ -1926,4 +2062,98 @@ fn general_is_drawn_to_png() {
     std::fs::create_dir_all(&dir).unwrap();
     let image = h.render().unwrap();
     image.save(dir.join("egui-settings-general.png")).unwrap();
+}
+
+/// Permissions › Allow everything: how many projects are confirmed, and "Forget
+/// confirmations", off until the count is known and at 0, asked before it runs.
+#[test]
+fn forget_confirmations_asks_first_and_is_off_at_zero() {
+    use low_app::ui::pages::settings::permissions::Acks;
+    use low_view::app::permissions::PermissionsEffect;
+    use low_view::words;
+    let mut h = harness();
+    go(&mut h, Section::Permissions);
+    assert!(
+        !button_enabled(&h, words::FORGET_CONFIRMATIONS),
+        "off while the count is not known"
+    );
+    Acks::put(&h.ctx, Acks { count: Some(0) });
+    h.run();
+    assert!(h.query_by_label(words::NOT_CONFIRMED).is_some());
+    assert!(!button_enabled(&h, words::FORGET_CONFIRMATIONS), "off at 0");
+    Acks::put(&h.ctx, Acks { count: Some(3) });
+    h.run();
+    assert!(h.query_by_label("Confirmed in 3 projects").is_some());
+    assert!(button_enabled(&h, words::FORGET_CONFIRMATIONS));
+    h.get_by_role_and_label(Role::Button, words::FORGET_CONFIRMATIONS)
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label(words::FORGET_QUESTION).is_some(),
+        "it asks"
+    );
+    let forgets = |h: &Harness<'_, Page>| {
+        h.state()
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Permissions(PermissionsEffect::Forget)))
+            .count()
+    };
+    assert_eq!(forgets(&h), 0, "nothing before the answer");
+    press_last(&mut h, words::FORGET_CONFIRMATIONS);
+    h.run();
+    assert_eq!(forgets(&h), 1);
+    assert!(h.query_by_label(words::FORGET_QUESTION).is_none());
+}
+
+/// With `[secrets] store = "file"` the intro and a key's help name credentials.toml, not
+/// the keychain; with LOW_KEYCHAIN=off the store cannot be changed here, and says why.
+#[test]
+fn providers_name_the_store_keys_really_go_to() {
+    let mut m = model();
+    m.settings.config["secrets"] = json!({"store": "file"});
+    let mut h = harness_with(m);
+    go(&mut h, Section::Providers);
+    let text: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    let file = low_view::app::settings::providers_intro(true);
+    assert!(text.iter().any(|t| t == file), "{text:?}");
+    assert!(!text.iter().any(|t| t.contains("system keychain or")));
+    h.get_by_role_and_label(Role::Button, "Add key").click();
+    h.run();
+    let text: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    let help = low_view::app::settings::key_help(true);
+    assert!(text.iter().any(|t| t == help), "{text:?}");
+
+    let mut h = harness();
+    low_app::ui::pages::settings::set_keychain_off(&h.ctx, true);
+    go(&mut h, Section::Providers);
+    let text: Vec<String> = painted(&h).into_iter().map(|(t, _)| t).collect();
+    assert!(
+        text.iter().any(|t| t == low_view::words::KEYCHAIN_OFF),
+        "{text:?}"
+    );
+    let file = h.get_by_role_and_label(Role::RadioButton, "A private file");
+    assert!(file.accesskit_node().is_disabled());
+}
+
+/// Search finds the rows the apps took from the terminal round, and Allow everything.
+#[test]
+fn search_finds_the_new_rows() {
+    let mut m = model();
+    m.apply(AppAction::Ui(UiAction::Settings(SettingsAction::Search(
+        "sub-agents".into(),
+    ))));
+    let r = m.settings.search(&[]);
+    assert!(r.rows.contains("agents.enabled"), "{:?}", r.rows);
+    assert!(r.sections.contains(&Section::Advanced));
+    m.apply(AppAction::Ui(UiAction::Settings(SettingsAction::Search(
+        "forget confirmations".into(),
+    ))));
+    let r = m.settings.search(&[]);
+    assert!(r.rows.contains("permissions.allow_all"), "{:?}", r.rows);
+    // The terminal's own rows are not the apps'.
+    m.apply(AppAction::Ui(UiAction::Settings(SettingsAction::Search(
+        "wheel scrolls".into(),
+    ))));
+    assert!(m.settings.search(&[]).rows.is_empty());
 }

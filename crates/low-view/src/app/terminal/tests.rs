@@ -78,9 +78,18 @@ fn every_row_is_on_one_page_and_every_slot_is_a_row() {
             }
         }
     }
-    // The 20 rows are keys of config.toml that no app has a control for.
+    // The 20 rows are keys of config.toml that no app had a control for. The apps take
+    // all but three (owner decision Q2); those three are the terminal's own.
+    let own = ["ui.frontend", "ui.mouse", "ui.intro"];
     for r in ROWS_TERMINAL {
-        assert_eq!(r.shows, Shows::Terminal, "{}", r.id);
+        let want = if own.contains(&r.id) {
+            Shows::Terminal
+        } else if r.id == "app.editor" {
+            Shows::Apps
+        } else {
+            Shows::All
+        };
+        assert_eq!(r.shows, want, "{}", r.id);
         assert!(matches!(r.store, Store::Config(k) if k == r.id), "{}", r.id);
         assert!(settings::row_by_id(r.id).is_none(), "{} is in ROWS", r.id);
     }

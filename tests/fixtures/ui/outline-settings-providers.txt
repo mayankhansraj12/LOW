@@ -16,7 +16,8 @@
 # providers page of plan-frontier 5.4 (F4-14). One card a provider: a monogram tile, a state
 # line from its last key test ("Connected · tested today, 420 ms"), its facts and actions,
 # "Models" with a toggle a model; then "Add a provider" as a row of tiles. Tests run only
-# on a click. The ChatGPT rows keep OpenAI's wording (ui-spec.md 6.4).
+# on a click. The ChatGPT rows keep OpenAI's wording (ui-spec.md 6.4). After the defaults,
+# "Where keys are kept" (`[secrets] store`, plan-tui-settings owner decision Q2).
 
 # Navigation
 [egui] button Back to sessions
@@ -57,4 +58,9 @@ group Add a provider
 heading Defaults
 menu-button Default model
 menu-button Default effort
+heading Where keys are kept
+radio-group Keep keys and sign-ins in
+  radio The system keychain
+  radio A private file
+button About Keep keys and sign-ins in
 button Open config.toml

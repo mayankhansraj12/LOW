@@ -41,7 +41,13 @@ pub const REPOSITORY: &str = "Hugging Face repository";
 pub const NO_CONNECTION: &str = "No connection. Models cannot be downloaded now.";
 pub const LLAMA_MISSING: &str = "llama.cpp was not found.";
 pub const LLAMA_NEEDED: &str = "Local models need its llama-server program.";
-pub const KEY_HELP: &str = "Stored in the system keychain. Never written to config.toml.";
+/// The line under the key field, naming the store used (plan-tui-settings 4.3).
+pub fn key_help(ctx: &egui::Context, model: &AppModel) -> &'static str {
+    low_view::app::settings::key_help(crate::ui::pages::settings::keys_in_file(
+        ctx,
+        &model.settings,
+    ))
+}
 pub const WHERE_KEY: &str = "Where do I get a key?";
 pub const WINDOW_HELP: &str = "Used when the server does not report it.";
 
@@ -75,7 +81,7 @@ pub fn page(ui: &mut Ui, model: &AppModel, window_w: f32, out: &mut Vec<UiAction
     ui.add_space(t.space.sp16);
     match o.source {
         Source::Local => local(ui, model, out),
-        Source::Cloud => cloud(ui, &o.cloud, out),
+        Source::Cloud => cloud(ui, &o.cloud, key_help(ui.ctx(), model), out),
         Source::Server => server(ui, &o.server, out),
     }
     if let Some(e) = &o.error {
@@ -1084,7 +1090,7 @@ fn download_card(ui: &mut Ui, d: &app::Download, out: &mut Vec<UiAction>) {
 // ---------------------------------------------------------------------------------------
 // Cloud API key
 
-fn cloud(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
+fn cloud(ui: &mut Ui, c: &CloudForm, key_help: &str, out: &mut Vec<UiAction>) {
     let look = look(ui);
     let t = look.tokens();
     let k = look.colors();
@@ -1169,7 +1175,7 @@ fn cloud(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
         ui.add_space(t.space.sp6);
         text(
             ui,
-            KEY_HELP,
+            key_help,
             Type::Small,
             k.text_muted,
             Fit::Wrap(ui.available_width()),
