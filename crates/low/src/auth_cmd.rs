@@ -286,29 +286,6 @@ pub async fn sign_out(
     Ok(result)
 }
 
-/// Open `url` in the system browser.
-pub fn open_browser(url: &str) -> Result<(), String> {
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.arg(url);
-        c
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("rundll32");
-        c.args(["url.dll,FileProtocolHandler", url]);
-        c
-    } else {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
 pub fn print_line(s: &str) {
     println!("{s}");
 }
@@ -383,8 +360,11 @@ pub async fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<Ex
                 port: auth_port()?,
             };
             let no_open = |_: &str| Ok(());
-            let open: &(dyn Fn(&str) -> Result<(), String> + Send + Sync) =
-                if no_browser { &no_open } else { &open_browser };
+            let open: &(dyn Fn(&str) -> Result<(), String> + Send + Sync) = if no_browser {
+                &no_open
+            } else {
+                &low_core::open::open_url
+            };
             sign_in(
                 paths,
                 cfg,

@@ -10,6 +10,7 @@
 use crate::agent_print::engine_config;
 use crate::app_cmd::{self, Request};
 use crate::cli::{Cli, Cmd};
+use crate::settings_host::{TerminalHost, TerminalRequests};
 use low_core::config::{self, Frontend, Paths};
 use low_core::engine::{self, EngineHandle};
 use low_tui::{PlanAccount, RunExtras, TuiExit, TuiOptions};
@@ -141,6 +142,34 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         let _rt = rt.enter();
         models.follow(snap.session.id, events);
     }
+    // The settings area's host (plan-tui-settings 5.6): `low`'s own, sharing the session's
+    // hub, MCP servers and file store, started the first time Settings opens. What it
+    // reads again reaches this session (`Op::Reconfigure`) and `/model`'s list.
+    let embedded = std::sync::Arc::new(low_core::host::Embedded::new(
+        paths.clone(),
+        models.clone(),
+        hub.clone(),
+        shared.clone(),
+        files.clone(),
+        handle.clone(),
+    ));
+    let flags: Vec<(String, String)> = cli
+        .model
+        .is_some()
+        .then(|| ("default_model".to_string(), "--model".to_string()))
+        .into_iter()
+        .collect();
+    let (settings_host, settings_events) = {
+        let embedded = embedded.clone();
+        TerminalHost::new(
+            move || (embedded.host(), embedded.take_events()),
+            rt.handle().clone(),
+            Some(cwd.clone()),
+            flags,
+        )
+    };
+    let settings_host = std::sync::Arc::new(settings_host);
+    let mut settings_events = Some(settings_events);
 
     let prefs_path = prefs_file(&paths);
     let load_theme = |prefs: &UiPrefs| {
@@ -172,8 +201,18 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                 rt.handle().clone(),
                 "cli",
             ))),
-            // The settings area's host arrives with `/settings` (lane CLI).
-            ..Default::default()
+            app_host: Some(settings_host.clone()),
+            // The first interface takes the first receiver; one after `/app` found no app,
+            // a new one.
+            app_events: Some(
+                settings_events
+                    .take()
+                    .unwrap_or_else(|| settings_host.receiver()),
+            ),
+            requests: Some(Box::new(TerminalRequests {
+                paths: paths.clone(),
+                host: settings_host.clone(),
+            })),
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),
@@ -201,6 +240,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         }
     };
 
+    // What the settings area's host started (its jobs); the hub and MCP servers below.
+    rt.block_on(embedded.shutdown());
     handle.send(Op::Shutdown);
     if let Some(id) = owned {
         let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));

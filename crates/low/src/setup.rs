@@ -321,7 +321,7 @@ async fn setup_chatgpt(
         };
         let io = Io {
             say: &auth_cmd::print_line,
-            open: &auth_cmd::open_browser,
+            open: &low_core::open::open_url,
         };
         match auth_cmd::sign_in(
             paths,

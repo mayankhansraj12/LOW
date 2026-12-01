@@ -13,6 +13,8 @@ mod mcp_cmd;
 mod print;
 mod sessions_cmd;
 mod settings_cmd;
+mod settings_host;
+mod settings_selftest;
 mod setup;
 mod trust_prompt;
 mod usage_cmd;
