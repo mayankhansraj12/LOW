@@ -149,6 +149,22 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Settings in the terminal.** `/settings` (or `/config`), `/models` and `/usage` open
+  Settings, the Model manager and Usage full screen in `low`, with the apps' rows and
+  words, every row's value in words, who set it, and when a change applies ("now", "from a
+  session's next context", "to sessions opened afterwards", …). `e` opens the file at the
+  row's key in `$VISUAL`, `$EDITOR`, `[app] editor` or `vi` and reads it again after; `s`
+  writes to this project's own `.low/settings.local.toml` instead of `config.toml`. A
+  project's shared `.low/settings.toml` is shown, never written. `low settings [SECTION]`
+  opens the same screen with no session ([docs/tui.md](docs/tui.md#settings)).
+- **`low settings list | get | set | unset`**, the same rows without a full screen:
+  `list` prints "Context › Warn at = 70 %  (default)  [context.warn_pct]" a row (`--changed`,
+  `--section`, `--json`), `set` and `unset` check a write as Settings does and say when it
+  applies, and `--local` writes this project's own file. Exit codes: 0 done, 1 refused, 2 a
+  wrong command line ([docs/config.md](docs/config.md#low-settings)).
+- **A settings change reaches an open session** as its key allows: permission rules,
+  context limits and the like at once; reasoning, caching, memory, web search and MCP
+  servers from the session's next context, so a prompt cache is not broken midway.
 - **Attached files** ([docs/attachments.md](docs/attachments.md)). Any message can carry
   pictures, PDFs, text and code, Word documents, spreadsheets and slides: from the add
   menu (⇧⌘I, Ctrl+Shift+I), a drop, a paste, `@report.pdf`, `/attach` in the terminal or

@@ -66,6 +66,19 @@ from the highest layer that sets it.
 "This pattern, for this project", when LOW asks for permission, adds the rule to
 `.low/settings.toml` and keeps the file's comments.
 
+## Settings and a project's files
+
+The terminal's Settings (`/settings`, `low settings`) shows the value in effect in this
+folder and who set it: a row the project sets says "this project", and one this
+computer's file sets says "this project, only you". `s` switches what the screen writes
+to between your `config.toml` and this project's `.low/settings.local.toml` ("this
+project, only you"), which it makes on the first write after asking; rows a project cannot
+hold are dimmed there. `low settings set KEY VALUE --local` does the same from a script.
+
+Settings never writes `.low/settings.toml`, the file you share: its rows are shown, and
+`e` opens it in your editor. Neither file is read until you trust the folder, though
+Settings still writes your own.
+
 ## Trusting a folder
 
 A folder is **undecided** until you answer. While it is undecided, or after you choose

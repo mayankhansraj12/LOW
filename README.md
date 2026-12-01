@@ -138,10 +138,14 @@ low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
 low local catalog        # suggested models that fit this machine
 low local pull granite-4.2-8b                            # download the right file
 low local bench <id>     # measure a model's speeds (its id as `low local ls` shows it)
+low settings             # every setting, the model manager and usage, in the terminal
+low settings set context.warn_pct 60                     # or one setting, from a script
 ```
 
 In the terminal interface, `/model provider/model` switches the session's model, `/fork`
 copies the session so far into a new one, and `/app` hands the session over to the app.
+`/settings`, `/models` and `/usage` open Settings, the model manager and Usage in the
+terminal, with the apps' rows and words ([docs/tui.md](docs/tui.md#settings)).
 
 Permission modes: `plan` (read-only), `ask` (the default: edits and commands ask first),
 `accept-edits`, and `auto`. Allow commands with `--allow 'bash(cargo test*)'` or in

@@ -3,7 +3,8 @@
 `low` with no command runs the terminal interface (`crates/low-tui`). The same interface
 runs inside the apps' terminal view, which draws its cells itself. This page covers how it
 launches, how it scrolls and uses the mouse, what its header shows, how the agent's work
-is drawn as steps, the status line, and the checks for T1 ("scrolling up while a chat runs
+is drawn as steps, the status line, Settings, the Model manager and Usage, and the checks
+for T1 ("scrolling up while a chat runs
 makes it vanish") in real terminals.
 
 ## The launch
@@ -294,6 +295,191 @@ It is not in the Shift+Tab cycle.
 An embedder supplies this through `low_tui::AllowAll` (`info`, `confirm`) and
 `TuiSession::set_allow_all`. Without one, the confirmation shows general wording, and
 `y` asks the engine, which refuses with a notice when the project is not confirmed.
+
+## Settings
+
+The terminal has its own Settings, Model manager and Usage, in one full screen that takes
+the whole terminal until you leave it. It uses the apps' rows, words and checks, so a value
+changed here is the value the apps show, and it writes the same files.
+
+| How | Opens |
+|---|---|
+| `/settings` (or `/config`) | Settings, on the section last shown (General the first time) |
+| `/settings providers` (`mcp`, `keys`, `local`, …) | that section |
+| `/settings context.warn_pct` | the row with that key, selected |
+| `/settings cache` (words that name no section) | Settings, searching for them |
+| `/models`, `/models discover`, `/models activity` | the Model manager |
+| `/usage`, `/usage day`, `/usage week`, … | Usage, on that range; `/usage session` on this session's requests |
+| `/theme` with no name | Settings › Appearance |
+| `low settings [SECTION]` | the same screen with no session; Esc quits |
+
+The keymap's `app.settings`, `app.models` and `app.usage` open the same three. Their
+default chords use Ctrl+, and Ctrl+Shift, which most terminals do not pass on, so give them
+a key your terminal sends (`"app.settings" = "f2"` in `[keys]`, [keys.md](keys.md)).
+
+The session goes on while Settings is open: its events are applied as they come, and the
+header's mark and light show its state. Settings never closes by itself, and nothing in the
+chat (the draft, the attached files, the scroll position) changes.
+
+### The screen
+
+```
+ ⠭⠭⠭⠤⠤◦ low  Settings › General                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ This terminal
+▌ General           │   Plain low opens               The terminal interface ▾
+  Appearance        │   The wheel scrolls the chat                      [x] on
+  Providers         │   Launch animation                                Once ▾
+  …                 │ …
+ ────────────────── │
+  Model manager     │
+  Usage             │   ↓ 8 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Automatic sends up to what the model reads, 2576 px on newer Claude mo… i more
+ ● Default Automatic · config.toml [attachments] image_detail · new sessions
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  ? keys  Esc back
+```
+
+- **The header**: the mark, `low`, where you are ("Settings › General", "Model manager",
+  "Usage"), the scope ("your settings") and the session's mode. `low settings` has no
+  mode chip.
+- **The sections** at the left: General, Appearance, Providers, Local models, Permissions,
+  MCP servers, Hooks, Skills, Keybindings, Context, Projects, Desktop app, Advanced and
+  About, then the Model manager and Usage.
+- **The rows**: a group's heading, then its rows, each a label and its value in words:
+  `[x] on`, `[ ] off`, a choice and `▾`, a number with its unit. A provider, an MCP server,
+  a project or a skill is a block of lines selected as one. "↑ 6 above" and "↓ 8 more" say
+  what is scrolled away.
+- **At 100 columns and more** a third part at the right shows everything about the selected
+  row: its help, its value and default, the file and key it is kept in, who set it, when a
+  change applies, and its letters. Narrower, the foot holds the same in two lines, and `i`
+  shows all of it. Under 72 columns each section is a page of its own. Under 40 × 10:
+  "Make the terminal larger for Settings (40 × 10 at least)."
+- **The marks** after a value: `●` changed from the default, `~` being saved, `✗` not
+  saved. A value someone else set says who: "this project", "this project, only you",
+  `--model`, `NO_COLOR`. Every state has a word or a glyph as well as a colour, and
+  `LOW_ASCII=1` draws the glyphs in ASCII.
+
+### Keys
+
+The last line names the keys that work where the cursor is; `?` lists them all.
+
+| Key | Does |
+|---|---|
+| ↑ ↓ | move |
+| PgUp PgDn, Home End | a page; the first and last row |
+| → or Enter, on a section | into its rows |
+| ← | back to the sections |
+| Tab | the other part |
+| `[` `]` | the previous and next section |
+| Enter | the row's action: switch, choose, change a value, press a button |
+| Space | switch a toggle |
+| `r` | reset the row to its default: its key leaves the file, so the default (or the layer below) applies again |
+| `e` | open the file in the editor, at the row's key |
+| `s` | scope: your settings, or this project, only for you |
+| `i` | everything about the row |
+| `/` | search |
+| F5 | read everything again |
+| Esc | back: a popup, then the rows, then the sections, then the chat |
+| `q` | close Settings |
+
+A selected block adds its own letters, and the hints list them (a provider's Test, Replace
+key, Models; an MCP server's Refresh tools, Set key…, Show log). `x` always removes or
+cancels, and anything that deletes asks first.
+
+Search (`/`) filters as you type, over every row's label, help, choices and
+`config.toml` key (`warn_pct` finds "Warn at"), the shortcuts, providers, servers, projects
+and skills. Enter goes to the row on its own page.
+
+### The editor
+
+`e` opens the file in scope at the line of the row's key: `$VISUAL`, else `$EDITOR`, else
+`[app] editor`, else `vi` (`notepad` on Windows). LOW leaves the screen while the editor
+runs and reads the files again when it closes, so the screen shows what you saved; a file
+that no longer reads is shown in a banner with the reason. The line is passed as each
+editor takes it: `+N file` for vi, vim, nvim, nano, emacs, hx, micro and kak; `--wait -g
+file:N` for VS Code; `--wait file:N` for Zed and Sublime Text; the file alone for any
+other. `[app] editor` with `{path}` and `{line}` is filled in as written. Advanced ›
+Setup runs `low setup`'s questions the same way.
+
+### Scope
+
+What the screen shows is the value in effect for a session in this folder, and who set it
+(LOW's defaults, `config.toml`, the project's `.low/settings.toml`, the project's
+`.low/settings.local.toml`, the command line; [trust.md](trust.md#which-setting-wins)).
+What it writes to is the scope in the header, changed with `s`:
+
+| Scope | File |
+|---|---|
+| your settings | `config.toml` (and `ui.toml` for the theme and "Show reasoning") |
+| this project, only you | the project's `.low/settings.local.toml`, this computer's own, not for committing |
+
+In "this project, only you" a banner says "Writing to this project, only for you: …. Rows
+a project cannot hold are dimmed.", a row the file leaves out shows "not set · yours: …",
+and the first write asks "Create .low/settings.local.toml in api?". LOW never writes a
+project's shared `.low/settings.toml`: its rows show "this project", and `e` opens it.
+Outside a project, `s` says "This folder is not a project."
+
+### When a change applies
+
+Every row says when a change reaches a session, in the third part, in the foot and after a
+save:
+
+| Says | After a save |
+|---|---|
+| now | nothing more: the open session takes it at once |
+| from a session's next context | "Saved. It applies from this session's next context: a compaction, /clear or a change of model." |
+| to sessions opened afterwards | "Saved. It applies to sessions opened afterwards, not to this one." |
+| the next time a model loads | "Saved. It applies the next time a model loads." |
+| when LOW restarts | "Saved. It takes effect when LOW restarts." |
+| in the LOW app | a setting of the app, shown on Desktop app |
+
+[config.md](config.md#when-a-change-applies) lists the keys of each.
+
+### `low settings`
+
+`low settings [SECTION]` opens the same screen with no session. Four plain commands do
+the same without a full screen, for scripts and screen readers:
+
+```sh
+low settings list [--changed] [--section SECTION] [--json]
+low settings get KEY
+low settings set KEY VALUE [--local]
+low settings unset KEY [--local]
+```
+
+[config.md](config.md#low-settings) describes them.
+
+## The model manager
+
+`/models` opens the apps' model manager full width, in three views: Library (`1`),
+Discover (`2`) and Activity (`3`). The top lines are this computer ("This computer · Apple
+M5 · 16 GB memory · 10.6 GB usable for models · llama.cpp b6123") and a memory bar of what
+the running models hold.
+
+| View | What | Keys |
+|---|---|---|
+| Library | the local models, each with its state ("● Running · 7.7 GB · 64K", "○ Stopped · 6.0 GB · Fits"), and the cloud providers | Enter details, `s` Stop, `b` Benchmark, `d` Make default, `a` Add a model… |
+| A model's details | its file, its memory by part, whether it fits at each context size and KV cache, its speeds, the sessions that use it, its server log | ←→ try a size, Enter use it, `l` Server log |
+| Discover | the catalogue of models that suit this computer, and a search of Hugging Face | Enter open or download, Space pick a file, `f` filters, `/` search, `g` Add a .gguf file… |
+| Activity | downloads and benchmarks, with their progress | `p` Resume, `x` Cancel, `c` Clear finished |
+
+At 110 columns and more a model's details sit beside the list; narrower, they are a page
+of their own. Downloads go on when you leave the screen.
+
+## Usage
+
+`/usage` opens the apps' Usage page full width, in their words: the range (`1` to `5`:
+Today, 7 days, 30 days, Year, All), five tiles (Spend, Tokens, Cache, Speed, Work), what is
+not in the total (local models, a ChatGPT plan, requests with no price), the chart, where
+it went, when you work (Year and All), cache health, and the table, grouped by model,
+project, provider, day or session (`g`), with filters (`f`). Enter on a table row filters
+to it, narrows the range to a day, or opens a session's requests, with its waterfall and
+`c` Copy resume command. `x` exports the rows or the requests as CSV or JSON to a path
+you type; `p` shows the prices and where each comes from, and `u` checks for the latest
+prices ("Price updates are not set up in this build." while the build has no address).
+The chart is drawn in block characters, and a stacked series is a fill (`█ ▓ ▒ ░`), not
+only a colour.
 
 ## T1 in real terminals
 

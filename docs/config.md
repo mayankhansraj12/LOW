@@ -1,8 +1,9 @@
 # Configuration
 
 LOW reads one file, `config.toml`. Every setting has a default, so an empty file (or no
-file) is valid. `low setup` writes the common settings for you, and `low local pull` adds
-downloaded models. Both edit the file in place and keep your comments.
+file) is valid. `low setup` writes the common settings for you, `low local pull` adds
+downloaded models, and Settings (in the apps, `/settings` in the terminal, or `low
+settings`) changes any of them. Each edits the file in place and keeps your comments.
 
 | | macOS and Linux | Windows |
 |---|---|---|
@@ -24,6 +25,86 @@ to `credentials.toml` (readable only by you) when there is no keychain or
 A ChatGPT plan takes no key: you sign in with `low auth login chatgpt` instead, and the
 sign-in is kept the same way, in the keychain or else in `credentials.toml`
 ([ChatGPT plan](#chatgpt-plan) below).
+
+## Settings and `low settings`
+
+You rarely need to edit the file by hand. Settings changes it in place and keeps your
+comments: in the apps, and in the terminal with `/settings` or `low settings`
+([tui.md](tui.md#settings)). Each table below is on a page of Settings:
+
+| Settings page | Tables |
+|---|---|
+| General | `[ui]` `frontend`, `mouse`, `intro`; `[tools]`; `[attachments]`; `[usage] record`; updates |
+| Appearance | the theme and "Show reasoning" (`ui.toml`), `ui.reasoning`, `app.reduce_motion` |
+| Providers | `default_model`, `default_effort`, `[providers.<id>]` (including `hide`), keys and sign-ins, `[secrets] store` |
+| Local models | `[local]` |
+| Permissions | `[permissions]`, `[sandbox]` |
+| MCP servers | `[mcp]` and each server's `enabled` |
+| Hooks | `[hooks]`, shown; `e` opens the file |
+| Skills | the skills, each on or off (`[skills] disabled`) |
+| Keybindings | `[keys]` ([keys.md](keys.md)) |
+| Context | `[context]`, `[memory]`, `[cache]`, `[agent]` |
+| Projects | the projects LOW knows, and which are trusted ([trust.md](trust.md)) |
+| Desktop app | `[app]` (`app.renderer` and `app.editor` too), `[app.notify]`, `ui.follow_system`, `ui.theme_light`, `ui.theme_dark`: the LOW app's own |
+| Advanced | `[agents]`, `[anthropic]`, the files, diagnostics, Setup |
+
+### `low settings`
+
+```sh
+low settings [SECTION]                    # the settings screen, with no session
+low settings list [--changed] [--section SECTION] [--json]
+low settings get KEY
+low settings set KEY VALUE [--local]
+low settings unset KEY [--local]
+```
+
+- `list` prints every row of Settings as one line, as the screen shows it:
+  `Context › Warn at = 70 %  (default)  [context.warn_pct]`. The part in parentheses says
+  who set the value: `default`, `your settings` (config.toml), `this project`, `this
+  project, only you`, a flag or a variable. `--changed` keeps the rows changed from LOW's
+  defaults, `--section` one page (`context`, `providers`, `mcp`, …), and `--json` prints
+  each row's `section`, `page`, `id`, `key`, `label`, `value`, `source`, `changed` and
+  `applies`.
+- `get KEY` prints the value in effect in this folder: a trusted project's files first,
+  then `config.toml`, then LOW's default. A string prints as it is; anything else as JSON
+  (`["bash(ls)"]`).
+- `set KEY VALUE` writes one key, checked as Settings checks it: `VALUE` is read as JSON
+  (`60`, `true`, `["a", "b"]`) and otherwise as text, and a setting that holds text takes
+  it as text (`low settings set default_model anthropic/claude-opus-5-5`). It says where
+  it wrote and when the change applies ("It applies now.").
+- `unset KEY` takes the key out, so the default (or the layer below) applies again.
+- The keys are those of this page, a provider's fields (`providers.lab.base_url`), an MCP
+  server's `enabled` (`mcp.servers.files.enabled`), and `secrets.store`, `usage.record`
+  and `app.editor`.
+
+**Scopes.** Without a flag, `set` and `unset` write `config.toml`. `--local` writes this
+project's own file for this computer, `.low/settings.local.toml`, made when missing; it
+holds only what a project may hold (the default model and effort, `[permissions]`,
+`[context]`, `[memory]`, `[anthropic]`, MCP servers and hooks: [trust.md](trust.md)), and
+LOW reads it once you trust the folder. LOW never writes a project's shared
+`.low/settings.toml`: `--project` is refused with "LOW does not write a project's shared
+.low/settings.toml; edit it by hand." A folder is a project when it has a `.low` folder or
+LOW lists it.
+
+**Exit codes**: 0 done; 1 the setting could not be read or written (a key that is not a
+setting, a value the file's schema refuses, a file that does not read, `--local` outside a
+project, the shared project file); 2 the command line is wrong (a section that does not
+exist). The reason is printed after `low settings: `, and nothing is written when a write
+is refused.
+
+### When a change applies
+
+A change reaches an open session as the key allows. Settings says which for every row, and
+`low settings set` prints it.
+
+| When | Keys |
+|---|---|
+| now, also in an open session | `ui.mouse`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.max_steps`, `timeout_secs`, `max_tokens` and `tools`, the theme, "Show reasoning", `[keys]` |
+| from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local` |
+| to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf` |
+| the next time a model loads | `[local]`: `server_binary`, `keep_alive`, `idle_minutes`, `port`, `gpu_headroom_mib` |
+| when LOW restarts | `ui.frontend`, `ui.intro`, `attachments.strip_metadata`, `max_file_mb` and `keep_days`, `secrets.store`, `app.renderer` |
+| in the LOW app | the rest of `[app]` and `[app.notify]`, `ui.follow_system`, `ui.theme_light`, `ui.theme_dark` |
 
 ## Default model
 

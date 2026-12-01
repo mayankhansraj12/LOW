@@ -3,8 +3,8 @@
 ## `[keys]`: one table for every LOW app
 
 Key bindings live in `config.toml`, in a `[keys]` table. The terminal interface, the
-desktop app and the macOS app all read it, and Settings › Keybindings in both apps writes
-it in place, keeping your comments.
+desktop app and the macOS app all read it, and Settings › Keybindings writes it in place,
+keeping your comments: in both apps, and in the terminal's Settings (`/settings keys`).
 
 ```toml
 [keys]
@@ -30,9 +30,18 @@ example `app.palette`, `session.new`, `view.terminal`, `turn.stop`, `mode.cycle`
 `reasoning.toggle`.
 
 The terminal interface takes its keys for these actions from the table: `turn.stop`,
-`mode.cycle`, `reasoning.toggle`, `tool.toggle_last`, `transcript.latest` and
-`app.shortcuts`. A terminal does not pass the Command key on, so chords with `cmd` do
-nothing there.
+`mode.cycle`, `reasoning.toggle`, `tool.toggle_last`, `transcript.latest`,
+`app.shortcuts`, and `app.settings`, `app.models` and `app.usage`, which open Settings,
+the Model manager and Usage. A terminal does not pass the Command key on, so chords with
+`cmd` do nothing there, and most terminals do not pass Ctrl+, or Ctrl+Shift+M either: give
+the last three a key your terminal sends, such as `"app.settings" = "f2"`, or use
+`/settings`, `/models` and `/usage`.
+
+In the terminal's Settings › Keybindings, Enter on a shortcut waits for you to press the
+new chord, and `t` lets you type it instead (`ctrl+shift+p`, several separated by
+commas). A chord another action has says which one ("Used by …"): Enter replaces it, so
+the other action loses the chord, and Esc leaves both as they were. `r` gives the action
+its default again.
 
 ## Your own slash commands
 

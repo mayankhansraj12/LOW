@@ -4324,15 +4324,79 @@ preview").
 
 ### 6.17 The terminal's settings area
 
-The terminal's own Settings, model manager and Usage, in one full screen: `/settings`
-(`/config`), `/models`, and `low settings` with no session. It uses the apps' reducer and
-words, and adds the 20 rows no app has yet. This section is filled in when the round that
-builds it closes. Two rules hold already:
+The terminal's own Settings, Model manager and Usage, in one full screen (`crates/low-tui`
+`settings/`, its pages in `low_view::app::terminal`). It runs the apps' reducer
+(`AppModel`), rows (`ROWS`, and the 20 rows of `ROWS_TERMINAL` no app has yet) and words
+(`low_view::words`), and its effects through `low_fx::Executor` on a host: in `low`, the
+embedded host that shares the session's local models hub, MCP servers and file store and
+starts the first time Settings opens; in `low settings`, one of its own. docs/tui.md
+describes it for users.
 
-- A project's shared `.low/settings.toml` is shown and opened in the editor, never written.
-  The screen writes to your config.toml, or to this project's own file for this computer
-  (`.low/settings.local.toml`).
-- In the apps' terminal view, `/settings` and `/models` open the app's own pages.
+**Opening.** `/settings [section or words]` (alias `/config`) opens a section by name, a
+row by its key (`/settings context.warn_pct`) or a search; `/models [discover|activity]`
+the Model manager; `/usage [range|session]` Usage; `/theme` alone Appearance. The keymap's
+`app.settings`, `app.models` and `app.usage` do the same where the chord reaches the
+terminal. `low settings [SECTION]` opens it with no session; Esc quits. The session goes on
+underneath; Settings never closes by itself, and the chat is as it was when it does.
+
+**Layout.** The header: the mark and the session's light, `low`, the breadcrumb
+("Settings › General", "Model manager", "Usage"), the scope chip ("your settings") and the
+mode chip (neither light nor mode in `low settings`). Then three parts at 100 columns and
+more (sections 24, rows, inspector 36), two at 72 to 99 (sections 20, rows; a two-line foot
+holds the inspector's help and facts), one under 72 (each section a page), and under
+40 × 10 "Make the terminal larger for Settings (40 × 10 at least)." The last line is the
+key hints of where the cursor is. The sections: General, Appearance, Providers, Local
+models, Permissions, MCP servers, Hooks, Skills, Keybindings, Context, Projects, Desktop
+app, Advanced, About; a rule; Model manager, Usage.
+
+**A row** is its label and its value in words (`[x] on`, a choice and `▾`, a number with
+its unit, `( Check now )`, `›`); a tag when someone other than the file in scope set it
+("this project", "this project, only you", `--model`, `NO_COLOR`); and a mark: `●` changed
+from the default, `~` being saved, `✗` not saved. No state is told by colour alone, and
+`LOW_ASCII=1` draws every glyph in ASCII. The terminal's cursor sits on the selected row.
+
+**Keys.** ↑ ↓ move; PgUp PgDn, Home End; → or Enter into a section's rows, ← back; Tab the
+other part; `[` `]` the previous and next section; Enter the row's action; Space a toggle;
+`r` reset to the default (the key leaves the file in scope); `e` open the file in the
+editor at the row's key (`settings::line_of`); `s` scope; `i` everything about the row;
+`/` search; F5 read again; `?` the keys; Esc back one level; `q` close. A block adds its
+own letters, listed in the hints; `x` always removes or cancels, and a deletion asks first.
+
+**Scope.** What is shown is the value in effect in this folder (LOW's defaults,
+`config.toml`, `.low/settings.toml`, `.low/settings.local.toml`, the command line) and who
+set it. What is written is the scope: "your settings" (`config.toml`, and `ui.toml` for
+the theme and "Show reasoning"), or "this project, only you" (`.low/settings.local.toml`,
+made on the first write after "Create .low/settings.local.toml in {name}?", with "Writing
+to this project, only for you: {file}. Rows a project cannot hold are dimmed." across the
+top). A project's shared `.low/settings.toml` is shown and opened in the editor, never
+written.
+
+**When a change applies** (`Row.applies`): "now", "from a session's next context", "to
+sessions opened afterwards", "the next time a model loads", "when LOW restarts", "in the
+LOW app". The inspector and the foot say it for every row, and after a save that does not
+apply at once the status line says it in a sentence ("Saved. It applies to sessions
+opened afterwards, not to this one."). An open session takes the first two through
+`Op::Reconfigure`.
+
+**The editor and setup.** `e` (and Advanced › Setup) leave the screen, run `$VISUAL`, else
+`$EDITOR`, else `[app] editor`, else `vi` at the line where the editor takes one, wait,
+take the terminal back and read the files again; a file that no longer reads shows its
+banner with the reason.
+
+**The Model manager** is the apps' (6.5) full width: Library, Discover and Activity (`1`
+`2` `3`), the machine line and the memory bar, a model's details beside the list at 110
+columns and more and as a page below that. **Usage** is the apps' (6.13) full width, in
+`low_view::usage`'s words; its chart and bars are block characters, and a stacked series
+is a fill (`█ ▓ ▒ ░ ▞`) as well as a colour.
+
+**Without a full screen**, `low settings list [--changed] [--section S] [--json]`, `get
+KEY`, `set KEY VALUE [--local]` and `unset KEY [--local]` read and write the same rows
+(docs/config.md, "`low settings`"); `low settings --self-test` draws every page at four
+sizes against a host in a temporary folder and prints a JSON report.
+
+**In the apps' terminal view** there is no settings area: `/settings`, `/models` and
+`/skills` ask the app to open its own page (`Request::Link`), and `/usage` keeps its text
+report unless the app takes the link.
 
 ## 7. Interaction
 
