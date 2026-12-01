@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Keybindings                                                               your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Search shortcuts                                       │ Usage
+  General               │   Show                                  This terminal ▾  │ app.usage
+  Appearance            │                                                          │
+  Providers             │ General                                                  │ Value      Ctrl+Shift+U
+  Local models          │   Model manager                            Ctrl+Shift+M  │ Default    Ctrl+Shift+U
+  Permissions           │▌  Usage                                    Ctrl+Shift+U  │ Stored in  config.toml
+  MCP servers           │   Settings                                       Ctrl+,  │            [keys] "app.usage"
+  Hooks                 │   List of shortcuts                              Ctrl+/  │ Applies    now, in the terminal and
+  Skills                │                                                          │            both apps
+▌ Keybindings           │ Session                                                  │
+  Context               │   Stop the turn                                     Esc  │ t          Type a chord
+  Projects              │   Next permission mode                        Shift+Tab  │
+  Desktop app           │   Show or hide reasoning                         Ctrl+T  │ Many terminals do not send this
+  Advanced              │   Open or close the last tool                    Ctrl+O  │ chord.
+  About                 │   Jump to latest                          End  Ctrl+End  │
+ ────────────────────── │   Reset all…                             ( Reset all… )  │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter press keys  t Type a chord  / search  ? keys  Esc back

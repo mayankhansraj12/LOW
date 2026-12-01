@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Permissions                       your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ This session
+  General           │   Mode              Ask · Shift+Tab or /mode changes it.
+  Appearance        │
+  Providers         │ Default mode
+  Local models      │   ( ) Plan
+▌ Permissions       │     Read-only. LOW proposes, you decide.
+  MCP servers       │▌  ( ) Ask
+  Hooks             │     Edits and commands ask first.
+  Skills            │   ( ) Accept edits
+  Keybindings       │     Edits inside the project run. Commands still ask.
+  Context           │
+  Projects          │ Sandbox
+  Desktop app       │   Run commands in the OS sandbox                 [ ] off
+  Advanced          │   Let sandboxed commands use the network         [ ] off
+  About             │   Sandbox status                         Not checked yet
+ ────────────────── │     Sandbox status                       ( Check again )
+  Model manager     │
+  Usage             │   ↓ 20 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Auto mode is offered when the sandbox is on and its check passes; oth… i more
+ Default None · config.toml [permissions] default_mode · new sessions
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  ? keys  Esc back

@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Providers                                                                 your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Where models come from. Keys are kept in the system    │ Anthropic
+  General               │   keychain or read from your environment, never from     │ Tests run only when you ask. The
+  Appearance            │   config.toml.                                           │ key itself is never shown.
+▌ Providers             │   Use your ChatGPT plan                   Not signed in  │
+  Local models          │▌  Anthropic          ● Connected · tested today, 420 ms  │ Stored in  credentials.toml
+  Permissions           │     Key in credentials.toml                              │ Let Anthropic models search the we…
+  MCP servers           │   OpenAI                                       ○ No key  │
+  Hooks                 │     Add a key to use its models                          │ t          Test
+  Skills                │   OpenRouter                             ○ Never tested  │ k          Replace key
+  Keybindings           │     Key from OPENROUTER_API_KEY in your environment      │ m          Models
+  Context               │   + Add a provider…                                      │ w          Let Anthropic models
+  Projects              │                                                          │            search the web
+  Desktop app           │ Defaults                                                 │ u          Usage this month
+  Advanced              │ · Default model                                  None ▾  │ x          Remove…
+  About                 │     Set up a model first                                 │
+ ────────────────────── │   Default effort                              Default ▾  │ Stored in the system keychain.
+  Model manager         │                                                          │ Never written to config.toml.
+  Usage                 │ Where keys are kept                                      │
+                        │   Keep keys and sign-ins in       The system keychain ▾  │
+                        │   Saved to config.toml in place; your comments are       │
+                        │   kept.                                                  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter actions  t Test  k Replace key  m Models  w Let Anthropic models search the web  ? keys  Esc back

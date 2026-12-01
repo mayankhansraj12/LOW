@@ -858,6 +858,11 @@ fn a_conflict_then_replace_gives_the_reducer_s_two_set_keys() {
     assert_eq!(last.value, "Ctrl+T");
     assert_eq!(last.lines, ["Used by Show or hide reasoning"]);
     assert_eq!(last.acts[0].label, "Replace");
+    // Esc leaves both as they were: the reducer drops the conflict, nothing is written.
+    assert_eq!(
+        terminal::input(&m, &mut t, &last, Input::Cancel),
+        Step::settings(SettingsAction::CancelConflict)
+    );
     let step = terminal::input(&m, &mut t, &last, Input::Enter);
     assert_eq!(step, Step::settings(SettingsAction::ReplaceShortcut));
     let fx = run(&mut m, step);

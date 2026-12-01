@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › MCP servers                                                               your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Tools from Model Context Protocol servers. LOW starts  │ Stop an idle server after
+  General               │   a server only when one of its tools is needed.         │ A server with no call for this long
+  Appearance            │   Servers of                          Your servers only  │ is stopped; the next call starts it
+  Providers             │                                                          │ again.
+  Local models          │ Limits                                                   │
+  Permissions           │   Most tools offered to cloud models                 40  │ Value      10 min
+▌ MCP servers           │   Most tokens for their descriptions, clou… 6000 tokens  │ Default    10 min
+  Hooks                 │   Most tools offered to local models                  8  │ Range      1 to 1440
+  Skills                │   Most tokens for their descriptions, loca… 1000 tokens  │ Stored in  config.toml
+  Keybindings           │▌  Stop an idle server after                      10 min  │            [mcp] idle_minutes
+  Context               │   Add or change servers in config.toml. See              │ Applies    to sessions opened
+  Projects              │   docs/mcp.md.                                           │            afterwards
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

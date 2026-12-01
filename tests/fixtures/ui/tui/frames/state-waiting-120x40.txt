@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Compact automatically                          [x] on  │ Compact at, cloud models
+  General               │   Warn at                                          70 %  │ The fill of the context window at
+  Appearance            │   Compact at, local models                         85 % ●│ which LOW compacts the
+  Providers             │▌  Compact at, cloud models          75 %   this project ●│ conversation, or suggests it.
+  Local models          │   Longest tool result, local models                15 s  │
+  Permissions           │   Longest tool result, cloud models        10000 tokens  │ Value      75 %
+  MCP servers           │   Largest window for cloud models         200000 tokens  │ Default    80 %
+  Hooks                 │                                                          │ Range      0 to 100
+  Skills                │ Memory files                                             │ Set by     this project
+  Keybindings           │     LOW.md                                               │            .low/settings.toml
+▌ Context               │     AGENTS.md                                            │            [context] compact_pct_c…
+  Projects              │     + Add a file name…                                   │ Yours      75 % (config.toml)
+  Desktop app           │   Memory budget, local                      2000 tokens  │ Applies    now
+  Advanced              │   Memory budget, cloud                      8000 tokens  │
+  About                 │                                                          │ ● changed from the default · r
+ ────────────────────── │ Memory files in this folder                              │ resets it
+  Model manager         │     ~/.config/low/LOW.md                     212 tokens  │
+  Usage                 │     LOW.md                                  1.4K tokens  │ The project's value wins in this
+                        │     LOW.local.md                              not there  │ folder. Enter changes yours; s
+                        │                                                          │ switches to this project's settings
+                        │ Prompt cache                                             │ for you alone.
+                        │   Keep the instructions cached for             1 hour ▾  │
+                        │   Keep the conversation cached for          5 minutes ▾  │
+                        │   Remind the model to say what it is doing       [x] on  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+ ◆ The session is waiting for your approval: Run the parser tests?   Esc returns to the chat
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

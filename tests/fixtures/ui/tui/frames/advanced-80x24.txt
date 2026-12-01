@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Advanced                          your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ Files
+  General           │▌  config.toml        /home/ada/.config/low/config.toml ›
+  Appearance        │   The themes folder                                    ›
+  Providers         │   Sessions                                             ›
+  Local models      │   Logs                                                 ›
+  Permissions       │   credentials.toml                never opened from here
+  MCP servers       │
+  Hooks             │ Engine
+  Skills            │   Engine                                         Running
+  Keybindings       │   Fall back to another Claude model after a ref… [ ] off
+  Context           │
+  Projects          │ Sub-agents
+  Desktop app       │   Let the model start sub-agents                  [x] on
+▌ Advanced          │   Also for local models                          [ ] off
+  About             │   Most steps                                          25
+ ────────────────── │   Time limit                                       900 s
+  Model manager     │   Most input tokens                        300000 tokens
+  Usage             │   ↓ 9 more
+────────────────────┴───────────────────────────────────────────────────────────
+ LOW's settings file. Enter opens it in your editor ($VISUAL, then $ED… i more
+ e Edit · o Show in the file manager · c Copy
+ ↑↓ move  Enter open in your editor  e Edit  ? keys  Esc back

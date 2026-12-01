@@ -324,14 +324,8 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
             Step::settings(A::ReplaceShortcut)
         }
         Input::Enter => Step::Edit(Editor::Chord),
-        // Esc on a conflict leaves both as they were: the action takes its own chord back.
-        Input::Cancel => match (conflict, m.keymap.chord(a)) {
-            (Some(_), Some(c)) => Step::settings(A::Capture {
-                action: a,
-                chord: Some(c),
-            }),
-            _ => Step::Nothing,
-        },
+        // Esc on a conflict leaves both as they were, and nothing is written.
+        Input::Cancel if conflict.is_some() => Step::settings(A::CancelConflict),
         Input::Chord(chord) => Step::settings(A::Capture { action: a, chord }),
         Input::Act('t') => Step::Edit(Editor::Text {
             placeholder: "ctrl+shift+p".into(),

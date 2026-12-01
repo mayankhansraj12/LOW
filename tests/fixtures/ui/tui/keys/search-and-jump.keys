@@ -1,0 +1,16 @@
+# `/` searches every page as you type; Enter goes to the row on its page; Esc leaves.
+page general
+key /
+type cache
+expect "Settings › search"
+expect "settings match "cache""
+expect "· General"
+key enter
+expect "Settings › Context"
+expect "▌  Keep the instructions cached for"
+key /
+key ctrl+u
+type xyzzy
+expect "No setting matches "xyzzy". Try fewer words."
+key esc
+expect "/ xyzzy"

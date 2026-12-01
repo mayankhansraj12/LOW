@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Desktop app                       your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   These apply in the LOW app, not in this terminal. They
+  General           │   are kept in the same config.toml.
+  Appearance        │
+  Providers         │ Start
+  Local models      │   Default view                                         ▾
+  Permissions       │   When LOW starts                                      ▾
+  MCP servers       │   Send with                                            ▾
+  Hooks             │
+  Skills            │ Notifications
+  Keybindings       │▌  Notify when a session finishes                 [ ] off
+  Context           │   Notify when a session needs approval or asks   [ ] off
+  Projects          │   Notify when a session fails                    [ ] off
+▌ Desktop app       │   Notify when a download finishes                [ ] off
+  Advanced          │   Only when LOW is in the background             [ ] off
+  About             │   Play a sound                                   [ ] off
+ ────────────────── │
+  Model manager     │ Look
+  Usage             │   ↓ 17 more
+────────────────────┴───────────────────────────────────────────────────────────
+
+ Default off · config.toml [app.notify] finished · the app
+ ↑↓ move  Enter switch  r reset  s scope  e open config.toml  ? keys  Esc back

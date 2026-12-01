@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Skills                                                                    your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   The model loads a skill when a task matches it.        │ Open the skills folder
+  General               │   No skills yet. A skill is a folder with a SKILL.md in  │ /home/ada/.config/low/skills
+  Appearance            │   ~/.config/low/skills, or in a trusted project's        │
+  Providers             │   .low/skills.                                           │ c          Copy
+  Local models          │   A skill that is off is left out from a session's next  │
+  Permissions           │   context.                                               │
+  MCP servers           │▌  Open the skills folder                              ›  │
+  Hooks                 │                                                          │
+▌ Skills                │                                                          │
+  Keybindings           │                                                          │
+  Context               │                                                          │
+  Projects              │                                                          │
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter open  c Copy  / search  ? keys  Esc back

@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Projects                                                                  your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │▌  + Add a project…                                       │ Add a project…
+  General               │                                                          │ A folder to work in. LOW asks
+  Appearance            │                                                          │ whether to trust it before its own
+  Providers             │                                                          │ rules and commands apply.
+  Local models          │                                                          │
+  Permissions           │                                                          │
+  MCP servers           │                                                          │
+  Hooks                 │                                                          │
+  Skills                │                                                          │
+  Keybindings           │                                                          │
+  Context               │                                                          │
+▌ Projects              │                                                          │
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter add  / search  ? keys  Esc back

@@ -270,7 +270,7 @@ pub(crate) fn input(m: &AppModel, _t: &mut TerminalState, item: &Item, input: In
         (_, input) => match (hook_of(m, item), input) {
             (Some(h), Input::Enter | Input::Act('e')) => Step::Ask(Ask::Edit {
                 file: h.file,
-                key: Some(format!("hooks.{}", h.event)),
+                key: Some(format!("hooks.{}[{}]", h.event, h.at)),
             }),
             (Some(h), Input::Act('c')) => Step::Ask(Ask::Copy(h.command)),
             _ => Step::Nothing,

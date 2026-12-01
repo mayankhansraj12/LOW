@@ -655,7 +655,7 @@ mod terminal_a {
             input(&m, &mut t, &audit, Input::Act('e')),
             Step::Ask(Ask::Edit {
                 file: "/work/api/.low/settings.toml".into(),
-                key: Some("hooks.pre_tool_use".into()),
+                key: Some("hooks.pre_tool_use[0]".into()),
             })
         );
         assert_eq!(input(&m, &mut t, &push, Input::Reset), Step::Nothing);

@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                          this project, only you   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ i Writing to this project, only for you:                 │ Longest tool result, local models
+  General               │   /work/api-server/.low/settings.local.toml. Rows a      │ Output is cut to what the model
+  Appearance            │   project cannot hold are dimmed.                        │ reads in this time, between 600 and
+  Providers             │                                                          │ 4,000 tokens. The rest is saved to
+  Local models          │   Compact automatically         [ ] not set · yours: on ●│ a file the model can page through.
+  Permissions           │   Warn at                         not set · yours: 70 % ●│
+  MCP servers           │   Compact at, local models        not set · yours: 85 % ●│ Value      not set · yours: 15 s
+  Hooks                 │   Compact at, cloud models        not set · yours: 75 % ●│ Default    15 s
+  Skills                │▌  Longest tool result, local mod… not set · yours: 15 s ●│ Range      0 and up
+  Keybindings           │   Longest tool result, c… not set · yours: 10000 tokens ●│ Stored in  .low/settings.local.toml
+▌ Context               │   Largest window for cl… not set · yours: 200000 tokens ●│            [context] max_read_secs…
+  Projects              │                                                          │ Applies    now
+  Desktop app           │ Memory files                                             │
+  Advanced              │     + Add a file name…                                   │ ● changed from the default · r
+  About                 │   Memory budget, local     not set · yours: 2000 tokens ●│ resets it
+ ────────────────────── │   Memory budget, cloud     not set · yours: 8000 tokens ●│
+  Model manager         │                                                          │
+  Usage                 │ Memory files in this folder                              │
+                        │     ~/.config/low/LOW.md                     212 tokens  │
+                        │     LOW.md                                  1.4K tokens  │
+                        │     LOW.local.md                              not there  │
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │ · Keep the instructions cach… not set · yours: 1 hour ▾ ●│
+                        │ · Keep the conversation c… not set · yours: 5 minutes ▾ ●│
+                        │ · Remind the model to say what… [ ] not set · yours: on ●│
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

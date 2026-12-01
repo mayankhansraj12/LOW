@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Appearance                        your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ Theme
+  General           │   (•) low-dark                                  built in
+▌ Appearance        │▌  ( ) low-light                                 built in
+  Providers         │   ( ) high-contrast                             built in
+  Local models      │   ( ) mono                                      built in
+  Permissions       │   Open the themes folder                               ›
+  MCP servers       │
+  Hooks             │ Reasoning
+  Skills            │   Show reasoning                                 [ ] off
+  Keybindings       │   What reasoning shows                  Progress notes ▾
+  Context           │
+  Projects          │ Motion
+  Desktop app       │   Reduce motion                                  [ ] off
+  Advanced          │
+  About             │   Preview: low-light
+ ────────────────── │   ┌────────────────────────────────────────────────┐
+  Model manager     │   │ ⠭⠭⠭⠤⠤● low  claude-opus-5-5 · ~/api      ● ask │
+  Usage             │   ↓ 9 more
+────────────────────┴───────────────────────────────────────────────────────────
+ The terminal and the app share the themes. Moving over a theme previe… i more
+ Default low-dark · ui.toml theme (wins over config.toml [ui] theme) · now
+ ↑↓ preview  Enter keep  r reset  / search  ? keys  Esc back

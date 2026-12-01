@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Local models                                                              your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   llama-server program                                   │ Memory kept free for the system
+  General               │     not found                                            │ Memory LOW leaves to the system and
+  Appearance            │   Keep models loaded                                  ▾  │ other applications when it fits a
+  Providers             │   Stop an idle model after                       15 min  │ model.
+▌ Local models          │   Port                                      Automatic ▾  │
+  Permissions           │▌  Memory kept free for the system                        │ Value
+  MCP servers           │   Models folder                                          │ Default    None
+  Hooks                 │   Hugging Fa… Not set. Only gated repositories need it.  │ Range      0 and up
+  Skills                │   Open the model manager                              ›  │ Stored in  config.toml
+  Keybindings           │                                                          │            [local] gpu_headroom_mib
+  Context               │                                                          │ Applies    the next time a model
+  Projects              │                                                          │            loads
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

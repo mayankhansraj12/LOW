@@ -1,6 +1,6 @@
 //! Search across every page (plan-tui-settings 2.5): the result list in place of the rows,
-//! "Section › Label" and the value, and Enter goes to the row on its page. TUI-CORE adds
-//! the sections' counts and dimming.
+//! "Section › Label" and the value, and Enter goes to the row on its page. The sections
+//! beside it say how many hits each has, and dim the ones with none (`shell::nav`).
 
 use super::Screen;
 use low_view::app::terminal::{self, Hit, Item, Kind};
@@ -28,6 +28,8 @@ pub(crate) fn items(s: &Screen) -> Vec<Item> {
     out.extend(hits.into_iter().map(|h| Item {
         id: key(&h),
         label: h.path,
+        depth: 0,
+        lines: Vec::new(),
         ..h.item
     }));
     out

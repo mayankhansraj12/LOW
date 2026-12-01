@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Hooks                                                                     your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Commands LOW runs before and after tool calls and      │ [[hooks.pre_tool_use]]
+  General               │   when a turn ends.                                      │ [[hooks.pre_tool_use]] match =
+  Appearance            │   No hooks yet. Add one to config.toml, for example:     │ "bash(git push*)" command =
+  Providers             │▌    [[hooks.pre_tool_use]]                               │ "scripts/check-push.sh"
+  Local models          │       match = "bash(git push*)"                          │
+  Permissions           │       command = "scripts/check-push.sh"                  │ c          Copy
+  MCP servers           │   Add or change hooks in config.toml. See                │
+▌ Hooks                 │   docs/hooks.md.                                         │
+  Skills                │   Open config.toml                                    ›  │
+  Keybindings           │                                                          │
+  Context               │                                                          │
+  Projects              │                                                          │
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  c Copy  / search  ? keys  Esc back

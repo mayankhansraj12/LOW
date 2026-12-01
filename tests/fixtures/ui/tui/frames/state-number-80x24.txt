@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   Compact automatically                           [x] on
+  General           │▌  Warn at                                     [ 170▏ ] %
+  Appearance        │   Compact at, local models                          85 % ●
+  Providers         │   Compact at, cloud models           75 %   this project ●
+  Local models      │   Longest tool result, local models                 15 s
+  Permissions       │   Longest tool result, cloud models         10000 tokens
+  MCP servers       │   Largest window for cloud models          200000 tokens
+  Hooks             │
+  Skills            │ Memory files
+  Keybindings       │     LOW.md
+▌ Context           │     AGENTS.md
+  Projects          │     + Add a file name…
+  Desktop app       │   Memory budget, local                       2000 tokens
+  Advanced          │   Memory budget, cloud                       8000 tokens
+  About             │
+ ────────────────── │ Memory files in this folder
+  Model manager     │     ~/.config/low/LOW.md                      212 tokens
+  Usage             │   ↓ 7 more
+────────────────────┴───────────────────────────────────────────────────────────
+ ✗ Type a whole number from 0 to 100.
+ Default 70 % · config.toml [context] warn_pct · now
+ Enter save  ↑↓ one more or less  PgUp PgDn ten  Esc cancel

@@ -17,8 +17,8 @@
   About             │   Storage         214 MB in 37 files · 12 are in no chat
  ────────────────── │     Clean up…
   Model manager     │
-  Usage             │   ↓ 8 more
+  Usage             │   ↓ 9 more
 ────────────────────┴───────────────────────────────────────────────────────────
- Automatic sends up to what the model reads, 2576 px on newer Claude mo… i more
+ Automatic sends up to what the model reads, 2576 px on newer Claude m… i more
  ● Default Automatic · config.toml [attachments] image_detail · new sessions
  ↑↓ move  Enter choose  r reset  s scope  e open config.toml  ? keys  Esc back

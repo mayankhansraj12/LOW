@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Providers                         your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   Where models come from. Keys are kept in the system
+  General           │   keychain or read from your environment, never from
+  Appearance        │   config.toml.
+▌ Providers         │   Use your ChatGPT plan                    Not signed in
+  Local models      │▌  Anthropic           ● Connected · tested today, 420 ms
+  Permissions       │     Key in credentials.toml
+  MCP servers       │   OpenAI                                        ○ No key
+  Hooks             │     Add a key to use its models
+  Skills            │   OpenRouter                              ○ Never tested
+  Keybindings       │     Key from OPENROUTER_API_KEY in your environment
+  Context           │   + Add a provider…
+  Projects          │
+  Desktop app       │ Defaults
+  Advanced          │ · Default model                                   None ▾
+  About             │     Set up a model first
+ ────────────────── │   Default effort                               Default ▾
+  Model manager     │
+  Usage             │   ↓ 3 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Tests run only when you ask. The key itself is never shown.
+ credentials.toml
+ ↑↓ move  Enter actions  t Test  k Replace key  m Models  ? keys  Esc back

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ ┌─ Keys in Settings ────────────────────────────────────┐
+  General           │ │ ↑ ↓  PgUp PgDn  Home End   move                       │
+  Appearance        │ │ → or Enter                 open a section, change a … │●
+  Providers         │▌│ ← or Esc                   back: popup, page, list, … │●
+  Local models      │ │ Tab  Shift+Tab             next and previous part     │
+  Permissions       │ │ [  ]                       previous and next section  │
+  MCP servers       │ │ Space                      switch a toggle            │
+  Hooks             │ │ r                          reset the row to its defa… │
+  Skills            │ │ s                          scope: yours, the project… │
+  Keybindings       │ │ e                          open the file in your edi… │
+▌ Context           │ │ i                          everything about the row   │
+  Projects          │ │ /                          search every setting       │
+  Desktop app       │ │ F5                         read everything again      │
+  Advanced          │ │ q                          close Settings             │
+  About             │ │                                                       │
+ ────────────────── │ │                                                       │
+  Model manager     │ │ ↑↓ scroll · any other key closes                      │
+  Usage             │ └───────────────────────────────────────────────────────┘
+────────────────────┴───────────────────────────────────────────────────────────
+ The fill of the context window at which LOW compacts the conversation… i more
+ ● Default 80 % · this project [context] compact_pct_cloud · now
+ any key closes

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › General                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ This terminal
+▌ General           │   Plain low opens               The terminal interface ▾
+  Appearance        │   The wheel scrolls the chat                      [x] on
+  Providers         │   Launch animation                                Once ▾
+  Local models      │
+  Permissions       │ Tools
+  MCP servers       │   Let cloud models search the web                 [x] on
+  Hooks             │
+  Skills            │ Attached files
+  Keybindings       │   Image detail                                Standard ▾ ●
+  Context           │   PDFs                                       Automatic ▾
+  Projects          │   Remo┌─ Remove 12 files that no chat uses (38 MB)? ─┐on
+  Desktop app       │   Larg│                                              │MB
+  Advanced          │   Remo│ y Remove      any other key cancels          │ys
+  About             │   Stor└──────────────────────────────────────────────┘at
+ ────────────────── │▌    Clean up…
+  Model manager     │
+  Usage             │   ↓ 9 more
+────────────────────┴───────────────────────────────────────────────────────────
+
+
+ y Remove  any other key cancels

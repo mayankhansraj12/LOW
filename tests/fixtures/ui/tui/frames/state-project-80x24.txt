@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                  this project, only you   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ i Writing to this project, only for you:
+  General           │   /work/api-server/.low/settings.local.toml. Rows a
+  Appearance        │   project cannot hold are dimmed.
+  Providers         │
+  Local models      │   Compact automatically          [ ] not set · yours: on ●
+  Permissions       │   Warn at                          not set · yours: 70 % ●
+  MCP servers       │   Compact at, local models         not set · yours: 85 % ●
+  Hooks             │   Compact at, cloud models         not set · yours: 75 % ●
+  Skills            │▌  Longest tool result, local mode… not set · yours: 15 s ●
+  Keybindings       │   Longest tool result, cl… not set · yours: 10000 tokens ●
+▌ Context           │   Largest window for clo… not set · yours: 200000 tokens ●
+  Projects          │
+  Desktop app       │ Memory files
+  Advanced          │     + Add a file name…
+  About             │   Memory budget, local      not set · yours: 2000 tokens ●
+ ────────────────── │   Memory budget, cloud      not set · yours: 8000 tokens ●
+  Model manager     │
+  Usage             │   ↓ 9 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Output is cut to what the model reads in this time, between 600 and 4… i more
+ ● Default 15 s · .low/settings.local.toml [context] max_read_secs_per_result ·…
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  ? keys  Esc back

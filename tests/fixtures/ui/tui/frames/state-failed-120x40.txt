@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ ✗ ~/.config/low/config.toml: Permission denied (os       │ Warn at
+  General               │   error 13) Enter dismisses                              │ The context meter turns yellow at
+  Appearance            │                                                          │ this fill.
+  Providers             │   Compact automatically                          [x] on  │
+  Local models          │▌  Warn at                                          70 %  │ Value      70 %
+  Permissions           │   Compact at, local models                         85 % ●│ Default    70 %
+  MCP servers           │   Compact at, cloud models          75 %   this project ●│ Range      0 to 100
+  Hooks                 │   Longest tool result, local models                15 s  │ Stored in  config.toml
+  Skills                │   Longest tool result, cloud models        10000 tokens  │            [context] warn_pct
+  Keybindings           │   Largest window for cloud models         200000 tokens  │ Applies    now
+▌ Context               │                                                          │
+  Projects              │ Memory files                                             │
+  Desktop app           │     LOW.md                                               │
+  Advanced              │     AGENTS.md                                            │
+  About                 │     + Add a file name…                                   │
+ ────────────────────── │   Memory budget, local                      2000 tokens  │
+  Model manager         │   Memory budget, cloud                      8000 tokens  │
+  Usage                 │                                                          │
+                        │ Memory files in this folder                              │
+                        │     ~/.config/low/LOW.md                     212 tokens  │
+                        │     LOW.md                                  1.4K tokens  │
+                        │     LOW.local.md                              not there  │
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │   Keep the instructions cached for             1 hour ▾  │
+                        │   Keep the conversation cached for          5 minutes ▾  │
+                        │   Remind the model to say what it is doing       [x] on  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  / search  ? keys  Esc back

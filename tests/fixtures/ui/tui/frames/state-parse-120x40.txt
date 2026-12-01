@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ ! config.toml does not parse, so the defaults are        │ Compact at, cloud models
+  General               │   shown: TOML parse error at line 14, column 9: invalid  │ The fill of the context window at
+  Appearance            │   string. Nothing can be changed here until it reads. e  │ which LOW compacts the
+  Providers             │   opens config.toml at line 14                           │ conversation, or suggests it.
+  Local models          │                                                          │
+  Permissions           │ · Compact automatically                          [x] on  │ Value      75 %
+  MCP servers           │ · Warn at                                          70 %  │ Default    80 %
+  Hooks                 │ · Compact at, local models                         85 % ●│ Range      0 to 100
+  Skills                │▌· Compact at, cloud models          75 %   this project ●│ Set by     this project
+  Keybindings           │ · Longest tool result, local models                15 s  │            .low/settings.toml
+▌ Context               │ · Longest tool result, cloud models        10000 tokens  │            [context] compact_pct_c…
+  Projects              │ · Largest window for cloud models         200000 tokens  │ Yours      75 % (config.toml)
+  Desktop app           │                                                          │ Applies    now
+  Advanced              │ Memory files                                             │
+  About                 │ ·   LOW.md                                               │ ● changed from the default · r
+ ────────────────────── │ ·   AGENTS.md                                            │ resets it
+  Model manager         │ ·   + Add a file name…                                   │
+  Usage                 │ · Memory budget, local                      2000 tokens  │ The project's value wins in this
+                        │ · Memory budget, cloud                      8000 tokens  │ folder. Enter changes yours; s
+                        │                                                          │ switches to this project's settings
+                        │ Memory files in this folder                              │ for you alone.
+                        │     ~/.config/low/LOW.md                     212 tokens  │
+                        │     LOW.md                                  1.4K tokens  │ Nothing can be changed here until
+                        │     LOW.local.md                              not there  │ it reads.
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │ · Keep the instructions cached for             1 hour ▾  │
+                        │ · Keep the conversation cached for          5 minutes ▾  │
+                        │ · Remind the model to say what it is doing       [x] on  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+ Not available: Nothing can be changed here until it reads.
+ e open config.toml at line 14  F5 read it again  Esc back

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ ✗ ~/.config/low/config.toml: Permission denied (os error
+  General           │   13) Enter dismisses
+  Appearance        │
+  Providers         │   Compact automatically                           [x] on
+  Local models      │▌  Warn at                                           70 %
+  Permissions       │   Compact at, local models                          85 % ●
+  MCP servers       │   Compact at, cloud models           75 %   this project ●
+  Hooks             │   Longest tool result, local models                 15 s
+  Skills            │   Longest tool result, cloud models         10000 tokens
+  Keybindings       │   Largest window for cloud models          200000 tokens
+▌ Context           │
+  Projects          │ Memory files
+  Desktop app       │     LOW.md
+  Advanced          │     AGENTS.md
+  About             │     + Add a file name…
+ ────────────────── │   Memory budget, local                       2000 tokens
+  Model manager     │   Memory budget, cloud                       8000 tokens
+  Usage             │   ↓ 10 more
+────────────────────┴───────────────────────────────────────────────────────────
+ The context meter turns yellow at this fill.
+ Default 70 % · config.toml [context] warn_pct · now
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  ? keys  Esc back

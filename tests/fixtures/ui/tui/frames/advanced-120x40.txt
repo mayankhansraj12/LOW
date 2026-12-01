@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Advanced                                                                  your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ Files                                                    │ config.toml
+  General               │▌  config.toml       /home/ada/.config/low/config.toml ›  │ LOW's settings file. Enter opens it
+  Appearance            │   The themes folder                                   ›  │ in your editor ($VISUAL, then
+  Providers             │   Sessions                                            ›  │ $EDITOR, then vi); LOW reads it
+  Local models          │   Logs                                                ›  │ again when the editor closes, and
+  Permissions           │   credentials.toml               never opened from here  │ says so if it does not parse.
+  MCP servers           │                                                          │
+  Hooks                 │ Engine                                                   │            /home/ada/.config/low/c…
+  Skills                │   Engine                                        Running  │
+  Keybindings           │   Fall back to another Claude model after a re… [ ] off  │ e          Edit
+  Context               │                                                          │ o          Show in the file manager
+  Projects              │ Sub-agents                                               │ c          Copy
+  Desktop app           │   Let the model start sub-agents                 [x] on  │
+▌ Advanced              │   Also for local models                         [ ] off  │
+  About                 │   Most steps                                         25  │
+ ────────────────────── │   Time limit                                      900 s  │
+  Model manager         │   Most input tokens                       300000 tokens  │
+  Usage                 │   Tools                                                  │
+                        │     + Add a tool…                                        │
+                        │                                                          │
+                        │ Diagnostics                                              │
+                        │   Diagnostics                                  ( View )  │
+                        │   Diagnostics                      ( Copy diagnostics )  │
+                        │                                                          │
+                        │ Setup                                                    │
+                        │   Setup                             ( Run setup again )  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter open in your editor  e Edit  o Show in the file manager  c Copy  / search  ? keys  Esc back

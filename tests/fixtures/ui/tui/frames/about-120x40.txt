@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › About                                                                     your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   LOW                                                    │ Check for updates
+  General               │   Version                                         0.2.0  │ LOW asks its releases page only
+  Appearance            │▌· Check for updates               ( Check for updates )  │ when you click.
+  Providers             │   Licence                             MIT or Apache-2.0  │
+  Local models          │ · Documentation                                       ›  │ Not available: LOW has no public
+  Permissions           │ · Source                                              ›  │ address yet.
+  MCP servers           │ · Report a problem                                    ›  │
+  Hooks                 │   No telemetry. Requests go only to the providers you    │
+  Skills                │   set up, and to Hugging Face when you download a        │
+  Keybindings           │   model.                                                 │
+  Context               │   Licences of bundled components                         │
+  Projects              │                                                          │
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+▌ About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+ Not available: LOW has no public address yet.
+ ↑↓ move  / search  ? keys  Esc back

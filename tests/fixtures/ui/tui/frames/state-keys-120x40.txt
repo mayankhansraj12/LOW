@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Compact automatically                          [x] on  │ Compact at, cloud models
+  General               │   Warn at                                          70 %  │ The fill of the context window at
+  Appearance            │   Compact at, local models                         85 % ●│ which LOW compacts the
+  Providers             │▌  Compact at, cloud models          75 %   this project ●│ conversation, or suggests it.
+  Local models          │   Longest tool result, local models                15 s  │
+  Permissions           │   Longest tool result, cloud models        10000 tokens  │ Value      75 %
+  MCP servers           │ ┌─ Keys in Settings ───────────────────────────────────┐ │ Default    80 %
+  Hooks                 │ │ ↑ ↓  PgUp PgDn  Home End   move                      │ │ Range      0 to 100
+  Skills                │ │ → or Enter                 open a section, change a… │ │ Set by     this project
+  Keybindings           │ │ ← or Esc                   back: popup, page, list,… │ │            .low/settings.toml
+▌ Context               │ │ Tab  Shift+Tab             next and previous part    │ │            [context] compact_pct_c…
+  Projects              │ │ [  ]                       previous and next section │ │ Yours      75 % (config.toml)
+  Desktop app           │ │ Space                      switch a toggle           │ │ Applies    now
+  Advanced              │ │ r                          reset the row to its def… │ │
+  About                 │ │ s                          scope: yours, the projec… │ │ ● changed from the default · r
+ ────────────────────── │ │ e                          open the file in your ed… │ │ resets it
+  Model manager         │ │ i                          everything about the row  │ │
+  Usage                 │ │ /                          search every setting      │ │ The project's value wins in this
+                        │ │ F5                         read everything again     │ │ folder. Enter changes yours; s
+                        │ │ q                          close Settings            │ │ switches to this project's settings
+                        │ │                                                      │ │ for you alone.
+                        │ │ Marks                                                │ │
+                        │ │ ●  changed from the default                          │ │
+                        │ │ ·  cannot be changed here (the foot says why)        │ │
+                        │ │ ~  being saved                                       │ │
+                        │ │ ✗  not saved (the foot says why)                     │ │
+                        │ │                                                      │ │
+                        │ │ any key closes                                       │ │
+                        │ └──────────────────────────────────────────────────────┘ │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ any key closes

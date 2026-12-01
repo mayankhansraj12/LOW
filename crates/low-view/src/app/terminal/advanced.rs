@@ -216,9 +216,8 @@ pub(crate) fn input(m: &AppModel, _t: &mut TerminalState, item: &Item, input: In
                 Step::settings(SettingsAction::CopyDiagnostics)
             }
         }
-        // View shows `low doctor`'s report in the screen's long-text box, which needs a way
-        // to hand the screen that text (asked of the lead); until then it does nothing.
-        ("advanced.diagnostics#view", _) => Step::Nothing,
+        // View shows `low doctor`'s report in the screen's long-text box when it arrives.
+        ("advanced.diagnostics#view", Input::Enter) => Step::Ask(Ask::Doctor),
         ("advanced.setup", Input::Enter) => Step::Ask(Ask::Setup),
         ("agents.tools#+", Input::Text(name)) => match tool_problem(name.trim()) {
             Some(p) if !name.trim().is_empty() => Step::Say(p),

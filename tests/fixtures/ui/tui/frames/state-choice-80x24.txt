@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   ↑ 7 above
+  General           │
+  Appearance        │ Memory files
+  Providers         │     LOW.md
+  Local models      │     AGENTS.md
+  Permissions       │     + Add a file name…
+  MCP servers       │   Memory budget, local                       2000 tokens
+  Hooks             │   Memory budget, cloud                       8000 tokens
+  Skills            │
+  Keybindings       │ Memory files ┌─ Keep the instructions cached for ─┐
+▌ Context           │     ~/.config│ ( ) 5 minutes                      │okens
+  Projects          │     LOW.md   │ (•) 1 hour        default          │okens
+  Desktop app       │     LOW.local│                                    │there
+  Advanced          │              │ ↑↓ move · Enter choose · Esc cancel│
+  About             │ Prompt cache └────────────────────────────────────┘
+ ────────────────── │▌  Keep the instructions cached for              1 hour ▾
+  Model manager     │   Keep the conversation cached for           5 minutes ▾
+  Usage             │   Remind the model to say what it is doing        [x] on
+────────────────────┴───────────────────────────────────────────────────────────
+ How long the provider keeps the instructions and the conversation rea… i more
+ Default 1 hour · config.toml [cache] stable_ttl · next context
+ ↑↓ move  Enter choose  Esc cancel

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Projects                          your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │▌  + Add a project…
+  General           │
+  Appearance        │
+  Providers         │
+  Local models      │
+  Permissions       │
+  MCP servers       │
+  Hooks             │
+  Skills            │
+  Keybindings       │
+  Context           │
+▌ Projects          │
+  Desktop app       │
+  Advanced          │
+  About             │
+ ────────────────── │
+  Model manager     │
+  Usage             │
+────────────────────┴───────────────────────────────────────────────────────────
+ A folder to work in. LOW asks whether to trust it before its own rule… i more
+
+ ↑↓ move  Enter add  / search  ? keys  Esc back

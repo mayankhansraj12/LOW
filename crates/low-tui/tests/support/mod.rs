@@ -7,7 +7,10 @@
 use low_tui::settings::{AppHost, Chrome, Reply, Screen, Target, frame_text};
 use low_tui::{KeyCode, KeyEvent, KeyModifiers, Palette};
 use low_types::ProjectId;
-use low_view::app::settings::{Facts, Layers, Loaded, SettingsEffect, SettingsOutcome};
+use low_view::app::settings::{
+    Facts, KeyChecked, KeyFrom, KeyRow, Layer, Layers, Loaded, Scope, SettingsEffect,
+    SettingsOutcome,
+};
 use low_view::app::terminal::{Page, SessionFacts};
 use low_view::app::{Effect, MemoryFile, Outcome, StoreUsage, TerminalEffect, TerminalOutcome};
 use low_view::keymap::{Keymap, Platform};
@@ -41,6 +44,13 @@ pub struct FakeHost {
     pub effects: Mutex<Vec<Effect>>,
     /// The next write fails with this reason.
     pub fail: Mutex<Option<String>>,
+    /// Why config.toml does not parse, when it does not.
+    pub parse_error: Mutex<Option<String>>,
+    /// The folder is the project api-server, whose `.low/settings.toml` sets "Compact at,
+    /// cloud models" to 75 % ([`FakeHost::in_project`]).
+    pub project: Mutex<bool>,
+    /// The providers' keys ([`FakeHost::with_keys`]).
+    pub keys: Mutex<Vec<KeyRow>>,
 }
 
 impl FakeHost {
@@ -59,7 +69,48 @@ impl FakeHost {
             user: Mutex::new(user),
             effects: Mutex::new(Vec::new()),
             fail: Mutex::new(None),
+            parse_error: Mutex::new(None),
+            project: Mutex::new(false),
+            keys: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The wireframes' project: Settings opens in api-server, whose shared file sets
+    /// "Compact at, cloud models" to 75 %.
+    pub fn in_project(self) -> Self {
+        *self.project.lock().unwrap() = true;
+        self.config.lock().unwrap()["context"]["compact_pct_cloud"] = json!(75);
+        self
+    }
+
+    /// The wireframes' keys: Anthropic in credentials.toml and tested, OpenAI with none,
+    /// OpenRouter from the environment.
+    pub fn with_keys(self) -> Self {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        *self.keys.lock().unwrap() = vec![
+            KeyRow {
+                provider: "anthropic".into(),
+                from: KeyFrom::File,
+                checked: Some(KeyChecked {
+                    at_ms: now - 60_000,
+                    ok: true,
+                    latency_ms: Some(420),
+                }),
+            },
+            KeyRow {
+                provider: "openai".into(),
+                from: KeyFrom::Missing,
+                checked: None,
+            },
+            KeyRow {
+                provider: "openrouter".into(),
+                from: KeyFrom::Env("OPENROUTER_API_KEY".into()),
+                checked: None,
+            },
+        ];
+        self
     }
 
     /// The recorded effects as their `Debug` lines.
@@ -85,8 +136,26 @@ impl FakeHost {
             layers: Layers {
                 defaults: defaults(),
                 user: self.user.lock().unwrap().clone(),
+                project: if *self.project.lock().unwrap() {
+                    vec![Layer {
+                        scope: Scope::Project,
+                        file: "/work/api-server/.low/settings.toml".into(),
+                        values: json!({"context": {"compact_pct_cloud": 75}}),
+                        trusted: true,
+                        error: None,
+                    }]
+                } else {
+                    Vec::new()
+                },
+                folder: self
+                    .project
+                    .lock()
+                    .unwrap()
+                    .then(|| "/work/api-server".to_string()),
                 ..Layers::default()
             },
+            error: self.parse_error.lock().unwrap().clone(),
+            keys: self.keys.lock().unwrap().clone(),
             ..Loaded::default()
         }
     }
@@ -172,7 +241,8 @@ impl AppHost for FakeHost {
 
 /// A screen open on `page` against `host`, with no variables set and a session in ask mode.
 pub fn screen(host: &FakeHost, page: Page) -> Screen {
-    let keymap = Keymap::new(Platform::current());
+    // The wireframes' chords, on every system: Ctrl, not Command.
+    let keymap = Keymap::new(Platform::Other);
     let session = SessionFacts {
         title: "Fix flaky parser test".into(),
         model: "anthropic/claude-opus-5-5".into(),
@@ -249,8 +319,8 @@ pub fn key(name: &str) -> KeyEvent {
 
 /// Run a keyboard script against a screen on `host`. A line is `page SLUG`, `key NAME`,
 /// `type TEXT`, `fail REASON` (the next write fails), `expect "TEXT"` (the 80 × 24 frame
-/// shows it), `absent "TEXT"`, `effect WORDS…` (some recorded effect has every word), or
-/// `reply WORDS` (the last key's reply). Blank lines and `#` lines are for people.
+/// shows it), `absent "TEXT"`, `effect WORDS…` (some recorded effect has every word),
+/// `reply WORDS` (the last key's reply), or `paste TEXT`. Blank lines and `#` lines are for people.
 pub fn run_script(script: &str, host: &FakeHost) {
     let mut s = screen(host, Page::default());
     let mut last = Reply::Stay;
@@ -274,6 +344,7 @@ pub fn run_script(script: &str, host: &FakeHost) {
                 }
             }
             "fail" => *host.fail.lock().unwrap() = Some(rest.trim().to_string()),
+            "paste" => s.on_paste(rest),
             "expect" => {
                 let f = frame(&mut s, 80, 24);
                 assert!(f.contains(&quoted()), "{at}\n{f}");

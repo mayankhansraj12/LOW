@@ -1,0 +1,13 @@
+# A choice opens a popup under its row: Esc cancels it, ↓ Enter chooses and writes it.
+page context
+key enter
+key end
+key up
+key enter
+expect "Enter choose · Esc cancel"
+key esc
+absent "Esc cancel"
+key enter
+key down
+key enter
+effect Set cache.tail_ttl

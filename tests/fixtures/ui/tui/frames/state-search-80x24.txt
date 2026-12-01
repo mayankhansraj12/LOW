@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › search                            your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / cache▏           │ 3 settings match "cache"
+  · General         │▌  Context › Keep the instructions cached for    1 hour ▾
+  · Appearance      │   Context › Keep the conversation cached for 5 minutes ▾
+  · Providers       │   Advanced › Also for local models               [ ] off
+  · Local models    │
+  · Permissions     │
+  · MCP servers     │
+  · Hooks           │
+  · Skills          │
+  · Keybindings     │
+  Context         2 │
+  · Projects        │
+  · Desktop app     │
+  Advanced        1 │
+  · About           │
+ ────────────────── │
+  · Model manager   │
+  · Usage           │
+────────────────────┴───────────────────────────────────────────────────────────
+ How long the provider keeps the instructions and the conversation rea… i more
+ Default 1 hour · config.toml [cache] stable_ttl · next context
+ type to filter  ↑↓ move  Enter go to it  Ctrl+U clear  Esc leave the search

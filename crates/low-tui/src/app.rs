@@ -195,6 +195,58 @@ impl App {
         self.settings = Some(screen);
     }
 
+    /// Bring the chat up to date with what the settings area changed: the theme, "Show
+    /// reasoning" and the keymap (plan 5.3).
+    pub fn sync_from_settings(&mut self) {
+        let Some(screen) = self.settings.as_ref() else {
+            return;
+        };
+        let m = screen.model();
+        let theme = m.settings.theme.clone();
+        let thinking = m.settings.show_thinking;
+        let keymap = m.keymap.clone();
+        let loaded = !m.settings.facts.config_file.is_empty();
+        if keymap != self.keymap {
+            self.keymap = keymap;
+        }
+        if !loaded {
+            return;
+        }
+        if !theme.is_empty()
+            && theme != self.pal.theme.name
+            && let Ok(t) = low_view::theme::load(&self.themes_dir, &theme)
+        {
+            self.pal.set_theme(t);
+            self.cache.clear();
+        }
+        if thinking != self.state.show_thinking {
+            self.state.toggle_thinking();
+        }
+    }
+
+    /// `/usage RANGE` with the settings area: Usage on that range, or this session's
+    /// requests for `session`.
+    fn open_usage(&mut self, range: &str) {
+        use low_view::app::terminal::Page;
+        use low_view::app::usage::UsageAction;
+        use low_view::app::{AppAction, UiAction};
+        self.open_settings(crate::settings::Target::Page(Page::Usage));
+        let action = if range == "session" {
+            UsageAction::Open {
+                range: None,
+                session: Some(self.state.session.id.clone()),
+            }
+        } else {
+            match low_types::UsageRange::parse(range) {
+                Some(r) => UsageAction::Range(r),
+                None => return,
+            }
+        };
+        if let (Some(screen), Some(host)) = (self.settings.as_mut(), self.app_host.clone()) {
+            screen.on_app(AppAction::Ui(UiAction::Usage(action)), host.as_ref());
+        }
+    }
+
     /// The ChatGPT plan account the session's model uses, if it uses one.
     pub fn plan(&self) -> Option<&crate::PlanAccount> {
         let provider = self.state.model.split('/').next().unwrap_or("");
@@ -882,7 +934,9 @@ impl App {
                 mode: PermissionMode::AllowAll,
             })) => self.choose_allow_all(h),
             Some(UiCommand::Op(op)) => h.send(op),
-            // The terminal shows `/usage` as a text report from the engine.
+            // With the settings area, `/usage` opens Usage on that range (plan 2.2); the
+            // apps' terminal view keeps the text report from the engine.
+            Some(UiCommand::Usage(range)) if self.app_host.is_some() => self.open_usage(&range),
             Some(UiCommand::Usage(range)) => h.send(Op::Command {
                 command: low_types::Command::Usage { range },
             }),
@@ -925,6 +979,14 @@ impl App {
                     self.state.note(Level::Info, "nothing to rewind");
                 }
             }
+            // With the settings area, `/theme` alone opens Appearance on the theme list.
+            Some(UiCommand::Theme(None)) if self.app_host.is_some() => {
+                self.open_settings(crate::settings::Target::Page(
+                    low_view::app::terminal::Page::Section(
+                        low_view::app::settings::Section::Appearance,
+                    ),
+                ));
+            }
             Some(UiCommand::Theme(None)) => {
                 let names = low_view::theme::available(&self.themes_dir);
                 self.state.note(
@@ -948,6 +1010,12 @@ impl App {
                 }
             }
             Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
+            // With the settings area, `/skills` opens Settings › Skills (plan 3.8).
+            Some(UiCommand::Skills) if self.app_host.is_some() => {
+                self.open_settings(crate::settings::Target::Page(
+                    low_view::app::terminal::Page::Skills,
+                ));
+            }
             Some(UiCommand::Skills) => {
                 let text = skills_words(&self.skills);
                 self.state.note(Level::Info, text);

@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Compact automatically                          [x] on  │ Keep the instructions cached for
+  General               │   Warn at                                          70 %  │ How long the provider keeps the
+  Appearance            │   Compact at, local models                         85 % ●│ instructions and the conversation
+  Providers             │   Compact at, cloud models          75 %   this project ●│ ready to read again cheaply. An
+  Local models          │   Longest tool result, local models                15 s  │ hour costs more to write and saves
+  Permissions           │   Longest tool result, cloud models        10000 tokens  │ the whole re-read after a pause. A
+  MCP servers           │   Largest window for cloud models         200000 tokens  │ change applies from a session's
+  Hooks                 │                                                          │ next context.
+  Skills                │ Memory files                                             │
+  Keybindings           │     LOW.md                                               │ Value      1 hour
+▌ Context               │     AGENTS.md                                            │ Default    1 hour
+  Projects              │     + Add a file name…                                   │ Choices    5 minutes · 1 hour
+  Desktop app           │   Memory budget, local                      2000 tokens  │ Stored in  config.toml
+  Advanced              │   Memory budget, cloud                      8000 tokens  │            [cache] stable_ttl
+  About                 │                                                          │ Applies    from a session's next
+ ────────────────────── │ Memory files in this folder                              │            context
+  Model manager         │     ~/.config/low/LOW.md                     212 tokens  │
+  Usage                 │     LOW.md                                  1.4K tokens  │
+                        │     LOW.local.md                              not there  │
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │▌  Keep the instructions cached for             1 hour ▾  │
+                        │   Keep the co┌─ Keep the instructions cached for ─┐es ▾  │
+                        │   Remind the │ ( ) 5 minutes                      │] on  │
+                        │              │ (•) 1 hour        default          │      │
+                        │              │                                    │      │
+                        │              │ ↑↓ move · Enter choose · Esc cancel│      │
+                        │              └────────────────────────────────────┘      │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter choose  Esc cancel

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ ! config.toml does not parse, so the defaults are shown:
+  General           │   TOML parse error at line 14, column 9: invalid string.
+  Appearance        │   Nothing can be changed here until it reads. e opens
+  Providers         │   config.toml at line 14
+  Local models      │
+  Permissions       │ · Compact automatically                           [x] on
+  MCP servers       │ · Warn at                                           70 %
+  Hooks             │ · Compact at, local models                          85 % ●
+  Skills            │▌· Compact at, cloud models           75 %   this project ●
+  Keybindings       │ · Longest tool result, local models                 15 s
+▌ Context           │ · Longest tool result, cloud models         10000 tokens
+  Projects          │ · Largest window for cloud models          200000 tokens
+  Desktop app       │
+  Advanced          │ Memory files
+  About             │ ·   LOW.md
+ ────────────────── │ ·   AGENTS.md
+  Model manager     │ ·   + Add a file name…
+  Usage             │   ↓ 12 more
+────────────────────┴───────────────────────────────────────────────────────────
+ Not available: Nothing can be changed here until it reads.
+ ● Default 80 % · this project [context] compact_pct_cloud · now
+ e open config.toml at line 14  F5 read it again  Esc back

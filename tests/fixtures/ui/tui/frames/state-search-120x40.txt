@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › search                                                                    your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / cache▏               │ 3 settings match "cache"                                 │ Keep the instructions cached for
+  · General             │▌  Context › Keep the instructions cached for   1 hour ▾  │ How long the provider keeps the
+  · Appearance          │   Context › Keep the conversation cached f… 5 minutes ▾  │ instructions and the conversation
+  · Providers           │   Advanced › Also for local models              [ ] off  │ ready to read again cheaply. An
+  · Local models        │                                                          │ hour costs more to write and saves
+  · Permissions         │                                                          │ the whole re-read after a pause. A
+  · MCP servers         │                                                          │ change applies from a session's
+  · Hooks               │                                                          │ next context.
+  · Skills              │                                                          │
+  · Keybindings         │                                                          │ Value      1 hour
+  Context             2 │                                                          │ Default    1 hour
+  · Projects            │                                                          │ Choices    5 minutes · 1 hour
+  · Desktop app         │                                                          │ Stored in  config.toml
+  Advanced            1 │                                                          │            [cache] stable_ttl
+  · About               │                                                          │ Applies    from a session's next
+ ────────────────────── │                                                          │            context
+  · Model manager       │                                                          │
+  · Usage               │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ type to filter  ↑↓ move  Enter go to it  Ctrl+U clear  Esc leave the search

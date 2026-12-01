@@ -1,0 +1,9 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings
+
+
+   Make the terminal larger
+   for Settings (40 × 10 at least).
+
+   Esc returns to the chat.
+
+

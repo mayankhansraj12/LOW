@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › MCP servers                                                               your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Tools from Model Context Protocol servers. LOW starts  │ Servers of
+  General               │   a server only when one of its tools is needed.         │ Tools from Model Context Protocol
+  Appearance            │▌  Servers of                          Your servers only  │ servers. LOW starts a server only
+  Providers             │                                                          │ when one of its tools is needed.
+  Local models          │ Limits                                                   │
+  Permissions           │   Most tools offered to cloud models                 40  │
+▌ MCP servers           │   Most tokens for their descriptions, clou… 6000 tokens  │
+  Hooks                 │   Most tools offered to local models                  8  │
+  Skills                │   Most tokens for their descriptions, loca… 1000 tokens  │
+  Keybindings           │   Stop an idle server after                      10 min  │
+  Context               │   Add or change servers in config.toml. See              │
+  Projects              │   docs/mcp.md.                                           │
+  Desktop app           │                                                          │
+  Advanced              │                                                          │
+  About                 │                                                          │
+ ────────────────────── │                                                          │
+  Model manager         │                                                          │
+  Usage                 │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  / search  ? keys  Esc back

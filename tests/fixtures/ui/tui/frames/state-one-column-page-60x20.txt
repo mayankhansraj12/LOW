@@ -1,0 +1,20 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context       your settings   ● ask
+────────────────────────────────────────────────────────────
+   Compact automatically                            [x] on
+   Warn at                                            70 %
+▌  Compact at, local models                           85 % ●
+   Compact at, cloud models            75 %   this project ●
+   Longest tool result, local models                  15 s
+   Longest tool result, cloud models          10000 tokens
+   Largest window for cloud models           200000 tokens
+
+ Memory files
+     LOW.md
+     AGENTS.md
+     + Add a file name…
+   Memory budget, local                        2000 tokens
+   ↓ 11 more
+────────────────────────────────────────────────────────────
+ The fill of the context window at which LOW compa… i more
+ ● Default 90 % · config.toml [context] compact_pct_local ·…
+ ↑↓ move  Enter change  r reset  ? keys  Esc back

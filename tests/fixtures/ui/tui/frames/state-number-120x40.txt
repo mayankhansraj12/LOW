@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                                                                   your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   Compact automatically                          [x] on  │ Warn at
+  General               │▌  Warn at                                    [ 170▏ ] %  │ The context meter turns yellow at
+  Appearance            │   Compact at, local models                         85 % ●│ this fill.
+  Providers             │   Compact at, cloud models          75 %   this project ●│
+  Local models          │   Longest tool result, local models                15 s  │ Typing     170
+  Permissions           │   Longest tool result, cloud models        10000 tokens  │ ✗ Type a whole number from 0 to
+  MCP servers           │   Largest window for cloud models         200000 tokens  │ 100.
+  Hooks                 │                                                          │
+  Skills                │ Memory files                                             │ Value      70 %
+  Keybindings           │     LOW.md                                               │ Default    70 %
+▌ Context               │     AGENTS.md                                            │ Range      0 to 100
+  Projects              │     + Add a file name…                                   │ Stored in  config.toml
+  Desktop app           │   Memory budget, local                      2000 tokens  │            [context] warn_pct
+  Advanced              │   Memory budget, cloud                      8000 tokens  │ Applies    now
+  About                 │                                                          │
+ ────────────────────── │ Memory files in this folder                              │
+  Model manager         │     ~/.config/low/LOW.md                     212 tokens  │
+  Usage                 │     LOW.md                                  1.4K tokens  │
+                        │     LOW.local.md                              not there  │
+                        │                                                          │
+                        │ Prompt cache                                             │
+                        │   Keep the instructions cached for             1 hour ▾  │
+                        │   Keep the conversation cached for          5 minutes ▾  │
+                        │   Remind the model to say what it is doing       [x] on  │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+ ✗ Type a whole number from 0 to 100.
+ Enter save  ↑↓ one more or less  PgUp PgDn ten  Esc cancel

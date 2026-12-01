@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Desktop app                                                               your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │   These apply in the LOW app, not in this terminal.      │ Notify when a session finishes
+  General               │   They are kept in the same config.toml.                 │
+  Appearance            │                                                          │ Value      off
+  Providers             │ Start                                                    │ Default    off
+  Local models          │   Default view                                        ▾  │ Stored in  config.toml
+  Permissions           │   When LOW starts                                     ▾  │            [app.notify] finished
+  MCP servers           │   Send with                                           ▾  │ Applies    in the LOW app
+  Hooks                 │                                                          │
+  Skills                │ Notifications                                            │
+  Keybindings           │▌  Notify when a session finishes                [ ] off  │
+  Context               │   Notify when a session needs approval or asks  [ ] off  │
+  Projects              │   Notify when a session fails                   [ ] off  │
+▌ Desktop app           │   Notify when a download finishes               [ ] off  │
+  Advanced              │   Only when LOW is in the background            [ ] off  │
+  About                 │   Play a sound                                  [ ] off  │
+ ────────────────────── │                                                          │
+  Model manager         │ Look                                                     │
+  Usage                 │   Follow the system's light or dark setting     [ ] off  │
+                        │   Light theme                                    None ▾  │
+                        │   Dark theme                                     None ▾  │
+                        │   Density                                             ▾  │
+                        │   Text size                                           ▾  │
+                        │   Wide transcript                               [ ] off  │
+                        │   Tool steps                                          ▾  │
+                        │   Wrap code                                     [ ] off  │
+                        │   Motion                                              ▾  │
+                        │   Launch animation                                    ▾  │
+                        │   Low-memory mode                                     ▾  │
+                        │                                                          │
+                        │ Review                                                   │
+                        │   Open files with                  the system's default  │
+                        │                                                          │
+                        │ Drawing                                                  │
+                        │   Renderer                                            ▾  │
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter switch  r reset  s scope  e open config.toml  / search  ? keys  Esc back

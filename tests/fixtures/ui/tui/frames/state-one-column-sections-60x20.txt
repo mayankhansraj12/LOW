@@ -1,0 +1,20 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings                 your settings   ● ask
+────────────────────────────────────────────────────────────
+   / Search settings
+   General                                               ›
+   Appearance                                            ›
+   Providers                                             ›
+   Local models                                          ›
+   Permissions                                           ›
+   MCP servers                                           ›
+   Hooks                                                 ›
+   Skills                                                ›
+   Keybindings                                           ›
+▌  Context                                               ›
+   Projects                                              ›
+   Desktop app                                           ›
+   ↓ 5 more
+────────────────────────────────────────────────────────────
+ Context: compaction, memory files, the prompt cache
+
+ ↑↓ move  Enter open  / search  ? keys  Esc close

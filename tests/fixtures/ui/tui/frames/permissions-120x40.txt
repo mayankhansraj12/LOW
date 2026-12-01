@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Permissions                                                               your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ This session                                             │ Default mode
+  General               │   Mode             Ask · Shift+Tab or /mode changes it.  │ Auto mode is offered when the
+  Appearance            │                                                          │ sandbox is on and its check passes;
+  Providers             │ Default mode                                             │ otherwise only when LOW is started
+  Local models          │   ( ) Plan                                               │ with --dangerously-auto.
+▌ Permissions           │     Read-only. LOW proposes, you decide.                 │
+  MCP servers           │▌  ( ) Ask                                                │ Value
+  Hooks                 │     Edits and commands ask first.                        │ Default    None
+  Skills                │   ( ) Accept edits                                       │ Choices    Plan · Ask · Accept
+  Keybindings           │     Edits inside the project run. Commands still ask.    │            edits
+  Context               │                                                          │ Stored in  config.toml
+  Projects              │ Sandbox                                                  │            [permissions] default_m…
+  Desktop app           │   Run commands in the OS sandbox                [ ] off  │ Applies    to sessions opened
+  Advanced              │   Let sandboxed commands use the network        [ ] off  │            afterwards
+  About                 │   Sandbox status                        Not checked yet  │
+ ────────────────────── │     Sandbox status                      ( Check again )  │
+  Model manager         │                                                          │
+  Usage                 │ Rules                                                    │
+                        │   A rule is tool(pattern). * matches anything. Deny      │
+                        │   wins over ask, and ask wins over allow.                │
+                        │   Allow                                               0  │
+                        │     + Add a rule…                                        │
+                        │   Ask first                                           0  │
+                        │     + Add a rule…                                        │
+                        │   Deny                                                0  │
+                        │     + Add a rule…                                        │
+                        │                                                          │
+                        │ Folders LOW may also write to                            │
+                        │   + Add a folder…                                        │
+                        │                                                          │
+                        │ Allow everything                                         │
+                        │ · Not confirmed in any project ( Forget confirmations )  │
+                        │                                                          │
+                        │ Always protected                                         │
+                        │   ↓ 3 more                                               │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  / search  ? keys  Esc back

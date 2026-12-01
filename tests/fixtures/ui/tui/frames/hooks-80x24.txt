@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Hooks                             your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   Commands LOW runs before and after tool calls and when
+  General           │   a turn ends.
+  Appearance        │   No hooks yet. Add one to config.toml, for example:
+  Providers         │▌    [[hooks.pre_tool_use]]
+  Local models      │       match = "bash(git push*)"
+  Permissions       │       command = "scripts/check-push.sh"
+  MCP servers       │   Add or change hooks in config.toml. See docs/hooks.md.
+▌ Hooks             │   Open config.toml                                     ›
+  Skills            │
+  Keybindings       │
+  Context           │
+  Projects          │
+  Desktop app       │
+  Advanced          │
+  About             │
+ ────────────────── │
+  Model manager     │
+  Usage             │
+────────────────────┴───────────────────────────────────────────────────────────
+ [[hooks.pre_tool_use]]
+ c Copy
+ ↑↓ move  c Copy  / search  ? keys  Esc back

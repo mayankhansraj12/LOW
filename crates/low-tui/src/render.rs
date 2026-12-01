@@ -930,6 +930,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             mode: app.state.mode,
             ascii: app.ascii,
         };
+        // The session goes on underneath: what it waits on, and how its turn ended.
+        let waiting = app.state.pending.front().map(|p| match p {
+            low_types::Pending::Approval(r) => low_view::words::fill(
+                low_view::words::WAITING_APPROVAL,
+                &[(
+                    "title",
+                    &format!("{}?", r.label.as_deref().unwrap_or(&r.title)),
+                )],
+            ),
+            low_types::Pending::Ask(r) => {
+                low_view::words::fill(low_view::words::SESSION_ASKS, &[("question", &r.question)])
+            }
+        });
+        screen.session(waiting, app.state.busy, app.failed);
         screen.draw(f, f.area(), &app.pal, &chrome);
         if let Some((x, y)) = screen.cursor() {
             f.set_cursor_position((x, y));

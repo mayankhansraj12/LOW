@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Context                           your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   Compact automatically                           [x] on
+  General           │   Warn at                                           70 %
+  Appearance        │   Compact at, local models                          85 % ●
+  Providers         │▌  Compact at, cloud models           75 %   this project ●
+  Local models      │   Longest tool result, local models                 15 s
+  Permissions       │   Longest tool result, cloud models         10000 tokens
+  MCP servers       │   Largest window for cloud models          200000 tokens
+  Hooks             │
+  Skills            │ Memory files
+  Keybindings       │     LOW.md
+▌ Context           │     AGENTS.md
+  Projects          │     + Add a file name…
+  Desktop app       │   Memory budget, local                       2000 tokens
+  Advanced          │   Memory budget, cloud                       8000 tokens
+  About             │
+ ────────────────── │ Memory files in this folder
+  Model manager     │     ~/.config/low/LOW.md                      212 tokens
+  Usage             │   ↓ 7 more
+────────────────────┴───────────────────────────────────────────────────────────
+ ◆ The session is waiting for your approval: Run the parser tests?   E… i more
+ ● Default 80 % · this project [context] compact_pct_cloud · now
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  ? keys  Esc back

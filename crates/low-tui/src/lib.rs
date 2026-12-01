@@ -214,6 +214,7 @@ impl TuiSession {
         if let (Some(screen), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
         {
             let reply = screen.on_key(key, host.as_ref());
+            self.app.sync_from_settings();
             self.reply(reply, ops);
             return;
         }
@@ -257,10 +258,12 @@ impl TuiSession {
     /// An action from the settings area's host (an outcome that took time, a host event).
     /// Returns whether there is something new to draw.
     pub fn on_app(&mut self, action: low_view::app::AppAction) -> bool {
-        match (self.app.settings.as_mut(), self.app.app_host.clone()) {
+        let redraw = match (self.app.settings.as_mut(), self.app.app_host.clone()) {
             (Some(screen), Some(host)) => screen.on_app(action, host.as_ref()),
             _ => false,
-        }
+        };
+        self.app.sync_from_settings();
+        redraw
     }
 
     /// The oldest thing the settings area asked of the embedder.
@@ -347,6 +350,7 @@ impl TuiSession {
         if let (Some(screen), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
         {
             let reply = screen.on_mouse(event, host.as_ref());
+            self.app.sync_from_settings();
             self.reply(reply, ops);
             return;
         }
@@ -401,7 +405,13 @@ impl TuiSession {
         if self.app.state.busy {
             self.app.spinner += 1;
         }
-        self.app.state.busy
+        let mut screen = false;
+        if let (Some(s), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
+            && s.busy()
+        {
+            screen = s.tick(host.as_ref());
+        }
+        self.app.state.busy || screen
     }
 
     /// The transcript and session state the interface shows.
@@ -851,6 +861,9 @@ pub async fn run_settings(
     set_mouse_reporting(mouse);
     let mut term_events = EventStream::new();
     let mut board = clipboard::system();
+    // Ticks only while something on screen runs (`Screen::busy`).
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(125));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result: anyhow::Result<()> = loop {
         // Drawn after every key, answer and resize; never while idle.
         if let Err(e) = terminal.draw(|f| {
@@ -877,6 +890,10 @@ pub async fn run_settings(
             },
             Some(a) = events.recv() => {
                 screen.on_app(a, host.as_ref());
+                Reply::Stay
+            }
+            _ = tick.tick(), if screen.busy() => {
+                screen.tick(host.as_ref());
                 Reply::Stay
             }
         };

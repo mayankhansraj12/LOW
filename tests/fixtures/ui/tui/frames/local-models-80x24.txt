@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Local models                      your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   llama-server program
+  General           │     not found
+  Appearance        │   Keep models loaded                                   ▾
+  Providers         │   Stop an idle model after                        15 min
+▌ Local models      │   Port                                       Automatic ▾
+  Permissions       │▌  Memory kept free for the system
+  MCP servers       │   Models folder
+  Hooks             │   Hugging Fac… Not set. Only gated repositories need it.
+  Skills            │   Open the model manager                               ›
+  Keybindings       │
+  Context           │
+  Projects          │
+  Desktop app       │
+  Advanced          │
+  About             │
+ ────────────────── │
+  Model manager     │
+  Usage             │
+────────────────────┴───────────────────────────────────────────────────────────
+ Memory LOW leaves to the system and other applications when it fits a model.
+ Default None · config.toml [local] gpu_headroom_mib · next load
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  ? keys  Esc back

@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › Appearance                                                                your settings   ● ask
+────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
+ / Search settings      │ Theme                                                    │ Theme
+  General               │   (•) low-dark                                 built in  │ The terminal and the app share the
+▌ Appearance            │▌  ( ) low-light                                built in  │ themes. Moving over a theme
+  Providers             │   ( ) high-contrast                            built in  │ previews it; Enter keeps it.
+  Local models          │   ( ) mono                                     built in  │
+  Permissions           │   Open the themes folder                              ›  │ Value      low-dark
+  MCP servers           │                                                          │ Default    low-dark
+  Hooks                 │ Reasoning                                                │ Preview    low-light
+  Skills                │   Show reasoning                                [ ] off  │ Stored in  ui.toml
+  Keybindings           │   What reasoning shows                 Progress notes ▾  │            theme (wins over config…
+  Context               │                                                          │ Applies    now
+  Projects              │ Motion                                                   │
+  Desktop app           │   Reduce motion                                 [ ] off  │ Your own themes are files in the
+  Advanced              │                                                          │ themes folder; a theme that does
+  About                 │   Preview: low-light                                     │ not parse is listed with the reason
+ ────────────────────── │   ┌────────────────────────────────────────────────┐     │ and cannot be chosen.
+  Model manager         │   │ ⠭⠭⠭⠤⠤● low  claude-opus-5-5 · ~/api      ● ask │     │
+  Usage                 │   │ › Fix the flaky parser test                    │     │ background #ffffff
+                        │   │   ● Fixing the token order      live · 2 of 5  │     │
+                        │   │   │ ✓ edit src/lexer.rs · +2 −2                │     │ surface #f4f4f7
+                        │   │   + let tok = self.next();                     │     │
+                        │   │   − let tok = self.peek();                     │     │ border #d9d9e2
+                        │   │ ctx ███░░░░░░░ 18.2K/64.0K 28% · 97 % cached   │     │
+                        │   └────────────────────────────────────────────────┘     │ text #15151f
+                        │   ■ background ■ surface ■ text ■ accent ■ success       │
+                        │   ■ warning ■ error ■ diff_add ■ diff_del  20 colours    │ text_muted #5c5c70
+                        │                                                          │
+                        │                                                          │ accent #3340c2
+                        │                                                          │
+                        │                                                          │ user #3340c2
+                        │                                                          │
+                        │                                                          │ assistant #15151f
+                        │                                                          │
+                        │                                                          │ thinking #6a6a7e
+                        │                                                          │
+────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
+
+ ↑↓ preview  Enter keep  r reset  / search  ? keys  Esc back

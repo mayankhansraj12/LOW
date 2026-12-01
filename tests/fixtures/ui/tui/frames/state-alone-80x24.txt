@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤ low  Settings › General                                    your settings
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │ This terminal
+▌ General           │▌  Plain low opens               The terminal interface ▾
+  Appearance        │   The wheel scrolls the chat                      [x] on
+  Providers         │   Launch animation                                Once ▾
+  Local models      │
+  Permissions       │ Tools
+  MCP servers       │   Let cloud models search the web                 [x] on
+  Hooks             │
+  Skills            │ Attached files
+  Keybindings       │   Image detail                                Standard ▾ ●
+  Context           │   PDFs                                       Automatic ▾
+  Projects          │   Remove location and camera details from images  [x] on
+  Desktop app       │   Largest file                                     30 MB
+  Advanced          │   Remove unused files after                       7 days
+  About             │   Storage         214 MB in 37 files · 12 are in no chat
+ ────────────────── │     Clean up…
+  Model manager     │
+  Usage             │   ↓ 9 more
+────────────────────┴───────────────────────────────────────────────────────────
+ What low with no command starts. low tui and low app always open their own.
+ Default The terminal interface · config.toml [ui] frontend · restart
+ ↑↓ move  Enter choose  r reset  s scope  e open config.toml  ? keys  Esc quit

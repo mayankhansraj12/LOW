@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Settings › MCP servers                       your settings   ● ask
+────────────────────┬───────────────────────────────────────────────────────────
+ / Search settings  │   Tools from Model Context Protocol servers. LOW starts
+  General           │   a server only when one of its tools is needed.
+  Appearance        │   Servers of                           Your servers only
+  Providers         │
+  Local models      │ Limits
+  Permissions       │   Most tools offered to cloud models                  40
+▌ MCP servers       │   Most tokens for their descriptions, cloud… 6000 tokens
+  Hooks             │   Most tools offered to local models                   8
+  Skills            │   Most tokens for their descriptions, local… 1000 tokens
+  Keybindings       │▌  Stop an idle server after                       10 min
+  Context           │   Add or change servers in config.toml. See docs/mcp.md.
+  Projects          │
+  Desktop app       │
+  Advanced          │
+  About             │
+ ────────────────── │
+  Model manager     │
+  Usage             │
+────────────────────┴───────────────────────────────────────────────────────────
+ A server with no call for this long is stopped; the next call starts … i more
+ Default 10 min · config.toml [mcp] idle_minutes · new sessions
+ ↑↓ move  Enter change  r reset  s scope  e open config.toml  ? keys  Esc back

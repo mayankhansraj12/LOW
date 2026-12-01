@@ -9,9 +9,9 @@
   MCP servers           │   Largest window for cloud models         200000 tokens  │ Default    80 %
   Hooks                 │                                                          │ Range      0 to 100
   Skills                │ Memory files                                             │ Stored in  config.toml
-  Keybindings           │     LOW.md                                               │            [context]
-▌ Context               │     AGENTS.md                                            │            compact_pct_cloud
-  Projects              │     + Add a file name…                                   │ Applies    now
+  Keybindings           │     LOW.md                                               │            [context] compact_pct_c…
+▌ Context               │     AGENTS.md                                            │ Applies    now
+  Projects              │     + Add a file name…                                   │
   Desktop app           │   Memory budget, local                      2000 tokens  │
   Advanced              │   Memory budget, cloud                      8000 tokens  │
   About                 │                                                          │
