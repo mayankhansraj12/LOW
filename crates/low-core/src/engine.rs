@@ -545,6 +545,61 @@ struct Engine {
     gone_told: std::collections::HashSet<low_types::BlobId>,
     /// A file went from the store since the last request: a cache miss is `files`.
     files_gone: bool,
+    /// Allow rules the session was given besides its files' (`--allow`): kept when the
+    /// configuration is read again ([`Op::Reconfigure`]).
+    given_allow: Vec<String>,
+    /// A configuration read again whose epoch-fixed part ([`EpochFixed`]) waits for the
+    /// next context epoch ([`Engine::adopt_config`]).
+    next_config: Option<Box<Config>>,
+    /// Why the configuration did not read when it was last read again, as told (once).
+    config_told: Option<String>,
+}
+
+/// What of the configuration a context epoch keeps fixed, because it is in every
+/// request's prefix (plan-tui-settings 2.8, 5.5): a change of it read mid-epoch
+/// ([`Op::Reconfigure`]) waits for the next epoch, where the engine rebuilds its prefix
+/// anyway (a compaction, `/clear`, a change of model or of memory).
+#[derive(Clone, Debug, PartialEq)]
+struct EpochFixed {
+    /// `[ui] reasoning`: what reasoning blocks bring back.
+    display: low_types::ThinkingDisplay,
+    /// `[cache]`: how long the provider keeps the prefix and the tail.
+    cache: low_types::CachePlan,
+    /// `[tools] web_search`, and each provider's own `web_search`.
+    web_search: bool,
+    searches: Vec<(String, Option<bool>)>,
+    /// `[memory]`: the memory files in block B.
+    memory: crate::config::MemoryConfig,
+    /// `[skills] disabled`: the skills index in block B and the `skill` tool.
+    skills_disabled: Vec<String>,
+    /// `[agents] enabled` and `local`: whether the `task` tool is in the tool list.
+    agents: (bool, bool),
+}
+
+impl EpochFixed {
+    fn of(c: &Config) -> Self {
+        Self {
+            display: c.ui.reasoning,
+            cache: c.cache,
+            web_search: c.tools.web_search,
+            searches: c
+                .providers
+                .iter()
+                .map(|(id, p)| (id.clone(), p.web_search))
+                .collect(),
+            memory: c.memory.clone(),
+            skills_disabled: c.skills.disabled.clone(),
+            agents: (c.agents.enabled, c.agents.local),
+        }
+    }
+}
+
+/// config.toml and, in a trusted `cwd`, the project's layers, as a session reads them
+/// (`wiring::session_config`, without the project's MCP servers and hooks, which only a
+/// new session takes, and without reading the project list).
+fn read_config(paths: &Paths, cwd: &std::path::Path, trusted: bool) -> Result<Config, String> {
+    let user = crate::config::load_user(paths).map_err(|e| e.to_string())?;
+    crate::config::project::layered_with(&user, cwd, trusted, false).map_err(|e| e.to_string())
 }
 
 /// What a request held that decides how much of it the provider should read from its
@@ -934,6 +989,22 @@ impl Engine {
             .files
             .clone()
             .unwrap_or_else(|| crate::attach::Store::open(&cfg.paths, &cfg.config.attachments));
+        // The rules the files give, so those given besides (`--allow`) outlive a reload. A
+        // sub-agent is never reconfigured.
+        let given_allow = match extras.child {
+            Some(_) => Vec::new(),
+            None => {
+                let files = read_config(&cfg.paths, &cfg.cwd, cfg.trusted)
+                    .map(|c| c.permissions.allow)
+                    .unwrap_or_default();
+                let allow = &cfg.config.permissions.allow;
+                allow
+                    .iter()
+                    .filter(|r| !files.contains(r))
+                    .cloned()
+                    .collect()
+            }
+        };
         let mut engine = Self {
             cfg,
             ctx,
@@ -995,6 +1066,9 @@ impl Engine {
             files,
             gone_told: Default::default(),
             files_gone: false,
+            given_allow,
+            next_config: None,
+            config_told: None,
         };
         engine.sync_inputs();
         // Before the saved conversation is restored: a resumed epoch offers what it did.
@@ -1664,6 +1738,8 @@ impl Engine {
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
+            // Rules and limits apply from the turn's next step.
+            Op::Reconfigure => self.reconfigure(),
             // The newest list wins; it goes in at the next step boundary.
             Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
@@ -1729,6 +1805,152 @@ impl Engine {
         self.emit(Event::ModeChanged { mode });
     }
 
+    /// `Op::Reconfigure`: read config.toml and the trusted project's files again, after
+    /// Settings changed them (plan-tui-settings 5.5). The rules, the extra folders, the
+    /// context limits, the narration reminder, the sub-agents' limits and the usage
+    /// history apply at once ([`Engine::apply_now`]); what is in the requests' prefix
+    /// waits for the next context epoch ([`EpochFixed`]); the rest (the default model,
+    /// effort and mode, `[sandbox]`, `[attachments]`, `[anthropic]`, the providers' other
+    /// settings, MCP servers and hooks) only a new session takes. A file that does not
+    /// read changes nothing, and is told once.
+    fn reconfigure(&mut self) {
+        if self.extras.child.is_some() {
+            return;
+        }
+        let mut new = match read_config(&self.cfg.paths, &self.cfg.cwd, self.cfg.trusted) {
+            Ok(c) => c,
+            Err(e) => {
+                if self.config_told.as_deref() != Some(e.as_str()) {
+                    self.notice(
+                        Level::Warn,
+                        format!("The new settings do not apply to this session: {e}"),
+                    );
+                    self.config_told = Some(e);
+                }
+                return;
+            }
+        };
+        self.config_told = None;
+        for rule in &self.given_allow {
+            if !new.permissions.allow.contains(rule) {
+                new.permissions.allow.push(rule.clone());
+            }
+        }
+        self.apply_now(&new);
+        self.next_config =
+            (EpochFixed::of(&new) != EpochFixed::of(&self.cfg.config)).then(|| Box::new(new));
+        // Nothing of this epoch was sent: there is no prefix to keep.
+        if self.ctx.epoch_items().is_empty() {
+            self.adopt_config();
+        }
+    }
+
+    /// The part of `new` an open session takes at once: none of it is in a request's
+    /// prefix. A session's own grants ("allow for this session") and its mode stay.
+    fn apply_now(&mut self, new: &Config) {
+        let was = &self.cfg.config;
+        let p = &new.permissions;
+        let rules = (&p.allow, &p.ask, &p.deny, &p.add_dirs);
+        let was_rules = {
+            let w = &was.permissions;
+            (&w.allow, &w.ask, &w.deny, &w.add_dirs)
+        };
+        if rules != was_rules {
+            let mut perms = Permissions::new(p, self.perms.mode, &self.cfg.cwd, self.perms.auto);
+            perms.add_readable(&self.session_dir);
+            for rule in self.perms.session_rules() {
+                perms.grant_session(rule.clone());
+            }
+            perms.sandboxed = self.perms.sandboxed;
+            self.perms = perms;
+            let c = &mut self.cfg.config.permissions;
+            c.allow = p.allow.clone();
+            c.ask = p.ask.clone();
+            c.deny = p.deny.clone();
+            c.add_dirs = p.add_dirs.clone();
+            // A rule on `web_search` decides the server tools of the next epoch.
+            let server_tools = self.server_tools();
+            self.ctx.set_server_tools(server_tools);
+        }
+        if new.context != self.cfg.config.context {
+            let was_full = self.context_full();
+            self.cfg.config.context = new.context.clone();
+            // The speed the session reads at (perhaps measured) stays.
+            let tps = self.ctx.policy.read_tps;
+            self.ctx.set_policy(policy_for(&self.cfg, Some(tps)));
+            if self.context_full() {
+                self.check_context(false);
+            } else if was_full {
+                self.clear_problem(|p| *p == SessionProblem::ContextFull);
+            }
+            let meter = self.ctx.meter();
+            self.emit(Event::Context(meter));
+        }
+        self.cfg.config.agent = new.agent.clone();
+        // `enabled` and `local` decide the tool list: they wait for the epoch.
+        let (enabled, local) = (self.cfg.config.agents.enabled, self.cfg.config.agents.local);
+        self.cfg.config.agents = crate::config::AgentsConfig {
+            enabled,
+            local,
+            ..new.agents.clone()
+        };
+        if new.usage != self.cfg.config.usage {
+            self.cfg.config.usage = new.usage.clone();
+            if self.extras.usage.is_none() {
+                self.usage = crate::usage::ledger_sink(&self.cfg.paths, &self.cfg.config);
+            }
+        }
+    }
+
+    /// Take the configuration that waits for a new epoch ([`EpochFixed`]): called just
+    /// before an epoch starts (or while nothing of this one was sent), so the next
+    /// requests' prefix has it from their first. The display, the cache lifetimes and the
+    /// server tools go in as the context's next settings; memory and skills rebuild the
+    /// system prompt; skills and sub-agents the tool list.
+    fn adopt_config(&mut self) {
+        let Some(new) = self.next_config.take() else {
+            return;
+        };
+        let was = EpochFixed::of(&self.cfg.config);
+        let now = EpochFixed::of(&new);
+        let c = &mut self.cfg.config;
+        c.ui.reasoning = now.display;
+        c.cache = now.cache;
+        c.tools.web_search = now.web_search;
+        for (id, provider) in &new.providers {
+            match c.providers.get_mut(id) {
+                Some(p) => p.web_search = provider.web_search,
+                // A provider the session never read: its table as it is now.
+                None => {
+                    c.providers.insert(id.clone(), provider.clone());
+                }
+            }
+        }
+        c.memory = now.memory.clone();
+        c.skills.disabled = now.skills_disabled.clone();
+        (c.agents.enabled, c.agents.local) = now.agents;
+        self.ctx
+            .set_request_settings(self.cfg.config.ui.reasoning, self.cfg.config.cache);
+        let server_tools = self.server_tools();
+        self.ctx.set_server_tools(server_tools);
+        let skills = was.skills_disabled != now.skills_disabled;
+        if skills {
+            self.cfg.skills = crate::skills::enabled(
+                crate::skills::discover(&self.cfg.paths, &self.cfg.cwd, self.cfg.trusted),
+                &now.skills_disabled,
+            );
+        }
+        if skills || was.memory != now.memory {
+            let system = self.rebuild_system();
+            let tools = self.ctx.epoch().tools.to_vec();
+            let extra = self.ctx.epoch().extra.clone();
+            self.ctx.replace_system(system, tools, extra);
+        }
+        if skills || was.agents != now.agents {
+            self.reload_tools();
+        }
+    }
+
     /// The user named the session; the first message no longer does.
     fn set_title(&mut self, title: String) {
         self.info.title = Some(title.clone());
@@ -1776,6 +1998,7 @@ impl Engine {
                         // Nothing sent yet: no cost.
                     } else {
                         let summary = self.carry_over_text();
+                        self.adopt_config();
                         let e = self
                             .ctx
                             .start_epoch(EpochReason::ReasoningChange, Some(summary));
@@ -1829,9 +2052,7 @@ impl Engine {
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
             Op::Prewarm => self.prewarm().await,
-            // Accepted and not acted on yet: lane ENG reads the configuration again here
-            // (plan-tui-settings 5.5).
-            Op::Reconfigure => {}
+            Op::Reconfigure => self.reconfigure(),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -2083,6 +2304,7 @@ impl Engine {
             }
             Command::Clear => {
                 let pins = self.pins_block();
+                self.adopt_config();
                 let e = self
                     .ctx
                     .start_epoch(EpochReason::Clear, (!pins.is_empty()).then_some(pins));
@@ -2163,6 +2385,11 @@ impl Engine {
                 }
             }
             Command::MemoryReload => {
+                // The context restarts when anything was sent: settings that waited for
+                // it come with it.
+                if !self.ctx.epoch_items().is_empty() {
+                    self.adopt_config();
+                }
                 let system = self.rebuild_system();
                 if system == self.ctx.epoch().system {
                     self.notice(Level::Info, "memory files are unchanged");
@@ -2677,6 +2904,7 @@ impl Engine {
                 format!("\nCurrent todo list:\n{todos}\n")
             }
         );
+        self.adopt_config();
         let e = self.ctx.start_epoch(EpochReason::Compaction, Some(text));
         self.reload_tools();
         self.tool_state.lock().unwrap().reads.clear();
@@ -3583,6 +3811,9 @@ impl Engine {
                 return;
             }
         };
+        // Another model reads no cache of this one's: settings that waited for a new
+        // prefix come now (those the context holds for an epoch, with the next one).
+        self.adopt_config();
         let (from_kind, from_strict) = (self.cfg.kind, self.cfg.strict_history);
         let was_local = from_kind.is_local();
         let cfg = &mut self.cfg;

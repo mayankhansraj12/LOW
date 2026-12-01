@@ -3,7 +3,8 @@
 //! A scripted session runs through tool loops (parallel calls, reasoning with and without
 //! words), a permission-mode reminder, an effort change, a queued message, a rewind, a
 //! message with an image, a steer while tools run and a skill load (every result with its
-//! handle line, the skills index in block B), with the real Responses (ChatGPT
+//! handle line, the skills index in block B), settings read again mid-epoch (which wait
+//! for the next epoch), with the real Responses (ChatGPT
 //! plan) and Anthropic adapters against a scripted server on 127.0.0.1. On the Anthropic
 //! route the session offers web search, and its last turn searches: the server pauses the
 //! turn, and the next request replays the opaque search blocks as they came. Every request body is captured, and for each consecutive pair:
@@ -469,7 +470,12 @@ mod cache_prefix {
 
     /// The scripted session, in [`PLANS`]' order (with the search turn when `search`).
     /// Returns every event.
-    async fn drive(handle: &EngineHandle, low: ReasoningLevel, search: bool) -> Vec<Event> {
+    async fn drive(
+        handle: &EngineHandle,
+        low: ReasoningLevel,
+        search: bool,
+        config: &Path,
+    ) -> Vec<Event> {
         let (_snap, mut rx) = handle.attach().await.unwrap();
         let mut all = Vec::new();
         let say = |text: &str| {
@@ -479,6 +485,18 @@ mod cache_prefix {
         all.extend(until_turns(&mut rx, 1).await);
         say("again");
         all.extend(until_turns(&mut rx, 1).await);
+        // Settings change what is in the prefix mid-epoch (plan-tui-settings 5.5): the
+        // session reads them at once and keeps its prefix until its next epoch, which never
+        // comes here; web search stays offered for the search turn.
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(
+            config,
+            "[ui]\nreasoning = \"off\"\n\n[cache]\ntail_ttl = \"1h\"\nstable_ttl = \"5m\"\n\n\
+             [tools]\nweb_search = false\n\n[memory]\nfiles = [\"NONE.md\"]\n\n\
+             [skills]\ndisabled = [\"house-style\"]\n\n[context]\nwarn_pct = 60\n",
+        )
+        .unwrap();
+        handle.send(Op::Reconfigure);
         handle.send(Op::SetMode {
             mode: PermissionMode::AcceptEdits,
         });
@@ -597,7 +615,8 @@ mod cache_prefix {
                 ..Default::default()
             },
         );
-        let events = drive(&handle, low, route == Route::Anthropic).await;
+        let config = paths(&home).config_file();
+        let events = drive(&handle, low, route == Route::Anthropic, &config).await;
         handle.closed().await;
         let seen = seen.lock().unwrap().clone();
         let _ = std::fs::remove_dir_all(cwd.parent().unwrap());
@@ -922,7 +941,13 @@ mod cache_prefix {
         cfg.headless = true;
         cfg.reasoning = Some(ReasoningLevel::Medium);
         let handle = engine::spawn(cfg);
-        drive(&handle, ReasoningLevel::Low, false).await;
+        drive(
+            &handle,
+            ReasoningLevel::Low,
+            false,
+            &paths(&home).config_file(),
+        )
+        .await;
         handle.closed().await;
         let bodies: Vec<Value> = mock
             .requests

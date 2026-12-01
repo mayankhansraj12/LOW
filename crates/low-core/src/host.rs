@@ -3921,6 +3921,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_configuration_read_again_reaches_the_open_sessions() {
+        let (home, host, mut rx) = host("reconfigure");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                profile: None,
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let (_snap, mut events) = s.engine.attach().await.unwrap();
+        let told = Arc::new(Mutex::new(None));
+        let t = told.clone();
+        host.on_reload(move |c| *t.lock().unwrap() = Some(c.context.warn_pct));
+        let file = host.paths().config_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[context]\nwarn_pct = 35\n").unwrap();
+        host.reload_config().unwrap();
+        assert_eq!(*told.lock().unwrap(), Some(35));
+        let m = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(Event::Context(m)) = events.recv().await {
+                    break m;
+                }
+            }
+        })
+        .await
+        .expect("the open session reads it at once");
+        assert_eq!(m.warn_at, (m.window - m.reserved_output) * 35 / 100);
+        // A file that does not read reaches nobody.
+        std::fs::write(&file, "[context\n").unwrap();
+        assert!(host.reload_config().is_err());
+        assert_eq!(*told.lock().unwrap(), Some(35));
+        while rx.try_recv().is_ok() {}
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
     async fn a_new_session_is_a_draft_until_something_is_said() {
         let (home, host, mut rx) = host("draft");
         let dir = home.join("proj");

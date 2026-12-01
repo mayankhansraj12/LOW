@@ -11,9 +11,10 @@ mod host_embedded {
     use low_core::host::Embedded;
     use low_core::permissions::AutoBasis;
     use low_providers::mock::MockProvider;
-    use low_types::{ModelRef, PermissionMode, ProviderKind};
+    use low_types::{Event, ModelRef, PermissionMode, ProviderKind};
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::time::Duration;
 
     fn home(name: &str) -> (PathBuf, Paths) {
         let root = std::env::temp_dir().join(format!(
@@ -68,6 +69,7 @@ mod host_embedded {
         let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
         let files = low_core::attach::Store::open(&paths, &Default::default());
         let session = spawn(engine_config(&paths, root.join("proj")));
+        let (_snap, mut events) = session.attach().await.unwrap();
         let embedded = Embedded::new(
             paths.clone(),
             models.clone(),
@@ -108,7 +110,19 @@ mod host_embedded {
         assert_eq!(models.config().context.warn_pct, 40);
         assert!(models.open_local("fresh").is_ok());
 
-        // A file that does not read changes nothing.
+        // The terminal's session reads it too: its meter warns earlier at once.
+        let m = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(Event::Context(m)) = events.recv().await {
+                    break m;
+                }
+            }
+        })
+        .await
+        .expect("the session hears of the new configuration");
+        assert_eq!(m.warn_at, (m.window - m.reserved_output) * 40 / 100);
+
+        // A file that does not read changes nothing, here or in the session.
         std::fs::write(&file, "[context\nwarn_pct = 10\n").unwrap();
         assert!(host.reload_config().is_err());
         assert_eq!(models.config().context.warn_pct, 40);
