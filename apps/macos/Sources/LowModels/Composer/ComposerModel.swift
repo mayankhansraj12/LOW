@@ -70,7 +70,7 @@ import Observation
     /// models when the session's model may be one of theirs.
     public private(set) var planAccounts: Set<String> = []
     /// The completion popup, while it is open.
-    public private(set) var completion: ComposerCompletion?
+    public internal(set) var completion: ComposerCompletion?
     /// The files that go with the message (plan-attachments 7.3), as tiles above the text,
     /// oldest first.
     public internal(set) var files: [TrayFile] = []
@@ -131,6 +131,11 @@ import Observation
     @ObservationIgnored private var walk: (index: Int, text: String)?
     /// The start of a word whose popup Esc closed: it stays closed for that word.
     @ObservationIgnored private var dismissed: Int?
+    /// Tab on a command no one has: the popup lists every command for this first word.
+    @ObservationIgnored var showAllFor: String?
+    /// The draft Enter was pressed on with a command no one has: the status line says how
+    /// to send it as text until the draft changes.
+    public internal(set) var triedCommand: String?
     @ObservationIgnored private var fileTask: Task<Void, Never>?
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextWork = 0
@@ -226,6 +231,7 @@ import Observation
     public var statusHint: String? {
         if let dropping { return dropping.words }
         if let fileNote { return fileNote }
+        if let commandHint { return commandHint }
         if let hint = controls.hint { return hint }
         return filesLine
     }
@@ -233,6 +239,7 @@ import Observation
     /// The status line's hint is a warning: a file was not added, or one waits for a
     /// choice (the `alert` glyph before it).
     public var statusAlerts: Bool {
+        if dropping == nil, fileNote == nil, commandHint != nil { return true }
         guard dropping == nil, controls.hint == nil else { return false }
         return fileNote != nil || files.contains { $0.choice != nil && $0.staged != nil }
     }
@@ -273,8 +280,12 @@ import Observation
         switch key {
         case .enter(let modifiers):
             if let popup, modifiers.isEmpty, popup.current != nil {
-                acceptCompletion()
-                return .handled
+                // A command typed in full runs; one typed in part is put in.
+                if !runsChosenCommand(popup) {
+                    acceptCompletion()
+                    return .handled
+                }
+                closeCompletion()
             }
             if !modifiers.isDisjoint(with: [.shift, .option, .control]) { return .newline }
             if modifiers.contains(.command) || sendKey == .enter {
@@ -285,6 +296,11 @@ import Observation
         case .lineFeed:
             return .newline
         case .tab:
+            // Tab on a command no one has lists them all.
+            if (popup == nil || popup?.items.isEmpty == true), commandValidity == .unknown {
+                showAllCommands()
+                return .handled
+            }
             guard let popup else {
                 // To the tray when it has files, then to the controls (plan 7.14).
                 guard files.isEmpty else {
@@ -364,6 +380,11 @@ import Observation
     @discardableResult
     public func send() async throws -> SendResult? {
         guard canSubmit else { return nil }
+        // A command no one has stays in the box, and the status line says so.
+        if commandValidity.map({ $0 != .known }) == true {
+            triedCommand = draft
+            return nil
+        }
         let sent = draft
         let text = sent.trimmingCharacters(in: .whitespacesAndNewlines)
         if let ask = question {
@@ -588,7 +609,8 @@ import Observation
 
     // MARK: - Completion
 
-    private func refreshCompletion() {
+    func refreshCompletion() {
+        if refreshAllCommands() { return }
         guard controls.enabled, let trigger = ComposerTrigger.find(in: draft, caret: caret) else {
             dismissed = nil
             closeCompletion()
@@ -606,6 +628,11 @@ import Observation
         case .commands:
             let items = ComposerCompletion.commands(commands, matching: trigger.query)
                 .map { ComposerCompletionItem(.command($0)) }
+            // An alias the popup does not list (`/ask`) is a command: no popup.
+            if items.isEmpty, commandValidity == .known {
+                closeCompletion()
+                return
+            }
             let selected = old?.trigger.query == trigger.query ? old?.selected ?? 0 : 0
             completion = ComposerCompletion(
                 trigger: trigger, items: items, selected: min(selected, max(0, items.count - 1)))
@@ -625,7 +652,7 @@ import Observation
         }
     }
 
-    private func closeCompletion() {
+    func closeCompletion() {
         completion = nil
         fileTask?.cancel()
         fileTask = nil
@@ -696,6 +723,7 @@ import Observation
     /// Esc: the popup closes and the text stays.
     public func dismissCompletion() {
         guard let c = completion else { return }
+        showAllFor = nil
         dismissed = c.trigger.start
         closeCompletion()
     }

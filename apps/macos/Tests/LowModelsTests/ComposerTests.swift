@@ -384,14 +384,15 @@ struct ComposerTests {
             try await composer.send()
             #expect(composer.draft.isEmpty, "\(text)")
         }
-        // A note is shown, and the draft stays so it can be fixed.
+        // A command no one has is not sent: the draft stays so it can be fixed, and the
+        // status line says so.
         Kit.type("/frob", into: composer)
         try await composer.send()
         #expect(composer.draft == "/frob")
+        #expect(composer.statusHint == ComposerCommands.unknownNote("/frob"))
         #expect(
             intents == [
                 .help, .pickTheme, .toggleThinking, .rewind(turns: 2), .switchView, .quit,
-                .note("unknown command /frob (type /help)"),
             ])
         // Reasoning is shown now, and the terminal program will show it too.
         #expect(env.info.showThinking)

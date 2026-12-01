@@ -95,22 +95,59 @@ struct CompletionTests {
         #expect(composer.commands.last?.about == "draft the release notes")
     }
 
-    @Test("nothing matches: one disabled line, and Enter sends what was typed")
+    @Test("nothing matches: one disabled line; Enter keeps it and says so; Tab lists them all")
     func noMatch() async throws {
         let host = FakeHost()
-        host.reply(
-            RPC.SessionSend.self, with: SendResult(action: .note, arg: "unknown command /zz"))
         let composer = try Kit.composer(host)
         Kit.type("/zz", into: composer)
         let c = try #require(composer.completion)
         #expect(c.items.isEmpty && c.isVisible)
         #expect(c.kind.emptyText == "No commands match")
         #expect(ComposerCompletionKind.files.emptyText == "No files match")
-        #expect(composer.key(.tab) == .handled)
-        #expect(composer.draft == "/zz")
+        #expect(composer.statusHint == "No command /zz · Tab to see them")
+        #expect(composer.statusAlerts)
+        // Enter does not send it as text: it stays, and the status line says how.
         #expect(composer.key(.enter([])) == .handled)
         await composer.settle()
-        #expect(host.params(of: "session.send").map { $0["text"] } == ["/zz"])
+        #expect(host.params(of: "session.send").isEmpty)
+        #expect(composer.draft == "/zz")
+        #expect(
+            composer.statusHint
+                == "No command /zz · Tab to see them, or start with // to send it as text")
+        // Tab lists every command; the choice takes the name's place.
+        #expect(composer.key(.tab) == .handled)
+        #expect(composer.completion?.items.count == 24)
+        #expect(composer.key(.down) == .handled)
+        #expect(composer.key(.enter([])) == .handled)
+        #expect(composer.draft == "/mode ")
+        // With arguments after it, the caret after them: the same.
+        Kit.type("/zz now", into: composer)
+        #expect(composer.completion == nil)
+        #expect(composer.key(.tab) == .handled)
+        #expect(composer.completion?.items.count == 24)
+        #expect(composer.key(.enter([])) == .handled)
+        #expect(composer.draft == "/help now")
+        // Esc closes the list.
+        Kit.type("/zz", into: composer)
+        #expect(composer.key(.tab) == .handled)
+        #expect(composer.key(.escape) == .handled)
+        #expect(composer.completion == nil && composer.draft == "/zz")
+    }
+
+    @Test("Enter on a command typed in full sends it; an alias opens no popup")
+    func enterRuns() async throws {
+        let host = FakeHost()
+        host.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
+        let composer = try Kit.composer(host)
+        Kit.type("/compact", into: composer)
+        #expect(composer.completion?.isVisible == true)
+        #expect(composer.key(.enter([])) == .handled)
+        await composer.settle()
+        #expect(host.params(of: "session.send").map { $0["text"] } == ["/compact"])
+        Kit.type("/ask", into: composer)
+        #expect(composer.completion == nil)
+        #expect(composer.commandValidity == .known)
+        #expect(composer.statusHint == nil || composer.statusHint?.contains("No command") == false)
     }
 
     @Test("Esc closes the popup and keeps the text; it opens again for a new word")

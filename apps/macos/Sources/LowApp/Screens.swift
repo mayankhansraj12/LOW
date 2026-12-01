@@ -226,11 +226,19 @@ enum Screens {
                 app.windowResized(to: 1280)
                 return (AnyView(RootView(model: app)), true)
             })
-        // 11. The finish round's chat (plan-finish FS-8): the "Start a session in
-        // api-server" state, which asks for nothing but New session, and the composer with
-        // its queued row (an image chip joins it with MAC-SESSION). The providers page is
+        // 11. The finish round's chat (plan-finish FS-8): a new session, ready to type in
+        // (no choice to make: LOW works the same for every task), the "Start a session in
+        // api-server" state, and the composer with its queued row. The providers page is
         // `mac-settings-providers` above.
         main("mac-new-session") { app in
+            app.window.setInspector(false)
+            let id = try require(app.selection, "a session on screen")
+            let session = try require(app.sessions.model(for: id), "its model")
+            let status = try require(session.status.status, "its status")
+            let empty = SessionState(id: id, cwd: session.cwd, totalCells: 0, cells: [], status: status)
+            for part in session.parts { part.reset(empty) }
+        }
+        main("mac-start-session") { app in
             app.window.setInspector(false)
             await app.select(nil)
         }
@@ -294,6 +302,29 @@ enum Screens {
             out.append(
                 Shot(name: name, size: window, band: band(theme)) {
                     let app = try await attach(state, theme: theme)
+                    app.windowResized(to: Double(window.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
+        // 15. The command menu (ui-spec 5.17): `/` typed, the list open; `/xyz`, a command
+        // no one has, in `warning` with the status line's hint; and after Enter on it.
+        for (name, text, enter) in [
+            ("mac-menu-slash", "/", false), ("mac-menu-filter", "/co", false),
+            ("mac-menu-unknown", "/xyz", false), ("mac-menu-unknown-enter", "/xyz", true),
+            ("mac-menu-known", "/compact now", false),
+        ] {
+            out.append(
+                Shot(name: name, size: window, band: band("low-dark")) {
+                    let app = try await screen("workspace", theme: "low-dark")
+                    app.window.setSidebar(true)
+                    app.window.setInspector(false)
+                    let id = try require(app.selection, "a session on screen")
+                    let composer = try require(app.sessions.model(for: id), "its model").composer
+                    composer.edited(text, caret: text.utf16.count)
+                    if enter {
+                        _ = composer.key(.enter([]))
+                        await composer.settle()
+                    }
                     app.windowResized(to: Double(window.width))
                     return (AnyView(RootView(model: app)), true)
                 })
