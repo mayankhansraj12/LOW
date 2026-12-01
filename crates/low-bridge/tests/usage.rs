@@ -775,7 +775,10 @@ fn today_at(hour: i64) -> i64 {
 
 /// The week of `usage_cache.jsonl`'s first answer: a priced model that reads from the
 /// cache and missed it twice (expired, effort), a plan model that missed it once (model),
-/// a local and an unpriced model (one request a day), each with a first token.
+/// a local and an unpriced model (one request a day), each with a first token. One turn
+/// a day: turns are counted per session within a month, so a single turn spanning the
+/// week would count again on the first day of a new month and the answer's shape would
+/// depend on the date.
 fn seed_cache_week(home: &Home) {
     let sink = LedgerSink::new(home.paths.usage_dir());
     let project = home.folder("code/parsekit").display().to_string();
@@ -786,7 +789,7 @@ fn seed_cache_week(home: &Home) {
             seq += 1;
             let mut r = json!({"at_ms": at_of(n) + seq * 1000, "day": day, "project": project,
                 "kind": "turn", "wall_ms": 9000, "ttft_ms": 1200,
-                "session": "20261123-0900-weekly", "seq": seq, "turn": 1});
+                "session": "20261123-0900-weekly", "seq": seq, "turn": 7 - n});
             for (k, x) in v.as_object().unwrap() {
                 r[k] = x.clone();
             }

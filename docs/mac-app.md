@@ -167,9 +167,20 @@ reads and plans them, so the readers run in a child of `low`, in the OS sandbox
 ([sandbox.md](sandbox.md#the-reader-child)), never in the app. Session › Attach Files…
 (⇧⌘I) opens the same chooser as the add menu's **Attach files…**. Preview opens Quick Look on
 the store's copy under the file's own name. A HEIC picture is converted to JPEG with the
-system's own converter before it is read. The self-test's `attach` and `attach_drop`
-cases hold a tray of three files with a gallery, and a drag entering and leaving, still;
-`--screens` draws `attach-composer`, `attach-choice` and `attach-transcript`.
+system's own converter before it is read. ⌘V in the composer pastes whatever the
+pasteboard holds: files, a screenshot or other image with no text (PNG or TIFF), or text;
+Paste is enabled for each of them, not only for text. The self-test's `attach` and
+`attach_drop` cases hold a tray of three files with a gallery, and a drag entering and
+leaving, still; `--screens` draws `attach-composer`, `attach-choice` and
+`attach-transcript`.
+
+The composer checks the command a message starts with against the same rules as the
+terminal and `low-app` (`tests/fixtures/ui/slash.json`): known in the accent colour,
+unknown in the warning colour with "No command /xyz · Tab to see them" said as an alert.
+Enter keeps an unknown command in the box rather than sending it to the helper, Tab lists
+every command, Esc closes the list, and a message that starts with `//` goes as text.
+`--screens` draws `mac-menu-slash`, `mac-menu-filter`, `mac-menu-unknown`,
+`mac-menu-unknown-enter` and `mac-menu-known`.
 
 ## Disk image and notarization
 

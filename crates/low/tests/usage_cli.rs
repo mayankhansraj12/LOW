@@ -97,11 +97,13 @@ fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> Us
     }
 }
 
-/// Four models over three days, and the marker that older sessions were read.
+/// Four models over three days, one turn a day, and the marker that older sessions were
+/// read. Turns are counted per session within a month, so one turn spanning the days would
+/// count twice whenever today starts a month.
 fn seed(h: &Home) {
     let sink = LedgerSink::new(h.paths().usage_dir());
     let mut seq = 0;
-    for d in [days_ago(0), days_ago(1), days_ago(40)] {
+    for (turn, d) in (1..).zip([days_ago(0), days_ago(1), days_ago(40)]) {
         for (p, m, b) in [
             ("anthropic", "claude-opus-5-5", Billing::Metered),
             ("chatgpt", "gpt-6.2-sol", Billing::Plan),
@@ -109,7 +111,9 @@ fn seed(h: &Home) {
             ("openai", "gpt-x", Billing::Metered),
         ] {
             seq += 1;
-            sink.record(&rec(&d, p, m, b, seq));
+            let mut r = rec(&d, p, m, b, seq);
+            r.turn = Some(turn);
+            sink.record(&r);
         }
     }
     std::fs::write(h.paths().usage_dir().join("import.json"), "{}").unwrap();
@@ -152,12 +156,12 @@ fn usage_as_a_table_json_and_csv() {
         table.contains("2 requests have no price: add a [[prices]] row"),
         "{table}"
     );
-    // One session's turn 1, in the week: what a turn cost on average.
+    // A turn today and one yesterday, in the week: what a turn cost on average.
     let turns = table
         .lines()
-        .find(|l| l.starts_with("1 turn · "))
+        .find(|l| l.starts_with("2 turns · "))
         .unwrap_or_else(|| panic!("{table}"));
-    assert!(turns.ends_with(" per turn · $0.500 per turn"), "{turns}");
+    assert!(turns.ends_with(" per turn · $0.250 per turn"), "{turns}");
 
     let json = h.ok(&["usage", "--month", "--by", "day", "--format", "json"]);
     let s: UsageSummary = serde_json::from_str(&json).unwrap();

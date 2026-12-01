@@ -70,7 +70,8 @@ struct SlashMenuTests {
         #expect(v.words.unknownNote == ComposerCommands.unknownNote("/xyz"))
         #expect(v.builtin == ComposerCommands.builtin)
         // The host lists the same commands, in the same order.
-        #expect(try DockTestKit.hello().commands.map(\.name).filter { $0.hasPrefix("/") } == v.commands)
+        let listed = try DockTestKit.hello().commands.map(\.name).filter { $0.hasPrefix("/") }
+        #expect(listed == v.commands)
     }
 
     @Test("commands rank by prefix, then by the letters in order")

@@ -92,7 +92,8 @@ terminal draws nothing.
 
 A local model loads when you send the first message, not when `low` opens: until then the
 activity line says `Not loaded · the model loads when you send a message`, and while it
-loads, its stage and the time left (`Loading bonsai-2.5-27b · about 9 s left`).
+loads, its stage and the time left (`Loading bonsai-2.5-27b · about 9 s left`). `low -p`
+loads it at once, since it sends straight away.
 
 After a turn, the status bar gives the share of that turn's prompt that was read from the
 prompt cache: `97 % cached` (rounded down; a local model's reused KV cache counts). Before
@@ -174,6 +175,32 @@ auto; `*` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reve
 
 The to-do line under the transcript ends with `…` when its steps do not fit the width.
 
+## The command menu
+
+`/` at the start of the message opens a menu above the message box: each command's name,
+arguments and description, the built-in commands first, then your own
+(`<config>/commands/`). The apps' composers have the same menu, words and order
+(`low_view::slash`).
+
+| Key | Does |
+|---|---|
+| typing the name | filters the list: names that start with what is typed, then names that hold its letters in order |
+| ↑ / ↓ | move the selection, wrapping |
+| Tab | puts the chosen command in place of what is typed; the arguments are typed next |
+| Enter | the same, or runs the command when its name is typed in full |
+| Esc | closes the menu until the name changes |
+
+At most eight rows show, then the list scrolls; it fits small terminals, and with the
+mouse on (`/mouse on`) the wheel scrolls it and a click picks a row. An alias the menu does
+not list (`/ask`) opens no menu.
+
+The command a message starts with is checked as you type. A known one is drawn in the
+`accent` colour; a name no command has is drawn in `warning`, with
+`No command /xyz · Tab to see them` under the box. Tab then lists every command, and the
+one you pick keeps the arguments you typed. Enter on an unknown command sends nothing: the
+text stays and the note says `start with // to send it as text`. `//` at the start sends
+the message as text with one slash: `//etc/hosts is empty?` sends `/etc/hosts is empty?`.
+
 ## Waiting messages, handles, skills and forks
 
 - A message sent while a turn runs waits; the line above the message box shows the oldest
@@ -211,6 +238,16 @@ Files go with the next message from a tray of lines above the message box
 - `@report.pdf` in the message attaches a picture, a PDF or an Office file whole. A pasted
   path to such a file (a file dragged onto the terminal) becomes `@path` inside the
   project, and goes to the tray outside it.
+- **Ctrl+V** pastes from the system clipboard, which a terminal's own paste cannot carry
+  anything but text from (a bracketed paste that comes empty reads it too). Files copied
+  in the Finder or a file manager attach as a drop does; an image with no text, such as a
+  screenshot, is kept as a PNG under `<cache>/paste` and goes to the tray as "Pasted
+  image"; text is typed in. A pasted name or path of a file copied in the Finder attaches
+  that file. The empty message box says `Ctrl+V pastes an image` where it fits, and the
+  help (F1) lists it. On macOS the clipboard is read through AppKit (PNG, JPEG, and TIFF
+  made PNG); elsewhere image data only, on X11 under Linux (not Wayland). The apps'
+  terminal view does not read the clipboard itself: there Ctrl+V says so, and the app's
+  own paste keys paste text.
 - A file marked `!` needs a choice, and Enter does not send while it is there: the status
   line names the ways out ("Choose how to send scan.pdf: /attach scan.pdf --pages 1-8, or
   /detach 3").

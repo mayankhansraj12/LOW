@@ -12,6 +12,10 @@ All notable changes to LOW are documented here. The format follows
   about handles, attached files and citing the pages it reads, and tool results start
   with their handle, so the first request of each conversation after you upgrade misses
   the prompt cache once.
+- **The terminal loads a local model on the first message**, as the apps do: `low` and
+  `low --resume` open at once, the status line says "Not loaded · the model loads when
+  you send a message", and the load shows its stage and time left. `/app` hands a loaded
+  model to the app, which does not load it again. `low -p` still loads it at once.
 - **New sessions are drafts.** New session opens a view ready to type in and saves
   nothing until the first message, command or turn; leaving it before that discards it,
   and New session on such a draft only shows it again. Sessions saved by earlier versions
@@ -177,6 +181,16 @@ All notable changes to LOW are documented here. The format follows
   "fn main" on docs.rs…"; each further search adds its own row. Done, the row becomes the
   step it stays, in place. In both apps, the terminal and `low -p` (on stderr); the
   status line reads "Searching the web". Nothing sent back to the provider changes.
+- **A command menu, and commands checked as you type.** `/` at the start of a message in
+  the terminal opens a menu of the commands above the message box (↑ ↓ choose, Tab or
+  Enter put one in, Enter on a name typed in full runs it, Esc closes it), as the apps'
+  composers have. In all three, a known command is drawn in the accent colour and an
+  unknown one in the warning colour with "No command /xyz · Tab to see them"; Enter keeps
+  an unknown command in the box instead of sending it, Tab lists every command, and `//`
+  sends the text as a message ([tui.md](docs/tui.md#the-command-menu)).
+- **Paste an image or copied files.** Ctrl+V in the terminal reads the system clipboard:
+  files copied in the Finder or a file manager attach, a screenshot goes to the tray as
+  "Pasted image", and text is typed in. ⌘V or Ctrl+V does the same in both apps.
 - **One way of working, and your own profiles.** LOW works the same for every task: one
   built-in profile with every tool (web search and sub-agents included) that starts in
   your default mode, and nothing to choose in the apps. Sessions, configs and
@@ -537,6 +551,11 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **Pasting a screenshot did nothing.** The Mac composer enabled Paste only for text, and
+  the egui app read only TIFF images on macOS, so a PNG on the clipboard pasted nothing;
+  both now paste PNG and TIFF images and copied files.
+- **The terminal could stop a local model in the middle of a turn** when its idle timer ran
+  out; it now stops one only between turns.
 - **The transcript lost its place when the inspector opened or closed** in the egui app:
   it jumped to the top, the "Jump to latest" pill came in, and the window kept drawing
   frames for a moment after it should have been still. Its scroll state now keeps its id

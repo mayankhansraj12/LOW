@@ -107,6 +107,15 @@ time; starting a second hands its request to the first.
 `--version`, and `--self-test` (opens a window with a scripted session, prints
 measurements as JSON and exits; see [app-perf.md](app-perf.md)).
 
+## Commands in the message box
+
+`/` at the start of a message lists the commands, as in the terminal
+([tui.md](tui.md#the-command-menu)); Enter on a command typed in full runs it. The
+command a message starts with is drawn in the accent colour when it exists and in the
+warning colour when it does not, with "No command /xyz · Tab to see them" in the status
+line. Enter then keeps the message in the box instead of sending it, Tab lists every
+command, and a message that starts with `//` goes as text.
+
 ## Attached files
 
 Both apps attach files the same way ([attachments.md](attachments.md) has what each kind
@@ -114,7 +123,9 @@ becomes and what it costs):
 
 - **Attach files…** in the add menu (`+`) under the message box, ⇧⌘I on a Mac or
   Ctrl+Shift+I on Windows and Linux; or drop files on the chat, or paste them (a pasted
-  picture is "Pasted image").
+  picture is "Pasted image"). ⌘V or Ctrl+V pastes files copied in the Finder or a file
+  manager as attachments, and a screenshot or other image with no text (PNG or TIFF) as a
+  picture; text pastes as text.
 - The tray above the message box shows each file with what it will cost, and the status
   line the total. A file that cannot go as it is waits with a row of choices under it
   ("Choose another model", "Send as text", some of its pages), and Send waits too.
