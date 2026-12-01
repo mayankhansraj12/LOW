@@ -1,9 +1,10 @@
-//! The effects the seam brought across, against a real host in a temporary home.
+//! Settings' loads and scoped writes and the terminal's own reads, against a real host
+//! in a temporary home.
 
 use low_core::config::Paths;
 use low_core::host::{Host, HostConfig};
 use low_fx::Executor;
-use low_view::app::settings::{Scope, SettingsEffect, SettingsJob, SettingsOutcome};
+use low_view::app::settings::{Scope, SettingsEffect, SettingsOutcome};
 use low_view::app::{AppAction, Effect, Outcome, TerminalEffect, TerminalOutcome};
 use serde_json::json;
 use std::path::PathBuf;
@@ -115,17 +116,5 @@ async fn settings_load_and_write_through_the_host() {
     };
     assert!(files.iter().all(|f| f.tokens.is_none()), "{files:?}");
 
-    // What is not brought across yet says so.
-    let o = fx.run(Effect::Settings(SettingsEffect::TestKey(
-        "anthropic".into(),
-    )));
-    assert!(
-        matches!(
-            o,
-            Some(Outcome::Settings(SettingsOutcome::JobFailed { job: SettingsJob::KeyTest(ref p), ref error }))
-                if p == "anthropic" && error == low_fx::NOT_BUILT
-        ),
-        "{o:?}"
-    );
     let _ = std::fs::remove_dir_all(&home);
 }

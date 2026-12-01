@@ -2,12 +2,71 @@
 
 use crate::Env;
 use low_core::config::Paths;
+use low_core::config::ProviderType;
 use low_core::settings::{self, KeyOrigin};
+use low_types::JobSpec;
 use low_view::app::settings::{
-    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsOutcome,
+    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob,
+    SettingsOutcome,
 };
-use low_view::app::{Effect, Outcome};
+use low_view::app::{ApiKey, CloudProvider, Effect, Outcome};
 use std::path::PathBuf;
+
+/// The kind of provider onboarding's choice is.
+pub(crate) fn cloud_kind(p: CloudProvider) -> ProviderType {
+    match p {
+        CloudProvider::ChatGpt => ProviderType::Chatgpt,
+        CloudProvider::Anthropic => ProviderType::Anthropic,
+        CloudProvider::OpenAi => ProviderType::Openai,
+        CloudProvider::OpenRouter => ProviderType::Openrouter,
+    }
+}
+
+/// Check the key the host finds for a provider, as a job. The key goes to the job only:
+/// it is never in an outcome, an event or a log.
+pub(crate) fn test_key(env: &Env, provider: String) -> Outcome {
+    let cfg = env.host.config();
+    let kind = settings::provider_kind(&cfg, &provider);
+    let var = cfg
+        .providers
+        .get(&provider)
+        .and_then(|p| p.api_key_env.clone());
+    let job = SettingsJob::KeyTest(provider.clone());
+    Outcome::Settings(match env.keys.lookup(&provider, kind, var.as_deref()) {
+        Some((key, _)) => SettingsOutcome::JobStarted {
+            id: env.host.start_job(JobSpec::ValidateKey {
+                provider,
+                key: key.expose().to_string(),
+            }),
+            job,
+        },
+        None => SettingsOutcome::JobFailed {
+            job,
+            error: "No key is saved for this provider.".into(),
+        },
+    })
+}
+
+/// Save a key: the keychain when there is one, otherwise the private credentials file.
+fn store_key(env: &Env, provider: &str, key: &ApiKey) -> Result<(), String> {
+    env.keys
+        .save(provider, key.trimmed())
+        .map(|_| ())
+        .map_err(|e| format!("Could not save the key: {e}"))
+}
+
+/// `[providers.<name>]` for an OpenAI-compatible server, and its key if it needs one.
+fn add_provider(env: &Env, name: &str, base_url: &str, key: Option<&ApiKey>) -> Result<(), String> {
+    low_core::setup::add_compatible_provider(
+        env.host.paths(),
+        &env.keys,
+        name,
+        base_url,
+        key.map(ApiKey::trimmed),
+    )
+    .map(|_| ())
+    .map_err(|e| format!("{e:#}"))
+}
 
 /// Where each provider's key comes from, never the key.
 pub(crate) fn key_rows(
@@ -193,6 +252,59 @@ pub(crate) fn write(env: &Env, effect: Effect) -> Option<Outcome> {
             let result = reload(result).map(|()| settings::layers(paths, project));
             SettingsOutcome::SavedIn { scope, key, result }
         }
+        Effect::Settings(E::SetKeys { action, chords }) => {
+            let result = match low_view::keymap::Action::from_name(&action) {
+                None => Err(format!("No action is named {action}.")),
+                Some(_) => {
+                    settings::set_keys(paths, &action, chords.as_deref()).map_err(|e| e.to_string())
+                }
+            };
+            let result = reload(result);
+            let value = serde_json::to_value(&host.config().keys).unwrap_or_default();
+            SettingsOutcome::Saved {
+                key: "keys".into(),
+                value,
+                result,
+            }
+        }
+        Effect::Settings(E::SaveKey { provider, key }) => {
+            let result =
+                settings::check_provider(&provider).and_then(|()| store_key(env, &provider, &key));
+            SettingsOutcome::KeySaved { provider, result }
+        }
+        Effect::Settings(E::RemoveKey(provider)) => {
+            let result = settings::check_provider(&provider).and_then(|()| {
+                env.keys
+                    .remove(&provider)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
+            SettingsOutcome::KeyRemoved { provider, result }
+        }
+        Effect::Settings(E::SaveServer {
+            name,
+            address,
+            key,
+            new,
+        }) => {
+            let result = if new {
+                add_provider(env, &name, &address, key.as_ref())
+            } else {
+                settings::set(
+                    paths,
+                    &format!("providers.{name}.base_url"),
+                    toml::Value::String(address),
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|()| match &key {
+                    Some(k) => store_key(env, &name, k),
+                    None => Ok(()),
+                })
+            };
+            let result =
+                reload(result).map(|()| serde_json::to_value(host.config()).unwrap_or_default());
+            SettingsOutcome::ServerSaved { name, result }
+        }
         Effect::Settings(E::Prefs {
             theme,
             show_thinking,
@@ -209,7 +321,68 @@ pub(crate) fn write(env: &Env, effect: Effect) -> Option<Outcome> {
                 });
             SettingsOutcome::Prefs(result)
         }
-        _ => return None,
+        other => return write_setup(env, other),
     };
     Some(Outcome::Settings(o))
+}
+
+/// Onboarding's and the model manager's writes to config.toml and the keys.
+fn write_setup(env: &Env, effect: Effect) -> Option<Outcome> {
+    let host = &env.host;
+    let paths = host.paths();
+    let reload =
+        |r: Result<(), String>| r.and_then(|()| host.reload_config().map_err(|e| e.to_string()));
+    Some(match effect {
+        Effect::StoreKey { provider, key } => Outcome::KeyStored(store_key(env, &provider, &key)),
+        Effect::AddProvider {
+            name,
+            base_url,
+            key,
+        } => Outcome::ProviderAdded(reload(add_provider(env, &name, &base_url, key.as_ref()))),
+        Effect::AddLocalModel(path) => {
+            let r = low_core::setup::add_local_file(paths, &path).map_err(|e| format!("{e:#}"));
+            if r.is_ok() {
+                let _ = host.reload_config();
+            }
+            Outcome::LocalAdded(r)
+        }
+        Effect::SetDefaultModel(model) => Outcome::DefaultModelSet(
+            reload(low_core::setup::set_default_model(paths, &model).map_err(|e| e.to_string()))
+                .map(|()| model),
+        ),
+        Effect::SetServerBinary(path) => Outcome::ServerBinarySet(reload(
+            low_core::setup::set_server_binary(paths, &path).map_err(|e| format!("{e:#}")),
+        )),
+        Effect::SetDefaultMode(mode) => Outcome::DefaultModeSet(reload(
+            low_core::config::edit::set_string(
+                paths,
+                Some("permissions"),
+                "default_mode",
+                mode.as_str(),
+            )
+            .map_err(|e| e.to_string()),
+        )),
+        Effect::SetModelWindow {
+            provider,
+            model,
+            tokens,
+        } => Outcome::ProviderAdded(reload(
+            low_core::setup::set_model_window(paths, &provider, &model, tokens)
+                .map_err(|e| e.to_string()),
+        )),
+        Effect::ChangeLocalModel { model, change } => {
+            use low_view::app::LocalModelChange;
+            let (key, value) = match change {
+                LocalModelChange::Context(ctx) => ("ctx", toml::Value::Integer(ctx.into())),
+                LocalModelChange::KvCache(kv) => ("kv", toml::Value::String(kv)),
+            };
+            let written = settings::set_local_model(paths, &model, key, Some(value))
+                .map_err(|e| e.to_string());
+            Outcome::LocalModelChanged {
+                result: reload(written),
+                model,
+            }
+        }
+        _ => return None,
+    })
 }
