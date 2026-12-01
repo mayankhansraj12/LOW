@@ -1,0 +1,24 @@
+# The terminal's Settings › General (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+heading This terminal
+menu-button Plain low opens
+toggle The wheel scrolls the chat
+menu-button Launch animation
+heading Tools
+toggle Let cloud models search the web
+heading Attached files
+menu-button Image detail
+menu-button PDFs
+toggle Remove location and camera details from images
+text-field Largest file
+text-field Remove unused files after
+text Storage
+  button Clean up…
+heading Usage history
+toggle Keep the usage history
+button Open Usage
+heading The low command
+text The low command
+heading Updates
+button Check now

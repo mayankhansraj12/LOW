@@ -24,6 +24,7 @@ mod reduce;
 pub mod review;
 mod rows;
 pub mod settings;
+pub mod terminal;
 pub mod trust;
 pub mod usage;
 

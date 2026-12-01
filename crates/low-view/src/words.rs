@@ -1,0 +1,378 @@
+//! Words more than one interface says (plan-tui-settings 4.2 to 4.4).
+//!
+//! [`SHARED`] holds what both apps already say, each in its own code, moved here unchanged
+//! so the terminal reads the same words; `tests/fixtures/ui/words.json` lists them for the
+//! Mac to check later. [`NEW`] holds the words the terminal's settings area adds;
+//! `tests/fixtures/ui/settings-terminal.json` lists them, so a change shows in a diff.
+//!
+//! A word with a `{name}` in it is a template: [`fill`] puts the values in.
+
+/// Put `values` into `template`'s `{name}`s: `fill(TRUST, &[("name", "api")])`.
+pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = template.to_string();
+    for (name, value) in values {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
+}
+
+macro_rules! words {
+    ($table:ident: $($(#[$m:meta])* $name:ident = $text:expr;)*) => {
+        $( $(#[$m])* pub const $name: &str = $text; )*
+        /// Every word of this group, by its name.
+        pub const $table: &[(&str, &str)] = &[$((stringify!($name), $name)),*];
+    };
+}
+
+// ---------------------------------------------------------------------------------------
+// 4.2: what both apps say, moved here unchanged
+// ---------------------------------------------------------------------------------------
+
+words! { SHARED:
+    // The sandbox's status line.
+    SANDBOX_NOT_CHECKED = "Not checked yet";
+    SANDBOX_OFF = "Off";
+    SANDBOX_CHECKING = "Checking";
+    SANDBOX_VERIFIED = "Verified";
+    SANDBOX_FAILED = "The check failed";
+    SANDBOX_UNAVAILABLE = "Not available on this computer";
+    CHECKED_WHEN = "checked {when}";
+    PROBE_PASSED = "Passed · {name}";
+    PROBE_FAILED = "Failed · {name} ({detail})";
+    CHECK_AGAIN = "Check again";
+    CHECKING = "Checking…";
+    DETAILS = "Details";
+    // Attached files' storage.
+    STORAGE = "{size} in {files} files · {unused} are in no chat";
+    CLEAN_UP = "Clean up…";
+    NO_FILE_UNUSED = "No file is unused.";
+    CLEAN_UP_QUESTION = "Remove {n} files that no chat uses ({size})?";
+    // The dialogs.
+    TRUST = "Trust {name}?";
+    TRUST_DETAIL = "The project's own rules and commands will apply.";
+    REMOVE_PROJECT = "Remove {name} from LOW?";
+    REMOVE_PROJECT_DETAIL = "The folder and its files are not touched.";
+    RESET_SHORTCUTS = "Reset all shortcuts?";
+    RESET_SHORTCUTS_DETAIL = "Every shortcut goes back to its default.";
+    REMOVE_MODEL = "Remove {id}?";
+    REMOVE_MODEL_DETAIL = "The {size} file is deleted from this computer.";
+    // Buttons.
+    CHECK_NOW = "Check now";
+    LOCATE = "Locate…";
+    OPEN = "Open";
+    OPEN_THEMES_FOLDER = "Open the themes folder";
+    OPEN_CONFIG = "Open config.toml";
+    OPEN_MODEL_MANAGER = "Open the model manager";
+    ADD_FOLDER = "Add a folder…";
+    ADD_PROJECT = "Add a project…";
+    ADD_KEY = "Add key";
+    REPLACE_KEY = "Replace key";
+    TEST = "Test";
+    TESTING = "Testing…";
+    MODELS = "Models";
+    USAGE_THIS_MONTH = "Usage this month";
+    REMOVE = "Remove…";
+    REFRESH = "Refresh";
+    RETRY = "Retry";
+    EDIT = "Edit";
+    SAVE = "Save";
+    SAVE_AND_TEST = "Save and test";
+    CANCEL = "Cancel";
+    SET_KEY = "Set key…";
+    REMOVE_KEY = "Remove key";
+    REFRESH_TOOLS = "Refresh tools";
+    ENABLED = "Enabled";
+    SHOW_LOG = "Show log";
+    HIDE_LOG = "Hide log";
+    // Adding a provider.
+    ADD_PROVIDER = "Add a provider";
+    TILE_CHATGPT = "ChatGPT plan";
+    TILE_ANTHROPIC = "Anthropic key";
+    TILE_OPENAI = "OpenAI key";
+    TILE_OPENROUTER = "OpenRouter";
+    TILE_SERVER = "A server I run";
+    SERVER_NAME = "Name";
+    SERVER_NAME_PLACEHOLDER = "lab";
+    SERVER_ADDRESS = "Address";
+    SERVER_ADDRESS_PLACEHOLDER = "http://10.0.0.5:8000/v1";
+    SERVER_KEY = "API key (optional)";
+    // Facts.
+    INSTALLED_AT = "Installed at {path}";
+    HF_TOKEN_SET = "HF_TOKEN is set in your environment";
+    HF_TOKEN_UNSET = "Not set. Only gated repositories need it.";
+    NOT_FOUND = "not found";
+    THEMES_FOLDER = "The themes folder";
+    SESSIONS = "Sessions";
+    LOGS = "Logs";
+    CREDENTIALS_NEVER_OPENED = "The credentials file is never opened from here.";
+    ENGINE_RUNNING = "Running";
+    ENGINE_INSIDE = "The engine runs inside LOW; it restarts with LOW.";
+    COPY_DIAGNOSTICS = "Copy diagnostics";
+    RUN_SETUP_AGAIN = "Run setup again";
+    DOCUMENTATION = "Documentation";
+    SOURCE = "Source";
+    REPORT_PROBLEM = "Report a problem";
+    LICENCES_NOTE = "The licences of the components bundled with LOW are not listed here yet; each crate's licence is in its own repository.";
+    // Skills.
+    SKILLS = "Skills";
+    SKILL_YOURS = "Yours · {description}";
+    SKILL_PROJECT = "This project's · {description}";
+    SKILL_OFF_NOTE = "A skill that is off is left out of new sessions.";
+    SKILLS_EMPTY = "No skills yet. A skill is a folder with a SKILL.md in ~/.config/low/skills, or in a trusted project's .low/skills.";
+    // Projects.
+    NOT_DECIDED = "Not decided yet";
+    SHOW_IN_FILE_MANAGER = "Show in the file manager";
+    REMOVE_FROM_LOW = "Remove from LOW…";
+    PINNED = "Pinned";
+    TRUSTED = "Trusted";
+    PROJECT_NAME = "Project name";
+    NO_PROJECTS = "No projects yet.";
+    // Search and shortcuts.
+    SEARCH_SETTINGS = "Search settings";
+    SEARCH_SHORTCUTS = "Search shortcuts";
+    PRESS_KEYS = "Press keys";
+    USED_BY = "Used by {title}";
+    REPLACE = "Replace";
+    RESET_ALL = "Reset all…";
+    // The model manager.
+    RUN = "Run";
+    STOP = "Stop";
+    TRY_AGAIN = "Try again";
+    BENCHMARK = "Benchmark";
+    MAKE_DEFAULT = "Make default";
+    BROWSE_CATALOG = "Browse the catalog";
+    ADD_GGUF = "Add a .gguf file…";
+    ADD_MODEL = "Add a model";
+    HOW_TO_INSTALL = "How to install";
+    CLEAR_FINISHED = "Clear finished";
+    SHOW = "Show";
+    DOWNLOAD = "Download";
+    DOWNLOAD_SIZE = "Download {size}";
+    INSTALLED = "Installed";
+    RECOMMENDED = "Recommended";
+    SMALL = "Small";
+    CODING = "Coding";
+    VISION = "Vision";
+    NO_LOCAL_MODELS = "No local models yet";
+    NO_ACTIVITY = "No activity yet";
+    NO_MODEL_MATCHES = "No model matches";
+    LOOKING = "Looking at this computer";
+    READING_FILES = "Reading the file list";
+    CONTEXT_SIZE = "Context size";
+    SESSIONS_USING = "Sessions using this model";
+    SERVER_LOG = "Server log";
+    CLOUD = "Cloud";
+    THIS_COMPUTER = "This computer";
+    FILES_KEPT_IN = "Files are kept in {dir}.";
+    // Usage.
+    RANGE_TODAY = "Today";
+    RANGE_7_DAYS = "7 days";
+    RANGE_30_DAYS = "30 days";
+    RANGE_YEAR = "Year";
+    RANGE_ALL = "All";
+    EXPORT = "Export…";
+    EXPORT_ROWS_CSV = "Rows as CSV";
+    EXPORT_ROWS_JSON = "Rows as JSON";
+    EXPORT_REQUESTS_CSV = "Requests as CSV";
+    EXPORT_REQUESTS_JSON = "Requests as JSON";
+    PRICES = "Prices…";
+    OPEN_FOLDER = "Open folder";
+    CURRENT_PRICES = "Current prices";
+    GROUP_BY = "Group by";
+    STACK_BY = "Stack by";
+    NONE = "None";
+    WHERE_IT_WENT = "Where it went";
+    WHEN_YOU_WORK = "When you work";
+    CACHE_HEALTH = "Cache health";
+    WHAT_IS_THIS = "What is this?";
+    NOT_IN_TOTAL = "Not in the total";
+    SEE_LIMITS = "See your limits";
+    ADD_PRICE = "Add a price…";
+    COPY = "Copy";
+    SHOW_MORE = "Show more";
+    SHOW_EARLIER = "Show earlier";
+    COPY_RESUME = "Copy resume command";
+    OPEN_SESSION = "Open session";
+    BACK_TO_USAGE = "‹ Usage";
+    REQUESTS = "Requests";
+    NO_USAGE = "No usage yet";
+}
+
+// ---------------------------------------------------------------------------------------
+// 4.4: the terminal's new words
+// ---------------------------------------------------------------------------------------
+
+words! { NEW:
+    // The frame.
+    SETTINGS = "Settings";
+    MODEL_MANAGER = "Model manager";
+    USAGE = "Usage";
+    SCOPE_USER = "your settings";
+    THIS_PROJECT = "this project";
+    SCOPE_PROJECT = "this project: {name}";
+    SCOPE_LOCAL = "this project, only you";
+    WRITING_TO = "Writing to this project, only for you: {file}. Rows a project cannot hold are dimmed.";
+    YOUR_SETTINGS_ONLY = "your settings only";
+    NOT_SET_YOURS = "not set · yours: {value}";
+    PROJECT_HOLDS = "A project's settings hold only the default model and effort, permissions, context, memory, the Claude fallback, MCP servers and hooks.";
+    PROJECT_READ_ONLY = "The project's shared settings are read-only here: e opens .low/settings.toml in your editor.";
+    SET_BY_PROJECT = "set by this project";
+    UNTRUSTED = "LOW does not read this folder's settings until you trust it. Trust it in Projects.";
+    NOT_A_PROJECT = "This folder is not a project.";
+    CREATE_LOCAL = "Create .low/settings.local.toml in {name}?";
+    CREATE_LOCAL_DETAIL = "It is this computer's own, not for committing.";
+    TOO_SMALL = "Make the terminal larger for Settings (40 × 10 at least).";
+    ESC_RETURNS = "Esc returns to the chat.";
+    IN_THE_APP = "Settings are in the app: Ctrl+, opens them.";
+    NOT_BUILT = "Not built yet.";
+    // The inspector and the foot.
+    VALUE = "Value";
+    DEFAULT = "Default";
+    RANGE = "Range";
+    CHOICES = "Choices";
+    STORED_IN = "Stored in";
+    SET_BY = "Set by";
+    YOURS = "Yours";
+    APPLIES = "Applies";
+    THE_DEFAULT = "the default";
+    FROM_TO = "{n} to {m}";
+    AND_UP = "{n} and up";
+    CHANGED = "changed from the default";
+    R_RESETS = "r resets it";
+    I_MORE = "i more";
+    ALREADY_DEFAULT = "Already the default";
+    BACK_TO_DEFAULT = "{label}: back to {value} (the default)";
+    NOT_AVAILABLE = "Not available: {reason}";
+    FLAG_WINS = "started with {flag}, which wins for this run";
+    VARIABLE_SET = "{variable} is set";
+    PROJECT_WINS = "The project's value wins in this folder. Enter changes yours; s switches to this project's settings for you alone.";
+    SAVED_YOURS_PROJECT_WINS = "Saved to your settings. This project's {value} still wins here.";
+    // Problems.
+    COULD_NOT_SAVE = "Could not save: {reason}. {label} is back at {value}.";
+    WHOLE_NUMBER = "Type a whole number from {n} to {m}.";
+    WHOLE_NUMBER_UP = "Type a whole number, {n} or more.";
+    SECONDS = "Type a number of seconds, 0 or more.";
+    NO_FILE_THERE = "No file there.";
+    IS_FOLDER = "That is a folder.";
+    NOT_PROGRAM = "That is not a program you can run.";
+    NOT_FOLDER = "That is not a folder.";
+    ADDRESS = "Type the server's address, starting with http:// or https://.";
+    NOT_CHORD = "That is not a chord. Write the modifiers and a key: ctrl+shift+p.";
+    PUT_PATH = "Put {path} where the file's path goes.";
+    KEY_FROM_ENV = "This key comes from {VAR} in your environment.";
+    UNTIL_IT_READS = "Nothing can be changed here until it reads.";
+    DOES_NOT_PARSE = "{file} does not parse, so the defaults are shown: {error}.";
+    NO_MATCH = "No setting matches \"{words}\".";
+    FEWER_WORDS = "Try fewer words.";
+    MATCHES = "{n} settings match \"{words}\"";
+    ONE_MATCH = "1 setting matches \"{words}\"";
+    TYPE_A_NAME = "Type a name.";
+    // The session, from inside Settings.
+    WAITING_APPROVAL = "The session is waiting for your approval: {title}";
+    SESSION_ASKS = "The session asks: {question}";
+    TURN_FINISHED = "The turn finished";
+    TURN_FAILED = "The turn failed";
+    ONE_SESSION = "This terminal shows one session. Resume it with the command.";
+    THIS_SESSION = "This is the session in this terminal.";
+    START_IT_WITH = "Start it with: low -m {model}";
+    // Pages and groups.
+    HOOKS = "Hooks";
+    DESKTOP_APP = "Desktop app";
+    THIS_TERMINAL = "This terminal";
+    TOOLS = "Tools";
+    USAGE_HISTORY = "Usage history";
+    UPDATES = "Updates";
+    REASONING = "Reasoning";
+    MOTION = "Motion";
+    WHERE_KEYS = "Where keys are kept";
+    THIS_SESSION_GROUP = "This session";
+    ALLOW_EVERYTHING = "Allow everything";
+    LIMITS = "Limits";
+    MEMORY_HERE = "Memory files in this folder";
+    SUB_AGENTS = "Sub-agents";
+    LOOK = "Look";
+    REVIEW = "Review";
+    DRAWING = "Drawing";
+    LICENCE = "Licence";
+    SHOW_FILTER = "Show";
+    ALL = "All";
+    OPEN_USAGE = "Open Usage";
+    // Others.
+    TERMINAL_INTERFACE = "The terminal interface";
+    LOW_APP = "The LOW app";
+    SYSTEM_KEYCHAIN = "The system keychain";
+    PRIVATE_FILE = "A private file";
+    NEVER = "Never";
+    NO_LIMIT = "No limit";
+    ONLY_WHEN_CLEANING = "Only when you clean up";
+    BUILT_IN = "built in";
+    YOURS_THEME = "yours";
+    COLOURS_256 = "This terminal shows 256 colours, so the theme's colours are the nearest ones.";
+    LET_SEARCH = "Let {provider} models search the web";
+    CONFIRMED_IN = "Confirmed in {n} projects";
+    CONFIRMED_IN_ONE = "Confirmed in 1 project";
+    NOT_CONFIRMED = "Not confirmed in any project";
+    NO_PROJECT_CONFIRMED = "No project is confirmed.";
+    FORGET_CONFIRMATIONS = "Forget confirmations";
+    FORGET_QUESTION = "Forget the confirmations?";
+    FORGET_DETAIL = "Allow everything will ask again in every project.";
+    REMOVE_KEY_QUESTION = "Remove the {provider} key?";
+    REMOVE_KEY_DETAIL = "Its models leave the pickers until you add a key again.";
+    REMOVE_SERVER_QUESTION = "Remove {server}?";
+    REMOVE_SERVER_DETAIL = "Its section leaves config.toml, and its saved key goes too.";
+    STORE_FILE_QUESTION = "Keep keys in a private file?";
+    STORE_KEYCHAIN_QUESTION = "Keep keys in the system keychain?";
+    STORE_DETAIL = "Keys and sign-ins saved in the keychain are not read any more. Add them again in Providers. LOW never moves them for you.";
+    OPEN_ADDRESS = "If the page did not open, open this address on this computer:";
+    COPY_ADDRESS = "Copy the address";
+    COPIED_ADDRESS = "Copied the address";
+    SIGN_IN_WAITS = "The sign-in waits ten minutes for the browser.";
+    SELECT_WITH_MOUSE = "Select the address with the mouse: hold Shift (Option in iTerm2).";
+    EVERY_TOOL = "every tool";
+    EVERY_TURN = "every turn";
+    HOOK_BEFORE = "Runs before the call's permission check. Exit code 2 blocks the call.";
+    HOOK_AFTER = "Runs after the call. Exit code 2 adds what it printed to the result.";
+    HOOK_STOP = "Runs when a turn ends.";
+    HOOKS_INTRO = "Commands LOW runs before and after tool calls and when a turn ends.";
+    HOOKS_EMPTY = "No hooks yet. Add one to config.toml, for example:";
+    HOOKS_FOOT = "Add or change hooks in config.toml. See docs/hooks.md.";
+    HOOK_BEFORE_GROUP = "Before a tool call";
+    HOOK_AFTER_GROUP = "After a tool call";
+    HOOK_STOP_GROUP = "When a turn ends";
+    SKILLS_INTRO = "The model loads a skill when a task matches it.";
+    OPEN_SKILLS_FOLDER = "Open the skills folder";
+    TYPE_A_CHORD = "Type a chord";
+    NO_COMMAND_KEY = "A terminal never sends Command, so this key works in the app only.";
+    CHORD_MAY_NOT_ARRIVE = "Many terminals do not send this chord.";
+    NOT_THERE = "not there";
+    THIS_FOLDER = "this folder";
+    FOLDER_MISSING = "the folder is missing";
+    PINNED_NOTE = "Pinned projects come first in the app's sidebar.";
+    VIEW = "View";
+    SETUP_NOTE = "Asks the setup questions here, then comes back.";
+    NO_SESSION = "No session is open here.";
+    EGUI_ONLY = "The egui app only.";
+    AUTOMATIC = "Automatic";
+    USE_IT = "use it";
+    HIDDEN_BY_YOURS = "Hidden by your server of the same name.";
+    TRUST_FIRST = "Trust the project first.";
+    TRUST_AGAIN = "The project's commands run once you trust it again (Projects).";
+    DESKTOP_INTRO = "These apply in the LOW app, not in this terminal. They are kept in the same config.toml.";
+    EDITOR_PLACEHOLDER = "the system's default";
+    USE_IN_THIS_SESSION = "Use in this session";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_fill_and_names_are_unique() {
+        assert_eq!(fill(TRUST, &[("name", "api")]), "Trust api?");
+        let mut names: Vec<&str> = SHARED.iter().chain(NEW).map(|(n, _)| *n).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
+}

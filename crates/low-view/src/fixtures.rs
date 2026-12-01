@@ -1475,6 +1475,7 @@ mod tests {
             Control::Path => json!({"kind": "path"}),
             Control::Fact => json!({"kind": "fact"}),
             Control::Actions => json!({"kind": "actions"}),
+            Control::Text { placeholder } => json!({"kind": "text", "placeholder": placeholder}),
         };
         let store = |s: Store| match s {
             Store::Config(k) => json!({"config": k}),

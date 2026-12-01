@@ -1,0 +1,1310 @@
+{
+  "about": "The terminal's settings area (plan-tui-settings 5.2): its navigation and each page's layout (a slot is a row id, or + and the page's own item), the rows only the terminal has, where every row shows and when a change of it applies, and the terminal's new words. Written by low_view's settings_terminal_json test (LOW_BLESS=1).",
+  "applies": {
+    "app": {
+      "saved": null,
+      "words": "in the LOW app"
+    },
+    "new_sessions": {
+      "saved": "Saved. It applies to sessions opened afterwards, not to this one.",
+      "words": "to sessions opened afterwards"
+    },
+    "next_context": {
+      "saved": "Saved. It applies from this session's next context: a compaction, /clear or a change of model.",
+      "words": "from a session's next context"
+    },
+    "next_load": {
+      "saved": "Saved. It applies the next time a model loads.",
+      "words": "the next time a model loads"
+    },
+    "now": {
+      "saved": null,
+      "words": "now"
+    },
+    "restart": {
+      "saved": "Saved. It takes effect when LOW restarts.",
+      "words": "when LOW restarts"
+    }
+  },
+  "nav": [
+    {
+      "layout": [
+        {
+          "heading": "This terminal",
+          "slots": [
+            "ui.frontend",
+            "ui.mouse",
+            "ui.intro"
+          ]
+        },
+        {
+          "heading": "Tools",
+          "slots": [
+            "tools.web_search"
+          ]
+        },
+        {
+          "heading": "Attached files",
+          "slots": [
+            "attachments.image_detail",
+            "attachments.pdf",
+            "attachments.strip_metadata",
+            "attachments.max_file_mb",
+            "attachments.keep_days",
+            "attachments.storage"
+          ]
+        },
+        {
+          "heading": "Usage history",
+          "slots": [
+            "usage.record",
+            "+open-usage"
+          ]
+        },
+        {
+          "heading": "The low command",
+          "slots": [
+            "general.low_command"
+          ]
+        },
+        {
+          "heading": "Updates",
+          "slots": [
+            "app.check_updates"
+          ]
+        }
+      ],
+      "slug": "general",
+      "title": "General"
+    },
+    {
+      "layout": [
+        {
+          "heading": "Theme",
+          "slots": [
+            "theme",
+            "+themes-folder"
+          ]
+        },
+        {
+          "heading": "Reasoning",
+          "slots": [
+            "show_thinking",
+            "ui.reasoning"
+          ]
+        },
+        {
+          "heading": "Motion",
+          "slots": [
+            "app.reduce_motion"
+          ]
+        }
+      ],
+      "slug": "appearance",
+      "title": "Appearance"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+intro",
+            "+providers",
+            "+add-provider"
+          ]
+        },
+        {
+          "heading": "Defaults",
+          "slots": [
+            "default_model",
+            "default_effort"
+          ]
+        },
+        {
+          "heading": "Where keys are kept",
+          "slots": [
+            "secrets.store"
+          ]
+        },
+        {
+          "heading": null,
+          "slots": [
+            "+saved-in-place"
+          ]
+        }
+      ],
+      "slug": "providers",
+      "title": "Providers"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "local.server_binary",
+            "local.keep_alive",
+            "local.idle_minutes",
+            "local.port",
+            "local.gpu_headroom_mib",
+            "local.models_folder",
+            "local.hf_token",
+            "+open-manager"
+          ]
+        }
+      ],
+      "slug": "local-models",
+      "title": "Local models"
+    },
+    {
+      "layout": [
+        {
+          "heading": "This session",
+          "slots": [
+            "+session-mode"
+          ]
+        },
+        {
+          "heading": "Default mode",
+          "slots": [
+            "permissions.default_mode"
+          ]
+        },
+        {
+          "heading": "Sandbox",
+          "slots": [
+            "sandbox.enabled",
+            "sandbox.network",
+            "sandbox.status"
+          ]
+        },
+        {
+          "heading": "Rules",
+          "slots": [
+            "+rules-help",
+            "permissions.allow",
+            "permissions.ask",
+            "permissions.deny"
+          ]
+        },
+        {
+          "heading": "Folders LOW may also write to",
+          "slots": [
+            "permissions.add_dirs"
+          ]
+        },
+        {
+          "heading": "Allow everything",
+          "slots": [
+            "+allow-everything"
+          ]
+        },
+        {
+          "heading": "Always protected",
+          "slots": [
+            "permissions.protected"
+          ]
+        }
+      ],
+      "slug": "permissions",
+      "title": "Permissions"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+intro",
+            "+servers-of",
+            "+servers"
+          ]
+        },
+        {
+          "heading": "Limits",
+          "slots": [
+            "mcp.max_tools_full",
+            "mcp.max_tokens_full",
+            "mcp.max_tools_lean",
+            "mcp.max_tokens_lean",
+            "mcp.idle_minutes"
+          ]
+        },
+        {
+          "heading": null,
+          "slots": [
+            "+foot"
+          ]
+        }
+      ],
+      "slug": "mcp-servers",
+      "title": "MCP servers"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+intro",
+            "+hooks",
+            "+foot"
+          ]
+        }
+      ],
+      "slug": "hooks",
+      "title": "Hooks"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+intro",
+            "+skills",
+            "+foot"
+          ]
+        }
+      ],
+      "slug": "skills",
+      "title": "Skills"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+search",
+            "+show",
+            "+shortcuts",
+            "+reset-all"
+          ]
+        }
+      ],
+      "slug": "keybindings",
+      "title": "Keybindings"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "context.auto_compact",
+            "context.warn_pct",
+            "context.compact_pct_local",
+            "context.compact_pct_cloud",
+            "context.max_read_secs_per_result",
+            "context.cloud_result_cap",
+            "context.cloud_max_tokens"
+          ]
+        },
+        {
+          "heading": "Memory files",
+          "slots": [
+            "memory.files",
+            "memory.budget_local",
+            "memory.budget_cloud"
+          ]
+        },
+        {
+          "heading": "Memory files in this folder",
+          "slots": [
+            "+memory-here"
+          ]
+        },
+        {
+          "heading": "Prompt cache",
+          "slots": [
+            "cache.stable_ttl",
+            "cache.tail_ttl"
+          ]
+        },
+        {
+          "heading": null,
+          "slots": [
+            "agent.narrate"
+          ]
+        }
+      ],
+      "slug": "context",
+      "title": "Context"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+projects",
+            "+add-project"
+          ]
+        }
+      ],
+      "slug": "projects",
+      "title": "Projects"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+intro"
+          ]
+        },
+        {
+          "heading": "Start",
+          "slots": [
+            "app.default_view",
+            "app.on_start",
+            "app.send_key"
+          ]
+        },
+        {
+          "heading": "Notifications",
+          "slots": [
+            "app.notify.finished",
+            "app.notify.needs_user",
+            "app.notify.failed",
+            "app.notify.downloads",
+            "app.notify.background_only",
+            "app.notify.sound"
+          ]
+        },
+        {
+          "heading": "Look",
+          "slots": [
+            "ui.follow_system",
+            "ui.theme_light",
+            "ui.theme_dark",
+            "app.density",
+            "app.text_scale",
+            "app.wide_transcript",
+            "app.tool_steps",
+            "app.wrap_code",
+            "app.motion",
+            "app.intro",
+            "app.low_memory"
+          ]
+        },
+        {
+          "heading": "Review",
+          "slots": [
+            "app.editor"
+          ]
+        },
+        {
+          "heading": "Drawing",
+          "slots": [
+            "advanced.renderer"
+          ]
+        }
+      ],
+      "slug": "desktop-app",
+      "title": "Desktop app"
+    },
+    {
+      "layout": [
+        {
+          "heading": "Files",
+          "slots": [
+            "advanced.files"
+          ]
+        },
+        {
+          "heading": "Engine",
+          "slots": [
+            "advanced.engine",
+            "anthropic.fallbacks"
+          ]
+        },
+        {
+          "heading": "Sub-agents",
+          "slots": [
+            "agents.enabled",
+            "agents.local",
+            "agents.max_steps",
+            "agents.timeout_secs",
+            "agents.max_tokens",
+            "agents.tools"
+          ]
+        },
+        {
+          "heading": "Diagnostics",
+          "slots": [
+            "advanced.diagnostics"
+          ]
+        },
+        {
+          "heading": "Setup",
+          "slots": [
+            "advanced.setup"
+          ]
+        }
+      ],
+      "slug": "advanced",
+      "title": "Advanced"
+    },
+    {
+      "layout": [
+        {
+          "heading": null,
+          "slots": [
+            "+mark",
+            "about.version",
+            "about.updates",
+            "about.license",
+            "about.links",
+            "about.privacy",
+            "about.licences"
+          ]
+        }
+      ],
+      "slug": "about",
+      "title": "About"
+    },
+    {
+      "layout": [],
+      "slug": "model-manager",
+      "title": "Model manager"
+    },
+    {
+      "layout": [],
+      "slug": "usage",
+      "title": "Usage"
+    }
+  ],
+  "rows": {
+    "about.licences": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "about.license": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "about.links": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "about.privacy": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "about.updates": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "about.version": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "advanced.diagnostics": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "advanced.engine": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "advanced.files": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "advanced.renderer": {
+      "applies": "restart",
+      "shows": "apps"
+    },
+    "advanced.setup": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "agent.narrate": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "agents.enabled": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "agents.local": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "agents.max_steps": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "agents.max_tokens": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "agents.timeout_secs": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "agents.tools": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "anthropic.fallbacks": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "app.check_updates": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "app.default_view": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.density": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.editor": {
+      "applies": "app",
+      "shows": "terminal"
+    },
+    "app.intro": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.low_memory": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.motion": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.background_only": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.downloads": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.failed": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.finished": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.needs_user": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.notify.sound": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.on_start": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.reduce_motion": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "app.send_key": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.text_scale": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.tool_steps": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.wide_transcript": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "app.wrap_code": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "attachments.image_detail": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "attachments.keep_days": {
+      "applies": "new_sessions",
+      "shows": "terminal"
+    },
+    "attachments.max_file_mb": {
+      "applies": "new_sessions",
+      "shows": "terminal"
+    },
+    "attachments.pdf": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "attachments.storage": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "attachments.strip_metadata": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "cache.stable_ttl": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "cache.tail_ttl": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "context.auto_compact": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "context.cloud_max_tokens": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "context.cloud_result_cap": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "context.compact_pct_cloud": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "context.compact_pct_local": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "context.max_read_secs_per_result": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "context.warn_pct": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "default_effort": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "default_model": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "general.low_command": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "local.gpu_headroom_mib": {
+      "applies": "next_load",
+      "shows": "all"
+    },
+    "local.hf_token": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "local.idle_minutes": {
+      "applies": "next_load",
+      "shows": "terminal"
+    },
+    "local.keep_alive": {
+      "applies": "next_load",
+      "shows": "all"
+    },
+    "local.models_folder": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "local.port": {
+      "applies": "next_load",
+      "shows": "all"
+    },
+    "local.server_binary": {
+      "applies": "next_load",
+      "shows": "all"
+    },
+    "mcp.idle_minutes": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "mcp.max_tokens_full": {
+      "applies": "next_context",
+      "shows": "terminal"
+    },
+    "mcp.max_tokens_lean": {
+      "applies": "next_context",
+      "shows": "terminal"
+    },
+    "mcp.max_tools_full": {
+      "applies": "next_context",
+      "shows": "terminal"
+    },
+    "mcp.max_tools_lean": {
+      "applies": "next_context",
+      "shows": "terminal"
+    },
+    "memory.budget_cloud": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "memory.budget_local": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "memory.files": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "permissions.add_dirs": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "permissions.allow": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "permissions.ask": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "permissions.default_mode": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "permissions.deny": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "permissions.protected": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "sandbox.enabled": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "sandbox.network": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "sandbox.status": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "secrets.store": {
+      "applies": "restart",
+      "shows": "terminal"
+    },
+    "show_thinking": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "theme": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "tools.web_search": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "ui.follow_system": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "ui.frontend": {
+      "applies": "restart",
+      "shows": "terminal"
+    },
+    "ui.intro": {
+      "applies": "restart",
+      "shows": "terminal"
+    },
+    "ui.mouse": {
+      "applies": "now",
+      "shows": "terminal"
+    },
+    "ui.reasoning": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "ui.theme_dark": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "ui.theme_light": {
+      "applies": "app",
+      "shows": "apps"
+    },
+    "usage.record": {
+      "applies": "now",
+      "shows": "terminal"
+    }
+  },
+  "rows_terminal": [
+    {
+      "applies": "restart",
+      "control": {
+        "choices": [
+          {
+            "label": "The terminal interface",
+            "value": "tui"
+          },
+          {
+            "label": "The LOW app",
+            "value": "gui"
+          }
+        ],
+        "kind": "choice"
+      },
+      "default": "tui",
+      "detail": "What low with no command starts. low tui and low app always open their own.",
+      "id": "ui.frontend",
+      "key": "ui.frontend",
+      "label": "Plain low opens",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "detail": "Off: the terminal selects text, and PgUp and PgDn scroll the chat. /mouse switches it for one run.",
+      "id": "ui.mouse",
+      "key": "ui.mouse",
+      "label": "The wheel scrolls the chat",
+      "shows": "terminal"
+    },
+    {
+      "applies": "restart",
+      "control": {
+        "choices": [
+          {
+            "label": "Once",
+            "value": "once"
+          },
+          {
+            "label": "Every launch",
+            "value": "always"
+          },
+          {
+            "label": "Never",
+            "value": "never"
+          }
+        ],
+        "kind": "choice"
+      },
+      "default": "once",
+      "detail": "The mark assembles when low starts: once for each LOW version, every time, or never.",
+      "id": "ui.intro",
+      "key": "ui.intro",
+      "label": "Launch animation",
+      "shows": "terminal"
+    },
+    {
+      "applies": "new_sessions",
+      "control": {
+        "kind": "number",
+        "max": 1024,
+        "min": 1,
+        "unit": "MB"
+      },
+      "default": 30,
+      "detail": "The largest file LOW attaches.",
+      "id": "attachments.max_file_mb",
+      "key": "attachments.max_file_mb",
+      "label": "Largest file",
+      "shows": "terminal"
+    },
+    {
+      "applies": "new_sessions",
+      "control": {
+        "kind": "number",
+        "max": 3650,
+        "min": 0,
+        "unit": "days"
+      },
+      "default": 7,
+      "detail": "Files no chat uses are removed after this long, once a day while LOW is idle.",
+      "id": "attachments.keep_days",
+      "key": "attachments.keep_days",
+      "label": "Remove unused files after",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "detail": "Every request's tokens and cost, kept on this computer. Off: the history stops; each session's own log still keeps its requests.",
+      "id": "usage.record",
+      "key": "usage.record",
+      "label": "Keep the usage history",
+      "shows": "terminal"
+    },
+    {
+      "applies": "restart",
+      "control": {
+        "choices": [
+          {
+            "label": "The system keychain",
+            "value": "keychain"
+          },
+          {
+            "label": "A private file",
+            "value": "file"
+          }
+        ],
+        "kind": "choice"
+      },
+      "default": "keychain",
+      "detail": "The keychain may ask for your password. The file is credentials.toml in LOW's config folder, readable only by you.",
+      "id": "secrets.store",
+      "key": "secrets.store",
+      "label": "Keep keys and sign-ins in",
+      "shows": "terminal"
+    },
+    {
+      "applies": "next_load",
+      "control": {
+        "kind": "number",
+        "max": 1440,
+        "min": 0,
+        "unit": "min"
+      },
+      "default": 15,
+      "detail": "A model LOW started stops after this long without a turn.",
+      "id": "local.idle_minutes",
+      "key": "local.idle_minutes",
+      "label": "Stop an idle model after",
+      "shows": "terminal"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "kind": "number",
+        "max": 500,
+        "min": 0,
+        "unit": ""
+      },
+      "default": 40,
+      "detail": "Tools beyond the limit are left out, and each server's block says how many are offered.",
+      "id": "mcp.max_tools_full",
+      "key": "mcp.max_tools_full",
+      "label": "Most tools offered to cloud models",
+      "shows": "terminal"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "default": 6000,
+      "detail": "What the tools' descriptions may add to every prompt.",
+      "id": "mcp.max_tokens_full",
+      "key": "mcp.max_tokens_full",
+      "label": "Most tokens for their descriptions, cloud models",
+      "shows": "terminal"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "kind": "number",
+        "max": 500,
+        "min": 0,
+        "unit": ""
+      },
+      "default": 8,
+      "id": "mcp.max_tools_lean",
+      "key": "mcp.max_tools_lean",
+      "label": "Most tools offered to local models",
+      "shows": "terminal"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "default": 1000,
+      "id": "mcp.max_tokens_lean",
+      "key": "mcp.max_tokens_lean",
+      "label": "Most tokens for their descriptions, local models",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 1440,
+        "min": 1,
+        "unit": "min"
+      },
+      "default": 10,
+      "detail": "A server with no call for this long is stopped; the next call starts it again.",
+      "id": "mcp.idle_minutes",
+      "key": "mcp.idle_minutes",
+      "label": "Stop an idle server after",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "detail": "The task tool runs a read-only sub-agent with limits of its own.",
+      "id": "agents.enabled",
+      "key": "agents.enabled",
+      "label": "Let the model start sub-agents",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "detail": "Off, because a sub-agent would push the conversation out of a local server's cache.",
+      "id": "agents.local",
+      "key": "agents.local",
+      "label": "Also for local models",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 500,
+        "min": 1,
+        "unit": ""
+      },
+      "default": 25,
+      "id": "agents.max_steps",
+      "key": "agents.max_steps",
+      "label": "Most steps",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 86400,
+        "min": 10,
+        "unit": "s"
+      },
+      "default": 900,
+      "id": "agents.timeout_secs",
+      "key": "agents.timeout_secs",
+      "label": "Time limit",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "default": 300000,
+      "detail": "Over the sub-agent's whole run.",
+      "id": "agents.max_tokens",
+      "key": "agents.max_tokens",
+      "label": "Most input tokens",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "names"
+      },
+      "detail": "The built-in tools a sub-agent gets.",
+      "id": "agents.tools",
+      "key": "agents.tools",
+      "label": "Tools",
+      "shows": "terminal"
+    },
+    {
+      "applies": "app",
+      "control": {
+        "kind": "text",
+        "placeholder": "the system's default"
+      },
+      "detail": "The command the Review tab runs to open a file at a line: code -g {path}:{line}. Empty: the system's default application.",
+      "id": "app.editor",
+      "key": "app.editor",
+      "label": "Open files with",
+      "shows": "terminal"
+    }
+  ],
+  "words": {
+    "ADDRESS": "Type the server's address, starting with http:// or https://.",
+    "ALL": "All",
+    "ALLOW_EVERYTHING": "Allow everything",
+    "ALREADY_DEFAULT": "Already the default",
+    "AND_UP": "{n} and up",
+    "APPLIES": "Applies",
+    "AUTOMATIC": "Automatic",
+    "BACK_TO_DEFAULT": "{label}: back to {value} (the default)",
+    "BUILT_IN": "built in",
+    "CHANGED": "changed from the default",
+    "CHOICES": "Choices",
+    "CHORD_MAY_NOT_ARRIVE": "Many terminals do not send this chord.",
+    "COLOURS_256": "This terminal shows 256 colours, so the theme's colours are the nearest ones.",
+    "CONFIRMED_IN": "Confirmed in {n} projects",
+    "CONFIRMED_IN_ONE": "Confirmed in 1 project",
+    "COPIED_ADDRESS": "Copied the address",
+    "COPY_ADDRESS": "Copy the address",
+    "COULD_NOT_SAVE": "Could not save: {reason}. {label} is back at {value}.",
+    "CREATE_LOCAL": "Create .low/settings.local.toml in {name}?",
+    "CREATE_LOCAL_DETAIL": "It is this computer's own, not for committing.",
+    "DEFAULT": "Default",
+    "DESKTOP_APP": "Desktop app",
+    "DESKTOP_INTRO": "These apply in the LOW app, not in this terminal. They are kept in the same config.toml.",
+    "DOES_NOT_PARSE": "{file} does not parse, so the defaults are shown: {error}.",
+    "DRAWING": "Drawing",
+    "EDITOR_PLACEHOLDER": "the system's default",
+    "EGUI_ONLY": "The egui app only.",
+    "ESC_RETURNS": "Esc returns to the chat.",
+    "EVERY_TOOL": "every tool",
+    "EVERY_TURN": "every turn",
+    "FEWER_WORDS": "Try fewer words.",
+    "FLAG_WINS": "started with {flag}, which wins for this run",
+    "FOLDER_MISSING": "the folder is missing",
+    "FORGET_CONFIRMATIONS": "Forget confirmations",
+    "FORGET_DETAIL": "Allow everything will ask again in every project.",
+    "FORGET_QUESTION": "Forget the confirmations?",
+    "FROM_TO": "{n} to {m}",
+    "HIDDEN_BY_YOURS": "Hidden by your server of the same name.",
+    "HOOKS": "Hooks",
+    "HOOKS_EMPTY": "No hooks yet. Add one to config.toml, for example:",
+    "HOOKS_FOOT": "Add or change hooks in config.toml. See docs/hooks.md.",
+    "HOOKS_INTRO": "Commands LOW runs before and after tool calls and when a turn ends.",
+    "HOOK_AFTER": "Runs after the call. Exit code 2 adds what it printed to the result.",
+    "HOOK_AFTER_GROUP": "After a tool call",
+    "HOOK_BEFORE": "Runs before the call's permission check. Exit code 2 blocks the call.",
+    "HOOK_BEFORE_GROUP": "Before a tool call",
+    "HOOK_STOP": "Runs when a turn ends.",
+    "HOOK_STOP_GROUP": "When a turn ends",
+    "IN_THE_APP": "Settings are in the app: Ctrl+, opens them.",
+    "IS_FOLDER": "That is a folder.",
+    "I_MORE": "i more",
+    "KEY_FROM_ENV": "This key comes from {VAR} in your environment.",
+    "LET_SEARCH": "Let {provider} models search the web",
+    "LICENCE": "Licence",
+    "LIMITS": "Limits",
+    "LOOK": "Look",
+    "LOW_APP": "The LOW app",
+    "MATCHES": "{n} settings match \"{words}\"",
+    "MEMORY_HERE": "Memory files in this folder",
+    "MODEL_MANAGER": "Model manager",
+    "MOTION": "Motion",
+    "NEVER": "Never",
+    "NOT_AVAILABLE": "Not available: {reason}",
+    "NOT_A_PROJECT": "This folder is not a project.",
+    "NOT_BUILT": "Not built yet.",
+    "NOT_CHORD": "That is not a chord. Write the modifiers and a key: ctrl+shift+p.",
+    "NOT_CONFIRMED": "Not confirmed in any project",
+    "NOT_FOLDER": "That is not a folder.",
+    "NOT_PROGRAM": "That is not a program you can run.",
+    "NOT_SET_YOURS": "not set · yours: {value}",
+    "NOT_THERE": "not there",
+    "NO_COMMAND_KEY": "A terminal never sends Command, so this key works in the app only.",
+    "NO_FILE_THERE": "No file there.",
+    "NO_LIMIT": "No limit",
+    "NO_MATCH": "No setting matches \"{words}\".",
+    "NO_PROJECT_CONFIRMED": "No project is confirmed.",
+    "NO_SESSION": "No session is open here.",
+    "ONE_MATCH": "1 setting matches \"{words}\"",
+    "ONE_SESSION": "This terminal shows one session. Resume it with the command.",
+    "ONLY_WHEN_CLEANING": "Only when you clean up",
+    "OPEN_ADDRESS": "If the page did not open, open this address on this computer:",
+    "OPEN_SKILLS_FOLDER": "Open the skills folder",
+    "OPEN_USAGE": "Open Usage",
+    "PINNED_NOTE": "Pinned projects come first in the app's sidebar.",
+    "PRIVATE_FILE": "A private file",
+    "PROJECT_HOLDS": "A project's settings hold only the default model and effort, permissions, context, memory, the Claude fallback, MCP servers and hooks.",
+    "PROJECT_READ_ONLY": "The project's shared settings are read-only here: e opens .low/settings.toml in your editor.",
+    "PROJECT_WINS": "The project's value wins in this folder. Enter changes yours; s switches to this project's settings for you alone.",
+    "PUT_PATH": "Put {path} where the file's path goes.",
+    "RANGE": "Range",
+    "REASONING": "Reasoning",
+    "REMOVE_KEY_DETAIL": "Its models leave the pickers until you add a key again.",
+    "REMOVE_KEY_QUESTION": "Remove the {provider} key?",
+    "REMOVE_SERVER_DETAIL": "Its section leaves config.toml, and its saved key goes too.",
+    "REMOVE_SERVER_QUESTION": "Remove {server}?",
+    "REVIEW": "Review",
+    "R_RESETS": "r resets it",
+    "SAVED_YOURS_PROJECT_WINS": "Saved to your settings. This project's {value} still wins here.",
+    "SCOPE_LOCAL": "this project, only you",
+    "SCOPE_PROJECT": "this project: {name}",
+    "SCOPE_USER": "your settings",
+    "SECONDS": "Type a number of seconds, 0 or more.",
+    "SELECT_WITH_MOUSE": "Select the address with the mouse: hold Shift (Option in iTerm2).",
+    "SESSION_ASKS": "The session asks: {question}",
+    "SETTINGS": "Settings",
+    "SETUP_NOTE": "Asks the setup questions here, then comes back.",
+    "SET_BY": "Set by",
+    "SET_BY_PROJECT": "set by this project",
+    "SHOW_FILTER": "Show",
+    "SIGN_IN_WAITS": "The sign-in waits ten minutes for the browser.",
+    "SKILLS_INTRO": "The model loads a skill when a task matches it.",
+    "START_IT_WITH": "Start it with: low -m {model}",
+    "STORED_IN": "Stored in",
+    "STORE_DETAIL": "Keys and sign-ins saved in the keychain are not read any more. Add them again in Providers. LOW never moves them for you.",
+    "STORE_FILE_QUESTION": "Keep keys in a private file?",
+    "STORE_KEYCHAIN_QUESTION": "Keep keys in the system keychain?",
+    "SUB_AGENTS": "Sub-agents",
+    "SYSTEM_KEYCHAIN": "The system keychain",
+    "TERMINAL_INTERFACE": "The terminal interface",
+    "THE_DEFAULT": "the default",
+    "THIS_FOLDER": "this folder",
+    "THIS_PROJECT": "this project",
+    "THIS_SESSION": "This is the session in this terminal.",
+    "THIS_SESSION_GROUP": "This session",
+    "THIS_TERMINAL": "This terminal",
+    "TOOLS": "Tools",
+    "TOO_SMALL": "Make the terminal larger for Settings (40 × 10 at least).",
+    "TRUST_AGAIN": "The project's commands run once you trust it again (Projects).",
+    "TRUST_FIRST": "Trust the project first.",
+    "TURN_FAILED": "The turn failed",
+    "TURN_FINISHED": "The turn finished",
+    "TYPE_A_CHORD": "Type a chord",
+    "TYPE_A_NAME": "Type a name.",
+    "UNTIL_IT_READS": "Nothing can be changed here until it reads.",
+    "UNTRUSTED": "LOW does not read this folder's settings until you trust it. Trust it in Projects.",
+    "UPDATES": "Updates",
+    "USAGE": "Usage",
+    "USAGE_HISTORY": "Usage history",
+    "USE_IN_THIS_SESSION": "Use in this session",
+    "USE_IT": "use it",
+    "VALUE": "Value",
+    "VARIABLE_SET": "{variable} is set",
+    "VIEW": "View",
+    "WAITING_APPROVAL": "The session is waiting for your approval: {title}",
+    "WHERE_KEYS": "Where keys are kept",
+    "WHOLE_NUMBER": "Type a whole number from {n} to {m}.",
+    "WHOLE_NUMBER_UP": "Type a whole number, {n} or more.",
+    "WRITING_TO": "Writing to this project, only for you: {file}. Rows a project cannot hold are dimmed.",
+    "YOURS": "Yours",
+    "YOURS_THEME": "yours",
+    "YOUR_SETTINGS_ONLY": "your settings only"
+  }
+}

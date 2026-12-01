@@ -1469,6 +1469,17 @@ impl ModelsState {
     pub const LOADS_KEPT: usize = 20;
     /// Speeds kept of each model: its last 20 turns (or benches).
     pub const SPEED_SAMPLES: usize = 20;
+    /// The label of Discover's "fits" filter: "Fits this Mac" in the Mac's words on
+    /// macOS, "Fits this computer" elsewhere and in the terminal (plan-tui-settings 4.3).
+    /// The apps keep [`ModelsState::FILTERS`] until they next touch that page.
+    pub fn fits_label(terminal: bool) -> &'static str {
+        if cfg!(target_os = "macos") && !terminal {
+            "Fits this Mac"
+        } else {
+            "Fits this computer"
+        }
+    }
+
     /// Discover's filter chips, by key and label.
     pub const FILTERS: [(&'static str, &'static str); 4] = [
         ("fits", "Fits this Mac"),

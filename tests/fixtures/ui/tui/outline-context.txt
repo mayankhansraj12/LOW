@@ -1,0 +1,21 @@
+# The terminal's Settings › Context (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+toggle Compact automatically
+text-field Warn at
+text-field Compact at, local models
+text-field Compact at, cloud models
+text-field Longest tool result, local models
+text-field Longest tool result, cloud models
+text-field Largest window for cloud models
+heading Memory files
+  item LOW.md
+  item AGENTS.md
+  button Add a file name…
+text-field Memory budget, local
+text-field Memory budget, cloud
+heading Memory files in this folder
+heading Prompt cache
+menu-button Keep the instructions cached for
+menu-button Keep the conversation cached for
+toggle Remind the model to say what it is doing

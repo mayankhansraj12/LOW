@@ -171,6 +171,10 @@ pub enum Control {
     Fact,
     /// Buttons only.
     Actions,
+    /// A line of text, with what an empty one means (the terminal's `app.editor`).
+    Text {
+        placeholder: &'static str,
+    },
 }
 
 /// Where a row's value is kept.
@@ -1523,7 +1527,7 @@ impl Scope {
 pub struct Layer {
     /// [`Scope::Project`] or [`Scope::ProjectLocal`].
     pub scope: Scope,
-    /// The file's path, with `~`.
+    /// The file's full path.
     pub file: String,
     /// What the file sets, as JSON (nothing filled in).
     pub values: Value,
@@ -2664,6 +2668,11 @@ impl Settings {
     /// The writes on the way.
     pub fn pending(&self) -> usize {
         self.pending.values().sum()
+    }
+
+    /// A write of `key` is on the way.
+    pub fn pending_on(&self, key: &str) -> bool {
+        self.pending.contains_key(key)
     }
 
     /// Change a key here, remembering the value to go back to if the write fails.
