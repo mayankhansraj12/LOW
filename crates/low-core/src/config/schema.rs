@@ -265,8 +265,8 @@ pub struct UiConfig {
     /// epoch: a change applies from the next one, because the provider may read the whole
     /// conversation again for it.
     pub reasoning: ThinkingDisplay,
-    /// The terminal's launch animation (ui-spec.md 6.14): `once` (the default: once per
-    /// LOW minor version), `always`, `never`. `LOW_INTRO=0` turns it off.
+    /// The terminal's launch animation (ui-spec.md 6.14): `always` (the default: every
+    /// start), `once` (once per LOW minor version), `never`. `LOW_INTRO=0` turns it off.
     pub intro: IntroSetting,
 }
 
@@ -281,7 +281,7 @@ impl Default for UiConfig {
             theme_dark: "low-dark".into(),
             mouse: true,
             reasoning: ThinkingDisplay::Notes,
-            intro: IntroSetting::Once,
+            intro: IntroSetting::Always,
         }
     }
 }
@@ -1221,7 +1221,7 @@ top_k = 20
         assert_eq!(c.default_effort, None);
         // The frontier round's keys (plan-frontier 6, rows S2).
         assert_eq!(c.ui.reasoning, ThinkingDisplay::Notes);
-        assert_eq!(c.ui.intro, IntroSetting::Once);
+        assert_eq!(c.ui.intro, IntroSetting::Always);
         assert_eq!(a.intro, IntroSetting::Always);
         assert_eq!(a.motion, MotionSetting::Auto);
         assert_eq!(c.cache, CachePlan::default());

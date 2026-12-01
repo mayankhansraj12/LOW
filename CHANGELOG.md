@@ -7,6 +7,8 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- The terminal's launch animation now plays on every start by default (`[ui] intro =
+  "always"`), as the app's does; `"once"` keeps the old behaviour.
 - **One-time cache miss at this release.** The system prompt's first part says who LOW is
   in new words (code, documents, data and research, citing its sources), gains sentences
   about handles, attached files and citing the pages it reads, and tool results start

@@ -899,8 +899,8 @@
         ],
         "kind": "choice"
       },
-      "default": "once",
-      "detail": "The mark assembles when low starts: once for each LOW version, every time, or never.",
+      "default": "always",
+      "detail": "The mark assembles when low starts: every time, once for each LOW version, or never.",
       "id": "ui.intro",
       "key": "ui.intro",
       "label": "Launch animation",

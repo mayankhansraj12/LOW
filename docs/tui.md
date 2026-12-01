@@ -35,8 +35,8 @@ With `NO_COLOR` it plays in the terminal's own colour, with dim, normal and bold
 
 When it plays:
 
-- `[ui] intro` in `config.toml`: `"once"` (the default) plays it once per minor version
-  of LOW, `"always"` on every start, `"never"` not at all. `ui.toml`'s `intro_seen` keeps
+- `[ui] intro` in `config.toml`: `"always"` (the default) plays it on every start,
+  `"once"` once per minor version of LOW, `"never"` not at all. `ui.toml`'s `intro_seen` keeps
   the minor version it last played; a launch that was skipped with a key counts as played.
 - It never plays with `LOW_INTRO=0`, with `TERM=dumb`, or with reduced motion
   (`[app] reduce_motion = true`, or `[app] motion = "reduced"`). A terminal has no system

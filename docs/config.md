@@ -149,8 +149,8 @@ theme_dark = "low-dark"   # the theme in dark mode
 mouse = true              # the terminal's wheel scrolls the chat; false leaves the mouse to the terminal
 reasoning = "notes"       # what the model's reasoning shows: "notes" (short progress notes it
                           # writes between steps), "summaries", or "off"
-intro = "once"            # the terminal's launch animation: "once" per LOW minor version,
-                          # "always" or "never"; LOW_INTRO=0 turns it off
+intro = "always"          # the terminal's launch animation: "always" (every start), "once"
+                          # per LOW minor version, or "never"; LOW_INTRO=0 turns it off
 ```
 
 `reasoning` goes with every request and is fixed for a context epoch: a change applies from

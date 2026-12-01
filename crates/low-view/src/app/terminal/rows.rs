@@ -87,10 +87,10 @@ pub static ROWS_TERMINAL: &[Row] = &[
                         ]),
                         Store::Config("ui.intro"),
                     ),
-                    "The mark assembles when low starts: once for each LOW version, every \
-                     time, or never.",
+                    "The mark assembles when low starts: every time, once for each LOW \
+                     version, or never.",
                 ),
-                V::Str("once"),
+                V::Str("always"),
             ),
             words::THIS_TERMINAL,
         ),
