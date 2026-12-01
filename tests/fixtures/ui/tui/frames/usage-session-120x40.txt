@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Usage                                                                                                ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+▌‹ Usage    Why does the parser reject 007?
+   /Users/demo/code/parsekit · anthropic/claude-opus-5-5
+   9 requests · 186K input · 72 % cached · 5K output · 1 min · $0.364 · 1 request has no price
+   ( Copy resume command )    Open session: This terminal shows one session. Resume it with the command.
+
+ Requests   █ Cached tokens  ▓ Uncached input tokens  ▒ Cache writes  ░ Output tokens  ! Missed the cache
+    1 Turn 3     09:24  ██████████████████████████████████████████████████████████████████████████▓▓▒░
+    2 Turn 3     09:25  ▓
+    3 Compaction 09:29  ███████████████████████████████████████████████████████████████████████████████████▓▓▓▓░░░
+    4 Sub-agent  09:29  ▓▓▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒░
+    5 Turn 4     09:30  ██████████████████████████████████████████████████████████████████████████████████████▓▓▒▒░
+   5 requests. None missed the cache
+
+   Time   Kind        Model             Input         Cached  Output    Took  First token      Speed      Cost
+    09:30  Turn 4      claude-opus-5-5  50,100  48,000 · 95 %     412   8.4 s        0.9 s   55 tok/s    $0.027
+    09:29  Sub-agent   claude-opus-5-5  10,500        0 · 0 %     820   6.1 s        1.4 s  174 tok/s    $0.064
+    09:29  Compaction  claude-opus-5-5  48,100  46,000 · 95 %   1,900  21.0 s        1.1 s   95 tok/s    $0.056
+    09:25  Turn 3      claude-opus-5       800        0 · 0 %       0   2.4 s                          no price
+    09:24  Turn 3      claude-opus-5-5  42,650  41,000 · 96 %     380   7.3 s        0.9 s   59 tok/s    $0.023
+   ( Show earlier )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ↑↓ move  c Copy resume command  e Show earlier  x Export…  ? keys  Esc ‹ Usage

@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Usage                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────
+ Usage                            Today [7 days] 30 days Year All   ( Export… )
+        ┌ Prices ──────────────────────────────────────────────────────┐
+▌Spend  │ Prices as of 29 Nov 2026 (shipped with LOW)                  │
+ $2.45  │                                                              │uests
+ ═════ C│ ! [[prices]] row 2 (openai/gpt-y): `input` is negative; it i…│
+ Not in │ work/gpt-x · yours                                           │
+        │   $1.5 in / $6 out per million tokens · as of 20 Nov 2026    │ut · Se…
+        │ anthropic/claude-opus-5-5 · LOW's                            │e…
+        │   $4 in / $20 out per million tokens · as of 29 Nov 2026     │
+ Cost by│ anthropic/claude-sonnet-5-5 · LOW's                          │t  Kind
+ $0.534 │   $2 in / $10 out per million tokens · as of 29 Nov 2026     │
+        │ anthropic/claude-haiku-5-5 · LOW's                           │▅▅▅▅
+ $0.267 │   $0.1 in / $0.5 out per million tokens · as of 29 Nov 2026  │████
+        │ anthropic/claude-fable-5-2 · LOW's                           │████
+      0 │   $8 in / $40 out per million tokens · as of 29 Nov 2026     │──────
+        │ openai/gpt-6.2-sol · LOW's                                   │n 29
+        └──────────────────────────────────────────────────────────────┘
+ Where it went  claude-opus-5-5  ████████████  $2.45 · 100 %   +3
+────────────────────────────────────────────────────────────────────────────────
+
+
+ ↑↓ scroll  u Check for latest prices  Esc Close

@@ -1,0 +1,43 @@
+# The terminal's Usage (plan-tui-settings 3.16), on the week by model (usage-summary.json, by_model).
+# Format: low_view::outline. Written by low_view's terminal usage test (LOW_BLESS=1).
+
+menu-button Usage
+  button Export…
+group Spend
+group Tokens
+group Cache
+group Speed
+group Work
+heading Not in the total
+  text Local
+  text Included in your ChatGPT plan
+    button See your limits
+    button Copy
+  text 12 requests have no price
+    button Add a price…
+    button Copy
+    button Open config.toml
+group Cost by day
+  button Metric
+  button Stack by
+  button Legend
+  button Span
+heading Where it went
+  item claude-opus-5-5
+  item gpt-6.2-sol
+  item bonsai-2.5-27b
+  item gpt-x
+group Cache health
+  button What is this?
+menu-button Group by
+  button Group by
+menu-button Filters
+  button Filters
+  item claude-opus-5-5
+  item gpt-6.2-sol
+  item bonsai-2.5-27b
+  item gpt-x
+text Costs are estimates from list prices as of 29 Nov 2026. Your provider's invoice is what you pay. Usage is kept on this computer.
+button Prices…
+  button Prices…
+  button Open folder

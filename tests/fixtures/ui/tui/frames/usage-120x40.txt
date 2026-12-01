@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Usage                                                                                                ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+▌Usage                                                                Today  [7 days]  30 days  Year  All   ( Export… )
+
+▌Spend                │  Tokens               │  Cache                │  Speed                │  Work
+ $2.45                │  6.1M                 │  62 % cached          │  27 tok/s             │  412 requests
+ ChatGPT plan: about  │  5.9M input · 185K    │  saved $13.95         │  1.4 s to first token │  1 h 27 min · 3
+ $0.548 at API prices │  output               │  writes 61K           │                       │  retried
+ ▄▆█▅▂█▆              │  ▄▆█▅▂█▆              │  ███████              │                       │  ▄▆█▅▂█▆
+ ════════════════════
+ Not in the total   Local · 1.9M input, 88K output
+                    Included in your ChatGPT plan · 620K input, 41K output · See your limits
+                    12 requests have no price · 124K tokens · Add a price…
+
+ Cost by day    ▲ Wed 25 Nov: $0.534 · 3 requests have no price                  Stack by  [None]  Model  Project  Kind
+ $0.534 ┤                                   ██████                                         ▅▅▅▅▅▅
+        │                    ▁▁▁▁▁▁         ██████                                         ██████
+        │                    ██████         ██████          ▅▅▅▅▅▅                         ██████          ██████
+ $0.267 ┤    ▅▅▅▅▅▅          ██████         ██████          ██████                         ██████          ██████
+        │    ██████          ██████         ██████          ██████          ▃▃▃▃▃▃         ██████          ██████
+        │    ██████          ██████         ██████          ██████          ██████         ██████          ██████
+      0 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+             Mon 23          Tue 24           ▲ Wed 25      Thu 26          Fri 27         Sat 28          Sun 29
+
+ Where it went                                    │ Cache health                                      h What is this?
+  claude-opus-5-5  ████████████  $2.45 · 100 %    │ 62 % of input cached · 6 avoidable misses · $1.08 re-read
+  gpt-6.2-sol      ░░░░░░░░░░░░  Plan · ~$0.548   │ 3.7M of the 3.9M tokens expected from the cache were cached (95 %)
+  bonsai-2.5-27b   ░░░░░░░░░░░░  Local            │ Saved $13.95 against uncached prices
+  gpt-x            ░░░░░░░░░░░░  no price         │ Expired · 4 requests · 192K tok re-read · $0.864
+                                                  │ Effort changed · 1 request · 48K tok re-read · $0.216
+                                                  │ Model changed · 1 request · 14K tok re-read
+
+ Group by  [Model]  Project  Provider  Day  Session                                                  [ ] Current prices
+ Filters   All projects ▾   All models ▾   All providers ▾   All kinds ▾
+   Name                                           Requests        Input   Cached     Output       Time             Cost
+   claude-opus-5-5                                     289    3,281,000     94 %     52,000     58 min            $2.45
+   gpt-6.2-sol                                          64      620,000     93 %     41,000     19 min   Plan · ~$0.548
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Tab next part  ↑↓ ←→ move  Enter narrow or open  1–5 range  m metric  k stack  g group  f filters  x Export…  p Prices…

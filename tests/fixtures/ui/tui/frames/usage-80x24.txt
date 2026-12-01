@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Usage                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────
+▌Usage                            Today [7 days] 30 days Year All   ( Export… )
+
+▌Spend        │  Tokens       │  Cache        │  Speed        │  Work
+ $2.45        │  6.1M         │  62 % cached  │  27 tok/s     │  412 requests
+ ═════ ChatGPT plan: about $0.548 at API prices
+ Not in the total   Local · 1.9M input, 88K output
+                    Included in your ChatGPT plan · 620K input, 41K output · Se…
+                    12 requests have no price · 124K tokens · Add a price…
+
+ Cost by day    ▲ Wed 25 Nov: $0.534 · … Stack by  [None]  Model  Project  Kind
+ $0.534 ┤                     ██████                        ▆▆▆▆▆▆
+        │           ▆▆▆▆▆▆    ██████    ▄▄▄▄▄▄              ██████    ▅▅▅▅▅▅
+ $0.267 ┤ ▆▆▆▆▆▆    ██████    ██████    ██████              ██████    ██████
+        │ ██████    ██████    ██████    ██████    ▇▇▇▇▇▇    ██████    ██████
+      0 └─────────────────────────────────────────────────────────────────────
+          Mon 23    Tue 24      ▲ Wed 25          Fri 27    Sat 28    Sun 29
+
+ Where it went  claude-opus-5-5  ████████████  $2.45 · 100 %   +3
+────────────────────────────────────────────────────────────────────────────────
+ Today  [7 days]  30 days  Year  All
+ x Export…
+ Tab next part  ↑↓ ←→ move  Enter narrow or open  1–5 range  m metric  k stack …

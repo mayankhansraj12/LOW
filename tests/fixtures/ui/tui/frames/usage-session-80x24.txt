@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Usage                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────
+▌‹ Usage    Why does the parser reject 007?
+   /Users/demo/code/parsekit · anthropic/claude-opus-5-5
+   9 requests · 186K input · 72 % cached · 5K output · 1 min · $0.364 · 1 reque…
+   ( Copy resume command )
+
+ Requests   █ cached  ▓ uncached input  ▒ cache writes  ░ output  ! missed
+    1 Turn 3     ███████████████████████████████████████████████▓▒
+    2 Turn 3     ▓
+    3 Compaction █████████████████████████████████████████████████████▓▓░░
+    4 Sub-agent  ▓▓▓▓▓▓▒▒▒▒▒▒░
+    5 Turn 4     ███████████████████████████████████████████████████████▓▒░
+   5 requests. None missed the cache
+
+   Time   Kind        Model             Input         Cached  Output      Cost
+    09:30  Turn 4      claude-opus-5-5  50,100  48,000 · 95 %     412    $0.027
+    09:29  Sub-agent   claude-opus-5-5  10,500        0 · 0 %     820    $0.064
+    09:29  Compaction  claude-opus-5-5  48,100  46,000 · 95 %   1,900    $0.056
+    09:25  Turn 3      claude-opus-5       800        0 · 0 %       0  no price
+────────────────────────────────────────────────────────────────────────────────
+ Why does the parser reject 007?
+
+ ↑↓ move  c Copy resume command  e Show earlier  x Export…  ? keys  Esc ‹ Usage
