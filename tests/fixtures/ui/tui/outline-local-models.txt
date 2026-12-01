@@ -1,0 +1,11 @@
+# The terminal's Settings › Local models (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+text-field llama-server program
+menu-button Keep models loaded
+text-field Stop an idle model after
+menu-button Port
+text-field Memory kept free for the system
+text Models folder
+text Hugging Face token
+button Open the model manager

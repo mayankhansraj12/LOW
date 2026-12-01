@@ -1,0 +1,14 @@
+# The terminal's Settings › Appearance (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+heading Theme
+radio low-dark
+radio low-light
+radio high-contrast
+radio mono
+button Open the themes folder
+heading Reasoning
+toggle Show reasoning
+menu-button What reasoning shows
+heading Motion
+toggle Reduce motion

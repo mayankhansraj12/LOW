@@ -1,0 +1,7 @@
+# The terminal's Settings › Skills (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+text The model loads a skill when a task matches it.
+text No skills yet. A skill is a folder with a SKILL.md in ~/.config/low/skills, or in a trusted project's .low/skills.
+text A skill that is off is left out of new sessions.
+button Open the skills folder

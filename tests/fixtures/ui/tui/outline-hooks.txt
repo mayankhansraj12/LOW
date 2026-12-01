@@ -1,0 +1,8 @@
+# The terminal's Settings › Hooks (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+text Commands LOW runs before and after tool calls and when a turn ends.
+text No hooks yet. Add one to config.toml, for example:
+  text [[hooks.pre_tool_use]]
+text Add or change hooks in config.toml. See docs/hooks.md.
+button Open config.toml

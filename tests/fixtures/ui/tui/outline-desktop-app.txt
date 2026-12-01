@@ -1,0 +1,31 @@
+# The terminal's Settings › Desktop app (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline. Written by low_view's terminal outline test (LOW_BLESS=1).
+
+text These apply in the LOW app, not in this terminal. They are kept in the same config.toml.
+heading Start
+menu-button Default view
+menu-button When LOW starts
+menu-button Send with
+heading Notifications
+toggle Notify when a session finishes
+toggle Notify when a session needs approval or asks
+toggle Notify when a session fails
+toggle Notify when a download finishes
+toggle Only when LOW is in the background
+toggle Play a sound
+heading Look
+toggle Follow the system's light or dark setting
+menu-button Light theme
+menu-button Dark theme
+menu-button Density
+menu-button Text size
+toggle Wide transcript
+menu-button Tool steps
+toggle Wrap code
+menu-button Motion
+menu-button Launch animation
+menu-button Low-memory mode
+heading Review
+text-field Open files with
+heading Drawing
+menu-button Renderer

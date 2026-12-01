@@ -1,21 +1,155 @@
-//! About (plan-tui-settings 3). Not built yet: lane VIEW-A writes this page, after the
-//! pattern of `general.rs` and `context.rs`.
+//! Settings › About (plan-tui-settings 3.14): the mark, the version, "Check for updates"
+//! with what it found, the licence, the three links (disabled until LOW has a public
+//! address), the privacy line and the licences of bundled components.
 
-use super::{Detail, Input, Item, Page, Step, TerminalState, rows};
+use super::{Act, Ask, Detail, Does, Input, Item, Kind, Page, Step, TerminalState, layout, rows};
 use crate::app::model::AppModel;
-use crate::app::settings::Section;
+use crate::app::settings::{
+    self, LICENSE, OPEN_RELEASE, PRIVACY, Section, SettingsAction, UPDATES_HELP, UPDATES_REASON,
+};
+use crate::words;
 
-pub(crate) fn items(_m: &AppModel, _t: &TerminalState) -> Vec<Item> {
-    rows::not_built(Page::Section(Section::About))
+/// The links, in order: their item ids and labels.
+const LINKS: [(&str, &str); 3] = [
+    ("about.links#docs", words::DOCUMENTATION),
+    ("about.links#source", words::SOURCE),
+    ("about.links#report", words::REPORT_PROBLEM),
+];
+
+/// The disclosure's id, which [`TerminalState::open`] holds while it is open.
+const LICENCES: &str = "about.licences";
+
+pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
+    let s = &m.settings;
+    rows::page(
+        m,
+        t,
+        layout(Page::Section(Section::About)),
+        |slot| match slot {
+            "+mark" => Some(vec![Item {
+                id: slot.into(),
+                kind: Kind::Text,
+                label: "LOW".into(),
+                ..Item::default()
+            }]),
+            "about.version" => Some(vec![Item {
+                id: slot.into(),
+                kind: Kind::Fact,
+                label: "Version".into(),
+                value: s.facts.version.clone(),
+                acts: vec![Act::new('c', words::COPY, Does::Copy)],
+                ..Item::default()
+            }]),
+            "about.updates" => {
+                let line = settings::updates_line(s);
+                let url = line.as_ref().and_then(|(_, u)| u.clone());
+                Some(vec![Item {
+                    id: slot.into(),
+                    kind: Kind::Button,
+                    label: "Check for updates".into(),
+                    value: "Check for updates".into(),
+                    lines: line.map(|(l, _)| l).into_iter().collect(),
+                    disabled: settings::updates_reason(s)
+                        .map(|r| words::fill(words::NOT_AVAILABLE, &[("reason", r)])),
+                    acts: url
+                        .map(|_| Act::new('o', OPEN_RELEASE, Does::Open))
+                        .into_iter()
+                        .collect(),
+                    ..Item::default()
+                }])
+            }
+            "about.license" => Some(vec![Item {
+                id: slot.into(),
+                kind: Kind::Fact,
+                label: words::LICENCE.into(),
+                value: LICENSE.into(),
+                ..Item::default()
+            }]),
+            "about.links" => Some(
+                LINKS
+                    .iter()
+                    .map(|(id, label)| Item {
+                        id: (*id).into(),
+                        kind: Kind::Link,
+                        label: (*label).into(),
+                        disabled: Some(words::fill(
+                            words::NOT_AVAILABLE,
+                            &[("reason", UPDATES_REASON)],
+                        )),
+                        ..Item::default()
+                    })
+                    .collect(),
+            ),
+            "about.privacy" => Some(vec![Item {
+                id: slot.into(),
+                kind: Kind::Text,
+                label: PRIVACY.into(),
+                ..Item::default()
+            }]),
+            "about.licences" => Some(vec![Item {
+                id: slot.into(),
+                kind: Kind::Block,
+                label: "Licences of bundled components".into(),
+                lines: if t.open.contains(LICENCES) {
+                    vec![words::LICENCES_NOTE.into()]
+                } else {
+                    Vec::new()
+                },
+                ..Item::default()
+            }]),
+            _ => None,
+        },
+    )
 }
 
-pub(crate) fn detail(_m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
+pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
+    let help = match item.id.as_str() {
+        "about.updates" => UPDATES_HELP,
+        "about.licences" => words::LICENCES_NOTE,
+        _ => "",
+    };
+    let mut notes: Vec<String> = item.disabled.clone().into_iter().collect();
+    if item.id == "about.updates" && settings::updates_reason(&m.settings).is_none() {
+        notes.extend(item.lines.iter().cloned());
+    }
     Detail {
         title: item.label.clone(),
-        ..Detail::default()
+        help: help.into(),
+        facts: match item.id.as_str() {
+            "about.version" | "about.license" => {
+                vec![(words::VALUE.into(), item.value.clone())]
+            }
+            _ => Vec::new(),
+        },
+        acts: item.acts.clone(),
+        notes,
     }
 }
 
-pub(crate) fn input(_m: &AppModel, _t: &mut TerminalState, _item: &Item, _input: Input) -> Step {
-    Step::Nothing
+pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Input) -> Step {
+    let s = &m.settings;
+    match (item.id.as_str(), input) {
+        ("about.version", Input::Act('c')) => Step::Ask(Ask::Copy(s.facts.version.clone())),
+        ("about.updates", Input::Enter) => match &item.disabled {
+            Some(why) => Step::Say(why.clone()),
+            None => Step::settings(SettingsAction::CheckUpdates),
+        },
+        ("about.updates", Input::Act('o')) => settings::updates_line(s)
+            .and_then(|(_, url)| url)
+            .map_or(Step::Nothing, |u| Step::Ask(Ask::Open(u))),
+        (id, Input::Enter | Input::Act('c')) if id.starts_with("about.links#") => {
+            // No address yet: each link says why (3.14).
+            match &item.disabled {
+                Some(why) => Step::Say(why.clone()),
+                None => Step::Nothing,
+            }
+        }
+        (LICENCES, Input::Enter | Input::Space) => {
+            if !t.open.remove(LICENCES) {
+                t.open.insert(LICENCES.into());
+            }
+            Step::Nothing
+        }
+        _ => Step::Nothing,
+    }
 }
