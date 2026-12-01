@@ -248,8 +248,8 @@ fn the_screens_are_drawn_to_png() {
     });
     write(&mut h, "workspace-review-mode");
     // The finish round's screens (plan-finish FS-8): the model manager's three views and
-    // a model's detail panel, the new-session state with the profile choice, and the
-    // composer with its queued row. The providers page is `settings-providers` above.
+    // a model's detail panel, the new-session state (ready to type in), and the composer
+    // with its queued row. The providers page is `settings-providers` above.
     for (name, view) in [
         ("models-library", ModelsView::Library),
         ("models-discover", ModelsView::Discover),
@@ -273,7 +273,7 @@ fn the_screens_are_drawn_to_png() {
     }
     h.run_ok();
     write(&mut h, "models-detail");
-    // An opened empty session: the new-session state, with the profile choice.
+    // An opened empty session: the new-session state, with nothing to choose.
     let mut h = harness_with(
         Screen::Workspace,
         |m| {

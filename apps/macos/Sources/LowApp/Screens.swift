@@ -235,7 +235,8 @@ enum Screens {
             let id = try require(app.selection, "a session on screen")
             let session = try require(app.sessions.model(for: id), "its model")
             let status = try require(session.status.status, "its status")
-            let empty = SessionState(id: id, cwd: session.cwd, totalCells: 0, cells: [], status: status)
+            let empty = SessionState(
+                id: id, cwd: session.cwd, totalCells: 0, cells: [], status: status)
             for part in session.parts { part.reset(empty) }
         }
         main("mac-start-session") { app in
