@@ -295,6 +295,30 @@ impl Composer {
         self.put(text);
     }
 
+    /// The cursor: its line, and its character in that line.
+    pub fn cursor(&self) -> (usize, usize) {
+        (self.row, self.col)
+    }
+
+    /// The first line's first word (up to white space): the command a message starts with.
+    pub fn first_word(&self) -> &str {
+        let line = &self.lines[0];
+        line.split(char::is_whitespace).next().unwrap_or("")
+    }
+
+    /// Put `word` in place of the first line's first word, with one space after it, and the
+    /// cursor after that space (a command chosen in the menu).
+    pub fn replace_first_word(&mut self, word: &str) {
+        self.end_walk();
+        let line = &self.lines[0];
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        let rest = line[end..].strip_prefix(' ').unwrap_or(&line[end..]);
+        let new = format!("{word} {rest}");
+        self.lines[0] = new;
+        self.row = 0;
+        self.col = word.chars().count() + 1;
+    }
+
     /// Visual rows for a given width, with the cursor's visual (row, col).
     pub fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
         let width = width.max(4);
@@ -335,6 +359,20 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_word_is_replaced_with_a_space_after_it() {
+        let mut c = Composer::new();
+        c.insert_str("/co");
+        assert_eq!(c.first_word(), "/co");
+        c.replace_first_word("/compact");
+        assert_eq!(c.text(), "/compact ");
+        assert_eq!(c.cursor(), (0, 9));
+        c.set_text("/xyz src/lib.rs\nmore");
+        c.replace_first_word("/attach");
+        assert_eq!(c.text(), "/attach src/lib.rs\nmore");
+        assert_eq!(c.cursor(), (0, 8));
+    }
 
     #[test]
     fn editing_and_newlines() {

@@ -174,6 +174,113 @@ pub fn completions(prefix: &str) -> Vec<&'static (&'static str, &'static str, &'
         .collect()
 }
 
+// ---------------------------------------------------------------------------------------
+// The command menu (ui-spec.md 5.17): `/` at the start of the message opens it in the
+// terminal and in both apps, with these words and keys. `tests/fixtures/ui/slash.json`
+// holds the vectors the Mac app passes too.
+
+/// The menu's one disabled row when no command matches what is typed.
+pub const NO_MATCH: &str = "No commands match";
+
+/// The menu's foot: its keys.
+pub const MENU_KEYS: &str = "↑↓ move · Enter or Tab inserts · Esc closes";
+
+/// The menu's accessible name.
+pub const MENU_NAME: &str = "Commands";
+
+/// What the composer knows of the command its text starts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Validity {
+    /// A built-in command (or an alias of one) or one of the user's: drawn in the accent.
+    Known,
+    /// Still being typed: the menu lists the commands it may become.
+    Partial,
+    /// No command has this name: drawn in the warning colour, with [`unknown_hint`]; Enter
+    /// keeps the text and says [`unknown_note`].
+    Unknown,
+}
+
+/// Whether `name` (with its slash) names a command: a built-in one, an alias of one, or one
+/// of `user`'s (the user's own command names, with their slash).
+pub fn is_known(name: &str, user: &[&str]) -> bool {
+    BUILTIN.contains(&name) || user.contains(&name)
+}
+
+/// The command names the menu offers, in its order: the built-in ones as `COMMANDS` lists
+/// them (`# <note>` is not one), then the user's that no built-in one has the name of.
+pub fn menu_names<'a>(user: &'a [&'a str]) -> impl Iterator<Item = &'a str> + 'a {
+    COMMANDS
+        .iter()
+        .map(|c| c.0)
+        .filter(|n| n.starts_with('/'))
+        .chain(
+            user.iter()
+                .copied()
+                .filter(|n| n.starts_with('/') && !BUILTIN.contains(n)),
+        )
+}
+
+fn subsequence(needle: &str, hay: &str) -> bool {
+    let mut hay = hay.chars();
+    needle.chars().all(|c| hay.any(|h| h == c))
+}
+
+/// The items whose name (`name(item)`, with its slash) matches `query` (what is typed after
+/// the `/`), ignoring case: those that start with it, then those that hold its letters in
+/// order, each in the order given.
+pub fn rank<'a, T>(query: &str, items: &'a [T], name: impl Fn(&T) -> &str) -> Vec<&'a T> {
+    let q = query.to_lowercase();
+    let (mut prefix, mut other) = (Vec::new(), Vec::new());
+    for item in items {
+        let n = name(item);
+        let n = n.strip_prefix('/').unwrap_or(n).to_lowercase();
+        if n.starts_with(&q) {
+            prefix.push(item);
+        } else if subsequence(&q, &n) {
+            other.push(item);
+        }
+    }
+    prefix.extend(other);
+    prefix
+}
+
+/// What is known of the command `line` starts with; `None` when it starts with none (plain
+/// text, `//`, `# note`, `!command`). `user` is the user's own command names.
+///
+/// A name the line goes on after (a space, arguments) is [`Validity::Known`] or
+/// [`Validity::Unknown`]; one still being typed is `Partial` while a command's name starts
+/// with it or holds its letters in order.
+pub fn validity(line: &str, user: &[&str]) -> Option<Validity> {
+    let name = command_name(line)?;
+    if is_known(name, user) {
+        return Some(Validity::Known);
+    }
+    let typing = line.trim_start().len() == name.len();
+    let q = &name[1..];
+    let names: Vec<&str> = menu_names(user).collect();
+    if typing && !rank(q, &names, |n| n).is_empty() {
+        return Some(Validity::Partial);
+    }
+    Some(Validity::Unknown)
+}
+
+/// The quiet hint under the message while its command is unknown.
+pub fn unknown_hint(name: &str) -> String {
+    format!("No command {name} · Tab to see them")
+}
+
+/// What Enter on an unknown command says; the text stays in the box.
+pub fn unknown_note(name: &str) -> String {
+    format!("No command {name} · Tab to see them, or start with // to send it as text")
+}
+
+/// Enter in the menu runs the command when its name is typed in full (a command that needs
+/// arguments says how to give them); otherwise it puts the chosen command in, and the
+/// arguments are typed next. Tab always puts it in.
+pub fn runs_on_enter(typed: &str, name: &str) -> bool {
+    typed == name
+}
+
 /// Parse a composer line. `None` when it is not a slash command, `# note` or `!command`.
 pub fn parse(input: &str) -> Option<UiCommand> {
     let line = input.trim();
@@ -445,6 +552,62 @@ mod tests {
         assert!(matches!(parse("!"), Some(UiCommand::Note(_))));
         assert!(matches!(parse("!! "), Some(UiCommand::Note(_))));
         assert_eq!(parse("run !this"), None);
+    }
+
+    const VECTORS: &str = include_str!("../../../tests/fixtures/ui/slash.json");
+
+    #[test]
+    fn the_shared_menu_vectors_pass() {
+        let v: serde_json::Value = serde_json::from_str(VECTORS).expect("slash.json parses");
+        let strings = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .expect("a list")
+                .iter()
+                .map(|s| s.as_str().expect("a string").to_string())
+                .collect()
+        };
+        // The names `parse` knows, which the Mac app cannot ask the host for.
+        assert_eq!(strings(&v["builtin"]), BUILTIN);
+        let w = &v["words"];
+        assert_eq!(w["no_match"], NO_MATCH);
+        assert_eq!(w["keys"], MENU_KEYS);
+        assert_eq!(w["name"], MENU_NAME);
+        assert_eq!(w["unknown_hint"], unknown_hint("/xyz"));
+        assert_eq!(w["unknown_note"], unknown_note("/xyz"));
+        let names: Vec<&str> = COMMANDS
+            .iter()
+            .map(|c| c.0)
+            .filter(|n| n.starts_with('/'))
+            .collect();
+        assert_eq!(strings(&v["commands"]), names);
+        for case in v["rank"].as_array().expect("rank") {
+            let query = case["query"].as_str().unwrap();
+            let got: Vec<&str> = rank(query, &names, |n| n).into_iter().copied().collect();
+            assert_eq!(got, strings(&case["expected"]), "{query:?}");
+        }
+        for case in v["validity"].as_array().expect("validity") {
+            let line = case["line"].as_str().unwrap();
+            let user = strings(&case["user"]);
+            let user: Vec<&str> = user.iter().map(String::as_str).collect();
+            let got = match validity(line, &user) {
+                None => "none",
+                Some(Validity::Known) => "known",
+                Some(Validity::Partial) => "partial",
+                Some(Validity::Unknown) => "unknown",
+            };
+            assert_eq!(got, case["expected"].as_str().unwrap(), "{line:?}");
+        }
+        for case in v["runs_on_enter"].as_array().expect("runs_on_enter") {
+            let (typed, name) = (
+                case["typed"].as_str().unwrap(),
+                case["name"].as_str().unwrap(),
+            );
+            assert_eq!(
+                runs_on_enter(typed, name),
+                case["expected"].as_bool().unwrap(),
+                "{typed:?} {name:?}"
+            );
+        }
     }
 
     #[test]

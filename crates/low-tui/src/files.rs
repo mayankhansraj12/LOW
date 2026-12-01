@@ -38,7 +38,16 @@ pub trait FileHost: Send + Sync {
     /// The kind `path` is, from its first bytes (`low_attach::sniff`); `None` when LOW
     /// would not attach it.
     fn sniff(&self, path: &Path) -> Option<FileKind>;
+    /// Stage LOW's own temporary file `path` (a pasted image) under `name`: the store takes
+    /// it in and removes it after. By default as [`stage`](Self::stage) does.
+    fn stage_pasted(&self, path: PathBuf, name: &str, on: Box<dyn Fn(Staging) + Send + Sync>) {
+        let _ = name;
+        self.stage(path, on);
+    }
 }
+
+/// The name a pasted image is staged and shown under, as in the apps.
+pub const PASTED_IMAGE: &str = "Pasted image";
 
 /// How the user asked for a file to go: `/attach`'s flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -219,6 +228,44 @@ impl Tray {
                 let _ = tx.send((token, s));
             }),
         );
+    }
+
+    /// A pasted image (PNG bytes): in the tray at once as "Pasted image", written into
+    /// `dir` off the interface's thread and staged as LOW's temporary file.
+    pub fn add_pasted(&mut self, host: &Arc<dyn FileHost>, dir: &Path, png: Vec<u8>) {
+        let token = self.next;
+        self.next += 1;
+        let path = crate::clipboard::paste_path(dir);
+        self.files.push(TrayFile {
+            token,
+            name: PASTED_IMAGE.into(),
+            path: path.clone(),
+            opts: SendOpts::default(),
+            progress: None,
+            staged: None,
+            plan: None,
+        });
+        let tx = self.tx.clone();
+        let host = host.clone();
+        let spawned = std::thread::Builder::new().name("low-paste".into()).spawn({
+            let tx = tx.clone();
+            move || match crate::clipboard::write_png(&path, &png) {
+                Ok(()) => host.stage_pasted(
+                    path,
+                    PASTED_IMAGE,
+                    Box::new(move |s| {
+                        let _ = tx.send((token, s));
+                    }),
+                ),
+                Err(why) => {
+                    let _ = tx.send((token, Staging::Done(Err(why))));
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            let why = format!("LOW could not keep the pasted image: {e}.");
+            let _ = tx.send((token, Staging::Done(Err(why))));
+        }
     }
 
     /// A report from the reader. `Err` carries the sentence of a file that was not added
@@ -613,6 +660,15 @@ pub fn complete_path(word: &str, cwd: &Path) -> PathCompletion {
 pub struct Pasted {
     pub text: String,
     pub attach: Vec<PathBuf>,
+}
+
+/// Paths as a paste of them reads: shell words, spaces escaped.
+pub fn paths_text(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| shell_word(&p.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A paste that is nothing but paths to files, some of them images, PDFs or Office files

@@ -1,0 +1,254 @@
+{
+ "about": "Vectors for the command menu (low_view::slash, ui-spec.md 5.17): the words, the names parse knows, the order the menu ranks commands in, whether a typed command is known, and when Enter runs a chosen command. The terminal, the egui app and the Mac app pass them.",
+ "words": {
+  "no_match": "No commands match",
+  "keys": "↑↓ move · Enter or Tab inserts · Esc closes",
+  "name": "Commands",
+  "unknown_hint": "No command /xyz · Tab to see them",
+  "unknown_note": "No command /xyz · Tab to see them, or start with // to send it as text"
+ },
+ "builtin": [
+  "/help",
+  "/?",
+  "/quit",
+  "/exit",
+  "/q",
+  "/plan",
+  "/ask",
+  "/edits",
+  "/auto",
+  "/mode",
+  "/model",
+  "/effort",
+  "/reasoning",
+  "/context",
+  "/ctx",
+  "/compact",
+  "/clear",
+  "/new",
+  "/stats",
+  "/usage",
+  "/pin",
+  "/unpin",
+  "/memory",
+  "/skills",
+  "/fork",
+  "/attach",
+  "/detach",
+  "/files",
+  "/theme",
+  "/thinking",
+  "/mouse",
+  "/rewind",
+  "/undo",
+  "/app",
+  "/gui",
+  "/tui"
+ ],
+ "commands": [
+  "/help",
+  "/mode",
+  "/plan",
+  "/model",
+  "/effort",
+  "/context",
+  "/compact",
+  "/clear",
+  "/stats",
+  "/usage",
+  "/pin",
+  "/unpin",
+  "/rewind",
+  "/memory",
+  "/skills",
+  "/attach",
+  "/detach",
+  "/files",
+  "/fork",
+  "/theme",
+  "/thinking",
+  "/mouse",
+  "/app",
+  "/quit"
+ ],
+ "rank": [
+  {
+   "query": "",
+   "expected": [
+    "/help",
+    "/mode",
+    "/plan",
+    "/model",
+    "/effort",
+    "/context",
+    "/compact",
+    "/clear",
+    "/stats",
+    "/usage",
+    "/pin",
+    "/unpin",
+    "/rewind",
+    "/memory",
+    "/skills",
+    "/attach",
+    "/detach",
+    "/files",
+    "/fork",
+    "/theme",
+    "/thinking",
+    "/mouse",
+    "/app",
+    "/quit"
+   ]
+  },
+  {
+   "query": "co",
+   "expected": [
+    "/context",
+    "/compact"
+   ]
+  },
+  {
+   "query": "mo",
+   "expected": [
+    "/mode",
+    "/model",
+    "/mouse",
+    "/memory"
+   ]
+  },
+  {
+   "query": "th",
+   "expected": [
+    "/theme",
+    "/thinking",
+    "/attach",
+    "/detach"
+   ]
+  },
+  {
+   "query": "MOD",
+   "expected": [
+    "/mode",
+    "/model"
+   ]
+  },
+  {
+   "query": "xyz",
+   "expected": []
+  }
+ ],
+ "validity": [
+  {
+   "line": "/help",
+   "user": [],
+   "expected": "known"
+  },
+  {
+   "line": "/ask",
+   "user": [],
+   "expected": "known"
+  },
+  {
+   "line": "  /plan",
+   "user": [],
+   "expected": "known"
+  },
+  {
+   "line": "/compact now",
+   "user": [],
+   "expected": "known"
+  },
+  {
+   "line": "/",
+   "user": [],
+   "expected": "partial"
+  },
+  {
+   "line": "/co",
+   "user": [],
+   "expected": "partial"
+  },
+  {
+   "line": "/xyz",
+   "user": [],
+   "expected": "unknown"
+  },
+  {
+   "line": "/xyz ",
+   "user": [],
+   "expected": "unknown"
+  },
+  {
+   "line": "/xyz arg",
+   "user": [],
+   "expected": "unknown"
+  },
+  {
+   "line": "/co arg",
+   "user": [],
+   "expected": "unknown"
+  },
+  {
+   "line": "/review",
+   "user": [
+    "/review"
+   ],
+   "expected": "known"
+  },
+  {
+   "line": "/rev",
+   "user": [
+    "/review"
+   ],
+   "expected": "partial"
+  },
+  {
+   "line": "/rev",
+   "user": [],
+   "expected": "unknown"
+  },
+  {
+   "line": "hello",
+   "user": [],
+   "expected": "none"
+  },
+  {
+   "line": "//xyz",
+   "user": [],
+   "expected": "none"
+  },
+  {
+   "line": "# a note",
+   "user": [],
+   "expected": "none"
+  },
+  {
+   "line": "!ls",
+   "user": [],
+   "expected": "none"
+  }
+ ],
+ "runs_on_enter": [
+  {
+   "typed": "/compact",
+   "name": "/compact",
+   "expected": true
+  },
+  {
+   "typed": "/model",
+   "name": "/model",
+   "expected": true
+  },
+  {
+   "typed": "/co",
+   "name": "/compact",
+   "expected": false
+  },
+  {
+   "typed": "/mod",
+   "name": "/mode",
+   "expected": false
+  }
+ ]
+}

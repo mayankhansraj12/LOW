@@ -62,6 +62,27 @@ impl FileHost for StoreFiles {
         });
     }
 
+    fn stage_pasted(&self, path: PathBuf, name: &str, on: Box<dyn Fn(Staging) + Send + Sync>) {
+        let (store, wake) = (self.store.clone(), self.wake.clone());
+        let opts = StageOpts {
+            name: Some(name.into()),
+            temp: true,
+            source: Some("paste".into()),
+        };
+        self.rt.spawn(async move {
+            let tell = move |s: Staging| {
+                on(s);
+                if let Some(w) = &wake {
+                    w();
+                }
+            };
+            let done = store
+                .stage(&path, opts, &|p| tell(Staging::Progress(p)))
+                .await;
+            tell(Staging::Done(done));
+        });
+    }
+
     fn plan(&self, file: &FileBlock, limits: &InputLimits, room: &Room) -> FilePlan {
         self.store.readers().plan(file, limits, room)
     }

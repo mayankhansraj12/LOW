@@ -979,6 +979,11 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     }
     draw_composer(f, app, composer);
     draw_status(f, app, status);
+    // The command menu, over the lines above the message box.
+    match app.menu_open() {
+        Some(open) => draw_menu(f, app, &open, composer, header.bottom()),
+        None => app.menu.drawn = None,
+    }
     // A modal takes the keys first, so it is drawn over everything.
     if let Some(Modal::AllowAll(info)) = &app.modal {
         draw_allow_all(f, app, body, info.as_ref());
@@ -1442,6 +1447,106 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(line), area);
 }
 
+/// The empty message box's hint gains this where the terminal can read the clipboard.
+pub const PASTE_HINT: &str = "Ctrl+V pastes an image";
+
+/// The command menu above the message box (ui-spec.md 5.17): at most eight rows, then it
+/// scrolls; each a command, its arguments and what it does; the keys at its foot.
+fn draw_menu(f: &mut Frame, app: &mut App, open: &crate::menu::Open, composer: Rect, top: u16) {
+    let pal = &app.pal;
+    let n = open.items.len();
+    // Room above the box, below the header: the rows, and the frame's two lines.
+    let room = composer.y.saturating_sub(top) as usize;
+    let rows = n.clamp(1, crate::menu::ROWS).min(room.saturating_sub(2));
+    let width = composer.width;
+    if rows == 0 || width < 24 {
+        app.menu.drawn = None;
+        return;
+    }
+    let area = Rect {
+        x: composer.x,
+        y: composer.y - rows as u16 - 2,
+        width,
+        height: rows as u16 + 2,
+    };
+    f.render_widget(Clear, area);
+    let inner_w = (width - 2) as usize;
+    let keys = clip(low_view::slash::MENU_KEYS, inner_w.saturating_sub(2));
+    let mut block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.border())
+        .style(pal.base())
+        .title(s(format!(" {} ", low_view::slash::MENU_NAME), pal.muted()))
+        .title_bottom(s(format!(" {keys} "), pal.muted()));
+    if n > rows {
+        block = block.title(
+            Line::from(s(format!(" {}/{n} ", open.selected + 1), pal.muted())).right_aligned(),
+        );
+    }
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if n == 0 {
+        let line = Line::from(s(format!(" {}", low_view::slash::NO_MATCH), pal.muted()));
+        f.render_widget(Paragraph::new(line), inner);
+        app.menu.drawn = None;
+        return;
+    }
+    let first = crate::menu::first_shown(open.selected, rows);
+    // The names and arguments in one column, as wide as the widest shown (at most half).
+    let shown = &open.items[first..(first + rows).min(n)];
+    let col = shown
+        .iter()
+        .map(|i| {
+            i.name.width()
+                + if i.args.is_empty() {
+                    0
+                } else {
+                    1 + i.args.width()
+                }
+        })
+        .max()
+        .unwrap_or(0)
+        .min(inner_w / 2);
+    let about_w = inner_w.saturating_sub(1 + col + 2);
+    let mut lines = Vec::new();
+    for (k, item) in shown.iter().enumerate() {
+        let on = first + k == open.selected;
+        let name = clip(&item.name, col);
+        let mut used = name.width();
+        let mut spans = vec![
+            s(if on { "›" } else { " " }, pal.accent()),
+            s(
+                name,
+                if on {
+                    pal.accent().add_modifier(Modifier::BOLD)
+                } else {
+                    pal.text()
+                },
+            ),
+        ];
+        if !item.args.is_empty() && used + 1 < col {
+            let args = clip(&item.args, col - used - 1);
+            used += 1 + args.width();
+            spans.push(s(format!(" {args}"), pal.muted()));
+        }
+        spans.push(s(" ".repeat(col.saturating_sub(used) + 2), pal.muted()));
+        spans.push(s(clip(&item.about, about_w), pal.muted()));
+        let mut line = Line::from(spans);
+        if on {
+            line = line.style(pal.selected());
+        }
+        lines.push(line);
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+    app.menu.drawn = Some((
+        Rect {
+            height: shown.len() as u16,
+            ..inner
+        },
+        first,
+    ));
+}
+
 fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
     let pal = &app.pal;
     let asking = matches!(app.state.pending.front(), Some(Pending::Ask(_)));
@@ -1452,7 +1557,10 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
     } else {
         " message "
     };
-    let block = Block::new()
+    // The command the message starts with: in the accent when there is one of that name,
+    // in the warning colour with a quiet hint when there is none.
+    let validity = if asking { None } else { app.validity() };
+    let mut block = Block::new()
         .borders(Borders::ALL)
         .border_style(if !app.state.pending.is_empty() && !asking {
             pal.border()
@@ -1462,26 +1570,58 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
             pal.accent()
         })
         .title(s(title, pal.muted()));
+    if validity == Some(low_view::slash::Validity::Unknown) {
+        let hint = low_view::slash::unknown_hint(app.composer.first_word());
+        let hint = clip(&hint, (area.width as usize).saturating_sub(4));
+        block = block.title_bottom(s(format!(" {hint} "), pal.warning()));
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     if app.composer.is_empty() {
-        let hint = if asking {
-            "type an answer, or a number to pick an option"
+        let mut hint = if asking {
+            "type an answer, or a number to pick an option".to_string()
         } else {
-            "Ask LOW anything about this project…"
+            "Ask LOW anything about this project…".to_string()
         };
+        let paste = format!(" · {PASTE_HINT}");
+        if !asking
+            && app.clipboard.is_some()
+            && app.files.is_some()
+            && hint.width() + paste.width() <= inner.width as usize
+        {
+            hint.push_str(&paste);
+        }
         f.render_widget(Paragraph::new(s(hint, pal.muted())), inner);
         f.set_cursor_position((inner.x, inner.y));
         return;
     }
     let (rows, (cr, cc)) = app.composer.layout(inner.width as usize);
     let h = inner.height as usize;
+    if h == 0 {
+        return;
+    }
     let first = if cr >= h { cr + 1 - h } else { 0 };
+    let command = match validity {
+        Some(low_view::slash::Validity::Known) => Some(pal.accent()),
+        Some(low_view::slash::Validity::Unknown) => Some(pal.warning()),
+        _ => None,
+    };
     let lines: Vec<Line<'static>> = rows
         .iter()
+        .enumerate()
         .skip(first)
         .take(h)
-        .map(|r| Line::from(s(r.clone(), pal.text())))
+        .map(|(i, r)| match command {
+            // The command is the first row's first word.
+            Some(style) if i == 0 => {
+                let end = r.find(char::is_whitespace).unwrap_or(r.len());
+                Line::from(vec![
+                    s(r[..end].to_string(), style),
+                    s(r[end..].to_string(), pal.text()),
+                ])
+            }
+            _ => Line::from(s(r.clone(), pal.text())),
+        })
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
     f.set_cursor_position((inner.x + cc as u16, inner.y + (cr - first) as u16));
@@ -1913,6 +2053,8 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
             "↑ / ↓".into(),
             "message history · in an empty box, scroll while a turn runs",
         ),
+        ("/".into(), "commands: ↑ ↓ choose, Tab or Enter put one in"),
+        ("Ctrl+V".into(), "paste an image or copied files"),
         ("Ctrl+D".into(), "quit"),
     ] {
         lines.push(Line::from(vec![

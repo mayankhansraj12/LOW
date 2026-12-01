@@ -140,6 +140,14 @@ impl Palette {
     pub fn code(&self) -> Style {
         self.fg(self.theme.colors.code)
     }
+    /// The chosen row of a list (the command menu's).
+    pub fn selected(&self) -> Style {
+        if self.theme.terminal_default {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new().bg(self.color(self.theme.colors.selection))
+        }
+    }
     pub fn border(&self) -> Style {
         self.fg(self.theme.colors.border)
     }

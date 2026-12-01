@@ -143,6 +143,13 @@ pub struct App {
     pub tray: crate::files::Tray,
     /// The transcript's files as the engine committed them, for `/files`.
     pub known: crate::files::Known,
+    /// The command menu over the message box.
+    pub menu: crate::menu::Menu,
+    /// Reads the system clipboard for Ctrl+V (an image, copied files); `None`: this view
+    /// cannot (an embedder with a clipboard of its own).
+    pub clipboard: Option<Box<dyn crate::clipboard::Clipboard>>,
+    /// Where pasted images are written before they are staged.
+    pub paste_dir: PathBuf,
 }
 
 impl App {
@@ -203,6 +210,9 @@ impl App {
             files: None,
             tray: Default::default(),
             known: Default::default(),
+            menu: Default::default(),
+            clipboard: None,
+            paste_dir: std::env::temp_dir().join("low-paste"),
         }
     }
 
@@ -351,20 +361,103 @@ impl App {
         true
     }
 
-    /// The commands Tab completes: the built-in ones, then the user's.
-    fn completions(&self, prefix: &str) -> Vec<String> {
-        let mut out: Vec<String> = slash::completions(prefix)
-            .iter()
-            .map(|c| c.0.to_string())
-            .collect();
-        // Built-in names are not among the user's (`TuiSession::set_commands`).
-        out.extend(
-            self.commands
+    /// Every command the menu offers: the built-in ones, then the user's.
+    pub fn menu_items(&self) -> Vec<crate::menu::Item> {
+        let builtin =
+            slash::COMMANDS
                 .iter()
-                .map(|c| c.name.clone())
-                .filter(|n| n.starts_with(prefix)),
-        );
-        out
+                .filter(|c| c.0.starts_with('/'))
+                .map(|(name, args, about)| crate::menu::Item {
+                    name: name.to_string(),
+                    args: args.to_string(),
+                    about: about.to_string(),
+                });
+        // Built-in names are not among the user's (`TuiSession::set_commands`).
+        let own = self
+            .commands
+            .iter()
+            .filter(|c| c.name.starts_with('/'))
+            .map(|c| crate::menu::Item {
+                name: c.name.clone(),
+                args: c.argument_hint.clone().unwrap_or_default(),
+                about: c
+                    .description
+                    .clone()
+                    .unwrap_or_else(|| "your command".to_string()),
+            });
+        builtin.chain(own).collect()
+    }
+
+    fn user_names(&self) -> Vec<&str> {
+        self.commands.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    /// What is known of the command the message starts with (`None`: it starts with none).
+    pub fn validity(&self) -> Option<slash::Validity> {
+        slash::validity(&self.composer.text(), &self.user_names())
+    }
+
+    /// The command menu as it is open now: `/` at the start of the message, the cursor in
+    /// its first word, nothing else asking for the keys.
+    pub fn menu_open(&mut self) -> Option<crate::menu::Open> {
+        if self.modal.is_some() || !self.state.pending.is_empty() || self.intro.is_some() {
+            return None;
+        }
+        let word = self.composer.first_word().to_string();
+        let (row, col) = self.composer.cursor();
+        let cursor = (row == 0 && col <= word.chars().count()).then_some(col);
+        let known = slash::is_known(&word, &self.user_names());
+        let items = self.menu_items();
+        self.menu.open(&word, cursor, &items, known)
+    }
+
+    /// Put the menu's item `k` in place of the command typed.
+    pub fn menu_choose(&mut self, k: usize) {
+        let Some(open) = self.menu_open() else {
+            return;
+        };
+        if let Some(item) = open.items.get(k) {
+            self.composer.replace_first_word(&item.name);
+            self.menu.all_for = None;
+            self.menu.dismissed = None;
+        }
+    }
+
+    /// The menu's keys while it is open: ↑ ↓ move, Tab or Enter put the command in (Enter
+    /// runs one typed in full), Esc closes it. Tab with nothing
+    /// matching lists every command. Returns whether the key was the menu's.
+    fn menu_key(&mut self, key: &KeyEvent, h: &dyn OpSender) -> bool {
+        if !key.modifiers.is_empty() {
+            return false;
+        }
+        let Some(open) = self.menu_open() else {
+            return false;
+        };
+        let n = open.items.len();
+        match key.code {
+            KeyCode::Esc => {
+                self.menu.dismissed = Some(open.word);
+                self.menu.all_for = None;
+            }
+            KeyCode::Up => self.menu.step(-1, n),
+            KeyCode::Down => self.menu.step(1, n),
+            KeyCode::Tab if n == 0 => {
+                self.menu.all_for = Some(open.word);
+            }
+            KeyCode::Tab => self.menu_choose(open.selected),
+            KeyCode::Enter if n == 0 => return false,
+            KeyCode::Enter => {
+                let item = &open.items[open.selected];
+                let alone = self.composer.text().trim() == open.word;
+                if alone && slash::runs_on_enter(&open.word, &item.name) {
+                    self.submit(h);
+                } else {
+                    self.menu_choose(open.selected);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn save_prefs(&self) {
@@ -380,6 +473,22 @@ impl App {
         {
             return;
         }
+        // An empty paste (a terminal's for an image) reads the clipboard itself.
+        if text.trim().is_empty() {
+            self.paste_clipboard(true);
+            return;
+        }
+        // A file copied in the Finder pastes as its name or path: the file it names. Only
+        // a paste that could be file names asks the clipboard.
+        if crate::clipboard::may_name_files(text)
+            && let Some(board) = self.clipboard.as_mut()
+        {
+            let copied = board.files();
+            if let Some(files) = crate::clipboard::named_files(text, &copied) {
+                self.paste_files(files);
+                return;
+            }
+        }
         // A file dragged onto the terminal: its path, as `@path` or into the tray.
         if let Some(host) = self.files.clone() {
             let cwd = PathBuf::from(&self.state.session.cwd);
@@ -392,6 +501,71 @@ impl App {
             }
         }
         self.composer.insert_str(text);
+    }
+
+    /// Ctrl+V, or a paste that came empty: what the system clipboard holds. Copied files
+    /// attach as a drop does, an image and no text is a "Pasted image", text is typed.
+    pub fn paste_clipboard(&mut self, empty_paste: bool) {
+        if self
+            .state
+            .pending
+            .front()
+            .is_some_and(|p| matches!(p, Pending::Approval(_)))
+        {
+            return;
+        }
+        let Some(board) = self.clipboard.as_mut() else {
+            if !empty_paste {
+                self.state.note(
+                    Level::Info,
+                    "this view cannot read the clipboard; paste with your terminal's keys",
+                );
+            }
+            return;
+        };
+        match crate::clipboard::read(board.as_mut()) {
+            crate::clipboard::Clip::Files(paths) => self.paste_files(paths),
+            crate::clipboard::Clip::Text(text) => self.composer.insert_str(&text),
+            crate::clipboard::Clip::Image(png) => self.paste_image(png),
+            crate::clipboard::Clip::Nothing => self.state.note(
+                Level::Info,
+                "the clipboard holds no text, image or file to paste",
+            ),
+        }
+    }
+
+    /// Copied files: as a paste of their paths, so images, PDFs and Office files attach
+    /// (`@path` inside the project) and other files are named as typed.
+    fn paste_files(&mut self, paths: Vec<PathBuf>) {
+        let text = crate::files::paths_text(&paths);
+        if let Some(host) = self.files.clone() {
+            let cwd = PathBuf::from(&self.state.session.cwd);
+            if let Some(p) = crate::files::pasted(&text, &cwd, host.as_ref()) {
+                self.composer.insert_str(&p.text);
+                for path in p.attach {
+                    self.attach_path(path, crate::files::SendOpts::default());
+                }
+                return;
+            }
+        }
+        self.composer.insert_str(&format!("{text} "));
+    }
+
+    /// A pasted image: "Pasted image" in the tray at once, staged once written.
+    fn paste_image(&mut self, png: Vec<u8>) {
+        let Some(host) = self.files.clone() else {
+            self.state.note(
+                Level::Info,
+                "this view cannot attach files; use the app's composer, or `low` in a terminal",
+            );
+            return;
+        };
+        if self.tray.files.len() >= low_types::FILES_PER_MESSAGE {
+            self.state.note(Level::Warn, low_view::attach::too_many(1));
+            return;
+        }
+        let dir = self.paste_dir.clone();
+        self.tray.add_pasted(&host, &dir, png);
     }
 
     pub fn on_key(&mut self, key: KeyEvent, h: &dyn OpSender) {
@@ -465,6 +639,11 @@ impl App {
             return;
         }
 
+        // The command menu, while it is open, takes its keys first.
+        if self.menu_key(&key, h) {
+            return;
+        }
+
         // The keymap first: its chords for the actions the interface knows.
         if let Some(chord) = chord_of(&key)
             && let Some(action) = self
@@ -498,6 +677,7 @@ impl App {
                 }
             }
             KeyCode::Char('l') if ctrl => self.cache.clear(),
+            KeyCode::Char('v') if ctrl => self.paste_clipboard(false),
             KeyCode::Char('a') if ctrl => self.composer.home(),
             KeyCode::Char('e') if ctrl => self.composer.end(),
             KeyCode::Char('w') if ctrl => self.composer.delete_word(),
@@ -573,13 +753,15 @@ impl App {
                     }
                     crate::refs::Completion::None => {}
                 }
-                if t.starts_with('/') && !t.contains(' ') {
-                    let c = self.completions(&t);
-                    if c.len() == 1 {
-                        self.composer.set_text(&format!("{} ", c[0]));
-                    } else if !c.is_empty() {
-                        self.state.note(Level::Info, c.join("  "));
+                // A command: Tab opens the menu again after Esc, and lists every command
+                // for a name no command has.
+                match self.validity() {
+                    Some(slash::Validity::Unknown) => {
+                        self.menu.all_for = Some(self.composer.first_word().to_string());
+                        self.menu.dismissed = None;
                     }
+                    Some(slash::Validity::Partial) => self.menu.dismissed = None,
+                    _ => {}
                 }
             }
             _ => {}
@@ -601,6 +783,17 @@ impl App {
                 return;
             }
             self.send_queued_now(h);
+            return;
+        }
+        // A command no one has stays in the box, and says so: it is not sent as text.
+        let asking = matches!(self.state.pending.front(), Some(Pending::Ask(_)));
+        if !asking
+            && let Some(v) = self.validity()
+            && v != slash::Validity::Known
+        {
+            let text = self.composer.text();
+            let name = slash::command_name(&text).unwrap_or_default();
+            self.state.note(Level::Warn, slash::unknown_note(name));
             return;
         }
         let text = self.composer.take();

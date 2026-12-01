@@ -19,3 +19,15 @@ unicode-width = "0.2"
 crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
 serde.workspace = true
 toml.workspace = true
+
+# The system clipboard for a paste that carries no text (`clipboard.rs`): AppKit's
+# pasteboard on macOS (PNG, JPEG and TIFF, which `arboard` reads only as TIFF there),
+# `arboard` elsewhere, X11 only on Linux (no Wayland stack), its pixels made PNG by `image`.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSString", "NSURL", "NSValue"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSBitmapImageRep", "NSImageRep", "NSPasteboard"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+image.workspace = true

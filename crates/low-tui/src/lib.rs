@@ -7,10 +7,12 @@
 //! terminal on exit or panic.
 
 mod app;
+pub mod clipboard;
 mod composer;
 mod files;
 mod intro;
 mod mark;
+mod menu;
 pub mod mouse;
 mod refs;
 mod render;
@@ -277,9 +279,25 @@ impl TuiSession {
         if self.app.intro.take().is_some() {
             return;
         }
+        // Over the command menu the wheel moves its choice, and a click picks a row.
+        let on_menu = self.app.menu.contains(event.column, event.row);
         match event.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if on_menu => {
+                let n = self.app.menu_open().map_or(0, |o| o.items.len());
+                let by = if event.kind == MouseEventKind::ScrollUp {
+                    -1
+                } else {
+                    1
+                };
+                self.app.menu.step(by, n);
+            }
             MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
             MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
+            MouseEventKind::Down(MouseButton::Left) if on_menu => {
+                if let Some(k) = self.app.menu.item_at(event.column, event.row) {
+                    self.app.menu_choose(k);
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 let at = ratatui::layout::Position::new(event.column, event.row);
                 if self.app.below_label.is_some_and(|r| r.contains(at)) {
@@ -354,6 +372,7 @@ impl TuiSession {
         self.set_keymap(low_view::keymap::Keymap::from_config(platform, &keys).0);
         self.set_commands(low_core::commands::for_folder(paths, cwd));
         self.app.skills = session_skills(paths, cwd, self.app.state.profile.as_deref());
+        self.app.paste_dir = paths.cache.join("paste");
         self.app.paths = Some(paths.clone());
     }
 
@@ -361,6 +380,19 @@ impl TuiSession {
     /// path, the tray. Without one, `/attach` says this view cannot attach files.
     pub fn set_files(&mut self, host: std::sync::Arc<dyn FileHost>) {
         self.app.files = Some(host);
+    }
+
+    /// The clipboard Ctrl+V and an empty paste read ([`clipboard::system`] in a terminal):
+    /// copied files attach, an image is staged as "Pasted image". Without one (an embedder
+    /// whose own clipboard pastes), Ctrl+V says this view cannot read it.
+    pub fn set_clipboard(&mut self, board: Box<dyn clipboard::Clipboard>) {
+        self.app.clipboard = Some(board);
+    }
+
+    /// Where pasted images are written before they are staged (`<cache>/paste`; tests
+    /// keep them in a temporary folder).
+    pub fn set_paste_dir(&mut self, dir: PathBuf) {
+        self.app.paste_dir = dir;
     }
 
     /// Take the readers' reports that came in (an embedder calls this on its own ticks;
@@ -525,6 +557,9 @@ pub async fn run_with(
     }
     if let Some(files) = extras.files {
         session.set_files(files);
+    }
+    if let Some(board) = clipboard::system() {
+        session.set_clipboard(board);
     }
     let mut staged = session.app.tray.take_receiver();
     if session.mouse() && !note_seen.exists() {
@@ -858,8 +893,8 @@ mod tests {
             tui.on_key(key(KeyCode::Enter), &Sent::default());
             assert_eq!(tui.mouse(), on, "{line}");
         }
+        // The command menu lists it as its name is typed.
         tui.set_draft("/mo");
-        tui.on_key(key(KeyCode::Tab), &Sent::default());
         let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
         assert!(screen(&term).contains("/mouse"), "{}", screen(&term));
