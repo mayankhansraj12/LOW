@@ -736,7 +736,11 @@ async fn allow_everything_is_confirmed_through_the_host() {
         .await;
     assert_eq!(info["acked"], false);
     key(&mut c, &id, json!({"code": "char", "ch": "y", "mods": []})).await;
-    follow(&mut c, &mut g, |g| g.text()[0].ends_with("ALLOW ALL")).await;
+    // The header's mode chip, on one of the header's rows (the mark may take several).
+    follow(&mut c, &mut g, |g| {
+        g.text().iter().take(4).any(|r| r.ends_with("ALLOW ALL"))
+    })
+    .await;
     let info = c
         .ok("permissions.allow_all_info", json!({"project": project}))
         .await;
@@ -863,7 +867,10 @@ async fn the_launch_plays_once_when_the_app_offers_it() {
     c.ok("term.close", json!({"id": id})).await;
     c.shutdown().await;
 
-    // `[ui] intro = "once"` (the default): seen for this version, so not in the next run.
+    // `[ui] intro = "once"`: seen for this version, so not in the next run.
+    let config = home.paths.config.join("config.toml");
+    std::fs::create_dir_all(&home.paths.config).unwrap();
+    std::fs::write(&config, "[ui]\nintro = \"once\"\n").unwrap();
     let mut c = Client::start(&home, MockScript::replies([echo()]));
     c.hello().await;
     let (_, id) = c.new_session(&home.folder("proj")).await;
@@ -871,9 +878,8 @@ async fn the_launch_plays_once_when_the_app_offers_it() {
     assert_eq!(Grid::new(c.ok("term.open", open).await).text(), plain);
     c.shutdown().await;
 
-    // A key skips it, or a click (`[ui] intro = "always"`): the view goes quiet at once.
-    let config = home.paths.config.join("config.toml");
-    std::fs::create_dir_all(&home.paths.config).unwrap();
+    // A key skips it, or a click (`[ui] intro = "always"`, the default): the view goes
+    // quiet at once.
     std::fs::write(&config, "[ui]\nintro = \"always\"\n").unwrap();
     for skip in [
         json!({"key": {"code": "esc", "mods": []}}),
