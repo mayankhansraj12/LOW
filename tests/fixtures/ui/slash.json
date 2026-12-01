@@ -259,5 +259,319 @@
    "name": "/mode",
    "expected": false
   }
- ]
+ ],
+ "args": {
+  "about": "The menu's second stage (low_view::slash::args): once a command that takes an argument is in the message, the same menu lists its choices, filtered by what follows the space. Enter runs the command with the choice, Tab puts it in, Esc closes. 'need' says whether Enter on the name typed in full lists the choices (required) or runs it (optional). 'lines' write a heading as '# heading', a choice as its value with ' *' when current, a note in parentheses.",
+  "words": {
+   "keys": "↑↓ move · Enter runs · Tab inserts · Esc closes",
+   "loading": "Loading…",
+   "current": "current",
+   "loads_on_send": "loads on send",
+   "sign_in": "Sign in to list models",
+   "no_choice": "Nothing listed matches · Enter runs it as typed"
+  },
+  "need": {
+   "/help": "none",
+   "/mode": "required",
+   "/plan": "none",
+   "/model": "required",
+   "/effort": "required",
+   "/context": "none",
+   "/compact": "none",
+   "/clear": "none",
+   "/stats": "none",
+   "/usage": "optional",
+   "/pin": "required",
+   "/unpin": "required",
+   "/rewind": "optional",
+   "/memory": "optional",
+   "/skills": "none",
+   "/settings": "optional",
+   "/models": "optional",
+   "/attach": "optional",
+   "/detach": "required",
+   "/files": "none",
+   "/fork": "none",
+   "/theme": "optional",
+   "/thinking": "none",
+   "/mouse": "optional",
+   "/app": "none",
+   "/quit": "none",
+   "/reasoning": "required",
+   "/config": "optional",
+   "/undo": "optional"
+  },
+  "titles": {
+   "/model": "/model · choose a model",
+   "/mode": "/mode · choose a permission mode",
+   "/effort": "/effort · choose the reasoning effort",
+   "/theme": "/theme · choose a theme",
+   "/usage": "/usage · choose a range",
+   "/mouse": "/mouse · who has the wheel",
+   "/attach": "/attach · choose a file to attach",
+   "/detach": "/detach · take back a file",
+   "/settings": "/settings · choose a page",
+   "/models": "/models · choose a view",
+   "/memory": "/memory · the memory files",
+   "/unpin": "/unpin · drop a pinned note",
+   "/rewind": "/rewind · how many turns back",
+   "/pin": "/pin · type the note"
+  },
+  "filter": [
+   {
+    "filter": "",
+    "values": [
+     "plan",
+     "ask",
+     "accept-edits"
+    ],
+    "labels": [
+     "Plan",
+     "Ask",
+     "Accept edits"
+    ],
+    "expected": [
+     "plan",
+     "ask",
+     "accept-edits"
+    ]
+   },
+   {
+    "filter": "a",
+    "values": [
+     "plan",
+     "ask",
+     "accept-edits",
+     "allow-all"
+    ],
+    "labels": [
+     "Plan",
+     "Ask",
+     "Accept edits",
+     "Allow everything"
+    ],
+    "expected": [
+     "ask",
+     "accept-edits",
+     "allow-all",
+     "plan"
+    ]
+   },
+   {
+    "filter": "ev",
+    "values": [
+     "plan",
+     "ask",
+     "accept-edits",
+     "allow-all"
+    ],
+    "labels": [
+     "Plan",
+     "Ask",
+     "Accept edits",
+     "Allow everything"
+    ],
+    "expected": [
+     "allow-all"
+    ]
+   },
+   {
+    "filter": "ALL",
+    "values": [
+     "day",
+     "week",
+     "month",
+     "all",
+     "session"
+    ],
+    "labels": [
+     "day",
+     "week",
+     "month",
+     "all",
+     "session"
+    ],
+    "expected": [
+     "all"
+    ]
+   },
+   {
+    "filter": "pln",
+    "values": [
+     "plan",
+     "ask",
+     "accept-edits",
+     "allow-all"
+    ],
+    "labels": [
+     "Plan",
+     "Ask",
+     "Accept edits",
+     "Allow everything"
+    ],
+    "expected": [
+     "plan"
+    ]
+   }
+  ],
+  "modes": [
+   {
+    "auto_allowed": false,
+    "mode": "ask",
+    "lines": [
+     "plan",
+     "ask *",
+     "accept-edits",
+     "allow-all"
+    ]
+   },
+   {
+    "auto_allowed": true,
+    "mode": "allow-all",
+    "lines": [
+     "plan",
+     "ask",
+     "accept-edits",
+     "auto",
+     "allow-all *"
+    ]
+   }
+  ],
+  "efforts": [
+   {
+    "levels": null,
+    "current": null,
+    "lines": [
+     "default *",
+     "off",
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ]
+   },
+   {
+    "levels": [
+     "low",
+     "high"
+    ],
+    "current": "high",
+    "lines": [
+     "default",
+     "low",
+     "high *"
+    ]
+   },
+   {
+    "levels": [],
+    "current": null,
+    "lines": [
+     "(This model's effort cannot be set)"
+    ]
+   }
+  ],
+  "usage": {
+   "filter": "",
+   "lines": [
+    "day",
+    "week",
+    "month",
+    "all",
+    "session"
+   ]
+  },
+  "mouse": [
+   {
+    "on": true,
+    "lines": [
+     "on *",
+     "off"
+    ]
+   },
+   {
+    "on": false,
+    "lines": [
+     "on",
+     "off *"
+    ]
+   }
+  ],
+  "models": [
+   {
+    "model": "anthropic/claude-opus-5-5",
+    "recents": [
+     "chatgpt/gpt-6.2-sol"
+    ],
+    "filter": "",
+    "read": true,
+    "lines": [
+     "# Recent",
+     "chatgpt/gpt-6.2-sol",
+     "# Local models",
+     "local/granite-4.2-3b",
+     "# Anthropic",
+     "anthropic/claude-opus-5-5 *"
+    ],
+    "details": {
+     "local/granite-4.2-3b": "reads images · Fits · loads on send",
+     "anthropic/claude-opus-5-5": "$5 / $25 · reads images",
+     "chatgpt/gpt-6.2-sol": "Plan"
+    }
+   },
+   {
+    "model": "anthropic/claude-opus-5-5",
+    "recents": [
+     "chatgpt/gpt-6.2-sol"
+    ],
+    "filter": "gpt",
+    "read": true,
+    "lines": [
+     "# ChatGPT plan · ada@example.com",
+     "chatgpt/gpt-6.2-sol"
+    ]
+   },
+   {
+    "model": "local/granite-4.2-3b",
+    "recents": [],
+    "filter": "",
+    "read": false,
+    "lines": [
+     "# Current",
+     "local/granite-4.2-3b *",
+     "(Loading…)"
+    ]
+   }
+  ],
+  "model_rows": [
+   {
+    "id": "local/granite-4.2-3b",
+    "name": "granite-4.2-3b",
+    "provider": "local",
+    "group": "Local models",
+    "source": "local",
+    "state": {
+     "type": "stopped"
+    },
+    "fit": "fits",
+    "hint": "Local · reads images"
+   },
+   {
+    "id": "anthropic/claude-opus-5-5",
+    "name": "Claude Opus 5.5",
+    "provider": "anthropic",
+    "group": "Anthropic",
+    "source": "api_key",
+    "hint": "$5 / $25 · reads images"
+   },
+   {
+    "id": "chatgpt/gpt-6.2-sol",
+    "name": "gpt-6.2-sol",
+    "provider": "chatgpt",
+    "group": "ChatGPT plan · ada@example.com",
+    "source": "chatgpt_plan",
+    "hint": "Plan"
+   }
+  ]
+ }
 }

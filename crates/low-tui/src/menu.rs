@@ -6,6 +6,11 @@
 //! and ↓ move, wrapping; Tab or Enter puts the chosen command in place of what is typed (Enter
 //! on a command typed in full runs it); Esc closes it until the name changes. Tab on a name no command has lists them all. At most eight rows show, then the
 //! list scrolls; a click picks a row.
+//!
+//! Its second stage: once a command that takes an argument is in (`/model `), the same menu
+//! lists that argument's choices ([`low_view::slash::arg_menu`]), filtered by what follows
+//! the space. ↑ ↓ move, Enter runs the command with the choice, Tab puts it in, Esc closes
+//! it until the command changes; a click runs a choice.
 
 use low_view::slash;
 use ratatui::layout::Rect;
@@ -41,8 +46,34 @@ pub struct Menu {
     pub dismissed: Option<String>,
     /// Tab on an unknown command: every command, for this word.
     pub all_for: Option<String>,
-    /// Where its rows were drawn, and the item of the first one.
-    pub drawn: Option<(Rect, usize)>,
+    /// Where its rows were drawn, and the item (the choice, in the second stage) on each.
+    pub drawn: Option<(Rect, Vec<Option<usize>>)>,
+    /// The second stage: the choice selected, among the choices.
+    pub arg_selected: usize,
+    /// What the second stage's selection belongs to: the command and what is typed after it.
+    arg_for: Option<(String, String)>,
+    /// ↑ ↓ or the wheel moved the second stage's selection since it was last reset.
+    pub arg_touched: bool,
+    /// Esc closed the second stage for this command: closed until the command changes.
+    pub arg_dismissed: Option<String>,
+}
+
+/// The menu's second stage as it is open now: a command's choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Args {
+    /// The command's first word as typed (`/reasoning`), and the choices of its built-in
+    /// name.
+    pub word: String,
+    pub menu: slash::ArgMenu,
+    /// Where the argument being chosen starts in the line (bytes): the rest of the line
+    /// after the command, or `/attach`'s last word.
+    pub start: usize,
+    /// What is typed of it.
+    pub typed: String,
+    /// The choice selected, among `menu.choices()`.
+    pub selected: usize,
+    /// The selection was moved since what is typed last changed.
+    pub touched: bool,
 }
 
 impl Menu {
@@ -114,16 +145,76 @@ impl Menu {
         self.drawn = None;
     }
 
-    /// The item drawn at screen row `row`, if the menu's rows hold it.
+    /// The second stage for the command `word`, with `typed` after it from `start`: the
+    /// selection kept while what is typed stays, else the value in effect (nothing typed)
+    /// or the first choice. `None` while Esc keeps it closed.
+    pub fn args(
+        &mut self,
+        word: &str,
+        menu: slash::ArgMenu,
+        start: usize,
+        typed: &str,
+    ) -> Option<Args> {
+        if self.arg_dismissed.as_deref().is_some_and(|d| d != word) {
+            self.arg_dismissed = None;
+        }
+        if self.arg_dismissed.is_some() {
+            return None;
+        }
+        let n = menu.choices().len();
+        let key = (word.to_string(), typed.to_string());
+        if self.arg_for.as_ref() != Some(&key) {
+            self.arg_selected = if typed.is_empty() {
+                menu.current().unwrap_or(0)
+            } else {
+                0
+            };
+            self.arg_touched = false;
+            self.arg_for = Some(key);
+        }
+        if self.arg_selected >= n {
+            self.arg_selected = 0;
+        }
+        Some(Args {
+            word: word.to_string(),
+            menu,
+            start,
+            typed: typed.to_string(),
+            selected: self.arg_selected,
+            touched: self.arg_touched,
+        })
+    }
+
+    /// Up (`-1`) or Down (`1`) in the second stage, wrapping.
+    pub fn arg_step(&mut self, by: isize, n: usize) {
+        if n == 0 {
+            return;
+        }
+        self.arg_selected = (self.arg_selected as isize + by).rem_euclid(n as isize) as usize;
+        self.arg_touched = true;
+    }
+
+    /// The second stage is not open: what it kept is forgotten, so it opens afresh.
+    pub fn args_closed(&mut self) {
+        self.arg_for = None;
+        self.arg_touched = false;
+    }
+
+    /// The item drawn at screen row `row` (a choice in the second stage), if the menu's
+    /// rows hold one there.
     pub fn item_at(&self, column: u16, row: u16) -> Option<usize> {
-        let (rect, first) = self.drawn?;
+        let (rect, items) = self.drawn.as_ref()?;
         let at = ratatui::layout::Position::new(column, row);
-        rect.contains(at).then(|| first + usize::from(row - rect.y))
+        if !rect.contains(at) {
+            return None;
+        }
+        items.get(usize::from(row - rect.y)).copied().flatten()
     }
 
     /// Whether the point is on the menu (its rows).
     pub fn contains(&self, column: u16, row: u16) -> bool {
         self.drawn
+            .as_ref()
             .is_some_and(|(r, _)| r.contains(ratatui::layout::Position::new(column, row)))
     }
 }

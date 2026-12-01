@@ -160,7 +160,24 @@ pub struct App {
     pub app_host: Option<std::sync::Arc<dyn crate::settings::AppHost>>,
     /// What the settings area asked of the embedder, oldest first.
     pub requests: std::collections::VecDeque<crate::settings::Request>,
+    /// The models to choose, for the command menu's `/model` (read through `app_host`
+    /// when the menu first lists them, and again when the host says they changed).
+    pub models: low_view::app::ModelsState,
+    /// When the menu first asked for the models.
+    pub models_asked: Option<std::time::Instant>,
+    /// The models this session used, newest first: the menu lists them first.
+    pub recent_models: Vec<String>,
 }
+
+/// What the menu over the message box shows: the commands, or a command's choices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Drawer {
+    Commands(crate::menu::Open),
+    Args(crate::menu::Args),
+}
+
+/// How long a signed-in plan's models say "Loading…" before the menu stops waiting.
+const PLAN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl App {
     /// Open the settings area at `target` (plan-tui-settings 2.2), or, with no host to
@@ -261,6 +278,7 @@ impl App {
     pub fn with_state(state: AppState, pal: Palette, opts: &crate::TuiOptions) -> Self {
         let home = std::env::home_dir();
         let cwd = state.session.cwd.clone();
+        let recent_models = vec![state.model.clone()];
         let cwd_label = match home.and_then(|h| {
             std::path::Path::new(&cwd)
                 .strip_prefix(&h)
@@ -310,6 +328,9 @@ impl App {
             settings: None,
             app_host: None,
             requests: Default::default(),
+            models: Default::default(),
+            models_asked: None,
+            recent_models,
         }
     }
 
@@ -554,7 +575,9 @@ impl App {
             KeyCode::Enter => {
                 let item = &open.items[open.selected];
                 let alone = self.composer.text().trim() == open.word;
-                if alone && slash::runs_on_enter(&open.word, &item.name) {
+                // A command that needs its argument lists its choices instead.
+                let needs = slash::arg_need(&item.name) == slash::ArgNeed::Required;
+                if alone && slash::runs_on_enter(&open.word, &item.name) && !needs {
                     self.submit(h);
                 } else {
                     self.menu_choose(open.selected);
@@ -563,6 +586,276 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// What the menu shows now: the commands while the command's name is typed, its
+    /// choices once it is in and takes an argument.
+    pub fn drawer(&mut self) -> Option<Drawer> {
+        if let Some(open) = self.menu_open() {
+            self.menu.args_closed();
+            return Some(Drawer::Commands(open));
+        }
+        self.args_open().map(Drawer::Args)
+    }
+
+    /// The menu's second stage as it is open now: a command that takes an argument, a space
+    /// after it, the cursor at the end of a one-line message, nothing else asking for the
+    /// keys.
+    pub fn args_open(&mut self) -> Option<crate::menu::Args> {
+        if self.modal.is_some() || !self.state.pending.is_empty() || self.intro.is_some() {
+            return None;
+        }
+        let text = self.composer.text();
+        let word = self.composer.first_word().to_string();
+        let (row, col) = self.composer.cursor();
+        let past = row == 0
+            && !text.contains('\n')
+            && col == text.chars().count()
+            && col > word.chars().count();
+        if !past || !word.starts_with('/') || word.starts_with("//") {
+            self.menu.arg_dismissed = None;
+            self.menu.args_closed();
+            return None;
+        }
+        if !slash::is_known(&word, &self.user_names()) {
+            return None;
+        }
+        let command = slash::args::canonical(&word);
+        let start = if command == "/attach" {
+            last_word_start(&text).max(word.len() + 1)
+        } else {
+            let rest = &text[word.len()..];
+            word.len() + (rest.len() - rest.trim_start().len())
+        };
+        let typed = text[start..].to_string();
+        if command == "/model" {
+            self.ask_models();
+        }
+        let menu = self.arg_menu(&word, &typed)?;
+        self.menu.args(&word, menu, start, &typed)
+    }
+
+    /// The choices of the command `word` with `typed` after it, from what the session and
+    /// this view know (`low_view::slash::arg_menu`).
+    fn arg_menu(&self, word: &str, typed: &str) -> Option<slash::ArgMenu> {
+        use slash::args::canonical;
+        let command = canonical(word);
+        let cwd = PathBuf::from(&self.state.session.cwd);
+        let paths = (command == "/attach" && self.files.is_some())
+            .then(|| crate::files::path_choices(typed, &cwd));
+        let themes = if command == "/theme" {
+            low_view::theme::available(&self.themes_dir)
+        } else {
+            Vec::new()
+        };
+        let tray: Vec<(String, String)> = self
+            .tray
+            .files
+            .iter()
+            .map(|f| (f.name.clone(), crate::files::row_facts(f)))
+            .collect();
+        let turns: Vec<String> = self
+            .state
+            .cells
+            .iter()
+            .rev()
+            .filter(|c| c.kind == low_view::state::CellKind::User && c.item.is_some())
+            .map(|c| c.text.clone())
+            .collect();
+        let user: Vec<(String, String, String)> = self
+            .commands
+            .iter()
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    c.argument_hint.clone().unwrap_or_default(),
+                    c.description.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let waiting = self.models_asked.is_some_and(|t| t.elapsed() < PLAN_WAIT);
+        let plans: Vec<slash::PlanList> = self
+            .plans
+            .iter()
+            .filter(|p| !self.models.rows.iter().any(|r| r.provider == p.provider))
+            .map(|p| slash::PlanList {
+                heading: match &p.account {
+                    Some(a) => format!("ChatGPT plan · {a}"),
+                    None => "ChatGPT plan".into(),
+                },
+                loading: waiting,
+            })
+            .collect();
+        let facts = slash::ArgFacts {
+            model: &self.state.model,
+            models: self.app_host.is_some().then_some(&self.models),
+            recents: &self.recent_models,
+            plans: &plans,
+            mode: self.state.mode,
+            auto_allowed: self.state.auto_allowed.unwrap_or(self.auto_allowed),
+            reasoning: self.state.reasoning,
+            reasoning_control: self.state.reasoning_control.as_ref(),
+            themes: &themes,
+            theme: &self.pal.theme.name,
+            mouse: Some(self.mouse),
+            tray: &tray,
+            paths: paths.as_deref(),
+            pins: &self.state.pins,
+            turns: &turns,
+            user: &user,
+        };
+        slash::arg_menu(word, typed, &facts)
+    }
+
+    /// Ask the host for the models to choose, once (and the overview, for the local
+    /// models' sizes). What it answers later comes through [`App::on_models`].
+    fn ask_models(&mut self) {
+        use low_view::app::Effect;
+        if self.models_asked.is_some() {
+            return;
+        }
+        let Some(host) = self.app_host.clone() else {
+            return;
+        };
+        self.models_asked = Some(std::time::Instant::now());
+        for effect in [Effect::LoadModelRows, Effect::LoadModels] {
+            if let Some(o) = host.run(effect) {
+                self.on_models(&low_view::app::AppAction::Done(o));
+            }
+        }
+    }
+
+    /// What the host says of the models, for the menu's `/model`: the rows, the overview,
+    /// a local server's state; a change reads the rows again once the menu has read them.
+    /// Returns whether there is something new to draw.
+    pub fn on_models(&mut self, action: &low_view::app::AppAction) -> bool {
+        use low_view::app::{AppAction, Effect, Outcome};
+        match action {
+            AppAction::Done(Outcome::ModelRows(rows)) => {
+                self.models.rows = rows.clone();
+                self.models.rows_read = true;
+                true
+            }
+            AppAction::Done(Outcome::Models {
+                overview: Ok(o), ..
+            }) => {
+                self.models.overview = Some((**o).clone());
+                true
+            }
+            AppAction::Host(low_types::AppEvent::ModelsChanged) if self.models_asked.is_some() => {
+                match self
+                    .app_host
+                    .clone()
+                    .and_then(|h| h.run(Effect::LoadModelRows))
+                {
+                    Some(o) => self.on_models(&AppAction::Done(o)),
+                    None => false,
+                }
+            }
+            AppAction::Host(low_types::AppEvent::Server { model, state }) => {
+                let id = format!("local/{model}");
+                let mut changed = false;
+                for r in self.models.rows.iter_mut().filter(|r| r.id == id) {
+                    r.state = Some(state.clone());
+                    changed = true;
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// The second stage's keys: ↑ ↓ move, Enter runs the command with the choice, Tab puts
+    /// it in, Esc closes it. Returns whether the key was the menu's.
+    fn args_key(&mut self, key: &KeyEvent, h: &dyn OpSender) -> bool {
+        if !key.modifiers.is_empty() {
+            return false;
+        }
+        let Some(a) = self.args_open() else {
+            return false;
+        };
+        let n = a.menu.choices().len();
+        match key.code {
+            KeyCode::Esc => {
+                self.menu.arg_dismissed = Some(a.word);
+                self.menu.args_closed();
+            }
+            KeyCode::Up | KeyCode::Down if n == 0 => return false,
+            KeyCode::Up => self.menu.arg_step(-1, n),
+            KeyCode::Down => self.menu.arg_step(1, n),
+            KeyCode::Tab if n == 0 => return false,
+            KeyCode::Tab => self.arg_insert(&a, a.selected),
+            KeyCode::Enter => return self.arg_enter(&a, h),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Enter in the second stage: the command with the selected choice. Nothing listed
+    /// (a usage hint, nothing matching), or nothing typed and nothing moved for a command
+    /// that runs alone, runs the line as typed: `false`, and the key goes on.
+    fn arg_enter(&mut self, a: &crate::menu::Args, h: &dyn OpSender) -> bool {
+        let choices = a.menu.choices();
+        let Some(c) = choices.get(a.selected) else {
+            return false;
+        };
+        let required = slash::arg_need(&a.word) == slash::ArgNeed::Required;
+        if a.typed.trim().is_empty() && !a.touched && !required {
+            return false;
+        }
+        // A folder typed in full is attached as typed (and says it cannot be).
+        if c.more && a.typed == c.value.trim_end_matches('/') {
+            return false;
+        }
+        self.arg_pick(a, a.selected, h);
+        true
+    }
+
+    /// Choice `k` of the second stage, chosen (Enter, a click): one that takes more typing
+    /// is put in; the value in effect says so; any other runs the command with it.
+    pub fn arg_pick(&mut self, a: &crate::menu::Args, k: usize, h: &dyn OpSender) {
+        let choices = a.menu.choices();
+        let Some(c) = choices.get(k) else {
+            return;
+        };
+        if c.more {
+            self.arg_insert(a, k);
+            return;
+        }
+        if c.current {
+            let words = slash::args::already(&a.menu.command, &c.label);
+            self.composer.clear();
+            self.state.note(Level::Info, words);
+            return;
+        }
+        let text = self.composer.text();
+        let line = format!("{}{}", &text[..a.start], c.value);
+        self.composer.set_text(&line);
+        self.submit(h);
+    }
+
+    /// Put choice `k` in place of what is typed of the argument. A folder or a flag that
+    /// takes a value is typed on; another choice is followed by a space, and the menu
+    /// closes unless the command takes more of them (`/attach`'s paths).
+    fn arg_insert(&mut self, a: &crate::menu::Args, k: usize) {
+        let choices = a.menu.choices();
+        let Some(c) = choices.get(k) else {
+            return;
+        };
+        let text = self.composer.text();
+        let end = if c.more { "" } else { " " };
+        self.composer
+            .set_text(&format!("{}{}{end}", &text[..a.start], c.value));
+        if !c.more && a.menu.command != "/attach" {
+            self.menu.arg_dismissed = Some(a.word.clone());
+        }
+    }
+
+    /// A model the session moved to: first among the recent ones.
+    fn used_model(&mut self, model: String) {
+        self.recent_models.retain(|m| *m != model);
+        self.recent_models.insert(0, model);
+        self.recent_models.truncate(8);
     }
 
     fn save_prefs(&self) {
@@ -745,7 +1038,7 @@ impl App {
         }
 
         // The command menu, while it is open, takes its keys first.
-        if self.menu_key(&key, h) {
+        if self.menu_key(&key, h) || self.args_key(&key, h) {
             return;
         }
 
@@ -867,6 +1160,8 @@ impl App {
                         self.menu.selected = 0;
                     }
                     Some(slash::Validity::Partial) => self.menu.dismissed = None,
+                    // A command's choices open again after Esc.
+                    Some(slash::Validity::Known) => self.menu.arg_dismissed = None,
                     _ => {}
                 }
             }
@@ -933,7 +1228,12 @@ impl App {
             Some(UiCommand::Op(Op::SetMode {
                 mode: PermissionMode::AllowAll,
             })) => self.choose_allow_all(h),
-            Some(UiCommand::Op(op)) => h.send(op),
+            Some(UiCommand::Op(op)) => {
+                if let Op::SetModel { model } = &op {
+                    self.used_model(model.to_string());
+                }
+                h.send(op)
+            }
             // With the settings area, `/usage` opens Usage on that range (plan 2.2); the
             // apps' terminal view keeps the text report from the engine.
             Some(UiCommand::Usage(range)) if self.app_host.is_some() => self.open_usage(&range),

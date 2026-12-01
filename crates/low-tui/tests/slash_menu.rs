@@ -7,6 +7,10 @@
 //! Ctrl+V and an empty paste read a fake clipboard: an image is staged as "Pasted image",
 //! copied files attach.
 //!
+//! The second stage: once a command that takes an argument is in (`/model `), the same
+//! menu lists its choices (`low_view::slash::arg_menu`), filtered by what follows; Enter
+//! runs the command with the choice, Tab puts it in, Esc closes it.
+//!
 //! `LOW_SLASH_SHOTS=<dir>` writes the screens the tests draw there, as text.
 
 use low_tui::clipboard::Clipboard;
@@ -196,6 +200,7 @@ impl T {
         };
         let mut s = TuiSession::new(&snapshot(&d.0), opts);
         s.set_truecolor(true);
+        s.set_ascii(false);
         T {
             s,
             ops: RefCell::new(Vec::new()),
@@ -582,4 +587,594 @@ fn copied_files_attach_and_an_empty_clipboard_says_so() {
             .unwrap()
             .contains("cannot read the clipboard")
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// The second stage: a command's choices.
+
+use low_tui::{AppHost, PlanAccount};
+use low_types::{
+    LocalState, ModelRow, ModelRowSource, ProjectId, ReasoningControl, ReasoningLevel,
+};
+use low_view::app::{AppAction, Effect, Outcome};
+
+/// Answers the models at once (`rows`), or later (`None`: the test hands them over with
+/// `on_app`); remembers what it was asked.
+struct Host {
+    rows: Option<Vec<ModelRow>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl AppHost for Host {
+    fn run(&self, effect: Effect) -> Option<Outcome> {
+        self.asked.lock().unwrap().push(format!("{effect:?}"));
+        match effect {
+            Effect::LoadModelRows => self.rows.clone().map(Outcome::ModelRows),
+            Effect::LoadModels => Some(Outcome::Models {
+                overview: Ok(Box::new(overview())),
+                default_model: None,
+                models_dir: "~/.local/share/low/models".into(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn project(&self) -> Option<ProjectId> {
+        None
+    }
+}
+
+fn model(id: &str, name: &str, group: &str, source: ModelRowSource, hint: &str) -> ModelRow {
+    ModelRow {
+        id: id.into(),
+        name: name.into(),
+        provider: id.split('/').next().unwrap().into(),
+        group: group.into(),
+        source,
+        state: None,
+        fit: None,
+        read_tps: None,
+        hint: (!hint.is_empty()).then(|| hint.into()),
+    }
+}
+
+/// Two local models (one loaded), two Anthropic ones with a key, a ChatGPT plan's two.
+fn rows() -> Vec<ModelRow> {
+    use low_types::overview::Fit;
+    let mut granite = model(
+        "local/granite-4.2-3b",
+        "granite-4.2-3b",
+        "Local models",
+        ModelRowSource::Local,
+        "Local · reads images",
+    );
+    granite.state = Some(LocalState::Stopped);
+    granite.fit = Some(Fit::Fits);
+    let mut qwen = model(
+        "local/qwen3.5-4b",
+        "qwen3.5-4b",
+        "Local models",
+        ModelRowSource::Local,
+        "Local · 118 tok/s",
+    );
+    qwen.state = Some(LocalState::Ready {
+        port: 51234,
+        ctx: 65536,
+        owned: true,
+    });
+    qwen.fit = Some(Fit::Tight);
+    let plan = "ChatGPT plan · ada@example.com";
+    vec![
+        granite,
+        qwen,
+        model(
+            "anthropic/claude-opus-5-5",
+            "Claude Opus 5.5",
+            "Anthropic",
+            ModelRowSource::ApiKey,
+            "$5 / $25 · reads images",
+        ),
+        model(
+            "anthropic/claude-sonnet-5",
+            "Claude Sonnet 5",
+            "Anthropic",
+            ModelRowSource::ApiKey,
+            "$3 / $15 · reads images",
+        ),
+        model(
+            "chatgpt/gpt-6.2-sol",
+            "GPT-6.2 Sol",
+            plan,
+            ModelRowSource::ChatgptPlan,
+            "Plan · reads images",
+        ),
+        model(
+            "chatgpt/gpt-6.2-mini",
+            "GPT-6.2 mini",
+            plan,
+            ModelRowSource::ChatgptPlan,
+            "Plan",
+        ),
+    ]
+}
+
+/// The overview's installed models, for their sizes.
+fn overview() -> low_types::overview::ModelsOverview {
+    serde_json::from_value(serde_json::json!({
+        "machine": {
+            "os": "macos", "os_version": "macOS 27.0.1", "arch": "aarch64", "cpu": "Apple M5",
+            "cpu_threads": 10, "ram_total_mb": 16384, "ram_available_mb": 4210,
+            "apple_silicon": true, "gpus": [], "budget_mb": 10854
+        },
+        "installed": [
+            {"id": "granite-4.2-3b", "model": "local/granite-4.2-3b",
+             "path": "/m/granite-4.2-3b-Q4_K_M.gguf", "bytes": 2_034_219_520u64, "fit": "fits"},
+            {"id": "qwen3.5-4b", "model": "local/qwen3.5-4b",
+             "path": "/m/qwen3.5-4b-Q4_K_M.gguf", "bytes": 2_740_000_000u64, "fit": "tight"}
+        ],
+        "running": [],
+        "catalog": []
+    }))
+    .expect("an overview")
+}
+
+impl T {
+    /// With a host that lists the models (`Some`: at once).
+    fn with_models(mut self, rows: Option<Vec<ModelRow>>) -> (T, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        self.s.set_app_host(Arc::new(Host {
+            rows,
+            asked: asked.clone(),
+        }));
+        (self, asked)
+    }
+
+    fn ops(&self) -> Vec<Op> {
+        self.ops.borrow().clone()
+    }
+
+    /// The menu's rows as drawn (between its side borders), trimmed.
+    fn menu_rows(&mut self) -> Vec<String> {
+        let screen = self.screen();
+        let lines: Vec<&str> = screen.lines().collect();
+        // The menu's box ends on the line above the message box's.
+        let Some(message) = lines.iter().position(|l| l.contains("┌ message")) else {
+            return Vec::new();
+        };
+        if message == 0 || !lines[message - 1].contains('└') {
+            return Vec::new();
+        }
+        let Some(top) = lines[..message - 1].iter().rposition(|l| l.contains('┌')) else {
+            return Vec::new();
+        };
+        lines[top + 1..message - 1]
+            .iter()
+            .map(|l| l.trim_matches(|c| c == '│' || c == ' ').to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn enter_on_model_lists_the_models_grouped_and_enter_switches() {
+    let (mut t, asked) = T::new("model", 120, 40).with_models(Some(rows()));
+    t.type_text("/model");
+    // Typed in full, Enter lists its choices instead of saying how to use it.
+    t.key(KeyCode::Enter);
+    assert_eq!(t.s.draft(), "/model ");
+    assert!(t.ops().is_empty());
+    let screen = t.shot("args-model-120x40");
+    assert!(screen.contains("/model · choose a model"), "{screen}");
+    assert!(screen.contains(low_view::slash::ARG_KEYS), "{screen}");
+    let rows = t.menu_rows();
+    let at = |text: &str| {
+        rows.iter()
+            .position(|r| r.contains(text))
+            .unwrap_or_else(|| panic!("{text} not in {rows:#?}"))
+    };
+    // The recent ones first (the one in use, marked), then each provider's.
+    assert!(at("Recent") < at("Claude Opus 5.5"));
+    assert!(rows[at("Claude Opus 5.5")].contains("current"), "{rows:#?}");
+    assert!(at("Claude Opus 5.5") < at("Local models"));
+    assert!(at("Local models") < at("granite-4.2-3b"));
+    assert!(at("granite-4.2-3b") < at("Anthropic"));
+    // The local ones: what they read, whether they fit, their size, and that one loads
+    // with the next message.
+    let granite = &rows[at("granite-4.2-3b")];
+    assert!(
+        granite.contains("reads images · Fits · 2.0 GB · loads on send"),
+        "{granite}"
+    );
+    assert!(rows[at("qwen3.5-4b")].contains("Ready"), "{rows:#?}");
+    // Eight rows, then it scrolls: the plan's are below.
+    assert_eq!(rows.len(), 8, "{rows:#?}");
+    assert!(screen.contains(" 1/6 "), "{screen}");
+    // The models were asked for once, with the overview.
+    let a = asked.lock().unwrap().clone();
+    assert_eq!(a, ["LoadModelRows", "LoadModels"]);
+
+    // Typing filters: the plan's models.
+    t.type_text("gpt");
+    let shot = t.shot("args-model-gpt");
+    let rows = t.menu_rows();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r.split("  ").next().unwrap().trim())
+            .collect::<Vec<_>>(),
+        [
+            "ChatGPT plan · ada@example.com",
+            "›GPT-6.2 Sol",
+            "GPT-6.2 mini"
+        ],
+        "{shot}"
+    );
+    t.key(KeyCode::Down);
+    t.key(KeyCode::Enter);
+    assert_eq!(
+        t.ops(),
+        [Op::SetModel {
+            model: ModelRef::new("chatgpt", "gpt-6.2-mini")
+        }]
+    );
+    assert_eq!(t.s.draft(), "");
+
+    // The model now in use is first among the recent ones next time.
+    t.s.apply(&low_types::Event::ModelChanged {
+        inputs: None,
+        model: ModelRef::new("chatgpt", "gpt-6.2-mini"),
+        reasoning_control: None,
+        place: None,
+        billing: None,
+        price: None,
+        vision: None,
+    });
+    t.type_text("/model ");
+    let rows = t.menu_rows();
+    assert!(rows[0].contains("Recent"), "{rows:#?}");
+    assert!(
+        rows[1].contains("GPT-6.2 mini") && rows[1].contains("current"),
+        "{rows:#?}"
+    );
+    assert!(rows[2].contains("Claude Opus 5.5"), "{rows:#?}");
+    // Enter on the model in use says so and sends nothing.
+    t.key(KeyCode::Enter);
+    assert_eq!(t.ops().len(), 1);
+    assert_eq!(
+        t.notes().last().unwrap(),
+        "GPT-6.2 mini is this session's model already"
+    );
+
+    // Esc closes it and keeps the text; Tab opens it again.
+    t.type_text("/model cl");
+    assert!(t.screen().contains("choose a model"));
+    t.key(KeyCode::Esc);
+    assert!(!t.screen().contains("choose a model"));
+    assert_eq!(t.s.draft(), "/model cl");
+    t.type_text("a");
+    assert!(!t.screen().contains("choose a model"), "closed for /model");
+    t.key(KeyCode::Tab);
+    assert!(t.screen().contains("choose a model"));
+    // Tab puts the choice in and closes it.
+    t.key(KeyCode::Tab);
+    assert_eq!(t.s.draft(), "/model anthropic/claude-opus-5-5 ");
+    assert!(!t.screen().contains("choose a model"));
+}
+
+#[test]
+fn the_models_say_loading_until_they_come_and_typing_goes_on() {
+    let (mut t, _) = T::new("loading", 100, 30).with_models(None);
+    t.s.set_plan_accounts(vec![PlanAccount {
+        provider: "chatgpt".into(),
+        account: Some("ada@example.com".into()),
+    }]);
+    t.type_text("/model ");
+    let shot = t.shot("args-model-loading");
+    let rows = t.menu_rows();
+    assert_eq!(rows.len(), 3, "{shot}");
+    assert!(rows[0].contains("Current"));
+    assert!(rows[1].contains("anthropic/claude-opus-5-5") && rows[1].contains("current"));
+    assert_eq!(rows[2], "Loading…");
+    // Typing goes on meanwhile.
+    t.type_text("so");
+    assert_eq!(t.s.draft(), "/model so");
+    // The models come, without the plan's yet: it still says it is loading them.
+    let without_plan: Vec<ModelRow> = rows_now()
+        .into_iter()
+        .filter(|r| r.provider != "chatgpt")
+        .collect();
+    assert!(t.s.on_app(AppAction::Done(Outcome::ModelRows(without_plan))));
+    t.s.set_draft("/model ");
+    let rows = t.menu_rows();
+    assert!(
+        rows.iter().any(|r| r.contains("Claude Sonnet 5")),
+        "{rows:#?}"
+    );
+    let all = {
+        let mut all = rows.clone();
+        for _ in 0..12 {
+            t.key(KeyCode::Down);
+            all.extend(t.menu_rows());
+        }
+        all
+    };
+    assert!(
+        all.iter().any(|r| r == "ChatGPT plan · ada@example.com"),
+        "{all:#?}"
+    );
+    assert!(all.iter().any(|r| r == "Loading…"), "{all:#?}");
+    // Then the plan's list arrives.
+    assert!(t.s.on_app(AppAction::Done(Outcome::ModelRows(rows_now()))));
+    t.s.set_draft("/model sol");
+    let rows = t.menu_rows();
+    assert!(rows.iter().any(|r| r.contains("GPT-6.2 Sol")), "{rows:#?}");
+    assert!(!rows.iter().any(|r| r.contains("Loading")), "{rows:#?}");
+}
+
+fn rows_now() -> Vec<ModelRow> {
+    rows()
+}
+
+#[test]
+fn a_view_with_no_host_offers_the_model_in_use_and_runs_what_is_typed() {
+    let mut t = T::new("nohost", 100, 30);
+    t.type_text("/model ");
+    let rows = t.menu_rows();
+    assert!(rows[1].contains("anthropic/claude-opus-5-5"), "{rows:#?}");
+    assert!(rows[2].contains("provider/model"), "{rows:#?}");
+    // A model typed in full that is not listed runs as typed.
+    t.type_text("openai/gpt-6");
+    assert_eq!(t.menu_rows(), ["Type another as provider/model"]);
+    t.key(KeyCode::Enter);
+    assert_eq!(
+        t.ops(),
+        [Op::SetModel {
+            model: ModelRef::new("openai", "gpt-6")
+        }]
+    );
+}
+
+#[test]
+fn mode_lists_the_modes_and_allow_everything_still_asks_first() {
+    let mut t = T::new("mode", 100, 30);
+    t.type_text("/mode ");
+    let shot = t.shot("args-mode");
+    assert!(shot.contains("/mode · choose a permission mode"), "{shot}");
+    let rows = t.menu_rows();
+    assert_eq!(rows.len(), 4, "Auto is not offered: {rows:#?}");
+    assert!(rows[0].starts_with("Plan") && rows[0].contains("Read-only."));
+    assert!(
+        rows[1].starts_with("›Ask") && rows[1].contains("current"),
+        "{rows:#?}"
+    );
+    assert!(rows[3].starts_with("Allow everything"));
+    // Filtering, then Enter: the confirmation first, as `/mode allow-all` typed.
+    t.type_text("all");
+    t.key(KeyCode::Enter);
+    assert!(t.ops().is_empty());
+    let screen = t.screen();
+    assert!(screen.contains("Allow everything"), "{screen}");
+    t.key(KeyCode::Char('y'));
+    assert_eq!(
+        t.ops(),
+        [Op::SetMode {
+            mode: PermissionMode::AllowAll
+        }]
+    );
+    // Up from the mode in use, Enter: plan.
+    t.type_text("/mode ");
+    t.key(KeyCode::Up);
+    t.key(KeyCode::Enter);
+    assert_eq!(
+        t.ops().last(),
+        Some(&Op::SetMode {
+            mode: PermissionMode::Plan
+        })
+    );
+}
+
+#[test]
+fn effort_lists_the_levels_the_model_accepts() {
+    let mut t = T::new("effort", 100, 30);
+    t.s.apply(&low_types::Event::ModelChanged {
+        inputs: None,
+        model: ModelRef::new("anthropic", "claude-opus-5-5"),
+        reasoning_control: Some(ReasoningControl::levels([
+            ReasoningLevel::Low,
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+        ])),
+        place: None,
+        billing: None,
+        price: None,
+        vision: None,
+    });
+    t.type_text("/effort");
+    t.key(KeyCode::Enter);
+    let shot = t.shot("args-effort");
+    let rows = t.menu_rows();
+    let labels: Vec<&str> = rows
+        .iter()
+        .map(|r| r.trim_start_matches('›').split("  ").next().unwrap())
+        .collect();
+    assert_eq!(labels, ["Default", "Low", "Medium", "High"], "{shot}");
+    assert!(rows[0].contains("current"));
+    t.type_text("hi");
+    t.key(KeyCode::Enter);
+    assert_eq!(
+        t.ops(),
+        [Op::SetReasoning {
+            level: Some(ReasoningLevel::High)
+        }]
+    );
+}
+
+#[test]
+fn attach_lists_files_and_folders_as_they_are_typed() {
+    let mut t = T::new("args-attach", 100, 30);
+    let staged: Staged = Arc::default();
+    t.s.set_files(Arc::new(Files(staged.clone())));
+    let cwd = t._dir.0.clone();
+    std::fs::create_dir_all(cwd.join("docs")).unwrap();
+    std::fs::write(cwd.join("docs/inner.png"), b"x").unwrap();
+    std::fs::write(cwd.join("shot.png"), vec![0u8; 3000]).unwrap();
+    std::fs::write(cwd.join("screen.png"), b"x").unwrap();
+    t.type_text("/attach ");
+    let shot = t.shot("args-attach");
+    assert!(shot.contains("/attach · choose a file to attach"), "{shot}");
+    let rows = t.menu_rows();
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("›docs/") && r.contains("folder"))
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("shot.png") && r.contains("3 KB"))
+    );
+    // Enter with nothing typed lists the tray, as `/attach` does.
+    t.key(KeyCode::Enter);
+    assert!(t.notes().last().unwrap().starts_with("No files attached."));
+    // Typing filters; Tab puts a file in and lists again for the next one.
+    t.type_text("/attach sh");
+    let rows = t.menu_rows();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    t.key(KeyCode::Tab);
+    assert_eq!(t.s.draft(), "/attach shot.png ");
+    assert!(t.screen().contains("choose a file to attach"));
+    // Enter on a folder opens it; Enter on a file attaches what is typed with it.
+    t.type_text("d");
+    t.key(KeyCode::Enter);
+    assert_eq!(t.s.draft(), "/attach shot.png docs/");
+    assert!(t.menu_rows()[0].starts_with("›inner.png"));
+    t.key(KeyCode::Enter);
+    assert_eq!(t.s.draft(), "");
+    t.wait_tray(2);
+    let got: Vec<PathBuf> = staged.lock().unwrap().iter().map(|s| s.0.clone()).collect();
+    assert_eq!(got, [cwd.join("shot.png"), cwd.join("docs/inner.png")]);
+    // Its flags after `--`.
+    t.type_text("/attach shot.png --pa");
+    let rows = t.menu_rows();
+    assert!(rows[0].starts_with("›--pages a-b"), "{rows:#?}");
+    t.key(KeyCode::Enter);
+    assert_eq!(t.s.draft(), "/attach shot.png --pages ");
+}
+
+#[test]
+fn free_text_shows_its_usage_and_lists_show_what_there_is() {
+    let mut t = T::new("hint", 100, 30);
+    t.type_text("/pin ");
+    let shot = t.shot("args-pin");
+    assert!(shot.contains("/pin · type the note"), "{shot}");
+    assert!(
+        shot.contains("/pin <text> · keep a note in mind for the rest of the session"),
+        "{shot}"
+    );
+    assert!(shot.contains(low_view::slash::args::HINT_KEYS), "{shot}");
+    t.type_text("run fmt");
+    t.key(KeyCode::Enter);
+    assert_eq!(
+        t.ops(),
+        [Op::Command {
+            command: Command::Pin {
+                text: "run fmt".into()
+            }
+        }]
+    );
+    // A user's command with an argument hint shows it.
+    t.s.set_commands(vec![low_core::commands::UserCommand {
+        name: "/review".into(),
+        description: Some("review the diff".into()),
+        argument_hint: Some("<file>".into()),
+        body: "Review $ARGUMENTS".into(),
+        file: PathBuf::from("review.md"),
+    }]);
+    t.type_text("/review ");
+    assert!(t.screen().contains("/review <file> · review the diff"));
+    // The mouse, the usage ranges, the theme with its preview, the files to take back.
+    t.s.set_draft("/mouse ");
+    let rows = t.menu_rows();
+    assert!(rows[0].starts_with("›on  current"), "{rows:#?}");
+    t.s.set_draft("/usage ");
+    assert_eq!(t.menu_rows().len(), 5);
+    t.s.set_draft("/theme ");
+    let shot = t.shot("args-theme");
+    let rows = t.menu_rows();
+    assert!(
+        rows[0].contains("low-dark  current") && rows[0].contains("Aa"),
+        "{shot}"
+    );
+    assert!(
+        rows[1].contains("low-light") && rows[1].contains("light"),
+        "{shot}"
+    );
+    t.key(KeyCode::Down);
+    t.key(KeyCode::Enter);
+    assert_eq!(t.s.draft(), "");
+    assert!(t.screen().contains("low-light") || t.notes().is_empty());
+    t.s.set_draft("/detach ");
+    assert_eq!(t.menu_rows(), ["No files are attached"]);
+    // A command with no argument has no second stage.
+    t.s.set_draft("/compact ");
+    assert!(t.menu_rows().is_empty());
+}
+
+#[test]
+fn the_choices_fit_a_small_terminal_and_a_click_runs_one() {
+    let (mut t, _) = T::new("args-small", 80, 24).with_models(Some(rows()));
+    t.type_text("/model ");
+    let shot = t.shot("args-model-80x24");
+    let rows = t.menu_rows();
+    assert!((1..=8).contains(&rows.len()), "{shot}");
+    assert!(shot.contains("/6 "), "the k/n counter: {shot}");
+    // The wheel moves the choice; a click on a row runs it.
+    let (x, y) = t.find("Claude Sonnet 5").unwrap();
+    let sink = |op: Op| t.ops.borrow_mut().push(op);
+    t.s.on_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+        &sink,
+    );
+    assert_eq!(
+        t.ops(),
+        [Op::SetModel {
+            model: ModelRef::new("anthropic", "claude-sonnet-5")
+        }]
+    );
+    t.type_text("/model ");
+    t.draw();
+    let (x, y) = t.find("›Claude Opus").unwrap();
+    let sink = |op: Op| t.ops.borrow_mut().push(op);
+    t.s.on_mouse(
+        MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: x + 2,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+        &sink,
+    );
+    // The choice moved on from the one under the wheel.
+    assert!(!t.screen().contains("›Claude Opus"), "{}", t.screen());
+    // Tiny: nothing drawn, the keys still work.
+    let (mut tiny, _) = T::new("args-tiny", 30, 8).with_models(Some(rows_now()));
+    tiny.type_text("/mode ");
+    tiny.screen();
+    tiny.key(KeyCode::Down);
+    tiny.key(KeyCode::Tab);
+    assert_eq!(tiny.s.draft(), "/mode accept-edits ");
+}
+
+#[test]
+fn the_choices_draw_in_ascii() {
+    let (mut t, _) = T::new("args-ascii", 100, 30).with_models(Some(rows()));
+    t.s.set_ascii(true);
+    t.type_text("/model ");
+    let shot = t.shot("args-model-ascii");
+    assert!(shot.contains("/model - choose a model"), "{shot}");
+    assert!(shot.contains("up/down move - Enter runs"), "{shot}");
+    let menu: String = t.menu_rows().join("\n");
+    assert!(menu.contains(">Claude Opus 5.5  current"), "{menu}");
+    assert!(menu.is_ascii(), "{menu}");
 }

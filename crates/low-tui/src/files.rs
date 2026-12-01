@@ -600,8 +600,13 @@ pub enum PathCompletion {
 /// The most names a completion lists.
 const LISTED: usize = 12;
 
-/// Complete `word` (as typed: `~`, escapes) to the entries under `cwd`.
-pub fn complete_path(word: &str, cwd: &Path) -> PathCompletion {
+/// A folder's entry: its name, whether it is a folder, its size.
+type Entry = (String, bool, u64);
+
+/// The entries of the folder `word` names (as typed: `~`, escapes) whose names start with
+/// its last part, sorted: name, folder or not, and size. Hidden ones only when that part
+/// starts with a dot. `None` when the folder cannot be read. Also the typed folder part.
+fn entries(word: &str, cwd: &Path) -> Option<(String, Vec<Entry>)> {
     let raw: String = shell_words(word).into_iter().next().unwrap_or_default();
     let (dir_part, file_part) = match raw.rfind('/') {
         Some(i) => (&raw[..=i], &raw[i + 1..]),
@@ -612,18 +617,60 @@ pub fn complete_path(word: &str, cwd: &Path) -> PathCompletion {
     } else {
         resolve(dir_part, cwd)
     };
-    let Ok(rd) = std::fs::read_dir(&dir) else {
-        return PathCompletion::Nothing;
-    };
-    let mut found: Vec<(String, bool)> = rd
+    let rd = std::fs::read_dir(&dir).ok()?;
+    let mut found: Vec<Entry> = rd
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let dot_ok = file_part.starts_with('.') || !name.starts_with('.');
-            (name.starts_with(file_part) && dot_ok).then(|| (name, e.path().is_dir()))
+            (name.starts_with(file_part) && dot_ok).then(|| {
+                let meta = std::fs::metadata(e.path()).ok();
+                let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+                let bytes = meta.map_or(0, |m| m.len());
+                (name, is_dir, bytes)
+            })
         })
         .collect();
     found.sort();
+    Some((dir_part.to_string(), found))
+}
+
+/// The most entries the command menu lists for `/attach`.
+pub const MENU_PATHS: usize = 200;
+
+/// `/attach`'s choices in the command menu for the word typed: the files and folders it
+/// may become, each as it would be typed (a folder ends in `/` and takes more typing).
+pub fn path_choices(word: &str, cwd: &Path) -> Vec<low_view::slash::Choice> {
+    let Some((dir_part, found)) = entries(word, cwd) else {
+        return Vec::new();
+    };
+    found
+        .into_iter()
+        .take(MENU_PATHS)
+        .map(|(name, is_dir, bytes)| {
+            let typed = format!("{}{}", shell_word(&dir_part), shell_word(&name));
+            low_view::slash::Choice {
+                value: if is_dir { format!("{typed}/") } else { typed },
+                label: if is_dir { format!("{name}/") } else { name },
+                detail: if is_dir {
+                    "folder".into()
+                } else {
+                    words::size(bytes)
+                },
+                current: false,
+                more: is_dir,
+            }
+        })
+        .collect()
+}
+
+/// Complete `word` (as typed: `~`, escapes) to the entries under `cwd`.
+pub fn complete_path(word: &str, cwd: &Path) -> PathCompletion {
+    let Some((dir_part, found)) = entries(word, cwd) else {
+        return PathCompletion::Nothing;
+    };
+    let found: Vec<(String, bool)> = found.into_iter().map(|(n, d, _)| (n, d)).collect();
+    let dir_part = dir_part.as_str();
     let typed = |name: &str| format!("{}{}", shell_word(dir_part), shell_word(name));
     match found.len() {
         0 => PathCompletion::Nothing,

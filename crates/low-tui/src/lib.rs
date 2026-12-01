@@ -259,10 +259,12 @@ impl TuiSession {
     /// An action from the settings area's host (an outcome that took time, a host event).
     /// Returns whether there is something new to draw.
     pub fn on_app(&mut self, action: low_view::app::AppAction) -> bool {
+        // The command menu's `/model` keeps the models too.
+        let models = self.app.on_models(&action);
         let redraw = match (self.app.settings.as_mut(), self.app.app_host.clone()) {
             (Some(screen), Some(host)) => screen.on_app(action, host.as_ref()),
             _ => false,
-        };
+        } || models;
         self.app.sync_from_settings();
         redraw
     }
@@ -355,23 +357,32 @@ impl TuiSession {
             self.reply(reply, ops);
             return;
         }
-        // Over the command menu the wheel moves its choice, and a click picks a row.
+        // Over the command menu the wheel moves its choice, and a click picks a row: a
+        // command is put in, a command's choice runs it.
         let on_menu = self.app.menu.contains(event.column, event.row);
         match event.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if on_menu => {
-                let n = self.app.menu_open().map_or(0, |o| o.items.len());
                 let by = if event.kind == MouseEventKind::ScrollUp {
                     -1
                 } else {
                     1
                 };
-                self.app.menu.step(by, n);
+                match self.app.drawer() {
+                    Some(app::Drawer::Commands(o)) => self.app.menu.step(by, o.items.len()),
+                    Some(app::Drawer::Args(a)) => {
+                        self.app.menu.arg_step(by, a.menu.choices().len())
+                    }
+                    None => {}
+                }
             }
             MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
             MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
             MouseEventKind::Down(MouseButton::Left) if on_menu => {
                 if let Some(k) = self.app.menu.item_at(event.column, event.row) {
-                    self.app.menu_choose(k);
+                    match self.app.drawer() {
+                        Some(app::Drawer::Args(a)) => self.app.arg_pick(&a, k, ops),
+                        _ => self.app.menu_choose(k),
+                    }
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
@@ -519,6 +530,13 @@ impl TuiSession {
     /// the terminal's environment; an embedder that draws its own cells wants `true`.
     pub fn set_truecolor(&mut self, truecolor: bool) {
         self.app.pal.set_truecolor(truecolor);
+        self.app.cache.clear();
+    }
+
+    /// Draw in ASCII (`true`) or Unicode. By default this follows the environment
+    /// (`LOW_ASCII=1`, a locale that is not UTF-8).
+    pub fn set_ascii(&mut self, ascii: bool) {
+        self.app.ascii = ascii;
         self.app.cache.clear();
     }
 }

@@ -2,6 +2,11 @@
 
 use low_types::{Command, ModelRef, Op, PermissionMode, ReasoningLevel};
 
+pub mod args;
+pub use args::{
+    ARG_KEYS, ArgFacts, ArgLine, ArgMenu, ArgNeed, Choice, PlanList, arg_menu, arg_need,
+};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
     Op(Op),
@@ -623,6 +628,133 @@ mod tests {
                 case["expected"].as_bool().unwrap(),
                 "{typed:?} {name:?}"
             );
+        }
+    }
+
+    /// A list as the vectors write it: `# heading`, a choice's value (` *` when current),
+    /// `(note)`.
+    fn arg_lines(m: &ArgMenu) -> Vec<String> {
+        m.lines
+            .iter()
+            .map(|l| match l {
+                ArgLine::Heading(h) => format!("# {h}"),
+                ArgLine::Choice(c) if c.current => format!("{} *", c.value),
+                ArgLine::Choice(c) => c.value.clone(),
+                ArgLine::Note { text, .. } => format!("({text})"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_shared_argument_vectors_pass() {
+        use args::*;
+        use low_types::ReasoningControl;
+        let v: serde_json::Value = serde_json::from_str(VECTORS).expect("slash.json parses");
+        let a = &v["args"];
+        let strings = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .expect("a list")
+                .iter()
+                .map(|s| s.as_str().expect("a string").to_string())
+                .collect()
+        };
+        let w = &a["words"];
+        assert_eq!(w["keys"], ARG_KEYS);
+        assert_eq!(w["loading"], LOADING);
+        assert_eq!(w["current"], CURRENT);
+        assert_eq!(w["loads_on_send"], LOADS_ON_SEND);
+        assert_eq!(w["sign_in"], SIGN_IN_TO_LIST);
+        assert_eq!(w["no_choice"], NO_CHOICE);
+        let need = a["need"].as_object().expect("need");
+        for name in strings(&v["commands"]) {
+            assert!(need.contains_key(&name), "{name} has no need");
+        }
+        for (name, want) in need {
+            let got = match arg_need(name) {
+                ArgNeed::None => "none",
+                ArgNeed::Optional => "optional",
+                ArgNeed::Required => "required",
+            };
+            assert_eq!(got, want.as_str().unwrap(), "{name}");
+        }
+        for (name, want) in a["titles"].as_object().expect("titles") {
+            assert_eq!(title(name), want.as_str().unwrap(), "{name}");
+        }
+        for case in a["filter"].as_array().expect("filter") {
+            let values = strings(&case["values"]);
+            let labels = strings(&case["labels"]);
+            let choices = values
+                .iter()
+                .zip(&labels)
+                .map(|(v, l)| Choice {
+                    value: v.clone(),
+                    label: l.clone(),
+                    ..Choice::default()
+                })
+                .collect();
+            let filter = case["filter"].as_str().unwrap();
+            let got: Vec<String> = filter_choices(filter, choices)
+                .into_iter()
+                .map(|c| c.value)
+                .collect();
+            assert_eq!(got, strings(&case["expected"]), "{filter:?}");
+        }
+        for case in a["modes"].as_array().expect("modes") {
+            let f = ArgFacts {
+                auto_allowed: case["auto_allowed"].as_bool().unwrap(),
+                mode: case["mode"].as_str().unwrap().parse().unwrap(),
+                ..ArgFacts::default()
+            };
+            let m = arg_menu("/mode", "", &f).unwrap();
+            assert_eq!(arg_lines(&m), strings(&case["lines"]));
+        }
+        for case in a["efforts"].as_array().expect("efforts") {
+            let control = case["levels"].as_array().map(|l| {
+                ReasoningControl::levels(l.iter().map(|x| x.as_str().unwrap().parse().unwrap()))
+            });
+            let f = ArgFacts {
+                reasoning_control: control.as_ref(),
+                reasoning: case["current"].as_str().map(|c| c.parse().unwrap()),
+                ..ArgFacts::default()
+            };
+            let m = arg_menu("/effort", "", &f).unwrap();
+            assert_eq!(arg_lines(&m), strings(&case["lines"]), "{case}");
+        }
+        let f = ArgFacts::default();
+        let m = arg_menu("/usage", "", &f).unwrap();
+        assert_eq!(arg_lines(&m), strings(&a["usage"]["lines"]));
+        for case in a["mouse"].as_array().expect("mouse") {
+            let f = ArgFacts {
+                mouse: case["on"].as_bool(),
+                ..ArgFacts::default()
+            };
+            let m = arg_menu("/mouse", "", &f).unwrap();
+            assert_eq!(arg_lines(&m), strings(&case["lines"]));
+        }
+        let rows: Vec<low_types::ModelRow> =
+            serde_json::from_value(a["model_rows"].clone()).expect("model rows");
+        for case in a["models"].as_array().expect("models") {
+            let read = case["read"].as_bool().unwrap();
+            let mut ms = crate::app::ModelsState::default();
+            if read {
+                ms.rows = rows.clone();
+            }
+            ms.rows_read = read;
+            let recents = strings(&case["recents"]);
+            let f = ArgFacts {
+                model: case["model"].as_str().unwrap(),
+                models: Some(&ms),
+                recents: &recents,
+                ..ArgFacts::default()
+            };
+            let filter = case["filter"].as_str().unwrap();
+            let m = arg_menu("/model", filter, &f).unwrap();
+            assert_eq!(arg_lines(&m), strings(&case["lines"]), "{filter:?}");
+            if let Some(details) = case["details"].as_object() {
+                for c in m.choices() {
+                    assert_eq!(c.detail, details[&c.value].as_str().unwrap(), "{}", c.value);
+                }
+            }
         }
     }
 

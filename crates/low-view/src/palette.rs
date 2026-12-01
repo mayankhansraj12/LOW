@@ -905,7 +905,7 @@ fn settings() -> Vec<Row> {
 }
 
 /// The modes of the mode picker with their descriptions (5.17).
-const MODES: [(PermissionMode, &str, &str); 5] = [
+pub(crate) const MODES: [(PermissionMode, &str, &str); 5] = [
     (
         PermissionMode::Plan,
         "Plan",
@@ -930,7 +930,7 @@ const MODES: [(PermissionMode, &str, &str); 5] = [
 ];
 
 /// The items of the effort picker (5.17).
-const EFFORTS: [(Option<ReasoningLevel>, &str); 7] = [
+pub(crate) const EFFORTS: [(Option<ReasoningLevel>, &str); 7] = [
     (None, "Default"),
     (Some(ReasoningLevel::Off), "Off"),
     (Some(ReasoningLevel::Low), "Low"),

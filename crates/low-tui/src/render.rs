@@ -1009,9 +1009,13 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     }
     draw_composer(f, app, composer);
     draw_status(f, app, status);
-    // The command menu, over the lines above the message box.
-    match app.menu_open() {
-        Some(open) => draw_menu(f, app, &open, composer, header.bottom()),
+    // The command menu, over the lines above the message box: the commands, or once one
+    // is in, its choices.
+    match app.drawer() {
+        Some(crate::app::Drawer::Commands(open)) => {
+            draw_menu(f, app, &open, composer, header.bottom())
+        }
+        Some(crate::app::Drawer::Args(args)) => draw_args(f, app, &args, composer, header.bottom()),
         None => app.menu.drawn = None,
     }
     // A modal takes the keys first, so it is drawn over everything.
@@ -1501,7 +1505,11 @@ fn draw_menu(f: &mut Frame, app: &mut App, open: &crate::menu::Open, composer: R
     };
     f.render_widget(Clear, area);
     let inner_w = (width - 2) as usize;
-    let keys = clip(low_view::slash::MENU_KEYS, inner_w.saturating_sub(2));
+    let ascii = app.ascii;
+    let keys = clip(
+        &menu_words(low_view::slash::MENU_KEYS, ascii),
+        inner_w.saturating_sub(2),
+    );
     let mut block = Block::new()
         .borders(Borders::ALL)
         .border_style(pal.border())
@@ -1544,7 +1552,7 @@ fn draw_menu(f: &mut Frame, app: &mut App, open: &crate::menu::Open, composer: R
         let name = clip(&item.name, col);
         let mut used = name.width();
         let mut spans = vec![
-            s(if on { "›" } else { " " }, pal.accent()),
+            s(pointer(on, ascii), pal.accent()),
             s(
                 name,
                 if on {
@@ -1567,14 +1575,247 @@ fn draw_menu(f: &mut Frame, app: &mut App, open: &crate::menu::Open, composer: R
         }
         lines.push(line);
     }
-    f.render_widget(Paragraph::new(lines), inner);
+    f.render_widget(Paragraph::new(ascii_lines(lines, ascii)), inner);
     app.menu.drawn = Some((
         Rect {
             height: shown.len() as u16,
             ..inner
         },
-        first,
+        (first..first + shown.len()).map(Some).collect(),
     ));
+}
+
+/// The selected row's pointer.
+fn pointer(on: bool, ascii: bool) -> &'static str {
+    match (on, ascii) {
+        (false, _) => " ",
+        (true, false) => "›",
+        (true, true) => ">",
+    }
+}
+
+/// The menu's words as the terminal can draw them: in ASCII (`LOW_ASCII=1`, a locale that
+/// is not UTF-8) the arrows, pointer, ellipsis and dots become plain letters.
+fn menu_words(text: &str, ascii: bool) -> String {
+    if !ascii {
+        return text.to_string();
+    }
+    text.replace("↑↓", "up/down")
+        .replace('›', ">")
+        .replace('…', "...")
+        .replace('·', "-")
+        .replace('●', "*")
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '?' })
+        .collect()
+}
+
+fn ascii_lines(lines: Vec<Line<'static>>, ascii: bool) -> Vec<Line<'static>> {
+    if !ascii {
+        return lines;
+    }
+    lines
+        .into_iter()
+        .map(|mut l| {
+            for sp in l.spans.iter_mut() {
+                sp.content = menu_words(&sp.content, true).into();
+            }
+            l
+        })
+        .collect()
+}
+
+/// The menu's second stage (ui-spec.md 5.17): a command's choices in the same box, under
+/// its title ("/model · choose a model"): headings, each choice with the value in effect
+/// marked "current" and a short detail, notes such as "Loading…". At most eight rows, then
+/// it scrolls with its "k/n". A free-text argument shows its usage instead.
+fn draw_args(f: &mut Frame, app: &mut App, args: &crate::menu::Args, composer: Rect, top: u16) {
+    use low_view::slash::{ArgLine, args as words};
+    let pal = &app.pal;
+    let ascii = app.ascii;
+    let menu = &args.menu;
+    let choices = menu.choices();
+    let n = choices.len();
+    // The lines: the list, or the usage, or the one row saying nothing matches.
+    let mut list: Vec<ArgLine> = menu.lines.clone();
+    if let Some(hint) = &menu.hint {
+        list = vec![ArgLine::Note {
+            text: hint.clone(),
+            detail: String::new(),
+        }];
+    } else if list.is_empty() || (n == 0 && list.iter().all(|l| matches!(l, ArgLine::Heading(_)))) {
+        list = vec![ArgLine::Note {
+            text: words::NO_CHOICE.into(),
+            detail: String::new(),
+        }];
+    }
+    // Each line's choice, by its place among the choices.
+    let mut k = 0;
+    let index: Vec<Option<usize>> = list
+        .iter()
+        .map(|l| match l {
+            ArgLine::Choice(_) => {
+                k += 1;
+                Some(k - 1)
+            }
+            _ => None,
+        })
+        .collect();
+    let room = composer.y.saturating_sub(top) as usize;
+    let rows = list
+        .len()
+        .clamp(1, crate::menu::ROWS)
+        .min(room.saturating_sub(2));
+    let width = composer.width;
+    if rows == 0 || width < 24 {
+        app.menu.drawn = None;
+        return;
+    }
+    let area = Rect {
+        x: composer.x,
+        y: composer.y - rows as u16 - 2,
+        width,
+        height: rows as u16 + 2,
+    };
+    f.render_widget(Clear, area);
+    let inner_w = (width - 2) as usize;
+    let foot = if menu.hint.is_some() {
+        words::HINT_KEYS
+    } else {
+        words::ARG_KEYS
+    };
+    let keys = clip(&menu_words(foot, ascii), inner_w.saturating_sub(2));
+    let title = clip(&menu_words(&menu.title, ascii), inner_w.saturating_sub(10));
+    let mut block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.border())
+        .style(pal.base())
+        .title(s(format!(" {title} "), pal.muted()))
+        .title_bottom(s(format!(" {keys} "), pal.muted()));
+    if list.len() > rows && n > 0 {
+        block = block.title(
+            Line::from(s(format!(" {}/{n} ", args.selected + 1), pal.muted())).right_aligned(),
+        );
+    }
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    // The selected choice's line is in view, at the bottom once the list scrolls; on the
+    // last choice, the headings and notes after it too ("Loading…").
+    let at = if n > 0 && args.selected + 1 == n {
+        list.len() - 1
+    } else {
+        index
+            .iter()
+            .position(|i| *i == Some(args.selected))
+            .unwrap_or(0)
+    };
+    let first = crate::menu::first_shown(at, rows);
+    let shown = &list[first..(first + rows).min(list.len())];
+    let theme_swatch = menu.command == "/theme";
+    let swatch_w = if theme_swatch { 5 } else { 0 };
+    // The labels in one column, as wide as the widest shown (at most half), with the
+    // "current" mark after the label of the value in effect.
+    let mark = format!("  {}", words::CURRENT);
+    let col = shown
+        .iter()
+        .map(|l| match l {
+            ArgLine::Choice(c) => c.label.width() + if c.current { mark.width() } else { 0 },
+            ArgLine::Note { text, detail } if !detail.is_empty() => text.width(),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+        .min(inner_w / 2);
+    let detail_w = inner_w.saturating_sub(1 + col + 2 + swatch_w);
+    let mut lines = Vec::new();
+    for (k, line) in shown.iter().enumerate() {
+        let on = index[first + k] == Some(args.selected);
+        let l = match line {
+            ArgLine::Heading(h) => Line::from(vec![
+                s(" ", pal.muted()),
+                s(
+                    clip(h, inner_w.saturating_sub(1)),
+                    pal.muted().add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            ArgLine::Note { text, detail } => {
+                let mut spans = vec![s(" ", pal.muted())];
+                if detail.is_empty() {
+                    spans.push(s(clip(text, inner_w.saturating_sub(1)), pal.muted()));
+                } else {
+                    let t = clip(text, col.max(1));
+                    let pad = col.saturating_sub(t.width()) + 2;
+                    spans.push(s(t, pal.muted()));
+                    spans.push(s(" ".repeat(pad), pal.muted()));
+                    spans.push(s(clip(detail, detail_w + swatch_w), pal.muted()));
+                }
+                Line::from(spans)
+            }
+            ArgLine::Choice(c) => {
+                let room = if c.current {
+                    col.saturating_sub(mark.width())
+                } else {
+                    col
+                };
+                let label = clip(&c.label, room.max(1));
+                let mut used = label.width();
+                let mut spans = vec![
+                    s(pointer(on, ascii), pal.accent()),
+                    s(
+                        label,
+                        if on {
+                            pal.accent().add_modifier(Modifier::BOLD)
+                        } else {
+                            pal.text()
+                        },
+                    ),
+                ];
+                if c.current && used + mark.width() <= col {
+                    used += mark.width();
+                    spans.push(s(mark.clone(), pal.accent()));
+                }
+                spans.push(s(" ".repeat(col.saturating_sub(used) + 2), pal.muted()));
+                if theme_swatch {
+                    spans.extend(swatch(app, &c.value, ascii));
+                }
+                spans.push(s(clip(&c.detail, detail_w), pal.muted()));
+                let mut l = Line::from(spans);
+                if on {
+                    l = l.style(pal.selected());
+                }
+                l
+            }
+        };
+        lines.push(l);
+    }
+    f.render_widget(Paragraph::new(ascii_lines(lines, ascii)), inner);
+    app.menu.drawn = Some((
+        Rect {
+            height: shown.len() as u16,
+            ..inner
+        },
+        index[first..first + shown.len()].to_vec(),
+    ));
+}
+
+/// A theme's preview in its row: its text and accent on its own background.
+fn swatch(app: &App, name: &str, ascii: bool) -> Vec<Span<'static>> {
+    let Ok(theme) = low_view::theme::load(&app.themes_dir, name) else {
+        return vec![s("     ", app.pal.muted())];
+    };
+    if theme.terminal_default {
+        return vec![s(" Aa  ", app.pal.text())];
+    }
+    let c = &theme.colors;
+    let bg = app.pal.color(c.background);
+    let dot = if ascii { "*" } else { "●" };
+    vec![
+        s(" Aa", Style::default().fg(app.pal.color(c.text)).bg(bg)),
+        s(
+            format!("{dot} "),
+            Style::default().fg(app.pal.color(c.accent)).bg(bg),
+        ),
+    ]
 }
 
 fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
