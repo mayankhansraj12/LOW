@@ -11,7 +11,8 @@
 //! from a fallback font are placed one by one, centred on their cells and shrunk if they would
 //! overflow them. Text goes through egui's fonts, so it uses the same fallbacks as the rest of
 //! the app; braille patterns (the TUI's spinner), check marks and crosses are drawn as shapes
-//! instead, because egui's own fonts have none of them. The cells that a wide glyph covers are
+//! instead, because egui's own fonts have none of them, and so are the block elements of the
+//! header's mark (`▀`, `▄`, `█`, `▌`, `▐`), which must fill their cells edge to edge. The cells that a wide glyph covers are
 //! skipped, as a terminal would.
 
 use egui::text::{LayoutJob, TextFormat};
@@ -368,7 +369,7 @@ pub fn plan(
                 continue;
             }
             let ascii = symbol.len() == 1 && symbol.as_bytes()[0].is_ascii_graphic();
-            if width == 1 && (ascii || fits(symbol)) {
+            if width == 1 && (ascii || fits(symbol)) && drawn(symbol).is_none() {
                 match &mut run {
                     Some(r) if r.look() == look => {
                         r.text.push_str(symbol);
@@ -413,13 +414,16 @@ fn layout(painter: &egui::Painter, font: FontId, run: &Run) -> Arc<egui::Galley>
 }
 
 /// Symbols the painter draws itself, so they look the same whatever fonts the system has
-/// (egui's own fonts have none of them): braille patterns, which the TUI's spinner uses, and
-/// the check marks and crosses of tool results.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// (egui's own fonts have none of them): braille patterns, which the TUI's spinner uses, the
+/// check marks and crosses of tool results, and the block elements of the header's mark,
+/// which a font's glyph would leave gaps between rows in.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Drawn {
     Braille(u8),
     Check,
     Cross,
+    /// The part of the cell filled: left, top, right, bottom, as fractions of it.
+    Block([f32; 4]),
 }
 
 fn drawn(text: &str) -> Option<Drawn> {
@@ -431,11 +435,24 @@ fn drawn(text: &str) -> Option<Drawn> {
         '\u{2800}'..='\u{28ff}' => Some(Drawn::Braille((u32::from(c) - 0x2800) as u8)),
         '✓' | '✔' => Some(Drawn::Check),
         '✗' | '✘' => Some(Drawn::Cross),
+        '█' => Some(Drawn::Block([0.0, 0.0, 1.0, 1.0])),
+        '▀' => Some(Drawn::Block([0.0, 0.0, 1.0, 0.5])),
+        '▄' => Some(Drawn::Block([0.0, 0.5, 1.0, 1.0])),
+        '▌' => Some(Drawn::Block([0.0, 0.0, 0.5, 1.0])),
+        '▐' => Some(Drawn::Block([0.5, 0.0, 1.0, 1.0])),
         _ => None,
     }
 }
 
 fn paint_drawn(painter: &egui::Painter, cells: Rect, what: Drawn, color: Color32, bold: bool) {
+    if let Drawn::Block([l, t, r, b]) = what {
+        // A mesh, not a feathered rectangle: blocks in neighbouring cells meet without seams.
+        let at = |x: f32, y: f32| cells.min + cells.size() * Vec2::new(x, y);
+        let mut mesh = egui::Mesh::default();
+        mesh.add_colored_rect(Rect::from_min_max(at(l, t), at(r, b)), color);
+        painter.add(egui::Shape::mesh(mesh));
+        return;
+    }
     // A box half as wide as it is tall, centred on the cell.
     let size = Vec2::new((cells.height() / 2.0).min(cells.width()), cells.height());
     let r = Rect::from_center_size(cells.center(), size);
@@ -470,6 +487,7 @@ fn paint_drawn(painter: &egui::Painter, cells: Rect, what: Drawn, color: Color32
             painter.line_segment([at(0.15, 0.32), at(0.85, 0.76)], stroke);
             painter.line_segment([at(0.85, 0.32), at(0.15, 0.76)], stroke);
         }
+        Drawn::Block(_) => {}
     }
 }
 
@@ -918,5 +936,47 @@ mod tests {
         assert_eq!(drawn("✗"), Some(Drawn::Cross));
         assert_eq!(drawn("a"), None);
         assert_eq!(drawn("✓✓"), None);
+        assert_eq!(drawn("▀"), Some(Drawn::Block([0.0, 0.0, 1.0, 0.5])));
+        assert_eq!(drawn("█"), Some(Drawn::Block([0.0, 0.0, 1.0, 1.0])));
+    }
+
+    /// The header's mark: half blocks fill their halves of the cell edge to edge, as meshes,
+    /// whatever the font has, so the bars meet across rows and columns without gaps.
+    #[test]
+    fn half_blocks_fill_their_cells() {
+        let mut buf = buffer(4, 2);
+        buf.set_string(0, 0, "▄█", Style::new());
+        buf.set_string(0, 1, "▀▀", Style::new());
+        let (cell, shapes) = paint_once(&buf, false);
+        let mut rects: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) if m.vertices.len() == 4 => {
+                    let mut r = Rect::NOTHING;
+                    for v in &m.vertices {
+                        r.extend_with(v.pos);
+                    }
+                    Some(r)
+                }
+                _ => None,
+            })
+            .collect();
+        rects.sort_by(|a, b| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).unwrap());
+        let half = cell.height / 2.0;
+        let want = [
+            (1, 0.0, 1, cell.height),
+            (0, half, 1, half),
+            (0, cell.height, 1, half),
+            (1, cell.height, 1, half),
+        ];
+        assert_eq!(rects.len(), want.len(), "{rects:?}");
+        for (r, (col, top, cols, height)) in rects.iter().zip(want) {
+            let x = ORIGIN.x + col as f32 * cell.width;
+            assert!((r.min.x - x).abs() < 0.01, "{r:?}");
+            assert!((r.width() - cols as f32 * cell.width).abs() < 0.01, "{r:?}");
+            assert!((r.min.y - (ORIGIN.y + top)).abs() < 0.01, "{r:?}");
+            assert!((r.height() - height).abs() < 0.01, "{r:?}");
+        }
+        assert!(glyph_x(&shapes).is_empty(), "no text laid out");
     }
 }

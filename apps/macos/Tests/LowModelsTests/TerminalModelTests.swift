@@ -88,8 +88,10 @@ struct TerminalModelTests {
         #expect(term.cursor == TermCursor(x: 1, y: 21))
         let lines = term.text.components(separatedBy: "\n")
         #expect(lines.count == 24)
-        #expect(lines[0].hasPrefix(" ⠭⠭⠭⠤⠤◦ low  local/granite-4.2-3b"))
-        #expect(lines[2].hasPrefix("› What does this project do?"))
+        // 80 x 24: the header's medium mark, two rows, "low" and the model beside it.
+        #expect(lines[0].hasPrefix(" ⠺⠿⠿⠿⠿⠗     low  local/granite-4.2-3b"))
+        #expect(lines[1].hasPrefix(" ⢾⣿⣿⣿⣿⣿⣿⣏⡱  ~/code/parsekit"))
+        #expect(lines[3].hasPrefix("› What does this project do?"))
 
         // Text from an input method; 漢 and 字 take two columns each.
         term.input(.text("漢字"))
@@ -102,16 +104,16 @@ struct TerminalModelTests {
         #expect(term.cursor == TermCursor(x: 5, y: 21))
         #expect(term.seq == 2)
 
-        // F1 opens the help over rows 2 to ...; Esc puts them back, and blank rows go.
+        // F1 opens the help over rows 3 to ...; Esc puts them back, and blank rows go.
         term.input(.key(TermKey(.f, n: 1)))
         await term.idle()
         await host.settle()
-        #expect(TermRow.text(term.lines[2], cols: 80).contains("Help"))
+        #expect(TermRow.text(term.lines[3], cols: 80).contains("Help"))
         term.input(.key(TermKey(.esc)))
         await term.idle()
         await host.settle()
-        #expect(TermRow.text(term.lines[2], cols: 80).hasPrefix("› What does this project do?"))
-        #expect(term.lines[3] == nil)
+        #expect(TermRow.text(term.lines[3], cols: 80).hasPrefix("› What does this project do?"))
+        #expect(term.lines[4] == nil)
     }
 
     @Test("a stale frame is dropped; a full frame replaces everything")

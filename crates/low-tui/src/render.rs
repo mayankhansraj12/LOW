@@ -973,6 +973,10 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     let todo_rows = if app.state.todos.is_empty() { 0 } else { 1 };
     let queued_rows = if app.state.queued.is_empty() { 0 } else { 1 };
     let tray_rows = app.tray.files.len() as u16;
+    // The header's size follows the screen's, a size down while the rows under it need
+    // the room: the message box always fits.
+    let below = 3 + todo_rows + queued_rows + 1 + tray_rows + composer_rows + 2 + 1;
+    let size = crate::mark::Size::fit(area.width, area.height, app.ascii, below);
     let [
         header,
         body,
@@ -983,7 +987,7 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         composer,
         status,
     ] = Layout::vertical([
-        Constraint::Length(1),
+        Constraint::Length(size.rows(app.ascii)),
         Constraint::Min(3),
         Constraint::Length(todo_rows),
         Constraint::Length(queued_rows),
@@ -994,7 +998,7 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     ])
     .areas(area);
 
-    draw_header(f, app, header);
+    draw_header(f, app, header, size);
     draw_transcript(f, app, body);
     if todo_rows > 0 {
         draw_todos(f, app, todos);
@@ -1028,7 +1032,7 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
     }
 }
 
-fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+fn draw_header(f: &mut Frame, app: &App, area: Rect, size: crate::mark::Size) {
     use crate::mark::{self, Light};
     let pal = &app.pal;
     let st = &app.state;
@@ -1047,6 +1051,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         Light::Waiting => pal.warning(),
         Light::Failed => pal.error(),
     };
+    if size != mark::Size::Small {
+        draw_big_header(f, app, area, size, light, light_style);
+        return;
+    }
     let bars = if app.ascii {
         mark::ASCII_BARS.to_string()
     } else {
@@ -1070,6 +1078,78 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     spans.push(s(" ".repeat(pad), pal.text()));
     spans.extend(chip);
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The header with the big mark (`mark::big`) in its own place at the top left, from
+/// column 1, and the words to its right: "low" and the model, the mode on the right, then
+/// the folder and the effort. The hole is the light: open at rest; lit, half blocks keep
+/// their glyphs and the hole takes the light's colour behind them, Braille and ASCII fill
+/// it in the light's colour, and in mono every form fills it.
+fn draw_big_header(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    size: crate::mark::Size,
+    light: crate::mark::Light,
+    light_style: Style,
+) {
+    use crate::mark::{self, Light};
+    let pal = &app.pal;
+    let lit = light != Light::Idle;
+    let half = size == mark::Size::Full && !app.ascii;
+    let big = mark::big(size, app.ascii, lit && (!half || pal.mono()));
+    let lines: Vec<Line> = big
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(y, row)| {
+            let cells = row.chars().enumerate().map(|(x, c)| {
+                let st = if !big.light.contains(&(x as u16, y as u16)) || (!lit && !app.ascii) {
+                    pal.text()
+                } else if half {
+                    match light_style.fg {
+                        Some(bg) => pal.text().bg(bg),
+                        None => pal.text(),
+                    }
+                } else {
+                    light_style
+                };
+                s(c.to_string(), st)
+            });
+            Line::from(
+                std::iter::once(s(" ", pal.text()))
+                    .chain(cells)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), area);
+    let (wx, wy) = size.word_at(app.ascii);
+    let words = Rect {
+        x: area.x + wx.min(area.width),
+        y: area.y + wy.min(area.height),
+        width: area.width.saturating_sub(wx),
+        height: area.height.saturating_sub(wy).min(2),
+    };
+    let st = &app.state;
+    let mut first = vec![
+        s("low", pal.text().add_modifier(Modifier::BOLD)),
+        s(format!("  {}", st.model), pal.text()),
+    ];
+    let mut second = vec![s(app.cwd_label.clone(), pal.muted())];
+    if let Some(r) = st.reasoning {
+        second.push(s(format!(" · effort {r}"), pal.muted()));
+    }
+    let used: usize = first.iter().map(|s| s.content.width()).sum();
+    let chip = mode_chip(app);
+    let width: usize = chip.iter().map(|s| s.content.width()).sum();
+    let pad = (words.width as usize).saturating_sub(used + width).max(1);
+    first.push(s(" ".repeat(pad), pal.text()));
+    first.extend(chip);
+    f.render_widget(
+        Paragraph::new(vec![Line::from(first), Line::from(second)]),
+        words,
+    );
 }
 
 /// The header's mode (ui-spec.md 5.17's calm chip): the mode's name on the surface with a

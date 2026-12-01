@@ -163,16 +163,38 @@ enum TermDraw {
         }
     }
 
-    /// Text of one style: ASCII at the font's own advance, which is the cell's width; any
-    /// other grapheme centred on its cells and narrowed if it is wider than them.
+    /// The block elements of the header's mark: the part of the cell each fills (left, top,
+    /// right, bottom, as fractions of it). They are drawn as rectangles, not from the font,
+    /// whose glyphs would leave gaps between rows taller than the font.
+    static func block(_ text: String) -> (Double, Double, Double, Double)? {
+        switch text {
+        case "█": return (0, 0, 1, 1)
+        case "▀": return (0, 0, 1, 0.5)
+        case "▄": return (0, 0.5, 1, 1)
+        case "▌": return (0, 0, 0.5, 1)
+        case "▐": return (0.5, 0, 1, 1)
+        default: return nil
+        }
+    }
+
+    /// Text of one style: ASCII at the font's own advance, which is the cell's width; block
+    /// elements filled edge to edge; any other grapheme centred on its cells and narrowed if
+    /// it is wider than them.
     static func pieces(
         _ pieces: [TermPiece], a: TermAttr, color: Color, in context: inout GraphicsContext,
         metrics: TermMetrics
     ) {
         let font = font(a, size: metrics.fontSize)
         for piece in pieces where piece.text.contains(where: { !$0.isWhitespace }) {
-            let text = context.resolve(Text(piece.text).font(font).foregroundColor(color))
             let cell = metrics.rect(x: piece.x, width: piece.width)
+            if !piece.ascii, let (l, t, r, b) = block(piece.text) {
+                let part = CGRect(
+                    x: cell.minX + cell.width * l, y: cell.minY + cell.height * t,
+                    width: cell.width * (r - l), height: cell.height * (b - t))
+                context.fill(Path(part), with: .color(color))
+                continue
+            }
+            let text = context.resolve(Text(piece.text).font(font).foregroundColor(color))
             if piece.ascii {
                 context.draw(text, at: CGPoint(x: cell.minX, y: 0), anchor: .topLeading)
                 continue

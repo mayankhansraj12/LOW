@@ -1376,12 +1376,13 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
         let s = screen(&term);
+        // 80 x 24: the medium mark, "low" and the model beside it.
         let mark = if tui.app.ascii {
-            "=-o low"
+            " (======)       low"
         } else {
-            "⠭⠭⠭⠤⠤◦ low"
+            " ⠺⠿⠿⠿⠿⠗     low"
         };
-        assert!(s.starts_with(&format!(" {mark}  local/bonsai")), "{s}");
+        assert!(s.starts_with(&format!("{mark}  local/bonsai")), "{s}");
         assert!(s.contains("local/bonsai"), "{s}");
         assert!(s.contains(" ask "), "{s}");
         assert!(s.contains("› list the rust files"), "{s}");
@@ -2087,7 +2088,7 @@ mod tests {
         assert!(!tui.intro_live());
         term.draw(|f| tui.draw(f)).unwrap();
         assert_eq!(buffer(&term), last, "the last frame is the interface");
-        assert!(screen(&term).starts_with(" ⠭⠭⠭⠤⠤◦ low "));
+        assert!(screen(&term).starts_with(" ⠺⠿⠿⠿⠿⠗     low "));
         // The reveal's first frames are dim, but for the header's mark, which stays steady.
         let mut tui2 = TuiSession::new(&snapshot(), options());
         tui2.start_intro_with(80, 24, intro_env());
@@ -2158,6 +2159,164 @@ mod tests {
         tui.end_intro();
         assert!(!tui.intro_live());
         assert_eq!(tui.draft(), "hi there");
+    }
+
+    /// The header follows the screen: the full mark (half blocks, 4 rows) on 120 x 40,
+    /// the medium (Braille, 2 rows) on 80 x 24, the one-row mark on 60 x 20; ASCII's
+    /// two-row mark; the words to the mark's right; the hole lights with the light.
+    #[test]
+    fn the_header_follows_the_screen() {
+        let frame = |tui: &mut TuiSession, w: u16, h: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| tui.draw(f)).unwrap();
+            (screen(&term), buffer(&term))
+        };
+        let rows = |s: &str, n: usize| s.lines().take(n).map(str::to_string).collect::<Vec<_>>();
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        let (s, buf) = frame(&mut tui, 120, 40);
+        let top = rows(&s, 5);
+        assert!(top[0].starts_with(" ▄██████████▄ "), "{s}");
+        assert!(
+            top[1].starts_with("  ▀▀▀▀▀▀▀▀▀▀         low  local/bonsai"),
+            "{s}"
+        );
+        assert!(top[1].ends_with(" ● ask "), "{s}");
+        assert!(top[2].starts_with(" ▄██████████████▀▀▄  /work/app"), "{s}");
+        assert!(top[3].starts_with(" ▀██████████████▄▄▀ "), "{s}");
+        assert!(
+            top[4].trim().is_empty(),
+            "the transcript starts under it: {s}"
+        );
+        assert_eq!(buf[(1, 0)].fg, tui.app.pal.text().fg.unwrap());
+        assert_eq!(buf[(21, 1)].fg, tui.app.pal.text().fg.unwrap());
+        assert!(
+            buf[(21, 1)]
+                .modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
+        assert_eq!(buf[(21, 2)].fg, tui.app.pal.muted().fg.unwrap());
+        // At rest the hole is open, on the screen's own background; busy, it takes the
+        // light's colour behind the bar's ink.
+        assert_eq!(buf[(16, 2)].bg, tui.app.pal.base().bg.unwrap());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        let (s, buf) = frame(&mut tui, 120, 40);
+        assert!(rows(&s, 4)[2].starts_with(" ▄██████████████▀▀▄"), "{s}");
+        for (x, y) in [(16, 2), (17, 2), (16, 3), (17, 3)] {
+            assert_eq!(
+                buf[(x, y)].bg,
+                tui.app.pal.accent().fg.unwrap(),
+                "({x}, {y})"
+            );
+            assert_eq!(buf[(x, y)].fg, tui.app.pal.text().fg.unwrap(), "({x}, {y})");
+        }
+        // The medium mark: Braille, the hole filled in the light's colour.
+        let (s, buf) = frame(&mut tui, 80, 24);
+        let top = rows(&s, 3);
+        assert!(top[0].starts_with(" ⠺⠿⠿⠿⠿⠗     low  local/bonsai"), "{s}");
+        assert!(top[1].starts_with(" ⢾⣿⣿⣿⣿⣿⣿⣿⡷  /work/app"), "{s}");
+        assert_eq!(buf[(8, 1)].fg, tui.app.pal.accent().fg.unwrap());
+        assert_eq!(buf[(2, 1)].fg, tui.app.pal.text().fg.unwrap());
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        let (s, _) = frame(&mut tui, 80, 24);
+        assert!(rows(&s, 2)[1].starts_with(" ⢾⣿⣿⣿⣿⣿⣿⣏⡱  /work/app"), "{s}");
+        // Small: the one-row mark, as before.
+        for (w, h) in [(60, 20), (69, 40), (120, 23)] {
+            let (s, _) = frame(&mut tui, w, h);
+            assert!(s.starts_with(" ⠭⠭⠭⠤⠤◦ low  local/bonsai"), "{w}x{h}: {s}");
+            assert!(!s.lines().nth(1).unwrap().contains('⣿'), "{w}x{h}: {s}");
+        }
+        // ASCII: two rows on full and medium screens, the light an `o`, `*` when on.
+        tui.app.ascii = true;
+        for (w, h) in [(120, 40), (80, 24)] {
+            let (s, _) = frame(&mut tui, w, h);
+            let top = rows(&s, 3);
+            assert!(
+                top[0].starts_with(" (======)       low  local/bonsai"),
+                "{s}"
+            );
+            assert!(top[1].starts_with(" (==========o)  /work/app"), "{s}");
+            assert!(top[..2].concat().is_ascii(), "{s}");
+        }
+        tui.apply(&Event::TurnStarted { turn: 2 });
+        let (s, buf) = frame(&mut tui, 80, 24);
+        assert!(rows(&s, 2)[1].starts_with(" (==========*)"), "{s}");
+        assert_eq!(buf[(12, 1)].fg, tui.app.pal.accent().fg.unwrap());
+        let (s, _) = frame(&mut tui, 60, 20);
+        assert!(s.starts_with(" =-* low "), "{s}");
+        // NO_COLOR: no colours at all, and the lit hole is filled, so the state still reads.
+        tui.app.ascii = false;
+        tui.app.pal = crate::style::Palette::new(low_view::theme::mono());
+        let (s, buf) = frame(&mut tui, 120, 40);
+        let top = rows(&s, 4);
+        assert!(top[2].starts_with(" ▄████████████████▄"), "{s}");
+        assert!(top[3].starts_with(" ▀████████████████▀"), "{s}");
+        assert!((0..4).all(
+            |y| (0..20).all(|x| buf[(x, y)].fg == ratatui::style::Color::Reset
+                && buf[(x, y)].bg == ratatui::style::Color::Reset)
+        ));
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        let (s, _) = frame(&mut tui, 120, 40);
+        assert!(rows(&s, 4)[2].starts_with(" ▄██████████████▀▀▄"), "{s}");
+        // The light theme: the mark in its ink.
+        tui.app.pal = crate::style::Palette::new(low_view::theme::low_light());
+        let (_, buf) = frame(&mut tui, 120, 40);
+        assert_eq!(buf[(1, 0)].fg, tui.app.pal.text().fg.unwrap());
+        assert_eq!(buf[(1, 0)].bg, tui.app.pal.base().bg.unwrap());
+    }
+
+    /// The launch docks exactly onto the interface's header at every size: the cells the
+    /// last dock frame (the hold) shows are the interface's own header cells, glyph and
+    /// colour, so the reveal changes nothing under them.
+    #[test]
+    fn the_intro_docks_onto_the_interface_s_header() {
+        for (w, h) in [(120, 40), (80, 24), (64, 20)] {
+            for ascii in [false, true] {
+                let mut tui = TuiSession::new(&snapshot(), options());
+                tui.app.ascii = ascii;
+                assert!(tui.start_intro_with(
+                    w,
+                    h,
+                    intro::Env {
+                        fps: intro::FPS,
+                        ascii
+                    }
+                ));
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                // The hold: the last frame before the reveal.
+                assert!(tui.intro_at(Duration::from_millis(1850)));
+                term.draw(|f| tui.draw(f)).unwrap();
+                assert!(!tui.app.intro.as_ref().unwrap().over_interface());
+                let hold = buffer(&term);
+                tui.end_intro();
+                term.draw(|f| tui.draw(f)).unwrap();
+                let ui = buffer(&term);
+                let mut n = 0;
+                for y in 0..h {
+                    for x in 0..w {
+                        let c = &hold[(x, y)];
+                        if c.symbol() == " " {
+                            continue;
+                        }
+                        n += 1;
+                        let u = &ui[(x, y)];
+                        assert_eq!(
+                            (c.symbol(), c.fg, c.bg, c.modifier),
+                            (u.symbol(), u.fg, u.bg, u.modifier),
+                            "{w}x{h} ascii {ascii} at ({x}, {y})\n{}",
+                            screen(&term)
+                        );
+                    }
+                }
+                assert!(n >= 6, "{w}x{h} ascii {ascii}: the mark and low");
+            }
+        }
     }
 
     /// Below 64 x 20 the header's mark types in over 6 frames; below 40 x 12, nothing.

@@ -394,6 +394,28 @@ struct TerminalViewTests {
         #expect((bitmap.colorAt(x: Int(39.5 * metrics.cellWidth), y: 1)?.alphaComponent ?? 1) < 0.1)
     }
 
+    @Test("the header mark's half blocks fill their halves of the cell edge to edge")
+    func halfBlocks() throws {
+        let metrics = TermMetrics(fontSize: 13, lineHeight: 16)
+        let palette = TermPalette(Look())
+        let line = TermLine(y: 0, runs: [TermRun(x: 0, "▀▄█", fg: "#ff0000")])
+        let row = TermRowView(
+            line: line, cols: 4, selected: nil, metrics: metrics, palette: palette)
+        let bitmap = try #require(
+            image(row, width: 4 * metrics.cellWidth, height: metrics.cellHeight))
+        func red(col: Double, y: Double) -> Bool {
+            let c = bitmap.colorAt(x: Int(col * metrics.cellWidth), y: Int(y))?
+                .usingColorSpace(.sRGB)
+            return (c?.alphaComponent ?? 0) > 0.9 && (c?.redComponent ?? 0) > 0.9
+                && (c?.greenComponent ?? 1) < 0.15
+        }
+        let (top, bottom) = (0.5, metrics.cellHeight - 0.5)
+        #expect(red(col: 0.05, y: top) && !red(col: 0.5, y: bottom))
+        #expect(!red(col: 1.5, y: top) && red(col: 1.05, y: bottom))
+        #expect(red(col: 2.05, y: top) && red(col: 2.95, y: bottom))
+        #expect(!red(col: 3.5, y: top))
+    }
+
     /// Bug 23: laid out in a window, the view opens the terminal program at the size of its
     /// area, so the live grid fills it; a larger area resizes it.
     @Test("the grid fills the area when live: term.open asks for the area's cells")
