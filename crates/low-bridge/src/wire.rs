@@ -432,6 +432,9 @@ methods! {
     "permissions.ack_allow_all" => PermissionsAckAllowAll(ProjectParam) -> Empty;
     /// "Forget confirmations" (Settings › Permissions): every project asks again.
     "permissions.forget_acks" => PermissionsForgetAcks(Empty) -> Empty;
+    /// How many projects have their confirmation, for "Forget confirmations" (disabled at
+    /// 0). Runs nothing.
+    "permissions.acks" => PermissionsAcks(Empty) -> AcksCount;
 
     /// Ask LOW's releases page for the latest version: one request, only when asked.
     /// `latest` and `url` are left out while LOW has no releases address.
@@ -472,6 +475,12 @@ methods! {
     "attach.usage" => AttachUsage(Empty) -> AttachUsage;
     /// Remove the stored files no chat uses.
     "attach.sweep" => AttachSweep(Empty) -> AttachSwept;
+}
+
+/// `permissions.acks`: how many projects have their Allow everything confirmation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcksCount {
+    pub count: u32,
 }
 
 /// `{}`: a method without params, or with nothing to return.

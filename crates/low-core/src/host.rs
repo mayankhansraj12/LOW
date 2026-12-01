@@ -1040,6 +1040,12 @@ impl Host {
         Ok(())
     }
 
+    /// How many projects have their Allow everything confirmation, for "Forget
+    /// confirmations" (`permissions.acks`). Runs nothing.
+    pub fn acks_count(&self) -> u32 {
+        crate::acks::Acks::load(&self.inner.paths).folders().count() as u32
+    }
+
     /// The OS sandbox's status as last checked. Runs nothing.
     pub fn sandbox_status(&self) -> low_types::SandboxStatus {
         crate::sandbox::status(&self.config(), &self.inner.paths)
@@ -4157,8 +4163,10 @@ mod tests {
                 mode: PermissionMode::AllowAll
             }
         );
+        assert_eq!(host.acks_count(), 1);
         // Forgotten: asked again next time.
         host.forget_acks().unwrap();
+        assert_eq!(host.acks_count(), 0);
         assert!(!host.allow_all_info(&p.id).unwrap().acked);
         assert!(!crate::acks::Acks::load(host.paths()).acked(&dir));
         host.shutdown().await;

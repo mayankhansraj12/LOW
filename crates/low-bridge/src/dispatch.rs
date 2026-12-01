@@ -21,7 +21,7 @@
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
 //! | `mcp` | W5 MCP | `mcp.list`, `mcp.refresh`, `mcp.set_key`, `mcp.remove_key` |
 //! | `sandbox` | W5 SANDBOX | `sandbox.status`, `sandbox.check` |
-//! | `permissions` | frontier S1 | `permissions.allow_all_info`, `permissions.ack_allow_all`, `permissions.forget_acks` |
+//! | `permissions` | frontier S1 | `permissions.allow_all_info`, `permissions.ack_allow_all`, `permissions.forget_acks`, `permissions.acks` |
 //! | `update` | W5 HOOKS | `app.check_updates` |
 //! | `diagnostics` | W5.5 | `app.diagnostics` |
 //! | `attach` | attachments BRIDGE | `attach.stage`, `attach.again`, `attach.plan`, `attach.preview`, `attach.text`, `attach.page`, `attach.remove`, `attach.usage`, `attach.sweep` |
@@ -1013,7 +1013,8 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SandboxStatus(_) | R::SandboxCheck(_) => routed(sandbox::handle(ctx, &req).await, &req),
         R::PermissionsAllowAllInfo(_)
         | R::PermissionsAckAllowAll(_)
-        | R::PermissionsForgetAcks(_) => routed(permissions::handle(ctx, &req).await, &req),
+        | R::PermissionsForgetAcks(_)
+        | R::PermissionsAcks(_) => routed(permissions::handle(ctx, &req).await, &req),
         R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
         R::AppDiagnostics(_) => routed(diagnostics::handle(ctx, &req).await, &req),
         R::UsageSummary(_)

@@ -231,6 +231,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `permissions.allow_all_info` | `{project}` | `AllowAllInfo` | frontier S1 |
 | `permissions.ack_allow_all` | `{project}` | `{}` | frontier S1 |
 | `permissions.forget_acks` | `{}` | `{}` | frontier S1 |
+| `permissions.acks` | `{}` | `{"count"}` | tui-settings Q2 |
 | `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
 | `app.diagnostics` (90 s) | `{}` | `{text}` | W5.5 |
 | `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (STORE) |
@@ -784,7 +785,8 @@ included, may now take `set_mode` `allow-all`; it chooses nothing itself, so the
 that `set_mode` next. Without it the engine answers `set_mode` `allow-all` with a `warn`
 notice and no change. **`permissions.forget_acks`** `{}` → `{}`: Settings › Permissions ›
 "Forget confirmations"; every project asks again, and a session in the mode stays in it.
-`io` when `acks.toml` cannot be written (`permissions.jsonl`).
+`io` when `acks.toml` cannot be written (`permissions.jsonl`). **`permissions.acks`** `{}` → `{"count":2}`: how many
+projects have their confirmation, so "Forget confirmations" can say it and is disabled at 0.
 
 **`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…"}`:
 one request to LOW's releases page, only when asked (About's "Check for updates"); nothing

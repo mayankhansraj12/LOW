@@ -4,9 +4,13 @@
 {"dir":"h2c","msg":{"id":2,"result":{}}}
 {"dir":"c2h","msg":{"id":3,"method":"permissions.allow_all_info","params":{"project":"5c1e0a9f3b7d"}}}
 {"dir":"h2c","note":"Confirmed: choosing the mode in this project needs no dialog from now on.","msg":{"id":3,"result":{"acked":true,"sandbox":false,"network":false,"ask_rules":[],"deny_rules":[]}}}
+{"dir":"c2h","note":"How many projects have their confirmation: what \"Forget confirmations\" says, disabled at 0. Runs nothing.","msg":{"id":20,"method":"permissions.acks","params":{}}}
+{"dir":"h2c","msg":{"id":20,"result":{"count":1}}}
 {"dir":"c2h","note":"Settings › Permissions › \"Forget confirmations\": every project asks again. A session in the mode stays in it.","msg":{"id":4,"method":"permissions.forget_acks","params":{}}}
 {"dir":"h2c","msg":{"id":4,"result":{}}}
 {"dir":"c2h","msg":{"id":5,"method":"permissions.allow_all_info","params":{"project":"5c1e0a9f3b7d"}}}
 {"dir":"h2c","msg":{"id":5,"result":{"acked":false,"sandbox":false,"network":false,"ask_rules":[],"deny_rules":[]}}}
+{"dir":"c2h","msg":{"id":21,"method":"permissions.acks","params":{}}}
+{"dir":"h2c","note":"Forgotten: none left.","msg":{"id":21,"result":{"count":0}}}
 {"dir":"c2h","note":"A project the host does not know.","msg":{"id":6,"method":"permissions.ack_allow_all","params":{"project":"000000000000"}}}
 {"dir":"h2c","msg":{"id":6,"error":{"code":-32000,"kind":"unknown_project","message":"unknown project"}}}

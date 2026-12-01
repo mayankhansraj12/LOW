@@ -3,9 +3,7 @@
 //! module makes its own items and hands the rows of its layout to [`row_items`],
 //! [`row_detail`] and [`row_input`].
 
-use super::{
-    Ask, Confirm, Detail, Editor, Group, Item, Kind, Marks, Page, Source, Step, TerminalState,
-};
+use super::{Ask, Confirm, Detail, Editor, Group, Item, Kind, Marks, Source, Step, TerminalState};
 use crate::app::model::AppModel;
 use crate::app::settings::{
     self, Applies, BOOL, Choice, Control, Row, Scope, Section as S, SettingsAction, Store, V,
@@ -805,16 +803,6 @@ pub(crate) fn page(
         }
     }
     out
-}
-
-/// The one line of a page whose lane has not built it yet.
-pub(crate) fn not_built(page: Page) -> Vec<Item> {
-    vec![Item {
-        id: format!("+{}", page.slug()),
-        kind: Kind::Text,
-        label: words::NOT_BUILT.into(),
-        ..Item::default()
-    }]
 }
 
 /// Help the terminal adds to a row of the apps' table (what the engine does with it).

@@ -1,4 +1,5 @@
-//! `permissions.allow_all_info`, `permissions.ack_allow_all` and `permissions.forget_acks`:
+//! `permissions.allow_all_info`, `permissions.ack_allow_all`, `permissions.forget_acks` and
+//! `permissions.acks`:
 //! the "Allow everything" confirmation, one per project (`Host::allow_all_info`,
 //! `Host::ack_allow_all`, `Host::forget_acks`; plan 3.1.3, ui-spec 6.15).
 
@@ -21,6 +22,9 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
             Ok(()) => Reply::empty(),
             Err(e) => host_error(e),
         },
+        R::PermissionsAcks(_) => Reply::ok(&crate::wire::AcksCount {
+            count: ctx.host.acks_count(),
+        }),
         _ => return None,
     })
 }
