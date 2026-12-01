@@ -696,8 +696,9 @@ impl TermView {
         }
     }
 
+    /// A turn runs, or the header's mark moves after the launch: the view ticks.
     fn busy(&self) -> bool {
-        self.tui.state().busy
+        self.tui.state().busy || self.tui.animating()
     }
 
     fn tick_interval(&self) -> Duration {

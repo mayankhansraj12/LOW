@@ -380,6 +380,13 @@ fn the_launch_plays_when_offered_and_a_key_or_a_click_skips_it() {
     assert!(root_repaint_delay(&h) < Duration::from_millis(100));
     h.run_steps(120);
     assert!(!h.state().intro_live(), "it ends after its two seconds");
+    // Then the header's sheen passes, a few frames a second, and stops.
+    let docked = h.state().renders();
+    h.run_steps(150);
+    assert!(
+        h.state().renders() > docked + 5,
+        "the sheen draws its frames"
+    );
     h.run();
     let renders = h.state().renders();
     h.run_steps(5);

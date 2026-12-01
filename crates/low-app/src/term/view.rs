@@ -686,14 +686,15 @@ impl TerminalView {
         true
     }
 
-    /// Move the spinner while a turn runs: a few frames a second, fewer while a local model
-    /// reads (that can take minutes), none at all when idle.
+    /// Move the spinner while a turn runs, and the header's sheen once the launch has
+    /// docked: a few frames a second, fewer while a local model reads (that can take
+    /// minutes), none at all when idle.
     fn tick(&mut self, ctx: &egui::Context) {
         if self.tick_intro(ctx) {
             return;
         }
         let state = self.session.state();
-        if !state.busy {
+        if !state.busy && !self.session.animating() {
             return;
         }
         let period = if state.phase == Phase::Reading {

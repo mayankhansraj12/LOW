@@ -11,6 +11,7 @@ pub mod clipboard;
 mod composer;
 mod files;
 mod intro;
+mod logo;
 mod mark;
 mod menu;
 pub mod mouse;
@@ -320,9 +321,20 @@ impl TuiSession {
         if let Some(intro) = &mut self.app.intro
             && !intro.seek(elapsed)
         {
+            // The whole launch played to its end: a sheen passes over the header's mark,
+            // a tick at a time (see `animating`).
+            if intro.docks() {
+                self.app.docked = Some(0);
+            }
             self.app.intro = None;
         }
         self.intro_live()
+    }
+
+    /// The header's mark is moving after the launch (its sheen): the run loop ticks while it
+    /// is, as while busy, and stops once it has passed.
+    pub fn animating(&self) -> bool {
+        self.app.docked.is_some()
     }
 
     /// End the launch at once (a resize): the next draw is the interface.
@@ -417,13 +429,20 @@ impl TuiSession {
         if self.app.state.busy {
             self.app.spinner += 1;
         }
+        // The sheen after the launch moves on, and ends; this tick still draws its end.
+        let shining = self.app.docked.is_some();
+        self.app.docked = self
+            .app
+            .docked
+            .map(|n| n + 1)
+            .filter(|&n| n < crate::mark::SHEEN_TICKS);
         let mut screen = false;
         if let (Some(s), Some(host)) = (self.app.settings.as_mut(), self.app.app_host.clone())
             && s.busy()
         {
             screen = s.tick(host.as_ref());
         }
-        self.app.state.busy || screen
+        self.app.state.busy || screen || shining
     }
 
     /// The transcript and session state the interface shows.
@@ -839,7 +858,7 @@ pub async fn run_with(
             Some(a) = next_app(&mut app_events) => {
                 dirty |= session.on_app(a);
             }
-            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() => {
+            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() => {
                 if session.tick() {
                     dirty = true;
                 }
@@ -2161,9 +2180,10 @@ mod tests {
         assert_eq!(tui.draft(), "hi there");
     }
 
-    /// The header follows the screen: the full mark (half blocks, 4 rows) on 120 x 40,
-    /// the medium (Braille, 2 rows) on 80 x 24, the one-row mark on 60 x 20; ASCII's
-    /// two-row mark; the words to the mark's right; the hole lights with the light.
+    /// The header follows the screen: the full lockup (half blocks shaded in true colour,
+    /// 6 rows) on 120 x 40, the medium (Braille, 2 rows) on 80 x 24, the one-row mark on
+    /// 60 x 20; ASCII's two-row mark; the words to the mark's right; the hole lights with
+    /// the light (in the lockup, glowing).
     #[test]
     fn the_header_follows_the_screen() {
         let frame = |tui: &mut TuiSession, w: u16, h: u16| {
@@ -2172,44 +2192,61 @@ mod tests {
             (screen(&term), buffer(&term))
         };
         let rows = |s: &str, n: usize| s.lines().take(n).map(str::to_string).collect::<Vec<_>>();
+        let from = |row: &str, x: usize| row.chars().skip(x).collect::<String>();
+        // The lockup from column 1 is `logo::cells`, cell for cell, on the screen's own
+        // background where a cell has none.
+        let lockup = |tui: &TuiSession, buf: &ratatui::buffer::Buffer, light| {
+            let pal = &tui.app.pal;
+            let look = crate::logo::Look { light, sheen: None };
+            let base = pal.base().bg.unwrap_or(ratatui::style::Color::Reset);
+            for (x, y, c, st) in crate::logo::cells(pal, look) {
+                let cell = &buf[(1 + x, y)];
+                assert_eq!(
+                    (cell.symbol(), cell.fg, cell.bg),
+                    (
+                        c.to_string().as_str(),
+                        st.fg.unwrap_or(ratatui::style::Color::Reset),
+                        st.bg.unwrap_or(base)
+                    ),
+                    "({}, {y})",
+                    1 + x
+                );
+            }
+        };
         let mut tui = TuiSession::new(&snapshot(), options());
         tui.app.ascii = false;
+        tui.set_truecolor(true);
         let (s, buf) = frame(&mut tui, 120, 40);
-        let top = rows(&s, 5);
-        assert!(top[0].starts_with(" ▄██████████▄ "), "{s}");
+        let top = rows(&s, 7);
+        lockup(&tui, &buf, None);
+        // The "l" rises above the bars; the words take the x-height's rows.
+        assert!(from(&top[0], 27).chars().take(3).all(|c| c != ' '), "{s}");
+        assert!(top[0].chars().take(27).all(|c| c == ' '), "{s}");
+        assert!(from(&top[2], 61).starts_with("local/bonsai "), "{s}");
+        assert!(top[2].ends_with(" ● ask "), "{s}");
+        assert!(from(&top[3], 61).starts_with("/work/app "), "{s}");
         assert!(
-            top[1].starts_with("  ▀▀▀▀▀▀▀▀▀▀         low  local/bonsai"),
-            "{s}"
-        );
-        assert!(top[1].ends_with(" ● ask "), "{s}");
-        assert!(top[2].starts_with(" ▄██████████████▀▀▄  /work/app"), "{s}");
-        assert!(top[3].starts_with(" ▀██████████████▄▄▀ "), "{s}");
-        assert!(
-            top[4].trim().is_empty(),
+            top[6].trim().is_empty(),
             "the transcript starts under it: {s}"
         );
-        assert_eq!(buf[(1, 0)].fg, tui.app.pal.text().fg.unwrap());
-        assert_eq!(buf[(21, 1)].fg, tui.app.pal.text().fg.unwrap());
         assert!(
-            buf[(21, 1)]
+            buf[(61, 2)]
                 .modifier
                 .contains(ratatui::style::Modifier::BOLD)
         );
-        assert_eq!(buf[(21, 2)].fg, tui.app.pal.muted().fg.unwrap());
-        // At rest the hole is open, on the screen's own background; busy, it takes the
-        // light's colour behind the bar's ink.
-        assert_eq!(buf[(16, 2)].bg, tui.app.pal.base().bg.unwrap());
+        assert_eq!(buf[(61, 2)].fg, tui.app.pal.text().fg.unwrap());
+        assert_eq!(buf[(61, 3)].fg, tui.app.pal.muted().fg.unwrap());
+        // At rest the hole is open, on the screen's own background; busy, it fills with
+        // the light's colour and the bar round it glows.
+        assert_eq!(buf[(20, 4)].bg, tui.app.pal.base().bg.unwrap());
+        let rest = buf;
         tui.apply(&Event::TurnStarted { turn: 1 });
-        let (s, buf) = frame(&mut tui, 120, 40);
-        assert!(rows(&s, 4)[2].starts_with(" ▄██████████████▀▀▄"), "{s}");
-        for (x, y) in [(16, 2), (17, 2), (16, 3), (17, 3)] {
-            assert_eq!(
-                buf[(x, y)].bg,
-                tui.app.pal.accent().fg.unwrap(),
-                "({x}, {y})"
-            );
-            assert_eq!(buf[(x, y)].fg, tui.app.pal.text().fg.unwrap(), "({x}, {y})");
-        }
+        let (_, buf) = frame(&mut tui, 120, 40);
+        let accent = tui.app.pal.theme.colors.accent;
+        lockup(&tui, &buf, Some(accent));
+        assert_eq!(buf[(20, 4)].bg, tui.app.pal.accent().fg.unwrap());
+        assert_ne!(buf[(18, 4)].fg, rest[(18, 4)].fg, "the glow");
+        assert_eq!(buf[(5, 4)].fg, rest[(5, 4)].fg);
         // The medium mark: Braille, the hole filled in the light's colour.
         let (s, buf) = frame(&mut tui, 80, 24);
         let top = rows(&s, 3);
@@ -2247,28 +2284,106 @@ mod tests {
         assert_eq!(buf[(12, 1)].fg, tui.app.pal.accent().fg.unwrap());
         let (s, _) = frame(&mut tui, 60, 20);
         assert!(s.starts_with(" =-* low "), "{s}");
-        // NO_COLOR: no colours at all, and the lit hole is filled, so the state still reads.
+        // NO_COLOR: no colours at all, whole pixels, and the lit hole is filled, so the
+        // shapes and the state still read.
         tui.app.ascii = false;
         tui.app.pal = crate::style::Palette::new(low_view::theme::mono());
         let (s, buf) = frame(&mut tui, 120, 40);
-        let top = rows(&s, 4);
-        assert!(top[2].starts_with(" ▄████████████████▄"), "{s}");
-        assert!(top[3].starts_with(" ▀████████████████▀"), "{s}");
-        assert!((0..4).all(
-            |y| (0..20).all(|x| buf[(x, y)].fg == ratatui::style::Color::Reset
-                && buf[(x, y)].bg == ratatui::style::Color::Reset)
-        ));
+        lockup(&tui, &buf, Some(accent));
+        assert_eq!(buf[(20, 4)].symbol(), "█");
+        assert!(
+            (0..6).all(
+                |y| (0..60).all(|x| buf[(x, y)].fg == ratatui::style::Color::Reset
+                    && buf[(x, y)].bg == ratatui::style::Color::Reset)
+            ),
+            "{s}"
+        );
         tui.apply(&Event::TurnFinished {
             reason: StopReason::EndTurn,
             stats: TurnStats::default(),
         });
-        let (s, _) = frame(&mut tui, 120, 40);
-        assert!(rows(&s, 4)[2].starts_with(" ▄██████████████▀▀▄"), "{s}");
-        // The light theme: the mark in its ink.
-        tui.app.pal = crate::style::Palette::new(low_view::theme::low_light());
         let (_, buf) = frame(&mut tui, 120, 40);
-        assert_eq!(buf[(1, 0)].fg, tui.app.pal.text().fg.unwrap());
-        assert_eq!(buf[(1, 0)].bg, tui.app.pal.base().bg.unwrap());
+        assert_eq!(buf[(20, 4)].symbol(), " ");
+        // The light theme: the lockup in its ink.
+        tui.app.pal = crate::style::Palette::new(low_view::theme::low_light());
+        tui.set_truecolor(true);
+        let (_, buf) = frame(&mut tui, 120, 40);
+        lockup(&tui, &buf, None);
+        // 256 colours: the ink's shades are the greys; 16: whole pixels in the ink.
+        tui.set_truecolor(false);
+        let (_, buf) = frame(&mut tui, 120, 40);
+        lockup(&tui, &buf, None);
+        let greys = (0..6)
+            .flat_map(|y| (1..58).map(move |x| (x, y)))
+            .filter(|&(x, y)| buf[(x, y)].symbol() != " ")
+            .all(|(x, y)| {
+                matches!(
+                    buf[(x, y)].fg,
+                    ratatui::style::Color::Indexed(16 | 231 | 232..=255)
+                )
+            });
+        assert!(greys);
+        tui.app.pal.set_ansi16(true);
+        let (_, buf) = frame(&mut tui, 120, 40);
+        let ink = tui.app.pal.text().fg.unwrap();
+        assert!(
+            (0..6).all(|y| (1..58).all(|x| buf[(x, y)].symbol() == " " || buf[(x, y)].fg == ink))
+        );
+    }
+
+    /// After a whole launch a sheen passes over the header's lockup, a tick at a time, and
+    /// stops: then nothing ticks, so the screen at rest draws no frames. A launch cut short
+    /// has none. While LOW works one passes every `SHEEN_EVERY` ticks.
+    #[test]
+    fn a_sheen_passes_after_the_launch_and_stops() {
+        let draw = |tui: &mut TuiSession| {
+            let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            term.draw(|f| tui.draw(f)).unwrap();
+            buffer(&term)
+        };
+        let mark = |buf: &ratatui::buffer::Buffer| {
+            (0..6)
+                .flat_map(|y| (0..60).map(move |x| (x, y)))
+                .map(|(x, y)| (buf[(x, y)].symbol().to_string(), buf[(x, y)].fg))
+                .collect::<Vec<_>>()
+        };
+        let env = intro::Env {
+            fps: intro::FPS,
+            ascii: false,
+        };
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        tui.set_truecolor(true);
+        let rest = mark(&draw(&mut tui));
+        assert!(!tui.animating() && !tui.tick());
+        assert!(tui.start_intro_with(120, 40, env));
+        assert!(!tui.intro_at(Duration::from_secs(3)));
+        assert!(tui.animating());
+        // It enters off the mark: the first frame is the header the launch docked onto.
+        assert_eq!(mark(&draw(&mut tui)), rest);
+        let mut shone = 0;
+        for _ in 0..crate::mark::SHEEN_TICKS {
+            assert!(tui.tick());
+            shone += usize::from(mark(&draw(&mut tui)) != rest);
+        }
+        assert!(shone >= crate::mark::SHEEN_TICKS / 2, "{shone}");
+        assert!(!tui.animating());
+        assert!(!tui.tick(), "at rest nothing ticks");
+        assert_eq!(mark(&draw(&mut tui)), rest);
+        // Cut short (a key, a resize): no sheen; nor onto the one-row mark.
+        assert!(tui.start_intro_with(120, 40, env));
+        tui.end_intro();
+        assert!(!tui.animating());
+        assert!(tui.start_intro_with(64, 20, env));
+        assert!(!tui.intro_at(Duration::from_secs(3)));
+        assert!(!tui.animating());
+        // While working, one passes every so often, from the spinner's ticks.
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        let lit = mark(&draw(&mut tui));
+        tui.app.spinner = crate::mark::SHEEN_EVERY + crate::mark::SHEEN_TICKS / 2;
+        assert_ne!(mark(&draw(&mut tui)), lit);
+        tui.app.spinner = crate::mark::SHEEN_EVERY + crate::mark::SHEEN_TICKS;
+        assert_eq!(mark(&draw(&mut tui)), lit);
     }
 
     /// The launch docks exactly onto the interface's header at every size: the cells the

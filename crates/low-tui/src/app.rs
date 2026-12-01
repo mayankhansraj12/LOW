@@ -101,6 +101,8 @@ pub struct App {
     pub view: View,
     pub modal: Option<Modal>,
     pub spinner: usize,
+    /// Ticks since the launch docked, while its sheen passes over the header's mark.
+    pub docked: Option<usize>,
     pub exit: Option<TuiExit>,
     pub cwd_label: String,
     pub transcript_height: u16,
@@ -296,6 +298,7 @@ impl App {
             view: View::FOLLOW,
             modal: None,
             spinner: 0,
+            docked: None,
             exit: None,
             cwd_label,
             transcript_height: 20,

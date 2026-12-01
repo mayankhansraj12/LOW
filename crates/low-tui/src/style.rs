@@ -6,6 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 pub struct Palette {
     pub theme: Theme,
     truecolor: bool,
+    /// The terminal has 16 colours only: what is drawn in shades is drawn whole.
+    ansi16: bool,
     /// The theme's derived roles (ui-spec.md 3.3): `quiet`, `text_strong`, …
     derived: low_view::tokens::Derived,
 }
@@ -29,12 +31,36 @@ pub fn detect_truecolor() -> bool {
     term.contains("kitty") || term.contains("alacritty") || term.contains("direct")
 }
 
+/// 16 colours only: `TERM` names a terminal of 16 (the Linux console, `vt100`, `ansi`,
+/// `xterm-color`, ...) and neither `COLORTERM` nor true colour says more.
+pub fn ansi16_from(var: impl Fn(&str) -> Option<String>) -> bool {
+    if var("COLORTERM").is_some_and(|v| !v.is_empty()) {
+        return false;
+    }
+    let term = var("TERM").unwrap_or_default().to_ascii_lowercase();
+    matches!(
+        term.as_str(),
+        "linux"
+            | "vt100"
+            | "vt102"
+            | "vt220"
+            | "ansi"
+            | "cons25"
+            | "xterm-color"
+            | "xterm-16color"
+            | "rxvt"
+            | "dumb"
+    )
+}
+
 impl Palette {
     pub fn new(theme: Theme) -> Self {
+        let truecolor = detect_truecolor();
         Self {
             derived: low_view::Palette::resolve(&theme).derived(),
             theme,
-            truecolor: detect_truecolor(),
+            truecolor,
+            ansi16: !truecolor && ansi16_from(|k| std::env::var(k).ok()),
         }
     }
 
@@ -51,6 +77,27 @@ impl Palette {
 
     pub fn set_truecolor(&mut self, truecolor: bool) {
         self.truecolor = truecolor;
+        self.ansi16 &= !truecolor;
+    }
+
+    /// The terminal takes 24-bit colours; else 256.
+    pub fn truecolor(&self) -> bool {
+        self.truecolor
+    }
+
+    /// The terminal has 16 colours only ([`ansi16_from`]).
+    pub fn flat(&self) -> bool {
+        self.ansi16
+    }
+
+    #[cfg(test)]
+    pub fn set_ansi16(&mut self, on: bool) {
+        self.ansi16 = on;
+    }
+
+    /// The theme's derived roles.
+    pub fn derived(&self) -> &low_view::tokens::Derived {
+        &self.derived
     }
 
     pub fn color(&self, rgb: Rgb) -> Color {

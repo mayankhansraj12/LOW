@@ -1045,14 +1045,9 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, size: crate::mark::Size) {
     } else {
         Light::Idle
     };
-    let light_style = match light {
-        Light::Idle => pal.muted(),
-        Light::Busy => pal.accent(),
-        Light::Waiting => pal.warning(),
-        Light::Failed => pal.error(),
-    };
+    let light_style = mark::light_style(pal, light);
     if size != mark::Size::Small {
-        draw_big_header(f, app, area, size, light, light_style);
+        draw_big_header(f, app, area, size, light);
         return;
     }
     let bars = if app.ascii {
@@ -1080,50 +1075,28 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, size: crate::mark::Size) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// The header with the big mark (`mark::big`) in its own place at the top left, from
-/// column 1, and the words to its right: "low" and the model, the mode on the right, then
-/// the folder and the effort. The hole is the light: open at rest; lit, half blocks keep
-/// their glyphs and the hole takes the light's colour behind them, Braille and ASCII fill
-/// it in the light's colour, and in mono every form fills it.
+/// The header with the big mark (`mark::header_cells`) in its own place at the top left,
+/// from column 1, and the words to its right. Beside the full lockup: the model, the mode
+/// on the right, then the folder and the effort; beside the medium and ASCII marks, "low"
+/// before the model. The hole is the light (`mark::header_cells`); a sheen passes across
+/// the mark once the launch has docked and every few seconds while LOW works.
 fn draw_big_header(
     f: &mut Frame,
     app: &App,
     area: Rect,
     size: crate::mark::Size,
     light: crate::mark::Light,
-    light_style: Style,
 ) {
-    use crate::mark::{self, Light};
+    use crate::mark;
     let pal = &app.pal;
-    let lit = light != Light::Idle;
-    let half = size == mark::Size::Full && !app.ascii;
-    let big = mark::big(size, app.ascii, lit && (!half || pal.mono()));
-    let lines: Vec<Line> = big
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(y, row)| {
-            let cells = row.chars().enumerate().map(|(x, c)| {
-                let st = if !big.light.contains(&(x as u16, y as u16)) || (!lit && !app.ascii) {
-                    pal.text()
-                } else if half {
-                    match light_style.fg {
-                        Some(bg) => pal.text().bg(bg),
-                        None => pal.text(),
-                    }
-                } else {
-                    light_style
-                };
-                s(c.to_string(), st)
-            });
-            Line::from(
-                std::iter::once(s(" ", pal.text()))
-                    .chain(cells)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    f.render_widget(Paragraph::new(lines), area);
+    let st = &app.state;
+    let sheen = mark::sheen(app.docked, st.busy, app.spinner);
+    let buf = f.buffer_mut();
+    for (x, y, c, style) in mark::header_cells(size, app.ascii, pal, light, sheen) {
+        if x < area.width && y < area.height {
+            buf[(area.x + x, area.y + y)].set_char(c).set_style(style);
+        }
+    }
     let (wx, wy) = size.word_at(app.ascii);
     let words = Rect {
         x: area.x + wx.min(area.width),
@@ -1131,11 +1104,18 @@ fn draw_big_header(
         width: area.width.saturating_sub(wx),
         height: area.height.saturating_sub(wy).min(2),
     };
-    let st = &app.state;
-    let mut first = vec![
-        s("low", pal.text().add_modifier(Modifier::BOLD)),
-        s(format!("  {}", st.model), pal.text()),
-    ];
+    let lockup = size == mark::Size::Full && !app.ascii;
+    let mut first = if lockup {
+        vec![s(
+            st.model.to_string(),
+            pal.text().add_modifier(Modifier::BOLD),
+        )]
+    } else {
+        vec![
+            s("low", pal.text().add_modifier(Modifier::BOLD)),
+            s(format!("  {}", st.model), pal.text()),
+        ]
+    };
     let mut second = vec![s(app.cwd_label.clone(), pal.muted())];
     if let Some(r) = st.reasoning {
         second.push(s(format!(" · effort {r}"), pal.muted()));

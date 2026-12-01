@@ -10,13 +10,14 @@
 //! |---|---|---|
 //! | Assemble | 0–1.20 s | `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` → `text_muted` → `text` |
 //! | Lock | 1.20–1.45 s | Every dot `●`, stepping `text_muted` → `text` → `text_strong`; the hole's ring lights in `accent` half way |
-//! | Dock | 1.45–1.90 s | Each dot glides on `in_out` to its place in the header's mark at the header's size for the screen (`mark::Size`), on a canvas of that mark's own dots: half blocks (1 x 2 sub-dots a cell) for the full mark, Braille (2 x 4) for the medium and the one-row marks; in the header's colours, the ring round the hole (in the one-row mark, into the light); "low" types in on its way to where the header has it; the last tenth holds the header's mark itself, cell for cell |
+//! | Dock | 1.45–1.90 s | Each dot glides on `in_out` to its place in the header's mark at the header's size for the screen (`mark::Size`), on a canvas of that mark's own dots: half blocks (1 x 2 sub-dots a cell) for the full lockup's mark, Braille (2 x 4) for the medium and the one-row marks; in the header's colours, the ring round the hole (in the one-row mark, into the light); "low" types in on its way to where the header has it (the lockup's wordmark, letter by letter); the last tenth holds the header's mark itself, cell for cell |
 //! | Reveal | 1.90–2.00 s | The interface, dim, then normal on the last frame; the header's mark stays as it is |
 //!
 //! 30 frames a second (15 over SSH), 60 frames (30). Smaller than 64 x 20: the mini form,
 //! the header's mark typing in over 6 frames on the interface. Smaller than 40 x 12:
 //! nothing. In the mono theme (`NO_COLOR`) it plays in the terminal's colour with dim,
 //! normal and bold; in ASCII the glyphs are `.`, `o`, `#` and the canvas is whole cells.
+//! After a whole launch the header's sheen passes once (`TuiSession::animating`).
 
 use crate::style::Palette;
 use low_view::brand::DotMap;
@@ -158,9 +159,11 @@ struct Target {
 /// - The one-row mark: the sub-dots `mark::bars` lights (the upper bar on the first row
 ///   of sub-dots, the lower on the third) and the light's cell, 2 x 2 sub-dots in its
 ///   middle; in ASCII, `=`, `-` and the light in columns 1, 2 and 3.
-/// - The big mark: [`mark::BIG`](crate::mark::BIG)'s lit pixels, one a sub-dot (half
-///   blocks or Braille), the ring the pixels round its hole; in ASCII the cells of
-///   [`mark::ASCII_BIG`](crate::mark::ASCII_BIG), the ring its `o`.
+/// - The full lockup: its mark's whole pixels ([`logo::places`](crate::logo::places)),
+///   one a sub-dot of half blocks, the ring the pixels round its hole.
+/// - The medium mark: [`mark::BIG`](crate::mark::BIG)'s lit pixels, one a Braille sub-dot,
+///   the ring the pixels round its hole.
+/// - ASCII: the cells of [`mark::ASCII_BIG`](crate::mark::ASCII_BIG), the ring its `o`.
 fn targets(size: crate::mark::Size, sub: (usize, usize)) -> Vec<Target> {
     use crate::mark::{self, Size};
     let m = &low_view::brand::MARK;
@@ -222,6 +225,19 @@ fn targets(size: crate::mark::Size, sub: (usize, usize)) -> Vec<Target> {
                     };
                     out.push(t([1.0 + c as f32, r as f32], key, part, g));
                 }
+            }
+        }
+        (Size::Full, false) => {
+            for p in crate::logo::places() {
+                let (i, j) = p.at;
+                let part = if p.ring {
+                    Part::Ring
+                } else if p.upper {
+                    Part::Upper
+                } else {
+                    Part::Lower
+                };
+                out.push(t([sx + i as f32, j as f32], p.key, part, ' '));
             }
         }
         (_, false) => {
@@ -442,6 +458,17 @@ impl Intro {
         self.writes.get()
     }
 
+    /// The whole launch onto a big mark that a sheen can pass over (the lockup, the medium
+    /// mark; not ASCII's): the header's sheen passes once it has played.
+    pub fn docks(&self) -> bool {
+        self.form == Form::Full && self.header != crate::mark::Size::Small && !self.ascii
+    }
+
+    /// The header is the full lockup, whose wordmark is drawn, not typed.
+    fn lockup(&self) -> bool {
+        self.header == crate::mark::Size::Full && !self.ascii
+    }
+
     /// Whether the frame shown draws the interface beneath (the reveal, the mini form).
     pub fn over_interface(&self) -> bool {
         self.form != Form::Full || self.time_of(self.frame) >= DOCK
@@ -588,8 +615,8 @@ impl Intro {
     ///
     /// - One row: a space, the bars in `text`, the light's ring in `text_muted`, a space
     ///   and "low", and a space after it.
-    /// - Big: the mark from column 1 in `text`, the hole open (the light at rest); in ASCII
-    ///   its `o` in `text_muted`. Only the mark's glyphs, not its blank cells.
+    /// - Big: `mark::header_cells` at rest, the hole open; "low" beside the medium and the
+    ///   ASCII marks (the lockup draws its own). Only the mark's glyphs, not its blank cells.
     fn header(&self, pal: &Palette) -> Vec<(u16, u16, char, Style)> {
         use crate::mark::{self, Light, Size};
         let text = pal.text().patch(bg(pal));
@@ -613,15 +640,11 @@ impl Intro {
                 .map(|(x, (c, st))| (x as u16, 0, c, st))
                 .collect();
         }
-        let big = mark::big(self.header, self.ascii, false);
-        for (y, row) in big.rows.iter().enumerate() {
-            for (x, c) in row.chars().enumerate() {
-                if c == ' ' {
-                    continue;
-                }
-                let light = self.ascii && big.light.contains(&(x as u16, y as u16));
-                cells.push((1 + x as u16, y as u16, c, if light { muted } else { text }));
-            }
+        for (x, y, c, st) in mark::header_cells(self.header, self.ascii, pal, Light::Idle, None) {
+            cells.push((x, y, c, bg(pal).patch(st)));
+        }
+        if self.lockup() {
+            return cells;
         }
         let (wx, wy) = self.header.word_at(self.ascii);
         for (n, c) in "low".chars().enumerate() {
@@ -711,6 +734,23 @@ impl Intro {
             (self.origin.0 + self.extent.0 + 1) as f32,
             self.origin.1 as f32 + (self.extent.1 as f32 - 1.0) / 2.0,
         ];
+        if self.lockup() {
+            // The lockup's wordmark as the header draws it, its letters coming in the same
+            // way, its middle row level with the matrix's.
+            use crate::logo::{CELL_ROWS, LETTERS};
+            let to = [(1 + LETTERS[0]) as f32, 0.0];
+            let from = [from[0], from[1] - (CELL_ROWS / 2) as f32];
+            let dx = ((from[0] - to[0]) * (1.0 - p)).round() as i32;
+            let dy = ((from[1] - to[1]) * (1.0 - p)).round() as i32;
+            for (x, y, c, cell) in crate::logo::cells(pal, crate::logo::Look::default()) {
+                let letter = LETTERS.iter().filter(|&&l| x as usize >= l).count();
+                let (x, y) = (1 + x as i32 + dx, y as i32 + dy);
+                if (1..=letters).contains(&letter) && x >= 0 && y >= 0 {
+                    out.put(x as u16, y as u16, c, bg(pal).patch(cell));
+                }
+            }
+            return;
+        }
         let (wx, wy) = self.header.word_at(self.ascii);
         let col = (from[0] + (wx as f32 - from[0]) * p).round() as u16;
         let row = (from[1] + (wy as f32 - from[1]) * p).round() as u16;
@@ -922,7 +962,7 @@ mod tests {
     }
 
     /// A screen of each header size, the full launch on each: the one-row mark, the
-    /// medium (Braille) and the full (half blocks).
+    /// medium (Braille) and the full lockup (half blocks).
     const SIZES: [(u16, u16, crate::mark::Size); 3] = [
         (64, 20, crate::mark::Size::Small),
         (80, 24, crate::mark::Size::Medium),
@@ -958,7 +998,8 @@ mod tests {
     }
 
     /// The dock ends on the header's place for every size: the mark from column 1 of the
-    /// top rows, "low" where the header has it, nothing under the header.
+    /// top rows, "low" where the header has it (the lockup's own "l" from column 27),
+    /// nothing under the header.
     #[test]
     fn the_mark_docks_top_left() {
         for (w, h, size) in SIZES {
@@ -966,26 +1007,32 @@ mod tests {
                 let (it, buf) = hold(w, h, ascii);
                 assert_eq!(it.header, size);
                 let rows = text(&buf);
-                let (wx, wy) = size.word_at(ascii);
-                let word: String = rows[wy as usize]
-                    .chars()
-                    .skip(wx as usize)
-                    .take(3)
-                    .collect();
-                assert_eq!(word, "low", "{w}x{h} ascii {ascii}: {rows:#?}");
+                if it.lockup() {
+                    let l = rows[0].chars().skip(27).take(3).collect::<String>();
+                    assert_eq!(l, "███", "{rows:#?}");
+                    assert!(rows[0].chars().take(27).all(|c| c == ' '), "{rows:#?}");
+                } else {
+                    let (wx, wy) = size.word_at(ascii);
+                    let word: String = rows[wy as usize]
+                        .chars()
+                        .skip(wx as usize)
+                        .take(3)
+                        .collect();
+                    assert_eq!(word, "low", "{w}x{h} ascii {ascii}: {rows:#?}");
+                }
                 let under = size.rows(ascii) as usize;
                 assert!(
                     rows[under..].iter().all(|l| l.trim().is_empty()),
                     "{w}x{h} ascii {ascii}, only the header's rows: {rows:#?}"
                 );
-                assert_ne!(buf[(1, 0)].symbol(), " ");
+                assert_ne!(buf[(1, u16::from(it.lockup()))].symbol(), " ");
             }
         }
     }
 
     /// Every dot lands on a place of the header's mark, and every place gets one: for the
-    /// big mark, the dots' last sub-dots are `mark::BIG`'s lit pixels exactly, the ring's
-    /// round the hole.
+    /// big marks, the dots' last sub-dots are the lit pixels exactly (the lockup's whole
+    /// bar pixels, `mark::BIG`'s), the ring's round the hole.
     #[test]
     fn the_dots_land_on_the_mark_s_dots() {
         use std::collections::BTreeSet;
@@ -995,7 +1042,13 @@ mod tests {
                 let key = |p: [f32; 2]| (p[0] as i32, p[1] as i32);
                 let landed: BTreeSet<_> = it.dock.iter().map(|d| key(d[1])).collect();
                 let places: BTreeSet<_> = it.targets.iter().map(|t| key(t.at)).collect();
-                assert_eq!(landed, places, "{w}x{h} ascii {ascii}");
+                assert_eq!(
+                    landed,
+                    places,
+                    "{w}x{h} ascii {ascii}: missed {:?}, off {:?}",
+                    places.difference(&landed).collect::<Vec<_>>(),
+                    landed.difference(&places).collect::<Vec<_>>()
+                );
                 for (i, &k) in it.to.iter().enumerate() {
                     assert_eq!(it.ring[i], it.targets[k].part == Part::Ring);
                 }
@@ -1003,12 +1056,18 @@ mod tests {
             if size != crate::mark::Size::Small {
                 let it = Intro::new(w, h, env()).unwrap();
                 let sx = it.sub.0 as i32;
-                let map = crate::mark::big_map();
-                let want: BTreeSet<_> = map
-                    .lit()
-                    .into_iter()
-                    .map(|(x, y)| (sx + x as i32, y as i32))
-                    .collect();
+                let want: BTreeSet<_> = if size == crate::mark::Size::Full {
+                    crate::logo::places()
+                        .into_iter()
+                        .map(|p| (sx + p.at.0 as i32, p.at.1 as i32))
+                        .collect()
+                } else {
+                    crate::mark::big_map()
+                        .lit()
+                        .into_iter()
+                        .map(|(x, y)| (sx + x as i32, y as i32))
+                        .collect()
+                };
                 let got: BTreeSet<_> = it
                     .dock
                     .iter()
@@ -1021,7 +1080,8 @@ mod tests {
 
     /// The glide's last step puts every dot on the header's own cells: the big mark's
     /// glyphs and colours exactly, and "low" where the header has it; in the one-row mark the
-    /// bars' Braille glyphs exactly and the ring in the light's cell.
+    /// bars' Braille glyphs exactly and the ring in the light's cell. On the lockup the dots
+    /// are whole pixels in the ink on the shaded mark's cells, its wordmark exactly.
     #[test]
     fn the_glide_lands_on_the_header_s_cells() {
         for theme in [low_view::theme::low_dark(), low_view::theme::low_light()] {
@@ -1031,6 +1091,39 @@ mod tests {
                     let it = Intro::new(w, h, Env { fps: FPS, ascii }).unwrap();
                     let buf = landed(&it, &pal);
                     let header = it.header(&pal);
+                    if it.lockup() {
+                        let at: Vec<(u16, u16)> = header.iter().map(|c| (c.0, c.1)).collect();
+                        for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+                            let cell = &buf[(x, y)];
+                            if cell.symbol() == " " {
+                                continue;
+                            }
+                            assert!(at.contains(&(x, y)), "({x}, {y}) is off the header");
+                            if usize::from(x) > crate::logo::LETTERS[0] {
+                                let c = header.iter().find(|c| (c.0, c.1) == (x, y)).unwrap();
+                                let st = c.3;
+                                assert_eq!(
+                                    (cell.symbol(), cell.fg, cell.bg, cell.modifier),
+                                    (
+                                        c.2.to_string().as_str(),
+                                        st.fg.unwrap(),
+                                        st.bg.unwrap(),
+                                        st.add_modifier
+                                    )
+                                );
+                            }
+                        }
+                        // Every cell with a whole pixel of a bar has a dot.
+                        for p in crate::logo::places() {
+                            let (i, j) = p.at;
+                            assert_ne!(
+                                buf[(1 + i as u16, j as u16 / 2)].symbol(),
+                                " ",
+                                "({i}, {j})"
+                            );
+                        }
+                        continue;
+                    }
                     let light = (size == crate::mark::Size::Small && !ascii)
                         .then(|| (1 + crate::mark::CELLS as u16, 0u16));
                     for &(x, y, c, st) in &header {
@@ -1089,22 +1182,29 @@ mod tests {
             text(&buf)[0]
         );
         assert_eq!(buf[(6, 0)].fg, pal.muted().fg.unwrap());
-        // The full mark: half blocks.
-        let (_, buf) = hold(120, 40, false);
-        let rows = text(&buf);
+        // The full lockup: its shaded cells, glyph and colours, from column 1.
+        let (it, buf) = hold(120, 40, false);
+        let header = it.header(&pal);
         assert_eq!(
-            rows[..4]
-                .iter()
-                .map(|r| r.chars().take(20).collect::<String>())
-                .collect::<Vec<_>>(),
-            [
-                " ▄██████████▄       ",
-                "  ▀▀▀▀▀▀▀▀▀▀        ",
-                " ▄██████████████▀▀▄ ",
-                " ▀██████████████▄▄▀ ",
-            ]
+            header.len(),
+            crate::logo::cells(&pal, Default::default()).len()
         );
-        assert_eq!(rows[1].chars().skip(21).take(3).collect::<String>(), "low");
+        for (x, y, c, st) in header {
+            let cell = &buf[(x, y)];
+            assert_eq!(
+                (cell.symbol(), cell.fg, cell.bg, cell.modifier),
+                (
+                    c.to_string().as_str(),
+                    st.fg.unwrap(),
+                    st.bg.unwrap(),
+                    st.add_modifier
+                )
+            );
+        }
+        assert_eq!(
+            text(&buf)[0].chars().skip(27).take(3).collect::<String>(),
+            "███"
+        );
     }
 
     /// Each glide frame's dots stay on the rows between the matrix and the header and
