@@ -1,0 +1,18 @@
+# The terminal's Settings › Projects (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline, with each item's letters under it as buttons. Written by low_view's terminal_b outline test (LOW_BLESS=1).
+
+group api-server
+  button Trusted
+  button Pinned
+  button Rename
+  button Show in the file manager
+  button Copy the path
+  button Remove from LOW…
+group notes-site
+  button Trusted
+  button Pinned
+  button Rename
+  button Show in the file manager
+  button Copy the path
+  button Remove from LOW…
+button Add a project…

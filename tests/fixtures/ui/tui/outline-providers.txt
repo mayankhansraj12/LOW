@@ -1,0 +1,31 @@
+# The terminal's Settings › Providers (plan-tui-settings 3), on the settings mockup's state (low_view::fixtures, Screen::SettingsProviders).
+# Format: low_view::outline, with each item's letters under it as buttons. Written by low_view's terminal_b outline test (LOW_BLESS=1).
+
+text Where models come from. Keys are kept in the system keychain or read from your environment, never from config.toml.
+group Use your ChatGPT plan
+  button Continue with ChatGPT
+group Anthropic
+  button Test
+  button Replace key
+  button Models
+  button Let Anthropic models search the web
+  button Usage this month
+  button Remove…
+group OpenAI
+  button Add key
+group OpenRouter
+  button Test
+  button Models
+  button Let OpenRouter models search the web
+button Add a provider…
+  button ChatGPT plan
+  button Anthropic key
+  button OpenAI key
+  button OpenRouter
+  button A server I run
+heading Defaults
+menu-button Default model
+menu-button Default effort
+heading Where keys are kept
+menu-button Keep keys and sign-ins in
+text Saved to config.toml in place; your comments are kept.
