@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ‹ Model manager   bonsai-2.5-27b                                                                             ● Running
+ Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB · Q2_0 · 64K · port 8090
+
+ Memory ▕███████████████████████████████████▓▓▓▓▓▓▓▓▒▒░░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB
+   █ Weights 6.1   ▓ KV cache 1.4   ▒ Compute 0.4   ░ Free 2.7
+ ✓ Fits · at 64K context · KV cache q8_0
+
+▌ Context size   Automatic  4K  8K  16K  32K  [64K]  128K
+  KV cache       f16  [q8_0]  q4_0
+   ← → try another · Enter use it
+
+  Speeds     Reading 118 tok/s
+  Sessions   ● New session · Has the model
+             ◷ New session · Waiting
+  Server log Nothing in the log yet.
+
+ ( Stop )  ( Benchmark )  ( Make default )  ( Server log )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ↑↓ move  ←→ try a size  Enter use it  s Stop  b Benchmark  d Make default  l Server log  ? keys  Esc back

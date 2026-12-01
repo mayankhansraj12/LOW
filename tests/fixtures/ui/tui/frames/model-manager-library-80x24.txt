@@ -1,0 +1,24 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                ● ask
+────────────────────────────────────────────────────────────────────────────────
+ Model manager                            [Library 3]   Discover    Activity 1
+ This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models
+ llama.cpp b6123                                                ( Check again )
+ Memory ▕████████████████████████████████████████░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB
+
+▌  bonsai-2.5-27b                                     ● Running · 7.7 GB · 64K
+     reads 118 tok/s · 2 sessions
+   granite-4.2-8b · default                          ○ Stopped · 6.0 GB · Fits
+     would use 3.1 of 10.6 GB at 64K context
+   qwen3-vl-4b                        ○ Stopped · 3.1 GB · Fits · reads images
+     would use 3.6 of 10.6 GB at 32K context
+   + Add a model…
+
+ Cloud
+     Anthropic · 2 models
+   Files are kept in ~/.local/share/low/models.
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Details
+ s Stop · b Benchmark · d Make default
+ ↑↓ move  Enter details  s Stop  b Benchmark  d Make default  1 2 3 view  a Add…

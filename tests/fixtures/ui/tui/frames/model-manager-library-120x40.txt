@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Model manager                                                                    [Library 3]   Discover    Activity 1
+ This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models · llama.cpp b6123                  ( Check again )
+ Memory ▕█████████████████████████████████████████████░░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB · bonsai-2.5-27b 7.9 GB
+
+▌  bonsai-2.5-27b                              ● Running · 7.7 GB · 64K  │ bonsai-2.5-27b                     ● Running
+     reads 118 tok/s · 2 sessions                                        │ Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB · …
+   granite-4.2-8b · default                   ○ Stopped · 6.0 GB · Fits  │
+     would use 3.1 of 10.6 GB at 64K context                             │ Memory ▕██████████▓▓▒░░░░░▏ 7.9 of 10.6 GB
+   qwen3-vl-4b                 ○ Stopped · 3.1 GB · Fits · reads images  │   █ Weights 6.1   ▓ KV cache 1.4   ▒ Compute…
+     would use 3.6 of 10.6 GB at 32K context                             │ ✓ Fits · at 64K context · KV cache q8_0
+   + Add a model…                                                        │
+                                                                         │  Context size   Automatic  4K  8K  16K  32K …
+ Cloud                                                                   │  KV cache       f16  [q8_0]  q4_0
+     Anthropic · 2 models                                                │
+   Files are kept in ~/.local/share/low/models.                          │  Speeds     Reading 118 tok/s
+                                                                         │  Sessions   ● New session · Has the model
+                                                                         │             ◷ New session · Waiting
+                                                                         │  Server log Nothing in the log yet.
+                                                                         │
+                                                                         │ s Stop  b Benchmark  d Make default  l Serve…
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+                                                                         │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ↑↓ move  Enter details  s Stop  b Benchmark  d Make default  1 2 3 view  a Add a model…  ? keys  Esc back

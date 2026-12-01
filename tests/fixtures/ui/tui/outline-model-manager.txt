@@ -1,0 +1,60 @@
+# The terminal's model manager (plan-tui-settings 3.15), on the apps' model manager state (low_view::fixtures, Screen::Models).
+# Format: low_view::outline, a view a section. Written by low_view's terminal models test (LOW_BLESS=1).
+
+## Library
+text Model manager
+text This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models
+text Memory
+group bonsai-2.5-27b · default
+  button Stop
+  button Benchmark
+group granite-4.2-3b
+  button Run
+  button Benchmark
+  button Make default
+  button Remove…
+button Add a model…
+heading Cloud
+  text Anthropic · 1 model
+text Files are kept in /Users/demo/.local/share/low/models.
+## Discover
+text Model manager
+text This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models
+text Memory
+text-field Search the catalog
+menu-button Filters
+  button Filters
+group ▸ IBM Granite 4.2 3B
+  button Run
+group ▸ Qwen3.5 4B
+  button Download
+group ▸ IBM Granite 4.2 8B
+  button Download
+group ▸ PrismML Ternary Bonsai 2.5 27B
+  button Run
+group ▸ Gemma 4 12B
+  button Download
+group 1 larger model is hidden: it needs more memory than this computer has.
+  button Show
+button Add a .gguf file…
+text Files are kept in /Users/demo/.local/share/low/models.
+## Activity
+text Model manager
+text This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models
+text Memory
+group granite-4.2-8b
+  button Resume
+  button Cancel
+## Details
+text ‹ Model manager   bonsai-2.5-27b
+text Ternary-Bonsai-2.5-27B-Q2_0.gguf · 8.3 GB · Q2_0 · 64K · port 51234
+text Memory
+  button Stop
+  button Benchmark
+  button Server log
+menu-button Context size
+menu-button KV cache
+text Speeds
+text Sessions using this model
+text Server log
+  button Server log

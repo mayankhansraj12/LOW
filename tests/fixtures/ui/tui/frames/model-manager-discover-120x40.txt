@@ -1,0 +1,40 @@
+ ⠭⠭⠭⠤⠤◦ low  Model manager                                                                                        ● ask
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Model manager                                                                     Library 3   [Discover]   Activity 1
+ This computer · Apple M5 · 16 GB memory · 10.6 GB usable for models · llama.cpp b6123                  ( Check again )
+ Memory ▕█████████████████████████████████████████████░░░░░░░░░░░░░░░▏ 7.9 of 10.6 GB · bonsai-2.5-27b 7.9 GB
+
+▌  Search the catalog                                                          Search, or paste a Hugging Face address
+   Filters                                                 [x] Fits this computer  [ ] Small  [ ] Coding  [ ] Vision ▾
+   ▸ Granite 4.2 8B                                                                                        ✓ Installed
+     Apache-2.0 · from 3.0 GB · ✓ Fits · 64K context
+     a small general model with tool calls
+   ▸ Qwen3.5 4B                                                                                               Download
+     Apache-2.0 · from 2.6 GB · ✓ Fits · 64K context
+     reads images
+   ▸ Phi-5 mini                                                                                               Download
+     Apache-2.0 · from 2.4 GB · ✓ Fits · 64K context
+     small and quick
+   1 larger model is hidden: it needs more memory than this computer has.                                    ✗ Too big
+                                                                                                 ( Add a .gguf file… )
+   Files are kept in ~/.local/share/low/models.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ ↑↓ move  Enter open or download  Space pick a file  f filters  / search  g Add a .gguf file…  ? keys  Esc back
