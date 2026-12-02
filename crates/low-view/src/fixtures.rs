@@ -50,8 +50,8 @@ pub enum Screen {
     Attach,
     /// The Agents tab (the plan for parallel sub-agents, 4.12): the workspace's session in
     /// the middle of a batch of four, with one finished turn before it, the inspector on
-    /// Agents. Not in [`Screen::ALL`] until its outline is proved (`outline-agents.txt`).
-    /// Seam (PA-S): the workspace's session until PA-VIEW gives it its sub-agents.
+    /// Agents ([`agents_session`]). Not in [`Screen::ALL`] until its outline is proved
+    /// (`outline-agents.txt`).
     Agents,
 }
 
@@ -1100,6 +1100,323 @@ pub fn attach_session() -> AppState {
     s
 }
 
+/// The sub-agent the agents screen opens on: it waits for request 7.
+pub const AGENTS_WAITING: &str = "toolu_02";
+
+/// The agents screen's request: the second sub-agent asks to run the lexer tests.
+pub const AGENTS_REQUEST: u64 = 7;
+
+/// The agents screen's two turns of sub-agents (the plan for parallel sub-agents, 4.12):
+/// turn 4 handed two tasks to sub-agents, which finished; turn 6 runs a batch of four,
+/// one finding where tokens are made, one checking the lexer tests and waiting for an
+/// approval to run them, one reading the parser docs and one queued behind them. The
+/// times are [`NOW`]'s: the batch started 42 seconds ago.
+pub fn agents_events() -> Vec<Event> {
+    use low_types::{AgentNode, AgentPhase, AgentStatus, AgentStep, AgentStepState, StopReason};
+    let now = NOW as u64 * 1000;
+    let ago = |secs: u64| now - secs * 1000;
+    let item = |id: u64, turn: u32, origin: Origin, message: Message| TranscriptItem {
+        id: ItemId(id),
+        epoch: 0,
+        turn,
+        origin,
+        message,
+        tokens: Default::default(),
+        shown: Default::default(),
+    };
+    let tasks = |id: u64, turn: u32, text: &str, calls: &[(&str, &str, &str)]| {
+        let mut content = vec![ContentBlock::Text { text: text.into() }];
+        content.extend(
+            calls
+                .iter()
+                .map(|(call, what, prompt)| ContentBlock::ToolUse {
+                    id: (*call).into(),
+                    name: "task".into(),
+                    input: json!({"description": what, "prompt": prompt}),
+                    raw: None,
+                }),
+        );
+        item(
+            id,
+            turn,
+            Origin::Assistant,
+            Message::new(Role::Assistant, content),
+        )
+    };
+    let started = |call: &str, what: &str| Event::ToolStarted {
+        call: call.into(),
+        name: "task".into(),
+        title: format!("task {what}"),
+        label: None,
+    };
+    let log = |sub: &str| {
+        format!("{HOME}/.local/state/low/sessions/{API_SERVER}/{ACTIVE}/agents/{sub}.jsonl")
+    };
+    let node = |call: &str, turn: u32, what: &str| AgentNode {
+        status: AgentStatus::Running,
+        phase: Some(AgentPhase::Model),
+        max_steps: Some(25),
+        max_tokens: Some(300_000),
+        ..AgentNode::queued(call, turn, what)
+    };
+    let done = |call: &str, what: &str, steps: u32, tokens: u64, from: u64, to: u64| AgentNode {
+        status: AgentStatus::Done,
+        phase: None,
+        steps,
+        actions: steps,
+        tokens_in: tokens,
+        tokens_out: 240,
+        cost_usd: Some(0.012),
+        started_ms: Some(ago(from)),
+        ended_ms: Some(ago(to)),
+        session: Some(SessionId(format!("20261127-0921-{call}"))),
+        log: Some(log(&format!("20261127-0921-{call}"))),
+        ..node(call, 4, what)
+    };
+    let finished = |call: &str, what: &str, detail: &str, ms: u64| Event::ToolFinished {
+        call: call.into(),
+        summary: ToolSummary {
+            ok: true,
+            title: format!("task {what}"),
+            detail: Some(detail.into()),
+            tokens: 160,
+            elapsed_ms: ms,
+            spilled: None,
+            ..Default::default()
+        },
+    };
+    let result = |call: &str, text: &str| ContentBlock::ToolResult {
+        tool_use_id: call.into(),
+        content: vec![low_types::ResultPart::text(text)],
+        is_error: false,
+    };
+    let mut ev = vec![
+        Event::ItemCommitted(item(
+            1,
+            4,
+            Origin::User,
+            Message::user_text("How are the crates laid out, and how many tests are there?"),
+        )),
+        Event::TurnStarted { turn: 4 },
+        Event::ItemCommitted(tasks(
+            2,
+            4,
+            "I'll look at both at once.",
+            &[
+                (
+                    "toolu_a1",
+                    "List the crates",
+                    "List the crates of this workspace.",
+                ),
+                (
+                    "toolu_a2",
+                    "Count the tests",
+                    "Count the tests in every crate.",
+                ),
+            ],
+        )),
+        started("toolu_a1", "List the crates"),
+        started("toolu_a2", "Count the tests"),
+        Event::Agent(done("toolu_a1", "List the crates", 3, 8000, 400, 370)),
+        finished("toolu_a1", "List the crates", "3 steps · 8K tok", 30_000),
+        Event::Agent(done("toolu_a2", "Count the tests", 5, 11_000, 399, 346)),
+        finished("toolu_a2", "Count the tests", "5 steps · 11K tok", 53_000),
+        Event::ItemCommitted(item(
+            3,
+            4,
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![
+                    result(
+                        "toolu_a1",
+                        "There are four crates: lexer, parser, cli and docs.",
+                    ),
+                    result(
+                        "toolu_a2",
+                        "There are 212 tests, 118 of them in the parser.",
+                    ),
+                ],
+            ),
+        )),
+        Event::ItemCommitted(item(
+            4,
+            4,
+            Origin::Assistant,
+            Message::assistant_text(
+                "Four crates (lexer, parser, cli, docs) and 212 tests, most of them in the parser.",
+            ),
+        )),
+        Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: low_types::TurnStats {
+                wall_ms: 61_000,
+                requests: 2,
+                ..Default::default()
+            },
+        },
+        Event::ItemCommitted(item(
+            5,
+            6,
+            Origin::User,
+            Message::user_text(
+                "The parser test tokens_after_comment fails about one run in five. Find out \
+                 why and fix it.",
+            ),
+        )),
+        Event::TurnStarted { turn: 6 },
+    ];
+    let batch = [
+        (
+            "toolu_01",
+            "Find where tokens are made",
+            "Find where the lexer makes its tokens and how peek() fills its buffer.",
+        ),
+        (
+            AGENTS_WAITING,
+            "Check the lexer tests",
+            "Run the lexer's tests and say which fail and why.",
+        ),
+        (
+            "toolu_03",
+            "Read the parser docs",
+            "Read the parser's docs and say what they promise about comments.",
+        ),
+        (
+            "toolu_04",
+            "Summarise the open issues",
+            "Summarise the open issues that mention the lexer or comments.",
+        ),
+    ];
+    ev.push(Event::ItemCommitted(tasks(
+        6,
+        6,
+        "I'll look at four things at once.",
+        &batch,
+    )));
+    for (call, what, _) in batch {
+        ev.push(started(call, what));
+        ev.push(Event::Agent(AgentNode {
+            status: AgentStatus::Queued,
+            phase: None,
+            ..node(call, 6, what)
+        }));
+    }
+    let sub = |call: &str| format!("20261127-0951-{call}");
+    ev.extend([
+        Event::Agent(AgentNode {
+            phase: Some(AgentPhase::Tool),
+            step: Some("grep Token:: src".into()),
+            steps: 3,
+            actions: 4,
+            tokens_in: 18_200,
+            started_ms: Some(ago(42)),
+            session: Some(SessionId(sub("toolu_01"))),
+            log: Some(log(&sub("toolu_01"))),
+            ..node("toolu_01", 6, batch[0].1)
+        }),
+        Event::Agent(AgentNode {
+            phase: Some(AgentPhase::Thinking),
+            steps: 2,
+            actions: 2,
+            tokens_in: 9600,
+            started_ms: Some(ago(38)),
+            session: Some(SessionId(sub("toolu_03"))),
+            log: Some(log(&sub("toolu_03"))),
+            ..node("toolu_03", 6, batch[2].1)
+        }),
+    ]);
+    let step = |id: &str, title: &str, state, detail: Option<&str>, at: u64, ms: Option<u64>| {
+        Event::AgentStep {
+            call: AGENTS_WAITING.into(),
+            step: AgentStep {
+                id: id.into(),
+                title: title.into(),
+                label: (id == "toolu_c3").then(|| "Run the lexer tests".into()),
+                state,
+                detail: detail.map(String::from),
+                at_ms: ago(at),
+                elapsed_ms: ms,
+            },
+        }
+    };
+    ev.extend([
+        step(
+            "toolu_c1",
+            "glob tests/**/*.rs",
+            AgentStepState::Done,
+            Some("6 files"),
+            39,
+            Some(100),
+        ),
+        step(
+            "toolu_c2",
+            "read tests/lexer.rs:1-150",
+            AgentStepState::Done,
+            Some("1.4K tok"),
+            36,
+            Some(40),
+        ),
+        step(
+            "toolu_c3",
+            "bash cargo test lexer",
+            AgentStepState::Waiting,
+            None,
+            30,
+            None,
+        ),
+        Event::ApprovalRequested(ApprovalRequest {
+            id: RequestId(AGENTS_REQUEST),
+            call: ToolCall {
+                id: AGENTS_WAITING.into(),
+                name: "bash".into(),
+                input: json!({"command": "cargo test lexer", "description": "Run the lexer tests"}),
+            },
+            kind: ToolKind::Execute,
+            title: "bash cargo test lexer".into(),
+            label: Some("Run the lexer tests".into()),
+            preview: Some("cargo test lexer".into()),
+            preview_kind: PreviewKind::Command,
+            risk: Vec::new(),
+            suggested_rule: Some("bash(cargo test*)".into()),
+            scopes: Vec::new(),
+            rules: vec!["bash(cargo test*)".into()],
+            why: None,
+            agent: Some(batch[1].1.into()),
+        }),
+        Event::Agent(AgentNode {
+            status: AgentStatus::Waiting,
+            phase: Some(AgentPhase::Tool),
+            step: Some("bash cargo test lexer".into()),
+            steps: 2,
+            actions: 3,
+            tokens_in: 12_400,
+            tokens_out: 310,
+            cost_usd: Some(0.0061),
+            started_ms: Some(ago(40)),
+            session: Some(SessionId(sub(AGENTS_WAITING))),
+            log: Some(log(&sub(AGENTS_WAITING))),
+            pending: vec![RequestId(AGENTS_REQUEST)],
+            ..node(AGENTS_WAITING, 6, batch[1].1)
+        }),
+    ]);
+    ev
+}
+
+/// The session of the agents screen: [`session_snapshot`] on a Claude model with
+/// [`agents_events`] applied, waiting for the second sub-agent's approval.
+pub fn agents_session() -> AppState {
+    let mut snap = session_snapshot();
+    snap.queued = Vec::new();
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    snap.billing = Some(low_types::Billing::Metered);
+    let mut s = AppState::new(&snap, false);
+    for e in agents_events() {
+        s.apply(&e);
+    }
+    s
+}
+
 /// The attach screen's tray: a pasted image, ready, and a PDF too long for the chat,
 /// waiting for a choice. Each as `attach.stage` and `attach.plan` would answer it.
 pub fn attach_tray() -> Vec<(low_types::StagedFile, low_types::FilePlan)> {
@@ -1255,6 +1572,15 @@ pub fn screen(screen: Screen) -> ScreenState {
         }));
     }
     clock(&mut m, NOW);
+    if screen == Screen::Agents {
+        // The batch's sub-agents mark the row; one of them waits for an approval.
+        m.apply(AppAction::Host(AppEvent::Status {
+            agents: 4,
+            id: SessionId(ACTIVE.into()),
+            status: SessionStatus::NeedsApproval,
+            detail: Some("bash cargo test lexer".into()),
+        }));
+    }
     // The local models.
     m.apply(AppAction::Done(Outcome::Models {
         overview: Ok(Box::new(overview())),
@@ -1291,6 +1617,7 @@ pub fn screen(screen: Screen) -> ScreenState {
         }));
         let state = match screen {
             Screen::Attach => attach_session(),
+            Screen::Agents => agents_session(),
             _ => session(),
         };
         m.apply(AppAction::SessionFacts {
@@ -1379,6 +1706,101 @@ mod tests {
             screen(Screen::SettingsProviders).model.route,
             Route::Settings(SettingsSection::Providers)
         ));
+    }
+
+    /// The agents screen's tree is what `outline-agents.txt` lists, with the waiting
+    /// sub-agent opened, and its detail offers the outline's four buttons.
+    #[test]
+    fn the_agents_screen_has_a_batch_of_four_and_turn_4_as_its_outline_says() {
+        use crate::agents::{self, Open};
+        let st = screen(Screen::Agents);
+        let s = st.session.expect("a session");
+        assert!(s.busy);
+        assert_eq!(s.turn(), 6);
+        assert_eq!(s.agents.len(), 6);
+        let c = s.agents.counts(6);
+        assert_eq!((c.working, c.waiting, c.queued), (2, 1, 1));
+        let chip = agents::chip(&c, s.busy).expect("the chip");
+        assert_eq!(chip.label, "4 sub-agents · 1 waiting");
+        assert_eq!(
+            st.model.layout.inspector.tab,
+            InspectorTab::Agents,
+            "the inspector is on Agents"
+        );
+
+        let mut open = Open::default();
+        open.set(format!("agent/{AGENTS_WAITING}"), true);
+        let now = NOW as u64 * 1000;
+        let names: Vec<String> = agents::tree(&s.agents, &open, now)
+            .into_iter()
+            .map(|r| format!("{}{}", "  ".repeat(usize::from(r.depth.min(2) / 2)), r.name))
+            .collect();
+        let outline = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/ui/outline-agents.txt"),
+        )
+        .unwrap();
+        let want: Vec<String> = outline
+            .lines()
+            .filter_map(|l| l.strip_prefix("    "))
+            .filter_map(|l| {
+                let indent = l.len() - l.trim_start().len();
+                l.trim_start()
+                    .strip_prefix("row ")
+                    .map(|n| format!("{}{n}", " ".repeat(indent)))
+            })
+            .collect();
+        assert_eq!(names, want);
+
+        let d = agents::detail(&s, &format!("agent/{AGENTS_WAITING}"), now).unwrap();
+        assert_eq!(
+            d.needs,
+            Some((
+                RequestId(AGENTS_REQUEST),
+                "Needs approval · bash cargo test lexer".into()
+            ))
+        );
+        assert!(d.can_stop && d.log.is_some());
+        assert_eq!(
+            d.task.as_deref(),
+            Some("Run the lexer's tests and say which fail and why.")
+        );
+        assert_eq!(d.facts_head, "So far");
+        let fact = |k: &str| {
+            d.facts
+                .iter()
+                .find(|(l, _)| l == k)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(fact("Status"), Some("Waiting for your approval · just now"));
+        assert_eq!(fact("Steps"), Some("2 of 25"));
+        assert_eq!(fact("Input tokens"), Some("12.4K of 300K"));
+        assert_eq!(fact("Cost"), Some("$0.006"));
+        // A finished one of turn 4 has its report and no Stop.
+        let d = agents::detail(&s, "agent/toolu_a2", now).unwrap();
+        assert_eq!(
+            d.report.as_deref(),
+            Some("There are 212 tests, 118 of them in the parser.")
+        );
+        assert!(!d.can_stop);
+        assert_eq!(d.facts_head, "In all");
+
+        // A step: where it is among the sub-agent's, and what it came to.
+        let d = agents::detail(&s, &format!("step/{AGENTS_WAITING}/toolu_c2"), now).unwrap();
+        assert_eq!(d.title, "read tests/lexer.rs:1-150");
+        let fact = |k: &str| d.facts.iter().find(|(l, _)| l == k).map(|(_, v)| v.clone());
+        assert_eq!(fact("Sub-agent").as_deref(), Some("Check the lexer tests"));
+        assert_eq!(fact("Step").as_deref(), Some("2 of 3 · 0.0 s"));
+        assert_eq!(fact("Result").as_deref(), Some("1.4K tok."));
+        assert!(d.can_stop);
+        assert!(agents::detail(&s, "turn/6", now).is_none());
+
+        // Its log gone: a sentence in place of its steps, and no "Open log".
+        let mut s = s;
+        s.agents.loaded("toolu_a1", None);
+        let d = agents::detail(&s, "agent/toolu_a1", now).unwrap();
+        assert_eq!(d.notice.as_deref(), Some(crate::words::AGENT_LOG_GONE));
+        assert!(d.log.is_none());
     }
 
     #[test]

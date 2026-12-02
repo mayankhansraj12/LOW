@@ -502,7 +502,6 @@
           "text": "Tokens are made in src/token.rs."
         }
       ],
-      "lane": "PA-VIEW",
       "name": "a sub-agent",
       "rows": [
         {
@@ -577,7 +576,6 @@
           "text": "Tokens are made in src/token.rs."
         }
       ],
-      "lane": "PA-VIEW",
       "name": "a sub-agent's cell from before this round",
       "rows": [
         {
@@ -690,7 +688,6 @@
           "title": "task Read the parser docs"
         }
       ],
-      "lane": "PA-VIEW",
       "name": "three sub-agents, one waiting and one queued",
       "pending": [
         {
@@ -805,7 +802,6 @@
           "text": "The lexer skips a comment twice."
         }
       ],
-      "lane": "PA-VIEW",
       "name": "three sub-agents, ended",
       "rows": [
         {
@@ -915,7 +911,6 @@
           "title": "task Read the parser docs"
         }
       ],
-      "lane": "PA-VIEW",
       "name": "three sub-agents, ended with a failure and a stop",
       "rows": [
         {
@@ -1032,7 +1027,6 @@
           "text": "All three are fine."
         }
       ],
-      "lane": "PA-VIEW",
       "name": "two batches around a command",
       "rows": [
         {

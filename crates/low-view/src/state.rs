@@ -284,6 +284,12 @@ pub struct AppState {
     pub agents: crate::agents::AgentTree,
     /// The request the user stepped to with "Next request", while it still waits.
     shown_pending: Option<low_types::RequestId>,
+    /// The prompts of the `task` calls the answers made, by call, for their sub-agents'
+    /// nodes, which may come after the answer.
+    task_prompts: std::collections::HashMap<String, String>,
+    /// When the calls that run side by side now began: a batch keeps its time while its
+    /// calls start, end and wait.
+    batch_since: Option<Instant>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -414,15 +420,18 @@ impl AppState {
             hosted: Vec::new(),
             agents: crate::agents::AgentTree::default(),
             shown_pending: None,
+            task_prompts: Default::default(),
+            batch_since: None,
         };
+        for item in &snap.items {
+            s.replay_item(item);
+        }
+        // The running turn's sub-agents, newer than what its answers kept.
         for a in &snap.agents {
             s.agents.put(a.node.clone());
             for step in &a.steps {
                 s.agents.step(&a.node.call, step.clone());
             }
-        }
-        for item in &snap.items {
-            s.replay_item(item);
         }
         match &snap.live {
             // A compaction's summary is no answer: no cells for it.
@@ -445,15 +454,22 @@ impl AppState {
             None => {}
         }
         if snap.busy {
-            s.calls_in_flight(snap.live.as_ref().and_then(|l| l.tool.as_deref()));
+            let running: Vec<&str> = match &snap.live {
+                Some(l) if !l.tools.is_empty() => l.tools.iter().map(String::as_str).collect(),
+                Some(l) => l.tool.as_deref().into_iter().collect(),
+                None => Vec::new(),
+            };
+            s.calls_in_flight(&running);
         }
+        s.place_agents();
         s
     }
 
     /// A snapshot taken while an answer's calls run: of its calls that have not finished,
-    /// `running` streams as it does live, and those after it have not started, so they get
-    /// their cells when they start. (Calls that finished have their summary or result.)
-    fn calls_in_flight(&mut self, running: Option<&str>) {
+    /// those `running` (one, or a batch of sub-agents) stream as they do live, and those
+    /// after them have not started, so they get their cells when they start. (Calls that
+    /// finished have their summary or result.)
+    fn calls_in_flight(&mut self, running: &[&str]) {
         let turn = self
             .cells
             .iter()
@@ -465,17 +481,103 @@ impl AppState {
             // A web search the provider runs is not one of the answer's calls.
             if c.kind != CellKind::Tool || c.summary.is_some() || c.search.is_some() {
                 i += 1;
-            } else if running.is_some() && c.call.as_deref() == running {
+            } else if c
+                .call
+                .as_deref()
+                .is_some_and(|call| running.contains(&call))
+            {
                 self.cells[i].streaming = true;
-                let phase = if self.pending.is_empty() {
-                    Phase::Tool(self.cells[i].title.clone())
-                } else {
-                    Phase::Waiting
-                };
-                self.set_phase(phase);
                 i += 1;
             } else {
                 self.cells.remove(i);
+            }
+        }
+        if let Some(first) = self.running_call() {
+            self.batch_since = Some(Instant::now());
+            if self.pending.is_empty() {
+                self.set_tool_phase(first);
+            } else {
+                self.set_phase(Phase::Waiting);
+            }
+        }
+    }
+
+    /// The oldest tool call of the turn that still runs (not a web search the provider
+    /// runs, not the user's own command).
+    fn running_call(&self) -> Option<usize> {
+        self.cells.iter().position(|c| {
+            c.kind == CellKind::Tool
+                && c.streaming
+                && c.search.is_none()
+                && c.call.is_some()
+                && c.call != self.shell
+        })
+    }
+
+    /// The phase of the call in cell `i`, whose time is the batch's while calls run side
+    /// by side.
+    fn set_tool_phase(&mut self, i: usize) {
+        self.set_phase(Phase::Tool(self.cells[i].title.clone()));
+        if let Some(since) = self.batch_since {
+            self.phase_since = since;
+        }
+    }
+
+    /// The turn waits for the user to answer an approval, which a call that starts or
+    /// ends meanwhile does not change.
+    fn waits_for_approval(&self) -> bool {
+        self.phase == Phase::Waiting
+            && self
+                .pending
+                .iter()
+                .any(|p| matches!(p, Pending::Approval(_)))
+    }
+
+    /// A call of an answer, as it is replayed or committed: a `task` call's prompt for its
+    /// sub-agent, and the sub-agent's final node when the log kept it.
+    fn note_task(
+        &mut self,
+        id: &str,
+        name: &str,
+        input: &serde_json::Value,
+        node: Option<&low_types::AgentNode>,
+    ) {
+        if name != crate::group::TASK {
+            return;
+        }
+        if let Some(prompt) = input.get("prompt").and_then(|p| p.as_str()) {
+            self.task_prompts.insert(id.to_string(), prompt.to_string());
+        }
+        if let Some(node) = node {
+            self.agents.put(node.clone());
+        }
+    }
+
+    /// Give every sub-agent its `task` cell, where it is now, and its prompt.
+    fn place_agents(&mut self) {
+        if self.agents.is_empty() {
+            return;
+        }
+        let calls: Vec<String> = self.agents.iter().map(|e| e.node.call.clone()).collect();
+        for call in calls {
+            self.place_agent(&call);
+        }
+    }
+
+    /// Give `call`'s sub-agent its `task` cell, where it is now, and its prompt.
+    fn place_agent(&mut self, call: &str) {
+        if self.agents.get(call).is_none() {
+            return;
+        }
+        let cell = self
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::Tool && c.call.as_deref() == Some(call));
+        let prompt = self.task_prompts.get(call);
+        if let Some(e) = self.agents.get_mut(call) {
+            e.cell = cell;
+            if e.prompt.is_none() {
+                e.prompt = prompt.cloned();
             }
         }
     }
@@ -525,6 +627,7 @@ impl AppState {
                             // As it was shown live, when the session log kept that; titled
                             // the way the engine titles a call otherwise.
                             let kept = item.shown.tools.iter().find(|t| t.call == *id);
+                            self.note_task(id, name, input, kept.and_then(|t| t.agent.as_ref()));
                             let mut c = Cell::new(CellKind::Tool, "");
                             c.title = kept.map_or_else(
                                 || low_types::tool_title(name, input),
@@ -595,6 +698,7 @@ impl AppState {
                 } => {
                     flush(self, &mut text, &mut searches);
                     let kept = item.shown.tools.iter().find(|t| t.call == *id);
+                    self.note_task(id, name, input, kept.and_then(|t| t.agent.as_ref()));
                     let mut c = Cell::new(CellKind::Tool, "");
                     c.title = kept.map_or_else(
                         || low_types::tool_title(name, input),
@@ -909,6 +1013,21 @@ impl AppState {
                 }
                 Origin::Assistant => {
                     self.note_calls(item);
+                    for b in &item.message.content {
+                        if let ContentBlock::ToolUse {
+                            id, name, input, ..
+                        } = b
+                        {
+                            let node = item
+                                .shown
+                                .tools
+                                .iter()
+                                .find(|t| t.call == *id)
+                                .and_then(|t| t.agent.as_ref());
+                            self.note_task(id, name, input, node);
+                        }
+                    }
+                    self.place_agents();
                     // The searches the provider ran. Those shown live stay where they are,
                     // finished as the answer says; live ones it does not have go.
                     let mut searches = low_types::search::web_searches(&item.message.content);
@@ -1055,8 +1174,16 @@ impl AppState {
                 }
                 c.call = Some(call.clone());
                 c.streaming = true;
+                let first = self.running_call().is_none();
                 self.push(c);
-                self.set_phase(Phase::Tool(title.clone()));
+                if first {
+                    self.batch_since = Some(Instant::now());
+                }
+                if !self.waits_for_approval() {
+                    let oldest = self.running_call().unwrap_or(self.cells.len() - 1);
+                    self.set_tool_phase(oldest);
+                }
+                self.place_agent(call);
             }
             Event::ToolOutput { call, chunk } => {
                 if let Some(i) = self
@@ -1090,7 +1217,13 @@ impl AppState {
                     self.shell = None;
                     self.busy = false;
                     self.set_phase(Phase::Idle);
+                } else if let Some(i) = self.running_call() {
+                    // A batch goes on until its last call ends, at its own time.
+                    if !self.waits_for_approval() {
+                        self.set_tool_phase(i);
+                    }
                 } else {
+                    self.batch_since = None;
                     self.set_phase(Phase::Reading);
                 }
             }
@@ -1132,7 +1265,10 @@ impl AppState {
                 self.loaded = false;
             }
             Event::Problem(p) => self.problem = p.clone(),
-            Event::Agent(node) => self.agents.put(node.clone()),
+            Event::Agent(node) => {
+                self.agents.put(node.clone());
+                self.place_agent(&node.call);
+            }
             Event::AgentStep { call, step } => self.agents.step(call, step.clone()),
             // The engine's own wait, read by a parent from its sub-agents: their nodes say it.
             Event::Held(_) => {}
@@ -1183,6 +1319,7 @@ impl AppState {
             }
             Event::Rewound { to } => {
                 if let Some(i) = self.cells.iter().position(|c| c.item == Some(*to)) {
+                    self.agents.truncate(i);
                     self.cells.truncate(i);
                 }
                 self.push(Cell::new(CellKind::Divider, "rewound"));
@@ -1255,6 +1392,7 @@ impl AppState {
                 }
                 self.stats.absorb(stats);
                 self.last_turn = Some(stats.clone());
+                self.batch_since = None;
                 self.set_phase(Phase::Idle);
             }
         }
@@ -1354,17 +1492,29 @@ impl AppState {
 
     /// An approval was answered: it leaves `pending`, and an allowed call shows as running
     /// from now on (a denied one finishes next).
+    ///
+    /// While other requests wait the turn still waits. Else the call runs on when it was
+    /// allowed, or when a sub-agent asked (its step was denied, it goes on); a denied call
+    /// of the session's own ends next, so the phase waits for that.
     pub fn decided(&mut self, request: low_types::RequestId, call: &str, allowed: bool) {
+        let relayed = self
+            .pending
+            .iter()
+            .any(|p| matches!(p, Pending::Approval(a) if a.id == request && a.agent.is_some()));
         self.pending
             .retain(|p| !matches!(p, Pending::Approval(a) if a.id == request));
-        if allowed
-            && let Some(i) = self
-                .cells
-                .iter()
-                .rposition(|c| c.call.as_deref() == Some(call))
-        {
-            let title = self.cells[i].title.clone();
-            self.set_phase(Phase::Tool(title));
+        if self.waits_for_approval() || !(allowed || relayed) {
+            return;
+        }
+        let this = self
+            .cells
+            .iter()
+            .rposition(|c| c.call.as_deref() == Some(call));
+        let runs = this
+            .filter(|&i| allowed || self.cells[i].streaming)
+            .or_else(|| self.running_call());
+        if let Some(i) = runs {
+            self.set_tool_phase(i);
         }
     }
 
@@ -2233,6 +2383,14 @@ mod tests {
         assert_eq!(s.phase, Phase::Tool("bash cargo test".into()));
         assert!(s.pending.is_empty());
         assert!(s.cells.last().unwrap().streaming, "it runs");
+        s.apply(&Event::ToolFinished {
+            call: "c1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "bash cargo test".into(),
+                ..Default::default()
+            },
+        });
 
         // Denied: it is not shown running; it finishes next.
         s.apply(&started("c2", "bash git push --force"));
@@ -2981,5 +3139,306 @@ mod tests {
             stats: Default::default(),
         });
         assert!(live.cells.is_empty());
+    }
+
+    // -- Sub-agents (the plan for parallel sub-agents, 6.3) ---------------------------
+
+    /// An answer that hands `tasks` (call, description) to sub-agents.
+    fn tasks(turn: u32, tasks: &[(&str, &str)]) -> TranscriptItem {
+        let content = tasks
+            .iter()
+            .map(|(id, what)| ContentBlock::ToolUse {
+                id: (*id).into(),
+                name: "task".into(),
+                input: serde_json::json!({"description": what, "prompt": format!("Please {what}.")}),
+                raw: None,
+            })
+            .collect();
+        let mut it = item(Origin::Assistant, Message::new(Role::Assistant, content));
+        it.turn = turn;
+        it
+    }
+
+    fn node(call: &str, status: low_types::AgentStatus) -> low_types::AgentNode {
+        low_types::AgentNode {
+            status,
+            started_ms: Some(1_000),
+            ..low_types::AgentNode::queued(call, 1, format!("Task {call}"))
+        }
+    }
+
+    fn relayed(id: u64, call: &str) -> low_types::ApprovalRequest {
+        low_types::ApprovalRequest {
+            id: low_types::RequestId(id),
+            call: low_types::ToolCall {
+                id: call.into(),
+                name: "bash".into(),
+                input: serde_json::json!({}),
+            },
+            kind: low_types::ToolKind::Execute,
+            title: format!("bash test {call}"),
+            label: None,
+            preview: None,
+            preview_kind: low_types::PreviewKind::Command,
+            risk: Vec::new(),
+            suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
+            agent: Some(format!("Task {call}")),
+        }
+    }
+
+    fn start_task(s: &mut AppState, call: &str) {
+        s.apply(&Event::ToolStarted {
+            call: call.into(),
+            name: "task".into(),
+            title: format!("task Task {call}"),
+            label: None,
+        });
+    }
+
+    fn finish(s: &mut AppState, call: &str) {
+        s.apply(&Event::ToolFinished {
+            call: call.into(),
+            summary: ToolSummary {
+                ok: true,
+                title: format!("task Task {call}"),
+                ..Default::default()
+            },
+        });
+    }
+
+    /// A batch of three under way: the answer, its calls started, their nodes.
+    fn batch() -> AppState {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::ItemCommitted(tasks(
+            1,
+            &[("t1", "Find a"), ("t2", "Find b"), ("t3", "Find c")],
+        )));
+        for call in ["t1", "t2", "t3"] {
+            start_task(&mut s, call);
+            s.apply(&Event::Agent(node(call, low_types::AgentStatus::Running)));
+        }
+        s
+    }
+
+    #[test]
+    fn a_batch_keeps_its_phase_and_its_time_until_its_last_call_ends() {
+        let mut s = batch();
+        let since = s.phase_since;
+        assert_eq!(s.phase, Phase::Tool("task Task t1".into()));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        finish(&mut s, "t1");
+        assert_eq!(s.phase, Phase::Tool("task Task t2".into()), "two still run");
+        assert_eq!(s.phase_since, since);
+        // One asks: the turn waits; answered, the batch's time goes on.
+        s.apply(&Event::ApprovalRequested(relayed(7, "t2")));
+        assert_eq!(s.phase, Phase::Waiting);
+        s.apply(&Event::ApprovalDecided {
+            request: low_types::RequestId(7),
+            call: "t2".into(),
+            allowed: false,
+        });
+        assert_eq!(
+            s.phase,
+            Phase::Tool("task Task t2".into()),
+            "it goes on, denied"
+        );
+        assert_eq!(s.phase_since, since);
+        finish(&mut s, "t2");
+        assert!(matches!(s.phase, Phase::Tool(_)));
+        finish(&mut s, "t3");
+        assert_eq!(s.phase, Phase::Reading);
+    }
+
+    #[test]
+    fn a_row_waits_only_when_a_request_names_its_call() {
+        use crate::group::{ToolState, tool_state};
+        let mut s = batch();
+        s.apply(&Event::ApprovalRequested(relayed(7, "t2")));
+        s.apply(&Event::ApprovalRequested(relayed(8, "t3")));
+        let states: Vec<ToolState> = s
+            .cells
+            .iter()
+            .filter(|c| c.kind == CellKind::Tool)
+            .map(|c| tool_state(c, &s.pending))
+            .collect();
+        assert_eq!(
+            states,
+            [ToolState::Running, ToolState::Waiting, ToolState::Waiting]
+        );
+        // The first answered: the other still waits, and so does the turn.
+        s.apply(&Event::ApprovalDecided {
+            request: low_types::RequestId(7),
+            call: "t2".into(),
+            allowed: true,
+        });
+        assert_eq!(s.phase, Phase::Waiting);
+        let t3 = s.cells.iter().position(|c| c.call.as_deref() == Some("t3"));
+        assert_eq!(
+            tool_state(&s.cells[t3.unwrap()], &s.pending),
+            ToolState::Waiting
+        );
+    }
+
+    #[test]
+    fn nodes_follow_their_events_keep_their_prompts_and_cells_and_a_rewind_drops_them() {
+        let mut s = batch();
+        let e = s.agents.get("t2").unwrap();
+        assert_eq!(e.prompt.as_deref(), Some("Please Find b."));
+        assert_eq!(e.cell, Some(1));
+        s.apply(&Event::AgentStep {
+            call: "t2".into(),
+            step: low_types::AgentStep {
+                id: "x1".into(),
+                title: "grep b src".into(),
+                label: None,
+                state: low_types::AgentStepState::Running,
+                detail: None,
+                at_ms: 2_000,
+                elapsed_ms: None,
+            },
+        });
+        s.apply(&Event::Agent(low_types::AgentNode {
+            steps: 2,
+            ..node("t2", low_types::AgentStatus::Done)
+        }));
+        let e = s.agents.get("t2").unwrap();
+        assert_eq!((e.node.steps, e.steps.len()), (2, 1));
+        assert_eq!(e.node.status, low_types::AgentStatus::Done);
+
+        // A rewind to before the batch drops its sub-agents.
+        let mut ask = item(Origin::User, Message::user_text("Again"));
+        ask.id = ItemId(9);
+        s.apply(&Event::ItemCommitted(ask));
+        s.apply(&Event::ItemCommitted(tasks(2, &[("t4", "Find d")])));
+        start_task(&mut s, "t4");
+        s.apply(&Event::Agent(low_types::AgentNode {
+            turn: 2,
+            ..node("t4", low_types::AgentStatus::Running)
+        }));
+        assert_eq!(s.agents.len(), 4);
+        s.apply(&Event::Rewound { to: ItemId(9) });
+        assert_eq!(s.agents.len(), 3);
+        assert!(s.agents.get("t4").is_none());
+    }
+
+    #[test]
+    fn a_replayed_answer_brings_its_sub_agents_nodes_and_prompts() {
+        let mut answer = tasks(3, &[("t1", "Find a"), ("t2", "Find b")]);
+        answer.shown.tools = ["t1", "t2"]
+            .iter()
+            .map(|call| low_types::CallSummary {
+                call: (*call).into(),
+                summary: ToolSummary {
+                    ok: true,
+                    title: format!("task Find {call}"),
+                    ..Default::default()
+                },
+                label: None,
+                agent: Some(low_types::AgentNode {
+                    turn: 3,
+                    ended_ms: Some(9_000),
+                    ..node(call, low_types::AgentStatus::Done)
+                }),
+            })
+            .collect();
+        let mut sn = snap();
+        sn.items = vec![
+            item(Origin::User, Message::user_text("Look")),
+            answer,
+            results(3, &[("t1", "a"), ("t2", "b")], None),
+        ];
+        let s = AppState::new(&sn, false);
+        assert_eq!(s.agents.len(), 2);
+        let e = s.agents.get("t2").unwrap();
+        assert_eq!(e.prompt.as_deref(), Some("Please Find b."));
+        assert_eq!(e.cell, Some(2));
+        assert_eq!(e.trace, crate::agents::Trace::NotAsked);
+        assert_eq!(s.agents.counts(3).done, 2);
+
+        // A session from before nodes: its task rows have none, and the tree lists nothing.
+        let mut sn = snap();
+        sn.items = vec![
+            item(Origin::User, Message::user_text("Look")),
+            tasks(1, &[("t1", "Find a")]),
+        ];
+        assert!(AppState::new(&sn, false).agents.is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_mid_batch_streams_every_call_of_the_list() {
+        let mut sn = snap();
+        sn.busy = true;
+        sn.items = vec![
+            item(Origin::User, Message::user_text("Look")),
+            tasks(1, &[("t1", "Find a"), ("t2", "Find b"), ("t3", "Find c")]),
+        ];
+        sn.items[1].shown.tools = vec![low_types::CallSummary {
+            call: "t1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "task Find a".into(),
+                ..Default::default()
+            },
+            label: None,
+            agent: Some(node("t1", low_types::AgentStatus::Done)),
+        }];
+        sn.live = Some(low_types::LiveTurn {
+            tool: Some("t2".into()),
+            tools: vec!["t2".into(), "t3".into()],
+            ..Default::default()
+        });
+        sn.agents = ["t2", "t3"]
+            .iter()
+            .map(|c| low_types::AgentSnapshot {
+                node: node(c, low_types::AgentStatus::Running),
+                steps: Vec::new(),
+            })
+            .collect();
+        let s = AppState::new(&sn, false);
+        let streaming: Vec<&str> = s
+            .cells
+            .iter()
+            .filter(|c| c.streaming)
+            .filter_map(|c| c.call.as_deref())
+            .collect();
+        assert_eq!(streaming, ["t2", "t3"]);
+        assert_eq!(s.phase, Phase::Tool("task Find b".into()));
+        assert_eq!(s.agents.counts(1).working, 2);
+        assert_eq!(s.agents.get("t3").unwrap().cell, Some(3));
+        assert_eq!(
+            s.agents.get("t1").unwrap().node.status,
+            low_types::AgentStatus::Done
+        );
+    }
+
+    #[test]
+    fn the_card_shows_the_request_stepped_to_and_falls_back_to_the_oldest() {
+        let id = |p: Option<&Pending>| match p {
+            Some(Pending::Approval(a)) => a.id.0,
+            _ => 0,
+        };
+        let mut s = batch();
+        for (n, call) in [(7, "t1"), (8, "t2"), (9, "t3")] {
+            s.apply(&Event::ApprovalRequested(relayed(n, call)));
+        }
+        assert_eq!(id(s.current_pending()), 7);
+        s.step_pending(true);
+        assert_eq!(id(s.current_pending()), 8);
+        s.step_pending(false);
+        s.step_pending(false);
+        assert_eq!(id(s.current_pending()), 9, "it wraps");
+        s.show_pending(low_types::RequestId(8));
+        assert_eq!(id(s.current_pending()), 8);
+        // Answered, the card falls back to the oldest that waits.
+        s.apply(&Event::ApprovalDecided {
+            request: low_types::RequestId(8),
+            call: "t2".into(),
+            allowed: true,
+        });
+        assert_eq!(id(s.current_pending()), 7);
     }
 }

@@ -11,11 +11,13 @@
 //! `task` call), `step/<call>/<step id>` one of its steps, `earlier/<call>` the row that
 //! shows its earlier steps. [`Open`] and the frontends' selection keep these keys.
 //!
-//! Seam (PA-S): the tree keeps its nodes and steps; the words are PA-VIEW's and give
-//! nothing until that lane lands.
-
-use crate::state::AppState;
-use low_types::{AgentCounts, AgentNode, AgentStatus, AgentStep, AgentTrace, RequestId};
+use crate::state::{AppState, Cell};
+use crate::tokens::Tokens;
+use crate::{format, words};
+use low_types::{
+    AgentCounts, AgentLimit, AgentNode, AgentPhase, AgentStatus, AgentStep, AgentStepState,
+    AgentTrace, Pending, RequestId,
+};
 use std::collections::BTreeMap;
 
 /// Every sub-agent of a session, in the order the engine first told of each.
@@ -188,24 +190,115 @@ pub struct Chip {
     pub value: String,
 }
 
+/// `n` with a template of `{n}`.
+fn n_of(template: &str, n: impl ToString) -> String {
+    words::fill(template, &[("n", &n.to_string())])
+}
+
+/// "1 sub-agent", "3 sub-agents".
+pub(crate) fn sub_agents(n: u32) -> String {
+    match n {
+        1 => words::SUB_AGENT_ONE.to_string(),
+        n => n_of(words::SUB_AGENT_MANY, n),
+    }
+}
+
 /// The chip for the running turn's sub-agents; `None` when no turn runs or it has none.
-///
-/// Seam: `None` until PA-VIEW.
 pub fn chip(counts: &AgentCounts, busy: bool) -> Option<Chip> {
-    let _ = (counts, busy);
-    None
+    let total = counts.total();
+    if !busy || total == 0 {
+        return None;
+    }
+    let tone = if counts.waiting > 0 {
+        ChipTone::Waiting
+    } else if counts.live() > 0 {
+        ChipTone::Live
+    } else if counts.failed > 0 {
+        ChipTone::Failed
+    } else if counts.stopped > 0 {
+        ChipTone::Stopped
+    } else {
+        ChipTone::Done
+    };
+    let mut label = sub_agents(total);
+    let marked = match tone {
+        ChipTone::Waiting => Some((words::AGENTS_CHIP_WAITING, counts.waiting)),
+        ChipTone::Failed => Some((words::AGENTS_CHIP_FAILED, counts.failed)),
+        ChipTone::Stopped => Some((words::AGENTS_CHIP_STOPPED, counts.stopped)),
+        ChipTone::Live | ChipTone::Done => None,
+    };
+    if let Some((template, n)) = marked {
+        label += &format!(" · {}", n_of(template, n));
+    }
+    let value = [
+        (words::AGENTS_WORKING_N, counts.working),
+        (words::AGENTS_WAITING_YOU, counts.waiting),
+        (words::AGENTS_QUEUED, counts.queued),
+        (words::AGENTS_RETRYING, counts.retrying),
+        (words::AGENTS_DONE_N, counts.done),
+        (words::AGENTS_CHIP_FAILED, counts.failed),
+        (words::AGENTS_CHIP_STOPPED, counts.stopped),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .map(|(t, n)| n_of(t, n))
+    .collect::<Vec<_>>()
+    .join(", ");
+    Some(Chip {
+        tone,
+        label,
+        compact: total.to_string(),
+        value,
+    })
 }
 
 /// The status line's words while the turn's sub-agents are live (4.5): the text in
 /// `text` and what follows it in `text_muted`, without the separator before it or the
 /// time after it ("3 sub-agents working", "1 waiting for you"). `step` is the newest
 /// step of the one working, when one is. `None` when none works, retries or waits.
-///
-/// Seam: `None` until PA-VIEW.
 pub fn status_words(counts: &AgentCounts, step: Option<&str>) -> Option<(String, String)> {
-    let _ = (counts, step);
-    None
+    let c = counts;
+    if c.working + c.retrying + c.waiting == 0 {
+        return None;
+    }
+    let part = |template: &str, n: u32| (n > 0).then(|| n_of(template, n));
+    let join =
+        |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    if c.working > 0 {
+        let text = match c.working {
+            1 => words::AGENTS_WORKING_ONE.to_string(),
+            n => n_of(words::AGENTS_WORKING_MANY, n),
+        };
+        let mut detail = join(vec![
+            part(words::AGENTS_WAITING_YOU, c.waiting),
+            part(words::AGENTS_QUEUED, c.queued),
+            part(words::AGENTS_RETRYING, c.retrying),
+        ]);
+        if detail.is_empty() && c.working == 1 {
+            detail = step.unwrap_or_default().to_string();
+        }
+        return Some((text, detail));
+    }
+    if c.waiting > 0 {
+        let text = match c.waiting {
+            1 => WAITING_FOR_APPROVAL.to_string(),
+            n => n_of(words::AGENTS_ALL_WAITING, n),
+        };
+        let detail = join(vec![
+            part(words::AGENTS_QUEUED, c.queued),
+            part(words::AGENTS_RETRYING, c.retrying),
+        ]);
+        return Some((text, detail));
+    }
+    let text = match c.retrying {
+        1 => format!("{} {}", words::SUB_AGENT_ONE, words::AGENT_RETRY),
+        n => n_of(words::AGENTS_ALL_RETRYING, n),
+    };
+    Some((text, join(vec![part(words::AGENTS_QUEUED, c.queued)])))
 }
+
+/// The status line's words when the only one waits, as for any approval.
+const WAITING_FOR_APPROVAL: &str = "Waiting for your approval";
 
 // ---------------------------------------------------------------------------------------
 // Rows (4.3, 4.4)
@@ -249,26 +342,218 @@ pub struct NodeWords {
     pub value: String,
 }
 
-/// A sub-agent's words at `now_ms` (Unix ms).
-///
-/// Seam: its title and glyph only, until PA-VIEW.
-pub fn node_words(node: &AgentNode, now_ms: u64) -> NodeWords {
-    let _ = now_ms;
-    let glyph = match node.status {
+/// A node's glyph in the tree.
+fn glyph_of(status: AgentStatus) -> Glyph {
+    match status {
         AgentStatus::Queued => Glyph::Queued,
         AgentStatus::Running => Glyph::Running,
         AgentStatus::Waiting => Glyph::Waiting,
         AgentStatus::Done => Glyph::Done,
         AgentStatus::Failed => Glyph::Failed,
         AgentStatus::Stopped => Glyph::Stopped,
+    }
+}
+
+/// A step's glyph in the tree.
+fn step_glyph(state: AgentStepState) -> Glyph {
+    match state {
+        AgentStepState::Running => Glyph::Spinner,
+        AgentStepState::Waiting => Glyph::Waiting,
+        AgentStepState::Done => Glyph::Done,
+        AgentStepState::Failed => Glyph::Failed,
+        AgentStepState::Denied | AgentStepState::Stopped => Glyph::Stopped,
+    }
+}
+
+/// How long a sub-agent ran at `now_ms`, in ms: from its start to its end, or to now
+/// while it runs; `None` before it started.
+fn ran_ms(node: &AgentNode, now_ms: u64) -> Option<u64> {
+    let start = node.started_ms?;
+    Some(node.ended_ms.unwrap_or(now_ms).saturating_sub(start))
+}
+
+/// Milliseconds on a clock: "0:42".
+fn clock(ms: u64) -> String {
+    format::elapsed(ms as f64 / 1000.0)
+}
+
+/// A whole number of seconds as a limit of the turn's time: "30 min", "1 h", "90 s".
+fn duration_limit(secs: u64) -> String {
+    match secs {
+        s if s >= 3600 && s % 3600 == 0 => format!("{} h", s / 3600),
+        s if s >= 60 && s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    }
+}
+
+/// What stopped a sub-agent, as the row says after "stopped · " or "not started · ";
+/// `None` for the user and the turn, which have words of their own.
+fn limit_words(limit: AgentLimit) -> Option<String> {
+    Some(match limit {
+        AgentLimit::Steps(n) => n_of(words::LIMIT_STEPS, n),
+        AgentLimit::Time(s) => n_of(words::LIMIT_TIME, s),
+        AgentLimit::Tokens(n) => n_of(words::LIMIT_TOKENS, format::token_limit(n)),
+        AgentLimit::TurnTokens(n) => n_of(words::LIMIT_TURN_TOKENS, format::token_limit(n)),
+        AgentLimit::TurnTime(s) => n_of(words::LIMIT_TURN_TIME, duration_limit(s)),
+        AgentLimit::TurnCost(usd) => {
+            words::fill(words::LIMIT_TURN_COST, &[("money", &format::money(usd))])
+        }
+        AgentLimit::UsageLimit => words::LIMIT_USAGE.to_string(),
+        AgentLimit::TooMany(n) => n_of(words::LIMIT_TOO_MANY, n),
+        AgentLimit::User | AgentLimit::Turn => return None,
+    })
+}
+
+/// What stopped a sub-agent, as the detail's "Stopped by" row says it.
+fn stopped_by(limit: AgentLimit) -> String {
+    match limit {
+        AgentLimit::Steps(n) => format!("the step limit ({n})"),
+        AgentLimit::Time(s) => format!("the time limit ({s} s)"),
+        AgentLimit::Tokens(n) => format!("the token limit ({})", format::token_limit(n)),
+        AgentLimit::TurnTokens(n) => {
+            format!("the turn's token limit ({})", format::token_limit(n))
+        }
+        AgentLimit::TurnTime(s) => format!("the turn's time limit ({})", duration_limit(s)),
+        AgentLimit::TurnCost(usd) => format!("the turn's cost limit ({})", format::money(usd)),
+        AgentLimit::User => "you".into(),
+        AgentLimit::Turn => "the turn's stop".into(),
+        AgentLimit::UsageLimit => words::LIMIT_USAGE.into(),
+        AgentLimit::TooMany(n) => n_of(words::LIMIT_TOO_MANY, n),
+    }
+}
+
+/// "12 steps · 48K tok", "1 step · 4K tok".
+pub(crate) fn steps_tok(steps: u32, tokens_in: u64) -> String {
+    let tokens = format::tokens(tokens_in);
+    match steps {
+        1 => words::fill(words::AGENT_STEP_TOK, &[("tokens", &tokens)]),
+        n => words::fill(
+            words::AGENT_STEPS_TOK,
+            &[("n", &n.to_string()), ("tokens", &tokens)],
+        ),
+    }
+}
+
+/// The words of a template before its " · {why}": "failed", "not started".
+pub(crate) fn head(template: &str) -> &str {
+    template.split(" · ").next().unwrap_or(template)
+}
+
+/// The first line of a failure, cut as a step's title is.
+fn first_line(error: &str) -> String {
+    crate::group::cut_title(error.lines().next().unwrap_or("").trim())
+}
+
+/// A sub-agent's words at `now_ms` (Unix ms).
+pub fn node_words(node: &AgentNode, now_ms: u64) -> NodeWords {
+    let ran = ran_ms(node, now_ms);
+    let time = ran.map(clock).unwrap_or_default();
+    let tok = format::tokens(node.tokens_in);
+    // What it does now (running, waiting): the tree's line ends in its tokens, the
+    // transcript's in its time, the spoken value in both.
+    let live = |what: &str, tree: String| {
+        (
+            tree,
+            format!("{what} · {time}"),
+            format!("{what}, {tok} tokens, {time}"),
+        )
+    };
+    // How it ended: one set of words for every place, the time after it where it has one.
+    let ended = |parts: Vec<String>| {
+        let doing = parts.join(" · ");
+        let mut spoken = parts;
+        if !time.is_empty() {
+            spoken.push(time.clone());
+        }
+        (doing.clone(), doing, spoken.join(", "))
+    };
+    let (doing, row_details, value) = match node.status {
+        AgentStatus::Queued => (
+            words::AGENT_QUEUED_LONG.to_string(),
+            words::AGENT_QUEUED.to_string(),
+            words::AGENT_QUEUED.to_string(),
+        ),
+        AgentStatus::Waiting => (
+            words::AGENT_WAITING.to_string(),
+            words::AGENT_WAITING.to_string(),
+            format!("{}, {tok} tokens, {time}", words::AGENT_WAITING),
+        ),
+        AgentStatus::Running if node.phase == Some(AgentPhase::Retry) => {
+            let left = node.retry_at_ms.map(|at| clock(at.saturating_sub(now_ms)));
+            let with = |w: &str| match &left {
+                Some(l) => format!("{w} · {l}"),
+                None => w.to_string(),
+            };
+            (
+                with(words::AGENT_RETRY_LINE),
+                with(words::AGENT_RETRY),
+                format!("{}, {tok} tokens, {time}", words::AGENT_RETRY),
+            )
+        }
+        AgentStatus::Running => {
+            let what = match node.phase {
+                Some(AgentPhase::Tool) => node.step.as_deref().unwrap_or(words::AGENT_MODEL),
+                Some(AgentPhase::Thinking) => words::AGENT_THINKING,
+                Some(AgentPhase::Writing) => words::AGENT_WRITING,
+                Some(AgentPhase::Compacting) => words::AGENT_COMPACTING,
+                Some(AgentPhase::Turn) => words::AGENT_BASH_TURN,
+                Some(AgentPhase::Model | AgentPhase::Retry) | None => words::AGENT_MODEL,
+            };
+            live(what, format!("{what} · {tok} tok"))
+        }
+        AgentStatus::Done => {
+            let doing = steps_tok(node.steps, node.tokens_in);
+            let row = match ran {
+                Some(ms) => format!("{doing} · {}", format::took(ms)),
+                None => doing.clone(),
+            };
+            let steps = match node.steps {
+                1 => "1 step".to_string(),
+                n => format!("{n} steps"),
+            };
+            let mut spoken = vec!["done".to_string(), steps, format!("{tok} tokens")];
+            if !time.is_empty() {
+                spoken.push(time.clone());
+            }
+            (doing, row, spoken.join(", "))
+        }
+        AgentStatus::Failed => {
+            let mut parts = vec![head(words::AGENT_FAILED).to_string()];
+            match node.error.as_deref().map(first_line) {
+                Some(why) if !why.is_empty() => parts.push(why),
+                _ => {
+                    if let Some(why) = node.limit.and_then(limit_words) {
+                        parts.push(why);
+                    }
+                }
+            }
+            ended(parts)
+        }
+        AgentStatus::Stopped => {
+            let started = node.started_ms.is_some();
+            let parts = match node.limit {
+                Some(AgentLimit::User) | None => vec![words::AGENT_STOPPED.to_string()],
+                Some(AgentLimit::Turn) if started => vec![words::LIMIT_TURN.to_string()],
+                Some(AgentLimit::Turn) => vec![words::AGENT_STOPPED.to_string()],
+                Some(limit) => {
+                    let head = if started {
+                        words::AGENT_STOPPED
+                    } else {
+                        head(words::AGENT_NOT_STARTED)
+                    };
+                    vec![head.to_string(), limit_words(limit).unwrap_or_default()]
+                }
+            };
+            ended(parts)
+        }
     };
     NodeWords {
-        glyph,
+        glyph: glyph_of(node.status),
         title: node.title.clone(),
-        doing: String::new(),
-        time: String::new(),
-        row_details: String::new(),
-        value: String::new(),
+        doing,
+        time,
+        row_details,
+        value,
     }
 }
 
@@ -338,11 +623,161 @@ impl Open {
 /// The tree's rows at `now_ms`: the turns with sub-agents, newest first; each open turn's
 /// sub-agents in call order; each open sub-agent's steps (its newest
 /// `limits.agent_steps_shown`, after an [`RowKind::Earlier`] row when it has more).
-///
-/// Seam: no rows until PA-VIEW.
 pub fn tree(tree: &AgentTree, open: &Open, now_ms: u64) -> Vec<TreeRow> {
-    let _ = (tree, open, now_ms);
-    Vec::new()
+    let mut turns: Vec<u32> = tree.iter().map(|e| e.node.turn).collect();
+    turns.sort_unstable_by(|a, b| b.cmp(a));
+    turns.dedup();
+    let newest = turns.first().copied();
+    let shown = Tokens::get().limits.agent_steps_shown.max(1);
+    let mut rows = Vec::new();
+    for (t, &turn) in turns.iter().enumerate() {
+        let entries: Vec<&AgentEntry> = tree.of_turn(turn).collect();
+        let key = format!("turn/{turn}");
+        let is_open = open.is_open(&key, Some(turn) == newest);
+        let title = n_of(words::TURN_N, turn);
+        rows.push(TreeRow {
+            key,
+            kind: RowKind::Turn,
+            depth: 0,
+            glyph: None,
+            title: title.clone(),
+            doing: String::new(),
+            meta: turn_meta(&entries, now_ms),
+            open: Some(is_open),
+            last: t + 1 == turns.len(),
+            rails: Vec::new(),
+            call: None,
+            step: None,
+            name: title,
+        });
+        if !is_open {
+            continue;
+        }
+        for (a, e) in entries.iter().enumerate() {
+            let call = e.node.call.clone();
+            let last_agent = a + 1 == entries.len();
+            let w = node_words(&e.node, now_ms);
+            let key = format!("agent/{call}");
+            let agent_open = has_steps(e).then(|| open.is_open(&key, false));
+            rows.push(TreeRow {
+                key,
+                kind: RowKind::Agent,
+                depth: 1,
+                glyph: Some(w.glyph),
+                name: words::fill(words::SUB_AGENT_NAME, &[("task", &w.title)]),
+                title: w.title,
+                doing: w.doing,
+                meta: w.time,
+                open: agent_open,
+                last: last_agent,
+                rails: Vec::new(),
+                call: Some(call.clone()),
+                step: None,
+            });
+            if agent_open != Some(true) {
+                continue;
+            }
+            let rails = vec![!last_agent];
+            let earlier_key = format!("earlier/{call}");
+            let hidden = if open.is_open(&earlier_key, false) {
+                0
+            } else {
+                e.steps.len().saturating_sub(shown)
+            };
+            if hidden > 0 {
+                let title = match hidden {
+                    1 => words::EARLIER_STEP.to_string(),
+                    n => n_of(words::EARLIER_STEPS, n),
+                };
+                rows.push(TreeRow {
+                    key: earlier_key,
+                    kind: RowKind::Earlier,
+                    depth: 2,
+                    glyph: None,
+                    title: title.clone(),
+                    doing: String::new(),
+                    meta: String::new(),
+                    open: None,
+                    last: false,
+                    rails: rails.clone(),
+                    call: Some(call.clone()),
+                    step: None,
+                    name: title,
+                });
+            }
+            let steps = &e.steps[hidden..];
+            for (s, step) in steps.iter().enumerate() {
+                rows.push(TreeRow {
+                    key: format!("step/{call}/{}", step.id),
+                    kind: RowKind::Step,
+                    depth: 2,
+                    glyph: Some(step_glyph(step.state)),
+                    title: step.title.clone(),
+                    doing: step_doing(step),
+                    meta: String::new(),
+                    open: None,
+                    last: s + 1 == steps.len(),
+                    rails: rails.clone(),
+                    call: Some(call.clone()),
+                    step: Some(step.id.clone()),
+                    name: step.title.clone(),
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// A sub-agent row opens once it has a step to show: steps it took live or read from its
+/// log, or, ended with steps nobody has read yet, the ones its log holds.
+fn has_steps(e: &AgentEntry) -> bool {
+    !e.steps.is_empty()
+        || (!e.node.status.is_live()
+            && e.node.actions > 0
+            && matches!(e.trace, Trace::NotAsked | Trace::Asked))
+}
+
+/// A step's details in the tree: what its result says, "waiting for approval" while it
+/// waits without one.
+fn step_doing(step: &AgentStep) -> String {
+    match step.detail.as_deref() {
+        Some(d) if !d.is_empty() => d.to_string(),
+        _ if step.state == AgentStepState::Waiting => words::AGENT_WAITING.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The time a turn's sub-agents took together: from the first start to the last end (or
+/// now, while one is live); `None` before any started.
+pub(crate) fn wall_ms<'e>(nodes: impl Iterator<Item = &'e AgentNode>, now_ms: u64) -> Option<u64> {
+    let (mut start, mut end): (Option<u64>, Option<u64>) = (None, None);
+    for n in nodes {
+        if let Some(s) = n.started_ms {
+            start = Some(start.map_or(s, |v| v.min(s)));
+            let e = if n.status.is_live() {
+                now_ms
+            } else {
+                n.ended_ms.unwrap_or(s)
+            };
+            end = Some(end.map_or(e, |v| v.max(e)));
+        }
+    }
+    Some(end?.saturating_sub(start?))
+}
+
+/// A turn row's meta: the batch's time while one is live ("0:42"), else the count and the
+/// time they took ("3 sub-agents · 1:12").
+fn turn_meta(entries: &[&AgentEntry], now_ms: u64) -> String {
+    let nodes = || entries.iter().map(|e| &e.node);
+    let wall = wall_ms(nodes(), now_ms).map(clock);
+    if nodes().any(|n| n.status.is_live()) {
+        return wall.unwrap_or_default();
+    }
+    let count = sub_agents(entries.len() as u32);
+    match wall {
+        Some(w) => format!("{count} · {w}"),
+        None => count,
+    }
 }
 
 /// The detail of the selected row (4.3).
@@ -372,18 +807,210 @@ pub struct Detail {
     pub log: Option<String>,
 }
 
-/// The detail of the row `key` at `now_ms`; `None` when there is no such row.
-///
-/// Seam: `None` until PA-VIEW.
+/// The detail of the row `key` at `now_ms`; `None` when there is no such row (or it is a
+/// turn's, or "Show earlier steps", which have none).
 pub fn detail(state: &AppState, key: &str, now_ms: u64) -> Option<Detail> {
-    let _ = (state, key, now_ms);
-    None
+    if let Some(call) = key.strip_prefix("agent/") {
+        let e = state.agents.get(call)?;
+        return Some(agent_detail(state, e, now_ms));
+    }
+    let (call, id) = key.strip_prefix("step/")?.split_once('/')?;
+    let e = state.agents.get(call)?;
+    let at = e.steps.iter().position(|s| s.id == id)?;
+    Some(step_detail(state, e, at))
+}
+
+/// The request one of `e`'s calls waits on, and the strip's words for it.
+fn needs(state: &AppState, e: &AgentEntry) -> Option<(RequestId, String)> {
+    state.pending.iter().find_map(|p| match p {
+        Pending::Approval(a) if e.node.pending.contains(&a.id) || a.call.id == e.node.call => {
+            Some((
+                a.id,
+                words::fill(words::NEEDS_APPROVAL_FOR, &[("title", &a.title)]),
+            ))
+        }
+        _ => None,
+    })
+}
+
+/// The `task` cell of `e`, where it still is.
+fn task_cell<'s>(state: &'s AppState, e: &AgentEntry) -> Option<&'s Cell> {
+    let call = Some(e.node.call.as_str());
+    e.cell
+        .and_then(|i| state.cells.get(i))
+        .filter(|c| c.call.as_deref() == call)
+        .or_else(|| state.cells.iter().rfind(|c| c.call.as_deref() == call))
+}
+
+fn agent_detail(state: &AppState, e: &AgentEntry, now_ms: u64) -> Detail {
+    let n = &e.node;
+    let live = n.status.is_live();
+    let time = ran_ms(n, now_ms).map(clock);
+    let at = |word: &str| match &time {
+        Some(t) => format!("{word} · {t}"),
+        None => word.to_string(),
+    };
+    let status = match n.status {
+        AgentStatus::Queued => "Queued".to_string(),
+        AgentStatus::Running => at("Working"),
+        AgentStatus::Waiting => {
+            // How long it has waited: from the step that asks, else from its start.
+            let since = e
+                .steps
+                .iter()
+                .rev()
+                .find(|s| s.state == AgentStepState::Waiting)
+                .map(|s| s.at_ms)
+                .or(n.started_ms);
+            match since {
+                Some(s) => format!(
+                    "Waiting for your approval · {}",
+                    format::waited(now_ms.saturating_sub(s) as f64 / 1000.0)
+                ),
+                None => "Waiting for your approval".to_string(),
+            }
+        }
+        AgentStatus::Done => at("Done"),
+        AgentStatus::Failed => at("Failed"),
+        AgentStatus::Stopped => at("Stopped"),
+    };
+    let mut facts = vec![(words::FACT_STATUS.to_string(), status)];
+    if n.status == AgentStatus::Stopped
+        && let Some(limit) = n.limit
+    {
+        facts.push((words::FACT_STOPPED_BY.to_string(), stopped_by(limit)));
+    }
+    let of = |part: String, whole: Option<String>| match whole {
+        Some(m) => words::fill(words::N_OF_M, &[("n", &part), ("m", &m)]),
+        None => part,
+    };
+    facts.push((
+        words::FACT_STEPS.to_string(),
+        of(n.steps.to_string(), n.max_steps.map(|m| m.to_string())),
+    ));
+    facts.push((
+        words::FACT_INPUT.to_string(),
+        of(
+            format::tokens(n.tokens_in),
+            n.max_tokens.map(format::token_limit),
+        ),
+    ));
+    facts.push((words::FACT_OUTPUT.to_string(), format::tokens(n.tokens_out)));
+    let cost = match (n.cost_usd, state.billing) {
+        (Some(c), _) if n.unpriced => format!("{} +", format::money(c)),
+        (Some(c), _) => format::money(c),
+        (None, Some(low_types::Billing::Plan)) => crate::words::TILE_CHATGPT.to_string(),
+        (None, Some(low_types::Billing::Local)) => format::UNKNOWN.to_string(),
+        (None, _) => "no price".to_string(),
+    };
+    facts.push((words::FACT_COST.to_string(), cost));
+    // Its output streamed here (its steps, then the report), or it is the result a log
+    // kept (the report alone).
+    let report = (!live)
+        .then(|| task_cell(state, e))
+        .flatten()
+        .and_then(|c| match e.trace {
+            Trace::Live => crate::group::task_report(c),
+            _ => crate::group::without_log(&c.text),
+        })
+        .map(str::to_string);
+    let failure = (n.status == AgentStatus::Failed)
+        .then_some(n.error.as_deref())
+        .flatten()
+        .map(|err| format!("Failed: {}", err.trim()));
+    let missing = e.trace == Trace::Missing;
+    Detail {
+        glyph: glyph_of(n.status),
+        title: n.title.clone(),
+        needs: (n.status == AgentStatus::Waiting)
+            .then(|| needs(state, e))
+            .flatten(),
+        task: e.prompt.clone(),
+        report,
+        facts_head: if live { words::SO_FAR } else { words::IN_ALL }.to_string(),
+        facts,
+        failure,
+        notice: missing.then(|| words::AGENT_LOG_GONE.to_string()),
+        can_stop: live,
+        log: n.log.clone().filter(|_| !missing),
+    }
+}
+
+fn step_detail(state: &AppState, e: &AgentEntry, at: usize) -> Detail {
+    let n = &e.node;
+    let step = &e.steps[at];
+    let mut place = words::fill(
+        words::N_OF_M,
+        &[
+            ("n", &(at + 1).to_string()),
+            ("m", &e.steps.len().to_string()),
+        ],
+    );
+    if let Some(ms) = step.elapsed_ms {
+        place += &format!(" · {}", format::took(ms));
+    }
+    let mut facts = vec![
+        ("Sub-agent".to_string(), n.title.clone()),
+        ("Step".to_string(), place),
+    ];
+    if let Some(result) = step_result(e, at) {
+        facts.push(("Result".to_string(), result));
+    }
+    Detail {
+        glyph: step_glyph(step.state),
+        title: step.title.clone(),
+        needs: (step.state == AgentStepState::Waiting)
+            .then(|| needs(state, e))
+            .flatten(),
+        task: None,
+        report: None,
+        facts_head: String::new(),
+        facts,
+        failure: None,
+        notice: None,
+        can_stop: n.status.is_live(),
+        log: n.log.clone().filter(|_| e.trace != Trace::Missing),
+    }
+}
+
+/// A step's result in a sentence: "23 matches.", "src/lexer/num.rs was not found. The
+/// sub-agent went on."; `None` while it has none.
+fn step_result(e: &AgentEntry, at: usize) -> Option<String> {
+    let step = &e.steps[at];
+    let went_on = at + 1 < e.steps.len() || e.node.status == AgentStatus::Done;
+    let sentence = |s: &str| {
+        let s = s.trim().trim_end_matches('.');
+        let mut cs = s.chars();
+        cs.next()
+            .map(|c| format!("{}{}.", c.to_uppercase(), cs.as_str()))
+    };
+    let detail = step.detail.as_deref().filter(|d| !d.trim().is_empty());
+    let said = match step.state {
+        AgentStepState::Waiting => Some("It waits for your approval.".to_string()),
+        AgentStepState::Running => None,
+        AgentStepState::Denied => Some("Denied.".to_string()),
+        AgentStepState::Stopped => Some("Stopped.".to_string()),
+        AgentStepState::Done => detail.and_then(sentence),
+        AgentStepState::Failed => {
+            let arg = crate::group::verb_and_argument(&step.title).1;
+            Some(match detail {
+                Some("not found") if !arg.is_empty() => format!("{arg} was not found."),
+                Some(d) => sentence(&format!("failed: {d}")).unwrap_or_default(),
+                None => "It failed.".to_string(),
+            })
+        }
+    }?;
+    Some(match step.state {
+        AgentStepState::Failed | AgentStepState::Denied if went_on => {
+            format!("{said} The sub-agent went on.")
+        }
+        _ => said,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use low_types::AgentStepState;
     use serde_json::{Value, json};
 
     fn fixture() -> Value {
@@ -467,9 +1094,8 @@ mod tests {
     }
 
     /// `tests/fixtures/ui/agents.json`: the chip, the status line, every row of 4.3's node
-    /// table and two trees. PA-VIEW makes it pass and drops the `ignore`.
+    /// table and two trees.
     #[test]
-    #[ignore = "PA-VIEW"]
     fn agents_json() {
         let v = fixture();
         let now = v["now_ms"].as_u64().unwrap();

@@ -28,6 +28,15 @@ pub fn tokens(n: impl Into<u64>) -> String {
     format!("{}K", (n + 500) / 1000)
 }
 
+/// A limit of tokens, or a count said beside one: as [`tokens`] below a million, then in
+/// millions with one decimal, without a decimal of 0 (`300K`, `1M`, `1.5M`).
+pub fn token_limit(n: u64) -> String {
+    if n < 1_000_000 {
+        return tokens(n);
+    }
+    tenths_of((n + 50_000) / 100_000, false) + "M"
+}
+
 /// Tenths as a number with one decimal, `12.5`; a decimal of 0 is dropped (`12`) unless
 /// `keep_zero`.
 fn tenths_of(tenths: u64, keep_zero: bool) -> String {
@@ -360,6 +369,9 @@ impl<'a> Activity<'a> {
         if state.compaction.is_some() {
             return Self::Compacting;
         }
+        if let Some(agents) = Self::agents(state) {
+            return agents;
+        }
         match &state.phase {
             Phase::Idle => state.last_turn.as_ref().map_or(Self::Fresh, Self::Done),
             Phase::Reading => state.reading.as_ref().map_or(Self::Waiting, Self::Reading),
@@ -371,6 +383,40 @@ impl<'a> Activity<'a> {
                 _ => Self::Approval,
             },
         }
+    }
+
+    /// The turn's sub-agents, while one is live and the turn runs its calls or waits only
+    /// for their requests (the plan for parallel sub-agents, 4.5): their counts, and the
+    /// newest step of the one working when only one works.
+    fn agents(state: &'a AppState) -> Option<Activity<'a>> {
+        if !state.busy {
+            return None;
+        }
+        let counts = state.agents.counts(state.turn());
+        if counts.live() == 0 {
+            return None;
+        }
+        let theirs = state.pending.iter().all(|p| match p {
+            Pending::Approval(a) => a.agent.is_some(),
+            Pending::Ask(_) => false,
+        });
+        match state.phase {
+            Phase::Tool(_) => {}
+            Phase::Waiting if theirs => {}
+            _ => return None,
+        }
+        let step = (counts.working == 1)
+            .then(|| {
+                state.agents.of_turn(state.turn()).find_map(|e| {
+                    let n = &e.node;
+                    (n.status == low_types::AgentStatus::Running
+                        && n.phase == Some(low_types::AgentPhase::Tool))
+                    .then_some(n.step.as_deref())
+                    .flatten()
+                })
+            })
+            .flatten();
+        Some(Self::Agents { counts, step })
     }
 }
 
@@ -2083,6 +2129,171 @@ mod tests {
             },
             false,
         )
+    }
+
+    #[test]
+    fn activity_chooses_the_sub_agents_while_one_is_live() {
+        use low_types::{AgentNode, AgentPhase, AgentStatus, Event};
+        let mut s = session_state();
+        s.apply(&Event::TurnStarted { turn: 1 });
+        let started = |s: &mut AppState, call: &str| {
+            s.apply(&Event::ToolStarted {
+                call: call.into(),
+                name: "task".into(),
+                title: format!("task {call}"),
+                label: None,
+            })
+        };
+        started(&mut s, "t1");
+        // No node yet (an engine from before nodes): the tool's words.
+        assert_eq!(Activity::of(&s), Activity::Tool("task t1"));
+        started(&mut s, "t2");
+        let node = |call: &str, status, phase, step: Option<&str>| AgentNode {
+            status,
+            phase,
+            step: step.map(String::from),
+            ..AgentNode::queued(call, 1, call)
+        };
+        s.apply(&Event::Agent(node(
+            "t1",
+            AgentStatus::Running,
+            Some(AgentPhase::Tool),
+            Some("grep parse src"),
+        )));
+        s.apply(&Event::Agent(node("t2", AgentStatus::Queued, None, None)));
+        let Activity::Agents { counts, step } = Activity::of(&s) else {
+            panic!("{:?}", Activity::of(&s))
+        };
+        assert_eq!((counts.working, counts.queued), (1, 1));
+        assert_eq!(step, Some("grep parse src"));
+        assert_eq!(
+            status_line(Activity::of(&s), 12.0).spoken(),
+            "1 sub-agent working · 1 queued · 0:12"
+        );
+        // Both ended, the turn goes on: the parent's own words again.
+        s.apply(&Event::Agent(node("t1", AgentStatus::Done, None, None)));
+        s.apply(&Event::Agent(node("t2", AgentStatus::Done, None, None)));
+        assert!(matches!(Activity::of(&s), Activity::Tool(_)));
+    }
+
+    /// Plan for parallel sub-agents, 4.5: every row.
+    #[test]
+    fn the_status_line_says_the_sub_agents_as_section_4_5() {
+        use LineGlyph::*;
+        use low_types::AgentCounts;
+        let c = |working, waiting, queued, retrying| AgentCounts {
+            working,
+            waiting,
+            queued,
+            retrying,
+            ..Default::default()
+        };
+        // Counts, the step, seconds, glyph, text, the muted part, stops.
+        type Row<'a> = (
+            AgentCounts,
+            Option<&'a str>,
+            f64,
+            LineGlyph,
+            &'a str,
+            &'a str,
+            bool,
+        );
+        let rows: [Row; 8] = [
+            (
+                c(3, 0, 0, 0),
+                None,
+                42.0,
+                Spinner,
+                "3 sub-agents working",
+                " · 0:42",
+                true,
+            ),
+            (
+                c(4, 0, 2, 0),
+                None,
+                42.0,
+                Spinner,
+                "4 sub-agents working",
+                " · 2 queued · 0:42",
+                true,
+            ),
+            (
+                c(2, 0, 0, 2),
+                None,
+                65.0,
+                Spinner,
+                "2 sub-agents working",
+                " · 2 waiting to retry · 1:05",
+                true,
+            ),
+            (
+                c(0, 0, 0, 3),
+                None,
+                8.0,
+                Spinner,
+                "3 sub-agents waiting to retry",
+                " · 0:08",
+                true,
+            ),
+            (
+                c(1, 0, 0, 0),
+                Some("grep parse src"),
+                12.0,
+                Spinner,
+                "1 sub-agent working",
+                " · grep parse src · 0:12",
+                true,
+            ),
+            (
+                c(3, 1, 0, 0),
+                None,
+                42.0,
+                Approval,
+                "3 sub-agents working",
+                " · 1 waiting for you",
+                false,
+            ),
+            (
+                c(0, 2, 0, 0),
+                None,
+                240.0,
+                Approval,
+                "2 sub-agents waiting for you",
+                " · 4 min",
+                false,
+            ),
+            (
+                c(0, 1, 0, 0),
+                None,
+                240.0,
+                Approval,
+                "Waiting for your approval",
+                " · 4 min",
+                false,
+            ),
+        ];
+        for (counts, step, secs, glyph, text, detail, stops) in rows {
+            let line = status_line(Activity::Agents { counts, step }, secs);
+            assert_eq!(
+                (
+                    line.glyph,
+                    line.text.as_str(),
+                    line.detail.as_str(),
+                    line.stops
+                ),
+                (Some(glyph), text, detail, stops),
+                "{counts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_of_tokens_says_millions() {
+        assert_eq!(token_limit(300_000), "300K");
+        assert_eq!(token_limit(18_200), "18.2K");
+        assert_eq!(token_limit(1_000_000), "1M");
+        assert_eq!(token_limit(1_500_000), "1.5M");
+        assert_eq!(token_limit(12_000_000), "12M");
     }
 
     #[test]

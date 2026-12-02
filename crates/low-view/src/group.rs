@@ -45,15 +45,21 @@ pub enum ToolState {
 }
 
 /// The state of a tool cell. A tool waits for approval when its cell is still streaming
-/// and the session's first pending request is an approval.
-///
-/// Seam (PA-S): takes the whole queue; PA-VIEW makes a row wait only when a pending
-/// request names its call.
+/// and a pending approval names its call (a sub-agent's names the `task` call it runs
+/// in), so two sub-agents that ask make two waiting rows and the others keep running. A
+/// cell that knows no call (a hand-made one) waits when the first request is an approval.
 pub fn tool_state(cell: &Cell, pending: &VecDeque<Pending>) -> ToolState {
     if cell.streaming {
-        return match pending.front() {
-            Some(Pending::Approval(_)) => ToolState::Waiting,
-            _ => ToolState::Running,
+        let waits = match cell.call.as_deref() {
+            Some(call) => pending
+                .iter()
+                .any(|p| matches!(p, Pending::Approval(a) if a.call.id == call)),
+            None => matches!(pending.front(), Some(Pending::Approval(_))),
+        };
+        return if waits {
+            ToolState::Waiting
+        } else {
+            ToolState::Running
         };
     }
     match &cell.summary {
@@ -75,7 +81,17 @@ pub const TASK: &str = "task";
 /// off, without the `sub-agent log: <path>` line that ends it. `None` while nothing
 /// follows the steps.
 pub fn task_report(cell: &Cell) -> Option<&str> {
-    let (_, rest) = cell.text.split_once("\n\n")?;
+    // A sub-agent that took no step starts with the empty line.
+    let rest = match cell.text.strip_prefix('\n') {
+        Some(rest) => rest,
+        None => cell.text.split_once("\n\n")?.1,
+    };
+    without_log(rest)
+}
+
+/// A `task` result without the `sub-agent log: <path>` line that ends it, trimmed; `None`
+/// when nothing else is left.
+pub(crate) fn without_log(rest: &str) -> Option<&str> {
     let rest = match rest.rfind("\nsub-agent log: ") {
         Some(i) => &rest[..i],
         None if rest.starts_with("sub-agent log: ") => "",
@@ -345,14 +361,14 @@ pub struct Step {
     /// What its finished calls and its reasoning took, in milliseconds.
     pub elapsed_ms: u64,
     pub state: StepState,
-    /// A sub-agent's step: one `task` call.
+    /// A sub-agent step: one `task` call, or a batch of them.
     pub task: bool,
     /// The sub-agents of a step made of adjacent `task` calls ("3 sub-agents"); 0 when it
-    /// is not a sub-agent step. Seam (PA-S): always 0 until PA-VIEW groups batches.
+    /// is not a sub-agent step.
     pub agents: usize,
     /// A finished sub-agent step's meta, made from its nodes ("12 steps · 48K tok · 0:32",
     /// "1 done · 1 failed · 1 stopped · 1:12"): [`Step::meta`] says it once the step ended.
-    /// `None` for any other step. Seam (PA-S): always `None` until PA-VIEW.
+    /// `None` for any other step.
     pub agents_meta: Option<String>,
 }
 
@@ -603,15 +619,18 @@ struct Gathering {
 ///   the reasoning it gathered, in cell order; while the session is `busy` the last one
 ///   is still a live step, since its calls may be on their way.
 /// - Tool calls join the open step, or start one titled from the calls. A `task` call is
-///   a step of its own, titled by its description.
+///   a step of its own, a sub-agent's, titled "Sub-agent · " and its description; `task`
+///   calls next to each other are one step, a batch ("3 sub-agents"). A finished one says
+///   its sub-agents' steps, tokens and time from their nodes in `agents` (or its summary,
+///   from before sub-agents had nodes).
 /// - Reasoning followed by calls (or by nothing yet: it streams) joins the open step;
 ///   reasoning before a narration joins the step that the narration starts; reasoning
 ///   before the answer, or anything else, is a row of its own.
 /// - The user's message, a notice, a report and a divider end the open step and are rows
 ///   of their own. A step narrated by text that got no call is dropped (its prose stays).
 /// - The last step is live while the session is `busy`, and any step is while one of its
-///   cells streams; waiting while one of its calls waits for approval (`first_pending`).
-///   A finished step whose last call failed is failed.
+///   cells streams; waiting while a pending approval names one of its calls. A finished
+///   step whose last call failed is failed; a sub-agent step is when one of them failed.
 ///
 /// Computed once per change of cells (cache it by `AppState::generation`).
 pub fn steps(
@@ -620,7 +639,6 @@ pub fn steps(
     pending: &VecDeque<Pending>,
     busy: bool,
 ) -> Vec<StepRow> {
-    let _ = agents;
     let mut rows: Vec<StepRow> = Vec::new();
     let mut open: Option<Gathering> = None;
     // Reasoning not yet in a step.
@@ -636,7 +654,7 @@ pub fn steps(
             alone.push(n);
             alone.sort_unstable();
             rows.extend(alone.into_iter().map(StepRow::Cell));
-        } else if let Some(step) = finish(cells, g, pending) {
+        } else if let Some(step) = finish(cells, g, agents, pending) {
             rows.push(StepRow::Step(step));
         }
     };
@@ -663,23 +681,31 @@ pub fn steps(
                 });
             }
             CellKind::Thinking => match open.as_mut() {
-                Some(g) if reasons_for_calls(cells, i) => g.cells.push(i),
+                Some(g) if !g.task && reasons_for_calls(cells, i) => g.cells.push(i),
                 _ => loose.push(i),
             },
-            CellKind::Tool if verb_and_argument(&c.title).0 == TASK => {
-                close(&mut open, &mut rows, false);
-                let mut trace = std::mem::take(&mut loose);
-                trace.push(i);
-                open = Some(Gathering {
-                    narration: None,
-                    cells: trace,
-                    task: true,
-                });
-                close(&mut open, &mut rows, false);
+            CellKind::Tool if is_task(c) => {
+                // The calls of a batch are next to each other.
+                match open.as_mut() {
+                    Some(g) if g.task && i > 0 && g.cells.last() == Some(&(i - 1)) => {
+                        g.cells.push(i)
+                    }
+                    _ => {
+                        close(&mut open, &mut rows, false);
+                        let mut trace = std::mem::take(&mut loose);
+                        trace.push(i);
+                        open = Some(Gathering {
+                            narration: None,
+                            cells: trace,
+                            task: true,
+                        });
+                    }
+                }
             }
             CellKind::Tool => match open.as_mut() {
-                Some(g) => g.cells.push(i),
-                None => {
+                Some(g) if !g.task => g.cells.push(i),
+                _ => {
+                    close(&mut open, &mut rows, false);
                     let mut trace = std::mem::take(&mut loose);
                     trace.push(i);
                     open = Some(Gathering {
@@ -711,8 +737,18 @@ pub fn steps(
     rows
 }
 
+/// A `task` call: a sub-agent's.
+fn is_task(cell: &Cell) -> bool {
+    cell.kind == CellKind::Tool && verb_and_argument(&cell.title).0 == TASK
+}
+
 /// A gathered step with its title, counts and state; `None` for text that got no call.
-fn finish(cells: &[Cell], g: Gathering, pending: &VecDeque<Pending>) -> Option<Step> {
+fn finish(
+    cells: &[Cell],
+    g: Gathering,
+    agents: &AgentTree,
+    pending: &VecDeque<Pending>,
+) -> Option<Step> {
     let calls: Vec<usize> = g
         .cells
         .iter()
@@ -725,23 +761,45 @@ fn finish(cells: &[Cell], g: Gathering, pending: &VecDeque<Pending>) -> Option<S
     let title = match g.narration {
         Some(Narration::Note(n)) => step_title(&cells[n].text),
         Some(Narration::Text(_)) => calls_title(cells, &calls),
-        None if g.task => {
-            let arg = verb_and_argument(&cells[calls[0]].title).1;
-            cut_title(if arg.is_empty() { "Sub-agent" } else { arg })
-        }
+        None if g.task => match calls.as_slice() {
+            [one] => {
+                let arg = verb_and_argument(&cells[*one].title).1;
+                let task = match arg {
+                    "" => node_of(&cells[*one], agents).map_or("", |n| n.title.as_str()),
+                    arg => arg,
+                };
+                match task.trim() {
+                    "" => "Sub-agent".to_string(),
+                    task => cut_title(&crate::words::fill(
+                        crate::words::SUB_AGENT_TITLE,
+                        &[("task", task)],
+                    )),
+                }
+            }
+            many => crate::agents::sub_agents(many.len() as u32),
+        },
         None => calls_title(cells, &calls),
     };
-    let elapsed_ms = g
-        .cells
-        .iter()
-        .map(|&i| {
-            let c = &cells[i];
-            match c.kind {
-                CellKind::Tool => c.summary.as_ref().map_or(0, |s| s.elapsed_ms),
-                _ => c.elapsed_ms.unwrap_or(0),
-            }
-        })
-        .sum();
+    let took = |i: usize| {
+        let c = &cells[i];
+        match c.kind {
+            CellKind::Tool => c.summary.as_ref().map_or(0, |s| s.elapsed_ms),
+            _ => c.elapsed_ms.unwrap_or(0),
+        }
+    };
+    // A batch's sub-agents run side by side: it took as long as the longest.
+    let elapsed_ms = match g.task {
+        true => {
+            let thought: u64 = g
+                .cells
+                .iter()
+                .filter(|&&i| cells[i].kind != CellKind::Tool)
+                .map(|&i| took(i))
+                .sum();
+            thought + calls.iter().map(|&i| took(i)).max().unwrap_or(0)
+        }
+        false => g.cells.iter().map(|&i| took(i)).sum(),
+    };
     let states: Vec<ToolState> = calls
         .iter()
         .map(|&i| tool_state(&cells[i], pending))
@@ -752,15 +810,28 @@ fn finish(cells: &[Cell], g: Gathering, pending: &VecDeque<Pending>) -> Option<S
         .into_iter()
         .chain(g.cells.iter().copied())
         .any(|i| cells[i].streaming);
+    let ends: Vec<Ended> = match g.task {
+        true => calls
+            .iter()
+            .zip(&states)
+            .map(|(&i, &st)| Ended::of(node_of(&cells[i], agents), st))
+            .collect(),
+        false => Vec::new(),
+    };
+    let failed = match g.task {
+        true => ends.contains(&Ended::Failed),
+        false => states.last() == Some(&ToolState::Failed),
+    };
     let state = if states.contains(&ToolState::Waiting) {
         StepState::Waiting
     } else if streaming {
         StepState::Live
-    } else if states.last() == Some(&ToolState::Failed) {
+    } else if failed {
         StepState::Failed
     } else {
         StepState::Done
     };
+    let agents_meta = (g.task && !state.is_live()).then(|| task_meta(cells, &calls, agents, &ends));
     Some(Step {
         narration: g.narration,
         cells: g.cells,
@@ -769,9 +840,103 @@ fn finish(cells: &[Cell], g: Gathering, pending: &VecDeque<Pending>) -> Option<S
         elapsed_ms,
         state,
         task: g.task,
-        agents: 0,
-        agents_meta: None,
+        agents: if g.task { calls.len() } else { 0 },
+        agents_meta,
     })
+}
+
+/// The node of a `task` cell's sub-agent, when the engine told of one.
+fn node_of<'t>(cell: &Cell, agents: &'t AgentTree) -> Option<&'t low_types::AgentNode> {
+    agents.get(cell.call.as_deref()?).map(|e| &e.node)
+}
+
+/// How a sub-agent of a finished step ended: by its node, else by its call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl Ended {
+    fn of(node: Option<&low_types::AgentNode>, state: ToolState) -> Ended {
+        use low_types::AgentStatus as S;
+        match node.map(|n| n.status) {
+            Some(S::Done) => Ended::Done,
+            Some(S::Failed) => Ended::Failed,
+            Some(S::Stopped | S::Queued | S::Running | S::Waiting) => Ended::Stopped,
+            None => match state {
+                ToolState::Done => Ended::Done,
+                ToolState::Failed => Ended::Failed,
+                _ => Ended::Stopped,
+            },
+        }
+    }
+}
+
+/// A finished sub-agent step's meta (the plan for parallel sub-agents, 4.4): one
+/// sub-agent's steps, tokens and time ("12 steps · 48K tok · 0:32"), "failed · 0:48",
+/// "stopped · step limit of 25 · 1:12"; a batch's together, with its own wall time ("36
+/// steps · 142K tok · 1:12"), or its kinds of end when not all were done ("1 done · 1
+/// failed · 1 stopped · 1:12"). A call with no node says what its summary says.
+fn task_meta(cells: &[Cell], calls: &[usize], agents: &AgentTree, ends: &[Ended]) -> String {
+    use crate::agents as a;
+    let nodes: Vec<Option<&low_types::AgentNode>> =
+        calls.iter().map(|&i| node_of(&cells[i], agents)).collect();
+    let all_nodes: Option<Vec<&low_types::AgentNode>> = nodes.iter().copied().collect();
+    let wall = all_nodes
+        .as_ref()
+        .and_then(|ns| a::wall_ms(ns.iter().copied(), 0))
+        .unwrap_or_else(|| {
+            calls
+                .iter()
+                .filter_map(|&i| cells[i].summary.as_ref().map(|s| s.elapsed_ms))
+                .max()
+                .unwrap_or(0)
+        });
+    let with_time = |head: String| match wall {
+        0..1000 => head,
+        ms => match head.is_empty() {
+            true => format::elapsed(ms as f64 / 1000.0),
+            false => format!("{head} · {}", format::elapsed(ms as f64 / 1000.0)),
+        },
+    };
+    if let ([node], [end]) = (nodes.as_slice(), ends) {
+        let head = match (node, end) {
+            (Some(n), Ended::Done) => a::steps_tok(n.steps, n.tokens_in),
+            (Some(_), Ended::Failed) => a::head(crate::words::AGENT_FAILED).to_string(),
+            (Some(n), Ended::Stopped) => a::node_words(n, n.ended_ms.unwrap_or(0)).doing,
+            (None, _) => cells[calls[0]]
+                .summary
+                .as_ref()
+                .and_then(|s| s.detail.clone())
+                .unwrap_or_default(),
+        };
+        return with_time(head);
+    }
+    let count = |e: Ended| ends.iter().filter(|x| **x == e).count();
+    let (done, failed, stopped) = (
+        count(Ended::Done),
+        count(Ended::Failed),
+        count(Ended::Stopped),
+    );
+    let head = match &all_nodes {
+        Some(ns) if done == ends.len() => a::steps_tok(
+            ns.iter().map(|n| n.steps).sum(),
+            ns.iter().map(|n| n.tokens_in).sum(),
+        ),
+        _ => {
+            // "{a} done · {b} failed · {c} stopped", the parts with none left out.
+            let parts: Vec<String> = crate::words::AGENTS_DONE_MIX
+                .split(" · ")
+                .zip([("a", done), ("b", failed), ("c", stopped)])
+                .filter(|(_, (_, n))| *n > 0)
+                .map(|(t, (name, n))| crate::words::fill(t, &[(name, &n.to_string())]))
+                .collect();
+            parts.join(" · ")
+        }
+    };
+    with_time(head)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1088,7 +1253,18 @@ mod tests {
             ("read a.rs", Outcome::Ok(1)),
             ("fetch x.org", Outcome::Runs),
         ]);
-        let pending = approval();
+        // A request waits on the call it names: another call's leaves this one running.
+        assert_eq!(
+            tool_state(&cells[1], &VecDeque::from([approval()])),
+            ToolState::Running
+        );
+        let pending = match approval() {
+            Pending::Approval(mut a) => {
+                a.call.id = "c1".into();
+                Pending::Approval(a)
+            }
+            Pending::Ask(_) => unreachable!(),
+        };
         assert_eq!(
             shape(&rows(&cells, &VecDeque::from([pending.clone()]))),
             "c c"
@@ -1440,18 +1616,21 @@ mod tests {
         (cells, tree, pending, busy)
     }
 
-    /// Checks the cases of `steps.json` that a lane has not yet implemented (`lane` names
-    /// it) when `lane`, else the others; `LOW_BLESS=1` writes the others' rows.
-    fn check_steps_json(lane: bool) {
+    /// Checks the cases of `steps.json` that `pick` picks, skipping those a lane has yet to
+    /// implement (`lane` names it); `LOW_BLESS=1` writes their rows when `bless`. How many
+    /// it checked.
+    fn check_steps_json(pick: fn(&serde_json::Value) -> bool, bless: bool) -> usize {
         let path = steps_fixture_path();
         let mut doc: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let bless = !lane && std::env::var_os("LOW_BLESS").is_some();
+        let bless = bless && std::env::var_os("LOW_BLESS").is_some();
         let mut wrong = Vec::new();
+        let mut checked = 0;
         for case in doc["cases"].as_array_mut().unwrap() {
-            if case.get("lane").is_some() != lane {
+            if case.get("lane").is_some() || !pick(case) {
                 continue;
             }
+            checked += 1;
             let (cells, tree, pending, busy) = case_input(case);
             let rows: Vec<serde_json::Value> = steps(&cells, &tree, &pending, busy)
                 .iter()
@@ -1476,21 +1655,28 @@ mod tests {
             "steps.json differs (LOW_BLESS=1 cargo test -p low-view steps_json):\n{}",
             wrong.join("\n")
         );
+        checked
     }
 
     /// `tests/fixtures/ui/steps.json`: every case's rows are what `steps` gives for its
     /// cells. `LOW_BLESS=1` writes them.
     #[test]
     fn steps_json() {
-        check_steps_json(false);
+        check_steps_json(|_| true, true);
     }
 
-    /// The sub-agent cases of `steps.json` (the plan for parallel sub-agents, 6.3), written
-    /// by hand in the seam: PA-VIEW makes them pass, drops their `lane` and this test.
+    /// The sub-agent cases of `steps.json` (the plan for parallel sub-agents, 6.3): one
+    /// sub-agent, one from before nodes, batches live, ended and around a command.
     #[test]
-    #[ignore = "PA-VIEW"]
     fn steps_json_sub_agents() {
-        check_steps_json(true);
+        let task = |case: &serde_json::Value| {
+            case["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["title"].as_str().is_some_and(|t| t.starts_with("task ")))
+        };
+        assert!(check_steps_json(task, false) >= 6);
     }
 
     /// Design pass, 2.3: a step after the prose that narrates it does not repeat the
