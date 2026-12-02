@@ -238,6 +238,32 @@ struct FollowTests {
         #expect(f.pillDistance == 400)
     }
 
+    @Test("the app's own move that lands after the rows were re-estimated is no scroll up")
+    func placed() {
+        let at = { (offset: Double, distance: Double) in
+            ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
+        }
+        // A reply shrank under a view at its end; the app puts the view back on the new
+        // end, worked out from that sample, but before the move lands the stack re-estimates
+        // the rows and the end goes far down. By the samples alone, the move looks like the
+        // user's scroll up (a CI runner's numbers).
+        var f = FollowState()
+        f.handle(.sampled(at(35_400, 0)))
+        f.handle(.sampled(at(35_400, -2_974)))
+        f.handle(.sampled(at(35_400, 38_179)))
+        #expect(f.following)
+        var bySamples = f
+        bySamples.handle(.sampled(at(32_426, 41_153)))
+        #expect(!bySamples.following)
+        f.handle(.placed(at(32_426, 41_153)))
+        #expect(f.following)
+        #expect(!f.showsPill)
+        #expect(f.distanceFromEnd == 41_153)
+        // From there the user's scroll up stops it, as ever.
+        f.handle(.sampled(at(32_000, 41_579)))
+        #expect(!f.following)
+    }
+
     @Test("the user's scrolling is told apart from the scroll view's own adjustments")
     func samples() {
         let at = { (offset: Double, distance: Double) in

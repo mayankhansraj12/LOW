@@ -607,9 +607,10 @@ import Observation
     }
 
     /// The view measured where the content is: the machine tells the user's scrolling from
-    /// the scroll view's own adjustments and counts new content (4.2).
-    public func sampled(_ sample: ScrollSample) {
-        handle(.sampled(sample))
+    /// the scroll view's own adjustments and counts new content (4.2). `placed`: the view
+    /// is where the app had just put it, so nothing in it is the user's scrolling.
+    public func sampled(_ sample: ScrollSample, placed: Bool = false) {
+        handle(placed ? .placed(sample) : .sampled(sample))
     }
 
     /// The glide to the end that a jump started landed, or was given up.

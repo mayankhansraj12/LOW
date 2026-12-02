@@ -12,6 +12,9 @@ import Testing
 @MainActor
 @Suite("The transcript keeps to its end")
 struct TranscriptFollowTests {
+    /// The samples the view took, printed when it ends up off the end.
+    let probe = TranscriptProbe()
+
     @Test("a reply that grows a lot while following leaves the view on the end")
     func grows() async {
         for glides in [true, false] {
@@ -106,9 +109,12 @@ struct TranscriptFollowTests {
             still = abs(hosted.offset - last) < 0.01 ? still + 1 : 0
             last = hosted.offset
         }
-        #expect(
-            abs(hosted.distanceFromEnd) <= 0.5, "\(what): \(hosted.distanceFromEnd) from the end")
+        let onEnd = abs(hosted.distanceFromEnd) <= 0.5
+        #expect(onEnd, "\(what): \(hosted.distanceFromEnd) from the end")
         #expect(t.follow.following, "\(what)")
+        if !onEnd || !t.follow.following {
+            print("[transcript] \(what), the last samples:\n" + probe.trace.joined(separator: "\n"))
+        }
     }
 
     /// 400 rows of very different heights, so the lazy stack's estimates are wrong, and a
@@ -134,7 +140,8 @@ struct TranscriptFollowTests {
         let hosted = HostedView(
             TranscriptView(model: session.transcript)
                 .environment(\.transcriptGlidesAnyway, glides)
-                .environment(\.transcriptScrollsByRow, byRow),
+                .environment(\.transcriptScrollsByRow, byRow)
+                .environment(\.transcriptProbe, probe),
             height: 600, onScreen: true)
         await hosted.turn(20)
         // A new view starts at its end by the scroll view's initial anchor, which over rows of

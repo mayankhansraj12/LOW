@@ -72,6 +72,12 @@ public struct TranscriptView: View {
     var followGlides = 0
     /// Counts jumps, so a fallback finds out whether its jump is still the one running.
     var jumpSerial = 0
+    /// Where the app asked the view's top to go, oldest first: a pass to the end, a glide's
+    /// start and its end, each worked out from the sample of its time. The sample that finds
+    /// the view at one of them shows the app's move, not the user's scroll: the lazy stack
+    /// can re-estimate its rows before the move lands, and then the view seems to have gone
+    /// up and away from the end. The user's hand on the scroll view clears them.
+    var placements: [Double] = []
     /// `TranscriptModel.arrivals` when the view appeared: until content arrives, the
     /// content grows only as the stack lays out rows it had estimated, and the view keeps
     /// to the end at once rather than gliding (a session just shown starts still, at its
@@ -88,6 +94,28 @@ public struct TranscriptView: View {
     weak var scrollView: NSScrollView?
 
     static let maxPasses = 3
+    /// The placements kept: older ones were overtaken.
+    static let maxPlacements = 4
+    /// A placement lands on whole points (pixels on a 1x display), so this near counts.
+    static let placeSlack = 1.0
+
+    /// The app is putting the view's top at `y`.
+    func placing(_ y: Double) {
+        placements.append(y)
+        if placements.count > ScrollTracker.maxPlacements { placements.removeFirst() }
+    }
+
+    /// Whether `sample` finds the view where the app put it; that placement and the ones
+    /// before it are then done.
+    func byApp(_ sample: ScrollSample) -> Bool {
+        guard
+            let i = placements.lastIndex(where: {
+                abs($0 - sample.offset) <= ScrollTracker.placeSlack
+            })
+        else { return false }
+        placements.removeFirst(i + 1)
+        return true
+    }
 
     /// Puts the view at the end of the content as the scroll view measures it now, at once;
     /// false when there is no scroll view to place. A scroll to a row goes by the lazy
@@ -446,8 +474,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard let sample = tracker.sample else { return }
         let resized = tracker.sampledViewport.map { $0 != sample.viewHeight } ?? true
         tracker.sampledViewport = sample.viewHeight
+        let placed = tracker.byApp(sample)
         probe?.measured(sample, in: ObjectIdentifier(model))
-        model.sampled(sample)
+        model.sampled(sample, placed: placed)
+        probe?.traced(sample, placed: placed, following: model.follow.following)
         if tracker.jumping {
             // A jump is over once the view is at the end, whenever its completion comes.
             guard sample.distanceFromEnd <= ScrollSample.epsilon, !faded else { return }
@@ -488,8 +518,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         tracker.followGlides += 1
         let reach = Glider.followReach
         if sample.distanceFromEnd > reach {
+            tracker.placing(content - sample.viewHeight - reach)
             glider.jump(content - sample.viewHeight - reach)
         }
+        tracker.placing(content - sample.viewHeight)
         let spring = MotionSpring.smooth
         let done = { @MainActor in
             // Landed, or stopped short as the stack learned the rows' heights: look again.
@@ -536,7 +568,9 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             toEnd(proxy, false)
             return
         }
-        place(max(0, sample.contentHeight - sample.viewHeight))
+        let y = max(0, sample.contentHeight - sample.viewHeight)
+        tracker.placing(y)
+        place(y)
     }
 
     /// Runs `body` once, `seconds` from now: a timer, not frames.
@@ -580,6 +614,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         }
         tracker.jumping = true
         tracker.jumpSerial &+= 1
+        tracker.placing(max(0, sample.contentHeight - sample.viewHeight))
         let serial = tracker.jumpSerial
         // A window that does not draw completes no animation: land anyway.
         after(Glider.settleSeconds) {
@@ -631,6 +666,7 @@ private struct HandWatch: ViewModifier {
                 let user = phase == .tracking || phase == .interacting || phase == .decelerating
                 guard user != tracker.userScrolling else { return }
                 tracker.userScrolling = user
+                if user { tracker.placements = [] }
                 if !user { released() }
             }
         } else {

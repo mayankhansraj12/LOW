@@ -25,6 +25,10 @@ import SwiftUI
     /// The last sample of each transcript: a kept screen shown again (L-04) measures no new
     /// one, its rows and scroll being as it left them.
     public private(set) var sampleBy: [ObjectIdentifier: ScrollSample] = [:]
+    /// The latest samples, oldest first, each with whether the app had put the view there
+    /// and whether the view followed after it: what a test prints when the view ends up
+    /// where it should not.
+    public private(set) var trace: [String] = []
     /// The rows laid out now, by transcript.
     public private(set) var liveBy: [ObjectIdentifier: Set<Int>] = [:]
     /// The rows whose views were made since `restart`, by transcript.
@@ -56,6 +60,13 @@ import SwiftUI
         self.sample = sample
         sampled = transcript
         sampleBy[transcript] = sample
+    }
+
+    func traced(_ sample: ScrollSample, placed: Bool, following: Bool) {
+        trace.append(
+            "\(placed ? "placed" : "sample") at \(sample.offset), \(sample.distanceFromEnd) "
+                + "from the end: \(following ? "following" : "not following")")
+        if trace.count > 80 { trace.removeFirst(trace.count - 80) }
     }
 
     func appeared(_ id: Int, in transcript: ObjectIdentifier) {

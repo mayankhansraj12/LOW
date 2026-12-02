@@ -52,6 +52,11 @@ public struct FollowState: Hashable, Sendable {
     public enum Event: Hashable, Sendable {
         /// The view was measured: the viewport and the content's place in it.
         case sampled(ScrollSample)
+        /// The view was measured where the app had just put it (a pass to the end, the
+        /// start or end of a glide): whatever moved since the last sample, the user did
+        /// not scroll. A move worked out from one sample can land after the lazy stack
+        /// re-estimated its rows, and then looks just like a scroll up.
+        case placed(ScrollSample)
         /// The user scrolled; `distanceFromEnd` is where the view's bottom edge is now.
         case scrolled(Scroll, distanceFromEnd: Double)
         /// The view was measured where it is, with no upward scroll since the last time;
@@ -80,9 +85,10 @@ public struct FollowState: Hashable, Sendable {
 
     public mutating func handle(_ event: Event) {
         switch event {
-        case .sampled(let sample):
+        case .sampled(let sample), .placed(let sample):
             viewHeight = sample.viewHeight
-            let scroll = last.flatMap { sample.scroll(since: $0) }
+            let byApp = if case .placed = event { true } else { false }
+            let scroll = byApp ? nil : last.flatMap { sample.scroll(since: $0) }
             let growth = last.map { sample.contentHeight - $0.contentHeight } ?? 0
             last = sample
             switch scroll {
