@@ -1,0 +1,78 @@
+name: Homebrew
+
+# When the owner publishes a release, write its formula (`low`, the terminal command) and
+# cask (`low-app`, LOW.app) into the tap, mayankhansraj12/homebrew-low, from the
+# templates in packaging/homebrew and the release's SHA256SUMS
+# (scripts/update-homebrew-tap.sh), and push.
+#
+# It runs only with the HOMEBREW_TAP_TOKEN secret: a fine-grained token with Contents
+# read and write on the tap repository. Without it the job says so and does nothing.
+# Pre-releases are left out. Run it by hand (workflow_dispatch) for a published tag.
+#
+# A separate workflow, not a job in release.yml: a `release` trigger there would build
+# every platform again when the release is published.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release tag, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    name: Update the Homebrew tap
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Token
+        id: token
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "No HOMEBREW_TAP_TOKEN secret: the Homebrew tap is not updated." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.present == 'true'
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.present == 'true'
+        with:
+          repository: mayankhansraj12/homebrew-low
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: The release's SHA256SUMS
+        if: steps.token.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+
+      - name: Fill in, commit and push
+        if: steps.token.outputs.present == 'true'
+        run: |
+          set -eu
+          scripts/update-homebrew-tap.sh "$TAG" "$RUNNER_TEMP/SHA256SUMS" tap
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A Formula
+          if [ -d Casks ]; then git add -A Casks; fi
+          if git diff --cached --quiet; then
+            echo "The tap already has $TAG."
+            exit 0
+          fi
+          git commit -m "LOW ${TAG#v}"
+          git push
+          echo "The Homebrew tap has LOW ${TAG#v}." >> "$GITHUB_STEP_SUMMARY"

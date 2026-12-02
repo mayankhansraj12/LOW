@@ -149,6 +149,23 @@ jobs:
       - run: cargo test -p low --test sandbox -- --nocapture
       - run: cargo test -p low-core --lib sandbox
 
+  install-scripts:
+    name: install.sh (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: zsh and dash
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh dash
+      # A fake release on 127.0.0.1: install, update, a bad checksum, a missing asset,
+      # --uninstall, --dir, the PATH line and the musl fallback, under sh, dash, bash and
+      # zsh; shellcheck where the runner has it (Ubuntu's does).
+      - run: tests/install/run.sh
+
   msrv:
     name: MSRV (1.96)
     runs-on: ubuntu-latest
