@@ -198,6 +198,12 @@ pub enum Cmd {
     Usage(crate::usage_cmd::UsageArgs),
     /// Settings, the model manager and Usage in the terminal (`low settings --help`).
     Settings(crate::settings_cmd::SettingsArgs),
+    /// Install the latest release of `low` in place of this one (docs/install.md).
+    Update {
+        /// Only say whether a newer release exists.
+        #[arg(long)]
+        check: bool,
+    },
     /// Serve the app protocol (JSON lines) for the macOS app.
     #[command(hide = true)]
     Host {

@@ -1,7 +1,7 @@
 //! "Check for updates" (docs/updates.md) against a releases page on 127.0.0.1: one request
 //! per check with `User-Agent: low` and nothing else of this computer, none from a host
 //! that opens sessions and idles, versions compared as dotted numbers, no redirect
-//! followed, and no address meaning no request. No network.
+//! followed, the built-in address, and no address meaning no request. No network.
 
 use low_core::config::Paths;
 use low_core::host::{Host, HostConfig};
@@ -234,14 +234,22 @@ async fn failures_say_why_and_a_redirect_is_not_followed() {
 }
 
 #[tokio::test]
-async fn without_an_address_a_check_asks_nobody() {
-    assert_eq!(low_core::update::RELEASES_API, None);
+async fn the_releases_address_is_built_in_and_none_asks_nobody() {
+    // LOW's public releases API: a host without an override has an address to ask.
+    assert_eq!(
+        low_core::update::RELEASES_API,
+        Some("https://api.github.com/repos/mayankhansraj12/LOW/releases")
+    );
     let home = home("none");
     let host = start_host(&home, None);
-    assert!(!host.has_releases());
-    let info = host.check_updates().await.unwrap();
-    assert_eq!(info.current, env!("CARGO_PKG_VERSION"));
-    assert_eq!((info.latest, info.url), (None, None));
+    assert!(host.has_releases());
     host.shutdown().await;
     let _ = std::fs::remove_dir_all(&home);
+    // No address at all: no request, and the error says so.
+    low_providers::http::install_crypto();
+    let client = reqwest::Client::new();
+    assert_eq!(
+        low_core::update::check(&client, None).await.unwrap_err(),
+        low_core::update::UpdateError::NoAddress
+    );
 }

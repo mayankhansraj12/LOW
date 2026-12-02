@@ -1,6 +1,6 @@
-//! "Check for updates": one request to LOW's releases page, only when the user clicks.
-//! Nothing checks on its own (`[app] check_updates = "never"`), and nothing is downloaded
-//! (docs/updates.md).
+//! "Check for updates": one request to LOW's releases page, only when the user clicks
+//! (or runs `low update`). Nothing checks on its own (`[app] check_updates = "never"`), and
+//! a check downloads nothing (docs/updates.md).
 //!
 //! A check is one `GET <api>/latest` that sends `User-Agent: low` and
 //! `Accept: application/vnd.github+json`, and nothing else of this computer: no version, no
@@ -11,8 +11,9 @@
 use low_types::UpdateInfo;
 use std::cmp::Ordering;
 
-/// The releases API (`<api>/latest`), once the repository is public.
-pub const RELEASES_API: Option<&str> = None;
+/// The releases API (`<api>/latest`): GitHub's for LOW's public repository.
+pub const RELEASES_API: Option<&str> =
+    Some("https://api.github.com/repos/mayankhansraj12/LOW/releases");
 
 /// The `User-Agent` a check sends: no version and no OS.
 pub const USER_AGENT: &str = "low";

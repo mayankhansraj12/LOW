@@ -3023,6 +3023,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "flate2",
  "futures-util",
  "libc",
  "low-attach",
@@ -3034,10 +3035,13 @@ dependencies = [
  "low-tui",
  "low-types",
  "low-view",
+ "reqwest",
  "serde_json",
+ "sha2 0.11.2",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zip",
 ]
 
 [[package]]

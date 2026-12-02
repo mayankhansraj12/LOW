@@ -810,14 +810,20 @@ async fn slash_commands_come_back_as_actions_and_files_complete() {
 #[tokio::test]
 async fn hello_says_whether_there_is_a_releases_address() {
     let hello = json!({"protocol": 1, "client": {"name": "test", "version": "0"}});
-    // None (LOW has no public address yet): the field is left out.
+    // LOW's built-in releases address (`low_core::update::RELEASES_API`): it says so.
     let home = Home::new("hello-no-releases");
     let mut c = Client::start(&home, MockScript::default());
-    let h = c.ok("hello", hello.clone()).await;
-    assert_eq!(h.get("has_releases"), None, "{h}");
+    let mut h = c.ok("hello", hello.clone()).await;
+    assert_eq!(h["has_releases"], json!(true), "{h}");
+    c.shutdown().await;
+    // A host without one (an older host) leaves the field out, which reads as false.
+    h.as_object_mut().unwrap().remove("has_releases");
     let parsed: low_bridge::wire::Hello = serde_json::from_value(h).unwrap();
     assert!(!parsed.has_releases);
-    c.shutdown().await;
+    assert_eq!(
+        serde_json::to_value(&parsed).unwrap().get("has_releases"),
+        None
+    );
 
     let home = Home::new("hello-releases");
     let mut host = low_core::host::HostConfig::new(home.paths.clone());

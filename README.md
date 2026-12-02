@@ -104,16 +104,45 @@ around that:
 
 ## Install
 
-There is no release yet. When there is, each one will have a disk image for macOS 14+,
-archives with `low-app` and `low` for Windows, Linux and older macOS, and terminal-only
-`low-lite` archives, all listed in `SHA256SUMS`. [The LOW app](docs/app.md) says how to
-install and start the desktop app on each system.
-
-Until then, build from source with Rust from [rustup.rs](https://rustup.rs) (the
-repository pins its toolchain):
+**macOS and Linux:**
 
 ```sh
-git clone <this repository> low && cd low
+curl -fsSL https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.ps1 | iex
+```
+
+Both install the terminal command `low` for your user, with no administrator rights:
+in `~/.local/bin` (on Windows `%LOCALAPPDATA%\Programs\low`, added to your user PATH).
+They download the latest release for your computer, check its SHA-256 against the
+release's `SHA256SUMS` and stop on any mismatch. Then run `low`. `low update` installs a
+newer release later; `install.sh --uninstall` (or `install.ps1 -Uninstall`) removes it,
+and your settings and sessions stay. Options, mirrors and proxies:
+[docs/install.md](docs/install.md).
+
+**Homebrew (soon):** `brew install mayankhansraj12/low/low`, and
+`brew install --cask mayankhansraj12/low/low-app` for the Mac app.
+
+**Download by hand:** each [release](https://github.com/mayankhansraj12/LOW/releases) has
+a disk image for macOS 14+ (`LOW-…-macos-universal.dmg`), archives with `low-app` and
+`low` for Windows, Linux and older macOS, terminal-only `low-lite-…` archives, installers
+(`.deb`, AppImage, `setup.exe`), and `SHA256SUMS`. Check a download before you open it:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing        # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+[The LOW app](docs/app.md) says how to install and start the desktop app on each system.
+
+**Build from source** with Rust from [rustup.rs](https://rustup.rs) (the repository pins
+its toolchain):
+
+```sh
+git clone https://github.com/mayankhansraj12/LOW low && cd low
 
 cargo run --release -p low-app          # the desktop app (Windows, Linux, any macOS)
 cargo xtask bundle-mac --release        # dist/LOW.app, the native Mac app (needs Xcode)
@@ -140,6 +169,7 @@ low local pull granite-4.2-8b                            # download the right fi
 low local bench <id>     # measure a model's speeds (its id as `low local ls` shows it)
 low settings             # every setting, the model manager and usage, in the terminal
 low settings set context.warn_pct 60                     # or one setting, from a script
+low update               # install the latest release (--check only says if there is one)
 ```
 
 In the terminal interface, `/model provider/model` switches the session's model, `/fork`
@@ -154,6 +184,8 @@ repository.
 
 ## Documentation
 
+- [Installing and updating](docs/install.md): the install scripts, `low update`,
+  checksums, mirrors and proxies
 - [Local models](docs/local-models.md): downloading, sizing, running
 - [The context system](docs/context.md): why LOW stays fast on slow hardware
 - [Attached files](docs/attachments.md): pictures, PDFs, documents and sheets in a message

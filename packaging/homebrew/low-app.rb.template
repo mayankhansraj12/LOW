@@ -1,0 +1,26 @@
+# Homebrew cask for LOW.app (macOS 14 and later, universal), made from
+# packaging/homebrew/low-app.rb.template by scripts/update-homebrew-tap.sh with a
+# release's version and SHA256SUMS, as Casks/low-app.rb in the tap
+# (mayankhansraj12/homebrew-low).
+cask "low-app" do
+  version "@VERSION@"
+  sha256 "@SHA256_DMG@"
+
+  url "https://github.com/mayankhansraj12/LOW/releases/download/v#{version}/LOW-v#{version}-macos-universal.dmg"
+  name "LOW"
+  desc "Lean AI agent harness for low-end machines"
+  homepage "https://github.com/mayankhansraj12/LOW"
+
+  depends_on macos: ">= :sonoma"
+
+  app "LOW.app"
+
+  # LOW's settings and sessions (~/.config/low, ~/.local/share/low, ~/.local/state/low,
+  # ~/.cache/low) are the user's: removed only by `brew uninstall --zap`.
+  zap trash: [
+    "~/.cache/low",
+    "~/.config/low",
+    "~/.local/share/low",
+    "~/.local/state/low",
+  ]
+end

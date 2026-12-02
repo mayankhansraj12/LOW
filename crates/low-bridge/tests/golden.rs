@@ -1131,8 +1131,45 @@ async fn permissions() {
 #[tokio::test]
 async fn updates() {
     let (home, mut map) = world("golden-updates").await;
-    let mut c = Client::start(&home, MockScript::default());
+    // A releases page on 127.0.0.1 whose latest release is this version: never GitHub's.
+    let mut host = HostConfig::new(home.paths.clone());
+    host.update_api = Some(releases_page(
+        r#"{"tag_name":"v0.1.0","html_url":"https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0"}"#,
+    ));
+    let mut c = Client::start_cfg(
+        BridgeConfig {
+            host,
+            mock: Some(MockScript::default()),
+        },
+        1 << 20,
+    );
     check("updates", &mut c, &mut map, Scope::all()).await;
+}
+
+/// A releases API that answers every request with `body`; its address.
+fn releases_page(body: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/releases", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut sock in listener.incoming().flatten() {
+            let mut head = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                match sock.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = write!(
+                sock,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    base
 }
 
 #[tokio::test]

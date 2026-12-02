@@ -35,6 +35,12 @@ clap.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# `low update`: download a release, check it against SHA256SUMS, unpack it. All four are
+# already built for LOW (providers, low-core and low-attach).
+reqwest.workspace = true
+sha2.workspace = true
+flate2.workspace = true
+zip.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]

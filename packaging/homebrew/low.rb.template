@@ -1,0 +1,40 @@
+# Homebrew formula for LOW's terminal command, made from packaging/homebrew/low.rb.template
+# by scripts/update-homebrew-tap.sh with a release's version and SHA256SUMS, as
+# Formula/low.rb in the tap (mayankhansraj12/homebrew-low).
+class Low < Formula
+  desc "Lean AI agent harness for low-end machines: local llama.cpp models and cloud APIs"
+  homepage "https://github.com/mayankhansraj12/LOW"
+  version "@VERSION@"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    on_arm do
+      url "https://github.com/mayankhansraj12/LOW/releases/download/v@VERSION@/low-lite-v@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@SHA256_aarch64-apple-darwin@"
+    end
+    on_intel do
+      url "https://github.com/mayankhansraj12/LOW/releases/download/v@VERSION@/low-lite-v@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@SHA256_x86_64-apple-darwin@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/mayankhansraj12/LOW/releases/download/v@VERSION@/low-lite-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "@SHA256_aarch64-unknown-linux-gnu@"
+    end
+    on_intel do
+      # The static build: it runs whatever glibc the system has.
+      url "https://github.com/mayankhansraj12/LOW/releases/download/v@VERSION@/low-lite-v@VERSION@-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "@SHA256_x86_64-unknown-linux-musl@"
+    end
+  end
+
+  def install
+    bin.install "low"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/low --version")
+  end
+end

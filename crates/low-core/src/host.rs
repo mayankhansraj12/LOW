@@ -2901,9 +2901,8 @@ mod tests {
             wait_for(&mut rx, |e| matches!(e, AppEvent::Sandbox(_))).await,
             AppEvent::Sandbox(status)
         );
-        let info = host.check_updates().await.unwrap();
-        assert_eq!(info.current, env!("CARGO_PKG_VERSION"));
-        assert_eq!((info.latest, info.url), (None, None), "no address yet");
+        // LOW's releases address is built in; asking it is tests/updates.rs's, on 127.0.0.1.
+        assert!(host.has_releases());
         host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }

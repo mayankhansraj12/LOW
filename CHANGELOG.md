@@ -7,6 +7,24 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **LOW can be installed with one line.** `curl -fsSL
+  https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh` on macOS
+  and Linux, `irm https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.ps1
+  | iex` in Windows PowerShell: the latest release's terminal `low` for this computer
+  (the static musl build on Alpine and older glibc), checked against the release's
+  `SHA256SUMS`, put in `~/.local/bin` (`%LOCALAPPDATA%\Programs\low` on Windows, added to
+  the user PATH) and replaced atomically. `--version`, `--dir`, `--app`, `--uninstall`;
+  settings and sessions are never touched (docs/install.md).
+- **`low update`** installs the latest release in place of the running `low` the same
+  way, and `low update --check` says whether there is one. It leaves alone a `low` that
+  LOW.app, Homebrew, a system package, an AppImage, cargo or the Windows installer
+  manages, and says what to do instead. Nothing checks or updates on its own.
+- **"Check for updates" is on:** LOW's releases address is GitHub's
+  (`api.github.com/repos/mayankhansraj12/LOW/releases`), so About's and General's buttons
+  are enabled and `hello` says `has_releases: true`. A check is still one request, only
+  when you click (docs/updates.md).
+- A Homebrew formula and cask are ready in `packaging/homebrew`, filled in for a release
+  by `scripts/update-homebrew-tap.sh`; the tap is not published yet.
 - **Hooks may run at the same time** for different sub-agents: `pre_tool_use` and
   `post_tool_use` run one process per call, so a hook that writes a shared file should
   append one line at a time ([docs/hooks.md](docs/hooks.md)). Stop hooks still run once a

@@ -17,6 +17,7 @@ mod settings_host;
 mod settings_selftest;
 mod setup;
 mod trust_prompt;
+mod update_cmd;
 mod usage_cmd;
 
 use clap::Parser;
@@ -82,6 +83,16 @@ fn main() -> ExitCode {
     }
     if let Some(Cmd::Settings(args)) = &cli.command {
         return match settings_cmd::run(&rt, args.clone(), paths) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("low: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if let Some(Cmd::Update { check }) = &cli.command {
+        // Before config.toml is read: a broken config never stops an update.
+        return match rt.block_on(update_cmd::run(*check)) {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("low: {e:#}");
@@ -160,6 +171,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         | Some(Cmd::App { .. })
         | Some(Cmd::Host { .. })
         | Some(Cmd::Settings(_))
+        | Some(Cmd::Update { .. })
         | None => {
             unreachable!("handled in main")
         }

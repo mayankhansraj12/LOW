@@ -28,9 +28,9 @@ struct UpdatesTests {
 
     @Test("without a releases address the buttons say why and ask nobody")
     func noAddress() async throws {
-        // hello.jsonl's host has no releases address and leaves `has_releases` out.
-        let hello = try SettingsFixture.hello()
-        #expect(!hello.hasReleases)
+        // A host without a releases address (an older host) leaves `has_releases` out.
+        var hello = try SettingsFixture.hello()
+        hello.hasReleases = false
         let (host, model, _) = model(UpdateInfo(current: "0.2.0"), hello: hello)
         #expect(!model.hasReleases)
         #expect(model.updatesDisabledReason == "LOW has no public address yet.")
@@ -42,8 +42,9 @@ struct UpdatesTests {
 
     @Test("a host with a releases address says so in hello and enables the buttons")
     func helloSaysSo() async throws {
-        var hello = try SettingsFixture.hello()
-        hello.hasReleases = true
+        // hello.jsonl's host has LOW's built-in releases address.
+        let hello = try SettingsFixture.hello()
+        #expect(hello.hasReleases)
         let data = try JSONEncoder().encode(hello)
         let decoded = try JSONDecoder().decode(Hello.self, from: data)
         #expect(decoded.hasReleases)
