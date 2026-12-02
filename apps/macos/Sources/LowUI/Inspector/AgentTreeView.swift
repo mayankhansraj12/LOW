@@ -1,0 +1,427 @@
+import AppKit
+import LowModels
+import LowProtocol
+import SwiftUI
+
+// The Agents tab's tree (plan-parallel-agents 4.3), drawn as a node-and-line diagram from
+// `AgentsModel.rows()`: turn rows, sub-agent rows on elbows off a trunk, and each open
+// sub-agent's steps on a rail of their own. One Tab stop; the arrows, Home and End move,
+// Enter and Space open and close, and S, C and L stop, show in chat and open the log of the
+// selected sub-agent (4.12).
+
+extension AgentGlyph {
+    /// The 12 pt glyph (4.3's table): a still picture, never a turning spinner.
+    var glyph: Glyph {
+        switch self {
+        case .queued: .clock
+        case .running: .ringDot
+        case .waiting: .diamondFilled
+        case .done: .check
+        case .failed: .cross
+        case .stopped: .dash
+        case .spinner: .spinner
+        }
+    }
+
+    /// Its colour: `accent` only for what is live, `warning` with the diamond, the quiet
+    /// roles for what ended.
+    var role: ColorRole {
+        switch self {
+        case .queued, .stopped: .textMuted
+        case .running, .spinner: .accent
+        case .waiting: .warning
+        case .done: .successQuiet
+        case .failed: .errorQuiet
+        }
+    }
+}
+
+/// A sub-agent's or a step's glyph in a 16 column; a change cross-fades in `fast_ms`.
+struct AgentGlyphView: View {
+    let glyph: AgentGlyph
+    @Environment(\.look) private var look
+
+    var body: some View {
+        ZStack {
+            LowGlyph(glyph.glyph)
+                .foregroundStyle(look.color(glyph.role))
+                .id(glyph)
+                .transition(.opacity)
+        }
+        .frame(width: look.scaled(16), height: look.fixed.statusGlyph)
+        .animation(look.animation(.fast), value: glyph)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The tree: its rows, one Tab stop, the keys of 4.12.
+struct AgentTreeView: View {
+    let model: AgentsModel
+    let rows: [AgentTreeRow]
+    @FocusState private var focused: Bool
+    @Environment(\.look) private var look
+
+    /// The tree's role and name (4.12: a list, "Sub-agents").
+    static let descriptor = A11yDescriptor(.list, A11y.subAgents)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows) { row in
+                AgentTreeRowView(
+                    row: row, isSelected: model.selected == row.key,
+                    isFocused: focused && model.selected == row.key,
+                    menu: AgentTreeView.menu(model, row),
+                    select: { select(row) }, toggle: { toggle(row) }
+                )
+                .id(row.key)
+            }
+        }
+        .padding(.horizontal, Tokens.Space.sp4)
+        .padding(.top, Tokens.Space.sp4)
+        .padding(.bottom, Tokens.Space.sp8)
+        .focusable(!rows.isEmpty, interactions: .activate)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [
+            .upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .return, .space,
+        ]) { press in
+            AgentTreeView.key(press.key, model: model) ? .handled : .ignored
+        }
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else {
+                return .ignored
+            }
+            return AgentTreeView.letter(press.characters, model: model) ? .handled : .ignored
+        }
+        .accessibility(AgentTreeView.descriptor, grouping: .contain)
+    }
+
+    private func select(_ row: AgentTreeRow) {
+        focused = true
+        model.select(row.key)
+        // A turn and the earlier steps' row open and close on a click.
+        if row.kind == .turn || row.kind == .earlier { model.toggle(row.key) }
+    }
+
+    private func toggle(_ row: AgentTreeRow) {
+        model.select(row.key)
+        model.toggle(row.key)
+    }
+
+    /// An arrow, Home, End, Enter or Space with focus in the tree; whether it was taken.
+    static func key(_ key: KeyEquivalent, model: AgentsModel) -> Bool {
+        switch key {
+        case .upArrow: model.move(.up)
+        case .downArrow: model.move(.down)
+        case .leftArrow: model.move(.left)
+        case .rightArrow: model.move(.right)
+        case .home: model.move(.home)
+        case .end: model.move(.end)
+        case .return, .space:
+            guard let key = model.selected else { return false }
+            model.toggle(key)
+        default: return false
+        }
+        return true
+    }
+
+    /// S, C and L on a selected sub-agent or step: stop it, show it in chat, open its log.
+    static func letter(_ characters: String, model: AgentsModel) -> Bool {
+        guard let key = model.selected, let call = AgentTreeRows.call(of: key) else {
+            return false
+        }
+        switch characters.lowercased() {
+        case "s":
+            guard model.entry(call)?.node.status.isLive == true else { return false }
+            model.stop(call)
+        case "c": model.showInChat(call)
+        case "l":
+            guard let log = model.entry(call)?.node.log, model.entry(call)?.trace != .missing
+            else { return false }
+            AgentFiles.open(log)
+        default: return false
+        }
+        return true
+    }
+
+    /// A sub-agent row's context menu (and a step's): Stop this sub-agent while it is live,
+    /// Show in chat, Open log with Reveal and Copy path.
+    static func menu(_ model: AgentsModel, _ row: AgentTreeRow) -> [MenuEntry] {
+        guard let call = row.call, let entry = model.entry(call) else { return [] }
+        var out: [MenuEntry] = []
+        if entry.node.status.isLive {
+            out.append(.item(MenuItem(A11y.stopThisSubAgent) { model.stop(call) }))
+        }
+        out.append(.item(MenuItem(A11y.showInChat) { model.showInChat(call) }))
+        if let log = entry.node.log, entry.trace != .missing {
+            out.append(.separator)
+            out += AgentFiles.menu(log)
+        }
+        return out
+    }
+}
+
+/// A sub-agent's log on disk: open it with the system's program for it, show it in the
+/// Finder, copy its path.
+enum AgentFiles {
+    static let reveal = "Reveal in Finder"
+    static let copyPath = "Copy path"
+
+    @MainActor static func open(_ path: String) {
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    @MainActor static func menu(_ path: String) -> [MenuEntry] {
+        [
+            .item(MenuItem(A11y.openLog) { open(path) }),
+            .item(
+                MenuItem(reveal) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }),
+            .item(
+                MenuItem(copyPath) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(path, forType: .string)
+                }),
+        ]
+    }
+}
+
+/// One row of the tree (4.3). Turn: `row` high, its chevron, "Turn 6" and its time. A
+/// sub-agent: `agent_row` high (one line in compact density), its glyph on the elbow, the
+/// task with its time and under it what it does. A step: 22 [20], the trace row's verb and
+/// argument and details. "Show 9 earlier steps" in `accent`. Hover takes the `hover` layer;
+/// selected, the `selected` layer and a 2 pt `accent` rail at the left edge.
+struct AgentTreeRowView: View {
+    let row: AgentTreeRow
+    let isSelected: Bool
+    let isFocused: Bool
+    let menu: [MenuEntry]
+    let select: () -> Void
+    let toggle: () -> Void
+    @State private var hovered = false
+    @Environment(\.look) private var look
+
+    /// From the row's left edge: the trunk, the end of a sub-agent's elbow, where a
+    /// sub-agent's glyph column starts, its steps' rail, and where a step's glyph starts.
+    static let trunkX: CGFloat = 16
+    static let elbowEnd: CGFloat = 24
+    static let agentLeading: CGFloat = 28
+    static let stepRailX: CGFloat = 36
+    static let stepLeading: CGFloat = 48
+    static let earlierLeading: CGFloat = 72
+
+    /// The row's height for its kind.
+    static func height(_ kind: AgentRowKind, look: Look) -> CGFloat {
+        switch kind {
+        case .turn: look.size.row
+        case .agent: look.size.agentRow
+        case .step, .earlier: look.scaled(look.density == .compact ? 20 : 22)
+        }
+    }
+
+    /// The row's role, name, value and state (4.12).
+    static func descriptor(_ row: AgentTreeRow, isSelected: Bool) -> A11yDescriptor {
+        var state: A11yState = isSelected ? .selected : []
+        switch row.open {
+        case true?: state.insert(.expanded)
+        case false?: state.insert(.collapsed)
+        case nil: break
+        }
+        return A11yDescriptor(
+            row.kind == .earlier ? .button : .row, row.name, value: row.value, state: state)
+    }
+
+    var body: some View {
+        let height = AgentTreeRowView.height(row.kind, look: look)
+        content
+            .frame(height: height)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                AppearanceBackground(
+                    appearance: RowLook.appearance(
+                        state: ControlState(isHovered: hovered, isSelected: isSelected),
+                        highContrast: look.palette.highContrast),
+                    corner: Tokens.Radius.sm)
+            }
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Rectangle()
+                        .fill(look.color(.accent))
+                        .frame(width: Tokens.Stroke.focus)
+                        .accessibilityHidden(true)
+                }
+            }
+            .background(alignment: .topLeading) {
+                AgentRails(row: row)
+                    .fill(look.color(.borderSubtle))
+                    .allowsHitTesting(false)
+            }
+            .focusRing(isFocused, corner: Tokens.Radius.sm, inside: true)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { if row.open != nil { toggle() } }
+            .onTapGesture { select() }
+            .onHover { hovered = $0 }
+            .help(tooltip)
+            .lowContextMenu(menu)
+            .accessibility(AgentTreeRowView.descriptor(row, isSelected: isSelected))
+            .accessibilityAction { select() }
+    }
+
+    /// The tooltip: in compact density a sub-agent's second line moves here.
+    private var tooltip: String {
+        switch row.kind {
+        case .agent:
+            look.density == .compact ? "\(row.title)\n\(row.doing)" : row.title
+        case .step: [row.title, row.doing].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .turn, .earlier: ""
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch row.kind {
+        case .turn: turn
+        case .agent: agent
+        case .step: step
+        case .earlier: earlier
+        }
+    }
+
+    private var chevron: some View {
+        DisclosureChevron(isOpen: row.open == true, inherit: true)
+            .foregroundStyle(look.color(.textDisabled))
+            .contentShape(Rectangle())
+            .onTapGesture { toggle() }
+    }
+
+    private var turn: some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            chevron
+            Text(row.title)
+                .lowFont(.smallStrong)
+                .foregroundStyle(look.color(.textMuted))
+                .lineLimit(1)
+            Spacer(minLength: Tokens.Space.sp8)
+            Text(row.meta)
+                .lowFont(.micro, tabular: true)
+                .foregroundStyle(look.color(.textMuted))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.leading, Tokens.Space.sp8)
+        .padding(.trailing, Tokens.Space.sp8)
+    }
+
+    private var agent: some View {
+        let compact = look.density == .compact
+        let waiting = row.glyph == .waiting
+        return HStack(spacing: Tokens.Space.sp8) {
+            AgentGlyphView(glyph: row.glyph ?? .queued)
+            VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
+                    Text(row.title)
+                        .lowFont(isSelected ? .uiMedium : .ui)
+                        .foregroundStyle(look.color(isSelected ? .textStrong : .text))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !row.meta.isEmpty {
+                        Text(row.meta)
+                            .lowFont(.micro, tabular: true)
+                            .foregroundStyle(look.color(.textMuted))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                if !compact {
+                    Text(row.doing)
+                        .lowFont(.small, tabular: true)
+                        .foregroundStyle(look.color(waiting ? .text : .quiet))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if row.open != nil {
+                chevron
+            }
+        }
+        .padding(.leading, AgentTreeRowView.agentLeading)
+        .padding(.trailing, Tokens.Space.sp8)
+    }
+
+    private var step: some View {
+        let (verb, argument) = ToolStep.verbAndArgument(row.title)
+        return HStack(spacing: Tokens.Space.sp8) {
+            AgentGlyphView(glyph: row.glyph ?? .done)
+            Text(verb)
+                .lowFont(.codeSmall, weight: .semibold)
+                .foregroundStyle(look.color(.tool))
+                .lineLimit(1)
+                .fixedSize()
+            if !argument.isEmpty {
+                Text(argument)
+                    .lowFont(.codeSmall)
+                    .foregroundStyle(look.color(.quiet))
+                    .lineLimit(1)
+                    .truncationMode(ToolStep.pathVerbs.contains(verb) ? .middle : .tail)
+                    .layoutPriority(-1)
+            }
+            Spacer(minLength: Tokens.Space.sp4)
+            if !row.doing.isEmpty {
+                Text(row.doing)
+                    .lowFont(.small, tabular: true)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.leading, AgentTreeRowView.stepLeading)
+        .padding(.trailing, Tokens.Space.sp8)
+    }
+
+    private var earlier: some View {
+        Text(row.title)
+            .lowFont(.small)
+            .foregroundStyle(look.color(.accent))
+            .lineLimit(1)
+            .padding(.leading, AgentTreeRowView.earlierLeading)
+            .padding(.trailing, Tokens.Space.sp8)
+    }
+}
+
+/// The lines a row draws (4.3), 1 pt: a sub-agent's piece of the trunk (to its middle when
+/// it is the last) and its elbow; under an open sub-agent, its steps' rail from its glyph;
+/// a step's piece of the trunk while sub-agents follow, and of its sub-agent's rail.
+struct AgentRails: Shape {
+    let row: AgentTreeRow
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = Tokens.Stroke.hairline
+        let mid = rect.height / 2
+        func vertical(_ x: CGFloat, from y0: CGFloat, to y1: CGFloat) {
+            guard y1 > y0 else { return }
+            p.addRect(CGRect(x: x - w / 2, y: y0, width: w, height: y1 - y0))
+        }
+        switch row.kind {
+        case .turn:
+            break
+        case .agent:
+            let trunk = AgentTreeRowView.trunkX
+            vertical(trunk, from: 0, to: row.last ? mid : rect.height)
+            p.addRect(
+                CGRect(
+                    x: trunk, y: mid - w / 2, width: AgentTreeRowView.elbowEnd - trunk, height: w))
+            if row.open == true {
+                // Its steps hang off a rail that starts under its glyph.
+                vertical(AgentTreeRowView.stepRailX, from: mid + 8, to: rect.height)
+            }
+        case .step, .earlier:
+            if row.rails.first == true {
+                vertical(AgentTreeRowView.trunkX, from: 0, to: rect.height)
+            }
+            vertical(AgentTreeRowView.stepRailX, from: 0, to: row.last ? mid : rect.height)
+        }
+        return p
+    }
+}

@@ -136,6 +136,16 @@ import Observation
         agentNodes.all.first { $0.cell == index }
     }
 
+    /// A sub-agent row's "Show in Agents": that sub-agent in the Agents tab.
+    public func showAgent(_ call: String) {
+        link.approvals?.onShowAgent?(call)
+    }
+
+    /// A sub-agent row's "Stop this sub-agent".
+    public func stopAgent(_ call: String) {
+        link.agents?.stop(call)
+    }
+
     /// The index of the first cell held (`totalCells` when none are).
     public var firstIndex: Int { cells.first?.index ?? totalCells }
     public var hasEarlier: Bool { firstIndex > 0 }
@@ -541,9 +551,10 @@ import Observation
 
     /// The trace rows a step shows: none while folded; all of them once the user opened
     /// it; while it is live, its last `limits.trace_live_rows`.
+    /// A batch of sub-agents shows a line for each while live (plan-parallel-agents 4.4).
     public func shownTrace(_ step: TraceStep) -> [Int] {
         guard isOpen(step: step) else { return [] }
-        if stepsOpened[step.key] == true { return step.cells }
+        if stepsOpened[step.key] == true || step.agents > 1 { return step.cells }
         return Array(step.liveRows)
     }
 

@@ -25,6 +25,8 @@ extension PaletteAction {
         PaletteAction(
             "inspector.changes", "Open the Review tab", icon: "diff", hasShortcut: true,
             needs: .session),
+        PaletteAction(
+            "view.agents", "Show agents", icon: "agents", hasShortcut: true, needs: .session),
         PaletteAction("session.prev", "Session above", icon: "arrow_up", hasShortcut: true),
         PaletteAction("session.next", "Session below", icon: "arrow_down", hasShortcut: true),
         PaletteAction(

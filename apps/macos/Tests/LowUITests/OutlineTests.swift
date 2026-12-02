@@ -167,6 +167,34 @@ struct OutlineTests {
         #expect(panel.map(\.description) == ParityOutline.forMac(want))
     }
 
+    /// The agents screen as `Screen::Agents` sets it up: the inspector on Agents, the
+    /// second sub-agent of turn 6 selected and open, its steps read (`session.agent`).
+    static func agentsScreen() async throws -> (AppModel, AgentsModel) {
+        let app = try await Self.screen("agents")
+        let id = try #require(app.selection)
+        let agents = try #require(app.sessions.model(for: id)?.agents)
+        app.openInspector(on: .agents, for: id)
+        agents.select(AgentTreeRows.agentKey("toolu_02"))
+        agents.setOpen(AgentTreeRows.agentKey("toolu_02"), true)
+        await agents.settle()
+        return (app, agents)
+    }
+
+    @Test("the Agents tab of the agents screen is outline-agents.txt's tab panel")
+    func agents() async throws {
+        guard !Self.paused("agents") else { return }
+        let (app, agents) = try await Self.agentsScreen()
+        #expect(agents.entry("toolu_02")?.steps.count == 3)
+        let have = ParityOutline.lines("agents", model: app, now: Date(timeIntervalSince1970: 0))
+        let panel = ParityOutline.subtree(have, head: "tab-panel Agents")
+        if ProcessInfo.processInfo.environment["LOW_OUTLINE"] == "print" {
+            print("== agents\n" + panel.map(\.description).joined(separator: "\n"))
+        }
+        let want = try Self.expected("agents")
+        #expect(!want.isEmpty)
+        #expect(panel.map(\.description) == ParityOutline.forMac(want))
+    }
+
     @Test("the outline files read, with their platform prefixes")
     func format() throws {
         let lines = try ParityOutline.parse(
@@ -182,7 +210,9 @@ struct OutlineTests {
         for bad in ["Button New session", "button", " button New"] {
             #expect(throws: (any Error).self) { try ParityOutline.parse(bad) }
         }
-        for name in ParityOutline.screens + ["plan", "review"] { _ = try Self.expected(name) }
+        for name in ParityOutline.screens + ["plan", "review", "agents"] {
+            _ = try Self.expected(name)
+        }
     }
 
     @Test("the paused outlines are outline files, each named once")

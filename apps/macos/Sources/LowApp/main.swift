@@ -36,7 +36,7 @@ struct LaunchOptions: Sendable {
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
     static let selfTestCaseNames = [
         "workspace", "terminal", "models", "settings", "usage", "background", "settle",
-        "review", "launch", "attach", "attach_drop", "switch",
+        "review", "launch", "attach", "attach_drop", "agents", "switch",
     ]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
@@ -105,7 +105,8 @@ struct LaunchOptions: Sendable {
                         at full size, DIR scaled to 900 px) and exit
           --case        with --self-test: also hold a screen still and count host updates
                         (workspace, terminal, models, settings, usage, background, settle,
-                        review, launch, switch, or all; repeatable)
+                        review, launch, attach, attach_drop, agents, switch, or all;
+                        repeatable)
         """
 }
 

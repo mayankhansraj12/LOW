@@ -143,7 +143,10 @@ struct ToolCellView: View {
         let _ = cell.displayVersion
         let _ = probe?.drew(cell.index)
         if let row = ToolRowInfo(model, cell, now: model.now()) {
-            if row.isOpen {
+            if row.verb == ToolStep.task, let node = model.agent(at: cell.index) {
+                // A sub-agent with its node: its line, opened its report (4.4).
+                AgentCellView(model: model, cell: cell, row: row, node: node)
+            } else if row.isOpen {
                 // The card's header is the row, so the card reveals below it (1.7 #4).
                 ToolCard(model: model, cell: cell, row: row)
                     .transition(.asymmetric(insertion: .reveal, removal: .identity))
@@ -355,4 +358,164 @@ struct ToolCard: View {
     static let bodyLeading: CGFloat = 30
     /// The header's padding at the right (5.20: 0 10 0 6).
     static let headerTrailing: CGFloat = 10
+}
+
+/// A sub-agent's line in the transcript (plan-parallel-agents 4.4): a trace row whose name is
+/// the task in `ui` `text`, then its details in `small` `text_muted`, tabular ("grep Token::
+/// src · 0:42", "waiting for approval", "12 steps · 48K tok · 32.0 s", "failed · …"). A
+/// finished one opens to a card with its report and a foot: "Report · 2 lines", "Show in
+/// Agents", "Open log". Its context menu: Show in Agents, Stop this sub-agent (while
+/// live), Open log, Copy report.
+struct AgentCellView: View {
+    let model: TranscriptModel
+    let cell: CellModel
+    let row: ToolRowInfo
+    let node: AgentView
+    @Environment(\.look) private var look
+
+    /// The glyph of a sub-agent's line (4.4's table): a still spinner while it runs.
+    static func glyph(_ node: AgentView) -> AgentGlyph {
+        node.status == .running ? .spinner : AgentWords.glyph(node.status)
+    }
+
+    /// Its report, once it ended: the `task` cell's output after the steps.
+    static func report(_ cell: CellModel, _ node: AgentView) -> String? {
+        guard !node.status.isLive else { return nil }
+        return AgentWords.report(cell.fullText ?? cell.text)
+    }
+
+    /// Role, name and value (4.12): "Sub-agent: {task}", its words as spoken.
+    static func descriptor(_ node: AgentView, nowMs: Int, isOpen: Bool, opens: Bool)
+        -> A11yDescriptor
+    {
+        A11yDescriptor(
+            .button, AgentWordsText.name(node.title),
+            value: AgentWords.node(node, nowMs: nowMs).value,
+            state: opens ? (isOpen ? .expanded : .collapsed) : [])
+    }
+
+    var body: some View {
+        let report = AgentCellView.report(cell, node)
+        let opens = report != nil
+        let isOpen = opens && model.isOpen(cell)
+        let line = TranscriptDisclosureRow(
+            AgentCellView.descriptor(
+                node, nowMs: AgentCellView.nowMs(model), isOpen: isOpen, opens: opens),
+            height: look.size.toolRow, action: { if opens { model.toggle(cell) } }
+        ) {
+            AgentLine(model: model, node: node, isOpen: opens ? isOpen : nil)
+        }
+        .lowContextMenu(AgentCellView.menu(model, node, report: report))
+        if isOpen, let report {
+            Card {
+                line
+                CardDivider()
+                Text(report)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.text))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.vertical, Tokens.Space.sp8)
+                    .padding(.leading, ToolCard.bodyLeading)
+                    .padding(.trailing, Tokens.Space.sp12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CardDivider()
+                foot(report)
+            }
+            .transition(.asymmetric(insertion: .reveal, removal: .identity))
+        } else {
+            line
+        }
+    }
+
+    /// The report card's foot, 28 high: "Report · 2 lines", then the links.
+    private func foot(_ report: String) -> some View {
+        let lines = report.split(separator: "\n", omittingEmptySubsequences: false).count
+        return HStack(spacing: Tokens.Space.sp8) {
+            Text("Report · " + (lines == 1 ? "1 line" : "\(lines) lines"))
+            Spacer(minLength: 0)
+            LowButton(AgentWordsText.showInAgents, variant: .ghost, size: .small) {
+                model.showAgent(node.call)
+            }
+            if let log = node.log {
+                LowButton(AgentWordsText.openLog, variant: .ghost, size: .small) {
+                    AgentFiles.open(log)
+                }
+            }
+        }
+        .lowFont(.small)
+        .foregroundStyle(look.color(.textMuted))
+        .padding(.leading, ToolCard.bodyLeading)
+        .padding(.trailing, Tokens.Space.sp4)
+        .frame(height: look.scaled(28))
+    }
+
+    /// Now on the transcript's clock, in Unix ms.
+    @MainActor static func nowMs(_ model: TranscriptModel) -> Int {
+        Int((model.now().timeIntervalSince1970 * 1000).rounded())
+    }
+
+    /// Show in Agents · Stop this sub-agent (while live) · Open log · Copy report.
+    @MainActor static func menu(_ model: TranscriptModel, _ node: AgentView, report: String?)
+        -> [MenuEntry]
+    {
+        let call = node.call
+        var out: [MenuEntry] = [
+            .item(MenuItem(AgentWordsText.showInAgents) { model.showAgent(call) })
+        ]
+        if node.status.isLive {
+            out.append(.item(MenuItem(AgentWordsText.stopAgent) { model.stopAgent(call) }))
+        }
+        if let log = node.log {
+            out.append(.item(MenuItem(AgentWordsText.openLog) { AgentFiles.open(log) }))
+        }
+        if let report {
+            out.append(.item(MenuItem(AgentWordsText.copyReport) { model.copy(report) }))
+        }
+        return out
+    }
+}
+
+/// The line itself: the glyph in a 16 column, the task, the details; the time ticks once a
+/// second only while it runs.
+struct AgentLine: View {
+    let model: TranscriptModel
+    let node: AgentView
+    /// `nil`: nothing to open.
+    let isOpen: Bool?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if node.status == .running {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                content(nowMs: AgentCellView.nowMs(model))
+            }
+        } else {
+            content(nowMs: AgentCellView.nowMs(model))
+        }
+    }
+
+    private func content(nowMs: Int) -> some View {
+        let words = AgentWords.node(node, nowMs: nowMs)
+        return HStack(spacing: Tokens.Space.sp8) {
+            AgentGlyphView(glyph: AgentCellView.glyph(node))
+            Text(node.title)
+                .lowFont(.ui)
+                .foregroundStyle(look.color(.text))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
+            Text(words.rowDetails)
+                .lowFont(.small, tabular: true)
+                .foregroundStyle(look.color(.textMuted))
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: 0)
+            if let isOpen {
+                DisclosureChevron(isOpen: isOpen, inherit: true)
+                    .foregroundStyle(look.color(.textDisabled))
+            }
+        }
+        .help(AgentWordsText.title(node.title))
+    }
 }

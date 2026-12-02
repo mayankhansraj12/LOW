@@ -47,6 +47,9 @@ public struct Chip: View {
     let action: (() -> Void)?
     /// The accessible name, when it is not the label ("Stop allowing everything").
     var name: String?
+    /// The mark's colour, when it is not the variant's (a quiet chip's `check` in
+    /// `success_quiet`).
+    var markRole: ColorRole?
     @Environment(\.look) private var look
 
     /// A chip that states a fact.
@@ -60,12 +63,14 @@ public struct Chip: View {
     /// does is not what the chip says.
     public init(
         _ label: String, variant: ChipVariant = .neutral, mark: ChipMark? = nil,
-        isSelected: Bool = false, name: String? = nil, action: @escaping () -> Void
+        markRole: ColorRole? = nil, isSelected: Bool = false, name: String? = nil,
+        action: @escaping () -> Void
     ) {
         self.init(
             label, variant: variant, mark: mark, mono: false, isPreset: false,
             isSelected: isSelected, action: action)
         self.name = name
+        self.markRole = markRole
     }
 
     private init(
@@ -167,7 +172,7 @@ public struct Chip: View {
 
     private func content(_ state: ControlState) -> some View {
         let a = Chip.appearance(variant, clickable: action != nil, state: state)
-        let markRole = state.isEnabled ? variant.markRole : nil
+        let markRole = state.isEnabled ? self.markRole ?? variant.markRole : nil
         return HStack(spacing: Tokens.Space.sp4) {
             if let mark {
                 Group {

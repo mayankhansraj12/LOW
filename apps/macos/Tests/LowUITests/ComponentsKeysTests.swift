@@ -10,7 +10,8 @@ struct ComponentsKeysTests {
     func defaults() {
         let expected: [KeyAction: String] = [
             .palette: "⌘K", .newSession: "⌘N", .newSessionIn: "⇧⌘N", .viewTerminal: "F2",
-            .sidebar: "⌘B", .inspector: "⌥⌘B", .changes: "⇧⌘D", .switcher: "⌃Tab",
+            .sidebar: "⌘B", .inspector: "⌥⌘B", .changes: "⇧⌘D", .agents: "⇧⌘G",
+            .switcher: "⌃Tab",
             .previousSession: "⇧⌘[", .nextSession: "⇧⌘]", .nextAttention: "⇧⌘A",
             .searchSessions: "⇧⌘F", .models: "⇧⌘M", .usage: "⇧⌘U", .settings: "⌘,",
             .shortcuts: "⌘/",

@@ -196,7 +196,9 @@ public enum ParityOutline {
         case .terminal:
             out.append(Line(depth: 0, role: "text-area", name: A11y.terminalView))
         }
-        if model.window.inspectorOpen { out += inspector(session.inspector) }
+        if model.window.inspectorOpen {
+            out += inspector(session.inspector, agents: session.agents)
+        }
         return out
     }
 
@@ -326,6 +328,14 @@ public enum ParityOutline {
         switch pending {
         case .approval(let approval) where approval.kind != .meta:
             var out = [Line(depth: 1, role: "group", name: A11y.approvalCard(approval.title))]
+            // A sub-agent's request: its from-line is a link (plan-parallel-agents 4.7); a
+            // queue behind it, the "Next request" badge.
+            if let from = approval.fromLine, approval.call != nil {
+                out.append(Line(depth: 2, role: "button", name: from))
+            }
+            if approvals.moreWaiting > 0 {
+                out.append(Line(depth: 2, role: "button", name: A11y.nextRequest))
+            }
             if approval.previewKind == .diff {
                 let path = ApprovalPrompt.of(title: approval.title).mono
                 out.append(Line(depth: 2, role: "text-area", name: A11y.diff(path)))
@@ -413,20 +423,67 @@ public enum ParityOutline {
 
     /// The inspector: its tab list and tabs, "Review mode" on the Review tab, then the
     /// panel of the tab on show.
-    @MainActor static func inspector(_ model: InspectorModel) -> [Line] {
+    @MainActor static func inspector(_ model: InspectorModel, agents: AgentsModel? = nil)
+        -> [Line]
+    {
         let tabs = InspectorView.tabs(model)
         let described = TabBar<InspectorTab>.descriptor(
             name: A11y.inspector, tabs: tabs.map { ($0.label, $0.badgeValue) },
-            selected: tabs.firstIndex { $0.value == model.tab })
+            selected: tabs.firstIndex { $0.value == model.shownTab })
         var out = nested([described.list] + described.tabs)
         if InspectorView.hasReviewMode(model) {
             out.append(Line(depth: 0, role: "toggle", name: A11y.reviewMode))
         }
-        out.append(Line(depth: 0, role: "tab-panel", name: InspectorView.label(model.tab)))
-        switch model.tab {
+        out.append(Line(depth: 0, role: "tab-panel", name: InspectorView.label(model.shownTab)))
+        switch model.shownTab {
         case .changes: out += review(model)
         case .plan: out += plan(model)
-        case .context, .model, .agents: break
+        case .agents: out += agents.map { self.agents($0, now: nil) } ?? []
+        case .context, .model: break
+        }
+        return out
+    }
+
+    /// The Agents tab (plan-parallel-agents 4.12, `outline-agents.txt`): the head, the tree
+    /// as a list (a turn's sub-agents beside it, a sub-agent's steps nested in its row),
+    /// then the selected row's detail as a group with its buttons and the foot's. Without a
+    /// sub-agent, the empty state.
+    @MainActor static func agents(_ model: AgentsModel, now: Int?) -> [Line] {
+        guard model.hasAgents else {
+            return [Line(depth: 1, role: "group", name: AgentWordsText.empty)]
+        }
+        var out = [
+            Line(depth: 1, role: "heading", name: SessionListRow.shownTitle(model.title)),
+            Line(depth: 1, role: "list", name: A11y.subAgents),
+        ]
+        for row in model.rows(nowMs: now) {
+            let d = AgentTreeRowView.descriptor(row, isSelected: false)
+            out.append(
+                Line(
+                    depth: row.kind == .step || row.kind == .earlier ? 3 : 2,
+                    role: canonical(d.role), name: d.name))
+        }
+        guard let detail = model.detail(nowMs: now) else { return out }
+        out.append(Line(depth: 1, role: "group", name: detail.name))
+        if detail.needs != nil {
+            out.append(Line(depth: 2, role: "button", name: AgentWordsText.reviewInChat))
+        }
+        if detail.step == nil {
+            for (text, lines) in [
+                (detail.task, Tokens.Limits.agentTaskLines),
+                (detail.report, Tokens.Limits.agentReportLines),
+            ] {
+                if let text, AgentsPanel.isLong(text, lines: lines) {
+                    out.append(Line(depth: 2, role: "button", name: AgentsPanel.showAll))
+                }
+            }
+        }
+        if detail.canStop {
+            out.append(Line(depth: 2, role: "button", name: AgentWordsText.stopAgent))
+        }
+        out.append(Line(depth: 2, role: "button", name: AgentWordsText.showInChat))
+        if detail.log != nil {
+            out.append(Line(depth: 2, role: "button", name: AgentWordsText.openLog))
         }
         return out
     }

@@ -217,8 +217,12 @@ enum HeaderContent: Equatable {
                 out.append(A11yDescriptor(.menuButton, name))
             }
             out.append(A11yDescriptor(.heading, SessionListRow.shownTitle(header.title)))
-            if view != nil, model.sessions.model(for: header.session)?.composer.mode == .allowAll {
+            let session = model.sessions.model(for: header.session)
+            if view != nil, session?.composer.mode == .allowAll {
                 out.append(AllowAllChip.descriptor)
+            }
+            if view != nil, let chip = session?.agents.chip {
+                out.append(AgentsChip.descriptor(chip))
             }
             if let view {
                 let switcher = Segmented<ViewMode>.descriptor(
@@ -373,8 +377,8 @@ struct SessionTitle: View {
     }
 }
 
-/// The view switch, the Review chip, the inspector toggle and More: 8 after the switch,
-/// 4 between the controls at the right.
+/// The Allow everything chip, the Sub-agents chip, the view switch, the Review chip, the
+/// inspector toggle and More: 8 after the switch, 4 between the controls at the right.
 struct HeaderControls: View {
     let model: AppModel
     @Environment(\.look) private var look
@@ -391,6 +395,20 @@ struct HeaderControls: View {
             HStack(spacing: Tokens.Space.sp4) {
                 if session.composer.mode == .allowAll {
                     AllowAllChip { session.composer.setMode(.ask) }
+                }
+                if let chip = session.agents.chip {
+                    AgentsChip(
+                        chip: chip, agents: session.agents,
+                        compact: AgentsChip.compact(model)
+                    ) { paned { model.toggleAgents() } }
+                    .transition(
+                        look.reducesMotion
+                            ? .identity
+                            : .asymmetric(
+                                insertion: .opacity.combined(
+                                    with: .scale(scale: Tokens.Motion.pillScale)
+                                ).animation(look.animation(.base)),
+                                removal: .opacity.animation(look.animation(.fast))))
                 }
                 Segmented(
                     A11y.view,
@@ -451,6 +469,77 @@ struct HeaderControls: View {
             .item(MenuItem("Copy resume command") { model.copyResumeCommand(id) }),
             .item(MenuItem("Archive") { Task { await model.requestArchive(id) } }),
         ]
+    }
+}
+
+/// The Sub-agents chip (plan-parallel-agents 4.2): while the running turn has sub-agents,
+/// "3 sub-agents" ("3 sub-agents · 1 waiting", "· 1 failed", "· 1 stopped"), the count alone
+/// in a compact window. `accent` while they work, `warn` with the diamond while one waits
+/// for the user, quiet with `check`, `cross` or `dash` once all ended and the turn goes on.
+/// Its glyph is a still picture. A click, Enter or Space shows the Agents tab; again, it
+/// closes the inspector (⇧⌘G). Named "Sub-agents"; its value is the counts in words. After
+/// "Stop this sub-agent" it says "Stopped".
+struct AgentsChip: View {
+    let chip: AgentChip
+    let agents: AgentsModel
+    let compact: Bool
+    let action: () -> Void
+    @Environment(\.keymap) private var keymap
+
+    /// Role, name and value (4.12): the name does not change as the counts do.
+    static func descriptor(_ chip: AgentChip) -> A11yDescriptor {
+        A11yDescriptor(.button, A11y.subAgents, value: chip.value)
+    }
+
+    /// The variant, glyph and glyph colour of a tone (4.2's table).
+    static func look(_ tone: AgentChipTone) -> (ChipVariant, Glyph, ColorRole) {
+        switch tone {
+        case .live: (.accent, .ringDot, .accent)
+        case .waiting: (.warn, .diamondFilled, .warning)
+        case .done: (.quiet, .check, .successQuiet)
+        case .failed: (.quiet, .cross, .errorQuiet)
+        case .stopped: (.quiet, .dash, .textMuted)
+        }
+    }
+
+    /// The tooltip: the counts, the batch's time, then the chord.
+    static func tooltip(_ chip: AgentChip, time: String?) -> String {
+        ([chip.value.replacingOccurrences(of: ", ", with: " · ")] + [time].compactMap { $0 })
+            .joined(separator: " · ")
+    }
+
+    /// The count alone (4.2): in a compact window (below 640), and when the chat column the
+    /// header's controls end at is narrower than `roomyColumn`, so the controls stay in
+    /// the band rather than in its overflow menu.
+    @MainActor static func compact(_ model: AppModel) -> Bool {
+        let w = model.window
+        let column =
+            w.width - (w.sidebarOpen ? w.sidebarWidth : 0)
+            - (w.inspectorOpen ? w.inspectorWidth : 0)
+        return w.width < Double(Tokens.Layout.breakpointCompact) || column < roomyColumn
+    }
+
+    /// The chat column's width from which the chip has room for its words.
+    static let roomyColumn = 800.0
+
+    /// What "Stop this sub-agent" announces (4.12).
+    static let stopped = "Stopped"
+
+    var body: some View {
+        let (variant, glyph, role) = AgentsChip.look(chip.tone)
+        let time = agents.batchStartMs.map { AgentFormat.clock(ms: agents.nowMs - $0) }
+        Chip(
+            compact ? chip.compact : chip.label, variant: variant, mark: .glyph(glyph),
+            markRole: role, name: A11y.subAgents, action: action
+        )
+        .help(
+            IconButton.tooltip(
+                AgentsChip.tooltip(chip, time: time), shortcut: keymap.chord(.agents))
+        )
+        .accessibilityValue(Text(chip.value))
+        .onChange(of: agents.stops) {
+            AccessibilityNotification.Announcement(AgentsChip.stopped).post()
+        }
     }
 }
 

@@ -14,12 +14,15 @@ public struct TabItem<Value: Hashable>: Identifiable {
     /// The tab's shortcut, shown in its tooltip when the bar shows icons only (Changes:
     /// ⇧⌘D).
     public var shortcut: KeyAction?
+    /// A 6 pt `accent` dot 6 after the label: something on the tab is live (the Agents
+    /// tab while a sub-agent works). Its `badgeValue` says it ("live").
+    public var dot: Bool
 
     public var id: Value { value }
 
     public init(
         _ value: Value, _ label: String, icon: Icon? = nil, badge: String? = nil,
-        badgeValue: String? = nil, shortcut: KeyAction? = nil
+        badgeValue: String? = nil, shortcut: KeyAction? = nil, dot: Bool = false
     ) {
         self.value = value
         self.label = label
@@ -27,13 +30,15 @@ public struct TabItem<Value: Hashable>: Identifiable {
         self.badge = badge
         self.badgeValue = badgeValue
         self.shortcut = shortcut
+        self.dot = dot
     }
 }
 
 /// A tab bar (ui-spec 5.12): `tab_bar` high (36 [30]), side padding 12, 16 between tabs, a
 /// `border_subtle` line at the bottom. The selected tab's label is `text_strong` over a 2 pt
 /// `accent` line on the bar's bottom line. The bar is one Tab stop; Left and Right select
-/// the neighbouring tab and show its panel at once, Home and End jump.
+/// the neighbouring tab and show its panel at once, Home and End jump. When the labels with
+/// their badges do not fit, the tabs show their icons only (plan-parallel-agents 4.3).
 ///
 ///     TabBar(A11y.inspector, selection: $tab, tabs: [
 ///         TabItem(.changes, A11y.review, icon: .diff, badge: "2", badgeValue: "2 files"), …
@@ -89,11 +94,10 @@ public struct TabBar<Value: Hashable>: View {
         let selectedIndex = tabs.firstIndex { $0.value == selection }
         let described = TabBar.descriptor(
             name: name, tabs: tabs.map { ($0.label, $0.badgeValue) }, selected: selectedIndex)
-        HStack(spacing: Tokens.Space.sp16) {
-            ForEach(Array(tabs.enumerated()), id: \.element.id) { i, tab in
-                tabView(tab, focused: focused)
-                    .accessibility(described.tabs[i], grouping: .combine)
-                    .accessibilityAction { selection = tab.value }
+        HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                row(described, focused: focused, iconsOnly: iconsOnly)
+                row(described, focused: focused, iconsOnly: true)
             }
             Spacer(minLength: 0)
         }
@@ -125,7 +129,22 @@ public struct TabBar<Value: Hashable>: View {
         .accessibility(described.list, grouping: .contain)
     }
 
-    private func tabView(_ tab: TabItem<Value>, focused: Bool) -> some View {
+    /// The tabs side by side, with their labels or icons only.
+    private func row(
+        _ described: (list: A11yDescriptor, tabs: [A11yDescriptor]), focused: Bool,
+        iconsOnly: Bool
+    ) -> some View {
+        HStack(spacing: Tokens.Space.sp16) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { i, tab in
+                tabView(tab, focused: focused, iconsOnly: iconsOnly)
+                    .accessibility(described.tabs[i], grouping: .combine)
+                    .accessibilityAction { selection = tab.value }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func tabView(_ tab: TabItem<Value>, focused: Bool, iconsOnly: Bool) -> some View {
         let selected = tab.value == selection
         let hovered = isEnabled && (hovered == tab.value || forced.contains(.hover) && !selected)
         let role: ColorRole =
@@ -139,7 +158,15 @@ public struct TabBar<Value: Hashable>: View {
             if let badge = tab.badge {
                 Badge(badge)
             }
+            if tab.dot {
+                Circle()
+                    .fill(look.color(.accent))
+                    .frame(width: Tokens.Space.sp6, height: Tokens.Space.sp6)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
         }
+        .animation(look.animation(.fast), value: tab.dot)
         .foregroundStyle(look.color(role))
         .focusRing(focused && selected, corner: Tokens.Radius.xs)
         .frame(maxHeight: .infinity)

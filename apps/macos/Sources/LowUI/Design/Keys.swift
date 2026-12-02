@@ -301,6 +301,8 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
     case sidebar = "view.sidebar"
     case inspector = "view.inspector"
     case changes = "inspector.changes"
+    /// "Show agents" (plan-parallel-agents 4.12): the inspector on Agents; again, it closes.
+    case agents = "view.agents"
     case switcher = "session.switcher"
     case previousSession = "session.prev"
     case nextSession = "session.next"
@@ -341,6 +343,7 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
         case .sidebar: KeyChord(.character("b"), .command)
         case .inspector: KeyChord(.character("b"), [.option, .command])
         case .changes: KeyChord(.character("d"), [.shift, .command])
+        case .agents: KeyChord(.character("g"), [.shift, .command])
         case .switcher: KeyChord(.tab, .control)
         case .previousSession: KeyChord(.character("["), [.shift, .command])
         case .nextSession: KeyChord(.character("]"), [.shift, .command])

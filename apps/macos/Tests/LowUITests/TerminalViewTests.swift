@@ -43,7 +43,8 @@ struct TerminalViewTests {
         let spelled: [P] = [
             P(c("k"), .command), P(c("p"), [.shift, .command]), P(c("n"), .command),
             P(c("n"), [.shift, .command]), P(.function(2)), P(c("b"), .command),
-            P(c("b"), [.option, .command]), P(c("d"), [.shift, .command]), P(.tab, .control),
+            P(c("b"), [.option, .command]), P(c("d"), [.shift, .command]),
+            P(c("g"), [.shift, .command]), P(.tab, .control),
             P(c("["), [.shift, .command]), P(c("]"), [.shift, .command]),
             P(c("a"), [.shift, .command]), P(c("f"), [.shift, .command]),
             P(c("m"), [.shift, .command]), P(c(","), .command), P(c("/"), .command),

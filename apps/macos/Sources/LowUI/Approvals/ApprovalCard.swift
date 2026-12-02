@@ -10,15 +10,19 @@ import SwiftUI
 struct ApprovalShell<Header: View, Content: View>: View {
     /// Above the header, in `small` and `text_muted`: which sub-agent asks.
     var from: String?
+    /// The from-line is a link: it shows that sub-agent in the Agents tab
+    /// (plan-parallel-agents 4.7).
+    var showFrom: (() -> Void)?
     let header: Header
     let content: Content
     @Environment(\.look) private var look
 
     init(
-        from: String? = nil, @ViewBuilder header: () -> Header,
+        from: String? = nil, showFrom: (() -> Void)? = nil, @ViewBuilder header: () -> Header,
         @ViewBuilder content: () -> Content
     ) {
         self.from = from
+        self.showFrom = showFrom
         self.header = header()
         self.content = content()
     }
@@ -28,13 +32,19 @@ struct ApprovalShell<Header: View, Content: View>: View {
         let shadow = Tokens.Elevation.overlay
         VStack(alignment: .leading, spacing: 0) {
             if let from {
-                Text(from)
-                    .lowFont(.small)
-                    .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, Tokens.Space.sp12)
-                    .padding(.top, Tokens.Space.sp8)
+                Group {
+                    if let showFrom {
+                        FromLink(text: from, action: showFrom)
+                    } else {
+                        Text(from)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.textMuted))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .padding(.horizontal, Tokens.Space.sp12)
+                .padding(.top, Tokens.Space.sp8)
             }
             HStack(spacing: Tokens.Space.sp8) { header }
                 .padding(.horizontal, Tokens.Space.sp12)
@@ -55,6 +65,57 @@ struct ApprovalShell<Header: View, Content: View>: View {
                 shape.strokeBorder(look.color(.borderStrong), lineWidth: Tokens.Stroke.hairline)
             }
         }
+    }
+}
+
+/// The from-line as a link (plan-parallel-agents 4.7): `small` in `text_muted`, `text`
+/// and underlined under the pointer; a click shows the sub-agent in the Agents tab.
+struct FromLink: View {
+    let text: String
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                Text(text)
+                    .lowFont(.small)
+                    .underline(state.isHovered)
+                    .foregroundStyle(look.color(state.isHovered ? .text : .textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .focusRing(state.isFocused, corner: Tokens.Radius.xs)
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .help(AgentWordsText.showInAgents)
+        .accessibility(A11yDescriptor(.button, text))
+    }
+}
+
+/// The queue's badge as a button (plan-parallel-agents 4.7): "2 more waiting" in the
+/// warning badge, named "Next request"; a click shows the next request without answering
+/// this one (`]` with focus on the card, `[` the one before).
+struct NextRequestBadge: View {
+    let more: Int
+    let action: () -> Void
+
+    static func label(_ more: Int) -> String { "\(more) more waiting" }
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                Badge(NextRequestBadge.label(more), variant: .warning)
+                    .brightness(state.isHovered ? -0.04 : 0)
+                    .focusRing(state.isFocused, corner: Tokens.Radius.xs)
+            }
+        }
+        .pressReporting()
+        .focusEffectDisabled()
+        .help("\(A11y.nextRequest) (])")
+        .accessibility(
+            A11yDescriptor(.button, A11y.nextRequest, value: NextRequestBadge.label(more)))
     }
 }
 
@@ -82,7 +143,10 @@ struct ApprovalCard: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        ApprovalShell(from: approval.fromLine) {
+        ApprovalShell(
+            from: approval.fromLine,
+            showFrom: approval.call == nil ? nil : { model.showAgent() }
+        ) {
             LowIcon(.shield).foregroundStyle(look.color(.warning))
             ApprovalTitle(prompt: approval.prompt)
             Spacer(minLength: Tokens.Space.sp8)
@@ -96,7 +160,7 @@ struct ApprovalCard: View {
                 .fixedSize()
             }
             if model.moreWaiting > 0 {
-                Badge("\(model.moreWaiting) more waiting", variant: .warning)
+                NextRequestBadge(more: model.moreWaiting) { model.step(forward: true) }
             }
         } content: {
             ApprovalRule()

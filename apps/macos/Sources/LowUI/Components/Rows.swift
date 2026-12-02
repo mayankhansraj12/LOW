@@ -1,3 +1,4 @@
+import LowModels
 import SwiftUI
 
 /// How every row is painted (ui-spec 5.13): radius `r.sm`, the `hover` layer on hover,
@@ -62,6 +63,9 @@ public struct SessionListRow: View {
     let matched: [Int]
     let model: String
     let allowsAll: Bool
+    /// Live sub-agents: the marker at the end of the second line (plan-parallel-agents
+    /// 4.6), drawn while above 0.
+    let agents: Int
     let menu: [MenuEntry]
     let action: () -> Void
     @State private var isHovered = false
@@ -78,13 +82,15 @@ public struct SessionListRow: View {
     ///     Unicode scalars), drawn in `text_strong` (6.1.1).
     ///   - model: the session's model as rows name it ("bonsai-2.5-27b"), the tooltip's
     ///     last line: rows do not name it on screen (plan-frontier 4.3).
+    ///   - agents: its live sub-agents, for the marker and the spoken value.
     ///   - menu: the session's context menu, also behind its `more` button.
     public init(
         title: String, state: StatusKind, line2: String, time: String, project: String,
         detail: String? = nil, isSelected: Bool = false, isUnread: Bool = false,
-        matched: [Int] = [], model: String = "", allowsAll: Bool = false,
+        matched: [Int] = [], model: String = "", allowsAll: Bool = false, agents: Int = 0,
         menu: [MenuEntry] = [], action: @escaping () -> Void
     ) {
+        self.agents = agents
         self.title = title
         self.state = state
         self.line2 = line2
@@ -131,12 +137,13 @@ public struct SessionListRow: View {
     }
 
     /// Role, name, value and state (8.3): a row named by its title; its value "{state
-    /// word}, {detail}, {project}, {time}"; selected.
+    /// word}, {detail}, {n sub-agents working}, {project}, {time}"; selected.
     public nonisolated static func descriptor(
         title: String, state: StatusKind, detail: String?, project: String, time: String,
-        isSelected: Bool
+        isSelected: Bool, agents: Int = 0
     ) -> A11yDescriptor {
-        let parts = [state.word, detail ?? "", project, time].filter { !$0.isEmpty }
+        let parts = [state.word, detail ?? "", RowText.agents(agents) ?? "", project, time]
+            .filter { !$0.isEmpty }
         return A11yDescriptor(
             .row, A11y.session(shownTitle(title)), value: parts.joined(separator: ", "),
             state: isSelected ? .selected : [])
@@ -164,7 +171,7 @@ public struct SessionListRow: View {
             .accessibility(
                 SessionListRow.descriptor(
                     title: title, state: state, detail: detail, project: project, time: time,
-                    isSelected: isSelected))
+                    isSelected: isSelected, agents: agents))
             if showMore {
                 // In the time's place: at the row's right padding, centred on line 1.
                 IconButton(.more, name: A11y.moreActions, size: .small, menu: menu)
@@ -205,6 +212,7 @@ public struct SessionListRow: View {
                         .foregroundStyle(look.color(role(style.color)))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if compact, agents > 0 { marker }
                     Text(time)
                         .lowFont(.micro, tabular: true)
                         .foregroundStyle(look.color(role(.textMuted)))
@@ -212,11 +220,15 @@ public struct SessionListRow: View {
                 }
                 .lineBox(.ui)
                 if !compact {
-                    Text(line2)
-                        .lowFont(.small)
-                        .foregroundStyle(look.color(role(state.lineRole)))
-                        .lineLimit(1)
-                        .lineBox(.small)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
+                        Text(line2)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(role(state.lineRole)))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if agents > 0 { marker }
+                    }
+                    .lineBox(.small)
                 }
             }
         }
@@ -237,6 +249,19 @@ public struct SessionListRow: View {
 
     /// The width of the selected row's `accent` rail.
     static let rail: CGFloat = 2
+
+    /// The sub-agents marker (plan-parallel-agents 4.6): the `agents` glyph at 12 in
+    /// `accent`, 3, the live count in `micro` `text_muted`, tabular. A still picture.
+    private var marker: some View {
+        HStack(spacing: 3) {
+            LowGlyph(.agents).foregroundStyle(look.color(isEnabled ? .accent : .textDisabled))
+            Text("\(agents)")
+                .lowFont(.micro, tabular: true)
+                .foregroundStyle(look.color(isEnabled ? .textMuted : .textDisabled))
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
 }
 
 extension SessionListRow {

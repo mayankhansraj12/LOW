@@ -47,7 +47,8 @@ struct SessionRowView: View, Equatable {
     static func descriptor(_ item: SessionItem, isSelected: Bool) -> A11yDescriptor {
         SessionListRow.descriptor(
             title: item.title, state: StatusKind(item.state), detail: item.detail,
-            project: item.projectName, time: item.time, isSelected: isSelected)
+            project: item.projectName, time: item.time, isSelected: isSelected,
+            agents: item.agents)
     }
 
     var body: some View {
@@ -58,7 +59,7 @@ struct SessionRowView: View, Equatable {
             isUnread: item.isUnread, matched: item.matched,
             model: RowText.modelName(item.model),
             allowsAll: model.sessions.model(for: id)?.composer.mode == .allowAll,
-            menu: SessionRowView.menu(for: item, model: model)
+            agents: item.agents, menu: SessionRowView.menu(for: item, model: model)
         ) {
             Task { await model.select(id) }
         }

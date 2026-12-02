@@ -85,7 +85,7 @@ public enum PaletteRoute: Hashable, Sendable {
     static let commands: [String: AppCommand] = [
         "session.new": .newSession, "session.new_in": .newSessionIn,
         "view.terminal": .terminalView, "view.sidebar": .sidebar, "view.inspector": .inspector,
-        "inspector.changes": .changes, "session.prev": .previousSession,
+        "inspector.changes": .changes, "view.agents": .agents, "session.prev": .previousSession,
         "session.next": .nextSession, "session.next_attention": .nextWaiting,
         "sidebar.search": .searchSessions, "app.models": .models, "app.usage": .usage,
         "app.settings": .settings,

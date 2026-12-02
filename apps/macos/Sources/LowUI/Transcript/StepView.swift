@@ -56,7 +56,24 @@ struct StepView: View {
                     }
                     ForEach(trace, id: \.self) { index in
                         if let cell = model.cell(at: index) {
-                            TraceCellView(model: model, cell: cell)
+                            if let steps = StepView.newestSteps(model, step, cell) {
+                                // One sub-agent, live: its own newest steps (4.4).
+                                ForEach(Array(steps.enumerated()), id: \.offset) { i, title in
+                                    let (verb, argument) = ToolStep.verbAndArgument(title)
+                                    ToolLine(
+                                        verb: verb, argument: argument,
+                                        state: StepView.newestState(
+                                            last: i == steps.count - 1, cell, model),
+                                        details: "", hasOutput: false, isOpen: false,
+                                        middle: ToolStep.pathVerbs.contains(verb)
+                                    )
+                                    .frame(minHeight: lineHeight)
+                                    .padding(.horizontal, TranscriptDisclosureRow<EmptyView>.reach)
+                                    .accessibilityElement(children: .combine)
+                                }
+                            } else {
+                                TraceCellView(model: model, cell: cell)
+                            }
                         }
                     }
                 }
@@ -77,6 +94,33 @@ struct StepView: View {
             withAnimation(look.animation(.fast)) { hovering = now }
         }
         .environment(\.tracePulled, hovering)
+    }
+
+    /// The newest steps of the one live sub-agent of a sub-agent step, at most
+    /// `limits.trace_live_rows`, read from its `task` cell's output (a step's title a line,
+    /// before the first empty line); `nil` for anything else, which draws its own row.
+    static func newestSteps(_ model: TranscriptModel, _ step: TraceStep, _ cell: CellModel)
+        -> [String]?
+    {
+        guard step.task, step.agents <= 1, let node = model.agent(at: cell.index),
+            node.status.isLive
+        else { return nil }
+        var titles: [String] = []
+        for line in cell.text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { break }
+            if !line.hasPrefix(" ") { titles.append(String(line)) }
+        }
+        guard !titles.isEmpty else { return nil }
+        return Array(titles.suffix(Tokens.Limits.traceLiveRows))
+    }
+
+    /// A newest step's state: the last one runs (or waits, with its sub-agent); the ones
+    /// before it are done.
+    static func newestState(last: Bool, _ cell: CellModel, _ model: TranscriptModel)
+        -> ToolCallState
+    {
+        guard last else { return .done }
+        return model.agent(at: cell.index)?.status == .waiting ? .waiting : .running
     }
 
     /// The whole note, when it says more than the line's title.

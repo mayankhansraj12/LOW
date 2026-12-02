@@ -18,6 +18,8 @@ public enum AppCommand: Hashable, Sendable {
     case sidebar
     case inspector
     case changes
+    /// "Show agents" (⇧⌘G): the inspector on Agents; again, it closes.
+    case agents
     /// View › Reset Pane Widths (4.4): the double click on a divider, as a menu item.
     case resetPaneWidths
     case richView
@@ -121,6 +123,7 @@ public enum AppMenu {
                     AppMenuItem(.sidebar, "Sidebar", action: .sidebar, isToggle: true),
                     AppMenuItem(.inspector, "Inspector", action: .inspector, isToggle: true),
                     AppMenuItem(.changes, "Review", action: .changes),
+                    AppMenuItem(.agents, "Show agents", action: .agents),
                     AppMenuItem(.resetPaneWidths, "Reset Pane Widths"),
                 ],
                 [
@@ -197,7 +200,8 @@ public enum AppMenu {
     /// has no action of its own: it is "Session 1" to "Session 9".
     public static let globalActions: [KeyAction] = [
         .palette, .newSession, .newSessionIn, .viewTerminal, .sidebar, .inspector, .changes,
-        .switcher, .previousSession, .nextSession, .nextAttention, .searchSessions, .models,
+        .agents, .switcher, .previousSession, .nextSession, .nextAttention, .searchSessions,
+        .models,
         .usage, .settings, .shortcuts, .nextPane, .previousPane, .zoomIn, .zoomOut, .zoomReset,
         .quit,
     ]
@@ -219,7 +223,7 @@ public enum AppMenu {
                 && model.selection.flatMap { model.sessions.model(for: $0) }?.composer
                     .effortChoices != nil
         case .newSession, .newSessionIn, .addProject: return connected
-        case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
+        case .changes, .agents, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
             .rewindLastTurn, .rename, .archive, .attachFiles:
             return session
         case .fork: return session && connected
@@ -269,6 +273,8 @@ public enum AppMenu {
             HeaderControls.toggleInspector(model)
         case .changes:
             model.toggleChanges()
+        case .agents:
+            model.toggleAgents()
         case .resetPaneWidths:
             let window = NSApp.keyWindow ?? NSApp.mainWindow
             if let root = window?.contentView {

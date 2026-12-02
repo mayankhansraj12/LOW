@@ -76,6 +76,8 @@ public struct AgentNodes: Hashable, Sendable {
     public private(set) var billing: Billing?
     /// The approvals and questions waiting: a sub-agent's request names its call.
     public private(set) var pending: [PendingView] = []
+    /// The session's title, for the Agents tab's head ("" until it has one).
+    public private(set) var title = ""
     /// Bumped by "Stop this sub-agent": the app announces "Stopped" (4.12).
     public private(set) var stops = 0
     public private(set) var lastError: String?
@@ -307,6 +309,7 @@ public struct AgentNodes: Hashable, Sendable {
     // MARK: SessionPart
 
     public func reset(_ state: SessionState) {
+        title = state.title ?? ""
         busy = state.status.busy
         billing = state.status.billing
         pending = state.pending

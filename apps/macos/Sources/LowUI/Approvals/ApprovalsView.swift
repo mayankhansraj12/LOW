@@ -6,7 +6,8 @@ import SwiftUI
 /// the first entry of `pending`. It is the transcript's last block. It takes focus when it
 /// arrives and the composer is empty; with focus on it Y, A and N allow once, always allow
 /// for the session and open the deny form (N again denies without a note), Esc stops the
-/// turn and 1 to 9 pick an option. Mod+Enter, Mod+Shift+Enter and Mod+Shift+Backspace work
+/// turn and 1 to 9 pick an option; `]` and `[` show the next request in the queue and the
+/// one before (plan-parallel-agents 4.7). Mod+Enter, Mod+Shift+Enter and Mod+Shift+Backspace work
 /// anywhere in the window, unless text is being typed.
 public struct ApprovalsView: View {
     let model: ApprovalsModel
@@ -32,6 +33,8 @@ public struct ApprovalsView: View {
         case "t": return .wholeTool
         case "n": return .no
         case "\u{1b}": return .escape
+        case "]": return .next
+        case "[": return .previous
         default:
             guard characters.count == 1, let n = Int(characters), (1...9).contains(n) else {
                 return nil

@@ -343,6 +343,35 @@ enum Screens {
                     return (AnyView(RootView(model: app)), true)
                 })
         }
+        // 17. Sub-agents (plan-parallel-agents 4.2 to 4.7; the mockup's sections 1 to 5):
+        // the agents screen's batch of four in turn 6, one waiting for approval. The
+        // window with the chip, the batch's step, the status line and the card; the
+        // Agents tab with the second sub-agent selected and open; and the tab alone.
+        for name in ["mac-agents-1280", "mac-light-agents-1280"] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: window, band: band(theme)) {
+                    let app = try await agents(theme: theme)
+                    app.windowResized(to: Double(window.width))
+                    return (AnyView(RootView(model: app)), true)
+                })
+        }
+        for name in ["mac-agents-tab", "mac-light-agents-tab"] {
+            let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
+            out.append(
+                Shot(name: name, size: CGSize(width: 360, height: 860)) {
+                    let app = try await agents(theme: theme)
+                    let id = try require(app.selection, "a session on screen")
+                    let session = try require(app.sessions.model(for: id), "its model")
+                    let view = InspectorView(
+                        model: session.inspector, approvals: session.approvals,
+                        agents: session.agents
+                    )
+                    .lowRoot(app.look).environment(\.keymap, app.keymap)
+                    .preferredColorScheme(app.look.palette.dark ? .dark : .light)
+                    return (AnyView(view), false)
+                })
+        }
         // 16. "Add a model from Hugging Face" (ui-spec 6.5), as its sheet shows it.
         for (name, text, state) in hfShots {
             out.append(
@@ -562,6 +591,21 @@ enum Screens {
             if case .loaded = inspector.diff { break }
             try await Task.sleep(for: .milliseconds(5))
         }
+        return app
+    }
+
+    /// The agents screen as `Screen::Agents` sets it up: the inspector on Agents, the
+    /// second sub-agent of turn 6 selected and open, its steps read.
+    static func agents(theme: String) async throws -> AppModel {
+        let app = try await screen("agents", theme: theme)
+        let id = try require(app.selection, "a session on screen")
+        let agents = try require(app.sessions.model(for: id), "its model").agents
+        app.window.setSidebar(true)
+        app.openInspector(on: .agents, for: id)
+        let key = AgentTreeRows.agentKey("toolu_02")
+        agents.select(key)
+        agents.setOpen(key, true)
+        await agents.settle()
         return app
     }
 

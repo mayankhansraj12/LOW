@@ -346,3 +346,133 @@ extension SelfTest {
         return data as Data
     }
 }
+
+extension SelfTest {
+    /// The `agents` case (plan-parallel-agents 6.5): the workspace with the inspector on the
+    /// Agents tab over a finished batch of three, the first sub-agent selected and open.
+    /// The tab is opened as ⇧⌘G opens it with the composer focused, after checking that the
+    /// composer does not take the chord and that "Show agents" alone holds it.
+    /// Nothing is live, so nothing may ask for a frame or a host update in two idle seconds.
+    /// The batch is put in the session's sub-agents as the host would send it; the demo's
+    /// host answers `session.agent` for them, the real host knows none (the rows then have
+    /// no steps).
+    func agentsCase(_ session: SessionModel) async -> SelfTestCase {
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        let nodes = Self.finishedBatch(now: model.env.clock.now())
+        if let fake = model.client as? FakeHost {
+            let at = nodes[0].startedMs ?? 0
+            fake.reply(
+                RPC.SessionAgent.self,
+                with: AgentDetail(
+                    call: nodes[0].call, prompt: "Find where the lexer makes its tokens.",
+                    steps: [
+                        AgentStep(
+                            id: "st-1", title: "grep Token:: src", state: .done,
+                            detail: "23 matches", atMs: at + 2000, elapsedMs: 100),
+                        AgentStep(
+                            id: "st-2", title: "read src/lexer.rs:1-150", state: .done,
+                            detail: "1.6K tok", atMs: at + 5000, elapsedMs: 40),
+                    ]))
+        }
+        session.agents.apply(SessionUpdate(id: session.id, seq: 0, agents: nodes))
+        // The chord check (plan-parallel-agents 4.12): ⇧⌘G reaches Show agents while the
+        // composer has focus, where a text view could offer Find Previous on it.
+        model.window.setInspector(false)
+        model.window.requestFocus(.composer)
+        session.composer.requestFocus()
+        try? await Task.sleep(for: Self.settle)
+        guard Self.composerFocused() else {
+            return SelfTestCase(name: "agents", problem: "the composer did not take focus")
+        }
+        if let problem = Self.chordShowsAgents() {
+            return SelfTestCase(name: "agents", problem: problem)
+        }
+        // What the item runs (a menu item chosen from here does not reach SwiftUI's
+        // commands while the app is not active).
+        AppMenu.perform(.agents, on: model)
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.slowMs))
+        guard model.window.inspectorOpen, session.inspector.shownTab == .agents else {
+            return SelfTestCase(name: "agents", problem: "Show agents did not open the tab")
+        }
+        let key = AgentTreeRows.agentKey(nodes[0].call)
+        session.agents.select(key)
+        session.agents.setOpen(key, true)
+        try? await Task.sleep(for: Self.settle)
+        guard model.window.inspectorOpen, session.inspector.shownTab == .agents,
+            session.agents.selected == key
+        else {
+            return SelfTestCase(name: "agents", problem: "the Agents tab did not open on the batch")
+        }
+        let result = await hold()
+        model.window.setInspector(false)
+        return result
+    }
+
+    /// ⇧⌘G as the app handles a key equivalent (`NSApplication.sendEvent`): the key
+    /// window's views first, where the focused composer must not take it (a text view's
+    /// Find Previous), then the menu bar, where "Show agents" must be the one item that
+    /// holds it. A problem, or `nil`.
+    static func chordShowsAgents() -> String? {
+        guard
+            let window = NSApp.keyWindow ?? NSApp.mainWindow
+                ?? NSApp.windows.first(where: { $0.isVisible }),
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "G",
+                charactersIgnoringModifiers: "g", isARepeat: false, keyCode: 5)
+        else { return "no window for ⇧⌘G" }
+        if window.performKeyEquivalent(with: event) {
+            return "the focused composer took ⇧⌘G"
+        }
+        let holders = menuItems(key: "g", [.command, .shift])
+        guard holders.map(\.title) == [AppMenu.item(.agents)?.title ?? ""] else {
+            return "⇧⌘G is held by " + holders.map(\.title).joined(separator: ", ")
+        }
+        // (Its enabled state is validated as the menu is used, not readable from here.)
+        return nil
+    }
+
+    /// The menu bar's items whose key equivalent is `key` with `modifiers`.
+    static func menuItems(key: String, _ modifiers: NSEvent.ModifierFlags) -> [NSMenuItem] {
+        var out: [NSMenuItem] = []
+        func walk(_ menu: NSMenu) {
+            for item in menu.items {
+                if item.keyEquivalent.lowercased() == key,
+                    item.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask)
+                        .union(item.keyEquivalent != item.keyEquivalent.lowercased() ? .shift : [])
+                        == modifiers
+                {
+                    out.append(item)
+                }
+                if let sub = item.submenu { walk(sub) }
+            }
+        }
+        if let menu = NSApp.mainMenu { walk(menu) }
+        return out
+    }
+
+    /// Three sub-agents that ended a minute ago: one done, one failed, one stopped at its
+    /// step limit, in a turn of their own.
+    static func finishedBatch(now: Date) -> [AgentView] {
+        let end = Int(now.timeIntervalSince1970 * 1000) - 60_000
+        return [
+            AgentView(
+                call: "self-test-agent-1", turn: 900, title: "Find where tokens are made",
+                status: .done, steps: 12, actions: 11, tokensIn: 48_000, tokensOut: 1_100,
+                costUsd: 0.04, startedMs: end - 32_000, endedMs: end, maxSteps: 25,
+                maxTokens: 300_000),
+            AgentView(
+                call: "self-test-agent-2", turn: 900, title: "Check the lexer tests",
+                status: .failed, steps: 4, actions: 3, tokensIn: 12_400, tokensOut: 310,
+                startedMs: end - 48_000, endedMs: end - 2_000,
+                error: "the provider limited requests", maxSteps: 25, maxTokens: 300_000),
+            AgentView(
+                call: "self-test-agent-3", turn: 900, title: "Read the parser docs",
+                status: .stopped, steps: 25, actions: 24, tokensIn: 90_000, tokensOut: 2_000,
+                startedMs: end - 72_000, endedMs: end - 1_000, limit: .steps(25),
+                maxSteps: 25, maxTokens: 300_000),
+        ]
+    }
+}

@@ -237,7 +237,7 @@ struct ShellViewTests {
         for action in AppMenu.globalActions {
             #expect(items.contains { $0.action == action }, "\(action.rawValue)")
         }
-        #expect(AppMenu.globalActions.count == 22)
+        #expect(AppMenu.globalActions.count == 23)
         // session.goto_n is Session 1 to Session 9.
         for n in 1...9 {
             let item = try? #require(AppMenu.item(.session(n)))

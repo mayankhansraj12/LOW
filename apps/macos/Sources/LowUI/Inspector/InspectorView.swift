@@ -2,8 +2,9 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The inspector (ui-spec 6.1.5): four tabs, Review, Plan, Context and Model, over the
-/// selected tab's panel. Narrower than 340 the tabs show their icons only. On Review the
+/// The inspector (ui-spec 6.1.5): four tabs, Review, Plan, Context and Model, and Agents in
+/// a session that has had a sub-agent (plan-parallel-agents 4.3), over the selected tab's
+/// panel. Narrower than 340 the tabs show their icons only. On Review the
 /// tab bar ends in the "Review mode" toggle, which puts the tab in place of the chat
 /// (`ReviewModeView`, hosted by `SessionScreen`); Esc returns. The rewind dialog (6.10) is presented
 /// from here while it is open.
@@ -12,7 +13,7 @@ public struct InspectorView: View {
     /// The session's approvals: in plan mode the Plan tab offers the plan card's two
     /// approve buttons while a plan waits.
     let approvals: ApprovalsModel?
-    /// The session's sub-agents, for the Agents tab (PA-MACU draws it).
+    /// The session's sub-agents, for the Agents tab.
     let agents: AgentsModel?
     @State private var width = Tokens.Layout.inspectorDefault
     /// The session whose inspector is on screen: the view stays when another session is
@@ -29,18 +30,28 @@ public struct InspectorView: View {
     }
 
     /// The tabs and their badges (8.3: "Changes, Plan, Context, Model"; the badge as
-    /// "2 files", "3 of 5").
+    /// "2 files", "3 of 5"), and Agents last when the session has it, with its dot while a
+    /// sub-agent is live (its value "live").
     static func tabs(_ model: InspectorModel) -> [TabItem<InspectorTab>] {
-        [
-            TabItem(
-                .changes, A11y.review, icon: .diff, badge: model.changesBadge,
-                badgeValue: model.changesBadgeValue, shortcut: .changes),
-            TabItem(
-                .plan, A11y.plan, icon: .plan, badge: model.planBadge,
-                badgeValue: model.planBadgeValue),
-            TabItem(.context, A11y.context, icon: .context),
-            TabItem(.model, A11y.model, icon: .chip),
-        ]
+        model.tabs.map { tab in
+            switch tab {
+            case .changes:
+                TabItem(
+                    .changes, A11y.review, icon: .diff, badge: model.changesBadge,
+                    badgeValue: model.changesBadgeValue, shortcut: .changes)
+            case .plan:
+                TabItem(
+                    .plan, A11y.plan, icon: .plan, badge: model.planBadge,
+                    badgeValue: model.planBadgeValue)
+            case .context: TabItem(.context, A11y.context, icon: .context)
+            case .model: TabItem(.model, A11y.model, icon: .chip)
+            case .agents:
+                TabItem(
+                    .agents, A11y.agents, icon: .agents,
+                    badgeValue: model.agentsLive ? AgentsPanel.liveValue : nil,
+                    shortcut: .agents, dot: model.agentsLive)
+            }
+        }
     }
 
     /// The name of a tab's panel.
@@ -59,7 +70,7 @@ public struct InspectorView: View {
             HStack(spacing: 0) {
                 TabBar(
                     A11y.inspector,
-                    selection: Binding(get: { model.tab }, set: { model.show($0) }),
+                    selection: Binding(get: { model.shownTab }, set: { model.show($0) }),
                     tabs: InspectorView.tabs(model),
                     iconsOnly: width < Tokens.Layout.inspectorIconTabsBelow)
                 if InspectorView.hasReviewMode(model) {
@@ -78,23 +89,27 @@ public struct InspectorView: View {
             // 1.7 #13); at once when motion is reduced.
             ZStack(alignment: .top) {
                 Group {
-                    switch model.tab {
+                    switch model.shownTab {
                     case .changes: ChangesPanel(model: model, width: width, isReviewMode: false)
                     case .plan: PlanPanel(model: model, approvals: approvals)
                     case .context: ContextPanel(model: model)
                     case .model: ModelPanel(model: model)
-                    // Seam (PA-S): the Agents panel is PA-MACU's.
-                    case .agents: Color.clear
+                    case .agents:
+                        if let agents {
+                            AgentsPanel(model: agents)
+                        } else {
+                            AgentsPanel.empty
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .id(model.tab)
+                .id(model.shownTab)
                 .transition(.opacity)
             }
-            .animation(look.animation(.fast), value: model.tab)
+            .animation(look.animation(.fast), value: model.shownTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibility(
-                TabBar<InspectorTab>.panelDescriptor(InspectorView.label(model.tab)),
+                TabBar<InspectorTab>.panelDescriptor(InspectorView.label(model.shownTab)),
                 grouping: .contain)
         }
         .background(look.color(.background))
@@ -117,7 +132,7 @@ public struct InspectorView: View {
 extension InspectorView {
     /// The tab bar shows "Review mode" on the Review tab with changes.
     static func hasReviewMode(_ model: InspectorModel) -> Bool {
-        model.tab == .changes && !model.changes.isEmpty
+        model.shownTab == .changes && !model.changes.isEmpty
     }
 }
 
