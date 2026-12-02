@@ -10,7 +10,6 @@ use crate::app::model::AppModel;
 use crate::app::settings::{Applies, Scope, SettingsAction, project_may_set};
 use crate::words;
 use low_types::{SkillInfo, SkillSource};
-use std::path::Path;
 
 /// The key the skills' switches write.
 const KEY: &str = "skills.disabled";
@@ -19,11 +18,15 @@ pub(crate) use crate::words::FILE;
 
 /// The folder of the user's own skills, beside config.toml.
 fn skills_dir(m: &AppModel) -> String {
-    let config = &m.settings.facts.config_file;
-    match Path::new(config).parent() {
-        Some(dir) if !config.is_empty() => dir.join("skills").display().to_string(),
-        _ => "~/.config/low/skills".into(),
-    }
+    beside(&m.settings.facts.config_file, "skills").unwrap_or_else(|| "~/.config/low/skills".into())
+}
+
+/// `name` in `file`'s folder, joined with the separator `file`'s own path has there: a
+/// Windows path keeps its `\`, and one written with `/` stays all `/` (a joined `\` would
+/// mix them).
+fn beside(file: &str, name: &str) -> Option<String> {
+    let cut = file.rfind(std::path::is_separator)?;
+    Some(format!("{}{name}", &file[..=cut]))
 }
 
 fn off(m: &AppModel) -> Vec<String> {
@@ -177,5 +180,25 @@ pub(crate) fn input(m: &AppModel, _t: &mut TerminalState, item: &Item, input: In
             on: true,
         }),
         _ => Step::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::beside;
+
+    #[test]
+    fn the_skills_folder_is_written_as_config_toml_s_path_is() {
+        assert_eq!(
+            beside("/home/ada/.config/low/config.toml", "skills").as_deref(),
+            Some("/home/ada/.config/low/skills")
+        );
+        assert_eq!(beside("", "skills"), None);
+        if cfg!(windows) {
+            assert_eq!(
+                beside(r"C:\Users\ada\.config\low\config.toml", "skills").as_deref(),
+                Some(r"C:\Users\ada\.config\low\skills")
+            );
+        }
     }
 }

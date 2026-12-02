@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Client, Home};
+use common::{Client, Home, toml_str};
 use low_bridge::mock::{MockModel, MockReply, MockServer};
 use low_bridge::{BridgeConfig, MockScript};
 use low_core::host::HostConfig;
@@ -54,8 +54,8 @@ async fn a_local_model_is_removed_unless_a_session_uses_it() {
     let home = Home::new("models-delete");
     let bonsai = home.write("models/bonsai.gguf", "gguf");
     let config = format!(
-        "[[local.models]]\nid = \"granite-4.2-3b\"\npath = \"/models/granite.gguf\"\n\n[[local.models]]\nid = \"bonsai-2.5-27b\"\npath = \"{}\"\n",
-        bonsai.display()
+        "[[local.models]]\nid = \"granite-4.2-3b\"\npath = \"/models/granite.gguf\"\n\n[[local.models]]\nid = \"bonsai-2.5-27b\"\npath = {}\n",
+        toml_str(&bonsai)
     );
     let mut c = start(&home, &config);
     c.hello().await;
@@ -108,11 +108,11 @@ async fn a_removed_models_projector_goes_with_it_only_from_the_models_folder() {
     let qwen = home.write("mine/qwen.gguf", "gguf");
     let own = home.write("mine/mmproj-qwen.gguf", "gguf");
     let config = format!(
-        "[[local.models]]\nid = \"gemma\"\npath = \"{}\"\nmmproj = \"{}\"\n\n[[local.models]]\nid = \"qwen\"\npath = \"{}\"\nmmproj = \"{}\"\n",
-        gemma.display(),
-        proj.display(),
-        qwen.display(),
-        own.display()
+        "[[local.models]]\nid = \"gemma\"\npath = {}\nmmproj = {}\n\n[[local.models]]\nid = \"qwen\"\npath = {}\nmmproj = {}\n",
+        toml_str(&gemma),
+        toml_str(&proj),
+        toml_str(&qwen),
+        toml_str(&own)
     );
     let mut c = start(&home, &config);
     c.hello().await;
@@ -340,7 +340,7 @@ async fn a_moved_project_is_located_with_its_sessions_and_its_open_one_goes_on()
     c.follow(&mut m, |m| !m.state.status.busy && m.state.cells.len() == 2)
         .await;
 
-    let moved = home.root.join("work/api-server");
+    let moved = home.root.join("work").join("api-server");
     std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
     std::fs::rename(&folder, &moved).unwrap();
     c.drain(std::time::Duration::from_millis(50)).await;

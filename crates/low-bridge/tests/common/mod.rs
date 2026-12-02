@@ -38,14 +38,16 @@ impl Home {
         Self { root, paths }
     }
 
-    /// Paths laid out the way a real home has them (`~/.config/low`, ...), under `root`.
+    /// Paths laid out the way a real home has them (`~/.config/low`, ...), under `root`,
+    /// each written in the system's own form.
     pub fn like_a_mac(tag: &str) -> Self {
         let mut h = Self::new(tag);
+        let under = |parts: &[&str]| parts.iter().fold(h.root.clone(), |p, part| p.join(part));
         h.paths = Paths {
-            config: h.root.join(".config/low"),
-            data: h.root.join(".local/share/low"),
-            state: h.root.join(".local/state/low"),
-            cache: h.root.join(".cache/low"),
+            config: under(&[".config", "low"]),
+            data: under(&[".local", "share", "low"]),
+            state: under(&[".local", "state", "low"]),
+            cache: under(&[".cache", "low"]),
         };
         h
     }
@@ -68,6 +70,82 @@ impl Home {
 impl Drop for Home {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// `path` as a TOML string, for a config.toml a test writes: a Windows path's backslashes
+/// would be escapes in a plain `"..."`.
+pub fn toml_str(path: &Path) -> String {
+    toml::Value::String(path.to_str().unwrap().into()).to_string()
+}
+
+/// Turns what a host wrote under a temporary home into what a recording made on a Mac with
+/// its home at `demo` (`/Users/demo`) has.
+pub struct Recorded {
+    demo: String,
+    /// The home as the host writes it: its path, and as LOW shows a path (`~/…`, when the
+    /// temporary folder is under the user's home, as it is on Windows).
+    forms: Vec<String>,
+    /// The host writes paths with `\`: the rest of a path under the home takes `/`.
+    windows: bool,
+}
+
+impl Recorded {
+    pub fn new(root: &Path, demo: &str) -> Self {
+        let mut forms = vec![root.display().to_string()];
+        let shown = low_core::config::Paths::pretty(root);
+        if !forms.contains(&shown) {
+            forms.push(shown);
+        }
+        Self::with(forms, demo, cfg!(windows))
+    }
+
+    /// With the forms and the system given, so that a test on one system checks another's.
+    pub fn with(forms: Vec<String>, demo: &str, windows: bool) -> Self {
+        Self {
+            demo: demo.into(),
+            forms,
+            windows,
+        }
+    }
+
+    pub fn text(&self, s: &str) -> String {
+        let mut s = s.to_string();
+        for form in &self.forms {
+            if s.contains(form.as_str()) {
+                s = s.replace(form.as_str(), &self.demo);
+            }
+        }
+        if !self.windows || !s.contains(&self.demo) {
+            return s;
+        }
+        // Each path under the home runs to a space, a quote or a colon (`… config.toml:
+        // TOML parse error`); a Windows path has no colon past its drive.
+        let mut out = String::with_capacity(s.len());
+        let mut rest = s.as_str();
+        while let Some(i) = rest.find(&self.demo) {
+            let (head, tail) = rest.split_at(i + self.demo.len());
+            out.push_str(head);
+            let end = tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ':'))
+                .unwrap_or(tail.len());
+            out.push_str(&tail[..end].replace('\\', "/"));
+            rest = &tail[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Every string in `v`, as [`Recorded::text`].
+    pub fn value(&self, v: &Value) -> Value {
+        match v {
+            Value::String(s) => Value::String(self.text(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|x| self.value(x)).collect()),
+            Value::Object(o) => {
+                Value::Object(o.iter().map(|(k, x)| (k.clone(), self.value(x))).collect())
+            }
+            other => other.clone(),
+        }
     }
 }
 

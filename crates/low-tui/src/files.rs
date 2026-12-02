@@ -470,9 +470,15 @@ pub fn choice_words(f: &TrayFile, n: u32) -> String {
 // `/attach`'s words
 
 /// The words of a command line, as a shell splits them: quotes hold spaces, a backslash
-/// keeps the next character. On Windows a backslash is a path's separator, and escapes
-/// only a space or a quote ([`shell_word`] writes no other).
+/// keeps the next character. On Windows a backslash is a path's separator: within quotes
+/// it is itself (a terminal quotes a dropped path with a space, `"C:\My files\a.pdf"`),
+/// and outside them it escapes only a space or a quote ([`shell_word`] writes no other).
 pub fn shell_words(s: &str) -> Vec<String> {
+    words_of(s, cfg!(windows))
+}
+
+/// [`shell_words`], on Windows or not as `windows` says.
+fn words_of(s: &str, windows: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut started = false;
@@ -481,7 +487,7 @@ pub fn shell_words(s: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') => {
+            (Some('"'), '\\') if !windows => {
                 if let Some(n) = chars.next() {
                     cur.push(n);
                 }
@@ -491,7 +497,7 @@ pub fn shell_words(s: &str) -> Vec<String> {
                 quote = Some(c);
                 started = true;
             }
-            (None, '\\') if cfg!(windows) => {
+            (None, '\\') if windows => {
                 let escapes = chars
                     .clone()
                     .next()
@@ -901,5 +907,33 @@ pub fn row_facts(f: &TrayFile) -> String {
             .unwrap_or_else(|| tilde(&p.facts)),
         (Some(_), Some(p)) => tilde(&p.facts),
         (Some(s), None) => s.name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_path_keeps_its_backslashes_and_a_unix_one_its_escapes() {
+        // As Windows Terminal pastes a dropped file: quoted when it has a space.
+        assert_eq!(
+            words_of(r#""C:\Users\ada\My Report.pdf""#, true),
+            [r"C:\Users\ada\My Report.pdf"]
+        );
+        assert_eq!(
+            words_of(r"C:\Users\ada\My\ Report.pdf C:\b.png", true),
+            [r"C:\Users\ada\My Report.pdf", r"C:\b.png"]
+        );
+        assert_eq!(words_of(r#""C:\dir\" 'it''s'"#, true), [r"C:\dir\", "its"]);
+        // Elsewhere a shell's: a backslash keeps the next character, in double quotes too.
+        assert_eq!(
+            words_of(r#""a \"b\" c" d\ e"#, false),
+            [r#"a "b" c"#, "d e"]
+        );
+        assert_eq!(
+            words_of(r"/tmp/My\ Report.pdf", false),
+            ["/tmp/My Report.pdf"]
+        );
     }
 }

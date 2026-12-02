@@ -17,7 +17,7 @@
 
 mod common;
 
-use common::{Client, Home, PATIENCE};
+use common::{Client, Home, PATIENCE, Recorded};
 use low_bridge::mock::MockReply;
 use low_bridge::{BridgeConfig, MockScript};
 use low_core::host::HostConfig;
@@ -25,7 +25,7 @@ use low_core::usage::{LedgerSink, UsageSink};
 use low_types::UsageRecord;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -92,11 +92,11 @@ fn digits(s: &str) -> String {
 }
 
 /// What a recording cannot fix, made the same on both sides.
-fn norm(v: &Value, root: &str) -> Value {
+fn norm(v: &Value, root: &Recorded) -> Value {
     match v {
         Value::Number(_) => json!(0),
         Value::String(s) => {
-            let s = s.replace(root, DEMO);
+            let s = root.text(s);
             Value::String(if is_date(&s) {
                 "DATE".into()
             } else if is_day_label(&s) {
@@ -226,8 +226,11 @@ fn record(v: Value) -> UsageRecord {
 
 /// A log's first line, its tag first as LOW writes it (`json!` would sort the keys).
 fn session_line(id: &str, cwd: &str) -> String {
+    // The values as JSON strings: a Windows folder's backslashes are escapes.
     format!(
-        r#"{{"t":"session","v":1,"id":"{id}","cwd":"{cwd}","created":"2026-10-01 09:00","model":"anthropic/claude-opus-5-5","low":"0.1.0"}}"#
+        r#"{{"t":"session","v":1,"id":{},"cwd":{},"created":"2026-10-01 09:00","model":"anthropic/claude-opus-5-5","low":"0.1.0"}}"#,
+        json!(id),
+        json!(cwd)
     )
 }
 
@@ -237,7 +240,11 @@ fn session_line(id: &str, cwd: &str) -> String {
 fn seed(home: &Home, root: &str) -> String {
     let dir = home.paths.usage_dir();
     let sink = LedgerSink::new(dir.clone());
-    let project = format!("{root}/code/parsekit");
+    let project = Path::new(root)
+        .join("code")
+        .join("parsekit")
+        .display()
+        .to_string();
     std::fs::create_dir_all(&project).unwrap();
     for n in (0..7).rev() {
         let day = ago(n);
@@ -436,7 +443,8 @@ fn is_job(g: &common::Got) -> bool {
 async fn the_usage_fixture_replays_against_the_host() {
     let home = Home::new("usage-replay");
     let root = home.root.display().to_string();
-    seed(&home, &root);
+    let parsekit = seed(&home, &root);
+    let recorded = Recorded::new(&home.root, DEMO);
     let page = prices_page(vec![
         (200, newer_table()),
         (503, String::new()),
@@ -444,12 +452,7 @@ async fn the_usage_fixture_replays_against_the_host() {
     ]);
     let mut a = host(&home, None);
     a.hello().await;
-    let project = a
-        .ok(
-            "projects.add",
-            json!({"path": format!("{root}/code/parsekit")}),
-        )
-        .await;
+    let project = a.ok("projects.add", json!({"path": parsekit})).await;
     let other = Home::new("usage-replay-b");
     let mut b = host(&other, Some(page.url.clone()));
     b.hello().await;
@@ -512,7 +515,12 @@ async fn the_usage_fixture_replays_against_the_host() {
         let mut d = Vec::new();
         let mut later = got.clone();
         drop_later(&want, &mut later);
-        diff("", &norm(&want, &root), &norm(&later, &root), &mut d);
+        diff(
+            "",
+            &norm(&want, &recorded),
+            &norm(&later, &recorded),
+            &mut d,
+        );
         diffs.extend(d.into_iter().map(|x| {
             let x = x
                 .strip_prefix("result.")
@@ -547,7 +555,7 @@ async fn the_usage_fixture_replays_against_the_host() {
                 ("last", *want.last().unwrap(), events.last().unwrap()),
             ] {
                 let mut d = Vec::new();
-                diff("", &norm(w, &root), &norm(h, &root), &mut d);
+                diff("", &norm(w, &recorded), &norm(h, &recorded), &mut d);
                 diffs.extend(d.into_iter().map(|x| format!("{which} job.event {x}")));
             }
             for e in &events[1..events.len() - 1] {
@@ -753,7 +761,7 @@ fn fixture_named(name: &str) -> Vec<Line> {
 }
 
 /// [`norm`], and an hour's key (`2026-11-29T09`) keeps only its hour.
-fn norm_hours(v: &Value, root: &str) -> Value {
+fn norm_hours(v: &Value, root: &Recorded) -> Value {
     match v {
         Value::String(s) if s.len() == 13 && s.as_bytes()[10] == b'T' && is_date(&s[..10]) => {
             Value::String(format!("DATE{}", &s[10..]))
@@ -894,9 +902,7 @@ async fn the_usage_cache_fixture_replays_against_the_host() {
         let id = line.msg["id"].as_u64().unwrap();
         let method = line.msg["method"].as_str().unwrap();
         let c = if id == 1 { &mut a } else { &mut b };
-        let root = if id == 1 { &week.root } else { &today.root }
-            .display()
-            .to_string();
+        let root = Recorded::new(if id == 1 { &week.root } else { &today.root }, DEMO);
         c.send_as(id, method, line.msg["params"].clone()).await;
         let got = match c.reply(id).await {
             Ok(r) => json!({"result": r}),

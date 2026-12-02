@@ -5,7 +5,8 @@
 //! into the host's, each a moment after what came before it (as a person's would be); the
 //! host's replies and notifications are turned back and compared with the fixture's, after
 //! normalising what a recording cannot fix: ids the host makes up (learned from the
-//! replies), the temporary home for `/Users/demo`, times, the numbers the engine computes
+//! replies), the temporary home for `/Users/demo` (with `/` for a Windows path's `\`
+//! under it, [`Recorded`]), times, the numbers the engine computes
 //! (context meter, statistics, token counts, costs, the numbers in reports and notices,
 //! and the terminal view's bottom row, which draws the meter), the machine's memory, pids,
 //! and the spans of code blocks (their syntax classes are checked against the shared
@@ -33,7 +34,7 @@
 mod common;
 mod fake_hub;
 
-use common::{Client, Home};
+use common::{Client, Home, Recorded};
 use fake_hub::FakeHub;
 use low_bridge::mock::{MockModel, MockReading, MockReply, MockServer};
 use low_bridge::{BridgeConfig, MockScript};
@@ -96,6 +97,8 @@ fn is_id(s: &str) -> bool {
 /// The fixture's values and the host's: ids, and `/Users/demo` for the temporary home.
 struct Map {
     root: String,
+    /// The host's paths as the recording has them ([`Recorded`]).
+    recorded: Recorded,
     to_host: HashMap<String, String>,
     to_fixture: HashMap<String, String>,
 }
@@ -104,6 +107,7 @@ impl Map {
     fn new(root: &Path) -> Self {
         Self {
             root: root.display().to_string(),
+            recorded: Recorded::new(root, DEMO),
             to_host: HashMap::new(),
             to_fixture: HashMap::new(),
         }
@@ -148,13 +152,14 @@ impl Map {
         }
     }
 
-    fn rewrite(v: &Value, ids: &HashMap<String, String>, from: &str, to: &str) -> Value {
+    /// `v` with its ids turned by `ids` and its paths by `paths`.
+    fn rewrite(v: &Value, ids: &HashMap<String, String>, paths: &dyn Fn(&str) -> String) -> Value {
         match v {
             Value::String(s) => match ids.get(s) {
                 Some(id) => Value::String(id.clone()),
                 None => {
                     // Ids inside a message, e.g. "no open session 20261127-...".
-                    let mut s = s.replace(from, to);
+                    let mut s = paths(s);
                     for (a, b) in ids {
                         if s.contains(a.as_str()) {
                             s = s.replace(a.as_str(), b);
@@ -164,11 +169,11 @@ impl Map {
                 }
             },
             Value::Array(a) => {
-                Value::Array(a.iter().map(|x| Self::rewrite(x, ids, from, to)).collect())
+                Value::Array(a.iter().map(|x| Self::rewrite(x, ids, paths)).collect())
             }
             Value::Object(o) => Value::Object(
                 o.iter()
-                    .map(|(k, x)| (k.clone(), Self::rewrite(x, ids, from, to)))
+                    .map(|(k, x)| (k.clone(), Self::rewrite(x, ids, paths)))
                     .collect(),
             ),
             other => other.clone(),
@@ -176,12 +181,55 @@ impl Map {
     }
 
     fn host(&self, v: &Value) -> Value {
-        Self::rewrite(v, &self.to_host, DEMO, &self.root)
+        Self::rewrite(v, &self.to_host, &|s| s.replace(DEMO, &self.root))
     }
 
     fn fixture(&self, v: &Value) -> Value {
-        Self::rewrite(v, &self.to_fixture, &self.root, DEMO)
+        Self::rewrite(v, &self.to_fixture, &|s| self.recorded.text(s))
     }
+}
+
+/// What a Windows host wrote (CI's log) reads as the recording made on a Mac.
+#[test]
+fn a_windows_hosts_paths_read_as_the_recordings() {
+    let root = r"C:\Users\runneradmin\AppData\Local\Temp\low-bridge-golden-sidebar-2128";
+    let shown = r"~/AppData\Local\Temp\low-bridge-golden-sidebar-2128";
+    let r = Recorded::with(vec![root.into(), shown.into()], DEMO, true);
+    for (host, recorded) in [
+        (format!(r"{root}\.cache/low"), "/Users/demo/.cache/low"),
+        (
+            format!(r"{root}\code\parsekit"),
+            "/Users/demo/code/parsekit",
+        ),
+        (
+            format!(r"{shown}\.config/low\config.toml"),
+            "/Users/demo/.config/low/config.toml",
+        ),
+        (
+            format!(
+                "invalid config in {root}\\.config\\low\\config.toml: TOML parse error at line 4\n  |\n4 | theme = low-dark\n"
+            ),
+            "invalid config in /Users/demo/.config/low/config.toml: TOML parse error at line 4\n  |\n4 | theme = low-dark\n",
+        ),
+        (
+            format!(r#"path = "{root}\models\a.gguf" and `{root}\b`"#),
+            r#"path = "/Users/demo/models/a.gguf" and `/Users/demo/b`"#,
+        ),
+    ] {
+        assert_eq!(r.text(&host), recorded);
+    }
+    // Elsewhere a backslash is part of a name, and stays.
+    let unix = Recorded::with(vec!["/tmp/low-bridge-x".into()], DEMO, false);
+    assert_eq!(unix.text(r"/tmp/low-bridge-x/a\b"), r"/Users/demo/a\b");
+}
+
+/// A Windows path in the config.toml a test writes reads back as it is.
+#[test]
+fn a_windows_path_is_a_toml_string() {
+    let path = r"C:\Users\runneradmin\AppData\Local\Temp\low\models\a.gguf";
+    let text = format!("path = {}\n", common::toml_str(Path::new(path)));
+    let doc: toml::Table = toml::from_str(&text).unwrap();
+    assert_eq!(doc["path"].as_str(), Some(path), "{text}");
 }
 
 /// `pid 4242` and `pid 1` read the same.
@@ -1527,6 +1575,7 @@ fn bridge(home: &Home, store: Arc<MemoryKeyStore>, hub: Option<&FakeHub>) -> Cli
 }
 
 /// config.toml as `settings.jsonl` reads it, with comments the edits must keep.
+/// `MODEL_FILE` is the model's file in the home's models folder, as a TOML string.
 const SETTINGS: &str = r#"# LOW configuration.
 default_model = "local/granite-4.2-3b"
 
@@ -1537,7 +1586,7 @@ api_key_env = "OPENROUTER_API_KEY"
 
 [[local.models]]
 id = "granite-4.2-3b"
-path = "MODELS/granite-4.2-3b-Q4_K_M.gguf"
+path = MODEL_FILE
 source = "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/5f0e2d1/granite-4.2-3b-Q4_K_M.gguf"
 read_tps = 412.5
 gen_tps = 46.7
@@ -1554,10 +1603,10 @@ async fn settings() {
     key_env();
     let home = Home::like_a_mac("golden-settings");
     let mut map = Map::new(&home.root);
-    let models = home.paths.models_dir().display().to_string();
+    let model = home.paths.models_dir().join("granite-4.2-3b-Q4_K_M.gguf");
     home.write(
         ".config/low/config.toml",
-        &SETTINGS.replace("MODELS", &models),
+        &SETTINGS.replace("MODEL_FILE", &common::toml_str(&model)),
     );
     home.write(
         ".config/low/themes/sunset.toml",

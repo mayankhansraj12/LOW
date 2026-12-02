@@ -5,12 +5,13 @@
 //!
 //! The fixture's requests are sent in order with its folder turned into one under a
 //! temporary home, and the host's replies and notifications are compared with the
-//! fixture's after turning back the project id (a hash of the real path) and the path, and
-//! leaving out `last_opened` (the time the test runs).
+//! fixture's after turning back the project id (a hash of the real path) and the path (as
+//! the recording on a Mac writes it, [`Recorded`]), and leaving out `last_opened` (the time
+//! the test runs).
 
 mod common;
 
-use common::{Client, Home};
+use common::{Client, Home, Recorded};
 use low_bridge::MockScript;
 use serde_json::Value;
 use std::time::Duration;
@@ -54,6 +55,7 @@ fn turned(v: &Value, swaps: &[(&str, &str)]) -> Value {
 async fn trust_jsonl_replays_against_the_host() {
     let home = Home::like_a_mac("trust-fixture");
     let root = home.root.to_string_lossy().into_owned();
+    let recorded = Recorded::new(&home.root, DEMO);
     let website = home.folder("code/website");
     home.write(
         "code/website/.low/settings.toml",
@@ -79,8 +81,8 @@ async fn trust_jsonl_replays_against_the_host() {
                 if host_id.is_empty() {
                     host_id = got["result"]["id"].as_str().unwrap_or_default().into();
                 }
-                let back = [(root.as_str(), DEMO), (host_id.as_str(), FIXTURE_ID)];
-                let (want, got) = (turned(msg, &[]), turned(&got, &back));
+                let back = [(host_id.as_str(), FIXTURE_ID)];
+                let (want, got) = (turned(msg, &[]), turned(&recorded.value(&got), &back));
                 if want != got {
                     problems.push(format!("reply {id}:\n  fixture {want}\n  host    {got}"));
                 }

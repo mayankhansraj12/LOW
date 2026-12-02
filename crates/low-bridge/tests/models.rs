@@ -415,8 +415,8 @@ async fn models_plan_answers_the_memory_for_a_context_from_the_header() {
     std::fs::write(
         &config,
         format!(
-            "[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n",
-            file.display()
+            "[[local.models]]\nid = \"tiny\"\npath = {}\n",
+            common::toml_str(&file)
         ),
     )
     .unwrap();

@@ -192,7 +192,18 @@ async fn two_thousand_deltas_arrive_as_at_most_thirty_updates_a_second() {
         times.len()
     );
     assert!(most <= 31, "{most} updates in one second");
-    assert!(times.len() < 200, "{} updates for 2000 deltas", times.len());
+    // And no more than that over the whole stream, however long it took: the mock's 1 ms
+    // pause is a few seconds of deltas on a Mac, and twenty on Windows, whose timer ticks
+    // every 15.6 ms.
+    let span = match (times.first(), times.last()) {
+        (Some(a), Some(b)) => (*b - *a).as_secs_f64(),
+        _ => 0.0,
+    };
+    assert!(
+        times.len() as f64 <= 31.0 * span + 3.0,
+        "{} updates for 2000 deltas over {span:.1} s",
+        times.len()
+    );
     // Nothing was lost on the way: the markdown source and the blocks are the host's.
     let text = c
         .ok("session.cell_text", json!({"id": id, "index": 1}))
