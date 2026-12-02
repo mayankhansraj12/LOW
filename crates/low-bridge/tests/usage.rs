@@ -246,9 +246,16 @@ fn seed(home: &Home, root: &str) -> String {
             i += 1;
             at_of(n) + i * 1000
         };
+        // The week's one turn (the fixture's `turns` of its first day): only the first
+        // day's records carry its number. Turns are counted per session within a month, so
+        // a number repeated on every day would count again after a month began in the week.
         let common = |at: i64| {
-            json!({"at_ms": at, "day": day, "project": project, "kind": "turn", "wall_ms": 9000,
-                   "session": "20261120-0900-weekly", "turn": 1})
+            let mut r = json!({"at_ms": at, "day": day, "project": project, "kind": "turn",
+                   "wall_ms": 9000, "session": "20261120-0900-weekly"});
+            if n == 6 {
+                r["turn"] = json!(1);
+            }
+            r
         };
         let with = |mut a: Value, b: Value| {
             for (k, v) in b.as_object().unwrap() {

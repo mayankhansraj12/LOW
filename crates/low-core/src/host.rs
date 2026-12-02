@@ -29,8 +29,9 @@ use crate::setup::Endpoints;
 use crate::wiring::{self, ModelRequest, SessionOptions, Target};
 use low_local::hf::Hub;
 use low_types::{
-    AppEvent, Event, JobId, JobSpec, Level, Op, OpenSession, Project, ProjectFlags, ProjectId,
-    STATUS_DETAIL_MAX, SessionId, SessionMeta, SessionStatus, StopReason, UnfinishedJob,
+    AgentCounts, AgentNode, AppEvent, Event, JobId, JobSpec, Level, Op, OpenSession, Project,
+    ProjectFlags, ProjectId, STATUS_DETAIL_MAX, SessionId, SessionMeta, SessionStatus, StopReason,
+    UnfinishedJob,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -264,6 +265,8 @@ struct Slot {
     status: SessionStatus,
     /// The words that go with `status` (see [`AppEvent::Status`]).
     detail: Option<String>,
+    /// Its running turn's sub-agents that have not ended (see [`AppEvent::Status`]).
+    agents: u32,
     /// Its model, as the local models hub sees it.
     models: Arc<HostModels>,
     /// Someone looks at it ([`Host::set_viewed`]).
@@ -449,9 +452,24 @@ struct Row {
     files: BTreeSet<String>,
     /// A compaction runs; `true` when inside a turn, which goes on after it.
     compaction: Option<bool>,
+    /// The running turn's sub-agents, by their newest node.
+    agents: Vec<AgentNode>,
+    /// The sub-agents' approvals that wait, oldest first: the request, the sub-agent's
+    /// `task` call and the title. While one waits the row needs approval, whatever the
+    /// other sub-agents do meanwhile.
+    asking: Vec<(low_types::RequestId, String, String)>,
 }
 
 impl Row {
+    /// The running turn's sub-agents that have not ended: [`AppEvent::Status`]'s `agents`.
+    fn live_agents(&self) -> u32 {
+        self.counts().live()
+    }
+
+    fn counts(&self) -> AgentCounts {
+        AgentCounts::of(self.agents.iter())
+    }
+
     /// While the model works on the prompt and has not said how far it read (a cloud model
     /// never does).
     fn waiting(&self) -> Option<String> {
@@ -548,6 +566,65 @@ impl Row {
         if let Event::TurnFinished { .. } = event {
             self.in_turn = false;
             self.tool = None;
+        }
+        self.with_agents(event, new, detail)
+    }
+
+    /// The status and words once the sub-agents and the waiting approvals are counted: a
+    /// request that waits keeps the row on it (another sub-agent's news does not hide it),
+    /// and while sub-agents work the words say how many ("3 sub-agents working"), so the
+    /// first of them to end does not say "Waiting for the model".
+    fn with_agents(
+        &mut self,
+        event: &Event,
+        new: SessionStatus,
+        detail: Option<String>,
+    ) -> (SessionStatus, Option<String>) {
+        use SessionStatus::*;
+        let was_live = self.live_agents();
+        let was_asking = !self.asking.is_empty();
+        match event {
+            Event::TurnStarted { .. } | Event::TurnFinished { .. } => {
+                self.agents.clear();
+                self.asking.clear();
+            }
+            Event::Agent(node) => {
+                if !node.status.is_live() {
+                    // An ended sub-agent asks nothing any more.
+                    self.asking.retain(|(_, call, _)| *call != node.call);
+                }
+                match self.agents.iter_mut().find(|n| n.call == node.call) {
+                    Some(n) => *n = node.clone(),
+                    None => self.agents.push(node.clone()),
+                }
+            }
+            Event::ApprovalRequested(r) if r.agent.is_some() => {
+                self.asking.push((r.id, r.call.id.clone(), r.title.clone()));
+            }
+            Event::ApprovalDecided { request, .. } => {
+                self.asking.retain(|(id, _, _)| id != request);
+            }
+            _ => {}
+        }
+        if let Some((_, _, title)) = self.asking.first()
+            && matches!(new, Running | NeedsApproval)
+        {
+            return (NeedsApproval, clip(title));
+        }
+        // The last sub-agent that asked ended without an answer: the others go on.
+        let unasked =
+            new == NeedsApproval && was_asking && !matches!(event, Event::ApprovalRequested(_));
+        let new = if unasked { Running } else { new };
+        if new != Running {
+            return (new, detail);
+        }
+        let counts = self.counts();
+        if counts.live() > 0 {
+            return (new, counts.working_words().or(detail));
+        }
+        if unasked || (was_live > 0 && matches!(event, Event::Agent(_))) {
+            // The last of them ended: the parent's model goes on.
+            return (new, self.waiting());
         }
         (new, detail)
     }
@@ -1172,13 +1249,13 @@ impl Host {
                 if let Some((status, detail)) = next {
                     slot.status = status;
                     slot.detail = detail.clone();
-                    changed.push((id.clone(), status, detail));
+                    changed.push((id.clone(), status, detail, slot.agents));
                 }
             }
         }
-        for (id, status, detail) in changed {
+        for (id, status, detail, agents) in changed {
             self.emit(AppEvent::Status {
-                agents: 0,
+                agents,
                 id,
                 status,
                 detail,
@@ -2084,6 +2161,7 @@ impl Host {
                 engine: engine.clone(),
                 status,
                 detail: None,
+                agents: 0,
                 models: models.clone(),
                 viewed: false,
                 queued: false,
@@ -2093,6 +2171,7 @@ impl Host {
         );
         let row = Row {
             in_turn: snapshot.busy,
+            agents: snapshot.agents.iter().map(|a| a.node.clone()).collect(),
             ..Row::default()
         };
         self.watch(id.clone(), project.id.clone(), row, rx);
@@ -2296,6 +2375,7 @@ impl Host {
                         s => s,
                     };
                     let (mut status, mut detail) = row.next(&ev, current, slot.detail.as_deref());
+                    let agents = row.live_agents();
                     if slot.queued && status == SessionStatus::Running {
                         status = SessionStatus::Queued;
                         detail = slot.models.local().map(|m| format!("Queued for {m}"));
@@ -2304,17 +2384,18 @@ impl Host {
                         // After a while waiting on its user, its model may be lent.
                         slot.models.waiting_on_user(status.needs_user());
                     }
-                    if status != slot.status || detail != slot.detail {
+                    if status != slot.status || detail != slot.detail || agents != slot.agents {
                         slot.status = status;
                         slot.detail = detail.clone();
-                        Some((status, detail))
+                        slot.agents = agents;
+                        Some((status, detail, agents))
                     } else {
                         None
                     }
                 };
-                if let Some((status, detail)) = changed {
+                if let Some((status, detail, agents)) = changed {
                     host.emit(AppEvent::Status {
-                        agents: 0,
+                        agents,
                         id: id.clone(),
                         status,
                         detail,
@@ -3054,6 +3135,112 @@ mod tests {
         let (host, _rx) = Host::start(cfg);
         assert_eq!(host.hibernate_after(), Duration::from_secs(7));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sub_agents_say_how_many_work_and_a_request_of_theirs_keeps_the_row_waiting() {
+        use SessionStatus::*;
+        use low_types::AgentStatus;
+        let node = |call: &str, status: AgentStatus| {
+            let mut n = low_types::AgentNode::queued(call, 1, format!("Task {call}"));
+            n.status = status;
+            Event::Agent(n)
+        };
+        let task = |call: &str| Event::ToolStarted {
+            call: call.into(),
+            name: "task".into(),
+            title: format!("task {call}"),
+            label: None,
+        };
+        let ended = |call: &str| Event::ToolFinished {
+            call: call.into(),
+            summary: Default::default(),
+        };
+        let output = |call: &str| Event::ToolOutput {
+            call: call.into(),
+            chunk: "grep parse src\n".into(),
+        };
+        let relayed = |id: u64, call: &str, title: &str| {
+            Event::ApprovalRequested(low_types::ApprovalRequest {
+                id: low_types::RequestId(id),
+                call: low_types::ToolCall {
+                    id: call.into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({}),
+                },
+                kind: low_types::ToolKind::Execute,
+                title: title.into(),
+                label: None,
+                preview: None,
+                preview_kind: low_types::PreviewKind::Command,
+                risk: Vec::new(),
+                suggested_rule: None,
+                scopes: Vec::new(),
+                rules: Vec::new(),
+                why: None,
+                agent: Some(format!("Task {call}")),
+            })
+        };
+        let decided = |id: u64, call: &str| Event::ApprovalDecided {
+            request: low_types::RequestId(id),
+            call: call.into(),
+            allowed: true,
+        };
+        let mut row = Row::default();
+        let mut now = (Idle, None);
+        let mut counts = Vec::new();
+        let mut got = Vec::new();
+        for e in [
+            Event::TurnStarted { turn: 1 },
+            task("t1"),
+            task("t2"),
+            task("t3"),
+            node("t1", AgentStatus::Running),
+            node("t2", AgentStatus::Running),
+            node("t3", AgentStatus::Queued),
+            output("t1"),
+            relayed(7, "t2", "bash cargo test lexer"),
+            // Another sub-agent's news does not hide the request that waits.
+            output("t1"),
+            node("t1", AgentStatus::Done),
+            ended("t1"),
+            node("t3", AgentStatus::Running),
+            decided(7, "t2"),
+            relayed(8, "t3", "bash rm -rf target"),
+            // It ends (stopped) while it asks: nothing waits any more.
+            node("t3", AgentStatus::Stopped),
+            ended("t3"),
+            node("t2", AgentStatus::Done),
+            ended("t2"),
+            Event::TurnFinished {
+                reason: StopReason::EndTurn,
+                stats: Default::default(),
+            },
+        ] {
+            got.extend(changes(&mut row, &mut now, [e]));
+            counts.push(row.live_agents());
+        }
+        assert_eq!(
+            got,
+            [
+                said(Running, "Waiting for the model"),
+                said(Running, "Running task t1"),
+                said(Running, "Running task t2"),
+                said(Running, "Running task t3"),
+                said(Running, "1 sub-agent working"),
+                said(Running, "2 sub-agents working"),
+                said(NeedsApproval, "bash cargo test lexer"),
+                said(Running, "2 sub-agents working"),
+                said(NeedsApproval, "bash rm -rf target"),
+                said(Running, "1 sub-agent working"),
+                said(Running, "Waiting for the model"),
+                (Finished, None),
+            ]
+        );
+        assert_eq!(
+            counts,
+            [0, 0, 0, 0, 1, 2, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1, 1, 0, 0, 0]
+        );
     }
 
     #[test]

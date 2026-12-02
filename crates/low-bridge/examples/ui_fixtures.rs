@@ -28,6 +28,10 @@
 //! - live-search (`live-search.jsonl`, not a mockup screen): the same with
 //!   `low_view::fixtures::live_search_session()`, the turn still running its second search,
 //!   for the captures of a live search row.
+//! - agents (`agents.jsonl`, `Screen::Agents`, paused until its outline is proved): the
+//!   workspace screen with the session's sub-agents (`agents` in its attach answer, each
+//!   with its `task` cell), then `session.agent` of each one that has steps, as the host
+//!   answers it while they run.
 //! - attach (`attach.jsonl`, `Screen::Attach`, paused until its outline is proved): the
 //!   workspace screen with `low_view::fixtures::attach_session()` attached, a message with
 //!   two images and a PDF, then the tray the app stages and plans: `attach.stage` of a
@@ -40,8 +44,8 @@
 //! size is `Screen::size`.
 
 use low_bridge::wire::{
-    self, Block, BlockKind, Cell, CellKind, ChangedFile, DiffKind, DiffLine, PendingView,
-    ProjectList, SessionList, SessionRow, SessionState, Span, Status,
+    self, AgentDetail, AgentView, Block, BlockKind, Cell, CellKind, ChangedFile, DiffKind,
+    DiffLine, PendingView, ProjectList, SessionList, SessionRow, SessionState, Span, Status,
 };
 use low_types::{AppEvent, Pending, SessionId, SessionStatus};
 use low_view::fixtures::{self, Screen};
@@ -244,7 +248,8 @@ fn diff_lines(unified: &str) -> Vec<DiffLine> {
 fn pending(p: &Pending) -> PendingView {
     match p {
         Pending::Approval(r) => PendingView::Approval {
-            call: None,
+            // A sub-agent's request carries its parent's `task` call.
+            call: r.agent.as_ref().map(|_| r.call.id.clone()),
             id: r.id,
             title: r.title.clone(),
             label: r.label.clone(),
@@ -277,7 +282,21 @@ fn attached(s: &AppState) -> SessionState {
         vs::Phase::Waiting => (wire::Phase::Waiting, None),
     };
     SessionState {
-        agents: Vec::new(),
+        agents: s
+            .agents
+            .iter()
+            .map(|e| AgentView {
+                node: e.node.clone(),
+                cell: e
+                    .cell
+                    .or_else(|| {
+                        s.cells.iter().position(|c| {
+                            c.kind == vs::CellKind::Tool && c.call.as_deref() == Some(&e.node.call)
+                        })
+                    })
+                    .map(|i| i as u32),
+            })
+            .collect(),
         id: s.session.id.clone(),
         seq: 0,
         title: s.session.title.clone(),
@@ -495,6 +514,24 @@ fn lines_of(screen: Screen, session: Option<AppState>) -> Vec<Value> {
             json!({"id": sid, "path": "src/lexer.rs"}),
             json!({"path": "src/lexer.rs", "lines": diff_lines(fixtures::LEXER_DIFF)}),
         );
+        if screen == Screen::Agents {
+            // The Agents tab asks for each sub-agent it shows with its steps.
+            for e in session.agents.iter().filter(|e| !e.steps.is_empty()) {
+                let detail = AgentDetail {
+                    call: e.node.call.clone(),
+                    prompt: e.prompt.clone(),
+                    steps: e.steps.clone(),
+                    earlier: 0,
+                    missing: false,
+                };
+                ask(
+                    &mut out,
+                    "session.agent",
+                    json!({"id": sid, "call": e.node.call}),
+                    value(&detail),
+                );
+            }
+        }
         if screen == Screen::Terminal {
             ask(
                 &mut out,
@@ -589,9 +626,6 @@ fn text(screen: Screen) -> String {
     text_of(lines(screen))
 }
 
-/// `screens/attach.jsonl`: the attach screen (`Screen::Attach`).
-pub const ATTACH: &str = "attach";
-
 /// `screens/search.jsonl`: the workspace screen with the search step's session.
 fn search_text() -> String {
     text_of(lines_of(
@@ -640,8 +674,10 @@ fn files(dir: &Path) -> Vec<(PathBuf, String)> {
             Some(fixtures::live_search_session()),
         )),
     ));
-    if !Screen::ALL.contains(&Screen::Attach) {
-        out.push((dir.join(format!("{ATTACH}.jsonl")), text(Screen::Attach)));
+    for screen in [Screen::Attach, Screen::Agents] {
+        if !Screen::ALL.contains(&screen) {
+            out.push((dir.join(format!("{}.jsonl", screen.name())), text(screen)));
+        }
     }
     out
 }

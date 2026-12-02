@@ -49,10 +49,10 @@ use crate::mock::Mock;
 use crate::session_view::Views;
 use crate::stdio::{self, Events, Out};
 use crate::wire::{
-    self, AgentQuery, AttachParams, CellList, CellRef, CellText, CellsQuery, CommandInfo, Empty,
-    Envelope, ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams, HostPaths, KeyBinding,
-    Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
-    SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
+    self, AgentDetail, AgentQuery, AttachParams, CellList, CellRef, CellText, CellsQuery,
+    CommandInfo, Empty, Envelope, ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams,
+    HostPaths, KeyBinding, Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError,
+    SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
 use crate::{
     BridgeConfig, attach, changes, diagnostics, harness, jobs, local_ops, mcp, permissions,
@@ -811,16 +811,49 @@ impl Ctx {
         Reply::empty()
     }
 
-    /// `session.agent`. Seam (PA-S): no session has a sub-agent node yet, so every call is
-    /// no sub-agent; PA-HOST answers from the host's steps and the sub-agent's log.
-    fn agent(&self, q: &AgentQuery) -> Reply {
+    /// `session.agent`: one sub-agent in full. Its steps as this process saw them while it
+    /// ran; for one that ran before (a resumed session), its own log read off the reader's
+    /// thread; `missing` when that log is gone.
+    async fn agent(&self, q: &AgentQuery) -> Reply {
         if self.host.engine(&q.id).is_none() {
             return unknown_session(&q.id);
         }
-        Reply::err(RpcError::bad_params(format!(
-            "session.agent: {} is no sub-agent of this session",
-            q.call
-        )))
+        let found = match self.views.agent(&q.id, &q.call).await {
+            None => return not_attached(&q.id),
+            Some(None) => {
+                return Reply::err(RpcError::bad_params(format!(
+                    "session.agent: {} is no sub-agent of this session",
+                    q.call
+                )));
+            }
+            Some(Some(found)) => found,
+        };
+        let mut detail = AgentDetail {
+            call: q.call.clone(),
+            prompt: found.prompt,
+            steps: Vec::new(),
+            earlier: 0,
+            missing: false,
+        };
+        match (found.steps, found.node.log) {
+            (Some(steps), _) => detail.steps = steps,
+            (None, None) => detail.missing = true,
+            (None, Some(log)) => {
+                let read = tokio::task::spawn_blocking(move || {
+                    low_core::subagent::read_trace(std::path::Path::new(&log))
+                })
+                .await;
+                match read {
+                    Ok(Ok(trace)) => {
+                        detail.steps = trace.steps;
+                        detail.earlier = trace.earlier;
+                    }
+                    // Gone, or not readable: no steps can be shown.
+                    Ok(Err(_)) | Err(_) => detail.missing = true,
+                }
+            }
+        }
+        Reply::ok(&detail)
     }
 
     fn seen(&self, id: &SessionId) -> Reply {
@@ -985,7 +1018,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionSend(p) => ctx.send(p),
         R::SessionOp(p) => ctx.op(p),
         R::SessionSeen(p) => ctx.seen(&p.id),
-        R::SessionAgent(q) => ctx.agent(q),
+        R::SessionAgent(q) => ctx.agent(q).await,
         R::CompleteFiles(q) => ctx.complete(q).await,
 
         R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {

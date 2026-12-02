@@ -28,7 +28,7 @@
 //! that is not listed opens with the defaults.
 //!
 //! Every other line is one model reply, used in order by every session's requests (a JSON
-//! string is short for `{"text": ...}`):
+//! string is short for `{"text": ...}`; a reply with `for` waits for its own request):
 //!
 //! ```text
 //! {"thinking": "Let me look.", "text": "Hello **there**."}
@@ -51,6 +51,7 @@
 //! | `error` | The request fails with this message. |
 //! | `stop` | The stop reason: `end_turn` (default), `tool_use` (default with tools), `max_tokens`, `refusal`, `pause_turn`, or any other text. |
 //! | `repeat` | This reply answers every request from here on. |
+//! | `for` | Only a request whose first user message contains this text takes the reply (a sub-agent's prompt: several sub-agents running at once each take their own replies, in order). Requests that match no `for` take the replies without one, in order. |
 //!
 //! When the replies run out, a request fails with "the mock script has no more replies".
 
@@ -150,6 +151,8 @@ pub struct MockReply {
     pub error: Option<String>,
     pub stop: Option<String>,
     pub repeat: bool,
+    /// Taken only by a request whose first user message contains this.
+    pub for_: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -197,6 +200,13 @@ impl MockReply {
 
     pub fn with_thinking(mut self, thinking: impl Into<String>) -> Self {
         self.thinking = vec![thinking.into()];
+        self
+    }
+
+    /// Only for a request whose first user message contains `needle` (a sub-agent's
+    /// prompt).
+    pub fn for_prompt(mut self, needle: impl Into<String>) -> Self {
+        self.for_ = Some(needle.into());
         self
     }
 
@@ -251,6 +261,8 @@ struct ReplyLine {
     stop: Option<String>,
     #[serde(default)]
     repeat: bool,
+    #[serde(default, rename = "for")]
+    for_: Option<String>,
 }
 
 impl From<ReplyLine> for MockReply {
@@ -269,6 +281,7 @@ impl From<ReplyLine> for MockReply {
             error: l.error,
             stop: l.stop,
             repeat: l.repeat,
+            for_: l.for_,
         }
     }
 }
@@ -593,9 +606,15 @@ impl Provider for Scripted {
     ) -> Result<EventStream, ProviderError> {
         let reply = {
             let mut q = self.replies.lock().unwrap();
-            match q.front() {
-                Some(r) if r.repeat => r.clone(),
-                Some(_) => q.pop_front().expect("a reply"),
+            // Its own reply first (`for`), else the next without one.
+            let first = first_user_text(&req);
+            let at = q
+                .iter()
+                .position(|r| r.for_.as_deref().is_some_and(|n| first.contains(n)))
+                .or_else(|| q.iter().position(|r| r.for_.is_none()));
+            match at {
+                Some(i) if q[i].repeat => q[i].clone(),
+                Some(i) => q.remove(i).expect("a reply"),
                 None => {
                     return Err(ProviderError::Other(
                         "the mock script has no more replies".into(),
@@ -635,6 +654,24 @@ fn rough_tokens(req: &ChatRequest) -> u64 {
             .map(|m| serde_json::to_string(m).map_or(0, |s| s.len()))
             .sum::<usize>();
     (bytes / 4) as u64
+}
+
+/// The text of the request's first user message (a sub-agent's: its prompt).
+fn first_user_text(req: &ChatRequest) -> String {
+    req.messages
+        .iter()
+        .find(|m| m.role == Role::User)
+        .map(|m| {
+            m.content
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
 }
 
 fn last_user_text(req: &ChatRequest) -> String {
@@ -968,6 +1005,55 @@ mod tests {
             matches!(last, Some(Err(ProviderError::Cancelled))),
             "{last:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_reply_for_a_prompt_answers_only_the_request_that_has_it() {
+        let s = MockScript::parse(
+            r#"
+{"text": "child one", "for": "Find the lexer"}
+"parent"
+{"text": "child two", "for": "Read the docs"}
+"parent again"
+"#,
+        )
+        .unwrap();
+        assert_eq!(s.replies[0].for_.as_deref(), Some("Find the lexer"));
+        assert_eq!(s.replies[1].for_, None);
+        let p = Scripted {
+            replies: Mutex::new(s.replies.into()),
+            calls: AtomicU64::new(0),
+            listed: Vec::new(),
+        };
+        let ask = |text: &str| {
+            let mut messages = vec![low_types::Message::user_text(text)];
+            // A later user message does not choose.
+            messages.push(low_types::Message::user_text("Find the lexer"));
+            ChatRequest::simple("m", messages)
+        };
+        let mut got = Vec::new();
+        for first in [
+            "Read the docs, then say what they say",
+            "hello",
+            "Find the lexer in src",
+            "hello",
+        ] {
+            let s = p
+                .stream(ask(first), CancellationToken::new())
+                .await
+                .unwrap();
+            let (msg, _, _, _) = low_providers::collect(s).await.unwrap();
+            got.push(msg.text());
+        }
+        assert_eq!(got, ["child two", "parent", "child one", "parent again"]);
+        // Only replies with a `for` are left: a request that has none fails.
+        let p = Scripted {
+            replies: Mutex::new(vec![MockReply::text("x").for_prompt("needle")].into()),
+            calls: AtomicU64::new(0),
+            listed: Vec::new(),
+        };
+        let e = p.stream(ask("hello"), CancellationToken::new()).await;
+        assert!(e.is_err());
     }
 
     #[test]

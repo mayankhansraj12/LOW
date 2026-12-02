@@ -18,23 +18,28 @@
 //! - the local server's status, which `AppState` does not keep: `server` once it is ready
 //!   (gone when it stops, or the session moves to another model), and `loading` with the
 //!   memory words while it loads;
-//! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`).
+//! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`);
+//! - the sub-agents (plan-parallel-agents 3.5): each node with its `task` cell, sent when it
+//!   changed (`agents`), the steps that started or changed (`agent_steps`), the `task` call
+//!   an approval comes from (`call`), and one sub-agent in full for `session.agent`.
 
 use crate::md;
 use crate::patch::{self, Sent, len32};
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
-    self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, LoadingInfo, Notification,
-    PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL, Tok,
+    self, AgentSteps, AgentView, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine,
+    LoadingInfo, Notification, PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
+    Tok,
 };
 use low_core::attach::Store;
 use low_core::engine::EngineHandle;
 use low_types::{
-    BlobId, ContentBlock, Event, FileCard, FileChangeSummary, FileState, ItemId, Origin, Pending,
-    Pin, PreviewKind, QueuedMessage, RequestId, ServerEvent, ServerStatus, SessionId, Snapshot,
-    Todo, TranscriptItem,
+    AgentNode, AgentStep, BlobId, ContentBlock, Event, FileCard, FileChangeSummary, FileState,
+    ItemId, Origin, Pending, Pin, PreviewKind, QueuedMessage, RequestId, ServerEvent, ServerStatus,
+    SessionId, Snapshot, Todo, TranscriptItem,
 };
 use low_view::AppState;
+use low_view::agents::Trace;
 use low_view::state as vs;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -195,7 +200,8 @@ fn now_ms() -> i64 {
 pub(crate) fn pending_view(p: &Pending) -> PendingView {
     match p {
         Pending::Approval(r) => PendingView::Approval {
-            call: None,
+            // A sub-agent's request carries its parent's `task` call.
+            call: r.agent.as_ref().map(|_| r.call.id.clone()),
             id: r.id,
             title: r.title.clone(),
             label: r.label.clone(),
@@ -478,6 +484,35 @@ pub(crate) struct SessionView {
     cells_paused: bool,
     /// The attached files' store, for the cards' thumbnails and whether a file is gone.
     files: Option<Arc<Store>>,
+    /// The sub-agents' nodes as the client holds them.
+    sent_agents: Vec<AgentView>,
+    /// Each sub-agent's steps as the client holds them, by its `task` call.
+    sent_steps: HashMap<String, Vec<AgentStep>>,
+    /// The `task` calls' prompts, from the answers that made them.
+    prompts: HashMap<String, String>,
+}
+
+/// One sub-agent as the view holds it, for `session.agent`.
+#[derive(Clone, Debug)]
+pub(crate) struct AgentFound {
+    pub node: AgentNode,
+    pub prompt: Option<String>,
+    /// Its steps, when this process saw them (it runs, or ran, here); `None` when they are
+    /// to be read from its log.
+    pub steps: Option<Vec<AgentStep>>,
+}
+
+/// The `task` calls of an answer, with their prompts.
+fn task_prompts(item: &TranscriptItem) -> impl Iterator<Item = (String, String)> + '_ {
+    item.message.content.iter().filter_map(|b| match b {
+        ContentBlock::ToolUse {
+            id, name, input, ..
+        } if name == "task" => input
+            .get("prompt")
+            .and_then(|p| p.as_str())
+            .map(|p| (id.clone(), p.to_string())),
+        _ => None,
+    })
 }
 
 impl SessionView {
@@ -523,6 +558,14 @@ impl SessionView {
             deferred: None,
             cells_paused: false,
             files,
+            sent_agents: Vec::new(),
+            sent_steps: HashMap::new(),
+            prompts: snap
+                .items
+                .iter()
+                .filter(|i| i.origin == Origin::Assistant)
+                .flat_map(task_prompts)
+                .collect(),
             state,
         };
         view.sync_overlay();
@@ -547,8 +590,17 @@ impl SessionView {
             }
         }
         view.sent_status = view.status();
+        // The client asks for a sub-agent's steps (`session.agent`) and applies the
+        // changes after this on top.
+        view.sent_agents = view.agent_views();
+        view.sent_steps = view
+            .state
+            .agents
+            .iter()
+            .map(|e| (e.node.call.clone(), e.steps.clone()))
+            .collect();
         let attached = SessionState {
-            agents: Vec::new(),
+            agents: view.sent_agents.clone(),
             id: view.id.clone(),
             seq: 0,
             title: view.state.session.title.clone(),
@@ -634,6 +686,9 @@ impl SessionView {
             }
             Event::RewindPreview { to, files } => {
                 self.rewind_preview = Some((*to, files.clone()));
+            }
+            Event::ItemCommitted(item) if item.origin == Origin::Assistant => {
+                self.prompts.extend(task_prompts(item));
             }
             _ => {}
         }
@@ -915,6 +970,7 @@ impl SessionView {
                 to,
                 files: files.iter().map(changed_file).collect(),
             });
+        let (agents, agent_steps) = self.agent_changes();
         if truncate.is_none()
             && patches.is_empty()
             && status.is_none()
@@ -924,13 +980,15 @@ impl SessionView {
             && pins.is_none()
             && queued.is_none()
             && rewind_preview.is_none()
+            && agents.is_none()
+            && agent_steps.is_none()
         {
             return None;
         }
         self.seq += 1;
         Some(SessionUpdate {
-            agent_steps: None,
-            agents: None,
+            agent_steps,
+            agents,
             id: self.id.clone(),
             seq: self.seq,
             truncate,
@@ -942,6 +1000,78 @@ impl SessionView {
             pins,
             queued,
             rewind_preview,
+        })
+    }
+
+    /// Every sub-agent of the session in wire form, in order, each with its `task` cell.
+    fn agent_views(&self) -> Vec<AgentView> {
+        self.state
+            .agents
+            .iter()
+            .map(|e| AgentView {
+                node: e.node.clone(),
+                cell: e
+                    .cell
+                    .or_else(|| {
+                        self.state.cells.iter().position(|c| {
+                            c.kind == vs::CellKind::Tool && c.call.as_deref() == Some(&e.node.call)
+                        })
+                    })
+                    .map(len_u32),
+            })
+            .collect()
+    }
+
+    /// The nodes that changed since the last update, and the steps that started or
+    /// changed; `None` for each when nothing did.
+    fn agent_changes(&mut self) -> (Option<Vec<AgentView>>, Option<Vec<AgentSteps>>) {
+        if self.state.agents.is_empty() && self.sent_agents.is_empty() {
+            return (None, None);
+        }
+        let views = self.agent_views();
+        let nodes: Vec<AgentView> = views
+            .iter()
+            .filter(|v| !self.sent_agents.contains(v))
+            .cloned()
+            .collect();
+        self.sent_agents = views;
+        let mut steps = Vec::new();
+        for e in self.state.agents.iter() {
+            let sent = self.sent_steps.entry(e.node.call.clone()).or_default();
+            let changed: Vec<AgentStep> = e
+                .steps
+                .iter()
+                .filter(|s| !sent.contains(s))
+                .cloned()
+                .collect();
+            if !changed.is_empty() {
+                sent.clone_from(&e.steps);
+                steps.push(AgentSteps {
+                    call: e.node.call.clone(),
+                    steps: changed,
+                });
+            }
+        }
+        // A rewind or `/clear` dropped some: the client drops them with the cells.
+        let agents = &self.state.agents;
+        self.sent_steps.retain(|call, _| agents.get(call).is_some());
+        (
+            (!nodes.is_empty()).then_some(nodes),
+            (!steps.is_empty()).then_some(steps),
+        )
+    }
+
+    /// The sub-agent of the `task` call `call`, for `session.agent`; `None` when the
+    /// session has none of that call.
+    pub fn agent(&mut self, call: &str) -> Option<AgentFound> {
+        self.flush();
+        let e = self.state.agents.get(call)?;
+        // Seen here: what this process has of it, which grows with `agent_steps`.
+        let here = e.node.status.is_live() || e.trace == Trace::Live || !e.steps.is_empty();
+        Some(AgentFound {
+            node: e.node.clone(),
+            prompt: e.prompt.clone().or_else(|| self.prompts.get(call).cloned()),
+            steps: here.then(|| e.steps.clone()),
         })
     }
 
@@ -1116,6 +1246,10 @@ enum Cmd {
         index: u32,
         reply: oneshot::Sender<Option<String>>,
     },
+    Agent {
+        call: String,
+        reply: oneshot::Sender<Option<AgentFound>>,
+    },
     /// An approval (with whether it was allowed) or a question was answered.
     Answered(RequestId, Option<bool>),
     /// The store no longer has this file.
@@ -1237,6 +1371,19 @@ impl Views {
         wait.await.ok()
     }
 
+    /// `None` when the session is not attached; `Some(None)` when it has no sub-agent of
+    /// the `task` call `call`.
+    pub async fn agent(&self, id: &SessionId, call: &str) -> Option<Option<AgentFound>> {
+        let tx = self.sender(id)?;
+        let (reply, wait) = oneshot::channel();
+        tx.send(Cmd::Agent {
+            call: call.to_string(),
+            reply,
+        })
+        .ok()?;
+        wait.await.ok()
+    }
+
     /// The user answered `request`: drop it from `pending` now rather than when the engine
     /// moves on.
     pub fn answered(&self, id: &SessionId, request: RequestId) {
@@ -1339,6 +1486,9 @@ impl ViewTask {
                     }
                     Some(Cmd::CellText { index, reply }) => {
                         let _ = reply.send(self.view.cell_text(index));
+                    }
+                    Some(Cmd::Agent { call, reply }) => {
+                        let _ = reply.send(self.view.agent(&call));
                     }
                     Some(Cmd::Answered(r, allowed)) => {
                         if self.view.answered(r, allowed) {
@@ -1805,5 +1955,144 @@ mod tests {
             vision: None,
         });
         assert!(server(&mut v).is_none());
+    }
+
+    #[test]
+    fn sub_agents_go_out_as_changed_nodes_and_steps_and_their_requests_name_the_call() {
+        use low_types::{AgentStatus, AgentStepState, ApprovalRequest, ToolCall};
+        let (mut v, attached) = SessionView::new(&snapshot(Vec::new()), 200);
+        assert!(attached.agents.is_empty());
+        let task = |id: &str, prompt: &str| ContentBlock::ToolUse {
+            id: id.into(),
+            name: "task".into(),
+            input: serde_json::json!({"description": "Find the lexer", "prompt": prompt}),
+            raw: None,
+        };
+        v.apply(&Event::TurnStarted { turn: 1 });
+        v.apply(&Event::ItemCommitted(answer(
+            1,
+            vec![task("toolu_01", "Where is the lexer?")],
+            Vec::new(),
+        )));
+        v.apply(&Event::ToolStarted {
+            call: "toolu_01".into(),
+            name: "task".into(),
+            title: "task Find the lexer".into(),
+            label: None,
+        });
+        let cell = v
+            .state
+            .cells
+            .iter()
+            .position(|c| c.call.as_deref() == Some("toolu_01"))
+            .unwrap() as u32;
+        let _ = v.update();
+        let mut node = AgentNode::queued("toolu_01", 1, "Find the lexer");
+        node.status = AgentStatus::Running;
+        let step = |id: &str, state: AgentStepState| AgentStep {
+            id: id.into(),
+            title: format!("grep {id}"),
+            label: None,
+            state,
+            detail: None,
+            at_ms: 1,
+            elapsed_ms: None,
+        };
+        v.apply(&Event::Agent(node.clone()));
+        v.apply(&Event::AgentStep {
+            call: "toolu_01".into(),
+            step: step("a", AgentStepState::Running),
+        });
+        let u = v.update().expect("an update");
+        let agents = u.agents.expect("the new node");
+        assert_eq!(agents.len(), 1);
+        assert_eq!((&agents[0].node, agents[0].cell), (&node, Some(cell)));
+        let steps = u.agent_steps.expect("its step");
+        assert_eq!(steps[0].call, "toolu_01");
+        assert_eq!(steps[0].steps, [step("a", AgentStepState::Running)]);
+        // Nothing changed: nothing goes out.
+        assert!(v.update().is_none());
+
+        // A step ends and another starts: only those two; the node did not change.
+        v.apply(&Event::AgentStep {
+            call: "toolu_01".into(),
+            step: step("a", AgentStepState::Done),
+        });
+        v.apply(&Event::AgentStep {
+            call: "toolu_01".into(),
+            step: step("b", AgentStepState::Waiting),
+        });
+        // Its request names the `task` call; the session's own would not.
+        node.status = AgentStatus::Waiting;
+        node.pending = vec![RequestId(7)];
+        v.apply(&Event::Agent(node.clone()));
+        v.apply(&Event::ApprovalRequested(ApprovalRequest {
+            id: RequestId(7),
+            call: ToolCall {
+                id: "toolu_01".into(),
+                name: "bash".into(),
+                input: serde_json::json!({"command": "cargo test lexer"}),
+            },
+            kind: low_types::ToolKind::Execute,
+            title: "bash cargo test lexer".into(),
+            label: None,
+            preview: None,
+            preview_kind: PreviewKind::Command,
+            risk: Vec::new(),
+            suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
+            agent: Some("Find the lexer".into()),
+        }));
+        let u = v.update().expect("an update");
+        assert_eq!(u.agents.unwrap()[0].node.status, AgentStatus::Waiting);
+        assert_eq!(
+            u.agent_steps.unwrap()[0].steps,
+            [
+                step("a", AgentStepState::Done),
+                step("b", AgentStepState::Waiting)
+            ]
+        );
+        match &u.pending.unwrap()[0] {
+            PendingView::Approval { call, agent, .. } => {
+                assert_eq!(call.as_deref(), Some("toolu_01"));
+                assert_eq!(agent.as_deref(), Some("Find the lexer"));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // `session.agent`: what this process saw, with the prompt from the answer.
+        let found = v.agent("toolu_01").expect("a sub-agent");
+        assert_eq!(found.prompt.as_deref(), Some("Where is the lexer?"));
+        assert_eq!(
+            found.steps.unwrap(),
+            [
+                step("a", AgentStepState::Done),
+                step("b", AgentStepState::Waiting)
+            ]
+        );
+        assert!(v.agent("toolu_99").is_none());
+
+        // Attached again: the node comes with the state, its steps through
+        // `session.agent`, and only later changes in updates.
+        let mut snap = snapshot(Vec::new());
+        snap.agents = vec![low_types::AgentSnapshot {
+            node: node.clone(),
+            steps: vec![step("a", AgentStepState::Done)],
+        }];
+        let (mut v, attached) = SessionView::new(&snap, 200);
+        assert_eq!(attached.agents.len(), 1);
+        assert_eq!(attached.agents[0].node, node);
+        assert!(v.update().is_none());
+        // A finished node that this process never saw a step of reads its log.
+        let mut done = AgentNode::queued("toolu_02", 1, "Read the docs");
+        done.status = AgentStatus::Done;
+        done.log = Some("/nowhere/agents/x.jsonl".into());
+        v.apply(&Event::Agent(done));
+        assert!(v.agent("toolu_02").unwrap().steps.is_none());
+        let u = v.update().expect("the new node");
+        assert_eq!(u.agents.unwrap()[0].cell, None);
+        assert!(u.agent_steps.is_none());
     }
 }
