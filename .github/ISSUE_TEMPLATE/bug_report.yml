@@ -2,6 +2,11 @@ name: Bug report
 description: Something does not work as described.
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [existing issues](https://github.com/mayankhansraj12/LOW/issues) first.
+        A security problem goes through [Report a vulnerability](https://github.com/mayankhansraj12/LOW/security/advisories/new), not here.
   - type: textarea
     id: what
     attributes:
@@ -19,27 +24,60 @@ body:
         3. ...
     validations:
       required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      description: Where it happened. Pick all that apply.
+      multiple: true
+      options:
+        - Terminal interface (low)
+        - Headless (low -p)
+        - Mac app (LOW.app)
+        - Desktop app (low-app)
+        - The apps' terminal view
+        - Install script or low update
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. macOS 15.4 on Apple silicon, Ubuntu 24.04 x86_64, Windows 11
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
-      label: Version
-      description: Output of `low --version`.
+      label: LOW version
+      description: Output of `low --version` (in the apps, Settings › About).
     validations:
       required: true
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      description: As `provider/model`. For a local model, the llama.cpp build too (`llama-server --version`).
+      placeholder: e.g. local/bonsai-2.5-27b, anthropic/claude-opus-5-5, chatgpt/<model>
   - type: textarea
     id: doctor
     attributes:
       label: low doctor
-      description: Output of `low doctor` (it contains no keys, but check before posting).
+      description: Output of `low doctor`. It contains no keys, but it does show folder paths; check it before posting.
       render: text
-  - type: input
-    id: model
-    attributes:
-      label: Model and provider
-      placeholder: e.g. local/bonsai-2.5-27b, anthropic/claude-sonnet-5-5
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Run with `LOW_LOG=debug`; the log is in the state folder's `logs/low.log`. Remove anything private.
+      description: |
+        Run with `LOW_LOG=debug`; the log is in the state folder's `logs/low.log` (`~/.local/state/low/logs/` on macOS and Linux, `%LOCALAPPDATA%\low\state\logs\` on Windows).
+        **Privacy:** logs and sessions can contain your prompts, file contents, folder paths and user name. Remove anything private before posting, and never post keys or tokens.
       render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed keys, tokens and anything personal from what I posted.
+          required: true

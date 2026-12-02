@@ -1,216 +1,443 @@
-# LOW
+<div align="center">
 
-**An AI coding-agent app that runs well on low-end machines.**
+<img src="docs/assets/low-icon.png" width="112" height="112" alt="The LOW icon: two rounded bars, the lower one with a small light">
 
-LOW is a desktop app for working with AI coding agents, in the same family as Claude Code,
-Codex and OpenCode, built for computers that are not workstations: old laptops, 8–16 GB
-of RAM, weak or integrated GPUs. It runs local GGUF models through
-[llama.cpp](https://github.com/ggml-org/llama.cpp), and cloud models through the
-Anthropic, OpenAI and OpenAI-compatible APIs. Several sessions run side by side, each in
-its own project, and any of them can be shown as LOW's terminal interface instead of the
-chat view.
+<h1>LOW</h1>
 
-> **Status: early development, no release yet.** Everything below builds from source
-> today. Expect breaking changes until v0.1.0.
+<p><strong>A local-first AI agent harness for the terminal and the desktop,<br>
+built to run well on slow, low-end machines.</strong></p>
 
-## The app
+<p>
+<a href="https://github.com/mayankhansraj12/LOW/actions/workflows/ci.yml"><img src="https://github.com/mayankhansraj12/LOW/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/mayankhansraj12/LOW/releases"><img src="https://img.shields.io/github/v/release/mayankhansraj12/LOW?include_prereleases&sort=semver&label=release" alt="Latest release"></a>
+<a href="#licence"><img src="https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue" alt="Licence: MIT OR Apache-2.0"></a>
+<a href="docs/app.md#installing"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-555" alt="Platforms: macOS, Linux, Windows"></a>
+<a href="Cargo.toml"><img src="https://img.shields.io/badge/MSRV-1.96-dea584?logo=rust&logoColor=white" alt="Rust MSRV 1.96"></a>
+<a href="#privacy-and-safety"><img src="https://img.shields.io/badge/telemetry-none-2ea44f" alt="No telemetry"></a>
+</p>
 
-- **One window, many sessions.** A sidebar of projects and their sessions, each with its
-  state at a glance: working, needs your approval, asked a question, finished, failed.
-  LOW tells you when a session in the background needs you.
-- **A chat view made for agents.** Messages, reasoning, tool steps grouped and folded,
-  code with syntax colours and diffs with line numbers, file chips, and approvals as cards
-  in the conversation, answered with a click or a key.
-- **Any model, switched mid-session.** One model picker lists this computer's models,
-  your ChatGPT plan's, your API providers' and your servers', and switches the session's
-  model in place (`/model` does the same).
-- **One way of working, skills and forks.** LOW works the same for every task, code,
-  documents, data or research with cited sources, and a new session is ready to type in;
-  your own profiles are an advanced option ([docs/profiles.md](docs/profiles.md)).
-  Skills are folders of instructions the model
-  loads when a task matches ([docs/skills.md](docs/skills.md)). Every message and tool
-  result has a handle (`#6.3`) you can cite, copy or quote, and "Fork from here" carries a
-  conversation on in a new session that reuses its cache.
-- **Steer and show.** Send a message while a turn runs and it joins the running step
-  ("Send now"); attach pictures, PDFs, documents and spreadsheets, each sent in the
-  form the model reads best, with its cost shown first
-  ([docs/attachments.md](docs/attachments.md)).
-- **An optional terminal view.** Switch a session to Terminal (F2) and its chat area
-  becomes LOW's own terminal interface, live, mid-turn. The sidebar, header and inspector
-  stay where they are.
-- **An inspector beside the chat.** Every file the agent changed with its diff, review
-  marks and one-click revert; the plan; the context window and what fills it; the model
-  and its server. Rewind a conversation to any of your messages, files included.
-- **A local model manager.** LOW reads your machine, shows how each model would fit in
-  its memory (weights, KV cache, compute), downloads the file that suits it from Hugging
-  Face with resume and checksums, and starts and stops llama-server for you. A model loads
-  on a session's first message, not when the session opens; sessions that share it take
-  turns ("Queued for …"); Stop frees its memory at once.
-- **Clear about what went wrong.** A model that does not fit, a server that stopped, no
-  connection, a rejected key, a folder that moved, a config.toml with an error: each gets
-  a banner that says so and the buttons that fix it ("Use 32K", "Locate…", Reload).
-- **Command palette and keys.** Cmd+K (Ctrl+K on Windows and Linux) for everything;
-  every shortcut can be changed, in one `[keys]` table the terminal interface reads too,
-  and your own slash commands are Markdown files ([docs/keys.md](docs/keys.md)).
-- **Safe in a folder you just cloned.** A project's own settings and commands apply only
-  once you have said you trust the folder ([docs/trust.md](docs/trust.md)).
-- **Onboarding that ends in a working session.** Pick a local model, an API key or a
-  server you already run; LOW tests it before you start.
-- **Themes.** Dark, light, high-contrast and mono built in, and your own as a small TOML
-  file, shared with the terminal interface.
+<p>
+<a href="#install"><b>Install</b></a> ·
+<a href="#documentation"><b>Docs</b></a> ·
+<a href="CHANGELOG.md"><b>Changelog</b></a> ·
+<a href="CONTRIBUTING.md"><b>Contributing</b></a>
+</p>
 
-There are two builds of the same design:
+</div>
 
-| | |
-|---|---|
-| **macOS 14 and later** | A native SwiftUI app, `LOW.app` ([docs/mac-app.md](docs/mac-app.md)) |
-| **Windows, Linux, macOS 11–13** | `low-app`, written in Rust with egui |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-mac-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-mac-light.png">
+  <img src="docs/assets/hero-mac-dark.png" alt="The LOW Mac app: a session with four sub-agents at work, one waiting for approval to run cargo test, and the Agents tab showing their live tree" width="100%">
+</picture>
 
-Both talk to the same engine, so sessions, settings and models are shared, and the
-`low` command works alongside them.
+LOW is an AI agent that works in your project folder: it reads, edits, runs commands and
+searches, and asks before it does anything you have not allowed. It runs local GGUF
+models through [llama.cpp](https://github.com/ggml-org/llama.cpp), and Claude, OpenAI,
+your ChatGPT plan and any OpenAI-compatible server. It comes as a terminal interface
+(`low`), a native SwiftUI app for macOS, and a desktop app for Windows, Linux and macOS,
+all on one engine.
 
-## Why it is fast on slow hardware
+> [!NOTE]
+> **Status: pre-release.** There is no tagged release yet, so the one-line installers
+> and downloads below work from the first release. Until then, [build from
+> source](#build-from-source). Expect breaking changes before 1.0.
 
-On a low-end machine the slow part of an agent is not writing; it is **reading**. A local
-27B model may write at 12 tokens/s but read only about 120 tokens/s, so every file the
-agent opens costs seconds, and re-reading the conversation can cost minutes. LOW is built
-around that:
+## Why LOW
 
-- **Append-only context.** Requests only ever grow at the end, so the model's KV cache is
-  reused and old tokens are never read twice.
-- **Budgets sized to your hardware.** Tool output is capped by how long it takes *your*
-  model to read it; the rest is saved to a file the model can page through.
-- **Priced compaction.** LOW tells you what a summary will cost ("about 40 s to re-read")
-  before it happens.
-- **Automatic memory fit.** LOW reads a GGUF's metadata and picks the context size, KV
-  cache type and batch settings that fit your RAM and VRAM.
-- **A light app.** The window draws nothing while nothing changes, and streams at most 30
-  frames a second; measurements are in [docs/app-perf.md](docs/app-perf.md).
-
-## Accounts and providers
-
-- **Local models:** any GGUF your llama.cpp build can run, upstream or a fork.
-- **Claude:** with an Anthropic API key. Anthropic does not allow third-party apps to
-  offer claude.ai (Pro/Max) sign-in, so LOW does not.
-- **Your ChatGPT plan:** `low auth login chatgpt` (or **Continue with ChatGPT** in the
-  app) signs in through OpenAI's documented flow for open-source apps. Eligible requests
-  then use the usage included in your ChatGPT plan or credits balance; LOW is free and
-  adds no charge. Review usage at [ChatGPT settings](https://chatgpt.com/settings/usage).
-  Your sign-in, email and account id stay on this computer, in the keychain or a file
-  only you can read; see [ChatGPT plan](docs/config.md#chatgpt-plan).
-- **OpenAI and OpenRouter:** with an API key.
-- **Ollama, LM Studio, vLLM, a remote llama-server:** anything OpenAI-compatible.
-- LOW never reuses another app's credentials or pretends to be another client.
+- **Fast on slow hardware.** On a modest machine the slow part of an agent is reading,
+  not writing. Within a context epoch LOW only appends to a request, so llama-server's KV
+  cache and the providers' prompt caches keep hitting. It caps tool output by how long
+  *your* model takes to read it, and says what a compaction will cost before it runs
+  ([context](docs/context.md), [caching](docs/caching.md)).
+- **Local and cloud models in one picker.** LOW reads your machine, picks the context
+  size and KV cache type that fit your RAM and VRAM, downloads the right GGUF, and starts
+  and stops llama-server for you. Switch any session to a cloud model, and back, in place.
+- **Three interfaces, one engine.** The terminal interface, the Mac app and the desktop
+  app share sessions, settings, keys and models. `/app` hands a terminal session to the
+  app; the apps can show any session as the terminal interface.
+- **Safe by default.** Edits, and commands that are not read-only, ask first. An optional
+  OS sandbox, permission rules, workspace trust and a guard against working in your home
+  folder are built in ([privacy and safety](#privacy-and-safety)).
+- **Yours.** No telemetry and no account. Keys stay on your computer, and a usage history
+  you keep forever shows the tokens and cost of every request.
 
 ## Install
 
-**macOS and Linux:**
+**macOS and Linux**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell)**
 
 ```powershell
 irm https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.ps1 | iex
 ```
 
-Both install the terminal command `low` for your user, with no administrator rights:
-in `~/.local/bin` (on Windows `%LOCALAPPDATA%\Programs\low`, added to your user PATH).
-They download the latest release for your computer, check its SHA-256 against the
-release's `SHA256SUMS` and stop on any mismatch. Then run `low`. `low update` installs a
-newer release later; `install.sh --uninstall` (or `install.ps1 -Uninstall`) removes it,
-and your settings and sessions stay. Options, mirrors and proxies:
-[docs/install.md](docs/install.md).
+Available from the first release. Both install the terminal command `low` for your user,
+with no administrator rights, check it against the release's `SHA256SUMS`, and stop on any
+mismatch. Then run `low`. Later, `low update` installs a newer release in place.
 
-**Homebrew (soon):** `brew install mayankhansraj12/low/low`, and
-`brew install --cask mayankhansraj12/low/low-app` for the Mac app.
+<details>
+<summary><b>What the installers do, options and uninstalling</b></summary>
 
-**Download by hand:** each [release](https://github.com/mayankhansraj12/LOW/releases) has
-a disk image for macOS 14+ (`LOW-…-macos-universal.dmg`), archives with `low-app` and
-`low` for Windows, Linux and older macOS, terminal-only `low-lite-…` archives, installers
-(`.deb`, AppImage, `setup.exe`), and `SHA256SUMS`. Check a download before you open it:
+<br>
+
+- `low` goes to `~/.local/bin` (on Windows `%LOCALAPPDATA%\Programs\low`, added to your
+  user PATH). Your shell's startup files are left alone unless you set
+  `LOW_MODIFY_PATH=1`.
+- The download is the release's terminal-only `low-lite-…` archive for your system,
+  including a static build for Alpine and older Linux.
+- `low` is replaced atomically, so there is never a half-written one.
+- Options: `--version v0.2.0`, `--dir DIR`, `--app` (adds the `low-app` desktop app on
+  macOS and Linux), `--uninstall`. Pass them after `sh -s --`:
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh -s -- --dir ~/bin
+  ```
+
+- Uninstalling removes only the programs; your settings, keys, sessions and models stay.
+
+Proxies, mirrors and every option: [docs/install.md](docs/install.md).
+
+</details>
+
+<details>
+<summary><b>Homebrew (coming soon)</b></summary>
+
+<br>
+
+The formula and cask are ready in [`packaging/homebrew`](packaging/homebrew); the tap is
+not published yet. Once it is:
+
+```sh
+brew install mayankhansraj12/low/low                 # the terminal command
+brew install --cask mayankhansraj12/low/low-app      # LOW.app
+```
+
+</details>
+
+<details>
+<summary><b>The Mac app (.dmg) and the other downloads</b></summary>
+
+<br>
+
+Each [release](https://github.com/mayankhansraj12/LOW/releases) will carry:
+
+| System | Download |
+|---|---|
+| macOS 14 and later | `LOW-<tag>-macos-universal.dmg`: the native app, for Apple silicon and Intel |
+| macOS 11 to 13 | `low-<tag>-<arch>-apple-darwin.tar.gz`: `low-app` and `low` |
+| Windows 10 and 11 | `LOW-<tag>-windows-x64-setup.exe` (per-user installer), or a `.zip` |
+| Debian, Ubuntu | `LOW-<tag>-linux-<arch>.deb` |
+| Other Linux | `LOW-<tag>-linux-<arch>.AppImage`, or a `.tar.gz` |
+| Terminal only | `low-lite-<tag>-<target>.tar.gz` or `.zip` |
+
+> [!IMPORTANT]
+> The Mac app is **not yet signed with a Developer ID or notarized**. The first time you
+> open it, macOS says it cannot verify LOW: click Done, open System Settings › Privacy &
+> Security, and click **Open Anyway** next to the line about LOW. The Windows installer
+> is not signed either, so SmartScreen may warn about an unknown publisher. Details:
+> [docs/mac-app.md](docs/mac-app.md#signed-unsigned-and-what-users-see),
+> [docs/app.md](docs/app.md#installing).
+
+Check a download before you open it:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing        # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
-[The LOW app](docs/app.md) says how to install and start the desktop app on each system.
+</details>
 
-**Build from source** with Rust from [rustup.rs](https://rustup.rs) (the repository pins
-its toolchain):
+### Build from source
+
+With Rust from [rustup.rs](https://rustup.rs) (the repository pins its toolchain):
 
 ```sh
 git clone https://github.com/mayankhansraj12/LOW low && cd low
 
+cargo build --release -p low            # the low command and terminal interface
 cargo run --release -p low-app          # the desktop app (Windows, Linux, any macOS)
 cargo xtask bundle-mac --release        # dist/LOW.app, the native Mac app (needs Xcode)
-cargo build --release -p low            # the low command and terminal interface only
 ```
 
 On Linux the desktop app needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-libx11-dev`. Local models need llama.cpp's `llama-server` (`brew install llama.cpp`,
-`winget install llama.cpp`, or a release from the llama.cpp repository); LOW never
-downloads programs on its own.
+libx11-dev`.
 
-## The `low` command
+**Local models** also need llama.cpp's `llama-server`: `brew install llama.cpp`,
+`winget install llama.cpp`, or a release from the llama.cpp repository. LOW never
+downloads programs on its own. Cloud models need only a key or a sign-in.
 
-Everything the app does is also available in a terminal:
+## Quick start
 
 ```sh
-low setup                # first run: choose a local model or a cloud provider
-low                      # the terminal interface in the current project
-low app .                # open this folder in the app (the running one, or start it)
-low --profile writer     # advanced: run as a profile of your own (docs/profiles.md)
-low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
-low local catalog        # suggested models that fit this machine
-low local pull granite-4.2-8b                            # download the right file
-low local bench <id>     # measure a model's speeds (its id as `low local ls` shows it)
-low settings             # every setting, the model manager and usage, in the terminal
-low settings set context.warn_pct 60                     # or one setting, from a script
-low update               # install the latest release (--check only says if there is one)
+cd ~/code/my-project
+low                       # the terminal interface; on the first run it offers to set up a model
 ```
 
-In the terminal interface, `/model provider/model` switches the session's model, `/fork`
-copies the session so far into a new one, and `/app` hands the session over to the app.
-`/settings`, `/models` and `/usage` open Settings, the model manager and Usage in the
-terminal, with the apps' rows and words ([docs/tui.md](docs/tui.md#settings)).
+On the first run, `low` asks for a model (or run `low setup` any time): a local model
+sized for this machine, an API key, your ChatGPT plan, or a server you already run. Then
+type your first message, for example *"How is this project laid out, and how do I run
+its tests?"*. Edits and commands wait for your approval.
 
-Permission modes: `plan` (read-only), `ask` (the default: edits and commands ask first),
-`accept-edits`, and `auto`. Allow commands with `--allow 'bash(cargo test*)'` or in
-`[permissions]`. Project instructions go in `LOW.md` (or `AGENTS.md`) at the root of the
-repository.
+```sh
+low local catalog                      # suggested local models, and which fit this machine
+low local pull granite-4.2-8b          # download one, sized for your memory
+low app .                              # open this folder in the desktop app
+low -p "fix the failing test" --mode accept-edits     # one-shot, headless
+low settings                           # every setting, in the terminal
+```
+
+In a session, `/model` switches the model, `/settings`, `/models` and `/usage` open those
+screens, Shift+Tab cycles plan, ask and accept-edits, and `/app` moves the session to the
+desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project's root.
+
+## Features
+
+| Feature | What it does |
+|---|---|
+| **Parallel sub-agents** | The model hands self-contained jobs to read-only sub-agents, up to 4 at once by default, each with its own context. A live tree in the apps' Agents tab and the terminal's Ctrl+G screen; Stop one without stopping the turn. [agents.md](docs/agents.md) |
+| **Attachments** | Pictures, PDFs, Word, Excel, PowerPoint and text, sent in the form each model reads best, with the cost shown before you send. Readers run in a short-lived child process. [attachments.md](docs/attachments.md) |
+| **Live web search** | The provider's own search on Claude, and on your ChatGPT plan when you turn it on. Each search is a step in the transcript, with the cited pages under the answer. [config.md](docs/config.md#tools) |
+| **Review** | Every file the agent changed, hunk by hunk: Keep, Revert one hunk alone, or comment on a line and send the comments back. [ui-spec.md](docs/design/ui-spec.md#69-reviewing-and-reverting-changes) |
+| **Plans and to-dos** | Plan mode reads but never edits. The Plan tab shows the agent's to-do list, which you can edit, reorder or skip. [permissions.md](docs/permissions.md) |
+| **Local model manager** | Hardware probe, memory-fit planner, Hugging Face downloads with resume and checksums, llama-server started on first message and stopped for you. [local-models.md](docs/local-models.md) |
+| **Context management** | Append-only context epochs, tool output budgets sized to your model, priced compaction, and a context meter. [context.md](docs/context.md) |
+| **Permissions and modes** | Plan, Ask, Accept edits, Auto and Allow everything, with `allow`, `ask` and `deny` rules per tool and per command. [permissions.md](docs/permissions.md) |
+| **OS sandbox** | Commands run in Seatbelt on macOS, or bubblewrap or Landlock on Linux; LOW checks it with probes before trusting it. [sandbox.md](docs/sandbox.md) |
+| **MCP, hooks and skills** | Tools from MCP servers, started only when needed; your own commands before and after tool calls; folders of instructions the model loads when a task matches. [mcp.md](docs/mcp.md), [hooks.md](docs/hooks.md), [skills.md](docs/skills.md) |
+| **Usage history** | Every request's tokens and cost, kept on this computer until you delete it. ChatGPT plan rows show what they would have cost at API prices. [usage.md](docs/usage.md) |
+| **Settings in the terminal** | The apps' Settings, model manager and Usage, as `/settings`, `/models`, `/usage` and `low settings`. [tui.md](docs/tui.md#settings) |
+| **Themes and keys** | Dark, light, high-contrast and mono, or your own TOML theme; every shortcut rebindable in one `[keys]` table; your own slash commands as Markdown. [themes.md](docs/themes.md), [keys.md](docs/keys.md) |
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/review-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/review-light.png">
+        <img src="docs/assets/review-dark.png" alt="The Review tab: a diff of lexer.rs with Keep and Revert for each hunk, and a line comment">
+      </picture>
+      <p align="center"><sub>Review: keep or revert each hunk, comment on a line</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/attach-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/attach-light.png">
+        <img src="docs/assets/attach-dark.png" alt="The desktop app's composer with a picture, a PDF and a Markdown file attached, each with its size and token cost">
+      </picture>
+      <p align="center"><sub>Attachments, with each file's cost before you send</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/assets/usage-dark.png" alt="The Usage page: spend, tokens, cache, speed and work tiles, cost by day, where it went, and cache health">
+      <p align="center"><sub>Usage: spend, cache health, and plan usage at API prices</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/egui-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/egui-light.png">
+        <img src="docs/assets/egui-dark.png" alt="The desktop app for Windows and Linux, written with egui, showing the same session and Agents tab">
+      </picture>
+      <p align="center"><sub>The same app on Windows and Linux (egui)</sub></p>
+    </td>
+  </tr>
+</table>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tui-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/tui-light.png">
+  <img src="docs/assets/tui-dark.png" alt="The terminal interface's header: the LOW mark, the model, the project folder and the ask mode" width="100%">
+</picture>
+<p align="center"><sub>The terminal interface, <code>low</code></sub></p>
+
+## Providers and models
+
+| Provider | How you authenticate | Model id, for example |
+|---|---|---|
+| **Local models** (llama.cpp) | Nothing: LOW starts `llama-server` on `127.0.0.1` with a random key | `local/bonsai-2.5-27b` |
+| **Claude** (Anthropic) | API key: `ANTHROPIC_API_KEY` or `low auth set anthropic` | `anthropic/claude-opus-5-5` |
+| **OpenAI** | API key: `OPENAI_API_KEY` or `low auth set openai` | `openai/<model>` |
+| **Your ChatGPT plan** | Sign in with ChatGPT: `low auth login chatgpt`, or **Continue with ChatGPT** in the app | `chatgpt/<model>` |
+| **OpenRouter** | API key: `OPENROUTER_API_KEY` or `low auth set openrouter` | `openrouter/<vendor>/<model>` |
+| **Ollama** | Nothing, when it runs on `127.0.0.1:11434` | `ollama/qwen3:8b` |
+| **Any OpenAI-compatible server** (LM Studio, vLLM, a remote llama-server) | A `[providers.<id>]` table, with an optional key | `lab/my-model` |
+
+- **Claude is by API key only.** Anthropic does not allow third-party apps to offer
+  claude.ai (Pro or Max) sign-in, so LOW does not.
+- **The ChatGPT plan** uses OpenAI's documented sign-in for open-source apps. Eligible
+  requests use the usage included in your plan; LOW is free and adds no charge. See
+  [ChatGPT plan](docs/config.md#chatgpt-plan).
+- LOW never reuses another app's credentials or presents itself as another client.
+
+## Privacy and safety
+
+- **No telemetry.** Requests go only to the providers you set up, plus Hugging Face when
+  you download a model. Update checks happen only when you ask
+  ([updates.md](docs/updates.md)).
+- **Keys stay on your computer**, in an environment variable, the system keychain, or a
+  `credentials.toml` only you can read (`[secrets] store = "file"`). Never in
+  `config.toml`, never in logs, and removed from the environment of the agent's commands.
+- **Ask first.** The default mode asks before every edit and every command that is not
+  read-only. Credential stores such as `~/.ssh` and `~/.aws` are never touched, in any
+  mode ([permissions.md](docs/permissions.md)).
+- **OS sandbox.** With `[sandbox] enabled = true`, commands can write only to the
+  project, the session's folder and the temporary folders, with no network unless you
+  allow it. If the sandbox fails its checks, commands are refused rather than run
+  unsandboxed. Windows has no OS sandbox yet ([sandbox.md](docs/sandbox.md)).
+- **Workspace trust.** A cloned project's own settings, commands, MCP servers and hooks
+  apply only once you trust the folder ([trust.md](docs/trust.md)).
+- **Broad-folder guard.** LOW asks before it works in your home folder, `/` or a
+  top-level Desktop, Documents or Downloads, and offers a scratch folder instead
+  ([trust.md](docs/trust.md#very-broad-folders)).
+
+Found a security issue? Please report it privately: [SECURITY.md](SECURITY.md).
+
+## Configuration
+
+LOW reads one file, `config.toml` (`~/.config/low/` on macOS and Linux, `%APPDATA%\low\`
+on Windows). Every setting has a default, so no file is needed.
+
+```toml
+default_model = "local/bonsai-2.5-27b"   # provider/model
+default_effort = "medium"
+
+[permissions]
+default_mode = "ask"                      # plan, ask or accept-edits
+allow = ["bash(cargo test*)", "edit(src/*)"]
+deny = ["bash(git push*)"]
+
+[sandbox]
+enabled = true
+
+[agents]
+parallel = 4                              # sub-agents at once on a cloud model
+
+[secrets]
+store = "file"                            # keys in credentials.toml, never the keychain
+```
+
+You rarely edit it by hand: Settings in the apps, `/settings` in the terminal, or
+`low settings set context.warn_pct 60` change it in place and keep your comments. Every
+setting is in [docs/config.md](docs/config.md).
 
 ## Documentation
 
-- [Installing and updating](docs/install.md): the install scripts, `low update`,
-  checksums, mirrors and proxies
+**Using LOW**
+
+- [Installing and updating](docs/install.md): the install scripts, `low update`, mirrors
+  and proxies
+- [The LOW app](docs/app.md) and [the Mac app](docs/mac-app.md)
+- [The terminal interface](docs/tui.md)
 - [Local models](docs/local-models.md): downloading, sizing, running
-- [The context system](docs/context.md): why LOW stays fast on slow hardware
-- [Attached files](docs/attachments.md): pictures, PDFs, documents and sheets in a message
-- [Configuration](docs/config.md): every setting
+- [Configuration](docs/config.md): every setting, providers and the ChatGPT plan
+- [Sub-agents](docs/agents.md)
+- [Attached files](docs/attachments.md)
+- [Usage history](docs/usage.md)
 - [Profiles](docs/profiles.md) and [skills](docs/skills.md)
+- [MCP servers](docs/mcp.md) and [hooks](docs/hooks.md)
 - [Key bindings and your own commands](docs/keys.md)
+- [Themes](docs/themes.md)
+- [Checking for updates](docs/updates.md)
+
+**Safety**
+
+- [Permissions](docs/permissions.md)
+- [The OS sandbox](docs/sandbox.md)
 - [Project settings and workspace trust](docs/trust.md)
-- [Themes](docs/themes.md): built-in themes and writing your own
-- [The desktop app](docs/app.md), [the Mac app](docs/mac-app.md) and
-  [app performance](docs/app-perf.md)
-- [Architecture](docs/architecture.md), the [host protocol](docs/bridge-protocol.md) and
-  the [UI design](docs/design/ui-spec.md): for contributors
 
-## Privacy
+**How it works**
 
-No telemetry, ever. Requests go only to the providers you set up, plus Hugging Face when
-you download a model. API keys live in environment variables, the system keychain or a
-credentials file readable only by you, never in `config.toml`, and are never logged.
+- [The context system](docs/context.md) and [prompt caching](docs/caching.md)
+- [Architecture](docs/architecture.md)
+- [The host protocol](docs/bridge-protocol.md) between the Mac app and `low host`
+- [App performance](docs/app-perf.md)
+- [The UI design](docs/design/ui-spec.md)
+
+## Architecture
+
+LOW is a Cargo workspace of small crates with one-way dependencies. `low` is the
+terminal program and never links a window toolkit; `low-app` is the egui desktop app; the
+SwiftUI app runs the bundled `low` as `low host --stdio` and draws what it sends.
+
+```mermaid
+flowchart TB
+    mac["LOW.app<br/>SwiftUI, macOS 14+"]
+    low["low<br/>CLI and terminal program"]
+    app["low-app<br/>egui desktop app"]
+    bridge["low-bridge<br/>host protocol"]
+    tui["low-tui<br/>terminal UI, ratatui"]
+    fx["low-fx<br/>app effects, no UI"]
+    core["low-core<br/>engine, context, tools,<br/>permissions, sessions, host"]
+    attach["low-attach<br/>file readers"]
+    view["low-view<br/>view model, markdown, themes"]
+    local["low-local<br/>hardware, GGUF, llama-server"]
+    providers["low-providers<br/>Anthropic, OpenAI, ChatGPT,<br/>OpenAI-compatible"]
+    types["low-types<br/>shared types, no I/O"]
+
+    mac -- "JSON lines over stdio<br/>(low host --stdio)" --> bridge
+    low --> bridge
+    low --> tui
+    app --> tui
+    app --> core
+    bridge --> core
+    tui --> fx
+    fx --> core
+    core --> attach
+    core --> local
+    core --> view
+    attach --> view
+    local --> providers
+    providers --> types
+    view --> types
+```
+
+[docs/architecture.md](docs/architecture.md) describes each crate, the engine, the host
+and the tests.
+
+## Roadmap
+
+- The first tagged release, which turns on the one-line installers and `low update`.
+- The Homebrew tap.
+- A signed and notarized Mac app, and a signed Windows installer.
+- An OS sandbox on Windows, and the attachment readers' sandbox on Linux and Windows.
+
+The [changelog](CHANGELOG.md) lists what has landed so far.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, the tests,
+and what a pull request needs; please read the [code of conduct](CODE_OF_CONDUCT.md)
+first. Bugs and ideas go in [issues](https://github.com/mayankhansraj12/LOW/issues).
 
-## License
+## Licence
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
-option. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists what LOW's binaries carry
-under other terms.
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual
+licensed as above, without any additional terms or conditions.
+
+## Acknowledgements
+
+LOW stands on the work of many open-source projects, among them:
+
+- [llama.cpp](https://github.com/ggml-org/llama.cpp), which runs the local models;
+- [ratatui](https://github.com/ratatui/ratatui), for the terminal interface;
+- [egui](https://github.com/emilk/egui), for the desktop app;
+- [Inter](https://github.com/rsms/inter), the desktop app's typeface, under the SIL Open
+  Font License 1.1;
+- the crates that read attached files, among them `image`, `pdf-extract`, `lopdf`, `zip`,
+  `quick-xml`, `calamine` and `hayro`, and every other crate LOW builds on.
+
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists what LOW's binaries carry under
+other terms.

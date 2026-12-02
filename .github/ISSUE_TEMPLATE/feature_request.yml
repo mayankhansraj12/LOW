@@ -13,8 +13,29 @@ body:
     id: idea
     attributes:
       label: What you would like
+      description: How it would work, in the words the interface would use.
     validations:
       required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Where
+      description: Which parts of LOW it touches. Pick all that apply.
+      multiple: true
+      options:
+        - Terminal interface (low)
+        - Headless (low -p)
+        - Mac app (LOW.app)
+        - Desktop app (low-app)
+        - Local models
+        - Cloud providers
+        - Docs or install
+        - Other
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, or how you work around it today.
   - type: textarea
     id: low-end
     attributes:
