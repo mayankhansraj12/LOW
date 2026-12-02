@@ -62,14 +62,15 @@ fn days_ago(n: i64) -> String {
     low_core::usage::day_of(low_core::usage::now_ms() - n * 86_400_000)
 }
 
-/// The project the records were made in, as LOW writes a folder on this system: `low usage
-/// --project /work/api` makes the same absolute path of its argument (`D:\work\api` on
-/// Windows), so the filter finds them on every system.
-fn api_project() -> String {
-    std::path::absolute("/work/api")
-        .unwrap()
-        .display()
-        .to_string()
+/// The project the records were made in: a full path on this system, so `low usage
+/// --project` reads it as it is. (`/work/api` alone is relative to the current drive on
+/// Windows, and the test and the `low` it starts run on different drives there.)
+fn api_project() -> &'static str {
+    if cfg!(windows) {
+        r"C:\work\api"
+    } else {
+        "/work/api"
+    }
 }
 
 fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> UsageRecord {
@@ -81,7 +82,7 @@ fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> Us
         seq,
         turn: Some(1),
         parent: None,
-        project: api_project(),
+        project: api_project().into(),
         provider: provider.into(),
         model: model.into(),
         served: None,
@@ -207,7 +208,7 @@ fn usage_as_a_table_json_and_csv() {
     assert_eq!(only(&["--provider", "chatgpt"]), 3);
     assert_eq!(only(&["--model", "openai/gpt-x"]), 3);
     assert_eq!(only(&["--kind", "sub-agent"]), 0);
-    assert_eq!(only(&["--project", "/work/api"]), 12);
+    assert_eq!(only(&["--project", api_project()]), 12);
     assert_eq!(only(&["--project", "."]), 0);
     assert_eq!(only(&["--session", "20261129-0915-k3f9aq"]), 12);
     let by_kind = h.ok(&["usage", "--by", "kind"]);
