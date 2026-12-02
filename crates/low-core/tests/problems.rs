@@ -142,7 +142,8 @@ async fn rig(
     std::fs::write(
         home.join("config/config.toml"),
         format!(
-            "default_model = \"local/tiny\"\n\n[local]\ngpu_headroom_mib = 0\n\n[[local.models]]\nid = \"tiny\"\npath = \"{model}\"\nctx = 32768\nkv = \"f16\"\n"
+            "default_model = \"local/tiny\"\n\n[local]\ngpu_headroom_mib = 0\n\n[[local.models]]\nid = \"tiny\"\npath = {}\nctx = 32768\nkv = \"f16\"\n",
+            toml::Value::String(model.to_string())
         ),
     )
     .unwrap();

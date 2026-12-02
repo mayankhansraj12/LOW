@@ -233,9 +233,18 @@ fn path_matches(pattern: &str, path: &Path, workspace: &Path) -> bool {
         m.is_match(path)
     } else {
         path.strip_prefix(workspace)
-            .map(|rel| m.is_match(rel))
+            .map(|rel| m.is_match(slashed(rel)))
             .unwrap_or(false)
     }
+}
+
+/// A path inside the workspace as rules write it: its parts joined with `/` on every OS
+/// (`src/a`, never `src\a`), so a rule saved on one computer means the same on another.
+fn slashed(rel: &Path) -> String {
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -300,6 +309,11 @@ pub fn scopes_offered(rules: &[String], tool_scope: bool, why: Option<&str>) -> 
         s.push(ApprovalScope::Project);
     }
     s
+}
+
+/// The root of a disk: `/`, or `C:\` and `\\?\C:\` on Windows.
+fn is_root(p: &Path) -> bool {
+    p.has_root() && p.parent().is_none()
 }
 
 /// Canonicalise as far as the path exists (resolves symlinks), keeping the rest lexically.
@@ -572,7 +586,7 @@ impl Permissions {
                         if d.as_os_str().is_empty() {
                             "edit(*)".to_string()
                         } else {
-                            format!("edit({}/**)", d.display())
+                            format!("edit({}/**)", slashed(d))
                         }
                     });
                 Verdict::ask(suggested.into_iter().collect())
@@ -774,6 +788,46 @@ impl Raw {
     }
 }
 
+/// The words of a simple command. LOW runs commands with `cmd /C` on Windows, where a
+/// backslash separates a path's parts (`rm -r C:\Users\me`) and escapes only a `"`;
+/// elsewhere the POSIX shell's rules hold.
+fn split_words(s: &str) -> Option<Vec<String>> {
+    if cfg!(windows) {
+        shlex::split(&literal_backslashes(s))
+    } else {
+        shlex::split(s)
+    }
+}
+
+/// `s` with every backslash outside single quotes that does not escape a `"` doubled, so
+/// a POSIX split keeps it as it is.
+fn literal_backslashes(s: &str) -> String {
+    let (mut sq, mut dq) = (false, false);
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !sq => match chars.next_if_eq(&'"') {
+                Some(q) => {
+                    out.push(c);
+                    out.push(q);
+                }
+                None => out.push_str("\\\\"),
+            },
+            '\'' if !dq => {
+                sq = !sq;
+                out.push(c);
+            }
+            '"' if !sq => {
+                dq = !dq;
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn push_raw(out: &mut Vec<Raw>, cur: &mut Raw) {
     if let Some(r) = cur.take() {
         out.push(r);
@@ -812,6 +866,8 @@ fn read_word(c: &[char], i: &mut usize) -> Result<(String, bool), &'static str> 
                     dq = true;
                     quoted = true;
                 }
+                // Windows: a backslash is part of a path (`> C:\temp\out.txt`).
+                '\\' if cfg!(windows) && c.get(*i + 1) != Some(&'"') => w.push('\\'),
                 '\\' => {
                     quoted = true;
                     *i += 1;
@@ -879,6 +935,15 @@ fn scan(c: &[char], i: &mut usize, depth: u8, in_subst: bool) -> Result<Vec<Raw>
             cur.text.push(ch);
             cur.words.push(ch);
             *i += 1;
+            continue;
+        }
+        // Windows: a backslash is part of a path and escapes nothing but a `"`, so what
+        // follows it is read as it is (`a\&rm` is two commands).
+        if ch == '\\' && cfg!(windows) && c.get(*i + 1) != Some(&'"') {
+            cur.text.push(ch);
+            cur.words.push(ch);
+            *i += 1;
+            word_start = false;
             continue;
         }
         if ch == '\\' {
@@ -1271,11 +1336,16 @@ impl Cx<'_> {
         self.cwd.as_deref().unwrap_or(self.workspace)
     }
 
-    /// The command runs at `/` or in the home folder.
+    /// The command runs at the root of a disk (`/`, or `C:\` on Windows) or in the home
+    /// folder.
     fn at_root(&self) -> bool {
-        self.cwd
-            .as_deref()
-            .is_some_and(|c| c == Path::new("/") || self.home.as_deref() == Some(c))
+        self.cwd.as_deref().is_some_and(|c| {
+            is_root(c)
+                || self
+                    .home
+                    .as_deref()
+                    .is_some_and(|h| h == c || canonical(h) == c)
+        })
     }
 
     /// `cd`'s target, followed. Returns whether it stays inside the workspace.
@@ -1304,7 +1374,7 @@ impl Cx<'_> {
             }
         } else if arg == "~" {
             return true;
-        } else if arg.starts_with('/') {
+        } else if arg.starts_with('/') || Path::new(arg).is_absolute() {
             PathBuf::from(arg)
         } else {
             return arg.split('/').any(|s| s == "..")
@@ -1339,7 +1409,12 @@ impl Cx<'_> {
         let Some(home) = &self.home else {
             return false;
         };
-        let target = t.strip_suffix("/*").unwrap_or(t);
+        // `<dir>/*` is everything in `<dir>`: the separator stays, so `C:/*` is the root of
+        // the disk and not the folder `C:` last was.
+        let target = t
+            .strip_suffix('*')
+            .filter(|d| d.ends_with(std::path::is_separator))
+            .unwrap_or(t);
         if target.contains('*') || target.contains('$') {
             return false;
         }
@@ -1422,7 +1497,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
             read_only = false;
         }
     }
-    let Some(words) = shlex::split(&raw.words) else {
+    let Some(words) = split_words(&raw.words) else {
         out.risk(UNPARSEABLE);
         out.read_only = false;
         return;
@@ -1690,7 +1765,7 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         "find" | "du" | "grep" | "rg" | "ls" | "tree"
             if args
                 .iter()
-                .any(|w| matches!(*w, "/" | "~" | "/Users" | "/home")) =>
+                .any(|w| matches!(*w, "/" | "~" | "/Users" | "/home") || is_root(Path::new(w))) =>
         {
             out.risk(
                 "searches the whole disk; search inside the workspace with glob or grep instead",
@@ -1699,7 +1774,10 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         _ => {}
     }
     for a in &args {
-        if !a.starts_with('-') && (a.starts_with('/') || a.starts_with('~')) && cx.outside(a) {
+        if !a.starts_with('-')
+            && (a.starts_with('/') || a.starts_with('~') || Path::new(a).is_absolute())
+            && cx.outside(a)
+        {
             if !out
                 .risks
                 .iter()
@@ -1774,6 +1852,27 @@ mod tests {
         assert!(!Rule::tool("write").names("edit"));
     }
 
+    /// Rules write `/` on every OS; a path joined part by part has the system's own
+    /// separator (`src\a\x.rs` on Windows), and an edit there offers `edit(src/a/**)`.
+    #[test]
+    fn a_rule_with_slashes_matches_the_systems_own_separators() {
+        let w = ws();
+        let file = w.join("src").join("a").join("x.rs");
+        assert!(path_matches("src/a/**", &file, &w));
+        assert!(path_matches("src/**/*.rs", &file, &w));
+        assert!(!path_matches("src/b/**", &file, &w));
+        let r = Rule::parse("edit(src/a/**)").unwrap();
+        assert!(r.matches("edit", &Subject::Paths(vec![file.clone()], &w)));
+        assert_eq!(slashed(&Path::new("src").join("a")), "src/a");
+
+        let cfg = PermissionsConfig::default();
+        let p = Permissions::new(&cfg, PermissionMode::Ask, &w, AutoBasis::None);
+        let input = json!({"path": "src/a/x.rs", "old": "x", "new": "y"});
+        assert_eq!(p.check(&Edit, &input), ask(&["edit(src/a/**)"]));
+        let nested = json!({"path": "src/a/b/c/y.rs", "old": "x", "new": "y"});
+        assert_eq!(p.check(&Edit, &nested), ask(&["edit(src/a/b/c/**)"]));
+    }
+
     #[test]
     fn classifier_flags_risky_commands() {
         let w = ws();
@@ -1801,6 +1900,81 @@ mod tests {
         assert_eq!(
             classify("cargo test --all", &w).rules(),
             ["bash(cargo test*)"]
+        );
+    }
+
+    /// The root of the disk the workspace is on is the root on every OS: `/`, and `C:/`
+    /// (which `cd /` reaches) on Windows.
+    #[test]
+    fn the_root_of_the_disk_cannot_be_erased_on_any_os() {
+        let w = ws();
+        let root = w.ancestors().last().unwrap().display().to_string();
+        let root = root.replace('\\', "/");
+        for cmd in [
+            "cd / && rm -rf *".to_string(),
+            format!("cd {root} && rm -rf *"),
+            format!("rm -rf {root}"),
+            format!("rm -rf {root}*"),
+            format!("find {root} -delete"),
+        ] {
+            let c = classify(&cmd, &w);
+            assert!(!c.irreversible.is_empty(), "{cmd}: {:?}", c.risks);
+        }
+        let away = format!("{root}elsewhere");
+        let c = classify(&format!("rm -r {away}"), &w);
+        assert!(
+            c.risks.iter().any(|r| r.contains("outside the workspace")),
+            "{away}: {:?}",
+            c.risks
+        );
+        let inside = w.display().to_string().replace('\\', "/");
+        assert!(
+            classify(&format!("rm -rf {inside}/*"), &w)
+                .irreversible
+                .is_empty()
+        );
+
+        // Windows runs commands with `cmd /C`: a backslash is a path's, never an escape.
+        if cfg!(windows) {
+            let disk = w.ancestors().last().unwrap().display().to_string();
+            let home = std::env::home_dir().unwrap().display().to_string();
+            for cmd in [
+                format!("rm -rf {disk}"),
+                format!("cd {disk} && rm -rf *"),
+                format!("rm -r {home}"),
+                format!(r"rm -r {home}\*"),
+                r"echo a\&rm -rf /".to_string(),
+            ] {
+                let c = classify(&cmd, &w);
+                assert!(!c.irreversible.is_empty(), "{cmd}: {:?}", c.risks);
+            }
+            let c = classify(&format!("echo x > {disk}elsewhere"), &w);
+            assert!(
+                c.risks.iter().any(|r| r.contains("outside the workspace")),
+                "{:?}",
+                c.risks
+            );
+        }
+    }
+
+    /// What Windows' backslashes become before a POSIX split: kept, except one before a
+    /// `"`, which escapes it as Windows programs read their arguments.
+    #[test]
+    fn a_windows_command_keeps_its_backslashes() {
+        let line = r#"rm -r C:\Users\me 'a\b' "C:\Program Files\x" \"q \\srv\share C:\"#;
+        let words = shlex::split(&literal_backslashes(line)).unwrap();
+        assert_eq!(
+            words,
+            [
+                "rm",
+                "-r",
+                r"C:\Users\me",
+                r"a\b",
+                r"C:\Program Files\x",
+                "\"q",
+                r"\\srv\share",
+                r"C:\",
+            ]
         );
     }
 

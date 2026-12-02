@@ -100,8 +100,8 @@ mod host_embedded {
         std::fs::write(
             &file,
             format!(
-                "[context]\nwarn_pct = 40\n\n[[local.models]]\nid = \"fresh\"\npath = \"{}\"\n",
-                gguf.display()
+                "[context]\nwarn_pct = 40\n\n[[local.models]]\nid = \"fresh\"\npath = {}\n",
+                toml::Value::String(gguf.display().to_string())
             ),
         )
         .unwrap();

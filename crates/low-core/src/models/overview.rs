@@ -603,8 +603,8 @@ mod tests {
         let h = home.clone();
         let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
         let cfg: Config = toml::from_str(&format!(
-            "[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n",
-            file.display()
+            "[[local.models]]\nid = \"tiny\"\npath = {}\n",
+            toml::Value::String(file.display().to_string())
         ))
         .unwrap();
         let machine = Machine {

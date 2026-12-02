@@ -4958,9 +4958,9 @@ mod tests {
         std::fs::write(&tiny, "gguf").unwrap();
         std::fs::write(&other, "gguf").unwrap();
         let config = format!(
-            "# my models\n[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n\n[local.models.sampling.plain]\ntemperature = 0.2\n\n[[local.models]]\nid = \"other\" # keep\npath = \"{}\"\n",
-            tiny.display(),
-            other.display()
+            "# my models\n[[local.models]]\nid = \"tiny\"\npath = {}\n\n[local.models.sampling.plain]\ntemperature = 0.2\n\n[[local.models]]\nid = \"other\" # keep\npath = {}\n",
+            toml::Value::String(tiny.display().to_string()),
+            toml::Value::String(other.display().to_string())
         );
         let (home, paths) = home_with("rm", &config);
         let mut cfg = HostConfig::new(paths.clone());

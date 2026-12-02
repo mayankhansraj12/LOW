@@ -113,7 +113,8 @@ impl Paths {
     }
 
     /// Show a path with `~` for the home directory (for display only); the home directory
-    /// itself is `~`.
+    /// itself is `~`. The rest keeps the system's separator: `~/.config/low` here,
+    /// `~\AppData\Roaming` on Windows.
     pub fn pretty(path: &Path) -> String {
         if let Some(home) = std::env::home_dir()
             && let Ok(rest) = path.strip_prefix(&home)
@@ -121,7 +122,7 @@ impl Paths {
             if rest.as_os_str().is_empty() {
                 return "~".to_string();
             }
-            return format!("~/{}", rest.display());
+            return format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display());
         }
         path.display().to_string()
     }
@@ -138,6 +139,23 @@ mod tests {
             .map(|(k, v)| (k.to_string(), PathBuf::from(v)))
             .collect();
         Paths::from_env(|k| map.get(k).cloned(), Some(PathBuf::from("/home/u")))
+    }
+
+    #[test]
+    fn a_path_in_the_home_folder_is_shown_with_a_tilde_and_one_separator() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(Paths::pretty(&home), "~");
+        let file = home.join("low").join("config.toml");
+        let want = if cfg!(windows) {
+            r"~\low\config.toml"
+        } else {
+            "~/low/config.toml"
+        };
+        assert_eq!(Paths::pretty(&file), want);
+        let elsewhere = home.parent().unwrap_or(&home).join("other");
+        if elsewhere.strip_prefix(&home).is_err() {
+            assert_eq!(Paths::pretty(&elsewhere), elsewhere.display().to_string());
+        }
     }
 
     #[test]

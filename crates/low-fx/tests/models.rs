@@ -16,8 +16,8 @@ fn config(home: &Home) -> std::path::PathBuf {
     let file = models.join("tiny.gguf");
     std::fs::write(&file, b"not a real model").unwrap();
     home.config(&format!(
-        "[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n",
-        file.display()
+        "[[local.models]]\nid = \"tiny\"\npath = {}\n",
+        toml::Value::String(file.display().to_string())
     ));
     file
 }

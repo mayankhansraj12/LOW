@@ -203,10 +203,11 @@ async fn projects_allow_everything_sandbox_skills_and_a_theme() {
     );
 
     fx.run(Effect::Settings(SettingsEffect::CheckSandbox));
-    assert!(matches!(
-        sunk.outcome(),
-        Outcome::Settings(SettingsOutcome::Sandbox(_))
-    ));
+    let o = sunk.outcome();
+    assert!(
+        matches!(&o, Outcome::Settings(SettingsOutcome::Sandbox(_))),
+        "{o:?}"
+    );
     assert!(matches!(
         fx.run(Effect::LoadSkills(None)),
         Some(Outcome::Skills { project: None, .. })

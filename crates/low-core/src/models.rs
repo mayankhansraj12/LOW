@@ -1320,6 +1320,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
     }
 
+    /// A Windows user's model folder: `\U`, `\A`, `\t`, `\u` and a quote would each break
+    /// or change a basic TOML string written without escaping.
+    #[test]
+    fn a_windows_path_is_written_as_valid_toml() {
+        let paths = scratch("windows-path");
+        let dir = r"C:\Users\O'Neil\AppData\Local\low\models\unsloth\tiny";
+        let pulled = Pulled {
+            repo: "org/Tiny-GGUF".into(),
+            path: PathBuf::from(format!(r"{dir}\tiny-Q4_K.gguf")),
+            files: vec![PathBuf::from(format!(r"{dir}\tiny-Q4_K.gguf"))],
+            mmproj: Some(PathBuf::from(format!(r"{dir}\mmproj-tiny-F16.gguf"))),
+            size: 1,
+            fetched: 1,
+            source: "https://huggingface.co/org/Tiny-GGUF/blob/beef/tiny-Q4_K.gguf".into(),
+            suggested_id: "tiny".into(),
+        };
+        let by_hand: Config = toml::from_str(&entry_text("tiny", &pulled)).unwrap();
+        let m = by_hand.local_model("tiny").unwrap();
+        assert_eq!(m.path, pulled.path);
+        assert_eq!(m.mmproj, pulled.mmproj);
+
+        std::fs::create_dir_all(&paths.config).unwrap();
+        std::fs::write(paths.config_file(), "# mine\n[context]\nwarn_pct = 40\n").unwrap();
+        assert_eq!(
+            register(&paths, "tiny", &pulled).unwrap(),
+            Added::New("tiny".into())
+        );
+        let server = r"C:\Program Files\llama.cpp\llama-server.exe";
+        crate::settings::set(
+            &paths,
+            "local.server_binary",
+            toml::Value::String(server.into()),
+        )
+        .unwrap();
+        let cfg = crate::config::load_user(&paths).unwrap();
+        let m = cfg.local_model("tiny").unwrap();
+        assert_eq!(m.path, pulled.path);
+        assert_eq!(m.mmproj, pulled.mmproj);
+        assert_eq!(cfg.local.server_binary.as_deref(), Some(Path::new(server)));
+        assert_eq!(cfg.context.warn_pct, 40);
+        // Registered again, it is the same model.
+        assert_eq!(
+            register(&paths, "other", &pulled).unwrap(),
+            Added::Existing("tiny".into())
+        );
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
     #[tokio::test]
     async fn explains_bad_specs() {
         let fake = testserver::fake_hub().await;
@@ -1362,8 +1410,8 @@ mod tests {
         let file = paths.cache.join("big.gguf");
         big_cache_model(&file);
         let cfg: Config = toml::from_str(&format!(
-            "[local]\ngpu_headroom_mib = 0\n[[local.models]]\nid = \"big\"\npath = \"{}\"\nctx = 32768\nkv = \"f16\"\n",
-            file.display()
+            "[local]\ngpu_headroom_mib = 0\n[[local.models]]\nid = \"big\"\npath = {}\nctx = 32768\nkv = \"f16\"\n",
+            toml::Value::String(file.display().to_string())
         ))
         .unwrap();
         let Some(SessionProblem::NoMemory {

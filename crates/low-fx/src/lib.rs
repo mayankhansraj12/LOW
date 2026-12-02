@@ -6,7 +6,8 @@
 //! slower work runs on the runtime and its outcome goes to the sink given to
 //! [`Executor::new`] as `AppAction::Done`. Writes to config.toml, ui.toml, the keys and a
 //! project's own file go one at a time, in order, on a thread of their own, and the host
-//! reads its configuration again after each.
+//! reads its configuration again after each. Changes to the list of projects go in the
+//! same line, so a pin and then a removal are never done the other way round.
 //!
 //! The arms are `low-app/src/effects.rs` (and its `fx_*` files) with the window taken out:
 //! the same host calls and the same outcomes. A dialog the terminal does not have answers
@@ -77,12 +78,24 @@ pub fn handler(effect: &Effect) -> Handler {
     }
 }
 
+/// A change to the list of projects, and its outcome.
+type ProjectsChange = Box<dyn FnOnce(&Env) -> Option<Outcome> + Send>;
+
+/// One write, done on the writes thread after the ones before it.
+enum Write {
+    /// To config.toml, ui.toml, the keys or a project's own file
+    /// ([`settings::write`]): the host reads its configuration again after it.
+    Settings(Effect),
+    /// To the list of projects.
+    Projects(ProjectsChange),
+}
+
 /// Runs effects against a [`Host`].
 pub struct Executor {
     env: Env,
     rt: tokio::runtime::Handle,
     out: Sink,
-    writes: std_mpsc::Sender<Effect>,
+    writes: std_mpsc::Sender<Write>,
 }
 
 impl Executor {
@@ -107,13 +120,17 @@ impl Executor {
     }
 
     fn with_env(env: Env, rt: tokio::runtime::Handle, out: Sink) -> Self {
-        let (writes, rx) = std_mpsc::channel::<Effect>();
+        let (writes, rx) = std_mpsc::channel::<Write>();
         let (w_env, w_out) = (env.clone(), out.clone());
         std::thread::Builder::new()
             .name("low-fx-writes".into())
             .spawn(move || {
-                for effect in rx {
-                    if let Some(o) = settings::write(&w_env, effect) {
+                for write in rx {
+                    let done = match write {
+                        Write::Settings(effect) => settings::write(&w_env, effect),
+                        Write::Projects(f) => f(&w_env),
+                    };
+                    if let Some(o) = done {
                         w_out(AppAction::Done(o));
                     }
                 }
@@ -187,7 +204,13 @@ impl Executor {
 
     /// Queue a write: written in order after the writes before it.
     fn write(&self, effect: Effect) {
-        let _ = self.writes.send(effect);
+        let _ = self.writes.send(Write::Settings(effect));
+    }
+
+    /// Queue a change to the list of projects, in order with the writes, and send its
+    /// outcome.
+    fn projects(&self, f: impl FnOnce(&Env) -> Option<Outcome> + Send + 'static) {
+        let _ = self.writes.send(Write::Projects(Box::new(f)));
     }
 
     /// Run one effect. The outcome, when known at once, is for the caller to reduce
@@ -229,7 +252,7 @@ impl Executor {
             | Effect::ChangeLocalModel { .. }) => self.write(e),
 
             // Projects and sessions.
-            Effect::AddProject(path) => self.blocking(move |env| {
+            Effect::AddProject(path) => self.projects(move |env| {
                 Some(Outcome::ProjectAdded(
                     env.host.add_project(&path).map_err(|e| e.to_string()),
                 ))
@@ -266,11 +289,11 @@ impl Executor {
                 let result = env.host.archive_session(&project, &id, archived);
                 Some(changed(what, project, result))
             }),
-            Effect::SetProjectFlags { project, flags } => self.blocking(move |env| {
+            Effect::SetProjectFlags { project, flags } => self.projects(move |env| {
                 let result = env.host.set_project_flags(&project, flags).map(|_| ());
                 Some(changed(HostChange::Pin, project, result))
             }),
-            Effect::RemoveProject(project) => self.blocking(move |env| {
+            Effect::RemoveProject(project) => self.projects(move |env| {
                 env.host.remove_project(&project);
                 Some(changed(HostChange::Remove, project, Ok(())))
             }),
@@ -481,14 +504,14 @@ impl Executor {
             E::PickFolder => return now(SettingsOutcome::FolderPicked(None)),
             E::PickProgram => return now(SettingsOutcome::ProgramPicked(None)),
             E::AddProject => {}
-            E::UpdateProject { id, flags } => self.blocking(move |env| {
+            E::UpdateProject { id, flags } => self.projects(move |env| {
                 env.host.set_project_flags(&id, flags).err().map(|e| {
                     Outcome::Settings(SettingsOutcome::ProjectFailed(format!(
                         "Could not change the project: {e}"
                     )))
                 })
             }),
-            E::RemoveProject(id) => self.blocking(move |env| {
+            E::RemoveProject(id) => self.projects(move |env| {
                 env.host.remove_project(&id);
                 None
             }),

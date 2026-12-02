@@ -487,6 +487,13 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        // Dropping the listener aborts its accept loop, and the loop's waiting pipe instance
+        // (Windows) closes only when the runtime next drops the task: a client opening the
+        // pipe in between finds it ended (`BrokenPipe`). An app that stops is gone for good,
+        // so wait for the loop to end, as the socket file (Unix) goes at once.
+        let mut listener = listener;
+        listener.task.abort();
+        let _ = (&mut listener.task).await;
         drop(listener);
         #[cfg(unix)]
         assert!(!paths.app_socket().exists(), "the socket is removed");
