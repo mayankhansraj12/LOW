@@ -8,6 +8,10 @@ import Testing
 /// The bounds are loose so a loaded machine passes; run alone for clean numbers:
 ///
 ///   scripts/swift.sh test --filter OverheadTests
+///
+/// Delivery is a hop to the main queue, so these measure whatever else holds it: in a
+/// parallel run, the UI tests that pump the run loop hold it for seconds at a time. CI
+/// runs the tests one at a time (`--no-parallel`) for that reason.
 @Suite("Transport overhead", .serialized)
 @MainActor
 struct OverheadTests {

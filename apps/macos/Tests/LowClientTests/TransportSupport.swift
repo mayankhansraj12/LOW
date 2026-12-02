@@ -45,12 +45,15 @@ extension HostConnection {
                 stderrLines: stderrLines, maxLineBytes: maxLineBytes))
     }
 
-    /// Call one of LowFakeHost's `fake.*` methods.
+    /// Call one of LowFakeHost's `fake.*` methods; with no `timeout`, 10 seconds scaled by
+    /// `Slowdown`.
     @discardableResult
-    func fake(_ name: String, _ params: JSONValue = [:], timeout: Duration = .seconds(10))
+    func fake(_ name: String, _ params: JSONValue = [:], timeout: Duration? = nil)
         async throws -> JSONValue
     {
-        try await call("fake.\(name)", params, as: JSONValue.self, timeout: timeout)
+        try await call(
+            "fake.\(name)", params, as: JSONValue.self,
+            timeout: timeout ?? Slowdown.duration(.seconds(10)))
     }
 
     @MainActor func start(into recorder: Recorder) {
@@ -98,11 +101,11 @@ struct TimedOut: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
-/// Poll until `condition` holds; throw `TimedOut` after `timeout`.
+/// Poll until `condition` holds; throw `TimedOut` after `timeout` (scaled by `Slowdown`).
 @MainActor func eventually(
     _ what: String, timeout: Duration = .seconds(10), _ condition: () -> Bool
 ) async throws {
-    let deadline = ContinuousClock.now + timeout
+    let deadline = ContinuousClock.now + Slowdown.duration(timeout)
     while !condition() {
         guard ContinuousClock.now < deadline else { throw TimedOut(what: what) }
         try await Task.sleep(for: .milliseconds(2))

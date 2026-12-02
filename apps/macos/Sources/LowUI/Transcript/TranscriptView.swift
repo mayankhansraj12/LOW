@@ -158,9 +158,17 @@ struct TranscriptScroll: View {
             ) {
                 proxy, jump in
                 if jump, let last = model.rows.last?.id {
-                    // The space under the last block is laid out only once that block is.
+                    // The space under the last block is laid out only once that block is,
+                    // so it is scrolled to on the next turn; that scroll goes by where the
+                    // stack estimated the space, which can leave the view short of the end
+                    // or above where it was, so once more on the turn after, by its layout.
                     proxy.scrollTo(last, anchor: .bottom)
-                    Task { @MainActor in proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom) }
+                    Task { @MainActor in
+                        proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
+                        Task { @MainActor in
+                            proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
+                        }
+                    }
                 } else {
                     proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
                 }

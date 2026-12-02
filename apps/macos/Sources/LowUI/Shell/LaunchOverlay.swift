@@ -21,7 +21,7 @@ import SwiftUI
 public struct LaunchOverlay: View {
     let stage: LaunchStage
     let look: Look
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @SystemReduceMotion private var systemReduceMotion
 
     public init(stage: LaunchStage, look: Look) {
         self.stage = stage

@@ -155,7 +155,7 @@ extension View {
 
 private struct LookRoot: ViewModifier {
     let look: Look
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @SystemReduceMotion private var systemReduceMotion
 
     func body(content: Content) -> some View {
         var look = look

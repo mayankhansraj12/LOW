@@ -13,43 +13,43 @@ import Testing
 @Suite("The transcript keeps to its end")
 struct TranscriptFollowTests {
     @Test("a reply that grows a lot while following leaves the view on the end")
-    func grows() {
+    func grows() async {
         for glides in [true, false] {
-            let (session, hosted) = shown(glides: glides)
+            let (session, hosted) = await shown(glides: glides)
             defer { hosted.close() }
             var seq = session.seq
             for lines in [34, 121] {
                 seq += 1
                 session.apply(reply(lines, seq: seq))
-                settle(hosted, session.transcript, "grown to \(lines), glides \(glides)")
+                await settle(hosted, session.transcript, "grown to \(lines), glides \(glides)")
             }
         }
     }
 
     @Test("a reply that shrinks a lot while following leaves the view on the end")
-    func shrinks() {
+    func shrinks() async {
         for glides in [true, false] {
-            let (session, hosted) = shown(glides: glides)
+            let (session, hosted) = await shown(glides: glides)
             defer { hosted.close() }
             var seq = session.seq
             for lines in [121, 3] {
                 seq += 1
                 session.apply(reply(lines, seq: seq))
-                settle(hosted, session.transcript, "cut to \(lines), glides \(glides)")
+                await settle(hosted, session.transcript, "cut to \(lines), glides \(glides)")
             }
         }
     }
 
     @Test("a jump lands on the end, never past it, though the rows below were estimates")
-    func jumpLands() {
-        let (session, hosted) = shown(glides: true)
+    func jumpLands() async {
+        let (session, hosted) = await shown(glides: true)
         defer { hosted.close() }
         let t = session.transcript
         for distance: Int32 in [400, 4000] {
             hosted.wheel(distance, times: 10)
             #expect(!t.follow.following)
             t.jumpToLatest()
-            settle(hosted, t, "a jump from \(distance)")
+            await settle(hosted, t, "a jump from \(distance)")
             // Up again from there: the view moves and stops following.
             hosted.wheel(300, times: 2)
             #expect(!t.follow.following, "after a jump from \(distance)")
@@ -57,12 +57,14 @@ struct TranscriptFollowTests {
     }
 
     /// Waits for the view to stop moving, then checks it is on the end, following.
-    func settle(_ hosted: HostedView, _ t: TranscriptModel, _ what: String) {
+    /// Turns until the view has stood still for 30 of them, at most 4 seconds scaled by
+    /// `Slowdown`; then it is on the end, following.
+    func settle(_ hosted: HostedView, _ t: TranscriptModel, _ what: String) async {
         var last = hosted.offset
         var still = 0
-        let end = Date().addingTimeInterval(4)
+        let end = Date().addingTimeInterval(Slowdown.seconds(4))
         while still < 30 && Date() < end {
-            hosted.pump(1)
+            await hosted.turn(1)
             still = abs(hosted.offset - last) < 0.01 ? still + 1 : 0
             last = hosted.offset
         }
@@ -73,7 +75,7 @@ struct TranscriptFollowTests {
 
     /// 400 rows of very different heights, so the lazy stack's estimates are wrong, and a
     /// reply streaming at the end; shown at its end.
-    func shown(glides: Bool) -> (SessionModel, HostedView) {
+    func shown(glides: Bool) async -> (SessionModel, HostedView) {
         let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
         var cells = (0..<399).map { (i: Int) -> Cell in
             guard i % 3 == 0 else {
@@ -95,7 +97,7 @@ struct TranscriptFollowTests {
             TranscriptView(model: session.transcript)
                 .environment(\.transcriptGlidesAnyway, glides),
             height: 600, onScreen: true)
-        hosted.pump(20)
+        await hosted.turn(20)
         // A new view starts at its end by the scroll view's initial anchor, which over rows of
         // such different heights lands by the stack's estimates, and those differ between
         // systems: the CI runner's stopped thousands of points short and stopped following.
@@ -105,7 +107,7 @@ struct TranscriptFollowTests {
             "[transcript] follow test shown \(hosted.distanceFromEnd) from the end, drawing: "
                 + "\(hosted.isDrawing), following: \(session.transcript.follow.following)")
         session.transcript.jumpToLatest()
-        settle(hosted, session.transcript, "shown, glides \(glides)")
+        await settle(hosted, session.transcript, "shown, glides \(glides)")
         return (session, hosted)
     }
 

@@ -8,7 +8,7 @@ import SwiftUI
 /// when motion is reduced.
 public struct ThemeFade: View {
     let look: Look
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @SystemReduceMotion private var systemReduceMotion
 
     public init(look: Look) {
         self.look = look

@@ -18,9 +18,12 @@ struct ExternalTests {
         return (host, AppModel(client: host, env: .testing()))
     }
 
-    /// Wait (briefly) until `done` holds: requests are served in a task of their own.
+    /// Wait (briefly) until `done` holds: requests are served in a task of their own. At
+    /// most 3 seconds, scaled by `Slowdown`: on a loaded machine a few turns of the main
+    /// queue can take a second.
     private func eventually(_ done: () -> Bool) async {
-        for _ in 0..<500 where !done() {
+        let end = Date().addingTimeInterval(Slowdown.seconds(3))
+        while !done() && Date() < end {
             try? await Task.sleep(for: .milliseconds(2))
         }
     }

@@ -98,14 +98,17 @@ struct TraceViewTests {
         window.isReleasedWhenClosed = false
         var look = Look()
         look.reduceMotion = reduced
+        // The look decides the tier, whatever the machine's "Reduce motion" (a CI runner's
+        // is on).
         window.contentView = NSHostingView(
-            rootView: Color.clear.overlay { LaunchOverlay(stage: stage, look: look) })
+            rootView: Color.clear.overlay { LaunchOverlay(stage: stage, look: look) }
+                .environment(\.systemReduceMotionPin, false))
         window.contentView?.layoutSubtreeIfNeeded()
         return window
     }
 
     private func wait(_ stage: LaunchStage, seconds: Double) async {
-        let end = Date().addingTimeInterval(seconds)
+        let end = Date().addingTimeInterval(Slowdown.seconds(seconds))
         while stage.playing && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
@@ -134,6 +137,10 @@ struct TraceViewTests {
     @Test("a key or a click jumps to the docked state within 120 ms; reduced is a 200 ms fade")
     func skips() async {
         let stage = LaunchStage()
+        // When it ended, as its own timer ended it: not when this test next ran, which on a
+        // loaded machine can be much later.
+        var ended: Date?
+        stage.onPlayed = { ended = Date() }
         stage.start()
         let window = overlay(stage)
         defer { window.close() }
@@ -142,7 +149,8 @@ struct TraceViewTests {
         stage.skip()
         await wait(stage, seconds: 2)
         #expect(!stage.playing)
-        #expect(Date().timeIntervalSince(before) < 1)
+        let took = (ended ?? .distantFuture).timeIntervalSince(before)
+        #expect(took < 1, "\(took) s")
 
         let reduced = LaunchStage()
         reduced.start()
@@ -172,12 +180,16 @@ struct TraceViewTests {
             defer { window.close() }
             var look = Look()
             look.reduceMotion = reduced
-            let host = NSHostingView(rootView: ThemeFade(look: look))
+            // The look decides, whatever the machine's "Reduce motion" (a CI runner's is on).
+            func fade(_ look: Look) -> some View {
+                ThemeFade(look: look).environment(\.systemReduceMotionPin, false)
+            }
+            let host = NSHostingView(rootView: fade(look))
             window.contentView = host
             host.layoutSubtreeIfNeeded()
             #expect(host.layer?.animation(forKey: kCATransition) == nil)
             look.palette = .lowLight
-            host.rootView = ThemeFade(look: look)
+            host.rootView = fade(look)
             var faded = false
             for _ in 0..<20 where !faded {
                 host.layoutSubtreeIfNeeded()

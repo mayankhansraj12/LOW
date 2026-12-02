@@ -80,6 +80,24 @@ final class HostedView {
         return condition()
     }
 
+    /// `pump`, letting the main queue run between turns. A test that only pumps holds the
+    /// main queue for as long as it runs, so the view's own follow-ups (a `Task`, a
+    /// main-queue block, the fallback that lands a glide in a window that does not draw)
+    /// wait until it ends; the app's run loop runs them between turns, and so does this.
+    func turn(_ turns: Int = 10) async {
+        for _ in 0..<turns {
+            pump(1)
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    /// `turn` until `condition` holds, at most `seconds` scaled by `Slowdown`.
+    func until(_ seconds: Double = 2, _ condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(Slowdown.seconds(seconds))
+        while !condition() && Date() < end { await turn(1) }
+        return condition()
+    }
+
     /// The transcript's scroll view: the outermost one, found before those inside rows.
     var scrollView: NSScrollView? { Self.find(host) }
 

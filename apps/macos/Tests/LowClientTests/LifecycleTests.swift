@@ -21,7 +21,9 @@ struct LifecycleTests {
         let first = try #require(host.processIdentifier)
 
         let waiting = Task { try await host.fake("sleep", ["ms": 10_000]) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await eventually("the host reading the sleep") {
+            host.stderrTail.contains { $0.hasPrefix("request fake.sleep ") }
+        }
         let log = (1...60).map { "log line \($0)" }
         let gone = LowError.disconnected("the host exited with status 3")
         await #expect(throws: gone) {
@@ -65,7 +67,9 @@ struct LifecycleTests {
         defer { host.close() }
         let recorder = Recorder()
         host.start(into: recorder)
-        let child = try await host.fake("spawn", ["argv": JSONValue(strings: ["/bin/sleep", "5"])])
+        // A child that outlives the test by far: the exit must be reported while it lives.
+        let child = try await host.fake(
+            "spawn", ["argv": JSONValue(strings: ["/bin/sleep", "300"])])
         let pid = try #require(child["pid"]?.intValue)
         defer { kill(pid_t(pid), SIGKILL) }
 
@@ -74,14 +78,17 @@ struct LifecycleTests {
             try await host.fake("exit")
         }
         try await recorder.wait("the new host") { recorder.events.contains(.reconnected) }
-        // Half a second of quiet pipes, not the five seconds the child lives.
-        #expect(ContinuousClock.now - start < .seconds(3))
+        // Half a second of quiet pipes, not the child's life: it still holds them.
+        #expect(kill(pid_t(pid), 0) == 0, "the child still runs")
+        #expect(ContinuousClock.now - start < Slowdown.duration(.seconds(3)))
         #expect(try await host.fake("echo", ["n": 3])["n"] == 3)
     }
 
     @Test("restarts stay within the budget; restart() starts one anyway")
     func budget() async throws {
-        let host = try HostConnection.fake(supervisor: Supervisor(limit: 2, window: .seconds(60)))
+        // A window far longer than the test, however slowly the machine runs it.
+        let host = try HostConnection.fake(
+            supervisor: Supervisor(limit: 2, window: .seconds(3600)))
         defer { host.close() }
         let recorder = Recorder()
         host.start(into: recorder)
@@ -131,12 +138,15 @@ struct LifecycleTests {
 
     @Test("close() ends the host's input: it answers what waits, exits 0, and stays down")
     func closeEndsInput() async throws {
-        let host = try HostConnection.fake()
+        let host = try HostConnection.fake("hello", ["--log-requests"])
         let recorder = Recorder()
         host.start(into: recorder)
         _ = try await host.fake("echo")
         let waiting = Task { try await host.fake("sleep", ["ms": 10_000]) }
-        try await Task.sleep(for: .milliseconds(30))
+        // The host has the call before its input ends, however long the call took to go.
+        try await eventually("the host reading the sleep") {
+            host.stderrTail.contains { $0.hasPrefix("request fake.sleep ") }
+        }
 
         host.close()
         #expect(await host.waitForExit() == HostExit(status: 0))

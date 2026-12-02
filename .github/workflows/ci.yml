@@ -89,8 +89,12 @@ jobs:
           swift --version
       - name: Build
         run: scripts/swift.sh build
+      # One test at a time: the UI tests pump the main run loop from the main queue, which
+      # holds it, so in parallel on the runner's three cores every main-actor test (and
+      # every event the transport delivers there) waits behind the others' pumps, for
+      # tens of seconds. In turn, the whole suite takes a minute or two.
       - name: Test
-        run: scripts/swift.sh test
+        run: scripts/swift.sh test --no-parallel
       - name: Format
         run: scripts/swift.sh format lint --strict -r Sources Tests Package.swift
       - name: Build low

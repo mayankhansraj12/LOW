@@ -128,6 +128,8 @@ struct LaunchDockTests {
         .lowRoot(look)
         .environment(stage)
         .overlay { LaunchOverlay(stage: stage, look: look) }
+        // The full tier, whatever the machine's "Reduce motion" (a CI runner's is on).
+        .environment(\.systemReduceMotionPin, false)
         let host = NSHostingView(rootView: root)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
@@ -135,7 +137,7 @@ struct LaunchDockTests {
     }
 
     private func until(_ seconds: Double, _ done: () -> Bool) async {
-        let end = Date().addingTimeInterval(seconds)
+        let end = Date().addingTimeInterval(Slowdown.seconds(seconds))
         while !done() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
@@ -189,6 +191,7 @@ struct LaunchDockTests {
         let (window, host) = window(stage: stage)
         defer { window.close() }
         await until(2) { stage.view?.layer?.sublayers?.isEmpty == false && stage.dockFrame != nil }
+        #expect(stage.dockFrame != nil, "the brand row was laid out")
         let view = try #require(stage.view)
         // Where the brand row is, by AppKit's own measure: below the safe area at the top,
         // `sp12` in, centred in its 36 high row.

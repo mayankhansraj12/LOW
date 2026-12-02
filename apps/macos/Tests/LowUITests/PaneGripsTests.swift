@@ -54,7 +54,8 @@ struct PaneGripsTests {
         let item = try #require(PaneWindow.item(window, .sidebar))
         #expect(abs(item.minimumThickness - 216) < 0.5)
         #expect(abs(item.maximumThickness - 420) < 0.5)
-        #expect(abs(item.viewController.view.frame.width - 264) < 1)
+        let drawn = try #require(PaneWindow.drawn(window, .sidebar))
+        #expect(abs(drawn - 264) < 1, PaneWindow.widths(window, item))
     }
 
     @Test("a double click on a divider gives its pane the default width back")
@@ -140,7 +141,8 @@ struct PaneGripsTests {
         let inspector = try #require(PaneWindow.item(reopened, .inspector))
         let sidebar = try #require(PaneWindow.item(reopened, .sidebar))
         #expect(abs(inspector.viewController.view.frame.width - 517) < 1)
-        #expect(abs(sidebar.viewController.view.frame.width - 333) < 1)
+        let drawn = try #require(PaneWindow.drawn(reopened, .sidebar))
+        #expect(abs(drawn - 333) < 1, PaneWindow.widths(reopened, sidebar))
     }
 
     @Test("AppKit's autosave of the split views stays off: the window model saves the widths")
@@ -283,17 +285,43 @@ enum PaneWindow {
         return window
     }
 
-    /// A 1400 window with the sidebar and the inspector open, laid out.
+    /// A 1400 window with the sidebar and the inspector open, laid out, and the sidebar
+    /// put at the window model's width. The window puts it there once its split views
+    /// exist, which takes turns of the main queue as well as layout: the wait lets the
+    /// main queue run between turns, as the app's run loop does.
     static func open(_ app: AppModel) async throws -> NSWindow {
         app.window.setSidebar(true)
         app.window.setInspector(true)
+        let saved = CGFloat(app.window.sidebarWidth)
         let window = window(app, width: 1400)
-        spin(window) {
-            (item(window, .inspector).map { !$0.isCollapsed } ?? false)
-                && (item(window, .inspector)?.viewController.view.frame.width ?? 0) > 1
+        let end = Date().addingTimeInterval(Slowdown.seconds(2))
+        while Date() < end {
+            spin(window, for: 0.02)
+            let inspector = item(window, .inspector)
+            let open =
+                inspector.map { !$0.isCollapsed && $0.viewController.view.frame.width > 1 }
+                ?? false
+            if open, let sidebar = drawn(window, .sidebar), abs(sidebar - saved) < 1 { break }
+            try await Task.sleep(for: .milliseconds(5))
         }
         spin(window)
         return window
+    }
+
+    /// A pane's drawn width, as the window measures and saves it (`PaneGrips.widths`).
+    static func drawn(_ window: NSWindow, _ side: PaneGrips.Side) -> CGFloat? {
+        guard let root = window.contentView else { return nil }
+        let widths = PaneGrips.widths(in: root)
+        return side == .sidebar ? widths.sidebar : widths.inspector
+    }
+
+    /// The drawn width and the split item's view's, for a failure's message. (On the CI
+    /// runner's macOS 26 the sidebar item's view once measured 8 off the width asked for;
+    /// the drawn pane is what the window saves and what the user sees.)
+    static func widths(_ window: NSWindow, _ item: NSSplitViewItem) -> Comment {
+        let side: PaneGrips.Side = item.behavior == .sidebar ? .sidebar : .inspector
+        let drawn = drawn(window, side).map { "\($0)" } ?? "none"
+        return "drawn \(drawn), the item's view \(item.viewController.view.frame.width)"
     }
 
     static func spin(

@@ -177,3 +177,29 @@ extension Look {
         lowMemory ? Tokens.LowMemory.streamFps : Tokens.Motion.streamFps
     }
 }
+
+/// The system's "Reduce motion" setting as LOW's views fold it in (9.2): SwiftUI's own,
+/// unless a view above pins it with `systemReduceMotionPin`. The app never pins it. The
+/// tests that check the full tier do, because GitHub's macOS runners have the setting on
+/// (their image turns it on), which would put every window there in the reduced tier.
+@propertyWrapper
+struct SystemReduceMotion: DynamicProperty {
+    @Environment(\.accessibilityReduceMotion) private var system
+    @Environment(\.systemReduceMotionPin) private var pin
+
+    init() {}
+
+    var wrappedValue: Bool { pin ?? system }
+}
+
+private struct SystemReduceMotionPinKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
+extension EnvironmentValues {
+    /// Takes the place of the system's "Reduce motion" setting when set; for the tests.
+    var systemReduceMotionPin: Bool? {
+        get { self[SystemReduceMotionPinKey.self] }
+        set { self[SystemReduceMotionPinKey.self] = newValue }
+    }
+}

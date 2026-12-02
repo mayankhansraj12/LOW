@@ -46,10 +46,12 @@ private func environment(_ notifier: FakeNotifier, clock: StepClock = StepClock(
         urls: RecordingURLOpener(), defaults: MemoryDefaults(), clock: clock, info: HostInfo())
 }
 
-/// Polls until `condition` holds, yielding to the tasks it waits for.
+/// Polls until `condition` holds, yielding to the tasks it waits for; at most 2 seconds,
+/// scaled by `Slowdown`.
 @MainActor
 func eventually(_ condition: () -> Bool) async {
-    for _ in 0..<200 where !condition() {
+    let end = Date().addingTimeInterval(Slowdown.seconds(2))
+    while !condition() && Date() < end {
         try? await Task.sleep(for: .milliseconds(5))
     }
 }

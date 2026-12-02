@@ -101,7 +101,12 @@ struct ComponentsStatusTests {
         defer { window.close() }
         let mark = try #require(find(WorkingMarkView.self, in: hosting).first)
         #expect(mark.bounds.width == 16)
-        #expect(abs(mark.bounds.height - 16 * Brand.aspect) <= 0.5, "\(mark.bounds.height)")
+        // Laid out to whole pixels: each edge may move half a pixel, a point at 1x (a CI
+        // runner's display) and half a point at 2x.
+        let pixel = 1 / (window.backingScaleFactor > 0 ? window.backingScaleFactor : 1)
+        #expect(
+            abs(mark.bounds.height - 16 * Brand.aspect) <= pixel,
+            "\(mark.bounds.height) at \(window.backingScaleFactor)x")
         #expect(mark.isGliding)
         let glide = try #require(
             mark.lightLayer.animation(forKey: WorkingMarkView.key) as? CAKeyframeAnimation)
