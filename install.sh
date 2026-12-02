@@ -299,10 +299,13 @@ portable() {
     esac
 }
 
+# A tilde to show, never to expand: the home folder as people write it.
+TILDE='~'
+
 # How to show $1 in a sentence: with $HOME as ~.
 tilde() {
     case "$1" in
-        "$HOME"/*) printf '%s\n' "~/${1#"$HOME"/}" ;;
+        "$HOME"/*) printf '%s\n' "$TILDE/${1#"$HOME"/}" ;;
         *) printf '%s\n' "$1" ;;
     esac
 }
@@ -318,17 +321,17 @@ path_hint() {
     shown=$(portable "$DIR")
     shell=$(basename "${SHELL:-sh}")
     case "$shell" in
-        zsh) rc="$HOME/.zshrc"; rc_shown="~/.zshrc"; line="export PATH=\"$shown:\$PATH\"" ;;
+        zsh) rc="$HOME/.zshrc"; rc_shown="$TILDE/.zshrc"; line="export PATH=\"$shown:\$PATH\"" ;;
         bash)
             if [ "$(uname -s)" = Darwin ]; then
-                rc="$HOME/.bash_profile"; rc_shown="~/.bash_profile"
+                rc="$HOME/.bash_profile"; rc_shown="$TILDE/.bash_profile"
             else
-                rc="$HOME/.bashrc"; rc_shown="~/.bashrc"
+                rc="$HOME/.bashrc"; rc_shown="$TILDE/.bashrc"
             fi
             line="export PATH=\"$shown:\$PATH\""
             ;;
-        fish) rc="$HOME/.config/fish/config.fish"; rc_shown="~/.config/fish/config.fish"; line="fish_add_path \"$shown\"" ;;
-        *) rc="$HOME/.profile"; rc_shown="~/.profile"; line="export PATH=\"$shown:\$PATH\"" ;;
+        fish) rc="$HOME/.config/fish/config.fish"; rc_shown="$TILDE/.config/fish/config.fish"; line="fish_add_path \"$shown\"" ;;
+        *) rc="$HOME/.profile"; rc_shown="$TILDE/.profile"; line="export PATH=\"$shown:\$PATH\"" ;;
     esac
     if [ "${LOW_MODIFY_PATH:-0}" = 1 ]; then
         mkdir -p "$(dirname "$rc")"

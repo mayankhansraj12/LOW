@@ -116,7 +116,9 @@ impl Map {
     }
 
     /// A name the host gives what the fixture calls `fixture`, read one way only: the
-    /// fixture's own name stays what the client sends.
+    /// fixture's own name stays what the client sends. Only the unix-only local-model
+    /// replay uses it.
+    #[cfg(unix)]
     fn alias(&mut self, fixture: &str, host: &str) {
         self.to_fixture
             .insert(host.to_string(), fixture.to_string());
