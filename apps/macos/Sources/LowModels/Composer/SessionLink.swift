@@ -11,6 +11,8 @@ import LowProtocol
     weak var composer: ComposerModel?
     weak var approvals: ApprovalsModel?
     weak var status: StatusModel?
+    weak var transcript: TranscriptModel?
+    weak var agents: AgentsModel?
 
     private struct Key: Hashable {
         let session: SessionID

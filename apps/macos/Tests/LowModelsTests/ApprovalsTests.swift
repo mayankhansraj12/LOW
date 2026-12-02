@@ -395,4 +395,39 @@ struct ApprovalsTests {
         #expect(r.prompt == ApprovalPrompt(lead: "Allow this command?"))
         #expect(ApprovalPrompt.question(label: "Run it?") == "Run it?")
     }
+
+    @Test("Next request and ] and [ step through the queue without answering; it wraps")
+    func nextRequest() async throws {
+        let (host, model) = approvals([Self.edit, Self.push, Self.ask])
+        #expect(model.current?.id == 1 && model.moreWaiting == 2)
+        model.perform(.openDeny)
+        #expect(model.denyFormOpen)
+        model.step(forward: true)
+        #expect(model.current?.id == 4 && !model.denyFormOpen)
+        #expect(model.key(.next, ApprovalKeyContext(cardFocused: true)))
+        #expect(model.current?.id == 2)
+        #expect(model.key(.next, ApprovalKeyContext(cardFocused: true)))
+        #expect(model.current?.id == 1)
+        #expect(model.key(.previous, ApprovalKeyContext(cardFocused: true)))
+        #expect(model.current?.id == 2)
+        // Only with focus on the card.
+        #expect(!model.key(.next, ApprovalKeyContext(composerFocused: true)))
+        // An answer goes to the request on the card.
+        model.show(4)
+        model.perform(.allowOnce)
+        await model.settle()
+        #expect(
+            Kit.ops(host).last
+                == (try Kit.json(
+                    #"{"type":"approval","data":{"request":4,"decision":{"type":"allow_once"}}}"#)))
+        // Answered, it leaves; the card falls back to the oldest.
+        let waiting = Status(busy: true, phase: .waiting, model: "local/m")
+        model.reset(Kit.state(waiting, pending: [Self.edit, Self.ask]))
+        #expect(model.current?.id == 1 && model.shown == nil)
+        // With one request nothing steps.
+        let (_, one) = approvals([Self.edit])
+        one.step(forward: true)
+        #expect(one.current?.id == 1)
+        #expect(!one.key(.next, ApprovalKeyContext(cardFocused: true)))
+    }
 }

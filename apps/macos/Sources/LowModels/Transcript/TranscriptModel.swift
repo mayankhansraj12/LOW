@@ -22,6 +22,9 @@ import Observation
     }
     /// Approvals and questions waiting, oldest first.
     public private(set) var pending: [PendingView] = []
+    /// The session's sub-agents: each `task` cell's node, by the cell's index
+    /// (plan-parallel-agents 4.4).
+    public private(set) var agentNodes = AgentNodes()
     /// Whether the view keeps the end in view, and whether the pill shows. Replaced only
     /// when what it shows changes (`FollowState.outward`), so the samples of a scroll
     /// redraw nothing.
@@ -117,12 +120,20 @@ import Observation
     /// Whether the waiting card's bottom is below the view, as the view measured it; nil
     /// while it is not laid out, which counts as below.
     @ObservationIgnored private var cardBelow: Bool?
+    @ObservationIgnored private let link: SessionLink
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
         self.client = client
         self.env = env
         throttle.fps = env.info.lowMemory ? 20 : 30
+        link = SessionLink.of(session, env: env)
+        link.transcript = self
+    }
+
+    /// The sub-agent of a `task` cell, once the host has a node for it.
+    public func agent(at index: Int) -> AgentView? {
+        agentNodes.all.first { $0.cell == index }
     }
 
     /// The index of the first cell held (`totalCells` when none are).
@@ -155,6 +166,7 @@ import Observation
         updateWaiting()
         set(\.changedPaths, state.changes.map(\.path))
         status(state.status)
+        set(\.agentNodes, AgentNodes(state.agents ?? []))
         if !isLoaded { isLoaded = true }
         regroup()
     }
@@ -221,6 +233,11 @@ import Observation
             updateWaiting()
         }
         if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
+        var nodes = agentNodes
+        if nodes.apply(update) {
+            agentNodes = nodes
+            structure = true
+        }
         if let status = update.status {
             let wasBusy = busy
             self.status(status)
@@ -354,10 +371,18 @@ import Observation
         let first = firstIndex
         guard toolSteps == .grouped else {
             return TranscriptGrouping.rows(
-                cells.map(\.step), first: first, firstPending: firstPending, mode: toolSteps)
+                cells.map(\.step), first: first, pending: pending, mode: toolSteps)
         }
+        let byCell = agentNodes.byCell
+        let stepCells = cells.map { cell -> StepCell in
+            var step = cell.stepCell
+            step.call = byCell[cell.index]?.call
+            return step
+        }
+        let agents = Dictionary(
+            agentNodes.all.map { ($0.call, $0) }, uniquingKeysWith: { _, b in b })
         return TranscriptSteps.steps(
-            cells.map(\.stepCell), firstPending: firstPending, busy: busy
+            stepCells, pending: pending, agents: agents, busy: busy
         ).map { row in
             switch row {
             case .cell(let i):
@@ -441,7 +466,7 @@ import Observation
 
     /// The step and state of a tool cell.
     public func toolState(_ cell: CellModel) -> ToolCallState? {
-        cell.step?.state(firstPending)
+        cell.step?.state(pending: pending, call: agent(at: cell.index)?.call)
     }
 
     /// Whether a cell's card or disclosure is open: what the user chose, else its default.
@@ -458,7 +483,7 @@ import Observation
             guard let step = cell.step, cell.textLen > 0 else { return false }
             if toolSteps == .open { return true }
             if step.staysClosed { return false }
-            switch step.state(firstPending) {
+            switch step.state(pending: pending, call: agent(at: cell.index)?.call) {
             case .running: return true
             // The failure rule (5.20): a failed call the turn went on from is a log line;
             // it opens by itself only as the last action of a turn that ended in failure,

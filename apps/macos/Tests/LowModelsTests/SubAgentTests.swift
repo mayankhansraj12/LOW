@@ -94,4 +94,43 @@ struct SubAgentTests {
         #expect(PendingView.Approval.mcpServer("mcp a:b:c") == "a")
         #expect(PendingView.Approval.mcpServer("bash mcp") == nil)
     }
+
+    @Test("a sub-agent's row waits only when a request names its call")
+    func waitsByCall() {
+        let theirs = PendingView.approval(
+            .init(
+                id: 10, title: "bash cargo test", kind: .execute, previewKind: .command,
+                agent: "Check the lexer tests", call: "toolu_02"))
+        let task = task(streaming: true)
+        #expect(task.state(pending: [theirs], call: "toolu_02") == .waiting)
+        #expect(task.state(pending: [theirs], call: "toolu_01") == .running)
+        // A cell without a call waits when the first request is an approval, as before.
+        let own = ToolStep(title: "bash ls", streaming: true, summary: nil)
+        let question = PendingView.ask(.init(id: 3, question: "Which?"))
+        #expect(own.state(pending: [theirs], call: nil) == .waiting)
+        #expect(own.state(pending: [question, theirs], call: nil) == .running)
+        // Finished rows are as their summaries say.
+        let ended = ToolStep(
+            title: "task x", streaming: false, summary: ToolSummary(ok: true, title: "task x"))
+        #expect(ended.state(pending: [theirs], call: "toolu_02") == .done)
+    }
+
+    @Test("one sub-agent's step is titled with its task; adjacent ones are one batch step")
+    func batchSteps() {
+        let task = { (title: String, call: String) in
+            StepCell(kind: .tool, title: "task \(title)", streaming: true, call: call)
+        }
+        let cells = [
+            StepCell(kind: .user, text: "Go"), task("Find the parser", "a"), task("Run it", "b"),
+            StepCell(kind: .tool, title: "bash ls", streaming: true), task("Read docs", "c"),
+        ]
+        let rows = TranscriptSteps.steps(cells, pending: [], agents: [:], busy: true)
+        let steps: [TraceStep] = rows.compactMap {
+            if case .step(let s) = $0 { return s }
+            return nil
+        }
+        #expect(steps.map(\.title) == ["2 sub-agents", "Ran ls", "Sub-agent · Read docs"])
+        #expect(steps.map(\.agents) == [2, 0, 1])
+        #expect(steps.map(\.cells) == [[1, 2], [3], [4]])
+    }
 }

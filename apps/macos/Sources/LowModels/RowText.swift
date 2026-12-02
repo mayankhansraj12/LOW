@@ -88,6 +88,12 @@ public enum RowText {
         }
     }
 
+    /// A session's live sub-agents as its row's value says them (plan-parallel-agents
+    /// 4.6): "3 sub-agents working", "1 sub-agent working"; `nil` for none.
+    public static func agents(_ live: Int) -> String? {
+        live > 0 ? AgentWordsText.working(live) : nil
+    }
+
     /// When something last happened, as the sidebar says it (5.13, 7.9): "now", "2m",
     /// "18m", "2h", "1d", "3d", then from a week the date, "12 Nov", with the year when it
     /// is not this year's. Times are Unix seconds; `utcOffset` (seconds east of UTC) puts

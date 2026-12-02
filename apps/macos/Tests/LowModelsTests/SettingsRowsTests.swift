@@ -182,6 +182,10 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("agents.max_steps", .value(40), 40),
         .set("agents.timeout_secs", .value(600), 600),
         .set("agents.max_tokens", .value(0), 0),
+        .set("agents.parallel", .value(2), 2),
+        .set("agents.turn_max_tokens", .value(0), 0),
+        .set("agents.turn_timeout_secs", .value(600), 600),
+        .set("agents.turn_max_cost_usd", .value(2), 2),
         .set(
             "agents.tools", .act { await $0.addName("ls", to: "agents.tools") },
             ["bash", "fetch", "glob", "grep", "read", "ls"]),

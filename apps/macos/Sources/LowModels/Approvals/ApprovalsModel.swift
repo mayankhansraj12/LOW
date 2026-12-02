@@ -51,6 +51,11 @@ public enum ApprovalKey: Hashable, Sendable {
     case escape
     /// 1 to 9 with focus on the card.
     case digit(Int)
+    /// `]` with focus on the card: the next request in the queue, without answering this
+    /// one (plan-parallel-agents 4.7).
+    case next
+    /// `[` with focus on the card: the request before.
+    case previous
 }
 
 /// Where focus is when a key arrives.
@@ -294,6 +299,12 @@ extension PendingView.Approval {
     public private(set) var denyFocusesField = false
     /// "For this project" is offered (`Decision::AllowProject`, 11.4 D11).
     public var projectRules = true
+    /// The request the user stepped to ("Next request", `]`, `[`, "Review in chat"): the
+    /// card shows it while it still waits, else the oldest.
+    public private(set) var shown: RequestID?
+    /// The from-line's link: show that sub-agent in the Agents tab, by its `task` call. Set
+    /// by the app.
+    @ObservationIgnored public var onShowAgent: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
@@ -312,12 +323,46 @@ extension PendingView.Approval {
         link.approvals = self
     }
 
-    /// The card shown: the first entry this client can show.
+    /// The card shown: the request the user stepped to while it still waits, else the first
+    /// entry this client can show (`AppState::current_pending`).
     public var current: PendingView? {
-        pending.first {
+        if let shown, let p = showable.first(where: { $0.id == shown.rawValue }) { return p }
+        return showable.first
+    }
+
+    /// The entries this client can show, oldest first.
+    private var showable: [PendingView] {
+        pending.filter {
             if case .unknown = $0 { return false }
             return true
         }
+    }
+
+    /// Show the next request in the queue (or the one before), without answering the one
+    /// shown. It wraps around; with one request nothing changes.
+    public func step(forward: Bool) {
+        let list = showable
+        guard list.count > 1 else { return }
+        let at = current.flatMap { c in list.firstIndex { $0.id == c.id } } ?? 0
+        let next = forward ? (at + 1) % list.count : (at + list.count - 1) % list.count
+        show(RequestID(list[next].id))
+    }
+
+    /// Show this request on the card ("Review in chat", "Next request").
+    public func show(_ request: RequestID) {
+        guard showable.contains(where: { $0.id == request.rawValue }) else { return }
+        let before = current?.id
+        shown = request
+        if current?.id != before {
+            denyFormOpen = false
+            denyNote = ""
+        }
+    }
+
+    /// The from-line's link: the sub-agent that asks, in the Agents tab.
+    public func showAgent() {
+        guard case .approval(let a)? = current, let call = a.call else { return }
+        onShowAgent?(call)
     }
 
     public var cardKind: ApprovalCardKind? {
@@ -472,6 +517,10 @@ extension PendingView.Approval {
             else { return false }
             perform(.option(n))
             return true
+        case .next, .previous:
+            guard context.cardFocused, showable.count > 1 else { return false }
+            step(forward: key == .next)
+            return true
         }
     }
 
@@ -513,6 +562,7 @@ extension PendingView.Approval {
     private func setPending(_ new: [PendingView]) {
         let before = current?.id
         pending = new
+        if let s = shown, !new.contains(where: { $0.id == s.rawValue }) { shown = nil }
         let after = current?.id
         if let request = answeringRequest, !new.contains(where: { $0.id == request }) {
             answering = nil

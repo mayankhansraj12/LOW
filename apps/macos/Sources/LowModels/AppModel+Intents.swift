@@ -27,7 +27,8 @@ extension AppModel {
         case .openModels(let view):
             let word = (view ?? "").trimmingCharacters(in: .whitespaces)
             openModels(on: ModelsModel.Tab(rawValue: word) ?? .library)
-        case .toggleThinking, .rewind, .chooseModel, .manageModels, .openPlan, .allowEverything:
+        case .toggleThinking, .rewind, .chooseModel, .manageModels, .openPlan, .openAgents,
+            .allowEverything:
             break
         }
     }

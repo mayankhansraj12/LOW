@@ -33,7 +33,30 @@ struct TraceStepsTests {
         return StepCell(
             kind: kinds[v["kind"] as? String ?? ""] ?? .unknown, text: v["text"] as? String ?? "",
             title: title, label: v["label"] as? String, streaming: v["streaming"] as? Bool ?? false,
-            elapsedMs: (v["elapsed_ms"] as? NSNumber)?.intValue, summary: summary)
+            elapsedMs: (v["elapsed_ms"] as? NSNumber)?.intValue, summary: summary,
+            call: v["call"] as? String)
+    }
+
+    /// A case's sub-agents' nodes, by call.
+    static func agents(_ c: [String: Any]) throws -> [String: AgentView] {
+        let list = c["agents"] as? [Any] ?? []
+        let data = try JSONSerialization.data(withJSONObject: list)
+        let nodes = try JSONDecoder().decode([AgentView].self, from: data)
+        return Dictionary(nodes.map { ($0.call, $0) }, uniquingKeysWith: { _, b in b })
+    }
+
+    /// A case's requests: its approval, then its sub-agents' (ids 10, 11, …).
+    static func pending(_ c: [String: Any]) -> [PendingView] {
+        var out: [PendingView] = (c["approval"] as? Bool ?? false) ? [approval] : []
+        for (i, p) in (c["pending"] as? [[String: Any]] ?? []).enumerated() {
+            out.append(
+                .approval(
+                    .init(
+                        id: RequestID(10 + i), title: "bash cargo test", kind: .execute,
+                        previewKind: .command, agent: p["agent"] as? String,
+                        call: p["call"] as? String)))
+        }
+        return out
     }
 
     /// A row as the fixture writes it, compared as JSON.
@@ -51,7 +74,10 @@ struct TraceStepsTests {
             case .text(let i): v["narration"] = ["text": i]
             case nil: break
             }
-            if s.task { v["task"] = true }
+            if s.task {
+                v["task"] = true
+                v["agents"] = s.agents
+            }
             return ["step": v] as NSDictionary
         }
     }
@@ -61,13 +87,11 @@ struct TraceStepsTests {
         let cases = try #require(try Self.fixture()["cases"] as? [[String: Any]])
         #expect(cases.count >= 9)
         for c in cases {
-            // A case a lane has yet to implement (the sub-agent steps, PA-MACM).
-            if c["lane"] != nil { continue }
             let name = c["name"] as? String ?? "?"
             let cells = try #require(c["cells"] as? [[String: Any]]).map(Self.cell)
-            let pending = (c["approval"] as? Bool ?? false) ? Self.approval : nil
             let rows = TranscriptSteps.steps(
-                cells, firstPending: pending, busy: c["busy"] as? Bool ?? false)
+                cells, pending: Self.pending(c), agents: try Self.agents(c),
+                busy: c["busy"] as? Bool ?? false)
             let want = try #require(c["rows"] as? [NSDictionary])
             let have = rows.map(Self.json)
             #expect(have == want, "\(name)")

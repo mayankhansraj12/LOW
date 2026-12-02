@@ -434,4 +434,27 @@ struct SidebarModelTests {
         #expect(
             lines(model.content(now: shellNow)).filter { !$0.hasPrefix("  ") } == ["v No project"])
     }
+
+    @Test("a running session's row carries its live sub-agents; none once it stops")
+    func agentsMarker() async throws {
+        let host = ScriptedHost(
+            projects: [project(api, "api")], sessions: [api: [session("s1", "One")]])
+        let model = try await sidebar(host)
+        model.apply(
+            .app(.status(id: "s1", status: .running, detail: "3 sub-agents working", agents: 4)))
+        var item = try #require(model.content(now: shellNow).sessions.first)
+        #expect(item.agents == 4 && item.line2 == "3 sub-agents working")
+        #expect(item.agentsValue == "4 sub-agents working")
+        model.apply(.app(.status(id: "s1", status: .running, detail: "Waiting for the model")))
+        item = try #require(model.content(now: shellNow).sessions.first)
+        #expect(item.agents == 0 && item.agentsValue == nil)
+        model.apply(.app(.status(id: "s1", status: .needsApproval, detail: "bash ls", agents: 2)))
+        #expect(model.content(now: shellNow).sessions.first?.agents == 2)
+        model.apply(.app(.status(id: "s1", status: .idle, agents: 2)))
+        #expect(model.content(now: shellNow).sessions.first?.agents == 0)
+        model.apply(.app(.status(id: "s1", status: .running, agents: 1)))
+        model.apply(.app(.sessionClosed(id: "s1")))
+        #expect(model.agents["s1"] == nil)
+        #expect(RowText.agents(1) == "1 sub-agent working" && RowText.agents(0) == nil)
+    }
 }

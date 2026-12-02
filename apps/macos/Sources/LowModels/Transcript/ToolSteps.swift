@@ -32,12 +32,34 @@ public enum ToolCallState: String, Hashable, Sendable, CaseIterable {
     /// The state of a tool cell. A tool waits for approval when its cell still streams and
     /// the session's first pending request is an approval.
     public init(streaming: Bool, summary: ToolSummary?, firstPending: PendingView?) {
-        if streaming {
-            if case .approval = firstPending {
-                self = .waiting
-            } else {
-                self = .running
+        if streaming, case .approval = firstPending {
+            self = .waiting
+            return
+        }
+        self.init(streaming: streaming, summary: summary, waits: false)
+    }
+
+    /// The state of a tool cell among the requests that wait (plan-parallel-agents 4.7,
+    /// `group::tool_state`): a sub-agent's `task` cell (`call`, its node's call) waits when a
+    /// pending approval names its call, so two sub-agents waiting show two waiting rows and
+    /// the others keep running; a cell without a call waits, as before, when the first
+    /// pending request is an approval.
+    public init(streaming: Bool, summary: ToolSummary?, pending: [PendingView], call: String?) {
+        var waits = false
+        if streaming, let call {
+            waits = pending.contains {
+                guard case .approval(let a) = $0 else { return false }
+                return a.call == call
             }
+        } else if streaming, case .approval? = pending.first {
+            waits = true
+        }
+        self.init(streaming: streaming, summary: summary, waits: waits)
+    }
+
+    private init(streaming: Bool, summary: ToolSummary?, waits: Bool) {
+        if streaming {
+            self = waits ? .waiting : .running
             return
         }
         guard let summary else {
@@ -123,6 +145,11 @@ public struct ToolStep: Hashable, Sendable {
 
     public func state(_ firstPending: PendingView?) -> ToolCallState {
         ToolCallState(streaming: streaming, summary: summary, firstPending: firstPending)
+    }
+
+    /// The state among the requests that wait; `call` is a `task` cell's node's call.
+    public func state(pending: [PendingView], call: String?) -> ToolCallState {
+        ToolCallState(streaming: streaming, summary: summary, pending: pending, call: call)
     }
 
     /// A read-only step that finished well, so it folds.
@@ -276,6 +303,15 @@ public enum TranscriptGrouping {
         _ steps: [ToolStep?], first: Int = 0, firstPending: PendingView?,
         mode: ToolStepsMode = .grouped
     ) -> [TranscriptRow] {
+        rows(steps, first: first, pending: firstPending.map { [$0] } ?? [], mode: mode)
+    }
+
+    /// The rows among the requests that wait: a read-only step waits when the first is an
+    /// approval.
+    public static func rows(
+        _ steps: [ToolStep?], first: Int = 0, pending: [PendingView],
+        mode: ToolStepsMode = .grouped
+    ) -> [TranscriptRow] {
         guard mode == .grouped else { return steps.indices.map { .cell(first + $0) } }
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(steps.count)
@@ -285,7 +321,7 @@ public enum TranscriptGrouping {
             while end < steps.count, steps[end]?.folds == true { end += 1 }
             var running = false
             if end > i, end < steps.count, let next = steps[end], next.isReadOnly,
-                next.state(firstPending) == .running
+                next.state(pending: pending, call: nil) == .running
             {
                 running = true
                 end += 1
@@ -526,12 +562,17 @@ public struct TraceStep: Hashable, Sendable {
     /// What its finished calls and its reasoning took.
     public var elapsedMs: Int
     public var state: TraceStepState
-    /// A sub-agent's step: one `task` call.
+    /// A sub-agent's step: one `task` call, or a batch of adjacent ones.
     public var task: Bool
+    /// The sub-agents of a sub-agent step (1 for a single one); 0 for other steps.
+    public var agents: Int
+    /// A finished sub-agent step's meta, from its nodes: "12 steps · 48K tok · 0:32", "1
+    /// done · 1 failed · 1 stopped · 1:12" (4.4).
+    public var agentsMeta: String?
 
     public init(
         narration: Narration?, cells: [Int], title: String, actions: Int, elapsedMs: Int,
-        state: TraceStepState, task: Bool = false
+        state: TraceStepState, task: Bool = false, agents: Int = 0, agentsMeta: String? = nil
     ) {
         self.narration = narration
         self.cells = cells
@@ -540,6 +581,8 @@ public struct TraceStep: Hashable, Sendable {
         self.elapsedMs = elapsedMs
         self.state = state
         self.task = task
+        self.agents = agents
+        self.agentsMeta = agentsMeta
     }
 
     /// The line's meta as it is spoken: "waiting" while one of its calls waits for the user
@@ -549,6 +592,7 @@ public struct TraceStep: Hashable, Sendable {
     public func meta() -> String {
         if state == .waiting { return "waiting" }
         if state.isLive { return "live" }
+        if let agentsMeta { return agentsMeta }
         var s = actions == 1 ? "1 action" : "\(actions) actions"
         if elapsedMs >= 1000 { s += " · " + TranscriptFormat.elapsed(Double(elapsedMs) / 1000) }
         return s
@@ -582,11 +626,15 @@ public struct StepCell: Hashable, Sendable {
     /// How long reasoning took.
     public var elapsedMs: Int?
     public var summary: ToolSummary?
+    /// A `task` cell: its sub-agent's node's call (the bridge gives each node its cell).
+    public var call: String?
 
     public init(
         kind: CellKind, text: String = "", title: String = "", label: String? = nil,
-        streaming: Bool = false, elapsedMs: Int? = nil, summary: ToolSummary? = nil
+        streaming: Bool = false, elapsedMs: Int? = nil, summary: ToolSummary? = nil,
+        call: String? = nil
     ) {
+        self.call = call
         self.kind = kind
         self.text = text
         self.title = title
@@ -750,6 +798,15 @@ public enum TranscriptSteps {
     public static func steps(_ cells: [StepCell], firstPending: PendingView?, busy: Bool)
         -> [StepRow]
     {
+        steps(cells, pending: firstPending.map { [$0] } ?? [], agents: [:], busy: busy)
+    }
+
+    /// The steps among the requests that wait, with the sub-agents' nodes by call: adjacent
+    /// `task` calls are one step ("3 sub-agents"), titled "Sub-agent · task" when alone; a
+    /// row waits when a request names its call (plan-parallel-agents 4.4, 4.7).
+    public static func steps(
+        _ cells: [StepCell], pending: [PendingView], agents: [String: AgentView], busy: Bool
+    ) -> [StepRow] {
         var rows: [StepRow] = []
         var open: Gathering?
         var loose: [Int] = []
@@ -761,7 +818,7 @@ public enum TranscriptSteps {
             let called = g.cells.contains { cells[$0].kind == .tool }
             if case .note(let n) = g.narration, !called, !(end && busy) {
                 rows += (g.cells + [n]).sorted().map(StepRow.cell)
-            } else if let step = finish(cells, g, firstPending) {
+            } else if let step = finish(cells, g, pending, agents) {
                 rows.append(.step(step))
             }
         }
@@ -783,16 +840,22 @@ public enum TranscriptSteps {
                 rows.append(.cell(i))
                 open = Gathering(narration: .text(i), cells: take())
             case .thinking:
+                // A batch of sub-agents ends at anything but another `task` call.
+                if open?.task == true { close() }
                 if open != nil, reasonsForCalls(cells, i) {
                     open?.cells.append(i)
                 } else {
                     loose.append(i)
                 }
             case .tool where ToolStep.verbAndArgument(c.title).verb == ToolStep.task:
-                close()
-                open = Gathering(narration: nil, cells: take() + [i], task: true)
-                close()
+                if open?.task == true, let last = open?.cells.last, last == i - 1 {
+                    open?.cells.append(i)
+                } else {
+                    close()
+                    open = Gathering(narration: nil, cells: take() + [i], task: true)
+                }
             case .tool:
+                if open?.task == true { close() }
                 if open != nil {
                     open?.cells.append(i)
                 } else {
@@ -816,9 +879,10 @@ public enum TranscriptSteps {
     }
 
     /// A gathered step with its title, counts and state; nil for text that got no call.
-    private static func finish(_ cells: [StepCell], _ g: Gathering, _ firstPending: PendingView?)
-        -> TraceStep?
-    {
+    private static func finish(
+        _ cells: [StepCell], _ g: Gathering, _ pending: [PendingView],
+        _ agents: [String: AgentView]
+    ) -> TraceStep? {
         let calls = g.cells.filter { cells[$0].kind == .tool }
         if calls.isEmpty {
             switch g.narration {
@@ -832,21 +896,29 @@ public enum TranscriptSteps {
         } else if case .text = g.narration {
             // The prose above already says its first sentence.
             title = callsTitle(cells, calls: calls)
+        } else if g.task, calls.count > 1 {
+            title = AgentWordsText.count(calls.count)
         } else if g.task {
             let arg = ToolStep.verbAndArgument(cells[calls[0]].title).argument
-            title = cutTitle(arg.isEmpty ? "Sub-agent" : arg)
+            title = cutTitle(arg.isEmpty ? "Sub-agent" : AgentWordsText.title(arg))
         } else {
             title = callsTitle(cells, calls: calls)
         }
-        let elapsed = g.cells.reduce(0) { sum, i in
-            let c = cells[i]
-            return sum + (c.kind == .tool ? (c.summary?.elapsedMs ?? 0) : (c.elapsedMs ?? 0))
-        }
+        // A batch's sub-agents run at once: its time is the longest of theirs.
+        let elapsed =
+            g.task
+            ? calls.map { cells[$0].summary?.elapsedMs ?? 0 }.max() ?? 0
+            : g.cells.reduce(0) { sum, i in
+                let c = cells[i]
+                return sum + (c.kind == .tool ? (c.summary?.elapsedMs ?? 0) : (c.elapsedMs ?? 0))
+            }
         let states = calls.map {
             ToolCallState(
-                streaming: cells[$0].streaming, summary: cells[$0].summary,
-                firstPending: firstPending)
+                streaming: cells[$0].streaming, summary: cells[$0].summary, pending: pending,
+                call: cells[$0].call)
         }
+        let nodes = g.task ? calls.compactMap { cells[$0].call.flatMap { agents[$0] } } : []
+        let allNodes = g.task && nodes.count == calls.count
         let streaming = ([g.narration?.cell].compactMap { $0 } + g.cells).contains {
             cells[$0].streaming
         }
@@ -855,13 +927,28 @@ public enum TranscriptSteps {
                 .waiting
             } else if streaming {
                 .live
+            } else if allNodes {
+                nodes.contains { $0.status == .failed } ? .failed : .done
             } else if states.last == .failed {
                 .failed
             } else {
                 .done
             }
+        var meta: String?
+        if allNodes {
+            meta = AgentWords.stepMeta(nodes)
+        } else if g.task, calls.count == 1, let summary = cells[calls[0]].summary {
+            // A session from before sub-agents had nodes: its summary's words and time.
+            var parts: [String] = []
+            if let d = summary.detail, !d.isEmpty { parts.append(d) }
+            if summary.elapsedMs >= 1000 {
+                parts.append(TranscriptFormat.elapsed(Double(summary.elapsedMs) / 1000))
+            }
+            meta = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
         return TraceStep(
             narration: g.narration, cells: g.cells, title: title, actions: calls.count,
-            elapsedMs: elapsed, state: state, task: g.task)
+            elapsedMs: elapsed, state: state, task: g.task, agents: g.task ? calls.count : 0,
+            agentsMeta: meta)
     }
 }

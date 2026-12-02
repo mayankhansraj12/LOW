@@ -445,6 +445,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.onOpenInspector = { [weak self, id = model.id] tab in
                 self?.openInspector(on: tab, for: id)
             }
+            // The approval's from-line: that sub-agent in the Agents tab.
+            model.approvals.onShowAgent = { [weak self, id = model.id] call in
+                self?.showAgent(call, for: id)
+            }
             model.onFork = { [weak self, id = model.id] item in
                 Task { await self?.fork(id, at: item) }
             }
@@ -453,6 +457,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 switch intent {
                 case .rewind(let turns): model?.rewindLast(turns: turns)
                 case .openPlan: self?.openInspector(on: .plan, for: id)
+                case .openAgents: self?.openInspector(on: .agents, for: id)
                 case .chooseModel(let chosen):
                     guard let ref = ModelRef(chosen) else { return }
                     Task { await self?.setModel(ref, for: id) }
@@ -1173,6 +1178,23 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// The changes chip and ⇧⌘D.
     public func toggleChanges() { window.toggleChanges(for: selection) }
 
+    /// The sub-agents chip and ⇧⌘G (plan-parallel-agents 4.2, 4.12): the inspector on
+    /// Agents; again, it closes. The tab is there from then on, empty or not.
+    public func toggleAgents() {
+        if let id = selection { sessions.model(for: id)?.agents.ask() }
+        window.toggleAgents(for: selection)
+        if window.inspectorOpen, let id = selection {
+            sessions.model(for: id)?.inspector.show(.agents)
+        }
+    }
+
+    /// "Show in Agents" and the approval's from-line: a sub-agent selected in the Agents
+    /// tab, the inspector open on it.
+    public func showAgent(_ call: String, for id: SessionID) {
+        sessions.model(for: id)?.agents.reveal(call: call)
+        openInspector(on: .agents, for: id)
+    }
+
     /// ⇧⌘F: the sidebar's search field.
     public func focusSearch() {
         window.setSidebar(true)
@@ -1213,6 +1235,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Open the inspector on a tab, for a session: the window's tab and the session's
     /// inspector both move to it.
     public func openInspector(on tab: InspectorTab, for id: SessionID) {
+        if tab == .agents { sessions.model(for: id)?.agents.ask() }
         sessions.model(for: id)?.inspector.show(tab)
         window.setTab(tab, for: id)
         window.setInspector(true)

@@ -45,6 +45,12 @@ public struct SessionItem: Hashable, Sendable {
     /// While searching: the title's letters the query matched, as positions of its
     /// Unicode scalars ("New session" for an empty title), drawn in `text_strong`.
     public var matched: [Int] = []
+    /// Its live sub-agents (plan-parallel-agents 4.6): the marker at the end of the second
+    /// line, the `agents` glyph and the count, drawn while above 0.
+    public var agents: Int = 0
+
+    /// The row's accessible value with its sub-agents: "…, 3 sub-agents working".
+    public var agentsValue: String? { RowText.agents(agents) }
 }
 
 /// One line of the sidebar's list.
@@ -135,6 +141,9 @@ public enum SidebarContent: Hashable, Sendable {
     public private(set) var showArchived = false
     /// Rows shown under a project beyond the first five.
     public private(set) var extra: [ProjectID: Int] = [:]
+    /// Each session's live sub-agents, from its status (`AppEvent.status.agents`); a
+    /// session with none is not in it.
+    public private(set) var agents: [SessionID: Int] = [:]
 
     /// Whether a project's folder exists. The app looks at the disk; tests and the demo,
     /// whose folders are not on this machine, leave the default.
@@ -377,7 +386,7 @@ public enum SidebarContent: Hashable, Sendable {
             time: RowText.relative(now: now, then: row.updated, utcOffset: utcOffset),
             isUnread: row.status == .finished, isDisabled: missing.contains(project.id),
             isPlaceholder: false, isArchived: archived, isWorking: row.status.isActive,
-            model: row.model)
+            model: row.model, agents: row.status.isActive ? agents[row.id] ?? 0 : 0)
     }
 
     /// The states whose second line carries the host's detail (5.13); with the engine
@@ -529,7 +538,9 @@ public enum SidebarContent: Hashable, Sendable {
     public func apply(_ event: HostEvent) {
         guard case .app(let e) = event else { return }
         switch e {
-        case .status(let id, let status, let detail, _):
+        case .status(let id, let status, let detail, let count):
+            let live = status.isActive && count > 0 ? count : nil
+            if agents[id] != live { agents[id] = live }
             if !update(
                 id,
                 {
@@ -544,6 +555,7 @@ public enum SidebarContent: Hashable, Sendable {
             addOpened(
                 id, project: project, model: model, now: Int(env.clock.now().timeIntervalSince1970))
         case .sessionClosed(let id):
+            agents[id] = nil
             for (project, rows) in unlisted where rows.contains(where: { $0.id == id }) {
                 let rest = rows.filter { $0.id != id }
                 unlisted[project] = rest.isEmpty ? nil : rest

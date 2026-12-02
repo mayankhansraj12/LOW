@@ -54,7 +54,7 @@ struct CompletionTests {
         Kit.type("/", into: composer)
         let open = try #require(composer.completion)
         #expect(open.kind == .commands && open.isVisible)
-        #expect(open.items.count == 26)
+        #expect(open.items.count == 27)
         Kit.type("/m", into: composer)
         #expect(
             composer.completion?.items.map(\.insert) == [
@@ -117,7 +117,7 @@ struct CompletionTests {
                 == "No command /zz · Tab to see them, or start with // to send it as text")
         // Tab lists every command; the choice takes the name's place.
         #expect(composer.key(.tab) == .handled)
-        #expect(composer.completion?.items.count == 26)
+        #expect(composer.completion?.items.count == 27)
         #expect(composer.key(.down) == .handled)
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "/mode ")
@@ -125,7 +125,7 @@ struct CompletionTests {
         Kit.type("/zz now", into: composer)
         #expect(composer.completion == nil)
         #expect(composer.key(.tab) == .handled)
-        #expect(composer.completion?.items.count == 26)
+        #expect(composer.completion?.items.count == 27)
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "/help now")
         // Esc closes the list.

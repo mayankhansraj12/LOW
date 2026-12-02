@@ -193,6 +193,7 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored let session: SessionID
     @ObservationIgnored let client: any LowClient
     @ObservationIgnored let env: AppEnvironment
+    @ObservationIgnored private let link: SessionLink
     @ObservationIgnored private var diffTasks: [String: Task<Void, Never>] = [:]
     /// Files whose diff on screen is being asked for again because the file changed.
     @ObservationIgnored private var reloading: Set<String> = []
@@ -229,11 +230,28 @@ public enum DiffLoad: Equatable, Sendable {
         self.client = client
         self.env = env
         tab = env.defaults.value(InspectorTab.self, forKey: InspectorModel.tabKey) ?? .changes
+        link = SessionLink.of(session, env: env)
         kept = Set(
             env.defaults.value([HunkMark].self, forKey: InspectorModel.keptKey(session)) ?? [])
     }
 
     // MARK: Derived
+
+    /// The session's inspector has the Agents tab (plan-parallel-agents 4.3): it has had a
+    /// sub-agent, or the user asked for the tab.
+    public var hasAgentsTab: Bool { link.agents?.hasTab ?? false }
+
+    /// The tabs, in order: Review, Plan, Context, Model, and Agents when the session has it.
+    public var tabs: [InspectorTab] {
+        hasAgentsTab ? InspectorTab.allCases : InspectorTab.allCases.filter { $0 != .agents }
+    }
+
+    /// A sub-agent is live: the Agents tab's dot after its label, and its value "live".
+    public var agentsLive: Bool { link.agents?.isLive ?? false }
+
+    /// The tab on screen: the window remembers Agents like any other, and a session without
+    /// the tab shows Review.
+    public var shownTab: InspectorTab { tab == .agents && !hasAgentsTab ? .changes : tab }
 
     /// A turn is running.
     public var busy: Bool { status?.busy ?? false }

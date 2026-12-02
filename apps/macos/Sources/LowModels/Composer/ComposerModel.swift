@@ -508,9 +508,10 @@ import Observation
         // (plan-finish F5-08).
         case .fork:
             break
-        // `/agents`: the Agents tab opens once the Mac's models have it (PA-MACM).
+        // `/agents`: the inspector opens on the Agents tab.
         case .agents:
-            break
+            link.agents?.ask()
+            onIntent?(.openAgents)
         // `/skills` opens Settings where the skills are.
         case .usage, .settings, .models, .skills:
             openLink(result)

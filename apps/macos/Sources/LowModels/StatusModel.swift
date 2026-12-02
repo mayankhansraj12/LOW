@@ -43,6 +43,22 @@ public enum ChatActivity: Hashable, Sendable {
     case approvalLent
     /// The model sums up the conversation for a new epoch, whatever phase that is in.
     case compacting
+    /// The turn's sub-agents are live (plan-parallel-agents 4.5): how many are in each
+    /// state, and the newest step of the one working when one is.
+    case agents(AgentCounts, step: String?)
+
+    /// What a session's status says it is doing, and its running turn's sub-agents: while
+    /// one is live, the line counts them in place of the tool or the approval.
+    public static func of(
+        _ status: Status, pending: [PendingView], agents: AgentCounts, step: String? = nil
+    ) -> ChatActivity {
+        let own = of(status, pending: pending)
+        guard status.busy, agents.live > 0 else { return own }
+        switch own {
+        case .tool, .approval: return .agents(agents, step: step)
+        default: return own
+        }
+    }
 
     /// What a session's status says it is doing. A local model loads while the status
     /// says so (`loading`, with what it needs of the memory LOW may use once the server
@@ -80,6 +96,8 @@ public enum ChatActivity: Hashable, Sendable {
     public var showsClock: Bool {
         switch self {
         case .waiting, .thinking, .writing, .tool, .approval, .compacting: true
+        // No clock while someone waits, but a wait for the only one says how long.
+        case .agents(let c, _): c.waiting == 0 || c.live == c.waiting
         // A load the host reports stages of counts its time (left, or so far).
         case .loading(_, _, _, let stage, let eta): stage != nil || eta != nil
         case .fresh, .done, .reading, .question, .queued, .approvalLent: false
@@ -88,7 +106,13 @@ public enum ChatActivity: Hashable, Sendable {
 
     /// How often the time changes: once a minute while it waits for the user ("4 min"),
     /// else once a second ("0:12").
-    public var tickSeconds: Double { self == .approval ? 60 : 1 }
+    public var tickSeconds: Double {
+        switch self {
+        case .approval: 60
+        case .agents(let c, _): c.waiting > 0 ? 60 : 1
+        default: 1
+        }
+    }
 }
 
 /// The glyph before the status line's text.
@@ -227,6 +251,19 @@ public struct ChatStatusLine: Hashable, Sendable {
                 detail: " · the model is serving another session", stops: false)
         case .compacting:
             return ChatStatusLine(glyph: .spinner, text: "Compacting", detail: clock, stops: true)
+        case .agents(let c, let step):
+            let waits = c.waiting > 0
+            let (text, then) =
+                AgentWords.status(c, step: step) ?? (c.workingWords ?? "Waiting", "")
+            var detail = then.isEmpty ? "" : " · " + then
+            if waits {
+                // No clock while someone waits; a wait for the only one says how long.
+                if c.live == c.waiting { detail += " · " + StatusFormat.waited(elapsed) }
+            } else {
+                detail += clock
+            }
+            return ChatStatusLine(
+                glyph: waits ? .approval : .spinner, text: text, detail: detail, stops: !waits)
         }
     }
 }
@@ -437,7 +474,10 @@ public struct ContextSummary: Hashable, Sendable {
     /// another session while it waits for an approval, when `LocalQueues` says so.
     public var activity: ChatActivity? {
         guard let status else { return nil }
-        let own = ChatActivity.of(status, pending: pending)
+        let agents = link.agents
+        let own = ChatActivity.of(
+            status, pending: pending, agents: agents?.counts ?? AgentCounts(),
+            step: agents?.workingStep)
         let queued = LocalQueues.of(env).activity(
             for: session, model: status.model, approval: own == .approval, meter: status.meter)
         return queued ?? own
@@ -464,7 +504,15 @@ public struct ContextSummary: Hashable, Sendable {
     /// The left side of the line at a moment.
     public func line(at now: Date) -> ChatStatusLine? {
         guard let activity else { return nil }
-        var line = ChatStatusLine.of(activity, elapsed: now.timeIntervalSince(phaseSince))
+        var since = phaseSince
+        // The sub-agents' time is the batch's, from when its first one started; a wait for
+        // the user counts from the phase, as any wait.
+        if case .agents(let c, _) = activity, c.waiting == 0,
+            let start = link.agents?.batchStartMs
+        {
+            since = Date(timeIntervalSince1970: Double(start) / 1000)
+        }
+        var line = ChatStatusLine.of(activity, elapsed: now.timeIntervalSince(since))
         // Esc stops a turn only while one runs.
         line.stops = line.stops && busy
         switch activity {

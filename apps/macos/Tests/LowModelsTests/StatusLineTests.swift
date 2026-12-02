@@ -312,4 +312,57 @@ struct StatusLineTests {
         #expect(model.status.hint == "Drop to attach 1 file")
         model.composer.dragging(nil)
     }
+
+    /// The rows of plan-parallel-agents 4.5: the sub-agents in place of the tool.
+    @Test("while sub-agents are live the line counts them (4.5)")
+    func agents() {
+        let rows: [(AgentCounts, String?, Double, ChatStatusGlyph, String, String, Bool)] = [
+            (AgentCounts(working: 3), nil, 42, .spinner, "3 sub-agents working", " · 0:42", true),
+            (
+                AgentCounts(working: 4, queued: 2), nil, 42, .spinner, "4 sub-agents working",
+                " · 2 queued · 0:42", true
+            ),
+            (
+                AgentCounts(working: 2, retrying: 2), nil, 65, .spinner, "2 sub-agents working",
+                " · 2 waiting to retry · 1:05", true
+            ),
+            (
+                AgentCounts(retrying: 3), nil, 8, .spinner, "3 sub-agents waiting to retry",
+                " · 0:08", true
+            ),
+            (
+                AgentCounts(working: 1), "grep parse src", 12, .spinner, "1 sub-agent working",
+                " · grep parse src · 0:12", true
+            ),
+            (
+                AgentCounts(working: 3, waiting: 1), nil, 42, .approval, "3 sub-agents working",
+                " · 1 waiting for you", false
+            ),
+            (
+                AgentCounts(waiting: 2), nil, 240, .approval, "2 sub-agents waiting for you",
+                " · 4 min", false
+            ),
+            (
+                AgentCounts(waiting: 1), nil, 240, .approval, "Waiting for your approval",
+                " · 4 min", false
+            ),
+        ]
+        for (counts, step, secs, glyph, text, detail, stops) in rows {
+            let line = ChatStatusLine.of(.agents(counts, step: step), elapsed: secs)
+            #expect(
+                line == ChatStatusLine(glyph: glyph, text: text, detail: detail, stops: stops),
+                "\(counts)")
+        }
+        // Chosen over the tool and the approval while one is live.
+        var status = Status(busy: true, phase: .tool, model: "anthropic/m")
+        let live = AgentCounts(working: 2)
+        #expect(ChatActivity.of(status, pending: [], agents: live) == .agents(live, step: nil))
+        #expect(ChatActivity.of(status, pending: [], agents: AgentCounts(done: 2)) == .tool(""))
+        status.phase = .thinking
+        #expect(ChatActivity.of(status, pending: [], agents: live) == .thinking)
+        // Its clock ticks every second; while someone waits, only a lone wait counts minutes.
+        #expect(ChatActivity.agents(live, step: nil).showsClock)
+        #expect(!ChatActivity.agents(AgentCounts(working: 1, waiting: 1), step: nil).showsClock)
+        #expect(ChatActivity.agents(AgentCounts(waiting: 1), step: nil).tickSeconds == 60)
+    }
 }
