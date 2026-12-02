@@ -204,7 +204,7 @@ struct InspectorViewTests {
         let (_, image) = try await self.inspector(state(changes: [lexer]), lines: binary)
         #expect(renders(InspectorView(model: image.inspector)))
 
-        let long = (1...450).map { DiffLine(.add, "line \($0)", n: $0) }
+        let long = (1...450).map { (i: Int) in DiffLine(.add, "line \(i)", n: i) }
         let (_, cut) = try await self.inspector(state(changes: [lexer]), lines: long)
         #expect(renders(InspectorView(model: cut.inspector)))
         let rows = DiffRows(long)

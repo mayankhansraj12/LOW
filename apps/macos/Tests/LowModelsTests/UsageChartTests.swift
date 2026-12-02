@@ -243,7 +243,7 @@ struct UsageChartTests {
 
     @Test("the waterfall: one bar a request, oldest first, a mark on a miss, in the budget")
     func waterfall() throws {
-        let page = try UsageFormatTests.ui.appendingPathComponent("usage-summary.json")
+        let page = UsageFormatTests.ui.appendingPathComponent("usage-summary.json")
         let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: page))
         var records = try #require(all["records"]).decode(UsagePage.self).records
         records[0].cacheMiss = .expired

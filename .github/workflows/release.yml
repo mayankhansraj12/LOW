@@ -51,7 +51,7 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: lite }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Rust toolchain and target
         shell: bash
@@ -230,7 +230,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           TAG: ${{ steps.package.outputs.tag }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact }}
           path: dist/*
@@ -248,7 +248,7 @@ jobs:
     env:
       LOW_BUNDLE_ID: ${{ vars.LOW_BUNDLE_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Xcode and Rust targets
         run: |
@@ -323,7 +323,7 @@ jobs:
           scripts/smoke-mac.sh --dmg "$DMG"
           ls -l "$DMG" | awk '{print "LOW.app disk image:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: low-macos-app
           path: dist/*.dmg
@@ -339,8 +339,8 @@ jobs:
     needs: macos-app
     runs-on: macos-26-intel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: low-macos-app
           path: dist
@@ -354,7 +354,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

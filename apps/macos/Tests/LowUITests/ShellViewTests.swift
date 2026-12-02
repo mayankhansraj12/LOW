@@ -240,7 +240,8 @@ struct ShellViewTests {
         #expect(AppMenu.globalActions.count == 23)
         // session.goto_n is Session 1 to Session 9.
         for n in 1...9 {
-            let item = try? #require(AppMenu.item(.session(n)))
+            // A missing item fails the comparison below.
+            let item = AppMenu.item(.session(n))
             #expect(item?.shortcut(keymap) == KeyChord(.character(Character("\(n)")), .command))
         }
         // Items carry the user's binding, not the default.

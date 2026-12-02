@@ -96,7 +96,16 @@ struct TranscriptFollowTests {
                 .environment(\.transcriptGlidesAnyway, glides),
             height: 600, onScreen: true)
         hosted.pump(20)
-        #expect(hosted.wait { abs(hosted.distanceFromEnd) <= 0.5 }, "\(hosted.distanceFromEnd)")
+        // A new view starts at its end by the scroll view's initial anchor, which over rows of
+        // such different heights lands by the stack's estimates, and those differ between
+        // systems: the CI runner's stopped thousands of points short and stopped following.
+        // Where a view starts is `TranscriptViewTests`' to check (`windowed`, `glides`); these
+        // tests start from the end the way the app always gets there, by a jump.
+        print(
+            "[transcript] follow test shown \(hosted.distanceFromEnd) from the end, drawing: "
+                + "\(hosted.isDrawing), following: \(session.transcript.follow.following)")
+        session.transcript.jumpToLatest()
+        settle(hosted, session.transcript, "shown, glides \(glides)")
         return (session, hosted)
     }
 

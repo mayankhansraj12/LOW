@@ -763,13 +763,16 @@ struct InspectorTests {
         let memory = MemoryParts(
             weightsMib: 5530, kvMib: 2150, computeMib: 410, budgetMib: 10_854, ctx: 65_536,
             kv: "q8_0")
-        var running = RunningServer(
-            model: "granite-4.2-3b", pid: 7, port: 51234, ctx: 65_536, started: 0, owned: true,
-            memory: memory, sessions: ["other", id], holder: "other", queued: [id, "third"])
+        // The server as the hub reports it now; the test changes it below.
+        let running = Box(
+            RunningServer(
+                model: "granite-4.2-3b", pid: 7, port: 51234, ctx: 65_536, started: 0,
+                owned: true, memory: memory, sessions: ["other", id], holder: "other",
+                queued: [id, "third"]))
         var asked: [String] = []
         inspector.runningServer = { local in
             asked.append(local)
-            return local == running.model ? running : nil
+            return local == running.value.model ? running.value : nil
         }
         facts = try #require(inspector.modelFacts)
         #expect(asked == ["granite-4.2-3b"])
@@ -780,13 +783,13 @@ struct InspectorTests {
                     weightsMib: 5530, kvCacheMib: 2150, computeMib: 410, budgetMib: 10_854))
         // This session waits too; only the others are counted.
         #expect(facts.waiting == "1 other session is waiting for this model")
-        running.queued = ["second", "third"]
+        running.value.queued = ["second", "third"]
         #expect(
             inspector.modelFacts?.waiting == "2 other sessions are waiting for this model")
-        running.queued = [id]
+        running.value.queued = [id]
         #expect(inspector.modelFacts?.waiting == nil)
         // Another model's server says nothing of this one.
-        running.model = "bonsai"
+        running.value.model = "bonsai"
         #expect(inspector.modelFacts?.memory == nil)
     }
 
