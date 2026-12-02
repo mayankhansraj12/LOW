@@ -101,6 +101,15 @@ fn digits(s: &str) -> String {
     out
 }
 
+/// `cannot write X: <the system's words> (os error N)`, with the system's words and number
+/// left out: macOS says "No such file or directory (os error 2)" where Windows says "The
+/// system cannot find the path specified. (os error 3)".
+fn os_error(s: &str) -> Option<String> {
+    let at = s.find(" (os error ")?;
+    let colon = s[..at].rfind(": ")?;
+    Some(format!("{}: (the system's error)", &s[..colon]))
+}
+
 /// What a recording cannot fix, made the same on both sides.
 fn norm(v: &Value, root: &Recorded) -> Value {
     match v {
@@ -126,6 +135,9 @@ fn norm(v: &Value, root: &Recorded) -> Value {
                 "PROJECT".into()
             } else if s.starts_with("could not reach the prices page:") {
                 "could not reach the prices page".into()
+            } else if let Some(said) = os_error(&s) {
+                // The system's own words for an error differ by OS.
+                said
             } else {
                 s
             })
