@@ -352,17 +352,26 @@ impl OpenAiResponses {
     /// remember it for that model, this run and in the store. `false` when that was already
     /// known.
     fn refuse_file_field(&self, model: &str, field: &'static str) -> bool {
-        if self.remembered(model).contains(field) {
-            return false;
-        }
-        self.remembered
+        self.refuse_for(model, field)
+    }
+
+    /// Remember that `model` refused `field`, this run and in the store. `false` when that
+    /// was already known. Checked and recorded under one lock, so of two requests refused
+    /// at once exactly one is the first.
+    fn refuse_for(&self, model: &str, field: &'static str) -> bool {
+        // Read what the store remembers first, so a field it knows is not fresh.
+        let _ = self.remembered(model);
+        let fresh = self
+            .remembered
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .entry(model.to_string())
             .or_default()
             .insert(field);
-        self.refusals.remember(&self.id, model, field);
-        true
+        if fresh {
+            self.refusals.remember(&self.id, model, field);
+        }
+        fresh
     }
 
     /// What `model` takes of attached files on this route (plan-attachments 4.2, 5.8):
@@ -399,17 +408,7 @@ impl OpenAiResponses {
     /// `model` refused the hosted web search tool: leave it out of that model's requests
     /// from now on, and remember it in the store. `false` when that was already known.
     fn refuse_search(&self, model: &str) -> bool {
-        if self.remembered(model).contains(FIELD_WEB_SEARCH) {
-            return false;
-        }
-        self.remembered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(model.to_string())
-            .or_default()
-            .insert(FIELD_WEB_SEARCH);
-        self.refusals.remember(&self.id, model, FIELD_WEB_SEARCH);
-        true
+        self.refuse_for(model, FIELD_WEB_SEARCH)
     }
 
     /// Whether `model`'s requests leave the hosted web search tool out: it refused it, this
@@ -456,10 +455,14 @@ impl OpenAiResponses {
         if self.encoding_refused() {
             return false;
         }
-        *self
+        let was = self
             .encoding_refused
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(true);
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(true);
+        if was == Some(true) {
+            return false;
+        }
         self.refusals.remember(&self.id, ROUTE_WIDE, FIELD_ENCODING);
         true
     }
@@ -2133,7 +2136,15 @@ impl Provider for OpenAiResponses {
                     limit: self.limit.unwrap_or(BODY_LIMIT),
                 });
             }
-            if zstd && refuses_encoding(status, &text) && self.refuse_encoding() {
+            // A refusal is recorded by the first request it reaches. Another request refused
+            // the same at the same time was built before that: it goes again once as the
+            // route now takes it, quietly (the first gave the notice). A body that would
+            // not change is not sent again.
+            let raced = || build_body(&req, &self.options(&req.model)) != body;
+            if zstd && refuses_encoding(status, &text) {
+                if !self.refuse_encoding() {
+                    continue;
+                }
                 tracing::warn!(
                     provider = %self.id,
                     status,
@@ -2148,73 +2159,89 @@ impl Provider for OpenAiResponses {
                 });
                 continue;
             }
-            if let Some(field) = refused_file_field(status, &text, &body)
-                && self.refuse_file_field(&req.model, field)
-            {
-                tracing::warn!(
-                    provider = %self.id,
-                    model = %req.model,
-                    field,
-                    request_id = id.as_deref().unwrap_or(""),
-                    "the ChatGPT plan route refused a file part"
-                );
-                if field == FIELD_FILE_DETAIL {
-                    // The same request again without `detail` on its files, once.
-                    notes.push(ProviderNote {
-                        text: "The ChatGPT plan route does not take `detail` on a PDF for this \
-                               model; LOW sends PDFs without it from now on."
-                            .into(),
-                    });
-                    continue;
+            if let Some(field) = refused_file_field(status, &text, &body) {
+                let fresh = self.refuse_file_field(&req.model, field);
+                if fresh {
+                    tracing::warn!(
+                        provider = %self.id,
+                        model = %req.model,
+                        field,
+                        request_id = id.as_deref().unwrap_or(""),
+                        "the ChatGPT plan route refused a file part"
+                    );
                 }
-                // The adapter has only the PDF's bytes: the engine, asking `input_limits`
-                // again, sends its text from now on.
-                return Err(ProviderError::Http {
-                    status,
-                    body: format!(
-                        "{INPUT_FILE_REFUSED}{}",
-                        error_tail(None, "", id.as_deref())
-                    ),
-                    retry_after: None,
-                });
+                if field == FIELD_FILE_DETAIL {
+                    if fresh {
+                        // The same request again without `detail` on its files, once.
+                        notes.push(ProviderNote {
+                            text: "The ChatGPT plan route does not take `detail` on a PDF \
+                                   for this model; LOW sends PDFs without it from now on."
+                                .into(),
+                        });
+                        continue;
+                    }
+                    if raced() {
+                        continue;
+                    }
+                } else {
+                    // The adapter has only the PDF's bytes: the engine, asking
+                    // `input_limits` again, sends its text from now on.
+                    return Err(ProviderError::Http {
+                        status,
+                        body: format!(
+                            "{INPUT_FILE_REFUSED}{}",
+                            error_tail(None, "", id.as_deref())
+                        ),
+                        retry_after: None,
+                    });
+                }
             }
             if status == 400
                 && let Some(param) = unsupported_param(&text)
                 && let Some(field) = optional_field(&param, &body)
-                && self.refuse_field(&req.model, field)
             {
-                // A refused field changes every later body: the notice and the log keep
-                // that visible, so a prefix change is never silent.
-                tracing::warn!(
-                    provider = %self.id,
-                    model = %req.model,
-                    field,
-                    param = %param,
-                    request_id = id.as_deref().unwrap_or(""),
-                    "the ChatGPT plan route refused an optional field; sending without it"
-                );
-                notes.push(ProviderNote {
-                    text: format!(
-                        "The ChatGPT plan route does not support `{field}`; LOW no longer asks \
-                         for it ({}).",
-                        dropped_meaning(field)
-                    ),
-                });
-                continue;
+                if self.refuse_field(&req.model, field) {
+                    // A refused field changes every later body: the notice and the log keep
+                    // that visible, so a prefix change is never silent.
+                    tracing::warn!(
+                        provider = %self.id,
+                        model = %req.model,
+                        field,
+                        param = %param,
+                        request_id = id.as_deref().unwrap_or(""),
+                        "the ChatGPT plan route refused an optional field; sending without it"
+                    );
+                    notes.push(ProviderNote {
+                        text: format!(
+                            "The ChatGPT plan route does not support `{field}`; LOW no longer \
+                             asks for it ({}).",
+                            dropped_meaning(field)
+                        ),
+                    });
+                    continue;
+                }
+                if raced() {
+                    continue;
+                }
             }
-            if refuses_search(status, &text, &body) && self.refuse_search(&req.model) {
-                // The same request again without the tool, once; the model's later
-                // requests leave it out too, so its prefix changes only here.
-                tracing::warn!(
-                    provider = %self.id,
-                    model = %req.model,
-                    request_id = id.as_deref().unwrap_or(""),
-                    "the ChatGPT plan route refused web search; sending without it"
-                );
-                notes.push(ProviderNote {
-                    text: SEARCH_REFUSED.into(),
-                });
-                continue;
+            if refuses_search(status, &text, &body) {
+                if self.refuse_search(&req.model) {
+                    // The same request again without the tool, once; the model's later
+                    // requests leave it out too, so its prefix changes only here.
+                    tracing::warn!(
+                        provider = %self.id,
+                        model = %req.model,
+                        request_id = id.as_deref().unwrap_or(""),
+                        "the ChatGPT plan route refused web search; sending without it"
+                    );
+                    notes.push(ProviderNote {
+                        text: SEARCH_REFUSED.into(),
+                    });
+                    continue;
+                }
+                if raced() {
+                    continue;
+                }
             }
             return Err(classify(status, &text, retry, id.as_deref()));
         };

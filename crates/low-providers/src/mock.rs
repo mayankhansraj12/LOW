@@ -54,6 +54,9 @@ impl MockReply {
 pub struct MockProvider {
     id: String,
     script: Mutex<VecDeque<MockReply>>,
+    /// Replies for one kind of request ([`MockProvider::push_for`]): the needle its first
+    /// user message contains, and the reply, in the order pushed.
+    keyed: Mutex<Vec<(String, MockReply)>>,
     /// Every request received, for assertions.
     pub requests: Arc<Mutex<Vec<ChatRequest>>>,
     pub context_window: u32,
@@ -72,6 +75,7 @@ impl MockProvider {
         Self {
             id: "mock".into(),
             script: Mutex::new(replies.into_iter().collect()),
+            keyed: Mutex::new(Vec::new()),
             requests: Arc::new(Mutex::new(Vec::new())),
             context_window: 32_768,
             cache: CacheKind::LocalKv,
@@ -97,6 +101,31 @@ impl MockProvider {
 
     pub fn push(&self, reply: MockReply) {
         self.script.lock().unwrap().push_back(reply);
+    }
+
+    /// A reply taken only by a request whose first user message contains `needle` (a
+    /// sub-agent's prompt, say), so requests that run at once each get their own. Replies
+    /// for one needle go in the order pushed; a request that matches no needle with a reply
+    /// left takes the plain queue.
+    pub fn push_for(&self, needle: impl Into<String>, reply: MockReply) {
+        self.keyed.lock().unwrap().push((needle.into(), reply));
+    }
+
+    /// The next reply for `req`: the first keyed one whose needle its first user message
+    /// contains, else the plain queue's.
+    fn next_reply(&self, req: &ChatRequest) -> Option<MockReply> {
+        let first = req
+            .messages
+            .iter()
+            .find(|m| m.role == low_types::Role::User)
+            .map(|m| m.text())
+            .unwrap_or_default();
+        let mut keyed = self.keyed.lock().unwrap();
+        if let Some(at) = keyed.iter().position(|(n, _)| first.contains(n.as_str())) {
+            return Some(keyed.remove(at).1);
+        }
+        drop(keyed);
+        self.script.lock().unwrap().pop_front()
     }
 
     /// Make the next request without a scripted usage report `usage` (cache writes, say)
@@ -167,13 +196,9 @@ impl Provider for MockProvider {
         // Like Claude: notes where the request asks for them and the model writes them.
         let notes = req.thinking_display == low_types::ThinkingDisplay::Notes
             && crate::anthropic::writes_updates(&req.model);
+        let reply = self.next_reply(&req);
         self.requests.lock().unwrap().push(req);
-        let reply = self
-            .script
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Other("mock script exhausted".into()))?;
+        let reply = reply.ok_or_else(|| ProviderError::Other("mock script exhausted".into()))?;
         let scripted = self.usage.lock().unwrap().pop_front();
         let mut events = vec![StreamEvent::Started {
             model: "mock-model".into(),
@@ -302,5 +327,47 @@ mod tests {
         assert_eq!(msg.thinking(), "hmm");
         assert_eq!(stop, StopReason::EndTurn);
         assert_eq!(p.request_count(), 1);
+    }
+
+    async fn reply_to(p: &MockProvider, messages: Vec<Message>) -> String {
+        let s = p
+            .stream(ChatRequest::simple("m", messages), CancellationToken::new())
+            .await
+            .unwrap();
+        crate::collect(s).await.unwrap().0.text()
+    }
+
+    #[tokio::test]
+    async fn keyed_replies_go_to_the_request_whose_first_user_message_names_them() {
+        let p = MockProvider::new([MockReply::text("plain 1"), MockReply::text("plain 2")]);
+        p.push_for("Check the lexer", MockReply::text("lexer 1"));
+        p.push_for("Find the parser", MockReply::text("parser 1"));
+        p.push_for("Check the lexer", MockReply::text("lexer 2"));
+        let task = |t: &str| {
+            vec![
+                Message::user_text(format!("{t} and report.")),
+                Message::assistant_text("…"),
+            ]
+        };
+
+        assert_eq!(reply_to(&p, task("Find the parser")).await, "parser 1");
+        assert_eq!(reply_to(&p, task("Check the lexer")).await, "lexer 1");
+        // The parent: no needle in its first user message, though a later one has one.
+        let parent = vec![
+            Message::user_text("Look into the build"),
+            Message::user_text("Check the lexer"),
+        ];
+        assert_eq!(reply_to(&p, parent).await, "plain 1");
+        assert_eq!(reply_to(&p, task("Check the lexer")).await, "lexer 2");
+        // A needle with no reply left takes the plain queue.
+        assert_eq!(reply_to(&p, task("Find the parser")).await, "plain 2");
+        let s = p
+            .stream(
+                ChatRequest::simple("m", task("x")),
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(s.is_err(), "exhausted");
+        assert_eq!(p.request_count(), 6, "every request is recorded");
     }
 }

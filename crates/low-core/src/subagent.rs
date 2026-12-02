@@ -80,23 +80,67 @@ impl ChildOf {
 }
 
 /// How many sub-agents run at once for a session on `model` (of `kind`): 1 for a local
-/// model or a server on a private address, `[providers.<id>] parallel` when set,
-/// `[agents] parallel` (at most [`PLAN_PARALLEL`] on the ChatGPT plan) otherwise.
-///
-/// Seam: 1 until PA-CORE, so a batch runs as today.
+/// model, `[providers.<id>] parallel` when set, 1 for an OpenAI-compatible server on a
+/// private address, `[agents] parallel` (at most [`PLAN_PARALLEL`] on the ChatGPT plan)
+/// otherwise.
 pub fn parallel_for(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> u32 {
-    let _ = (cfg, model, kind);
-    1
+    if kind.is_local() {
+        return 1;
+    }
+    let pc = cfg.providers.get(&model.provider);
+    if let Some(n) = pc.and_then(|p| p.parallel) {
+        return n.clamp(1, PARALLEL_MAX);
+    }
+    if kind == ProviderKind::OpenAiCompat
+        && pc
+            .and_then(|p| p.base_url.as_deref())
+            .is_some_and(private_host)
+    {
+        return 1;
+    }
+    let n = cfg.agents.parallel();
+    if kind == ProviderKind::OpenAiResponses {
+        n.min(PLAN_PARALLEL)
+    } else {
+        n
+    }
 }
 
-/// Whether `url`'s host is this computer or a private network (loopback, 10/8,
-/// 172.16/12, 192.168/16, `.local`).
-///
-/// Seam: false until PA-CORE.
+/// Whether `url`'s host is this computer or a private network: loopback (`localhost`,
+/// 127/8, `::1`), 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, or a
+/// `.local` name. A URL without a scheme is read as `http://`.
 pub fn private_host(url: &str) -> bool {
-    let _ = url;
-    false
+    let parsed = reqwest::Url::parse(url)
+        .ok()
+        .filter(|u| u.host_str().is_some())
+        .or_else(|| reqwest::Url::parse(&format!("http://{url}")).ok());
+    let Some(host) = parsed.as_ref().and_then(|u| u.host_str()) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => private_v4(ip),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            let first = ip.segments()[0];
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+                || ip.to_ipv4_mapped().is_some_and(private_v4)
+        }
+        Err(_) => {
+            let name = host.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
+        }
+    }
 }
+
+fn private_v4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+}
+
+/// How long without a refusal gives one slot back.
+const RECOVER_EVERY: Duration = Duration::from_secs(60);
 
 /// When a batch's requests may start and how many of its sub-agents run at once. One
 /// refusal for rate holds every request back until its wait is over and halves the limit
@@ -106,14 +150,31 @@ pub struct Throttle {
     state: Mutex<ThrottleState>,
 }
 
-// `limit` and `last_refusal` are read once PA-CORE makes the throttle back off.
-#[allow(dead_code)]
 #[derive(Debug)]
 struct ThrottleState {
+    /// The limit the batch started with.
     limit: u32,
+    /// How many may run now.
     allowed: u32,
+    /// No request starts before this.
     not_before: Option<Instant>,
+    /// The last refusal, moved on by a minute for each slot given back; `None` once the
+    /// limit is whole again.
     last_refusal: Option<Instant>,
+}
+
+impl ThrottleState {
+    /// Give back one slot for each quiet minute since the last refusal.
+    fn recover(&mut self, now: Instant) {
+        let Some(mut since) = self.last_refusal else {
+            return;
+        };
+        while self.allowed < self.limit && now >= since + RECOVER_EVERY {
+            self.allowed += 1;
+            since += RECOVER_EVERY;
+        }
+        self.last_refusal = (self.allowed < self.limit).then_some(since);
+    }
 }
 
 impl Throttle {
@@ -129,40 +190,54 @@ impl Throttle {
         }
     }
 
+    fn state(&self) -> std::sync::MutexGuard<'_, ThrottleState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// How many may run at once now.
-    ///
-    /// Seam: the limit it was made with, until PA-CORE.
     pub fn allowed(&self, now: Instant) -> u32 {
-        let _ = now;
-        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.state();
+        s.recover(now);
         s.allowed
     }
 
-    /// A request was refused for rate and may go again after `wait`. True when this
-    /// halved the limit.
-    ///
-    /// Seam: records nothing until PA-CORE.
+    /// A request was refused for rate and may go again after `wait`: no request of the
+    /// batch starts before then. The limit halves (never below 1) unless the refusal came
+    /// while an earlier one still held the batch back, which is the same burst. True when
+    /// this halved the limit.
     pub fn limited(&self, now: Instant, wait: Duration) -> bool {
-        let _ = (now, wait, &self.state);
-        false
+        let mut s = self.state();
+        s.recover(now);
+        let held = s.not_before.is_some_and(|t| t > now);
+        let until = now + wait;
+        s.not_before = Some(s.not_before.map_or(until, |t| t.max(until)));
+        // Every refusal starts the quiet minute again.
+        s.last_refusal = Some(now);
+        if held || s.allowed <= 1 {
+            return false;
+        }
+        s.allowed = (s.allowed / 2).max(1);
+        true
     }
 
     /// The time before which no request of the batch starts, when it is later than `now`.
-    ///
-    /// Seam: none until PA-CORE.
     pub fn not_before(&self, now: Instant) -> Option<Instant> {
-        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.not_before.filter(|t| *t > now)
+        self.state().not_before.filter(|t| *t > now)
     }
 }
 
 /// `wait` plus up to 25 %, from a hash of the sub-agent's id and the attempt, so a batch
 /// does not come back in one instant and a test can predict it.
-///
-/// Seam: `wait` itself until PA-CORE.
 pub fn jitter(id: &str, attempt: u32, wait: Duration) -> Duration {
-    let _ = (id, attempt);
-    wait
+    // FNV-1a: stable across runs and Rust versions, unlike the std hasher.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in id.bytes().chain(attempt.to_le_bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let part = u128::from(h % 2501); // 0 to 2500 ten-thousandths: up to 25 %
+    let extra = wait.as_nanos() * part / 10_000;
+    wait + Duration::from_nanos(u64::try_from(extra).unwrap_or(u64::MAX))
 }
 
 /// Where each call of a batch is: queued, running or ended.
@@ -221,7 +296,7 @@ impl Scheduler {
 }
 
 /// What a turn's sub-agents have spent together, against `[agents] turn_max_tokens`,
-/// `turn_timeout_secs` and `turn_max_cost_usd`.
+/// `turn_timeout_secs` and `turn_max_cost_usd` (each 0 for no limit).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnBudget {
     /// Input tokens of all the turn's sub-agents.
@@ -259,29 +334,137 @@ impl TurnBudget {
     }
 
     /// The time left before the turn's time limit; `None` with no limit.
-    ///
-    /// Seam: `None` until PA-CORE.
     pub fn left(&self) -> Option<Duration> {
-        let _ = self.max_time;
-        None
+        (!self.max_time.is_zero()).then(|| self.max_time.saturating_sub(self.ran))
     }
 
-    /// The limit reached, if one is.
-    ///
-    /// Seam: none until PA-CORE, so nothing stops a turn's sub-agents but their own limits.
+    /// The limit reached, if one is: tokens, then time, then cost.
     pub fn spent(&self) -> Option<Limit> {
-        let _ = (self.max_tokens, self.max_cost_usd);
+        if self.max_tokens > 0 && self.tokens >= self.max_tokens {
+            return Some(Limit::TurnTokens(self.max_tokens));
+        }
+        if !self.max_time.is_zero() && self.ran >= self.max_time {
+            return Some(Limit::TurnTime(self.max_time.as_secs()));
+        }
+        if self.max_cost_usd > 0.0 && self.cost_usd >= self.max_cost_usd {
+            return Some(Limit::TurnCost(self.max_cost_usd));
+        }
         None
     }
 }
 
-/// A finished sub-agent's steps and report, from its own log: the answers' tool calls,
-/// titled with [`low_types::tool_title`], with their `Record::Tool` summaries, in order.
-///
-/// Seam: the log must exist; its steps are read from PA-CORE on.
+/// A finished sub-agent's steps, from its own log: the answers' tool calls, titled as the
+/// engine titled them (else with [`low_types::tool_title`]), with their `Record::Tool`
+/// summaries, in order. A step's start is the end of the request that asked for it, plus
+/// the steps before it in that answer. A call with no summary (the sub-agent was stopped
+/// while it ran) is `stopped`. Lines this version cannot read are skipped; a log that is
+/// gone is the IO error.
 pub fn read_trace(log: &Path) -> std::io::Result<AgentTrace> {
-    std::fs::metadata(log)?;
-    Ok(AgentTrace::default())
+    use crate::session::Record;
+    use low_types::{AgentStep, AgentStepState, Role};
+    use std::io::BufRead;
+
+    let file = std::fs::File::open(log)?;
+    let mut steps: Vec<AgentStep> = Vec::new();
+    // The answer each step came from, to place its start after its siblings'.
+    let mut answer_of: Vec<usize> = Vec::new();
+    let mut answers = 0usize;
+    let mut asked_at: u64 = 0;
+    for line in std::io::BufReader::new(file).lines() {
+        let line = line?;
+        let Ok(record) = serde_json::from_str::<Record>(&line) else {
+            continue;
+        };
+        match record {
+            Record::Usage { r } => asked_at = u64::try_from(r.at_ms).unwrap_or(0),
+            Record::Item { item } if item.message.role == Role::Assistant => {
+                let mut any = false;
+                for (id, name, input) in item.message.tool_uses() {
+                    any = true;
+                    steps.push(AgentStep {
+                        id: id.to_string(),
+                        title: low_types::tool_title(name, input),
+                        label: None,
+                        state: AgentStepState::Stopped,
+                        detail: None,
+                        at_ms: asked_at,
+                        elapsed_ms: None,
+                    });
+                    answer_of.push(answers);
+                }
+                answers += usize::from(any);
+            }
+            Record::Tool {
+                call,
+                summary,
+                label,
+                ..
+            } => {
+                let Some(step) = steps.iter_mut().rev().find(|s| s.id == call) else {
+                    continue;
+                };
+                step.state = match (summary.ok, summary.detail.as_deref()) {
+                    (true, _) => AgentStepState::Done,
+                    (false, Some("denied")) => AgentStepState::Denied,
+                    (false, _) => AgentStepState::Failed,
+                };
+                if !summary.title.is_empty() {
+                    step.title = summary.title;
+                }
+                step.detail = summary.detail;
+                step.label = label;
+                step.elapsed_ms = Some(summary.elapsed_ms);
+            }
+            _ => {}
+        }
+    }
+    // The calls of one answer run one after another: each starts when the one before ends.
+    for i in 1..steps.len() {
+        if answer_of[i] == answer_of[i - 1] {
+            steps[i].at_ms = steps[i - 1].at_ms + steps[i - 1].elapsed_ms.unwrap_or(0);
+        }
+    }
+    Ok(AgentTrace { steps, earlier: 0 })
+}
+
+/// The notice when one step asked for more sub-agents than start from one step:
+/// "Only 16 sub-agents start from one step; 4 were not started."
+pub fn too_many_notice(left_out: usize) -> String {
+    let were = if left_out == 1 { "was" } else { "were" };
+    format!("Only {BATCH_MAX} sub-agents start from one step; {left_out} {were} not started.")
+}
+
+/// The notice the first time a batch's limit halves: "The provider is limiting requests.
+/// Sub-agents now run 2 at a time and wait before they retry."
+pub fn throttled_notice(allowed: u32) -> String {
+    format!(
+        "The provider is limiting requests. Sub-agents now run {allowed} at a time and wait \
+         before they retry."
+    )
+}
+
+/// `1M`, `1.5M`, `300K`, `950`: a token limit in a notice.
+fn short_count(n: u64) -> String {
+    let (unit, div) = match n {
+        1_000_000.. => ("M", 1_000_000),
+        1_000.. => ("K", 1_000),
+        _ => return n.to_string(),
+    };
+    let tenths = n * 10 / div;
+    if tenths.is_multiple_of(10) {
+        format!("{}{unit}", tenths / 10)
+    } else {
+        format!("{}.{}{unit}", tenths / 10, tenths % 10)
+    }
+}
+
+/// `30 min`, `90 s`: a time limit in a notice.
+fn short_time(secs: u64) -> String {
+    if secs >= 60 && secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{secs} s")
+    }
 }
 
 /// Whether the `task` tool is offered to a model of `kind`: `[agents] enabled`, the engine
@@ -340,8 +523,6 @@ impl Limit {
     }
 
     /// The result of a sub-agent that never started because of this limit.
-    ///
-    /// Seam: PA-CORE owns the final sentences (2.3, 2.5, 2.7 of the plan).
     pub fn not_started(&self) -> String {
         let why = match self {
             Limit::Interrupted => return "Interrupted by the user before this ran.".into(),
@@ -355,13 +536,33 @@ impl Limit {
             Limit::TurnCost(c) => {
                 format!("this turn's sub-agents reached their cost limit of ${c:.2}")
             }
-            Limit::ByUser => "the user stopped it".into(),
+            Limit::ByUser => {
+                return "This sub-agent was not started: the user stopped it. Do not start \
+                        it again unless asked."
+                    .into();
+            }
             Limit::UsageLimit => "the plan's usage limit was reached".into(),
             Limit::Steps(n) => format!("step limit of {n}"),
             Limit::Time(s) => format!("time limit of {s} s"),
             Limit::Tokens(n) => format!("token limit of {n}"),
         };
         format!("This sub-agent was not started: {why}.")
+    }
+
+    /// The one notice a turn's limit gives when it stops the turn's sub-agents: "Sub-agents
+    /// stopped: this turn reached its limit of 1M input tokens for sub-agents. Change it in
+    /// Settings › Advanced › Sub-agents." `None` for a sub-agent's own limits and the rest.
+    pub fn notice(&self) -> Option<String> {
+        let what = match *self {
+            Limit::TurnTokens(n) => format!("{} input tokens", short_count(n)),
+            Limit::TurnTime(s) => short_time(s),
+            Limit::TurnCost(c) => format!("${c:.2}"),
+            _ => return None,
+        };
+        Some(format!(
+            "Sub-agents stopped: this turn reached its limit of {what} for sub-agents. Change \
+             it in Settings › Advanced › Sub-agents."
+        ))
     }
 
     /// As a node carries it.
@@ -398,51 +599,574 @@ mod tests {
         assert!(!offered(&cfg, ProviderKind::LlamaServer, false));
     }
 
-    /// The seam's stubs keep today's behaviour: one at a time, no throttle, no turn limit.
-    #[test]
-    fn the_seam_runs_one_at_a_time_and_the_scheduler_starts_in_call_order() {
-        let cfg = Config::default();
-        let model = ModelRef::new("anthropic", "claude");
-        assert_eq!(parallel_for(&cfg, &model, ProviderKind::Anthropic), 1);
-        let now = Instant::now();
-        let t = Throttle::new(1);
-        assert_eq!(t.allowed(now), 1);
-        assert_eq!(t.not_before(now), None);
-        let mut b = TurnBudget::of(&cfg.agents);
-        b.add(5_000_000, Some(100.0));
-        assert_eq!(b.spent(), None);
+    fn with_provider(
+        id: &str,
+        kind: &str,
+        base_url: Option<&str>,
+        parallel: Option<u32>,
+    ) -> Config {
+        let mut text = format!("[providers.{id}]\ntype = \"{kind}\"\n");
+        if let Some(u) = base_url {
+            text.push_str(&format!("base_url = \"{u}\"\n"));
+        }
+        if let Some(n) = parallel {
+            text.push_str(&format!("parallel = {n}\n"));
+        }
+        let mut cfg = Config::default();
+        let pc: std::collections::BTreeMap<String, crate::config::ProviderConfig> =
+            toml::from_str::<toml::Table>(&text).unwrap()["providers"]
+                .clone()
+                .try_into()
+                .unwrap();
+        cfg.providers.extend(pc);
+        cfg
+    }
 
-        let mut s = Scheduler::new(3);
+    /// Every row of the plan's table (2.4).
+    #[test]
+    fn parallel_for_follows_the_model_and_the_provider() {
+        let mut cfg = Config::default();
+        let claude = ModelRef::new("anthropic", "claude");
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 4);
+        cfg.agents.parallel = 6;
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 6);
+        cfg.agents.parallel = 40;
+        assert_eq!(
+            parallel_for(&cfg, &claude, ProviderKind::OpenAi),
+            PARALLEL_MAX
+        );
+        cfg.agents.parallel = 0;
+        assert_eq!(parallel_for(&cfg, &claude, ProviderKind::Anthropic), 1);
+
+        // A local model: one, whatever is set.
+        let mut cfg = with_provider("local", "llama-server", None, Some(4));
+        cfg.agents.parallel = 8;
+        let local = ModelRef::new("local", "qwen");
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::LlamaServer), 1);
+        assert_eq!(parallel_for(&cfg, &local, ProviderKind::Ollama), 1);
+
+        // The ChatGPT plan: `[agents] parallel`, at most four.
+        let plan = ModelRef::new("chatgpt", "gpt-6.2-sol");
+        assert_eq!(
+            parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses),
+            PLAN_PARALLEL
+        );
+        cfg.agents.parallel = 2;
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 2);
+
+        // A server on this computer or a private network: one; a public one: the setting.
+        for url in [
+            "http://127.0.0.1:8080/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://box.local/v1",
+        ] {
+            let cfg = with_provider("lan", "openai-compatible", Some(url), None);
+            let m = ModelRef::new("lan", "m");
+            assert_eq!(
+                parallel_for(&cfg, &m, ProviderKind::OpenAiCompat),
+                1,
+                "{url}"
+            );
+        }
+        let cfg = with_provider(
+            "hosted",
+            "openai-compatible",
+            Some("https://api.example.com/v1"),
+            None,
+        );
+        let hosted = ModelRef::new("hosted", "m");
+        assert_eq!(parallel_for(&cfg, &hosted, ProviderKind::OpenAiCompat), 4);
+
+        // `[providers.<id>] parallel` wins over both, clamped to 1 to 8.
+        for (set, want) in [(3, 3), (0, 1), (12, PARALLEL_MAX)] {
+            let cfg = with_provider(
+                "lan",
+                "openai-compatible",
+                Some("http://10.0.0.5/v1"),
+                Some(set),
+            );
+            let m = ModelRef::new("lan", "m");
+            assert_eq!(
+                parallel_for(&cfg, &m, ProviderKind::OpenAiCompat),
+                want,
+                "{set}"
+            );
+        }
+        let cfg = with_provider("chatgpt", "chatgpt", None, Some(6));
+        assert_eq!(parallel_for(&cfg, &plan, ProviderKind::OpenAiResponses), 6);
+    }
+
+    #[test]
+    fn private_hosts_are_this_computer_and_private_networks() {
+        for url in [
+            "http://localhost:8080/v1",
+            "http://LOCALHOST/v1",
+            "http://127.0.0.1:11434",
+            "http://[::1]:8080/v1",
+            "http://0.0.0.0:8000",
+            "http://10.1.2.3/v1",
+            "http://172.16.0.9/v1",
+            "http://172.31.255.1/v1",
+            "http://192.168.0.2:1234/v1",
+            "http://169.254.10.10/v1",
+            "http://[fd12:3456::1]/v1",
+            "http://[fe80::1]/v1",
+            "http://studio.local:8080/v1",
+            "http://studio.local./v1",
+            "192.168.1.5:8000/v1",
+        ] {
+            assert!(private_host(url), "{url}");
+        }
+        for url in [
+            "https://api.openai.com/v1",
+            "https://openrouter.ai/api/v1",
+            "http://172.32.0.1/v1",
+            "http://11.0.0.1/v1",
+            "http://8.8.8.8",
+            "http://[2001:db8::1]/v1",
+            "https://local.example.com/v1",
+            "",
+            "not a url",
+        ] {
+            assert!(!private_host(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_scheduler_starts_in_call_order_while_fewer_than_allowed_run() {
+        let mut s = Scheduler::new(4);
+        assert!(!s.finished());
         assert_eq!(s.startable(2), [0, 1]);
         s.started(0);
         s.started(1);
         assert_eq!(s.startable(2), Vec::<usize>::new());
+        assert_eq!(
+            s.startable(1),
+            Vec::<usize>::new(),
+            "the limit halved below what runs"
+        );
         s.ended(1);
         assert_eq!((s.running(), s.startable(2)), (1, vec![2]));
-        s.started(2);
-        s.ended(0);
+        // A queued one stopped before it starts never starts.
         s.ended(2);
+        assert_eq!(s.startable(2), [3]);
+        s.started(3);
+        s.ended(0);
+        s.ended(3);
         assert!(s.finished());
+        assert_eq!(s.running(), 0);
+        assert!(Scheduler::new(0).finished());
     }
 
     #[test]
-    fn limits_say_which_and_go_on_the_wire() {
-        assert_eq!(Limit::Steps(25).marker(), "[stopped: step limit of 25]");
+    fn a_refusal_gates_the_batch_and_halves_its_limit_once_per_burst() {
+        let t0 = Instant::now();
+        let t = Throttle::new(4);
+        assert_eq!((t.allowed(t0), t.not_before(t0)), (4, None));
+
+        assert!(
+            t.limited(t0, Duration::from_secs(8)),
+            "the first refusal halves"
+        );
+        assert_eq!(t.allowed(t0), 2);
+        assert_eq!(t.not_before(t0), Some(t0 + Duration::from_secs(8)));
+        // The rest of the burst, while the gate holds: no more halving; the gate moves only
+        // later.
+        let t1 = t0 + Duration::from_secs(1);
+        assert!(!t.limited(t1, Duration::from_secs(2)));
+        assert_eq!(t.allowed(t1), 2);
+        assert_eq!(t.not_before(t1), Some(t0 + Duration::from_secs(8)));
+        assert!(!t.limited(t1, Duration::from_secs(30)));
+        assert_eq!(t.not_before(t1), Some(t1 + Duration::from_secs(30)));
+        // Past the gate there is none.
+        let t2 = t1 + Duration::from_secs(30);
+        assert_eq!(t.not_before(t2), None);
+        // A new refusal after the gate halves again, never below one.
+        assert!(t.limited(t2, Duration::from_secs(2)));
+        assert_eq!(t.allowed(t2), 1);
+        let t3 = t2 + Duration::from_secs(3);
+        assert!(!t.limited(t3, Duration::from_secs(2)), "one is the floor");
+        assert_eq!(t.allowed(t3), 1);
+    }
+
+    #[test]
+    fn a_quiet_minute_gives_one_back_up_to_the_limit() {
+        let t0 = Instant::now();
+        let t = Throttle::new(8);
+        assert!(t.limited(t0, Duration::from_secs(1)));
+        assert!(t.limited(t0 + Duration::from_secs(2), Duration::from_secs(1)));
+        let last = t0 + Duration::from_secs(2);
+        assert_eq!(t.allowed(last), 2);
+        assert_eq!(t.allowed(last + Duration::from_secs(59)), 2);
+        assert_eq!(t.allowed(last + Duration::from_secs(60)), 3);
+        // A refusal starts the minute again (and halves: the gate is long gone).
+        let again = last + Duration::from_secs(90);
+        assert!(t.limited(again, Duration::from_secs(1)));
+        assert_eq!(t.allowed(again), 1);
+        assert_eq!(t.allowed(again + Duration::from_secs(119)), 2);
+        assert_eq!(t.allowed(again + Duration::from_secs(120)), 3);
+        // Never past the limit it started with.
+        assert_eq!(t.allowed(again + Duration::from_secs(3600)), 8);
+        assert_eq!(t.allowed(again + Duration::from_secs(7200)), 8);
+        assert!(t.limited(again + Duration::from_secs(7200), Duration::ZERO));
+        assert_eq!(t.allowed(again + Duration::from_secs(7200)), 4);
+    }
+
+    #[test]
+    fn a_batch_of_one_never_halves() {
+        let t0 = Instant::now();
+        let t = Throttle::new(1);
+        assert!(!t.limited(t0, Duration::from_secs(4)));
+        assert_eq!(t.allowed(t0), 1);
+        assert_eq!(t.not_before(t0), Some(t0 + Duration::from_secs(4)));
+        assert_eq!(Throttle::new(0).allowed(t0), 1);
+    }
+
+    #[test]
+    fn jitter_adds_up_to_a_quarter_the_same_for_the_same_call() {
+        let wait = Duration::from_secs(8);
+        let mut seen = std::collections::BTreeSet::new();
+        for id in ["20261202-1412-k3f9aq", "20261202-1412-m2x7pd", "a", ""] {
+            for attempt in 1..=3 {
+                let j = jitter(id, attempt, wait);
+                assert!(j >= wait && j <= wait + wait / 4, "{id} {attempt}: {j:?}");
+                assert_eq!(j, jitter(id, attempt, wait), "predictable");
+                seen.insert(j);
+            }
+        }
+        assert!(seen.len() > 6, "spread: {seen:?}");
+        assert_eq!(jitter("a", 1, Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_turn_budget_says_which_limit_and_how_much_time_is_left() {
+        let mut cfg = AgentsConfig::default();
+        let b = TurnBudget::of(&cfg);
+        assert_eq!(b.spent(), None);
         assert_eq!(
-            Limit::ByUser.marker(),
-            "[stopped by the user: do not start it again unless asked]"
+            b.left(),
+            Some(Duration::from_secs(1800)),
+            "the default: 30 minutes"
+        );
+
+        cfg.turn_max_tokens = 1000;
+        cfg.turn_timeout_secs = 60;
+        cfg.turn_max_cost_usd = 2.0;
+        let mut b = TurnBudget::of(&cfg);
+        b.add(600, Some(1.0));
+        b.add(300, None);
+        b.ran(Duration::from_secs(45));
+        assert_eq!((b.tokens, b.cost_usd), (900, 1.0));
+        assert_eq!(b.left(), Some(Duration::from_secs(15)));
+        assert_eq!(b.spent(), None);
+        b.add(100, None);
+        assert_eq!(b.spent(), Some(Limit::TurnTokens(1000)));
+
+        let mut b = TurnBudget::of(&cfg);
+        b.ran(Duration::from_secs(61));
+        assert_eq!(b.left(), Some(Duration::ZERO));
+        assert_eq!(b.spent(), Some(Limit::TurnTime(60)));
+
+        let mut b = TurnBudget::of(&cfg);
+        b.add(10, Some(1.5));
+        b.add(10, Some(0.5));
+        assert_eq!(b.spent(), Some(Limit::TurnCost(2.0)));
+
+        // 0 is no limit.
+        cfg.turn_max_tokens = 0;
+        cfg.turn_timeout_secs = 0;
+        cfg.turn_max_cost_usd = 0.0;
+        let mut b = TurnBudget::of(&cfg);
+        b.add(u64::MAX / 2, Some(1e9));
+        b.ran(Duration::from_secs(1 << 30));
+        assert_eq!((b.spent(), b.left()), (None, None));
+    }
+
+    fn line(r: &crate::session::Record) -> String {
+        serde_json::to_string(r).unwrap() + "\n"
+    }
+
+    fn answer(id: u64, calls: &[(&str, &str, serde_json::Value)]) -> crate::session::Record {
+        let content = calls
+            .iter()
+            .map(|(id, name, input)| low_types::ContentBlock::ToolUse {
+                id: id.to_string(),
+                name: name.to_string(),
+                input: input.clone(),
+                raw: None,
+            })
+            .collect();
+        crate::session::Record::Item {
+            item: low_types::TranscriptItem {
+                id: low_types::ItemId(id),
+                epoch: 0,
+                turn: 1,
+                origin: low_types::Origin::Assistant,
+                message: low_types::Message {
+                    role: low_types::Role::Assistant,
+                    content,
+                    ..low_types::Message::assistant_text("")
+                },
+                tokens: Default::default(),
+                shown: Default::default(),
+            },
+        }
+    }
+
+    fn usage(at_ms: i64) -> crate::session::Record {
+        crate::session::Record::Usage {
+            r: serde_json::from_value(serde_json::json!({
+                "at_ms": at_ms, "day": "2026-12-02", "provider": "mock", "model": "m",
+                "kind": "sub_agent", "billing": "metered", "usage": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}, "wall_ms": 900,
+            }))
+            .unwrap(),
+        }
+    }
+
+    fn tool(
+        call: &str,
+        ok: bool,
+        title: &str,
+        detail: Option<&str>,
+        ms: u64,
+    ) -> crate::session::Record {
+        crate::session::Record::Tool {
+            item: low_types::ItemId(2),
+            call: call.into(),
+            summary: low_types::ToolSummary {
+                ok,
+                title: title.into(),
+                detail: detail.map(str::to_string),
+                elapsed_ms: ms,
+                ..Default::default()
+            },
+            label: (call == "c1").then(|| "Find the parser".to_string()),
+            agent: None,
+        }
+    }
+
+    #[test]
+    fn read_trace_reads_a_sub_agents_steps_from_its_log() {
+        use low_types::AgentStepState as S;
+        let dir = std::env::temp_dir().join(format!("low-trace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("20261202-1412-k3f9aq.jsonl");
+        let mut text = String::new();
+        text += &line(&crate::session::Record::Title { title: "x".into() });
+        text += &line(&usage(1_000));
+        text += &line(&answer(
+            2,
+            &[
+                (
+                    "c1",
+                    "grep",
+                    serde_json::json!({"pattern": "parse", "path": "src"}),
+                ),
+                (
+                    "c2",
+                    "bash",
+                    serde_json::json!({"command": "rm -rf target"}),
+                ),
+                ("c3", "read", serde_json::json!({"path": "src/lib.rs"})),
+            ],
+        ));
+        text += &line(&tool("c1", true, "grep parse src", Some("23 matches"), 40));
+        text += &line(&tool("c2", false, "bash rm -rf target", Some("denied"), 0));
+        text += &line(&tool("c3", false, "read src/lib.rs", Some("not found"), 5));
+        text += "{\"t\":\"from_a_newer_low\",\"x\":1}\n";
+        text += &line(&usage(9_000));
+        text += &line(&answer(
+            4,
+            &[(
+                "c4",
+                "bash",
+                serde_json::json!({"command": "cargo test lexer"}),
+            )],
+        ));
+        std::fs::write(&log, text).unwrap();
+
+        let trace = read_trace(&log).unwrap();
+        assert_eq!(trace.earlier, 0);
+        let got: Vec<_> = trace
+            .steps
+            .iter()
+            .map(|s| {
+                (
+                    s.id.as_str(),
+                    s.title.as_str(),
+                    s.state,
+                    s.detail.as_deref(),
+                    s.at_ms,
+                    s.elapsed_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "c1",
+                    "grep parse src",
+                    S::Done,
+                    Some("23 matches"),
+                    1_000,
+                    Some(40)
+                ),
+                (
+                    "c2",
+                    "bash rm -rf target",
+                    S::Denied,
+                    Some("denied"),
+                    1_040,
+                    Some(0)
+                ),
+                (
+                    "c3",
+                    "read src/lib.rs",
+                    S::Failed,
+                    Some("not found"),
+                    1_040,
+                    Some(5)
+                ),
+                ("c4", "bash cargo test lexer", S::Stopped, None, 9_000, None),
+            ]
+        );
+        assert_eq!(trace.steps[0].label.as_deref(), Some("Find the parser"));
+        assert_eq!(trace.steps[1].label, None);
+
+        // A log with nothing but its header has no steps; one that is gone is an error.
+        std::fs::write(
+            &log,
+            line(&crate::session::Record::Title { title: "x".into() }),
+        )
+        .unwrap();
+        assert_eq!(read_trace(&log).unwrap(), AgentTrace::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            read_trace(&log).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn every_limit_has_its_marker_its_sentence_and_its_wire_form() {
+        use AgentLimit as W;
+        let not = |why: &str| format!("This sub-agent was not started: {why}.");
+        let cases = [
+            (
+                Limit::Steps(25),
+                "[stopped: step limit of 25]",
+                not("step limit of 25"),
+                W::Steps(25),
+            ),
+            (
+                Limit::Time(900),
+                "[stopped: time limit of 900 s]",
+                not("time limit of 900 s"),
+                W::Time(900),
+            ),
+            (
+                Limit::Tokens(300_000),
+                "[stopped: token limit of 300000]",
+                not("token limit of 300000"),
+                W::Tokens(300_000),
+            ),
+            (
+                Limit::Interrupted,
+                "[stopped: interrupted by the user]",
+                "Interrupted by the user before this ran.".into(),
+                W::Turn,
+            ),
+            (
+                Limit::TurnTokens(1_000_000),
+                "[stopped: this turn's sub-agents reached their token limit of 1000000]",
+                not("this turn's sub-agents reached their token limit of 1000000"),
+                W::TurnTokens(1_000_000),
+            ),
+            (
+                Limit::TurnTime(1800),
+                "[stopped: this turn's sub-agents reached their time limit of 1800 s]",
+                not("this turn's sub-agents reached their time limit of 1800 s"),
+                W::TurnTime(1800),
+            ),
+            (
+                Limit::TurnCost(2.0),
+                "[stopped: this turn's sub-agents reached their cost limit of $2.00]",
+                not("this turn's sub-agents reached their cost limit of $2.00"),
+                W::TurnCost(2.0),
+            ),
+            (
+                Limit::ByUser,
+                "[stopped by the user: do not start it again unless asked]",
+                "This sub-agent was not started: the user stopped it. Do not start it again \
+                 unless asked."
+                    .into(),
+                W::User,
+            ),
+            (
+                Limit::UsageLimit,
+                "[stopped: the plan's usage limit was reached]",
+                not("the plan's usage limit was reached"),
+                W::UsageLimit,
+            ),
+            (
+                Limit::TooMany(16),
+                "[stopped: one step starts at most 16]",
+                not("one step starts at most 16"),
+                W::TooMany(16),
+            ),
+        ];
+        for (limit, marker, not_started, wire) in cases {
+            assert_eq!(limit.marker(), marker);
+            assert_eq!(limit.not_started(), not_started);
+            assert_eq!(limit.wire(), wire);
+        }
+    }
+
+    #[test]
+    fn the_engine_s_notices_say_the_limit_once() {
+        assert_eq!(
+            Limit::TurnTokens(1_000_000).notice().as_deref(),
+            Some(
+                "Sub-agents stopped: this turn reached its limit of 1M input tokens for \
+                 sub-agents. Change it in Settings › Advanced › Sub-agents."
+            )
+        );
+        let what = |l: Limit| {
+            let n = l.notice().unwrap();
+            let rest = n.strip_prefix("Sub-agents stopped: this turn reached its limit of ");
+            rest.unwrap()
+                .split(" for sub-agents.")
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(what(Limit::TurnTokens(1_500_000)), "1.5M input tokens");
+        assert_eq!(what(Limit::TurnTokens(300_000)), "300K input tokens");
+        assert_eq!(what(Limit::TurnTokens(950)), "950 input tokens");
+        assert_eq!(what(Limit::TurnTime(1800)), "30 min");
+        assert_eq!(what(Limit::TurnTime(90)), "90 s");
+        assert_eq!(what(Limit::TurnCost(2.5)), "$2.50");
+        for l in [
+            Limit::Steps(25),
+            Limit::ByUser,
+            Limit::Interrupted,
+            Limit::TooMany(16),
+        ] {
+            assert_eq!(l.notice(), None, "{l:?}");
+        }
+        assert_eq!(
+            too_many_notice(4),
+            "Only 16 sub-agents start from one step; 4 were not started."
         );
         assert_eq!(
-            Limit::TurnTokens(1_000_000).marker(),
-            "[stopped: this turn's sub-agents reached their token limit of 1000000]"
+            too_many_notice(1),
+            "Only 16 sub-agents start from one step; 1 was not started."
         );
         assert_eq!(
-            Limit::TooMany(16).not_started(),
-            "This sub-agent was not started: one step starts at most 16."
+            throttled_notice(2),
+            "The provider is limiting requests. Sub-agents now run 2 at a time and wait \
+             before they retry."
         );
-        assert_eq!(Limit::Interrupted.wire(), AgentLimit::Turn);
-        assert_eq!(Limit::TooMany(16).wire(), AgentLimit::TooMany(16));
-        let dir = std::env::temp_dir().join("low-subagent-no-such-log.jsonl");
-        assert!(read_trace(&dir).is_err());
     }
 }

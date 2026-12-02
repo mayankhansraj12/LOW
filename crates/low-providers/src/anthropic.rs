@@ -717,6 +717,13 @@ fn refused_feature(status: u16, body: &str, updates: bool, controls: bool) -> Op
     (updates && display).then_some(Refused::Updates)
 }
 
+/// Whether an error says the organisation's spend limit is reached (a 429 of type
+/// `enforced_spend_limit_reached`, or a message naming the spend limit).
+fn spend_limit(kind: &str, msg: &str) -> bool {
+    let words = format!("{kind} {msg}").to_ascii_lowercase();
+    words.contains("spend_limit") || words.contains("spend limit")
+}
+
 fn classify(status: u16, body: &str, retry_after: Option<u64>) -> ProviderError {
     let v: Option<Value> = serde_json::from_str(body).ok();
     let kind = v
@@ -732,6 +739,10 @@ fn classify(status: u16, body: &str, retry_after: Option<u64>) -> ProviderError 
         .unwrap_or_else(|| body.chars().take(400).collect());
     if msg.to_ascii_lowercase().contains("prompt is too long") {
         return ProviderError::ContextOverflow(msg);
+    }
+    if spend_limit(kind, &msg) {
+        // Not a rate limit: no wait makes it pass, so it is not retried.
+        return ProviderError::Other(format!("Anthropic: {msg}"));
     }
     match (status, kind) {
         (401, _) | (_, "authentication_error") => ProviderError::Auth(msg),
@@ -1342,9 +1353,13 @@ impl Provider for Anthropic {
             let text = resp.text().await.unwrap_or_default();
             let updates = betas.contains(&DISPLAY_BETA);
             let controls = betas.contains(&MESSAGE_EFFORT_BETA);
-            if let Some(what) = refused_feature(status, &text, updates, controls)
-                && self.refuse(&req.model, what)
-            {
+            if let Some(what) = refused_feature(status, &text, updates, controls) {
+                // This body carried the feature. Refused first here: say so once. Refused
+                // first by another request at the same time: it is off now, so this one
+                // goes again without it too, quietly.
+                if !self.refuse(&req.model, what) {
+                    continue;
+                }
                 let text = match what {
                     Refused::Updates => format!(
                         "{} did not accept progress notes (`thinking.display: \"updates\"`); \
@@ -1694,5 +1709,33 @@ mod tests {
             )
             .retryable()
         );
+    }
+
+    #[test]
+    fn a_spend_limit_429_is_not_retried_and_a_rate_limit_is() {
+        let rate = classify(
+            429,
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}"#,
+            Some(7),
+        );
+        assert!(rate.retryable());
+        assert_eq!(rate.retry_after_secs(), Some(7));
+        for body in [
+            r#"{"type":"error","error":{"type":"enforced_spend_limit_reached","message":"You have reached your specified workspace API usage limits."}}"#,
+            r#"{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your organization's monthly spend limit."}}"#,
+        ] {
+            let e = classify(429, body, None);
+            assert!(!e.retryable(), "{e}");
+            assert_eq!(e.retry_after_secs(), None);
+            let ProviderError::Other(text) = &e else {
+                panic!("{e:?}")
+            };
+            assert!(text.starts_with("Anthropic: "), "{text}");
+            let said = serde_json::from_str::<Value>(body).unwrap()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(text.ends_with(&said), "the provider's own words: {text}");
+        }
     }
 }

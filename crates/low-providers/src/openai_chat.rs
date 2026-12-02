@@ -1180,10 +1180,12 @@ impl Provider for OpenAiCompat {
             let status = resp.status().as_u16();
             let retry_after = http::retry_after(resp.headers());
             let text = resp.text().await.unwrap_or_default();
-            if with_key
-                && refuses_cache_key(status, &text)
-                && !self.cache_key_refused.swap(true, Ordering::Relaxed)
-            {
+            if with_key && refuses_cache_key(status, &text) {
+                // Refused first by another request at the same time: it is left out now,
+                // so this one goes again without it too, quietly.
+                if self.cache_key_refused.swap(true, Ordering::Relaxed) {
+                    continue;
+                }
                 tracing::info!(
                     provider = %self.id,
                     "the server refused `prompt_cache_key`; sending without it"
