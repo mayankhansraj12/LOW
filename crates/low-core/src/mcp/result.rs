@@ -141,15 +141,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn dir() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("low-mcp-result-{}", std::process::id()));
+    /// A folder of the test's own: the tests run at once, and each removes its folder.
+    fn dir(test: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("low-mcp-result-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
 
     #[test]
     fn each_content_type_becomes_text() {
-        let spill = dir();
+        let spill = dir("each_content_type_becomes_text");
         let png = base64::engine::general_purpose::STANDARD.encode([0x89u8, b'P', b'N', b'G']);
         let r = json!({"content":[
             {"type":"text","text":"Found 2\u{1b}[31m issues\n\tok"},
@@ -190,7 +191,7 @@ mod tests {
 
     #[test]
     fn errors_structured_content_and_input_required() {
-        let spill = dir();
+        let spill = dir("errors_structured_content_and_input_required");
         let out = output(
             &json!({"content":[{"type":"text","text":"no such repo"}],"isError":true}),
             &spill,

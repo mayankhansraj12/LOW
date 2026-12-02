@@ -571,12 +571,14 @@ fn export_copies_the_attached_files_by_turn_and_number() {
 #[test]
 fn print_in_the_home_folder_goes_on_and_says_so_once() {
     let h = Home::new("broadp");
-    // The project folder stands in for the home folder (`HOME` points at it).
+    // The project folder stands in for the home folder: `HOME` points at it, and
+    // `USERPROFILE`, where Windows looks for the home folder.
     let script = h.root.join("script.txt");
     std::fs::write(&script, "Hello.").unwrap();
     let run = |home: &Path| {
         h.command(&["-p", "what is this"])
             .env("HOME", home)
+            .env("USERPROFILE", home)
             .env("LOW_MOCK_SCRIPT", &script)
             .env("LOW_MOCK_PACE_MS", "0")
             .output()

@@ -80,7 +80,7 @@ enum Screens {
         var out: [Shot] = []
         func main(
             _ name: String, _ size: CGSize = window, tile: CGFloat? = nil,
-            _ set: @escaping (AppModel) async throws -> Void
+            _ set: @escaping @MainActor (AppModel) async throws -> Void
         ) {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(
@@ -93,7 +93,7 @@ enum Screens {
         }
         func panel(
             _ name: String, _ size: CGSize, tile: CGFloat? = nil,
-            _ set: @escaping (AppModel, InspectorModel) async throws -> Void
+            _ set: @escaping @MainActor (AppModel, InspectorModel) async throws -> Void
         ) {
             let theme = name.hasPrefix("mac-light-") ? "low-light" : "low-dark"
             out.append(

@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// What sandboxed commands may do.
@@ -311,14 +312,37 @@ struct Gate {
     state: Mutex<GateState>,
     /// Held while a check runs: one at a time per key.
     run: tokio::sync::Mutex<()>,
+    /// A check is running and has not answered yet. The holder of `run` keeps it a moment
+    /// after the answer, so the status reads this instead of the lock: once the gate has
+    /// its answer, nobody is told it is still checking.
+    checking: AtomicBool,
 }
 
 impl Gate {
     fn get(&self) -> GateState {
         self.state.lock().unwrap().clone()
     }
+    /// The answer. The check that gives it is over, so `checking` ends first: a reader
+    /// sees the old state or the answer, never "checking" beside an answer.
     fn set(&self, s: GateState) {
+        self.checking.store(false, Ordering::SeqCst);
         *self.state.lock().unwrap() = s;
+    }
+}
+
+/// Marks a gate as checking for as long as it lives.
+struct Checking<'a>(&'a Gate);
+
+impl<'a> Checking<'a> {
+    fn start(gate: &'a Gate) -> Self {
+        gate.checking.store(true, Ordering::SeqCst);
+        Checking(gate)
+    }
+}
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        self.0.checking.store(false, Ordering::SeqCst);
     }
 }
 
@@ -338,6 +362,7 @@ fn gate(paths: &Paths, key: &str) -> Arc<Gate> {
             Arc::new(Gate {
                 state: Mutex::new(state),
                 run: tokio::sync::Mutex::new(()),
+                checking: AtomicBool::new(false),
             })
         })
         .clone()
@@ -677,6 +702,7 @@ fn spawn(fut: impl std::future::Future<Output = ()> + Send + 'static) {
 /// bubblewrap that cannot start (no user namespaces) gives way to Landlock; any other
 /// failing probe is the answer.
 fn run_check(input: &CheckInput, gate: &Gate) -> cache::Entry {
+    let _checking = Checking::start(gate);
     let c = candidates();
     let mut entry = cache::Entry::new(&input.key);
     let Some(helper) = helper() else {
@@ -775,7 +801,7 @@ pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
         return status_of(cfg, Some(&s), false);
     };
     drop(c);
-    let checking = gate.run.try_lock().is_err();
+    let checking = gate.checking.load(Ordering::SeqCst);
     let mut entry = cache::load(paths, &key);
     // The wrapper failed at run time: the cache was dropped, the gate says why.
     if entry.is_none()
@@ -1067,6 +1093,7 @@ mod tests {
             gate: Arc::new(Gate {
                 state: Mutex::new(GateState::Unknown),
                 run: tokio::sync::Mutex::new(()),
+                checking: AtomicBool::new(false),
             }),
             input: CheckInput {
                 paths,
