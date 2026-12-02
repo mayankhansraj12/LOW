@@ -9,8 +9,9 @@
 //!
 //! What the view adds to `low_view::AppState`:
 //! - a reasoning cell stops streaming when the next block begins, and carries how long it
-//!   took (`elapsed_ms`): as the engine timed it (`Shown.reasoning_ms` of the answer, also
-//!   for answers replayed from the log), else as long as it streamed while attached;
+//!   took (`elapsed_ms`): as long as it streamed, when it began while attached (the client
+//!   has that time already, so the commit sends no second one), else as the engine timed it
+//!   (`Shown.reasoning_ms` of the answer, also for answers replayed from the log);
 //! - user cells replayed from a session log get their transcript item back, so the app
 //!   can rewind to them;
 //! - an answered approval or question leaves `pending` at once (and an allowed call shows
@@ -755,7 +756,10 @@ impl SessionView {
     }
 
     /// Give the reasoning cells of the answer `item` the engine's times: those that
-    /// streamed (`streamed`), else the one cell the commit added after `before`.
+    /// streamed (`streamed`), else the one cell the commit added after `before`. A cell
+    /// that began streaming while attached keeps the time it was seen to take: the client
+    /// has it already, and the engine's own clock differs from it by a few milliseconds,
+    /// which would only send the same cell again.
     fn timed(&mut self, item: &TranscriptItem, streamed: Vec<usize>, before: usize) {
         let times = reasoning_times(item);
         let cells = if streamed.is_empty() {
@@ -765,17 +769,21 @@ impl SessionView {
         } else {
             streamed
         };
+        let watched = |ov: &Overlay| ov.since.is_some() && ov.elapsed.is_some();
         if cells.len() == times.len() {
             for (i, t) in cells.into_iter().zip(times) {
                 if t.is_some()
                     && let Some(ov) = self.overlay.get_mut(i)
+                    && !watched(ov)
                 {
                     ov.elapsed = t;
                 }
             }
         } else if cells.len() == 1 && times.iter().all(Option::is_some) {
             // All the reasoning in one cell: all its time.
-            if let Some(ov) = self.overlay.get_mut(cells[0]) {
+            if let Some(ov) = self.overlay.get_mut(cells[0])
+                && !watched(ov)
+            {
                 ov.elapsed = Some(times.iter().flatten().sum());
             }
         }
@@ -1898,6 +1906,78 @@ mod tests {
                 .collect()
         };
         assert_eq!(strip(cells), strip(r.wire_cells()), "as replayed");
+    }
+
+    #[test]
+    fn reasoning_seen_whole_keeps_its_time_and_the_commit_does_not_send_it_again() {
+        // The engine times the block by its own clock: a few milliseconds off, and here
+        // far off, so the test would see a second time if one were sent.
+        let a = answer(
+            1,
+            vec![
+                thinking("Looking at the lexer."),
+                ContentBlock::Text {
+                    text: "Done.".into(),
+                },
+            ],
+            vec![987_654],
+        );
+        let (mut v, _) = SessionView::new(&snapshot(Vec::new()), 100);
+        v.apply(&Event::TurnStarted { turn: 1 });
+        v.apply(&Event::BlockStart {
+            index: 0,
+            kind: low_types::BlockKind::Thinking,
+            note: false,
+        });
+        v.apply(&Event::ThinkingDelta {
+            index: 0,
+            text: "Looking at the lexer.".into(),
+        });
+        let _ = v.update();
+        // The answer begins: the reasoning cell stops, with the time it was seen to take.
+        v.apply(&Event::BlockStart {
+            index: 1,
+            kind: low_types::BlockKind::Text,
+            note: false,
+        });
+        v.apply(&Event::TextDelta {
+            index: 1,
+            text: "Done.".into(),
+        });
+        let u = v.update().expect("an update");
+        let seen = u
+            .cells
+            .iter()
+            .find_map(|p| match p {
+                CellPatch::Meta {
+                    index: 0,
+                    elapsed_ms,
+                    streaming: false,
+                    ..
+                } => Some(*elapsed_ms),
+                _ => None,
+            })
+            .expect("the reasoning cell stopped")
+            .expect("with its time");
+        assert!(seen < 60_000, "{seen}");
+        // The commit sends nothing more for it.
+        v.apply(&Event::ItemCommitted(a.clone()));
+        if let Some(u) = v.update() {
+            assert!(
+                u.cells.iter().all(|p| match p {
+                    CellPatch::Put { cell } => cell.index != 0,
+                    CellPatch::Append { index, .. }
+                    | CellPatch::Blocks { index, .. }
+                    | CellPatch::Meta { index, .. } => *index != 0,
+                }),
+                "{:?}",
+                u.cells
+            );
+        }
+        assert_eq!(v.wire_cells()[0].elapsed_ms, Some(seen));
+        // Opened again from the log, it has the engine's time: nothing saw it stream.
+        let (_, state) = SessionView::new(&snapshot(vec![a]), 100);
+        assert_eq!(state.cells[0].elapsed_ms, Some(987_654));
     }
 
     #[test]

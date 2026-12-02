@@ -62,6 +62,16 @@ fn days_ago(n: i64) -> String {
     low_core::usage::day_of(low_core::usage::now_ms() - n * 86_400_000)
 }
 
+/// The project the records were made in, as LOW writes a folder on this system: `low usage
+/// --project /work/api` makes the same absolute path of its argument (`D:\work\api` on
+/// Windows), so the filter finds them on every system.
+fn api_project() -> String {
+    std::path::absolute("/work/api")
+        .unwrap()
+        .display()
+        .to_string()
+}
+
 fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> UsageRecord {
     UsageRecord {
         agent: None,
@@ -71,7 +81,7 @@ fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> Us
         seq,
         turn: Some(1),
         parent: None,
-        project: "/work/api".into(),
+        project: api_project(),
         provider: provider.into(),
         model: model.into(),
         served: None,

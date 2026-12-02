@@ -34,9 +34,10 @@ jobs:
       # The app's window needs extra system libraries on Linux; the `app` job covers it.
       # Its UI code is plain egui and is tested here without a window.
       - run: cargo clippy --workspace --exclude low-app --all-targets -- -D warnings
-      - run: cargo test --workspace --exclude low-app
+      # --no-fail-fast: every failing test binary in one run, not only the first.
+      - run: cargo test --workspace --exclude low-app --no-fail-fast
       - run: cargo clippy -p low-app --no-default-features --all-targets -- -D warnings
-      - run: cargo test -p low-app --no-default-features
+      - run: cargo test -p low-app --no-default-features --no-fail-fast
 
   app:
     name: app build (${{ matrix.os }})
