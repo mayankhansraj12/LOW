@@ -130,10 +130,14 @@ mod tests {
         );
         let e = std::io::Error::from(std::io::ErrorKind::NotFound);
         assert!(failed("a.rs", Some(&e)).starts_with("Could not open a.rs: "));
+        // The system's own words for error 2, without "(os error 2)": macOS says "No such
+        // file or directory", Windows "The system cannot find the file specified."
         let os = std::io::Error::from_raw_os_error(2);
+        let words = os.to_string();
+        let words = words.split(" (os error").next().unwrap();
         assert_eq!(
             failed("a.rs", Some(&os)),
-            "Could not open a.rs: No such file or directory"
+            format!("Could not open a.rs: {words}")
         );
         assert_eq!(failed("a.rs", None), "Could not open a.rs");
         let _ = std::fs::remove_dir_all(&dir);

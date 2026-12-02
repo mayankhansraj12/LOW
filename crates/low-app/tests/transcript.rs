@@ -359,6 +359,14 @@ fn a_chat_with_reasoning_and_code_has_the_expected_outline() {
     );
 }
 
+/// A command that prints one line and fails with exit 101, in the shell LOW runs commands
+/// with: sh's `;`, cmd's `&` (on Windows `;` is plain text to cmd).
+const FAILS: &str = if cfg!(windows) {
+    "echo 1 failed& exit 101"
+} else {
+    "echo 1 failed; exit 101"
+};
+
 /// `chat_tools_approval.jsonl`: a plan, read-only steps that fold, an edit that asks
 /// first, a command that fails, and an answer in rich markdown.
 #[test]
@@ -398,11 +406,7 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
             ("r2", "read", serde_json::json!({"path": "tests/parse.rs"})),
         ]),
         edit,
-        calls(vec![(
-            "b1",
-            "bash",
-            serde_json::json!({"command": "echo 1 failed; exit 101"}),
-        )]),
+        calls(vec![("b1", "bash", serde_json::json!({"command": FAILS}))]),
         MockReply::text(
             "### What changed\n\n1. `number` no longer rejects a leading zero.\n2. One test still fails.\n\n> I did **not** commit.\n\n---\n\nSee [the docs](https://docs.rs/parsekit); the ~~check~~ is gone.",
         ),
@@ -420,19 +424,18 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
     live.turn(&mut h, "Fix the leading zeros in @src/parse.rs");
     let got = outline(&h);
     // Every call is in a titled step (ui-spec.md 5.20); finished steps are folded.
+    let edited = format!("button Edited src/parse.rs, ran {FAILS} = 2 actions");
     let want = [
         "item You",
         "text attached @src/parse.rs (4 of 4 lines)",
         "button Updated the plan, explored 2 files, 1 search = 4 actions",
         "item LOW",
-        "button Edited src/parse.rs, ran echo 1 failed; exit 101 = 2 actions",
+        edited.as_str(),
         "item LOW",
     ];
     assert_eq!(got, want, "{got:#?}");
-    let step = h.get_by_role_and_label(
-        Role::Button,
-        "Edited src/parse.rs, ran echo 1 failed; exit 101",
-    );
+    let step_label = format!("Edited src/parse.rs, ran {FAILS}");
+    let step = h.get_by_role_and_label(Role::Button, &step_label);
     assert_eq!(step.accesskit_node().data().is_expanded(), Some(false));
     assert!(
         h.query_by_role_and_label(Role::Button, "edit src/parse.rs")
@@ -443,24 +446,28 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
     h.run_ok();
     let got = outline(&h);
     assert_eq!(
-        h.get_by_role_and_label(
-            Role::Button,
-            "Edited src/parse.rs, ran echo 1 failed; exit 101"
-        )
-        .accesskit_node()
-        .data()
-        .is_expanded(),
+        h.get_by_role_and_label(Role::Button, &step_label)
+            .accesskit_node()
+            .data()
+            .is_expanded(),
         Some(true),
         "{got:#?}"
     );
     // The failed command was the agent's to handle (the turn went on to its answer): its
     // row stays closed (plan-frontier 1.2), as the edit's does.
-    let bash = h.get_by_role_and_label(Role::Button, "bash echo 1 failed; exit 101");
+    let bash_label = format!("bash {FAILS}");
+    let bash = h.get_by_role_and_label(Role::Button, &bash_label);
     assert_eq!(bash.accesskit_node().data().is_expanded(), Some(false));
-    assert_eq!(
-        bash.accesskit_node().value().as_deref(),
-        Some("failed, exit 101 · 1 lines · 11 tok")
-    );
+    let value = bash.accesskit_node().value().unwrap_or_default();
+    if cfg!(windows) {
+        // cmd's output and its token count differ a little; the outcome is the same.
+        assert!(
+            value.starts_with("failed, exit 101 · 1 lines · "),
+            "{value}"
+        );
+    } else {
+        assert_eq!(value, "failed, exit 101 · 1 lines · 11 tok");
+    }
     let edit = h.get_by_role_and_label(Role::Button, "edit src/parse.rs");
     assert_eq!(edit.accesskit_node().data().is_expanded(), Some(false));
     // Opened, the edit's card shows its diff in the diff view (5.23).
