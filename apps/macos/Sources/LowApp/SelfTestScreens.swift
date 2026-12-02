@@ -340,7 +340,7 @@ extension SelfTest {
     /// closing, and its project's listing changing because of it.
     static func concerns(_ event: HostEvent, session: SessionID, project: ProjectID) -> Bool {
         switch event {
-        case .app(.status(let id, _, _)), .app(.titled(let id, _)), .app(.sessionClosed(let id)):
+        case .app(.status(let id, _, _, _)), .app(.titled(let id, _)), .app(.sessionClosed(let id)):
             id == session
         case .app(.sessionOpened(let id, _, _)): id == session
         case .app(.sessionsChanged(let p)): p == project

@@ -826,7 +826,7 @@ public final class UsageModel: AppPart {
             } else if !importsEnded.contains(job.id) {
                 importJob = job
             }
-        case .app(.status(let id, let status, _)):
+        case .app(.status(let id, let status, _, _)):
             if status == .running || status == .starting {
                 running.insert(id)
             } else if running.remove(id) != nil, isShown {

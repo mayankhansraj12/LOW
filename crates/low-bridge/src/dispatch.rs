@@ -49,8 +49,8 @@ use crate::mock::Mock;
 use crate::session_view::Views;
 use crate::stdio::{self, Events, Out};
 use crate::wire::{
-    self, AttachParams, CellList, CellRef, CellText, CellsQuery, CommandInfo, Empty, Envelope,
-    ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams, HostPaths, KeyBinding,
+    self, AgentQuery, AttachParams, CellList, CellRef, CellText, CellsQuery, CommandInfo, Empty,
+    Envelope, ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams, HostPaths, KeyBinding,
     Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
@@ -774,11 +774,8 @@ impl Ctx {
             Some(UiCommand::Models(view)) => {
                 (SendAction::Models, (!view.is_empty()).then_some(view))
             }
-            // The Agents tab is the apps' (PA-HOST answers `agents`); until then a note.
-            Some(UiCommand::Agents) => (
-                SendAction::Note,
-                Some("Sub-agents show in the transcript as they work.".into()),
-            ),
+            // The apps show their Agents tab.
+            Some(UiCommand::Agents) => (SendAction::Agents, None),
             // The apps attach from the add menu, a drop or a paste (plan-attachments 7.2).
             Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => (
                 SendAction::Note,
@@ -812,6 +809,18 @@ impl Ctx {
         }
         engine.send(p.op.clone());
         Reply::empty()
+    }
+
+    /// `session.agent`. Seam (PA-S): no session has a sub-agent node yet, so every call is
+    /// no sub-agent; PA-HOST answers from the host's steps and the sub-agent's log.
+    fn agent(&self, q: &AgentQuery) -> Reply {
+        if self.host.engine(&q.id).is_none() {
+            return unknown_session(&q.id);
+        }
+        Reply::err(RpcError::bad_params(format!(
+            "session.agent: {} is no sub-agent of this session",
+            q.call
+        )))
     }
 
     fn seen(&self, id: &SessionId) -> Reply {
@@ -976,6 +985,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionSend(p) => ctx.send(p),
         R::SessionOp(p) => ctx.op(p),
         R::SessionSeen(p) => ctx.seen(&p.id),
+        R::SessionAgent(q) => ctx.agent(q),
         R::CompleteFiles(q) => ctx.complete(q).await,
 
         R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {

@@ -444,6 +444,8 @@ mod tests {
             }
         ));
         let u = crate::wire::SessionUpdate {
+            agent_steps: None,
+            agents: None,
             id: low_types::SessionId("s".into()),
             seq: 1,
             truncate: None,

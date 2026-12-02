@@ -24,12 +24,14 @@ public struct SessionState: Codable, Hashable, Sendable {
     /// The user's own commands this session can run, for help and `/` completion beside
     /// `Hello.commands`. `nil` when there are none.
     public var commands: [CommandInfo]?
+    /// Every sub-agent of the session, in order (9.10). `nil` when there are none.
+    public var agents: [AgentView]?
 
     public init(
         id: SessionID, seq: Int = 0, title: String? = nil, cwd: String, totalCells: Int,
         cells: [Cell], status: Status, pending: [PendingView] = [], todos: [Todo] = [],
         changes: [ChangedFile] = [], pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
-        commands: [CommandInfo]? = nil
+        commands: [CommandInfo]? = nil, agents: [AgentView]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -44,6 +46,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         self.pins = pins
         self.queued = queued
         self.commands = commands
+        self.agents = agents
     }
 
     enum CodingKeys: String, CodingKey {
@@ -60,6 +63,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         case pins
         case queued
         case commands
+        case agents
     }
 }
 
@@ -83,12 +87,18 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
     /// Proposed (protocol section 16): the answer to `Op.rewindPreview`, sent once per
     /// answer, even when it equals the last.
     public var rewindPreview: RewindPreview?
+    /// The sub-agents' nodes that changed (not the whole list): each replaces the node with
+    /// the same `call`, or is added at the end (9.10).
+    public var agents: [AgentView]?
+    /// Steps of the running turn's sub-agents that started or changed, each put by `id`.
+    public var agentSteps: [AgentSteps]?
 
     public init(
         id: SessionID, seq: Int, truncate: Int? = nil, cells: [CellPatch] = [],
         status: Status? = nil, pending: [PendingView]? = nil, todos: [Todo]? = nil,
         changes: [ChangedFile]? = nil, pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
-        rewindPreview: RewindPreview? = nil
+        rewindPreview: RewindPreview? = nil, agents: [AgentView]? = nil,
+        agentSteps: [AgentSteps]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -101,6 +111,8 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
         self.pins = pins
         self.queued = queued
         self.rewindPreview = rewindPreview
+        self.agents = agents
+        self.agentSteps = agentSteps
     }
 
     enum CodingKeys: String, CodingKey {
@@ -115,6 +127,8 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
         case pins
         case queued
         case rewindPreview = "rewind_preview"
+        case agents
+        case agentSteps = "agent_steps"
     }
 }
 
@@ -967,12 +981,15 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
         public var why: String?
         /// The sub-agent that asks, by its task's description; `nil` for the session's own.
         public var agent: String?
+        /// The `task` call of the sub-agent that asks, so the right row waits; `nil` for the
+        /// session's own.
+        public var call: String?
 
         public init(
             id: RequestID, title: String, kind: ToolKind, previewKind: PreviewKind,
             preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil,
             scopes: [ApprovalScope] = [], rules: [String] = [], why: String? = nil,
-            agent: String? = nil, label: String? = nil
+            agent: String? = nil, label: String? = nil, call: String? = nil
         ) {
             self.id = id
             self.title = title
@@ -986,6 +1003,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             self.rules = rules
             self.why = why
             self.agent = agent
+            self.call = call
         }
 
         enum CodingKeys: String, CodingKey {
@@ -1001,6 +1019,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             case rules
             case why
             case agent
+            case call
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1017,6 +1036,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             rules = try c.decodeIfPresent([String].self, forKey: .rules) ?? []
             why = try c.decodeIfPresent(String.self, forKey: .why)
             agent = try c.decodeIfPresent(String.self, forKey: .agent)
+            call = try c.decodeIfPresent(String.self, forKey: .call)
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -1033,6 +1053,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             if !rules.isEmpty { try c.encode(rules, forKey: .rules) }
             try c.encodeIfPresent(why, forKey: .why)
             try c.encodeIfPresent(agent, forKey: .agent)
+            try c.encodeIfPresent(call, forKey: .call)
         }
     }
 

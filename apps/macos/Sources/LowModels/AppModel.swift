@@ -1579,7 +1579,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         for event in events {
             eventsApplied += 1
             let before: SessionRow? =
-                if case .app(.status(let id, _, _)) = event { sidebar.row(id) } else { nil }
+                if case .app(.status(let id, _, _, _)) = event { sidebar.row(id) } else { nil }
             switch event {
             case .app(let e):
                 apply(e)
@@ -1600,13 +1600,13 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .session, .term, .job:
                 break
             }
-            if case .app(.status(let id, let status, _)) = event, before?.status != status {
+            if case .app(.status(let id, let status, _, _)) = event, before?.status != status {
                 // A word about it in a toast still shown is out of date (6.7 rule 3); the
                 // notification policy, below, says what is new.
                 toasts.removeAll { $0.action == .show(id) }
             }
             for part in parts { part.apply(event) }
-            if case .app(.status(let id, .finished, _)) = event, isOnScreen(id) {
+            if case .app(.status(let id, .finished, _, _)) = event, isOnScreen(id) {
                 // A turn that ends on screen has been seen.
                 Task { try? await client.seen(id) }
             }

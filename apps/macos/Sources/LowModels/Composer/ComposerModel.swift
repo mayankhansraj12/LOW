@@ -508,6 +508,9 @@ import Observation
         // (plan-finish F5-08).
         case .fork:
             break
+        // `/agents`: the Agents tab opens once the Mac's models have it (PA-MACM).
+        case .agents:
+            break
         // `/skills` opens Settings where the skills are.
         case .usage, .settings, .models, .skills:
             openLink(result)

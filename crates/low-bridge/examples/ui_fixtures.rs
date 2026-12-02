@@ -244,6 +244,7 @@ fn diff_lines(unified: &str) -> Vec<DiffLine> {
 fn pending(p: &Pending) -> PendingView {
     match p {
         Pending::Approval(r) => PendingView::Approval {
+            call: None,
             id: r.id,
             title: r.title.clone(),
             label: r.label.clone(),
@@ -276,6 +277,7 @@ fn attached(s: &AppState) -> SessionState {
         vs::Phase::Waiting => (wire::Phase::Waiting, None),
     };
     SessionState {
+        agents: Vec::new(),
         id: s.session.id.clone(),
         seq: 0,
         title: s.session.title.clone(),

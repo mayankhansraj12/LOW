@@ -529,7 +529,7 @@ public enum SidebarContent: Hashable, Sendable {
     public func apply(_ event: HostEvent) {
         guard case .app(let e) = event else { return }
         switch e {
-        case .status(let id, let status, let detail):
+        case .status(let id, let status, let detail, _):
             if !update(
                 id,
                 {

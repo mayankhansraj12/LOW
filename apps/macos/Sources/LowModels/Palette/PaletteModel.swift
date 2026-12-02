@@ -134,7 +134,7 @@ import Observation
     public func apply(_ event: HostEvent) {
         guard case .app(let e) = event else { return }
         switch e {
-        case .status(let id, let status, _):
+        case .status(let id, let status, _, _):
             update(id) { $0.status = status }
         case .titled(let id, let title):
             update(id) { $0.title = title }

@@ -33,7 +33,7 @@ extension SelfTest {
     /// An event's kind, for the report: `term`, `session`, `app.status`, ...
     static func kind(_ event: HostEvent) -> String {
         switch event {
-        case .app(.status(_, let status, _)): "app.status(\(status.rawValue))"
+        case .app(.status(_, let status, _, _)): "app.status(\(status.rawValue))"
         case .app(let e): "app." + "\(e)".prefix { $0 != "(" }
         case .session: "session"
         case .term(let f): f.full ? "term.full" : "term(\(f.lines.count) rows)"

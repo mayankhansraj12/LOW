@@ -189,6 +189,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `session.op` | `{id, op}` | `{}` | R1 |
 | `session.seen` | `{id}` | `{}` | R1 (R4 adds `Host::mark_seen`) |
 | `session.diff` | `{id, path}` | `{path, lines}` | R4 |
+| `session.agent` | `{id, call}` | `{call, prompt?, steps, earlier, missing}` | PA-HOST (until then `bad_params`) |
 | `complete.files` | `{id, query, limit}` | `{items}` | R1 |
 | `complete.refs` | `{id, query, limit}` | `{refs}` | finish HOST |
 | `profiles.list` | `{}` | `{profiles, default}` | finish HOST |
@@ -448,6 +449,7 @@ the app to carry out:
 | `fork` | | Forks the session from its last message (`/fork`; `sessions.fork`) and opens the fork. |
 | `settings` | what was typed after it, or left out | Opens the app's Settings (`/settings`, `/config`), on the section the words name or searching for them. |
 | `models` | `discover` or `activity`, or left out | Opens the model manager on that view (`/models`). |
+| `agents` | | Shows the session's sub-agents: the inspector's Agents tab (`/agents`). |
 
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
@@ -517,6 +519,18 @@ the model writes its final answer it becomes the next message; idle, it is a pla
 message. `"queued": 2` takes that waiting message (`QueuedMessage.id`) out of the queue
 and steers with it; `text` may then be empty. Until the engine steers (ENG), a steer
 waits like a queued message.
+
+**`session.agent`** `{"id":…, "call":"toolu_02"}` → `{"call":"toolu_02","prompt":"…",
+"steps":[AgentStep…],"earlier":0,"missing":false}`: one sub-agent in full, now (section
+9.10). For a live sub-agent, the steps the host has; for a finished one, its own log read
+(`low_core::subagent::read_trace`): the newest steps, `earlier` counting those before
+them. `missing: true` with no steps when its log is gone. `prompt` is the task's prompt
+from the parent's `task` call, left out when not known. `unknown_session`, `not_attached`,
+and `bad_params` for a call that is no sub-agent of the session. The client calls it when
+the user selects or opens a node, then applies `agent_steps` on top (`agents.jsonl`).
+
+**`/agents`.** `session.send` with `/agents` answers `{"action":"agents"}`: the app shows
+its Agents tab.
 
 ### 7.4 Terminal view
 
@@ -1013,6 +1027,11 @@ after a turn. It is sent whenever the status or its words change, so a `running`
 sends several `status` events per turn; a `/compact` is `running` until it ends, then `idle`.
 It is optional; a session row (`sessions.list`) may carry the same `detail`.
 
+A `status` event may also carry `agents`: how many sub-agents of the running turn are live
+(working, waiting to retry, waiting for the user or queued), for the sidebar's marker.
+Left out when 0; the words for them are in `detail` ("3 sub-agents working", from
+`AgentCounts::working_words`) (`agents.jsonl`).
+
 A `queue` event says who has a local model now and who waits for it:
 `{"type":"queue","data":{"model":"granite-4.2-3b","holder":"…","waiting":["…"]}}`. One
 local model answers one session's turn at a time; the others wait in line, with the status
@@ -1073,6 +1092,7 @@ markdown, and sends what changed. The client keeps a window of cells and applies
 | `pins` | `[Pin]` | Notes pinned with `/pin`: `{id, text}`, numbered from 1 in the order pinned. Left out when there are none. |
 | `queued` | `[QueuedMessage]` | Messages sent while a turn runs, oldest first: `{id, text}`. `id` stays the same while the message waits; `session.op` `unqueue` takes it back. Left out when there are none. |
 | `commands` | `[{name, args, about}]` | The user's own commands this session can run (`<config>/commands/*.md`, and the folder's `.low/commands/*.md` when it is trusted), shaped as `Hello.commands`, for help and `/` completion beside those. `session.send` runs them. Left out when there are none. |
+| `agents` | `[AgentView]` | Every sub-agent of the session, in order (section 9.10). Left out when there are none. |
 
 Then `session.update` notifications, each a `SessionUpdate`:
 
@@ -1092,14 +1112,17 @@ Then `session.update` notifications, each a `SessionUpdate`:
 | `changes` | `[ChangedFile]`? | The whole list, when it changed. |
 | `pins` | `[Pin]`? | The whole list, when it changed. |
 | `queued` | `[QueuedMessage]`? | The whole list, when it changed; `[]` when the last one was taken. |
+| `agents` | `[AgentView]`? | The sub-agents' nodes that changed, not the whole list: each replaces the node with the same `call`, or is added at the end (section 9.10). |
+| `agent_steps` | `[{call, steps: [AgentStep]}]`? | Steps of the running turn's sub-agents that started or changed; each is put by its `id`. |
 
 Rules:
 
 - The attach reply is written before the first update of that attach; updates continue
   from `state.seq + 1`. An update that arrives while the client waits for an attach reply
   is applied after it, if its `seq` is newer.
-- Apply `truncate` first, then `cells` in order, then replace whichever of `status`,
-  `pending`, `todos`, `changes`, `pins` and `queued` are present.
+- Apply `truncate` first (it also drops the sub-agents whose `cell` is at or past it),
+  then `cells` in order, then replace whichever of `status`, `pending`, `todos`, `changes`,
+  `pins` and `queued` are present, then put `agents` and `agent_steps`.
 - An update with `seq` at or below the current one is stale: drop it. One that skips a
   number, or carries a patch the client does not know, means the client missed something:
   it attaches again.
@@ -1315,6 +1338,7 @@ as the `server` event does (section 7.5a).
 | `rules` | `[string]`, left out when empty | The rules `rule` and `project` grant, one per part of a compound command. |
 | `why` | string? | Why only `once` is offered, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". |
 | `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls (W5). |
+| `call` | string? | A sub-agent asks: the parent's `task` call of that sub-agent, so the client marks that row (and that node) as waiting without matching names. Left out for the session's own calls (9.10). |
 
 An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
 answers; the user may type another). A question is the model's `ask` tool call, so like
@@ -1434,6 +1458,55 @@ client's cells; the next cells arrive as `put`s.
 - Sessions that are not attached cost the client nothing: only their status, as
   `app.event`, at most 4 changes a second.
 - Nothing is sent per second; the app counts elapsed time from `phase_since_ms`.
+
+### 9.10 Sub-agents
+
+A turn may run several sub-agents at once: adjacent `task` calls of one answer form a
+batch (docs/agents.md; the plan for parallel sub-agents). Each sub-agent is a node keyed by
+the parent's `task` call id, which exists before it starts (queued), is unique in the
+session, is what its approvals carry as `call`, and is its transcript row.
+
+`AgentView` is the engine's `AgentNode`, flat, plus `cell`:
+
+```json
+{"call":"toolu_02","cell":2,"turn":6,"title":"Check the lexer tests","status":"waiting","phase":"tool","step":"bash cargo test lexer","steps":2,"actions":3,"tokens_in":12400,"tokens_out":310,"cost_usd":0.0061,"started_ms":1796217125000,"session":"20261202-1412-k3f9aq","log":"/Users/demo/.local/state/low/sessions/…/agents/20261202-1412-k3f9aq.jsonl","pending":[7],"max_steps":25,"max_tokens":300000}
+```
+
+| Field | Type | |
+|---|---|---|
+| `call` | string | The parent's `task` call. |
+| `cell` | int? | Its `task` cell: "Show in chat" goes there. Left out when the host has no cell for it. |
+| `parent` | string? | The call of the sub-agent that started this one; left out at depth 1 (always, now). |
+| `turn` | int | The parent's turn. |
+| `title` | string | The task's description, at most 60 characters. |
+| `status` | `queued`, `running`, `waiting`, `done`, `failed`, `stopped` | `waiting`: at least one of its requests waits for the user. |
+| `phase` | `model`, `thinking`, `writing`, `tool`, `retry`, `turn`, `compacting`? | While running; `turn`: its command waits for another sub-agent's. |
+| `step` | string? | Its newest tool call's title. |
+| `steps`, `actions` | int | Model steps and tool calls so far. |
+| `tokens_in`, `tokens_out` | int | |
+| `cost_usd` | number? | Of its requests that had a price. |
+| `unpriced` | bool, left out when false | A request had no price. |
+| `started_ms`, `ended_ms` | int? | Unix ms; `started_ms` is left out while queued. Clients count time from it, once a second, only while the turn runs: nothing counts time on the wire. |
+| `waited_ms` | int, left out when 0 | Spent waiting for the user. |
+| `retry_at_ms` | int? | Phase `retry`: when its request goes again. |
+| `limit` | `AgentLimit`? | Why it stopped or did not start: `{"type":"steps","data":25}`, `time` (s), `tokens`, `turn_tokens`, `turn_time` (s), `turn_cost` (dollars), `{"type":"user"}`, `turn`, `usage_limit`, `too_many` (n). |
+| `error` | string? | Failed: the error's first line. |
+| `session`, `log` | string? | Its own session id and log, once started. |
+| `pending` | `[int]`, left out when empty | Its requests that wait. |
+| `max_steps`, `max_tokens` | int? | Its own limits when it started ("2 of 25"). |
+
+`AgentStep` is one tool call of a sub-agent: `{id, title, label?, state, detail?, at_ms,
+elapsed_ms?}`, `state` one of `running`, `waiting`, `done`, `failed`, `denied`, `stopped`.
+
+How a client keeps them: `SessionState.agents` is the whole list; each update's `agents`
+puts the nodes that changed and `agent_steps` the steps; a `truncate` drops the nodes whose
+`cell` is at or past it. A finished sub-agent's steps are not kept in the parent's log:
+`session.agent` reads them from its own (section 7.3). Approvals from several sub-agents
+queue in `pending` in the order asked, each with `agent` and `call`; an answer that allows
+for the session also answers the other sub-agents' matching requests, which leave
+`pending` in the same update. `session.op` `stop_agent` `{call}` stops one sub-agent; the
+others and the turn go on. The engine's `held` event is not sent to clients: a node's
+`phase` says it (`agents.jsonl`).
 
 ## 10. The terminal view
 
@@ -1696,6 +1769,7 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `set_reasoning` | `{level}`: a `ReasoningLevel`, or `null` for the provider's default |
 | `command` | `{command}`: `{"type":"compact"}`, `clear`, `{"type":"pin","data":{"text"}}`, `{"type":"unpin","data":{"id"}}`, `memory_reload`, `{"type":"remember","data":{"text"}}`, `context_report`, `stats`, `{"type":"usage","data":{"range"}}` (`/usage` as a text report: `day`, `week`, `month`, `all`, `session`), `{"type":"run_shell","data":{"command","add_to_context"}}` |
 | `rewind` | `{to, conversation, files}`: `to` is a user cell's `item`; rewind the conversation, the files, or both |
+| `stop_agent` | `{call}`: stop one sub-agent of the running turn, by its `task` call (section 9.10); nothing happens when it is not live |
 
 **`AppEvent`** (for `app.event`):
 
@@ -1704,7 +1778,7 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `session_opened` | `{id, project, model}` | |
 | `open_failed` | `{project, error}` | Also the error of the `session.open` that failed. |
 | `session_closed` | `{id}` | |
-| `status` | `{id, status}` | A `SessionStatus`. |
+| `status` | `{id, status, detail?, agents?}` | A `SessionStatus`; `agents`: the running turn's live sub-agents, left out when 0 (section 8). |
 | `titled` | `{id, title}` | |
 | `sessions_changed` | `{project}` | Re-list this project's sessions. |
 | `projects_changed` | | Re-list the projects. |
@@ -1865,6 +1939,7 @@ may come out of order (`errors.jsonl` shows it).
 | `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
 | `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
+| `agents.jsonl` | Sub-agents (section 9.10), written by hand: an attach reply during a batch of four, node puts through every status, `agent_steps`, approvals from two sub-agents with `agent` and `call` and the queue emptied by one "for this session", `session.op` `stop_agent` on a queued one, `session.agent` for a live, a finished and a missing log and a call that is none, `/agents` answering `agents`, `status` events with `agents`. Not replayed through the host: two sub-agents' events interleave by the clock (`crates/low-bridge/tests/agents.rs` checks what must hold) |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
@@ -1968,6 +2043,11 @@ later one), `reading` (`{total, cached?, steps}`: prompt-reading progress first)
 (the request fails), `stop` (`end_turn`, `tool_use`, `max_tokens`, `refusal`, `pause_turn`)
 and `repeat` (this reply answers every request from here on). When the replies run out, a
 request fails with "the mock script has no more replies".
+
+A reply may carry `for`: a string that a request's first user message must contain for
+the reply to answer it (a sub-agent's prompt, so several sub-agents running at once each
+take their own replies); requests that match no `for` take the replies without one, in
+order. (PA-HOST reads it; an older host ignores the member.)
 
 ## 17. Type names
 

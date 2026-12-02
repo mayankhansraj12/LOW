@@ -860,6 +860,9 @@ public enum Op: Codable, Hashable, Sendable {
     /// step's results; idle, it is a plain message. With `queued`, the engine takes that
     /// waiting message (`QueuedMessage.id`) and steers with it in one step.
     case steer(text: String, queued: Int? = nil)
+    /// Stop one sub-agent of the running turn, by its `task` call ("Stop this sub-agent");
+    /// nothing happens when it is not live.
+    case stopAgent(call: String)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -916,6 +919,8 @@ public enum Op: Codable, Hashable, Sendable {
             self = .steer(
                 text: try d.decode(String.self, forKey: AnyKey("text")),
                 queued: try d.decodeIfPresent(Int.self, forKey: AnyKey("queued")))
+        case "stop_agent":
+            self = .stopAgent(call: try data().decode(String.self, forKey: AnyKey("call")))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
@@ -994,6 +999,10 @@ public enum Op: Codable, Hashable, Sendable {
             var d = data()
             try d.encode(text, forKey: AnyKey("text"))
             try d.encodeIfPresent(queued, forKey: AnyKey("queued"))
+        case .stopAgent(let call):
+            try c.encode("stop_agent", forKey: .type)
+            var d = data()
+            try d.encode(call, forKey: AnyKey("call"))
         }
     }
 }
@@ -1004,7 +1013,8 @@ public enum AppEvent: Codable, Hashable, Sendable {
     case openFailed(project: ProjectID, error: String)
     case sessionClosed(id: SessionID)
     /// `detail`: a few words from the host, such as the phase or "2 files changed".
-    case status(id: SessionID, status: SessionStatus, detail: String? = nil)
+    /// `agents`: the running turn's live sub-agents, for the sidebar's marker (0: none).
+    case status(id: SessionID, status: SessionStatus, detail: String? = nil, agents: Int = 0)
     case titled(id: SessionID, title: String)
     /// Re-list this project's sessions.
     case sessionsChanged(project: ProjectID)
@@ -1052,7 +1062,8 @@ public enum AppEvent: Codable, Hashable, Sendable {
             self = .status(
                 id: try d.decode(SessionID.self, forKey: AnyKey("id")),
                 status: try d.decode(SessionStatus.self, forKey: AnyKey("status")),
-                detail: try d.decodeIfPresent(String.self, forKey: AnyKey("detail")))
+                detail: try d.decodeIfPresent(String.self, forKey: AnyKey("detail")),
+                agents: try d.decodeIfPresent(Int.self, forKey: AnyKey("agents")) ?? 0)
         case "titled":
             let d = try data()
             self = .titled(
@@ -1114,12 +1125,13 @@ public enum AppEvent: Codable, Hashable, Sendable {
             try c.encode("session_closed", forKey: .type)
             var d = data()
             try d.encode(id, forKey: AnyKey("id"))
-        case .status(let id, let status, let detail):
+        case .status(let id, let status, let detail, let agents):
             try c.encode("status", forKey: .type)
             var d = data()
             try d.encode(id, forKey: AnyKey("id"))
             try d.encode(status, forKey: AnyKey("status"))
             try d.encodeIfPresent(detail, forKey: AnyKey("detail"))
+            if agents != 0 { try d.encode(agents, forKey: AnyKey("agents")) }
         case .titled(let id, let title):
             try c.encode("titled", forKey: .type)
             var d = data()

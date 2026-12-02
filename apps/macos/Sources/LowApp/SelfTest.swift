@@ -252,7 +252,7 @@ import LowUI
         guard !options.demo else { return }
         var settled = false
         model.eventTap = { events in
-            for case .app(.status(id, let status, _)) in events where status != .finished {
+            for case .app(.status(id, let status, _, _)) in events where status != .finished {
                 settled = true
             }
         }

@@ -173,7 +173,7 @@ public struct NoteSubject: Hashable, Sendable {
 
     public func apply(_ event: HostEvent) {
         switch event {
-        case .app(.status(let id, let status, let detail)):
+        case .app(.status(let id, let status, let detail, _)):
             changed(id, to: status, detail: detail)
         case .app(.titled(let id, let title)):
             titles[id] = title

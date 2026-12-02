@@ -313,6 +313,8 @@ public enum SendAction: String, WireEnum {
     case settings
     /// `/models`: open the model manager; `arg` is the view (`discover`, `activity`).
     case models
+    /// `/agents`: show the session's sub-agents (the inspector's Agents tab).
+    case agents
     case unknown
 }
 

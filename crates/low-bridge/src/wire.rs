@@ -15,6 +15,10 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
+    AgentNode, AgentStep, BlobId, FileCard, FilePlan, FileSend, FileTotal, InputLimits, StagePhase,
+    StagedFile,
+};
+use low_types::{
     AllowAllInfo, AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter,
     ExternalRequest, ItemId, Level, LoadStage, McpServerInfo, Op, OpenSession, PermissionMode, Pin,
     PreviewKind, PriceList, PricesUpdated, ProfileInfo, Project, ProjectId, QueuedMessage, Rate,
@@ -22,9 +26,6 @@ use low_types::{
     SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, SkillInfo, Todo, ToolKind,
     ToolSummary, TurnStats, UpdateInfo, UsageExportParams, UsageExported, UsageImportResult,
     UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
-};
-use low_types::{
-    BlobId, FileCard, FilePlan, FileSend, FileTotal, InputLimits, StagePhase, StagedFile,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -333,6 +334,10 @@ methods! {
     "session.seen" => SessionSeen(SessionRef) -> Empty;
     /// The diff of one changed file, from before the session first changed it to now.
     "session.diff" => SessionDiff(DiffQuery) -> Diff;
+    /// One sub-agent in full, now: for a live one the steps the host has, for a finished
+    /// one its own log read; `missing` when that log is gone. `bad_params` for a call that
+    /// is no sub-agent of the session.
+    "session.agent" => SessionAgent(AgentQuery) -> AgentDetail;
 
     /// Files and folders of the session's project for `@` completion.
     "complete.files" => CompleteFiles(FilesQuery) -> FileList;
@@ -922,6 +927,8 @@ pub enum SendAction {
     Settings,
     /// `/models`: open the model manager; `arg` is the view (`discover`, `activity`).
     Models,
+    /// `/agents`: show the session's sub-agents (the inspector's Agents tab).
+    Agents,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -930,6 +937,50 @@ pub struct OpParams {
     /// The engine's own `Op`, e.g. `{"type":"interrupt"}`. `suspend` and `shutdown` are
     /// refused with `bad_params` (use `session.close`).
     pub op: Op,
+}
+
+/// `session.agent`: a sub-agent of the session, by the parent's `task` call.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentQuery {
+    pub id: SessionId,
+    pub call: String,
+}
+
+/// One sub-agent in full (`session.agent`). The client applies `agent_steps` on top.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentDetail {
+    pub call: String,
+    /// The task's prompt, from the parent's `task` call; left out when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Its steps, oldest first: the newest of them when `earlier` is above 0.
+    pub steps: Vec<AgentStep>,
+    /// Steps before the first of `steps` that are not given.
+    #[serde(default)]
+    pub earlier: u32,
+    /// Its log is gone: no steps can be read.
+    #[serde(default)]
+    pub missing: bool,
+}
+
+/// A sub-agent of the session (plan-parallel-agents 3.5): the engine's node, flat, and the
+/// index of its `task` cell.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentView {
+    #[serde(flatten)]
+    pub node: AgentNode,
+    /// Its `task` cell: "Show in chat" goes there, and a `truncate` at or before it drops
+    /// the node. Left out when the host has no cell for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<u32>,
+}
+
+/// Steps of one sub-agent of the running turn that started or changed (`agent_steps`):
+/// each is put by its `id`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentSteps {
+    pub call: String,
+    pub steps: Vec<AgentStep>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1001,6 +1052,9 @@ pub struct SessionState {
     /// `Hello.commands`. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandInfo>,
+    /// Every sub-agent of the session, in order. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<AgentView>,
 }
 
 /// What changed in an attached session. Apply `truncate`, then `cells` in order, then
@@ -1030,6 +1084,13 @@ pub struct SessionUpdate {
     /// Proposed (section 16): the answer to `Op` `rewind_preview`, once per answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewind_preview: Option<RewindPreview>,
+    /// The sub-agents' nodes that changed (not the whole list): each replaces the node with
+    /// the same `call`, or is added at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<AgentView>>,
+    /// Steps of the running turn's sub-agents that started or changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_steps: Option<Vec<AgentSteps>>,
 }
 
 /// One entry of the transcript.
@@ -1397,6 +1458,10 @@ pub enum PendingView {
         /// own calls.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        /// The `task` call of the sub-agent that asks, so a client marks that row as
+        /// waiting. Left out for the session's own calls.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
     },
     Ask {
         /// Answer with `{"type":"ask_answer","data":{"request":id,"answer":...}}`.

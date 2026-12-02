@@ -195,6 +195,7 @@ fn now_ms() -> i64 {
 pub(crate) fn pending_view(p: &Pending) -> PendingView {
     match p {
         Pending::Approval(r) => PendingView::Approval {
+            call: None,
             id: r.id,
             title: r.title.clone(),
             label: r.label.clone(),
@@ -547,6 +548,7 @@ impl SessionView {
         }
         view.sent_status = view.status();
         let attached = SessionState {
+            agents: Vec::new(),
             id: view.id.clone(),
             seq: 0,
             title: view.state.session.title.clone(),
@@ -927,6 +929,8 @@ impl SessionView {
         }
         self.seq += 1;
         Some(SessionUpdate {
+            agent_steps: None,
+            agents: None,
             id: self.id.clone(),
             seq: self.seq,
             truncate,

@@ -177,6 +177,14 @@ public enum RPC {
         public static let name = "session.diff"
     }
 
+    /// One sub-agent in full (9.10): the host's steps for a live one, its log read for a
+    /// finished one; `bad_params` for a call that is no sub-agent of the session.
+    public enum SessionAgent: RPCMethod {
+        public typealias Params = AgentQuery
+        public typealias Result = AgentDetail
+        public static let name = "session.agent"
+    }
+
     public enum CompleteFiles: RPCMethod {
         public typealias Params = FilesQuery
         public typealias Result = FileList
@@ -554,7 +562,8 @@ public enum RPC {
         SessionsList.self, SessionsRename.self, SessionsArchive.self, SessionsFork.self,
         SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
         SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
-        SessionSeen.self, SessionDiff.self, CompleteFiles.self, CompleteRefs.self,
+        SessionSeen.self, SessionDiff.self, SessionAgent.self, CompleteFiles.self,
+        CompleteRefs.self,
         ProfilesList.self, SkillsList.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
         JobsStart.self, JobsCancel.self, JobsList.self, JobsDiscard.self, ModelsOverview.self,
