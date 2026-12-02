@@ -31,6 +31,16 @@ use std::sync::{Arc, Mutex};
 
 const DEMO: &str = "/Users/demo";
 
+/// Put `root` where a string in `v` names the fixture's demo home.
+fn swap_home(v: &mut Value, root: &str) {
+    match v {
+        Value::String(s) if s.contains(DEMO) => *s = s.replace(DEMO, root),
+        Value::Array(a) => a.iter_mut().for_each(|x| swap_home(x, root)),
+        Value::Object(o) => o.values_mut().for_each(|x| swap_home(x, root)),
+        _ => {}
+    }
+}
+
 struct Line {
     dir: String,
     msg: Value,
@@ -470,8 +480,10 @@ async fn the_usage_fixture_replays_against_the_host() {
         }
         let id = line.msg["id"].as_u64().unwrap();
         let method = line.msg["method"].as_str().unwrap();
-        let mut params: Value =
-            serde_json::from_str(&line.msg["params"].to_string().replace(DEMO, &root)).unwrap();
+        // The fixture's demo home becomes this test's home in each string value (not in
+        // the JSON text: a Windows path's backslashes would be escapes there).
+        let mut params = line.msg["params"].clone();
+        swap_home(&mut params, &root);
         if id == 4 {
             params["before"] = json!(cursor.clone().expect("page 1 has a cursor"));
         }
