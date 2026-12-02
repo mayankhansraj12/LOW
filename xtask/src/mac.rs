@@ -13,7 +13,6 @@
 //! The CLI sits in `Contents/Helpers`, where Apple puts helper tools, and not next to the
 //! app's executable: `LOW` and `low` are the same name on a case-insensitive volume.
 
-use crate::args::PLACEHOLDER_BUNDLE_ID;
 use crate::args::{BundleOptions, DmgOptions, Identity, NotarizeOptions};
 use crate::cmd::{capture, output, run, run_redacted};
 use crate::fsx::{
@@ -201,14 +200,9 @@ pub fn bundle_mac(repo: &Repo, o: &BundleOptions) -> Result<(), String> {
         Identity::AdHoc => "signed ad hoc".to_string(),
         Identity::Named(name) => format!("signed by {name}"),
     };
-    let placeholder = if o.bundle_id == PLACEHOLDER_BUNDLE_ID {
-        " (placeholder)"
-    } else {
-        ""
-    };
     let names: Vec<&str> = arches.iter().map(|a| a.apple()).collect();
     println!(
-        "{}: {}, {}, macOS {} or later (SDK {sdk}), version {VERSION}, {}{placeholder}, {signed}, icon from {}",
+        "{}: {}, {}, macOS {} or later (SDK {sdk}), version {VERSION}, {}, {signed}, icon from {}",
         app.display(),
         megabytes(tree_size(&app)),
         names.join(" + "),

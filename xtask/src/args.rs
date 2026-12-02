@@ -13,7 +13,7 @@ usage: cargo xtask <command> [options]
       --universal           arm64 and x86_64 (needs both Rust targets); default: this Mac
       --sign IDENTITY|-     codesign identity; `-` (the default) signs ad hoc. A named
                             identity adds a secure timestamp and the hardened runtime
-      --bundle-id ID        CFBundleIdentifier (default org.example.low, a placeholder)
+      --bundle-id ID        CFBundleIdentifier (default io.github.mayankhansraj12.low)
 
   dmg          pack the app into a compressed disk image with an /Applications link
       --app PATH            the app (default dist/LOW.app)
@@ -59,10 +59,10 @@ LOW_NOTARY_APPLE_ID, LOW_NOTARY_TEAM_ID, LOW_NOTARY_PASSWORD, LOW_ICON_PNG,
 MAKENSIS (the NSIS compiler).
 DEVELOPER_DIR picks Xcode (default /Applications/Xcode.app/Contents/Developer).";
 
-/// The bundle identifier until the owner picks one: `example.org` is reserved for
-/// documentation (RFC 2606), so it can never collide with a real app. Changing it later
-/// resets the app's saved window state and its notification permission.
-pub const PLACEHOLDER_BUNDLE_ID: &str = "org.example.low";
+/// LOW's bundle identifier, from the project's GitHub address (`mayankhansraj12.github.io`
+/// is the owner's). It must not change after a release: the app's saved window state, its
+/// notification permission and its keychain access are tied to it.
+pub const DEFAULT_BUNDLE_ID: &str = "io.github.mayankhansraj12.low";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -226,7 +226,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Co
                 release: false,
                 universal: false,
                 sign: env("LOW_SIGN_IDENTITY").map_or(Identity::AdHoc, |s| Identity::parse(&s)),
-                bundle_id: env("LOW_BUNDLE_ID").unwrap_or_else(|| PLACEHOLDER_BUNDLE_ID.into()),
+                bundle_id: env("LOW_BUNDLE_ID").unwrap_or_else(|| DEFAULT_BUNDLE_ID.into()),
             };
             while let Some(flag) = flags.next_flag()? {
                 match flag.as_str() {
@@ -490,7 +490,7 @@ mod tests {
                 release: false,
                 universal: false,
                 sign: Identity::AdHoc,
-                bundle_id: PLACEHOLDER_BUNDLE_ID.into(),
+                bundle_id: DEFAULT_BUNDLE_ID.into(),
             }
         );
     }
@@ -563,7 +563,7 @@ mod tests {
         };
         assert_eq!(
             (o.sign, o.bundle_id.as_str()),
-            (Identity::AdHoc, PLACEHOLDER_BUNDLE_ID)
+            (Identity::AdHoc, DEFAULT_BUNDLE_ID)
         );
     }
 

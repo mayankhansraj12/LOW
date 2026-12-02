@@ -51,7 +51,7 @@ cargo xtask bundle-mac --release --universal --sign "Developer ID Application: N
 | `--release` | Builds `low` with the release profile (LTO, stripped) and strips the app's local symbols. Without it `low` is a debug build, so a quick bundle reuses `cargo build -p low`. The app itself is always a release build. |
 | `--universal` | arm64 and x86_64 in one bundle, joined with `lipo`. Without it, this Mac's architecture only. |
 | `--sign IDENTITY` | The `codesign` identity. `-`, the default, signs ad hoc. |
-| `--bundle-id ID` | `CFBundleIdentifier`. The default `org.example.low` is a placeholder (see the end). |
+| `--bundle-id ID` | `CFBundleIdentifier`. The default is `io.github.mayankhansraj12.low`. |
 
 `LOW_SIGN_IDENTITY` and `LOW_BUNDLE_ID` do the same as the flags; flags win and an empty
 variable counts as unset. `cargo xtask help` lists every command.
@@ -271,11 +271,10 @@ rather than LOW. A Developer ID signature with notarization removes the warning.
 
 ## Decisions for the owner
 
-- **Bundle identifier.** `org.example.low` is a placeholder from a domain reserved for
-  examples, so it cannot clash with anyone's app. Pick the real one (for example
-  `io.github.<owner>.low`) before the first release: notifications, saved window state
-  and keychain access are tied to it, and changing it later resets them. Set it with
-  `--bundle-id` or the `LOW_BUNDLE_ID` repository variable.
+- **Bundle identifier.** `io.github.mayankhansraj12.low`, from the project's GitHub
+  address. It must not change after the first release: notifications, saved window state
+  and keychain access are tied to it, and changing it resets them. A fork that ships its
+  own build sets its own with `--bundle-id` or the `LOW_BUNDLE_ID` repository variable.
 - **Signing.** A Developer ID needs the Apple Developer Program (99 USD a year). Until
   then releases are ad hoc and users follow the steps above.
 - **Icon.** `apps/macos/Support/AppIcon.png`, 1024 x 1024.
