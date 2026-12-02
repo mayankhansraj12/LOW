@@ -529,6 +529,7 @@ settings_row = 40      # a row of a settings group (ui-spec.md, 6.4)
 file_tile = 48         # an attached file's tile in the tray, its well, its card (5.26)
 file_well = 40
 file_card = 56
+agent_row = 44         # a sub-agent's row in the Agents tab: two lines (plan-parallel-agents 4.3)
 
 [size.compact]
 control = 24
@@ -557,6 +558,7 @@ settings_row = 32
 file_tile = 40
 file_well = 32
 file_card = 48
+agent_row = 28         # one line: its second line moves to the tooltip
 
 [size.fixed]
 icon = 16
@@ -649,6 +651,7 @@ model_card_min = 280            # the model manager's Library cards (ui-spec.md,
 model_detail_w = 420            # the model detail panel
 picker_w = 320                  # the composer's model picker and the mode picker
 suggested_wrap_below = 560      # onboarding's Suggested row puts its button on a second line
+agents_indent = 20              # a level of the Agents tab's tree (ui-spec.md, 6.1.6)
 
 # How much of long content is shown before the user asks for more (ui-spec.md, 7.7).
 [limits]
@@ -706,6 +709,9 @@ preview_lines = 2000            # lines of text the preview shows before "Show a
 paste_file_lines = 60           # a longer paste becomes a "Pasted text" file
 paste_file_chars = 6000
 stage_quiet_ms = 300            # a tile shows "Reading…" only past this
+agent_steps_shown = 8           # a sub-agent's steps before "Show n earlier steps" (6.1.6)
+agent_task_lines = 6            # its task's lines before "Show all"
+agent_report_lines = 12         # its report's lines before "Show all"
 
 # -----------------------------------------------------------------------------------------
 # Elevation and motion
@@ -1048,6 +1054,10 @@ stroke = "M3 3.5 C5 3 6.75 3.25 8 4.25 C9.25 3.25 11 3 13 3.5 L13 12.5 C11 12 9.
 sf = "globe"
 stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M10.5 8 C10.5 11.18 9.38 13.75 8 13.75 C6.62 13.75 5.5 11.18 5.5 8 C5.5 4.82 6.62 2.25 8 2.25 C9.38 2.25 10.5 4.82 10.5 8 Z M2.25 8 L13.75 8"
 
+[icons.agents]                  # the Agents tab, the sidebar's marker: a node above two, joined
+sf = "point.3.connected.trianglepath.dotted"
+stroke = "M9.75 3.5 C9.75 4.47 8.97 5.25 8 5.25 C7.03 5.25 6.25 4.47 6.25 3.5 C6.25 2.53 7.03 1.75 8 1.75 C8.97 1.75 9.75 2.53 9.75 3.5 Z M5.25 12.5 C5.25 13.47 4.47 14.25 3.5 14.25 C2.53 14.25 1.75 13.47 1.75 12.5 C1.75 11.53 2.53 10.75 3.5 10.75 C4.47 10.75 5.25 11.53 5.25 12.5 Z M14.25 12.5 C14.25 13.47 13.47 14.25 12.5 14.25 C11.53 14.25 10.75 13.47 10.75 12.5 C10.75 11.53 11.53 10.75 12.5 10.75 C13.47 10.75 14.25 11.53 14.25 12.5 Z M8 5.25 L8 8 M3.5 10.75 L3.5 8 L12.5 8 L12.5 10.75"
+
 [icons.logo]
 sf = ""
 # Generated from docs/design/brand/mark.toml ([grid16]) by
@@ -1096,6 +1106,9 @@ fill = "M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z"
 
 [glyphs.spinner]
 stroke = "M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6"
+
+[glyphs.agents]                 # the Agents tab's icon at 12 (plan-parallel-agents 4.10)
+stroke = "M7.5 2.75 C7.5 3.58 6.83 4.25 6 4.25 C5.17 4.25 4.5 3.58 4.5 2.75 C4.5 1.92 5.17 1.25 6 1.25 C6.83 1.25 7.5 1.92 7.5 2.75 Z M4.25 9.25 C4.25 10.08 3.58 10.75 2.75 10.75 C1.92 10.75 1.25 10.08 1.25 9.25 C1.25 8.42 1.92 7.75 2.75 7.75 C3.58 7.75 4.25 8.42 4.25 9.25 Z M10.75 9.25 C10.75 10.08 10.08 10.75 9.25 10.75 C8.42 10.75 7.75 10.08 7.75 9.25 C7.75 8.42 8.42 7.75 9.25 7.75 C10.08 7.75 10.75 8.42 10.75 9.25 Z M6 4.25 L6 6 M2.75 7.75 L2.75 6 L9.25 6 L9.25 7.75"
 
 [glyphs.wrap]                 # a diff line continues on the next row (ui-spec.md, 5.23)
 stroke = "M2.5 3 L2.5 6.5 C2.5 7.6 3.4 8.5 4.5 8.5 L9.5 8.5 M7.5 6.5 L9.5 8.5 L7.5 10.5"

@@ -515,6 +515,7 @@ const KEYED: &[(Action, &str, Need)] = &[
     (Action::ViewSidebar, "sidebar", Need::Nothing),
     (Action::ViewInspector, "inspector", Need::Session),
     (Action::InspectorChanges, "diff", Need::Session),
+    (Action::ShowAgents, "agents", Need::Session),
     (Action::SessionAbove, "arrow_up", Need::Nothing),
     (Action::SessionBelow, "arrow_down", Need::Nothing),
     (Action::NextAttention, "alert", Need::Waiting),

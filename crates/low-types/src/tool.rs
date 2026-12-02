@@ -66,6 +66,10 @@ pub struct CallSummary {
     /// later labels the row as it was labelled live. Left out when there was none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// A `task` call: its sub-agent's final node, so a resumed session has its tree. Left
+    /// out for every other call, and for a `task` call from before sub-agents had nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::AgentNode>,
 }
 
 /// A tool call's title, as transcripts and status lines show it: `read src/lib.rs:1-150`,

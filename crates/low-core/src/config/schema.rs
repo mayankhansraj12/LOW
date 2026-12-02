@@ -522,6 +522,10 @@ pub struct ProviderConfig {
     /// Left out: on for the providers that have one, off for a ChatGPT plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_search: Option<bool>,
+    /// Sub-agents at once on this provider, 1 to 8, in place of `[agents] parallel` (and of
+    /// the one slot a server on a private address gets). Left out: those decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
 }
 
 impl ProviderConfig {
@@ -968,12 +972,28 @@ pub struct AgentsConfig {
     /// Offer it to local models too. Off: one llama-server slot, so the child would evict
     /// the parent's cache.
     pub local: bool,
+    /// Sub-agents at once on a cloud model, 1 to 8 ([`AgentsConfig::parallel`] clamps). A
+    /// local model runs one at a time whatever this says.
+    pub parallel: u32,
     pub max_steps: u32,
     pub timeout_secs: u64,
     /// Prompt tokens over the child's run; 0 for no limit.
     pub max_tokens: u64,
+    /// Input tokens of all the sub-agents one message starts; 0 for no limit.
+    pub turn_max_tokens: u64,
+    /// Their time together, not counting time spent waiting for the user; 0 for no limit.
+    pub turn_timeout_secs: u64,
+    /// Their cost together, in dollars, on a model paid per token; 0 for no limit.
+    pub turn_max_cost_usd: f64,
     /// The built-in tools a sub-agent gets.
     pub tools: Vec<String>,
+}
+
+impl AgentsConfig {
+    /// `parallel` as it applies: clamped to 1 to 8 (`subagent::PARALLEL_MAX`).
+    pub fn parallel(&self) -> u32 {
+        self.parallel.clamp(1, crate::subagent::PARALLEL_MAX)
+    }
 }
 
 impl Default for AgentsConfig {
@@ -981,9 +1001,13 @@ impl Default for AgentsConfig {
         Self {
             enabled: true,
             local: false,
+            parallel: 4,
             max_steps: 25,
             timeout_secs: 900,
             max_tokens: 300_000,
+            turn_max_tokens: 1_000_000,
+            turn_timeout_secs: 1800,
+            turn_max_cost_usd: 0.0,
             tools: ["bash", "fetch", "glob", "grep", "read"]
                 .map(String::from)
                 .to_vec(),
@@ -1378,6 +1402,43 @@ sound = true
         assert_eq!(json["app"]["renderer"], "auto");
         assert_eq!(json["app"]["notify"]["background_only"], true);
         assert_eq!(json["ui"]["theme_dark"], "low-dark");
+    }
+
+    #[test]
+    fn the_sub_agents_parallel_and_turn_keys_parse_with_defaults_and_clamp() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.agents.parallel, 4);
+        assert_eq!(c.agents.parallel(), 4);
+        assert_eq!(c.agents.turn_max_tokens, 1_000_000);
+        assert_eq!(c.agents.turn_timeout_secs, 1800);
+        assert_eq!(c.agents.turn_max_cost_usd, 0.0);
+
+        let c: Config = toml::from_str(
+            r#"
+[agents]
+parallel = 12
+turn_max_tokens = 0
+turn_timeout_secs = 600
+turn_max_cost_usd = 2.5
+
+[providers.together]
+type = "openai-compatible"
+base_url = "https://api.together.xyz/v1"
+parallel = 2
+"#,
+        )
+        .unwrap();
+        assert_eq!((c.agents.parallel, c.agents.parallel()), (12, 8));
+        assert_eq!(c.agents.turn_max_tokens, 0);
+        assert_eq!(c.agents.turn_timeout_secs, 600);
+        assert_eq!(c.agents.turn_max_cost_usd, 2.5);
+        assert_eq!(c.providers["together"].parallel, Some(2));
+        let c: Config = toml::from_str("[agents]\nparallel = 0\nturn_max_cost_usd = 3\n").unwrap();
+        assert_eq!(c.agents.parallel(), 1);
+        assert_eq!(
+            c.agents.turn_max_cost_usd, 3.0,
+            "a whole number of dollars reads"
+        );
     }
 
     #[test]

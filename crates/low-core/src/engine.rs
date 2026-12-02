@@ -1546,6 +1546,7 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            agents: Vec::new(),
             inputs: Some(self.inputs()),
             // `None` is the built-in, so its snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
@@ -1744,6 +1745,8 @@ impl Engine {
             Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
+            // A stop for a sub-agent that is not in a batch running now does nothing.
+            Op::StopAgent { .. } => {}
             Op::Steer { text, queued } => self.steer_later(text, queued),
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
@@ -2055,7 +2058,8 @@ impl Engine {
             Op::Reconfigure => self.reconfigure(),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
-            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
+            // No sub-agent is live outside a turn.
+            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::StopAgent { .. } => {}
         }
     }
 
@@ -3320,6 +3324,7 @@ impl Engine {
         self.usage_seq += 1;
         let at_ms = crate::usage::now_ms();
         let r = low_types::UsageRecord {
+            agent: None,
             at_ms,
             day: crate::usage::day_of(at_ms),
             session: Some(self.info.id.clone()),
@@ -4896,6 +4901,7 @@ impl Engine {
             });
             // Kept with the answer, so a transcript rebuilt later shows it as it was shown.
             this.log(crate::session::Record::Tool {
+                agent: None,
                 item: answer,
                 call: call.id.clone(),
                 summary: summary.clone(),
@@ -4904,6 +4910,7 @@ impl Engine {
             this.ctx.note_tool(
                 answer,
                 low_types::CallSummary {
+                    agent: None,
                     call: call.id.clone(),
                     summary,
                     label: label.clone(),
@@ -5438,6 +5445,10 @@ impl Engine {
                 granted: self.perms.session_rules().to_vec(),
                 label: label.clone(),
                 parent: self.info.id.clone(),
+                call: call.id.clone(),
+                stop: CancellationToken::new(),
+                throttle: Arc::new(crate::subagent::Throttle::new(1)),
+                bash_turn: Arc::new(tokio::sync::Mutex::new(())),
             }),
             // Its records go where this session's go.
             usage: Some(self.usage.clone()),
@@ -7522,6 +7533,7 @@ mod tests {
             c.config.providers.insert(
                 "router".into(),
                 ProviderConfig {
+                    parallel: None,
                     web_search: None,
                     body_encoding: Default::default(),
                     hide: Vec::new(),
@@ -7535,6 +7547,7 @@ mod tests {
             c.config.providers.insert(
                 "lab".into(),
                 ProviderConfig {
+                    parallel: None,
                     web_search: None,
                     body_encoding: Default::default(),
                     hide: Vec::new(),
@@ -10108,6 +10121,10 @@ mod tests {
                     granted: vec![Rule::parse("bash(make*)").unwrap()],
                     label: "Check the build".into(),
                     parent: SessionId("parent".into()),
+                    call: "call_0".into(),
+                    stop: CancellationToken::new(),
+                    throttle: Arc::new(crate::subagent::Throttle::new(1)),
+                    bash_turn: Arc::new(tokio::sync::Mutex::new(())),
                 }),
                 ..Default::default()
             },
@@ -10712,6 +10729,10 @@ mod tests {
                     granted: Vec::new(),
                     label: "x".into(),
                     parent: SessionId("parent".into()),
+                    call: "call_0".into(),
+                    stop: CancellationToken::new(),
+                    throttle: Arc::new(crate::subagent::Throttle::new(1)),
+                    bash_turn: Arc::new(tokio::sync::Mutex::new(())),
                 }),
                 ..Default::default()
             },
@@ -10815,6 +10836,10 @@ mod tests {
                     granted: Vec::new(),
                     label: "x".into(),
                     parent: SessionId("parent".into()),
+                    call: "call_0".into(),
+                    stop: CancellationToken::new(),
+                    throttle: Arc::new(crate::subagent::Throttle::new(1)),
+                    bash_turn: Arc::new(tokio::sync::Mutex::new(())),
                 }),
                 ..Default::default()
             },
@@ -11176,6 +11201,7 @@ mod tests {
                 c.config.providers.insert(
                     "chatgpt".into(),
                     crate::config::ProviderConfig {
+                        parallel: None,
                         kind: crate::config::ProviderType::Chatgpt,
                         base_url: None,
                         api_key_env: None,
@@ -11225,6 +11251,7 @@ mod tests {
                 c.config.providers.insert(
                     "anthropic".into(),
                     crate::config::ProviderConfig {
+                        parallel: None,
                         kind: crate::config::ProviderType::Anthropic,
                         base_url: None,
                         api_key_env: None,

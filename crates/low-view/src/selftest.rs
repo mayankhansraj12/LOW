@@ -77,11 +77,15 @@ pub enum Case {
     /// A drag of files enters the chat area and leaves it; `settle_ms` later nothing is
     /// drawn. Until the dock lanes take drops, the workspace stands in.
     AttachDrop,
+    /// The workspace with the Agents tab open on a finished batch, a sub-agent selected
+    /// (the plan for parallel sub-agents, 6.5): two idle seconds draw no frame. Until the
+    /// Agents tab is drawn (PA-EGUI2, PA-MACU), the workspace stands in.
+    Agents,
 }
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 11] = [
+    pub const ALL: [Case; 12] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
@@ -93,6 +97,7 @@ impl Case {
         Case::Launch,
         Case::Attach,
         Case::AttachDrop,
+        Case::Agents,
     ];
 
     /// Its name on the command line (`--case terminal`) and in the report.
@@ -109,6 +114,7 @@ impl Case {
             Case::Launch => "launch",
             Case::Attach => "attach",
             Case::AttachDrop => "attach_drop",
+            Case::Agents => "agents",
         }
     }
 
@@ -130,6 +136,7 @@ impl Case {
             Case::Launch => "the workspace as the launch animation leaves it",
             Case::Attach => "a tray of three files and a sent message's gallery",
             Case::AttachDrop => "the chat area after a drag of files entered and left",
+            Case::Agents => "the Agents tab on a finished batch, a sub-agent selected",
         }
     }
 }

@@ -184,3 +184,13 @@ Close preview
 Files in context
 {file name}
 {file name}, page {n}
+Sub-agents
+Agents
+Sub-agent: {task}
+{n} sub-agents
+Turn {n}
+Stop this sub-agent
+Show in chat
+Show in Agents
+Open log
+Next request

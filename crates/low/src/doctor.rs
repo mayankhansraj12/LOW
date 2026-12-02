@@ -209,6 +209,7 @@ mod tests {
     fn record(day: &str, at_ms: i64, seq: u32, miss: Option<CacheMiss>) -> UsageRecord {
         let m = ModelRef::new("chatgpt", "gpt-6-luna");
         UsageRecord {
+            agent: None,
             at_ms,
             day: day.into(),
             session: Some(SessionId("s1".into())),

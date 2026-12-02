@@ -63,6 +63,7 @@ mod usage_store {
 
     fn rec(day: &str, session: &str, seq: u32) -> UsageRecord {
         UsageRecord {
+            agent: None,
             at_ms: noon(day) + i64::from(seq),
             day: day.into(),
             session: (!session.is_empty()).then(|| SessionId(session.into())),

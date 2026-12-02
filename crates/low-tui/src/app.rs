@@ -343,7 +343,8 @@ impl App {
         let st = &self.state;
         let key = (st.generation, st.busy, st.pending.len());
         if self.places.0 != Some(key) {
-            let places = crate::render::places(&st.cells, st.pending.front(), st.busy, &st.todos);
+            let places =
+                crate::render::places(&st.cells, &st.agents, &st.pending, st.busy, &st.todos);
             self.places = (Some(key), places);
         }
         let show = self.state.show_thinking;
@@ -1338,6 +1339,11 @@ impl App {
                     low_view::app::terminal::Page::Models(view),
                 ));
             }
+            // The Agents screen is PA-TUI's; until then the command says where they show.
+            Some(UiCommand::Agents) => self.state.note(
+                Level::Info,
+                "Sub-agents show in the transcript as they work.",
+            ),
             Some(UiCommand::Attach(args)) => self.attach(&args),
             Some(UiCommand::Detach(n)) => self.detach(n),
             Some(UiCommand::Files) => {

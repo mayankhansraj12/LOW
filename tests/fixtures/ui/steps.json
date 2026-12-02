@@ -1,5 +1,5 @@
 {
-  "about": "The transcript's titled steps (ui-spec.md 5.20, plan-frontier 3.2): cells in, rows out, as low_view::group::steps gives them. A row is {\"cell\": i} (a cell drawn as itself) or {\"step\": …} with its narration ({\"note\": i} or {\"text\": i}, left out when titled from its calls), its trace cells, title, actions, elapsed_ms, state (live, waiting, done, failed), task (left out when false) and meta (Step::meta without a to-do). A case's cells give kind, text, title, label, streaming, elapsed_ms (reasoning) and summary ({ok, detail, elapsed_ms}, left out while a call runs or when it never finished); busy: the turn runs; approval: the session's first pending request is an approval. LowModels/Transcript/ToolSteps.swift is checked against it. Rows are written by low_view's steps_json test (LOW_BLESS=1).",
+  "about": "The transcript's titled steps (ui-spec.md 5.20, plan-frontier 3.2): cells in, rows out, as low_view::group::steps gives them. A row is {\"cell\": i} (a cell drawn as itself) or {\"step\": …} with its narration ({\"note\": i} or {\"text\": i}, left out when titled from its calls), its trace cells, title, actions, elapsed_ms, state (live, waiting, done, failed), task (left out when false) and meta (Step::meta without a to-do). A case's cells give kind, text, title, label, streaming, elapsed_ms (reasoning) and summary ({ok, detail, elapsed_ms}, left out while a call runs or when it never finished); busy: the turn runs; approval: the session's first pending request is an approval; pending: approvals from these task calls (a sub-agent's request names its call); agents: the sub-agents' nodes (AgentNode). A sub-agent step has agents (how many) and task; a case with lane is the contract that lane implements, skipped until then. LowModels/Transcript/ToolSteps.swift is checked against it. Rows are written by low_view's steps_json test (LOW_BLESS=1).",
   "cases": [
     {
       "about": "The workspace mockup's session (low_view::fixtures::session): four reads and a search before any narration, reasoning and text that narrate an edit and a failed test run, then text that narrates an edit waiting for approval while the turn runs.",
@@ -453,7 +453,97 @@
       ]
     },
     {
-      "about": "A task call is a step of its own, titled by its description, between the steps around it; text that narrates only the task keeps its prose and gets no step of its own.",
+      "about": "A task call is a step of its own, titled \"Sub-agent · \" and its description, between the steps around it; once ended its meta is its node's steps, input tokens and time. Text that narrates only the task keeps its prose and gets no step of its own.",
+      "agents": [
+        {
+          "actions": 6,
+          "call": "toolu_01",
+          "ended_ms": 1796217130000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 6,
+          "title": "Find where tokens are made",
+          "tokens_in": 12000,
+          "tokens_out": 0,
+          "turn": 1
+        }
+      ],
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Find where tokens are made."
+        },
+        {
+          "kind": "assistant",
+          "text": "I'll ask a sub-agent to look."
+        },
+        {
+          "call": "toolu_01",
+          "kind": "tool",
+          "summary": {
+            "detail": "6 steps · 12K tok",
+            "elapsed_ms": 30000,
+            "ok": true
+          },
+          "title": "task Find where tokens are made"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/token.rs"
+        },
+        {
+          "kind": "assistant",
+          "text": "Tokens are made in src/token.rs."
+        }
+      ],
+      "lane": "PA-VIEW",
+      "name": "a sub-agent",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "cell": 1
+        },
+        {
+          "step": {
+            "actions": 1,
+            "agents": 1,
+            "cells": [
+              2
+            ],
+            "elapsed_ms": 30000,
+            "meta": "6 steps · 12K tok · 0:30",
+            "state": "done",
+            "task": true,
+            "title": "Sub-agent · Find where tokens are made"
+          }
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              3
+            ],
+            "elapsed_ms": 1200,
+            "meta": "1 action · 0:01",
+            "state": "done",
+            "title": "Explored 1 file"
+          }
+        },
+        {
+          "cell": 4
+        }
+      ]
+    },
+    {
+      "about": "A task cell with no node (a session from before sub-agents had nodes): titled \"Sub-agent · \" and its description, its meta made from its summary's details and time.",
       "approval": false,
       "busy": false,
       "cells": [
@@ -487,7 +577,8 @@
           "text": "Tokens are made in src/token.rs."
         }
       ],
-      "name": "a sub-agent",
+      "lane": "PA-VIEW",
+      "name": "a sub-agent's cell from before this round",
       "rows": [
         {
           "cell": 0
@@ -498,14 +589,15 @@
         {
           "step": {
             "actions": 1,
+            "agents": 1,
             "cells": [
               2
             ],
             "elapsed_ms": 30000,
-            "meta": "1 action · 0:30",
+            "meta": "6 steps · 12K tok · 0:30",
             "state": "done",
             "task": true,
-            "title": "Find where tokens are made"
+            "title": "Sub-agent · Find where tokens are made"
           }
         },
         {
@@ -522,6 +614,473 @@
         },
         {
           "cell": 4
+        }
+      ]
+    },
+    {
+      "about": "Adjacent task calls are one step, \"3 sub-agents\", with a line each; it waits while one of its sub-agents' requests waits (the request names its call), and the others keep running.",
+      "agents": [
+        {
+          "actions": 0,
+          "call": "toolu_01",
+          "phase": "tool",
+          "started_ms": 1796217100000,
+          "status": "running",
+          "step": "grep Token:: src",
+          "steps": 0,
+          "title": "Find where tokens are made",
+          "tokens_in": 18200,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_02",
+          "pending": [
+            10
+          ],
+          "phase": "tool",
+          "started_ms": 1796217100000,
+          "status": "waiting",
+          "step": "bash cargo test lexer",
+          "steps": 0,
+          "title": "Check the lexer tests",
+          "tokens_in": 12400,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_03",
+          "status": "queued",
+          "steps": 0,
+          "title": "Read the parser docs",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "turn": 1
+        }
+      ],
+      "approval": false,
+      "busy": true,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Why does the lexer test fail?"
+        },
+        {
+          "kind": "assistant",
+          "text": "I'll look at three things at once."
+        },
+        {
+          "call": "toolu_01",
+          "kind": "tool",
+          "streaming": true,
+          "title": "task Find where tokens are made"
+        },
+        {
+          "call": "toolu_02",
+          "kind": "tool",
+          "streaming": true,
+          "title": "task Check the lexer tests"
+        },
+        {
+          "call": "toolu_03",
+          "kind": "tool",
+          "streaming": true,
+          "title": "task Read the parser docs"
+        }
+      ],
+      "lane": "PA-VIEW",
+      "name": "three sub-agents, one waiting and one queued",
+      "pending": [
+        {
+          "agent": "Check the lexer tests",
+          "call": "toolu_02"
+        }
+      ],
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "cell": 1
+        },
+        {
+          "step": {
+            "actions": 3,
+            "agents": 3,
+            "cells": [
+              2,
+              3,
+              4
+            ],
+            "elapsed_ms": 0,
+            "meta": "waiting",
+            "state": "waiting",
+            "task": true,
+            "title": "3 sub-agents"
+          }
+        }
+      ]
+    },
+    {
+      "about": "An ended batch says its sub-agents' steps and input tokens together, and its own wall time, not the sum of theirs.",
+      "agents": [
+        {
+          "actions": 0,
+          "call": "toolu_01",
+          "ended_ms": 1796217132000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 12,
+          "title": "Find where tokens are made",
+          "tokens_in": 48000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_02",
+          "ended_ms": 1796217150000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 10,
+          "title": "Check the lexer tests",
+          "tokens_in": 52000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_03",
+          "ended_ms": 1796217172000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 14,
+          "title": "Read the parser docs",
+          "tokens_in": 42000,
+          "tokens_out": 0,
+          "turn": 1
+        }
+      ],
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Why does the lexer test fail?"
+        },
+        {
+          "call": "toolu_01",
+          "kind": "tool",
+          "summary": {
+            "detail": "12 steps · 48K tok",
+            "elapsed_ms": 32000,
+            "ok": true
+          },
+          "title": "task Find where tokens are made"
+        },
+        {
+          "call": "toolu_02",
+          "kind": "tool",
+          "summary": {
+            "detail": "10 steps · 52K tok",
+            "elapsed_ms": 50000,
+            "ok": true
+          },
+          "title": "task Check the lexer tests"
+        },
+        {
+          "call": "toolu_03",
+          "kind": "tool",
+          "summary": {
+            "detail": "14 steps · 42K tok",
+            "elapsed_ms": 72000,
+            "ok": true
+          },
+          "title": "task Read the parser docs"
+        },
+        {
+          "kind": "assistant",
+          "text": "The lexer skips a comment twice."
+        }
+      ],
+      "lane": "PA-VIEW",
+      "name": "three sub-agents, ended",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 3,
+            "agents": 3,
+            "cells": [
+              1,
+              2,
+              3
+            ],
+            "elapsed_ms": 72000,
+            "meta": "36 steps · 142K tok · 1:12",
+            "state": "done",
+            "task": true,
+            "title": "3 sub-agents"
+          }
+        },
+        {
+          "cell": 4
+        }
+      ]
+    },
+    {
+      "about": "A batch that ended with failures or stops counts each kind (parts with none left out) and is failed when one failed.",
+      "agents": [
+        {
+          "actions": 0,
+          "call": "toolu_01",
+          "ended_ms": 1796217132000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 12,
+          "title": "Find where tokens are made",
+          "tokens_in": 48000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_02",
+          "ended_ms": 1796217148000,
+          "error": "the provider limited requests",
+          "started_ms": 1796217100000,
+          "status": "failed",
+          "steps": 4,
+          "title": "Check the lexer tests",
+          "tokens_in": 20000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_03",
+          "ended_ms": 1796217172000,
+          "limit": {
+            "data": 25,
+            "type": "steps"
+          },
+          "started_ms": 1796217100000,
+          "status": "stopped",
+          "steps": 25,
+          "title": "Read the parser docs",
+          "tokens_in": 90000,
+          "tokens_out": 0,
+          "turn": 1
+        }
+      ],
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Why does the lexer test fail?"
+        },
+        {
+          "call": "toolu_01",
+          "kind": "tool",
+          "summary": {
+            "detail": "12 steps · 48K tok",
+            "elapsed_ms": 32000,
+            "ok": true
+          },
+          "title": "task Find where tokens are made"
+        },
+        {
+          "call": "toolu_02",
+          "kind": "tool",
+          "summary": {
+            "detail": "failed",
+            "elapsed_ms": 48000,
+            "ok": false
+          },
+          "title": "task Check the lexer tests"
+        },
+        {
+          "call": "toolu_03",
+          "kind": "tool",
+          "summary": {
+            "detail": "stopped",
+            "elapsed_ms": 72000,
+            "ok": false
+          },
+          "title": "task Read the parser docs"
+        }
+      ],
+      "lane": "PA-VIEW",
+      "name": "three sub-agents, ended with a failure and a stop",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 3,
+            "agents": 3,
+            "cells": [
+              1,
+              2,
+              3
+            ],
+            "elapsed_ms": 72000,
+            "meta": "1 done · 1 failed · 1 stopped · 1:12",
+            "state": "failed",
+            "task": true,
+            "title": "3 sub-agents"
+          }
+        }
+      ]
+    },
+    {
+      "about": "Only adjacent task calls make a batch: a command between them ends the first, and the task after it is a sub-agent step of its own.",
+      "agents": [
+        {
+          "actions": 0,
+          "call": "toolu_01",
+          "ended_ms": 1796217110000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 3,
+          "title": "Check the lexer crate",
+          "tokens_in": 8000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_02",
+          "ended_ms": 1796217120000,
+          "started_ms": 1796217100000,
+          "status": "done",
+          "steps": 4,
+          "title": "Check the parser crate",
+          "tokens_in": 9000,
+          "tokens_out": 0,
+          "turn": 1
+        },
+        {
+          "actions": 0,
+          "call": "toolu_03",
+          "ended_ms": 1796217136000,
+          "started_ms": 1796217130000,
+          "status": "done",
+          "steps": 2,
+          "title": "Check the docs",
+          "tokens_in": 5000,
+          "tokens_out": 0,
+          "turn": 1
+        }
+      ],
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Check both crates, run the tests, then check the docs."
+        },
+        {
+          "call": "toolu_01",
+          "kind": "tool",
+          "summary": {
+            "detail": "3 steps · 8K tok",
+            "elapsed_ms": 10000,
+            "ok": true
+          },
+          "title": "task Check the lexer crate"
+        },
+        {
+          "call": "toolu_02",
+          "kind": "tool",
+          "summary": {
+            "detail": "4 steps · 9K tok",
+            "elapsed_ms": 20000,
+            "ok": true
+          },
+          "title": "task Check the parser crate"
+        },
+        {
+          "call": "c1",
+          "kind": "tool",
+          "label": "Run the tests",
+          "summary": {
+            "detail": "exit 0",
+            "elapsed_ms": 3200,
+            "ok": true
+          },
+          "title": "bash cargo test"
+        },
+        {
+          "call": "toolu_03",
+          "kind": "tool",
+          "summary": {
+            "detail": "2 steps · 5K tok",
+            "elapsed_ms": 6000,
+            "ok": true
+          },
+          "title": "task Check the docs"
+        },
+        {
+          "kind": "assistant",
+          "text": "All three are fine."
+        }
+      ],
+      "lane": "PA-VIEW",
+      "name": "two batches around a command",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 2,
+            "agents": 2,
+            "cells": [
+              1,
+              2
+            ],
+            "elapsed_ms": 20000,
+            "meta": "7 steps · 17K tok · 0:20",
+            "state": "done",
+            "task": true,
+            "title": "2 sub-agents"
+          }
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              3
+            ],
+            "elapsed_ms": 3200,
+            "meta": "1 action · 0:03",
+            "state": "done",
+            "title": "Run the tests"
+          }
+        },
+        {
+          "step": {
+            "actions": 1,
+            "agents": 1,
+            "cells": [
+              4
+            ],
+            "elapsed_ms": 6000,
+            "meta": "2 steps · 5K tok · 0:06",
+            "state": "done",
+            "task": true,
+            "title": "Sub-agent · Check the docs"
+          }
+        },
+        {
+          "cell": 5
         }
       ]
     },

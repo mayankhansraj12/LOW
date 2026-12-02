@@ -306,6 +306,7 @@ fn read_log(path: &Path, agent: bool, cfg: &Config) -> io::Result<Found> {
                 let billing = billing_of(cfg, &model);
                 let cost = stats.cost_usd.filter(|_| billing == Billing::Metered);
                 found.legacy.push(UsageRecord {
+                    agent: None,
                     at_ms,
                     day: super::day_of(at_ms),
                     session: id.clone(),

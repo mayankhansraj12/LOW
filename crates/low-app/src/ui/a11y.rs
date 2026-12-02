@@ -317,9 +317,26 @@ pub mod names {
     pub const FILE_ROW: &str = "{file name}";
     /// A file reference's popover (a dialog).
     pub const FILE_PAGE: &str = "{file name}, page {n}";
+    /// Sub-agents (ui-spec.md 5.27, 6.1.6): the header's chip and the Agents tab's tree.
+    pub const SUB_AGENTS: &str = "Sub-agents";
+    /// The inspector's Agents tab and its panel.
+    pub const AGENTS: &str = low_view::words::AGENTS;
+    /// A sub-agent's row in the tree, its line in the transcript.
+    pub const SUB_AGENT: &str = "Sub-agent: {task}";
+    /// A batch's step in the transcript.
+    pub const N_SUB_AGENTS: &str = "{n} sub-agents";
+    /// A turn's row in the tree.
+    pub const TURN: &str = "Turn {n}";
+    /// The Agents tab's foot, a sub-agent row's menu.
+    pub const STOP_AGENT: &str = low_view::words::STOP_AGENT;
+    pub const SHOW_IN_CHAT: &str = low_view::words::SHOW_IN_CHAT;
+    pub const SHOW_IN_AGENTS: &str = low_view::words::SHOW_IN_AGENTS;
+    pub const OPEN_LOG: &str = low_view::words::OPEN_LOG;
+    /// The approval card's queue badge.
+    pub const NEXT_REQUEST: &str = low_view::words::NEXT_REQUEST;
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 186] = [
+    pub const ALL: [&str; 196] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -506,6 +523,16 @@ pub mod names {
         FILES_IN_CONTEXT,
         FILE_ROW,
         FILE_PAGE,
+        SUB_AGENTS,
+        AGENTS,
+        SUB_AGENT,
+        N_SUB_AGENTS,
+        TURN,
+        STOP_AGENT,
+        SHOW_IN_CHAT,
+        SHOW_IN_AGENTS,
+        OPEN_LOG,
+        NEXT_REQUEST,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is

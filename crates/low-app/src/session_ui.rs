@@ -1339,6 +1339,7 @@ impl SessionUi {
             Some(UiCommand::Models(view)) => {
                 self.ask(ctx, UiAction::OpenModels(models_view(&view)))
             }
+            Some(UiCommand::Agents) => self.ask(ctx, UiAction::ShowAgents),
             // `/attach`: the paths given, or the picker; `/detach n` and `/detach all`;
             // `/files`: the Context tab's list.
             Some(UiCommand::Attach(args)) => {

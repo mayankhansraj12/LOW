@@ -50,8 +50,8 @@ public enum Tokens {
 
     /// `[size]`: heights and paddings by density, and sizes that never change.
     public enum Size {
-        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44, settingsRow: 40, fileTile: 48, fileWell: 40, fileCard: 56)
-        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38, settingsRow: 32, fileTile: 40, fileWell: 32, fileCard: 48)
+        public static let comfortable = SizeSet(control: 28, controlLg: 32, input: 32, row: 28, sessionRow: 48, projectRow: 28, header: 44, tabBar: 36, statusLine: 28, toolRow: 28, paletteRow: 36, bodyLine: 22, blockGap: 12, turnGap: 32, stepGap: 2, composerPad: 12, cardPad: 12, reviewSummary: 40, reviewIndexRow: 28, reviewFile: 32, reviewHunk: 24, reviewSend: 44, settingsRow: 40, fileTile: 48, fileWell: 40, fileCard: 56, agentRow: 44)
+        public static let compact = SizeSet(control: 24, controlLg: 28, input: 28, row: 24, sessionRow: 28, projectRow: 24, header: 36, tabBar: 30, statusLine: 24, toolRow: 24, paletteRow: 30, bodyLine: 20, blockGap: 8, turnGap: 20, stepGap: 2, composerPad: 8, cardPad: 8, reviewSummary: 34, reviewIndexRow: 24, reviewFile: 28, reviewHunk: 22, reviewSend: 38, settingsRow: 32, fileTile: 40, fileWell: 32, fileCard: 48, agentRow: 28)
         public static let fixed = Tokens.FixedSizes(icon: 16, iconSm: 14, iconLg: 20, hitMin: 24, chip: 20, badge: 16, statusGlyph: 12, scrollbar: 8, resizeGrip: 6, progress: 4, meterBarW: 56, meterBarH: 6, fitBar: 8, loadStage: 4, loadStageGap: 2, loadLabelGap: 4, statTile: 72, stackedBar: 8, fileTileMin: 160, fileTileMax: 240, fileCardW: 280, galleryTile: 120, galleryOneW: 320, galleryOneH: 240, galleryMin: 96)
 
         /// The size table of a density.
@@ -125,6 +125,7 @@ public enum Tokens {
         public static let modelDetailW: CGFloat = 420
         public static let pickerW: CGFloat = 320
         public static let suggestedWrapBelow: CGFloat = 560
+        public static let agentsIndent: CGFloat = 20
     }
 
     /// `[limits]`: how much of long content is shown before the user asks for more.
@@ -183,6 +184,9 @@ public enum Tokens {
         public static let pasteFileLines: Int = 60
         public static let pasteFileChars: Int = 6000
         public static let stageQuietMs: Int = 300
+        public static let agentStepsShown: Int = 8
+        public static let agentTaskLines: Int = 6
+        public static let agentReportLines: Int = 12
     }
 
     /// `[motion]`: durations, rates, distances and scales.
@@ -372,6 +376,7 @@ public enum Tokens {
 
     /// `[icons]`: the icon set, on a 16 x 16 grid.
     public static let icons: [String: IconPaths] = [
+        "agents": IconPaths(sf: "point.3.connected.trianglepath.dotted", stroke: "M9.75 3.5 C9.75 4.47 8.97 5.25 8 5.25 C7.03 5.25 6.25 4.47 6.25 3.5 C6.25 2.53 7.03 1.75 8 1.75 C8.97 1.75 9.75 2.53 9.75 3.5 Z M5.25 12.5 C5.25 13.47 4.47 14.25 3.5 14.25 C2.53 14.25 1.75 13.47 1.75 12.5 C1.75 11.53 2.53 10.75 3.5 10.75 C4.47 10.75 5.25 11.53 5.25 12.5 Z M14.25 12.5 C14.25 13.47 13.47 14.25 12.5 14.25 C11.53 14.25 10.75 13.47 10.75 12.5 C10.75 11.53 11.53 10.75 12.5 10.75 C13.47 10.75 14.25 11.53 14.25 12.5 Z M8 5.25 L8 8 M3.5 10.75 L3.5 8 L12.5 8 L12.5 10.75", fill: nil),
         "alert": IconPaths(sf: "exclamationmark.triangle", stroke: "M8 2.5 L14 13 L2 13 Z M8 6.5 L8 9.5", fill: "M8.8 11.25 C8.8 11.69 8.44 12.05 8 12.05 C7.56 12.05 7.2 11.69 7.2 11.25 C7.2 10.81 7.56 10.45 8 10.45 C8.44 10.45 8.8 10.81 8.8 11.25 Z"),
         "archive": IconPaths(sf: "archivebox", stroke: "M3 3 L13 3 C13.55 3 14 3.45 14 4 L14 5 C14 5.55 13.55 6 13 6 L3 6 C2.45 6 2 5.55 2 5 L2 4 C2 3.45 2.45 3 3 3 Z M3 6 L3 12.5 L13 12.5 L13 6 M6.5 9 L9.5 9", fill: nil),
         "arrow_down": IconPaths(sf: "arrow.down", stroke: "M8 3 L8 12.5 M4 8.75 L8 12.75 L12 8.75", fill: nil),
@@ -438,6 +443,7 @@ public enum Tokens {
 
     /// `[glyphs]`: status and to-do glyphs, on a 12 x 12 grid.
     public static let glyphs: [String: IconPaths] = [
+        "agents": IconPaths(sf: nil, stroke: "M7.5 2.75 C7.5 3.58 6.83 4.25 6 4.25 C5.17 4.25 4.5 3.58 4.5 2.75 C4.5 1.92 5.17 1.25 6 1.25 C6.83 1.25 7.5 1.92 7.5 2.75 Z M4.25 9.25 C4.25 10.08 3.58 10.75 2.75 10.75 C1.92 10.75 1.25 10.08 1.25 9.25 C1.25 8.42 1.92 7.75 2.75 7.75 C3.58 7.75 4.25 8.42 4.25 9.25 Z M10.75 9.25 C10.75 10.08 10.08 10.75 9.25 10.75 C8.42 10.75 7.75 10.08 7.75 9.25 C7.75 8.42 8.42 7.75 9.25 7.75 C10.08 7.75 10.75 8.42 10.75 9.25 Z M6 4.25 L6 6 M2.75 7.75 L2.75 6 L9.25 6 L9.25 7.75", fill: nil),
         "check": IconPaths(sf: nil, stroke: "M2.25 6.25 L4.75 8.75 L9.75 3.5", fill: nil),
         "clock": IconPaths(sf: nil, stroke: "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z M6 3.75 L6 6 L7.75 7", fill: nil),
         "cross": IconPaths(sf: nil, stroke: "M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25", fill: nil),
@@ -571,8 +577,9 @@ public struct SizeSet: Hashable, Sendable {
     public let fileTile: CGFloat
     public let fileWell: CGFloat
     public let fileCard: CGFloat
+    public let agentRow: CGFloat
 
-    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat, settingsRow: CGFloat, fileTile: CGFloat, fileWell: CGFloat, fileCard: CGFloat) {
+    public init(control: CGFloat, controlLg: CGFloat, input: CGFloat, row: CGFloat, sessionRow: CGFloat, projectRow: CGFloat, header: CGFloat, tabBar: CGFloat, statusLine: CGFloat, toolRow: CGFloat, paletteRow: CGFloat, bodyLine: CGFloat, blockGap: CGFloat, turnGap: CGFloat, stepGap: CGFloat, composerPad: CGFloat, cardPad: CGFloat, reviewSummary: CGFloat, reviewIndexRow: CGFloat, reviewFile: CGFloat, reviewHunk: CGFloat, reviewSend: CGFloat, settingsRow: CGFloat, fileTile: CGFloat, fileWell: CGFloat, fileCard: CGFloat, agentRow: CGFloat) {
         self.control = control
         self.controlLg = controlLg
         self.input = input
@@ -599,6 +606,7 @@ public struct SizeSet: Hashable, Sendable {
         self.fileTile = fileTile
         self.fileWell = fileWell
         self.fileCard = fileCard
+        self.agentRow = agentRow
     }
 }
 

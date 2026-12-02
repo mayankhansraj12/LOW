@@ -88,6 +88,10 @@ pub enum Record {
         /// The call's label ([`low_types::Event::ToolStarted::label`]); left out when none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// A `task` call: its sub-agent's final node ([`CallSummary::agent`]); left out
+        /// for every other call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<low_types::AgentNode>,
     },
     /// "Always allow" for the rest of the session: the rule the user allowed, as
     /// `bash(cargo test*)` or a bare tool name, so a resumed session (after hibernation or
@@ -339,12 +343,14 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 call,
                 summary,
                 label,
+                agent,
             } => {
                 if let Some(it) = s.items.iter_mut().rev().find(|i| i.id == item) {
                     it.shown.tools.push(CallSummary {
                         call,
                         summary,
                         label,
+                        agent,
                     });
                 }
             }
@@ -515,6 +521,7 @@ mod tests {
 
     fn usage(seq: u32, turn: Option<u32>, kind: UsageKind, cost: Option<f64>) -> UsageRecord {
         UsageRecord {
+            agent: None,
             at_ms: 1,
             day: "2026-11-29".into(),
             session: Some(SessionId("s2".into())),
@@ -765,6 +772,7 @@ mod tests {
             call: "call_0".into(),
             summary: summary(title, tokens),
             label: None,
+            agent: None,
         };
         let s = serde_json::to_string(&tool(2, "read a.rs", 40)).unwrap();
         assert_eq!(
@@ -824,6 +832,25 @@ mod tests {
         let s = load(&path).unwrap();
         assert_eq!(s.items.len(), 2);
         assert_eq!(s.items[1].shown.tools[0].summary, summary("read a.rs", 40));
+
+        // A `task` call keeps its sub-agent's final node, and a resume has it.
+        let node = low_types::AgentNode {
+            status: low_types::AgentStatus::Done,
+            steps: 12,
+            ..low_types::AgentNode::queued("call_1", 1, "Find the parser")
+        };
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::Tool {
+            item: ItemId(2),
+            call: "call_1".into(),
+            summary: summary("task Find the parser", 90),
+            label: None,
+            agent: Some(node.clone()),
+        });
+        drop(log);
+        let s = load(&path).unwrap();
+        assert_eq!(s.items[1].shown.tools[1].agent.as_ref(), Some(&node));
+        assert_eq!(s.items[1].shown.tools[0].agent, None);
     }
 
     #[test]

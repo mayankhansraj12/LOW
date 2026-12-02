@@ -4,6 +4,7 @@
 //! `stream-json` output) lives here and derives `Serialize` + `Deserialize`.
 //! This crate does no IO.
 
+pub mod agent;
 pub mod app;
 pub mod attach;
 pub mod cache;
@@ -21,6 +22,7 @@ pub mod stream;
 pub mod tool;
 pub mod usage;
 
+pub use agent::*;
 pub use app::*;
 pub use attach::*;
 pub use cache::*;

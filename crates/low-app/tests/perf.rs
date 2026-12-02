@@ -32,6 +32,7 @@ impl OpSink for Discard {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

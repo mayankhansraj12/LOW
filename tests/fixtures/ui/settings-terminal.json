@@ -418,9 +418,13 @@
           "slots": [
             "agents.enabled",
             "agents.local",
+            "agents.parallel",
             "agents.max_steps",
             "agents.timeout_secs",
             "agents.max_tokens",
+            "agents.turn_max_tokens",
+            "agents.turn_timeout_secs",
+            "agents.turn_max_cost_usd",
             "agents.tools"
           ]
         },
@@ -534,11 +538,27 @@
       "applies": "now",
       "shows": "all"
     },
+    "agents.parallel": {
+      "applies": "now",
+      "shows": "all"
+    },
     "agents.timeout_secs": {
       "applies": "now",
       "shows": "all"
     },
     "agents.tools": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "agents.turn_max_cost_usd": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "agents.turn_max_tokens": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "agents.turn_timeout_secs": {
       "applies": "now",
       "shows": "all"
     },
@@ -1091,6 +1111,21 @@
       "applies": "now",
       "control": {
         "kind": "number",
+        "max": 8,
+        "min": 1,
+        "unit": ""
+      },
+      "default": 4,
+      "detail": "How many sub-agents run at the same time on a cloud model. A local model runs one at a time.",
+      "id": "agents.parallel",
+      "key": "agents.parallel",
+      "label": "Run at once",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
         "max": 500,
         "min": 1,
         "unit": ""
@@ -1128,6 +1163,51 @@
       "id": "agents.max_tokens",
       "key": "agents.max_tokens",
       "label": "Most input tokens",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "default": 1000000,
+      "detail": "Over all the sub-agents one message starts.",
+      "id": "agents.turn_max_tokens",
+      "key": "agents.turn_max_tokens",
+      "label": "Most input tokens per turn",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 86400,
+        "min": 0,
+        "unit": "s"
+      },
+      "default": 1800,
+      "detail": "For all the sub-agents one message starts. Time spent waiting for you is not counted.",
+      "id": "agents.turn_timeout_secs",
+      "key": "agents.turn_timeout_secs",
+      "label": "Time limit per turn",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 1000,
+        "min": 0,
+        "unit": "$"
+      },
+      "default": 0,
+      "detail": "For all the sub-agents one message starts, on a model paid per token.",
+      "id": "agents.turn_max_cost_usd",
+      "key": "agents.turn_max_cost_usd",
+      "label": "Most cost per turn",
       "shows": "all"
     },
     {

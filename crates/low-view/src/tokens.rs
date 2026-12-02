@@ -1026,6 +1026,8 @@ table! {
         file_tile: f32,
         file_well: f32,
         file_card: f32,
+        /// A sub-agent's row in the Agents tab (two lines; one in compact density).
+        agent_row: f32,
     }
 }
 
@@ -1160,6 +1162,8 @@ table! {
         picker_w: f32,
         /// Below this, onboarding's Suggested row puts its button on its own line.
         suggested_wrap_below: f32,
+        /// A level of the Agents tab's tree.
+        agents_indent: f32,
     }
 }
 
@@ -1240,6 +1244,11 @@ table! {
         paste_file_chars: usize,
         /// A tile says "Reading…" only when reading takes longer than this.
         stage_quiet_ms: usize,
+        /// The Agents tab: a sub-agent's steps before "Show n earlier steps", its task's
+        /// and its report's lines before "Show all".
+        agent_steps_shown: usize,
+        agent_task_lines: usize,
+        agent_report_lines: usize,
     }
 }
 
@@ -1867,7 +1876,7 @@ mod tests {
     #[test]
     fn every_icon_has_a_symbol_but_the_mark_and_thought() {
         let t = Tokens::get();
-        assert_eq!(t.icons.len(), 62);
+        assert_eq!(t.icons.len(), 63);
         for (name, icon) in &t.icons {
             let drawn = matches!(name.as_str(), "logo" | "thought");
             assert_eq!(icon.sf.is_none(), drawn, "{name}: sf {:?}", icon.sf);

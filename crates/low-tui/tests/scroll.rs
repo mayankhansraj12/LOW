@@ -26,6 +26,7 @@ use std::cell::RefCell;
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

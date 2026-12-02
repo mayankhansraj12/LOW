@@ -2,6 +2,7 @@
 //! markdown, transcript state and slash commands. Frontends (TUI, GUI) only translate input
 //! and draw.
 
+pub mod agents;
 pub mod app;
 pub mod attach;
 pub mod brand;

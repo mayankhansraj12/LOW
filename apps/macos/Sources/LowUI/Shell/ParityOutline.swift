@@ -426,7 +426,7 @@ public enum ParityOutline {
         switch model.tab {
         case .changes: out += review(model)
         case .plan: out += plan(model)
-        case .context, .model: break
+        case .context, .model, .agents: break
         }
         return out
     }

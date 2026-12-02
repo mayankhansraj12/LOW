@@ -39,6 +39,9 @@ pub enum UiCommand {
     Settings(String),
     /// `/models [discover|activity]`: the model manager, on that view.
     Models(String),
+    /// `/agents`: the session's sub-agents (the apps' Agents tab, the terminal's Agents
+    /// screen).
+    Agents,
 }
 
 /// `(command, arguments, description)` for help and completion.
@@ -64,6 +67,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("/compact", "", "summarise the conversation to free context"),
     ("/clear", "", "start fresh (keeps the session)"),
     ("/stats", "", "tokens, speeds and time for this session"),
+    ("/agents", "", "the sub-agents and what each is doing"),
     (
         "/usage",
         "day|week|month|all|session",
@@ -142,6 +146,7 @@ pub const BUILTIN: &[&str] = &[
     "/clear",
     "/new",
     "/stats",
+    "/agents",
     "/usage",
     "/pin",
     "/unpin",
@@ -404,6 +409,7 @@ pub fn parse(input: &str) -> Option<UiCommand> {
             },
         },
         "/files" => Some(UiCommand::Files),
+        "/agents" => Some(UiCommand::Agents),
         "/fork" => Some(UiCommand::Fork),
         "/usage" => match arg {
             "" => Some(UiCommand::Usage("week".into())),

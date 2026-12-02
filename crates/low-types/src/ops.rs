@@ -341,6 +341,11 @@ pub enum Op {
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,
+    /// Stop one sub-agent of the running turn, by its `task` call. Answered at once, also
+    /// while a turn runs; nothing happens when it is not live.
+    StopAgent {
+        call: ToolCallId,
+    },
 }
 
 impl Op {
@@ -687,6 +692,10 @@ pub struct LiveTurn {
     /// have not started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolCallId>,
+    /// Every call of a batch of sub-agents that has not finished, in call order; `tool`
+    /// stays the first, for an older reader. Left out when it would repeat `tool`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolCallId>,
     /// The web calls the provider ran in the answer so far ([`Event::HostedTool`]), the
     /// newest state of each, in order. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -814,6 +823,10 @@ pub struct Snapshot {
     /// frontend plans a tray without asking; `None` from an engine that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<crate::InputLimits>,
+    /// The running turn's sub-agents, each with its newest steps (at most 50). Left out
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<crate::AgentSnapshot>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1024,11 +1037,67 @@ pub enum Event {
     /// The session's problem changed ([`Snapshot::problem`]): one to show in its banner, or
     /// `None` once it is over.
     Problem(Option<crate::SessionProblem>),
+    /// A sub-agent of the running turn changed: its whole node.
+    Agent(crate::AgentNode),
+    /// One step of a sub-agent started or changed: put by `step.id`.
+    AgentStep {
+        call: ToolCallId,
+        step: crate::AgentStep,
+    },
+    /// This engine waits for something that is not the user (every engine says it; a
+    /// parent reads it from its sub-agents).
+    Held(Hold),
+}
+
+/// What an engine waits for that is not the user ([`Event::Held`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Hold {
+    /// A request was refused for rate and goes again after `secs`.
+    Retry { secs: u32, attempt: u32, of: u32 },
+    /// A sub-agent's command waits for another sub-agent's command to end.
+    Command { call: ToolCallId },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sub-agents' events and op, as the plan for parallel sub-agents writes them (3.3).
+    #[test]
+    fn sub_agent_events_and_the_stop_op_round_trip() {
+        let lines = [
+            r#"{"type":"agent","data":{"call":"toolu_02","turn":6,"title":"Check the lexer tests","status":"waiting","phase":"tool","step":"bash cargo test lexer","steps":2,"actions":3,"tokens_in":12400,"tokens_out":310,"cost_usd":0.0061,"started_ms":1796217123000,"session":"20261202-1412-k3f9aq","log":"/Users/me/.local/state/low/sessions/5c1e0a9f3b7d/20261202-1405-p2m8xd/agents/20261202-1412-k3f9aq.jsonl","pending":[7]}}"#,
+            r#"{"type":"agent_step","data":{"call":"toolu_02","step":{"id":"toolu_c7","title":"bash cargo test lexer","label":"Run the lexer tests","state":"waiting","at_ms":1796217131000}}}"#,
+            r#"{"type":"held","data":{"type":"retry","data":{"secs":8,"attempt":1,"of":3}}}"#,
+            r#"{"type":"held","data":{"type":"command","data":{"call":"toolu_c9"}}}"#,
+        ];
+        for line in lines {
+            let e: Event = serde_json::from_str(line).unwrap();
+            assert_eq!(serde_json::to_string(&e).unwrap(), line);
+        }
+        let op = Op::StopAgent {
+            call: "toolu_02".into(),
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(s, r#"{"type":"stop_agent","data":{"call":"toolu_02"}}"#);
+        assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+
+        // A live turn with one call writes no list; an older one reads without it.
+        let live = LiveTurn {
+            tool: Some("toolu_01".into()),
+            ..Default::default()
+        };
+        let s = serde_json::to_string(&live).unwrap();
+        assert!(!s.contains("tools"), "{s}");
+        let batch = LiveTurn {
+            tools: vec!["toolu_01".into(), "toolu_02".into()],
+            ..live
+        };
+        let s = serde_json::to_string(&batch).unwrap();
+        assert!(s.contains(r#""tools":["toolu_01","toolu_02"]"#), "{s}");
+        assert_eq!(serde_json::from_str::<LiveTurn>(&s).unwrap(), batch);
+    }
 
     #[test]
     fn events_serialise_with_type_and_data() {
@@ -1129,6 +1198,7 @@ mod tests {
         }
 
         let mut snap = Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,
@@ -1176,6 +1246,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,

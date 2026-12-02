@@ -239,6 +239,7 @@ mod tests {
 
     fn record(day: &str, seq: u32) -> UsageRecord {
         UsageRecord {
+            agent: None,
             at_ms: 1,
             day: day.into(),
             session: None,

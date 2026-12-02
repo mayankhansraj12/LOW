@@ -646,6 +646,7 @@ mod property {
             ));
         }
         Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,

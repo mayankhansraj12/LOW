@@ -1,0 +1,1588 @@
+{
+ "about": "The sub-agents' words and the Agents tab's tree (plan-parallel-agents 4.2 to 4.5, 4.13): what low_view::agents gives, and what the Mac's AgentWords and AgentTreeRows must give too. chip: counts and whether a turn runs, to the header's chip (null: not drawn). status: counts and the newest step of the one working, to the status line's text and what follows it, without the separator before it or the time after it (null: the status line says what it says without sub-agents). nodes: a node at now_ms, to node_words. trees: nodes, their steps by call and the rows the user opened or closed, to tree's rows at now_ms. A row's key is turn/<n>, agent/<call>, step/<call>/<step id> or earlier/<call>; rails has one entry for each level between the turn and the row (whether the line of the ancestor there goes on down). Written by hand in the seam (PA-S); checked by low_view's agents_json test and AgentsWordsTests.swift.",
+ "now_ms": 1796217165000,
+ "chip": [
+  {
+   "name": "several working",
+   "counts": {
+    "working": 3,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "live",
+    "label": "3 sub-agents",
+    "compact": "3",
+    "value": "3 working"
+   }
+  },
+  {
+   "name": "one working",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "live",
+    "label": "1 sub-agent",
+    "compact": "1",
+    "value": "1 working"
+   }
+  },
+  {
+   "name": "working and queued",
+   "counts": {
+    "working": 4,
+    "waiting": 0,
+    "queued": 2,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "live",
+    "label": "6 sub-agents",
+    "compact": "6",
+    "value": "4 working, 2 queued"
+   }
+  },
+  {
+   "name": "working and waiting to retry",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 2,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "live",
+    "label": "3 sub-agents",
+    "compact": "3",
+    "value": "1 working, 2 waiting to retry"
+   }
+  },
+  {
+   "name": "working, some ended",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 2,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "live",
+    "label": "3 sub-agents",
+    "compact": "3",
+    "value": "1 working, 2 done"
+   }
+  },
+  {
+   "name": "one waits for the user",
+   "counts": {
+    "working": 2,
+    "waiting": 1,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "waiting",
+    "label": "3 sub-agents · 1 waiting",
+    "compact": "3",
+    "value": "2 working, 1 waiting for you"
+   }
+  },
+  {
+   "name": "all ended",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 3,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "done",
+    "label": "3 sub-agents",
+    "compact": "3",
+    "value": "3 done"
+   }
+  },
+  {
+   "name": "ended, one failed",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 2,
+    "failed": 1,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": {
+    "tone": "failed",
+    "label": "3 sub-agents · 1 failed",
+    "compact": "3",
+    "value": "2 done, 1 failed"
+   }
+  },
+  {
+   "name": "ended, one stopped",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 2,
+    "failed": 0,
+    "stopped": 1
+   },
+   "busy": true,
+   "chip": {
+    "tone": "stopped",
+    "label": "3 sub-agents · 1 stopped",
+    "compact": "3",
+    "value": "2 done, 1 stopped"
+   }
+  },
+  {
+   "name": "ended, one failed and one stopped",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 1,
+    "failed": 1,
+    "stopped": 1
+   },
+   "busy": true,
+   "chip": {
+    "tone": "failed",
+    "label": "3 sub-agents · 1 failed",
+    "compact": "3",
+    "value": "1 done, 1 failed, 1 stopped"
+   }
+  },
+  {
+   "name": "no turn runs",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 3,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": false,
+   "chip": null
+  },
+  {
+   "name": "the turn has none",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "busy": true,
+   "chip": null
+  }
+ ],
+ "status": [
+  {
+   "name": "several working",
+   "counts": {
+    "working": 3,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "3 sub-agents working",
+    "detail": ""
+   }
+  },
+  {
+   "name": "working and queued",
+   "counts": {
+    "working": 4,
+    "waiting": 0,
+    "queued": 2,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "4 sub-agents working",
+    "detail": "2 queued"
+   }
+  },
+  {
+   "name": "some wait to retry",
+   "counts": {
+    "working": 2,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 2,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "2 sub-agents working",
+    "detail": "2 waiting to retry"
+   }
+  },
+  {
+   "name": "all wait to retry",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 3,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "3 sub-agents waiting to retry",
+    "detail": ""
+   }
+  },
+  {
+   "name": "one working",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": "grep parse src",
+   "words": {
+    "text": "1 sub-agent working",
+    "detail": "grep parse src"
+   }
+  },
+  {
+   "name": "one working, others ended",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 2,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": "grep parse src",
+   "words": {
+    "text": "1 sub-agent working",
+    "detail": "grep parse src"
+   }
+  },
+  {
+   "name": "one working, one queued",
+   "counts": {
+    "working": 1,
+    "waiting": 0,
+    "queued": 1,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": "grep parse src",
+   "words": {
+    "text": "1 sub-agent working",
+    "detail": "1 queued"
+   }
+  },
+  {
+   "name": "some working, some waiting for the user",
+   "counts": {
+    "working": 3,
+    "waiting": 1,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "3 sub-agents working",
+    "detail": "1 waiting for you"
+   }
+  },
+  {
+   "name": "working, waiting, queued and retrying",
+   "counts": {
+    "working": 3,
+    "waiting": 1,
+    "queued": 2,
+    "retrying": 1,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "3 sub-agents working",
+    "detail": "1 waiting for you · 2 queued · 1 waiting to retry"
+   }
+  },
+  {
+   "name": "all of several wait for the user",
+   "counts": {
+    "working": 0,
+    "waiting": 2,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "2 sub-agents waiting for you",
+    "detail": ""
+   }
+  },
+  {
+   "name": "the only one waits",
+   "counts": {
+    "working": 0,
+    "waiting": 1,
+    "queued": 0,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": {
+    "text": "Waiting for your approval",
+    "detail": ""
+   }
+  },
+  {
+   "name": "all ended",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 0,
+    "retrying": 0,
+    "done": 3,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": null
+  },
+  {
+   "name": "only queued",
+   "counts": {
+    "working": 0,
+    "waiting": 0,
+    "queued": 2,
+    "retrying": 0,
+    "done": 0,
+    "failed": 0,
+    "stopped": 0
+   },
+   "step": null,
+   "words": null
+  }
+ ],
+ "nodes": [
+  {
+   "name": "queued",
+   "node": {
+    "call": "toolu_04",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "queued",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0
+   },
+   "words": {
+    "glyph": "queued",
+    "title": "Summarise the open issues",
+    "doing": "queued · starts when one ends",
+    "time": "",
+    "row_details": "queued",
+    "value": "queued"
+   }
+  },
+  {
+   "name": "running, a tool",
+   "node": {
+    "call": "toolu_01",
+    "turn": 6,
+    "title": "Find where tokens are made",
+    "status": "running",
+    "steps": 3,
+    "actions": 4,
+    "tokens_in": 18200,
+    "tokens_out": 0,
+    "phase": "tool",
+    "step": "grep Token:: src",
+    "started_ms": 1796217123000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Find where tokens are made",
+    "doing": "grep Token:: src · 18.2K tok",
+    "time": "0:42",
+    "row_details": "grep Token:: src · 0:42",
+    "value": "grep Token:: src, 18.2K tokens, 0:42"
+   }
+  },
+  {
+   "name": "running, waiting for the model",
+   "node": {
+    "call": "toolu_05",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9600,
+    "tokens_out": 0,
+    "phase": "model",
+    "step": "read docs/parser.md",
+    "started_ms": 1796217127000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Read the parser docs",
+    "doing": "Waiting for the model · 9.6K tok",
+    "time": "0:38",
+    "row_details": "Waiting for the model · 0:38",
+    "value": "Waiting for the model, 9.6K tokens, 0:38"
+   }
+  },
+  {
+   "name": "running, thinking",
+   "node": {
+    "call": "toolu_03",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9600,
+    "tokens_out": 0,
+    "phase": "thinking",
+    "started_ms": 1796217127000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Read the parser docs",
+    "doing": "Thinking · 9.6K tok",
+    "time": "0:38",
+    "row_details": "Thinking · 0:38",
+    "value": "Thinking, 9.6K tokens, 0:38"
+   }
+  },
+  {
+   "name": "running, writing",
+   "node": {
+    "call": "toolu_06",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9600,
+    "tokens_out": 0,
+    "phase": "writing",
+    "started_ms": 1796217127000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Read the parser docs",
+    "doing": "Writing · 9.6K tok",
+    "time": "0:38",
+    "row_details": "Writing · 0:38",
+    "value": "Writing, 9.6K tokens, 0:38"
+   }
+  },
+  {
+   "name": "running, compacting",
+   "node": {
+    "call": "toolu_07",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9600,
+    "tokens_out": 0,
+    "phase": "compacting",
+    "started_ms": 1796217127000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Read the parser docs",
+    "doing": "Compacting · 9.6K tok",
+    "time": "0:38",
+    "row_details": "Compacting · 0:38",
+    "value": "Compacting, 9.6K tokens, 0:38"
+   }
+  },
+  {
+   "name": "running, waiting for a command",
+   "node": {
+    "call": "toolu_08",
+    "turn": 6,
+    "title": "Run the parser tests",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9600,
+    "tokens_out": 0,
+    "phase": "turn",
+    "step": "bash cargo test parser",
+    "started_ms": 1796217127000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Run the parser tests",
+    "doing": "Waiting for a command to finish · 9.6K tok",
+    "time": "0:38",
+    "row_details": "Waiting for a command to finish · 0:38",
+    "value": "Waiting for a command to finish, 9.6K tokens, 0:38"
+   }
+  },
+  {
+   "name": "running, rate limited",
+   "node": {
+    "call": "toolu_09",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "running",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 12400,
+    "tokens_out": 0,
+    "phase": "retry",
+    "started_ms": 1796217127000,
+    "retry_at_ms": 1796217173000
+   },
+   "words": {
+    "glyph": "running",
+    "title": "Read the parser docs",
+    "doing": "Waiting to retry · 0:08",
+    "time": "0:38",
+    "row_details": "waiting to retry · 0:08",
+    "value": "waiting to retry, 12.4K tokens, 0:38"
+   }
+  },
+  {
+   "name": "waiting",
+   "node": {
+    "call": "toolu_02",
+    "turn": 6,
+    "title": "Check the lexer tests",
+    "status": "waiting",
+    "steps": 2,
+    "actions": 3,
+    "tokens_in": 12400,
+    "tokens_out": 310,
+    "phase": "tool",
+    "step": "bash cargo test lexer",
+    "cost_usd": 0.0061,
+    "started_ms": 1796217125000,
+    "pending": [
+     7
+    ]
+   },
+   "words": {
+    "glyph": "waiting",
+    "title": "Check the lexer tests",
+    "doing": "waiting for approval",
+    "time": "0:40",
+    "row_details": "waiting for approval",
+    "value": "waiting for approval, 12.4K tokens, 0:40"
+   }
+  },
+  {
+   "name": "done",
+   "node": {
+    "call": "toolu_11",
+    "turn": 6,
+    "title": "Find where tokens are made",
+    "status": "done",
+    "steps": 12,
+    "actions": 12,
+    "tokens_in": 48000,
+    "tokens_out": 1100,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217097000
+   },
+   "words": {
+    "glyph": "done",
+    "title": "Find where tokens are made",
+    "doing": "12 steps · 48K tok",
+    "time": "0:32",
+    "row_details": "12 steps · 48K tok · 32.0 s",
+    "value": "done, 12 steps, 48K tokens, 0:32"
+   }
+  },
+  {
+   "name": "done in one step",
+   "node": {
+    "call": "toolu_12",
+    "turn": 6,
+    "title": "Count the tests",
+    "status": "done",
+    "steps": 1,
+    "actions": 1,
+    "tokens_in": 4000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217071000
+   },
+   "words": {
+    "glyph": "done",
+    "title": "Count the tests",
+    "doing": "1 step · 4K tok",
+    "time": "0:06",
+    "row_details": "1 step · 4K tok · 6.0 s",
+    "value": "done, 1 step, 4K tokens, 0:06"
+   }
+  },
+  {
+   "name": "failed",
+   "node": {
+    "call": "toolu_13",
+    "turn": 6,
+    "title": "Check the lexer tests",
+    "status": "failed",
+    "steps": 4,
+    "actions": 0,
+    "tokens_in": 20000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217113000,
+    "error": "the provider limited requests"
+   },
+   "words": {
+    "glyph": "failed",
+    "title": "Check the lexer tests",
+    "doing": "failed · the provider limited requests",
+    "time": "0:48",
+    "row_details": "failed · the provider limited requests",
+    "value": "failed, the provider limited requests, 0:48"
+   }
+  },
+  {
+   "name": "stopped, step limit",
+   "node": {
+    "call": "toolu_14",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 25,
+    "actions": 0,
+    "tokens_in": 90000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "steps",
+     "data": 25
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · step limit of 25",
+    "time": "1:12",
+    "row_details": "stopped · step limit of 25",
+    "value": "stopped, step limit of 25, 1:12"
+   }
+  },
+  {
+   "name": "stopped, time limit",
+   "node": {
+    "call": "toolu_15",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 90000,
+    "tokens_out": 0,
+    "started_ms": 1796216165000,
+    "ended_ms": 1796217065000,
+    "limit": {
+     "type": "time",
+     "data": 900
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · time limit of 900 s",
+    "time": "15:00",
+    "row_details": "stopped · time limit of 900 s",
+    "value": "stopped, time limit of 900 s, 15:00"
+   }
+  },
+  {
+   "name": "stopped, token limit",
+   "node": {
+    "call": "toolu_16",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 301000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "tokens",
+     "data": 300000
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · token limit of 300K",
+    "time": "1:12",
+    "row_details": "stopped · token limit of 300K",
+    "value": "stopped, token limit of 300K, 1:12"
+   }
+  },
+  {
+   "name": "stopped, the turn's token limit",
+   "node": {
+    "call": "toolu_17",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 250000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "turn_tokens",
+     "data": 1000000
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · the turn's token limit of 1M",
+    "time": "1:12",
+    "row_details": "stopped · the turn's token limit of 1M",
+    "value": "stopped, the turn's token limit of 1M, 1:12"
+   }
+  },
+  {
+   "name": "stopped, the turn's time limit",
+   "node": {
+    "call": "toolu_18",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 250000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "turn_time",
+     "data": 1800
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · the turn's time limit of 30 min",
+    "time": "1:12",
+    "row_details": "stopped · the turn's time limit of 30 min",
+    "value": "stopped, the turn's time limit of 30 min, 1:12"
+   }
+  },
+  {
+   "name": "stopped, the turn's cost limit",
+   "node": {
+    "call": "toolu_19",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 250000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "turn_cost",
+     "data": 2.0
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · the turn's cost limit of $2.00",
+    "time": "1:12",
+    "row_details": "stopped · the turn's cost limit of $2.00",
+    "value": "stopped, the turn's cost limit of $2.00, 1:12"
+   }
+  },
+  {
+   "name": "stopped by the user",
+   "node": {
+    "call": "toolu_20",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217116000,
+    "limit": {
+     "type": "user"
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped",
+    "time": "0:51",
+    "row_details": "stopped",
+    "value": "stopped, 0:51"
+   }
+  },
+  {
+   "name": "stopped with the turn",
+   "node": {
+    "call": "toolu_21",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217116000,
+    "limit": {
+     "type": "turn"
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped with the turn",
+    "time": "0:51",
+    "row_details": "stopped with the turn",
+    "value": "stopped with the turn, 0:51"
+   }
+  },
+  {
+   "name": "stopped, the plan's usage limit",
+   "node": {
+    "call": "toolu_22",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 9000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217116000,
+    "limit": {
+     "type": "usage_limit"
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "doing": "stopped · the plan's usage limit",
+    "time": "0:51",
+    "row_details": "stopped · the plan's usage limit",
+    "value": "stopped, the plan's usage limit, 0:51"
+   }
+  },
+  {
+   "name": "not started, the turn's token limit",
+   "node": {
+    "call": "toolu_23",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "turn_tokens",
+     "data": 1000000
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "doing": "not started · the turn's token limit of 1M",
+    "time": "",
+    "row_details": "not started · the turn's token limit of 1M",
+    "value": "not started, the turn's token limit of 1M"
+   }
+  },
+  {
+   "name": "not started, too many in one step",
+   "node": {
+    "call": "toolu_24",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "too_many",
+     "data": 16
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "doing": "not started · more than 16 in one step",
+    "time": "",
+    "row_details": "not started · more than 16 in one step",
+    "value": "not started, more than 16 in one step"
+   }
+  },
+  {
+   "name": "not started, stopped by the user while queued",
+   "node": {
+    "call": "toolu_25",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "user"
+    }
+   },
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "doing": "stopped",
+    "time": "",
+    "row_details": "stopped",
+    "value": "stopped"
+   }
+  }
+ ],
+ "trees": [
+  {
+   "name": "a batch of four in turn 6, one waiting and open, turn 4 before it",
+   "nodes": [
+    {
+     "call": "toolu_01",
+     "turn": 6,
+     "title": "Find where tokens are made",
+     "status": "running",
+     "steps": 3,
+     "actions": 4,
+     "tokens_in": 18200,
+     "tokens_out": 0,
+     "phase": "tool",
+     "step": "grep Token:: src",
+     "started_ms": 1796217123000
+    },
+    {
+     "call": "toolu_02",
+     "turn": 6,
+     "title": "Check the lexer tests",
+     "status": "waiting",
+     "steps": 2,
+     "actions": 3,
+     "tokens_in": 12400,
+     "tokens_out": 310,
+     "phase": "tool",
+     "step": "bash cargo test lexer",
+     "cost_usd": 0.0061,
+     "started_ms": 1796217125000,
+     "pending": [
+      7
+     ],
+     "max_steps": 25,
+     "max_tokens": 300000
+    },
+    {
+     "call": "toolu_03",
+     "turn": 6,
+     "title": "Read the parser docs",
+     "status": "running",
+     "steps": 2,
+     "actions": 2,
+     "tokens_in": 9600,
+     "tokens_out": 0,
+     "phase": "thinking",
+     "started_ms": 1796217127000
+    },
+    {
+     "call": "toolu_04",
+     "turn": 6,
+     "title": "Summarise the open issues",
+     "status": "queued",
+     "steps": 0,
+     "actions": 0,
+     "tokens_in": 0,
+     "tokens_out": 0
+    },
+    {
+     "call": "toolu_a1",
+     "turn": 4,
+     "title": "List the crates",
+     "status": "done",
+     "steps": 3,
+     "actions": 3,
+     "tokens_in": 8000,
+     "tokens_out": 0,
+     "started_ms": 1796216765000,
+     "ended_ms": 1796216795000
+    },
+    {
+     "call": "toolu_a2",
+     "turn": 4,
+     "title": "Count the tests",
+     "status": "done",
+     "steps": 5,
+     "actions": 5,
+     "tokens_in": 11000,
+     "tokens_out": 0,
+     "started_ms": 1796216766000,
+     "ended_ms": 1796216819000
+    }
+   ],
+   "steps": {
+    "toolu_02": [
+     {
+      "id": "toolu_c1",
+      "title": "glob tests/**/*.rs",
+      "state": "done",
+      "at_ms": 1796217126000,
+      "detail": "6 files",
+      "elapsed_ms": 100
+     },
+     {
+      "id": "toolu_c2",
+      "title": "read tests/lexer.rs:1-150",
+      "state": "done",
+      "at_ms": 1796217129000,
+      "detail": "1.4K tok",
+      "elapsed_ms": 40
+     },
+     {
+      "id": "toolu_c3",
+      "title": "bash cargo test lexer",
+      "state": "waiting",
+      "at_ms": 1796217135000,
+      "label": "Run the lexer tests"
+     }
+    ]
+   },
+   "open": {
+    "agent/toolu_02": true
+   },
+   "rows": [
+    {
+     "key": "turn/6",
+     "kind": "turn",
+     "depth": 0,
+     "glyph": null,
+     "title": "Turn 6",
+     "doing": "",
+     "meta": "0:42",
+     "open": true,
+     "last": false,
+     "rails": [],
+     "call": null,
+     "step": null,
+     "name": "Turn 6"
+    },
+    {
+     "key": "agent/toolu_01",
+     "kind": "agent",
+     "depth": 1,
+     "glyph": "running",
+     "title": "Find where tokens are made",
+     "doing": "grep Token:: src · 18.2K tok",
+     "meta": "0:42",
+     "open": null,
+     "last": false,
+     "rails": [],
+     "call": "toolu_01",
+     "step": null,
+     "name": "Sub-agent: Find where tokens are made"
+    },
+    {
+     "key": "agent/toolu_02",
+     "kind": "agent",
+     "depth": 1,
+     "glyph": "waiting",
+     "title": "Check the lexer tests",
+     "doing": "waiting for approval",
+     "meta": "0:40",
+     "open": true,
+     "last": false,
+     "rails": [],
+     "call": "toolu_02",
+     "step": null,
+     "name": "Sub-agent: Check the lexer tests"
+    },
+    {
+     "key": "step/toolu_02/toolu_c1",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "glob tests/**/*.rs",
+     "doing": "6 files",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      true
+     ],
+     "call": "toolu_02",
+     "step": "toolu_c1",
+     "name": "glob tests/**/*.rs"
+    },
+    {
+     "key": "step/toolu_02/toolu_c2",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read tests/lexer.rs:1-150",
+     "doing": "1.4K tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      true
+     ],
+     "call": "toolu_02",
+     "step": "toolu_c2",
+     "name": "read tests/lexer.rs:1-150"
+    },
+    {
+     "key": "step/toolu_02/toolu_c3",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "waiting",
+     "title": "bash cargo test lexer",
+     "doing": "waiting for approval",
+     "meta": "",
+     "open": null,
+     "last": true,
+     "rails": [
+      true
+     ],
+     "call": "toolu_02",
+     "step": "toolu_c3",
+     "name": "bash cargo test lexer"
+    },
+    {
+     "key": "agent/toolu_03",
+     "kind": "agent",
+     "depth": 1,
+     "glyph": "running",
+     "title": "Read the parser docs",
+     "doing": "Thinking · 9.6K tok",
+     "meta": "0:38",
+     "open": null,
+     "last": false,
+     "rails": [],
+     "call": "toolu_03",
+     "step": null,
+     "name": "Sub-agent: Read the parser docs"
+    },
+    {
+     "key": "agent/toolu_04",
+     "kind": "agent",
+     "depth": 1,
+     "glyph": "queued",
+     "title": "Summarise the open issues",
+     "doing": "queued · starts when one ends",
+     "meta": "",
+     "open": null,
+     "last": true,
+     "rails": [],
+     "call": "toolu_04",
+     "step": null,
+     "name": "Sub-agent: Summarise the open issues"
+    },
+    {
+     "key": "turn/4",
+     "kind": "turn",
+     "depth": 0,
+     "glyph": null,
+     "title": "Turn 4",
+     "doing": "",
+     "meta": "2 sub-agents · 0:54",
+     "open": false,
+     "last": true,
+     "rails": [],
+     "call": null,
+     "step": null,
+     "name": "Turn 4"
+    }
+   ]
+  },
+  {
+   "name": "a finished sub-agent with more steps than are shown, opened",
+   "nodes": [
+    {
+     "call": "toolu_11",
+     "turn": 6,
+     "title": "Find where tokens are made",
+     "status": "done",
+     "steps": 12,
+     "actions": 10,
+     "tokens_in": 48000,
+     "tokens_out": 0,
+     "started_ms": 1796217065000,
+     "ended_ms": 1796217097000
+    }
+   ],
+   "steps": {
+    "toolu_11": [
+     {
+      "id": "c1",
+      "title": "read src/lexer/part1.rs",
+      "state": "done",
+      "at_ms": 1796217066000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c2",
+      "title": "read src/lexer/part2.rs",
+      "state": "done",
+      "at_ms": 1796217067000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c3",
+      "title": "read src/lexer/part3.rs",
+      "state": "done",
+      "at_ms": 1796217068000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c4",
+      "title": "read src/lexer/part4.rs",
+      "state": "done",
+      "at_ms": 1796217069000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c5",
+      "title": "read src/lexer/part5.rs",
+      "state": "done",
+      "at_ms": 1796217070000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c6",
+      "title": "read src/lexer/part6.rs",
+      "state": "done",
+      "at_ms": 1796217071000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c7",
+      "title": "read src/lexer/part7.rs",
+      "state": "done",
+      "at_ms": 1796217072000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c8",
+      "title": "read src/lexer/part8.rs",
+      "state": "done",
+      "at_ms": 1796217073000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     },
+     {
+      "id": "c9",
+      "title": "read src/lexer/num.rs",
+      "state": "failed",
+      "at_ms": 1796217074000,
+      "detail": "not found",
+      "elapsed_ms": 10
+     },
+     {
+      "id": "c10",
+      "title": "read src/lexer/part10.rs",
+      "state": "done",
+      "at_ms": 1796217075000,
+      "detail": "820 tok",
+      "elapsed_ms": 30
+     }
+    ]
+   },
+   "open": {
+    "agent/toolu_11": true
+   },
+   "rows": [
+    {
+     "key": "turn/6",
+     "kind": "turn",
+     "depth": 0,
+     "glyph": null,
+     "title": "Turn 6",
+     "doing": "",
+     "meta": "1 sub-agent · 0:32",
+     "open": true,
+     "last": true,
+     "rails": [],
+     "call": null,
+     "step": null,
+     "name": "Turn 6"
+    },
+    {
+     "key": "agent/toolu_11",
+     "kind": "agent",
+     "depth": 1,
+     "glyph": "done",
+     "title": "Find where tokens are made",
+     "doing": "12 steps · 48K tok",
+     "meta": "0:32",
+     "open": true,
+     "last": true,
+     "rails": [],
+     "call": "toolu_11",
+     "step": null,
+     "name": "Sub-agent: Find where tokens are made"
+    },
+    {
+     "key": "earlier/toolu_11",
+     "kind": "earlier",
+     "depth": 2,
+     "glyph": null,
+     "title": "Show 2 earlier steps",
+     "doing": "",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": null,
+     "name": "Show 2 earlier steps"
+    },
+    {
+     "key": "step/toolu_11/c3",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part3.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c3",
+     "name": "read src/lexer/part3.rs"
+    },
+    {
+     "key": "step/toolu_11/c4",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part4.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c4",
+     "name": "read src/lexer/part4.rs"
+    },
+    {
+     "key": "step/toolu_11/c5",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part5.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c5",
+     "name": "read src/lexer/part5.rs"
+    },
+    {
+     "key": "step/toolu_11/c6",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part6.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c6",
+     "name": "read src/lexer/part6.rs"
+    },
+    {
+     "key": "step/toolu_11/c7",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part7.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c7",
+     "name": "read src/lexer/part7.rs"
+    },
+    {
+     "key": "step/toolu_11/c8",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part8.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c8",
+     "name": "read src/lexer/part8.rs"
+    },
+    {
+     "key": "step/toolu_11/c9",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "failed",
+     "title": "read src/lexer/num.rs",
+     "doing": "not found",
+     "meta": "",
+     "open": null,
+     "last": false,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c9",
+     "name": "read src/lexer/num.rs"
+    },
+    {
+     "key": "step/toolu_11/c10",
+     "kind": "step",
+     "depth": 2,
+     "glyph": "done",
+     "title": "read src/lexer/part10.rs",
+     "doing": "820 tok",
+     "meta": "",
+     "open": null,
+     "last": true,
+     "rails": [
+      false
+     ],
+     "call": "toolu_11",
+     "step": "c10",
+     "name": "read src/lexer/part10.rs"
+    }
+   ]
+  }
+ ]
+}

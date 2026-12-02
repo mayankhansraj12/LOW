@@ -217,6 +217,7 @@ impl OpSink for Nothing {
 fn session(cwd: &str) -> SessionUi {
     let dir = std::env::temp_dir().join(format!("low-app-broad-{}", std::process::id()));
     let snapshot = Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

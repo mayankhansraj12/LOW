@@ -705,6 +705,12 @@ public enum SettingsCatalog {
                 + "server's cache.",
             control: .bool, store: .config("agents.local"), applies: .nextContext),
         SettingRow(
+            "agents.parallel", .advanced, group: subAgents, label: "Run at once",
+            detail: "How many sub-agents run at the same time on a cloud model. A local model "
+                + "runs one at a time.",
+            control: .number(unit: "", range: 1...8), store: .config("agents.parallel"),
+            defaultValue: 4, applies: .now),
+        SettingRow(
             "agents.max_steps", .advanced, group: subAgents, label: "Most steps",
             control: .number(unit: "", range: 1...500), store: .config("agents.max_steps"),
             defaultValue: 25, applies: .now),
@@ -716,6 +722,23 @@ public enum SettingsCatalog {
             "agents.max_tokens", .advanced, group: subAgents, label: "Most input tokens",
             detail: "Over the sub-agent's whole run.", control: .number(unit: "tokens", range: u32),
             store: .config("agents.max_tokens"), defaultValue: 300_000, applies: .now),
+        SettingRow(
+            "agents.turn_max_tokens", .advanced, group: subAgents,
+            label: "Most input tokens per turn",
+            detail: "Over all the sub-agents one message starts.",
+            control: .number(unit: "tokens", range: u32), store: .config("agents.turn_max_tokens"),
+            defaultValue: 1_000_000, applies: .now),
+        SettingRow(
+            "agents.turn_timeout_secs", .advanced, group: subAgents, label: "Time limit per turn",
+            detail: "For all the sub-agents one message starts. Time spent waiting for you is not "
+                + "counted.",
+            control: .number(unit: "s", range: 0...86_400),
+            store: .config("agents.turn_timeout_secs"), defaultValue: 1800, applies: .now),
+        SettingRow(
+            "agents.turn_max_cost_usd", .advanced, group: subAgents, label: "Most cost per turn",
+            detail: "For all the sub-agents one message starts, on a model paid per token.",
+            control: .number(unit: "$", range: 0...1000),
+            store: .config("agents.turn_max_cost_usd"), defaultValue: 0, applies: .now),
         SettingRow(
             "agents.tools", .advanced, group: subAgents, label: "Tools",
             detail: "The built-in tools a sub-agent gets.", control: .names,

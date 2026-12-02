@@ -1831,6 +1831,8 @@ the transcript carry no plan count (5.20).
 
 One line under the composer, `status_line` high, as wide as the column, side padding 6,
 `small` type. Left: what the session is doing. Right: speeds, cost, and the context meter.
+While the turn's sub-agents are live, the left side counts them (5.27, "3 sub-agents
+working · 1 waiting for you").
 
 **Left side.**
 
@@ -2087,8 +2089,11 @@ opens it.
 | failed, and the turn went on | `cross` 12 in `error_quiet` | its detail ("exit 101") in `text_muted` |
 | denied or stopped | `dash`, `text_muted` | "denied" or "stopped" |
 
-A tool row is waiting for approval when its cell is still streaming and the session's
-first pending item is an approval. A finished row's glyph cross-fades with a 1.15 to 1 pop
+A tool row is waiting for approval when its cell is still streaming and a pending
+approval names its call (`group::tool_state` takes the whole queue: a sub-agent's request
+carries its `task` call, so two sub-agents waiting are two waiting rows and the others keep
+running). A sub-agent's work is a step titled "Sub-agent · {task}", and adjacent `task`
+calls are one step, "3 sub-agents", with a line each (5.27). A finished row's glyph cross-fades with a 1.15 to 1 pop
 (3.8 #10).
 
 **Card** (a trace row opened). A `raised` surface (3.7), radius `r.md`.
@@ -2154,7 +2159,11 @@ pops.
 - **Header**, 40 high, side padding 12: the `shield` icon in `warning`; the question in
   `subheading` and `text_strong`, with the path or command in the mono font; at the right
   the line counts for an edit, and a warning badge "2 more waiting" when the queue is
-  longer. The question is built from the request's title: `edit X` gives "Allow edit to
+  longer. The badge is a button, "Next request": it shows the next request without
+  answering this one; with focus on the card `]` shows the next and `[` the one before.
+  The card draws `AppState::current_pending` (the request stepped to while it still
+  waits, else the oldest). A sub-agent's request says "From the sub-agent: {task}" above
+  the header, a link that shows that sub-agent in the Agents tab. The question is built from the request's title: `edit X` gives "Allow edit to
   X?", `write X` "Allow writing X?", `bash …` "Allow this command?", `fetch …` "Allow
   fetching from host?", anything else "Allow title?".
 - **Risk**, one strip per entry of `risk`: fill `warning_soft`, padding 8 x 12, an `alert`
@@ -2569,6 +2578,72 @@ with `QLThumbnailGenerator`. None in low-memory mode (`low_memory.thumbnails`).
 **Names** are in 8.3 ("{file name}, attachment", "Remove {file name}", "Attachments",
 "{file name} needs a choice"); the parity outline is `outline-attach.txt`.
 
+### 5.27 Sub-agents
+
+The words are `low_view::agents` and `low_view::words`; `tests/fixtures/ui/agents.json` and
+the sub-agent cases of `steps.json` hold them for both apps. "sub-agent" is the thing, in
+every sentence, row and count; "Agents" is the place (the tab, the terminal's screen, "Show
+agents", `/agents`). Every mark is a still picture: the status line's indicator stays the
+one thing that moves (3.8).
+
+**The chip** (`agents::chip`), in the header after the Allow everything chip: the `Chip`
+component (5.8), 20 high, side padding 6, `r.xs`, a 12 pt glyph, 4 to the label, `small`,
+tabular; hit area `hit_min`. It shows only while the turn has sub-agents and leaves when
+the turn ends.
+
+| State | Variant | Glyph | Label | Compact (below 640) | Value |
+|---|---|---|---|---|---|
+| Live, nobody waits | `accent` | `ring_dot` `accent` | "3 sub-agents", "1 sub-agent" | "3" | "3 working", "4 working, 2 queued" |
+| One waits for the user | `warn` | `diamond_filled` `warning` | "3 sub-agents · 1 waiting" | "3" | "2 working, 1 waiting for you" |
+| All ended | `quiet` | `check` `success_quiet` | "3 sub-agents" | "3" | "3 done" |
+| All ended, one failed | `quiet` | `cross` `error_quiet` | "3 sub-agents · 1 failed" | "3" | "2 done, 1 failed" |
+| All ended, one stopped | `quiet` | `dash` `text_muted` | "3 sub-agents · 1 stopped" | "3" | "2 done, 1 stopped" |
+
+Click, Enter or Space shows the Agents tab (opening the inspector); when Agents already
+shows, it closes the inspector, as the Review chip does. Tooltip: the value, the time and
+the keycap. It appears with opacity and `pill_scale` in `base_ms`, leaves in `fast_ms`; a
+new figure cross-fades; a new state pops its glyph (`pop_scale`); the reduced tier changes
+at once; it never schedules a frame.
+
+**The transcript** (5.20). One sub-agent is a step "Sub-agent · Find where tokens are
+made": live, its newest steps as trace rows (`trace_live_rows`); done, meta "12 steps · 48K
+tok · 0:32", opened, a card with the report and a 28-high foot "Report · 2 lines", "Show in
+Agents", "Open log". Adjacent `task` calls are one step, "3 sub-agents", with one line each
+always shown while live; ended, "36 steps · 142K tok · 1:12" or "1 done · 1 failed · 1
+stopped · 1:12", the batch's own wall time. A sub-agent's line is a trace row whose name is
+the task in `ui`, then details (`NodeWords::row_details`): "queued", "grep Token:: src ·
+0:42", "waiting to retry · 0:08", "waiting for approval", "12 steps · 48K tok · 32.0 s",
+"failed · the provider limited requests", "stopped · step limit of 25". Its menu: "Show in
+Agents", "Stop this sub-agent" (while live), "Open log", "Copy report". A sub-agent step
+never folds into "Explored". A `task` cell from before sub-agents had nodes draws as
+"Sub-agent · {task}" with its summary's details.
+
+**The status line** (5.18, `agents::status_words`), while the turn's sub-agents are live:
+
+| Live | Glyph | Text | Then |
+|---|---|---|---|
+| Several working | working indicator | "3 sub-agents working" | "· 0:42" |
+| Working and queued | working indicator | "4 sub-agents working" | "· 2 queued · 0:42" |
+| Some wait to retry | working indicator | "2 sub-agents working" | "· 2 waiting to retry · 1:05" |
+| All wait to retry | working indicator | "3 sub-agents waiting to retry" | "· 0:08" |
+| One working | working indicator | "1 sub-agent working" | "· grep parse src · 0:12" |
+| Some wait for the user | `diamond_filled` `warning` | "3 sub-agents working" | "· 1 waiting for you" |
+| Several, all wait for the user | `diamond_filled` `warning` | "2 sub-agents waiting for you" | "· 4 min" |
+| The only one waits | `diamond_filled` `warning` | "Waiting for your approval" | "· 4 min" |
+
+"working" counts those that run and wait for nothing. The time is the batch's. No clock
+runs while someone waits.
+
+**The sidebar.** The row's second line is the host's: "3 sub-agents working" (from
+`AgentCounts::working_words`, which the host and the views share); when one needs the user,
+"Needs approval · bash cargo test lexer" in `warning`. At the line's right end, the
+`agents` glyph at 12 in `accent` and the live count in `micro` `text_muted`, 3 between
+them (`AppEvent::Status.agents`); in compact density before the time. Spoken: "…, 3
+sub-agents working, …".
+
+**Approvals** (5.21) queue in the order asked, each naming its sub-agent; "for this session"
+answers the other sub-agents' matching requests at once.
+
 ## 6. Screens
 
 Each screen lists its layout, its content, its states and what the user can do. Mockups:
@@ -2670,7 +2745,7 @@ A folder dropped on the sidebar becomes a project (7.4).
 #### 6.1.2 Header
 
 ```
-[=]  api-server  >  Fix flaky parser test          [ Rich | Terminal ]  [Review 4]  [|=]  [...]
+[=]  api-server  >  Fix flaky parser test   [3 sub-agents]  [ Rich | Terminal ]  [Review 4]  [|=]  [...]
 ```
 
 Height `header`, side padding 8, 8 between groups, 4 between the controls at the right.
@@ -2700,6 +2775,7 @@ On macOS the band is the window's toolbar (52):
 | Project | `ui`, `text_muted`. | Click: a menu with "New session here", "Show in the file manager", "Copy path". |
 | Separator | `chevron_right` at 12, `text_disabled`. | |
 | Session title | `ui_strong`, `text_strong`, cut with an ellipsis; "New session" until the session has a title. | Double click, or Enter with focus on it: rename in place (a small field; Enter saves, Esc cancels). |
+| Sub-agents chip | Shown only while the turn has sub-agents, after the Allow everything chip: "3 sub-agents", "3 sub-agents · 1 waiting" (5.27). | Opens the inspector on Agents; closes it when it is already there (the Review chip's rule). ⇧⌘G, Ctrl+Shift+G |
 | View switch | Segmented control: "Rich" (`chat`), "Terminal" (`terminal`). | F2 (6.2) |
 | Review chip | Shown when the session has changed files: "Review 4" (the number of files) in `small` at weight 500, neutral, in a ghost button `control` high. No coloured counts in the chrome: "+50 −8" is in its tooltip ("4 files, 50 added, 8 removed"). | Opens the inspector on Review; closes it when it is already there. Mod+Shift+D |
 | Inspector toggle | Icon button `inspector`; pressed look while open. | ⌥⌘B, Ctrl+Shift+B |
@@ -2733,8 +2809,10 @@ there are any. The "Jump to latest" pill floats 12 above the dock.
 #### 6.1.5 Inspector
 
 Four tabs: **Review** (badge: number of changed files), **Plan** (badge: "3/5"),
-**Context**, **Model**. Each is in the palette; Review also has its own key (Mod+Shift+D,
-7.1). The inspector's width and tab are remembered; its tab content cross-fades
+**Context**, **Model**, and a fifth, **Agents** (6.1.6), in a session that has had a
+sub-agent. Each is in the palette; Review also has its own key (Mod+Shift+D, 7.1), and
+Agents its own (Mod+Shift+G). The tab bar shows icons only below
+`inspector_icon_tabs_below` or when the labels with their badges do not fit it. The inspector's width and tab are remembered; its tab content cross-fades
 (`fast_ms`) and its width moves on `smooth` (3.8).
 
 **Review.** What this session did to files, measured from each file's content before the
@@ -3073,6 +3151,91 @@ Usage") are ghost buttons of the same shape.
   2026", when `Status.price` is there); started; folder; session id (mono, with a small
   `copy` button). Ghost buttons "Copy resume command" and "Open in Usage" (this session's
   drill-down, 6.13).
+
+#### 6.1.6 The Agents tab
+
+A session's sub-agents (docs: the plan for parallel sub-agents, 4.3), last of the
+inspector's tabs so no tab moves. It is there in a session that has had a sub-agent, from
+the first one on, and when the user asks for it (Mod+Shift+G, "Show agents" in the palette,
+`/agents`). Label "Agents", icon `agents`; while a sub-agent is live a 6 pt dot in `accent`
+follows the label, 6 after it. A window that remembers Agents shows Review in a session
+without the tab.
+
+```
+┌ ◉ Fix flaky parser test                 2 working · 1 waiting · 1 queued ┐  head 40
+│ ▾ Turn 6                                                          0:42  │
+│ ├─● Find where tokens are made                                    0:42  │  agent_row 44
+│ │    grep Token:: src · 18.2K tok                                       │
+│ ├─◆ Check the lexer tests                                         0:40  │  (selected)
+│ │  ├ ✓ glob tests/**/*.rs                                     6 files   │  step rows 22
+│ │  └ ◆ bash cargo test lexer                       waiting for approval  │
+│ └─◷ Summarise the open issues                                           │
+│ ▸ Turn 4                                             2 sub-agents · 0:54 │
+├──────────────────────────────────────────────────────────────────────────┤
+│ ◆ Check the lexer tests                                                  │  detail
+│ [Needs approval · bash cargo test lexer]              [Review in chat]   │
+│ TASK  Run the lexer tests under tests/lexer.rs and say which fail…       │
+│ SO FAR  Status · Steps 2 of 25 · Input tokens 12.4K of 300K · Cost       │
+├──────────────────────────────────────────────────────────────────────────┤
+│ [Stop this sub-agent]                          [Show in chat] [Open log] │  foot 44
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+| Part | Size | Content |
+|---|---|---|
+| Head | 40 high, side padding 12, bottom `border_subtle` line | `ring_dot` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
+| Tree | its content's height, at most half the panel while a row is selected; scrolls | `low_view::agents::tree`: turn rows, sub-agent rows, step rows |
+| Detail | the rest; scrolls; top `border_subtle` line; padding 12 | `low_view::agents::detail` for the selected row; nothing selected: the tree takes the panel |
+| Foot | 44 high, side padding 12, top `border_subtle` line | "Stop this sub-agent" (soft, small, at the left, while live; no confirmation); "Show in chat" and "Open log" (ghost, small, at the right; "Open log"'s menu has "Reveal in Finder" and "Copy path") |
+
+**Rows.** Indent `layout.agents_indent` (20) a level. The trunk is a `stroke.hairline`
+`border_subtle` line 16 from the tree's left edge, each sub-agent's elbow 8 long, its steps
+on a second line 20 further in, drawn from each row's `rails` and `last`. Rows have radius
+`r.sm` and the `hover` layer; the selected one the `selected` layer and a 2 pt `accent`
+rail at its left edge; the focus ring 1 pt inside.
+
+| Row | Height | Anatomy |
+|---|---|---|
+| Turn | `row` | Chevron 12 in `text_disabled`; "Turn 6" in `small_strong` `text_muted`; at the right in `micro`: live, the batch's time; ended, "3 sub-agents · 1:12". The newest turn with sub-agents is open, the others closed. |
+| Sub-agent | `size.agent_row` (44 [28]) | Glyph 12 in a 16 column on the elbow; the task in `ui` (selected: `ui_medium` `text_strong`); its time at the right in `micro`, tabular; line 2 in `small` `quiet`, `NodeWords::doing` ("grep Token:: src · 18.2K tok"); a chevron once it has a step. Compact: one line, line 2 in the tooltip. |
+| Step | the trace row's 22 [20] | As 5.20's trace rows: glyph column 16, the verb in `code_small` 600 `tool`, the argument in `code_small` `quiet`, details in `small` `text_muted` |
+| Earlier | 22 [20] | "Show 9 earlier steps" in `small` `accent`, above the newest `limits.agent_steps_shown` (8) |
+
+Glyphs are still pictures: queued `clock` `text_muted`; running `ring_dot` `accent` (a step:
+`spinner`); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
+`error_quiet`; stopped or denied `dash` `text_muted`. What the user opened stays open for the
+session; nothing else opens by itself.
+
+**Detail of a sub-agent**, in order: its glyph and task in `ui_strong`; when it waits, a
+`warning_soft` strip, radius `r.sm`, padding 8, "Needs approval · bash cargo test lexer"
+and a small soft button "Review in chat" (brings that request to the front of the card's
+queue and scrolls to it); "Task" (head in `micro` `text_muted`), the prompt in `small` at
+most `limits.agent_task_lines` (6) lines, then "Show all"; "Report" once it ended, plain
+text, at most `limits.agent_report_lines` (12) lines; "So far" while live, "In all" after:
+fact rows 22 high ("Status", "Stopped by", "Steps" "2 of 25", "Input tokens" "12.4K of
+300K", "Output tokens", "Cost": "$0.006", "$0.006 +", "ChatGPT plan", "no price", "—");
+a failure as "Failed: " and its first lines in `small` `text`, no red fill. **Detail of a
+step**: its title in `code_small` 600, "Sub-agent" and "Step" ("10 of 12 · 0.1 s") as fact
+rows, "Result" in a sentence.
+
+**States.** No sub-agent yet: the `agents` icon at 20 in `text_disabled`, "No sub-agents
+yet", "When LOW hands part of a task to sub-agents, they appear here." Not offered: "Sub-
+agents are off for this model" / "A model on this computer answers one request at a time,
+so LOW does not offer it sub-agents." with "Open Settings"; or "Sub-agents are turned off" /
+"Turn them on in Settings › Advanced › Sub-agents." A finished sub-agent's steps not in
+memory are read from its log off the UI thread (`session.agent`), a skeleton row after 150
+ms; a log that is gone reads "Its steps are not shown: this sub-agent's log was removed.
+Its report is in the chat." In a narrow window the tab opens in the drawer, and "Show in
+chat" closes the drawer first.
+
+**Keys** (one Tab stop for the tree): ↑ ↓ move; → opens or goes to the first child; ←
+closes or goes to the parent; Home, End; Enter or Space opens and closes; with a sub-agent
+selected `S` stops it, `C` shows it in the chat, `L` opens its log. Tab reaches the detail
+and its buttons. **Motion**: a row's glyph changing state cross-fades with the `pop_scale`
+pop in `fast_ms`; opening a row turns its chevron and reveals its children by height and
+opacity (`base_ms`); the detail cross-fades in `fast_ms`; the tab's dot fades in `fast_ms`;
+times change once a second only while the turn runs. With nothing live nothing asks for a
+frame. The outline is `outline-agents.txt`, on the fixture screen `Screen::Agents`.
 
 ### 6.2 Terminal view
 
@@ -4326,7 +4489,9 @@ preview").
 
 The terminal's own Settings, Model manager and Usage, in one full screen (`crates/low-tui`
 `settings/`, its pages in `low_view::app::terminal`). It runs the apps' reducer
-(`AppModel`), rows (`ROWS`, and the 20 rows of `ROWS_TERMINAL` no app has yet) and words
+(`AppModel`), rows (`ROWS`, and the 24 rows of `ROWS_TERMINAL` no app has yet; Advanced ›
+Sub-agents has "Run at once", "Most input tokens per turn", "Time limit per turn" and "Most
+cost per turn" beside the older four) and words
 (`low_view::words`), and its effects through `low_fx::Executor` on a host: in `low`, the
 embedded host that shares the session's local models hub, MCP servers and file store and
 starts the first time Settings opens; in `low settings`, one of its own. docs/tui.md
@@ -4419,6 +4584,7 @@ program sees them.
 | `view.sidebar` Show or hide the sidebar | ⌘B | Ctrl+B | G |
 | `view.inspector` Show or hide the inspector | ⌥⌘B | Ctrl+Shift+B | G |
 | `inspector.changes` Open the Review tab | ⇧⌘D | Ctrl+Shift+D | G |
+| `view.agents` Show agents: the Agents tab; again, closes the inspector (6.1.6). The terminal: Ctrl+G and `/agents` open its Agents screen. | ⇧⌘G | Ctrl+Shift+G | G |
 | `session.switcher` Most recent sessions | ⌃Tab, ⌃⇧Tab | Ctrl+Tab, Ctrl+Shift+Tab | G |
 | `session.goto_n` Session 1 to 9 in the sidebar | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 | G |
 | `session.prev`, `session.next` Session above, below | ⇧⌘[, ⇧⌘] | Ctrl+PageUp, Ctrl+PageDown | G |
@@ -4674,6 +4840,9 @@ The numbers are in `[limits]` of the token file.
   in a table cell, "ChatGPT plan" without an API price); "Local" for a model on this
   computer or a local server. The plan's API price is never added to a cost.
 - Percentages are whole numbers.
+- "sub-agent" is the thing ("3 sub-agents working", "Stop this sub-agent"); "Agents" is
+  the place (the tab, "Show agents"). A limit in a row: "step limit of 25", "token limit of
+  300K", "the turn's token limit of 1M", "the turn's time limit of 30 min".
 
 ## 8. Accessibility
 
@@ -4827,6 +4996,14 @@ Braces mark the parts that vary.
 | The preview sheet's buttons | button | Previous; Next; Open in the default app; Close preview | |
 | The Context tab's files, and each row | list; button | Files in context; {file name} | the row's: "PDF, 12 pages, sent as text, 9.1K tokens" |
 | A file reference's popover | dialog | {file name}, page {n} | |
+| The header's sub-agents chip (5.27) | button | Sub-agents | "2 working, 1 waiting for you" |
+| The inspector's Agents tab, and its panel (6.1.6) | tab; tab-panel | Agents | "live" while one is live |
+| The Agents tab's tree | list | Sub-agents | |
+| A sub-agent's row in the tree, its line in the transcript | row; button | Sub-agent: {task} | "waiting for approval, 12.4K tokens, 0:40"; expanded or collapsed |
+| A batch's step in the transcript | button | {n} sub-agents | its meta, as spoken |
+| A turn's row in the tree | row | Turn {n} | "3 sub-agents, 0:42"; expanded or collapsed |
+| The Agents tab's foot, a sub-agent row's menu | button | Stop this sub-agent; Show in chat; Show in Agents; Open log | |
+| The approval card's queue badge (5.21) | button | Next request | "2 more waiting" |
 
 **The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
 
@@ -5486,7 +5663,7 @@ the end of Wave 4.
 
 | Where | Words |
 |---|---|
-| A sub-agent that hit a limit | Its result ends with one marker: "[stopped: step limit of {n}]", "[stopped: time limit of {s} s]", "[stopped: token limit of {n}]" or "[stopped: interrupted by the user]". |
+| A sub-agent that hit a limit | Its result ends with one marker: "[stopped: step limit of {n}]", "[stopped: time limit of {s} s]", "[stopped: token limit of {n}]" or "[stopped: interrupted by the user]". With parallel sub-agents also "[stopped: this turn's sub-agents reached their token limit of {n}]" (time, cost) and "[stopped by the user: do not start it again unless asked]"; one never started says "This sub-agent was not started: …" (`subagent::Limit`). |
 | An approval asked by a sub-agent | The approval card's question starts with "From the sub-agent: ", then the sub-agent's task. |
 | An MCP server that changed its tools | Notice: "server `{name}` changed its tools; this session uses the new list after /compact or /clear". Shown once per change. |
 | Settings › MCP servers, card states | "Ready", "Needs trust", "Turned off". Controls are named "Enabled", "Key for {server}", "Tools ({n})", "Refresh tools", "Set key…", "Remove key", "Show log" / "Hide log"; on macOS also "Project". |

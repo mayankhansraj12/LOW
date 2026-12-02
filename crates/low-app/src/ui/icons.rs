@@ -1,4 +1,4 @@
-//! The 62 icons and the 13 status and to-do glyphs, drawn from the path data of the tokens
+//! The 63 icons and the 14 status and to-do glyphs, drawn from the path data of the tokens
 //! (ui-spec.md 3.9). No icon font and no image is shipped.
 //!
 //! Each path is flattened once per process, cubics with
@@ -41,7 +41,7 @@ macro_rules! marks {
 
 marks!(
     /// An icon of the set (`[icons.<name>]`, a 16 x 16 grid).
-    Icon, 62, {
+    Icon, 63, {
         Sidebar => "sidebar",
         Inspector => "inspector",
         Plus => "plus",
@@ -104,12 +104,13 @@ marks!(
         Fork => "fork",
         Skill => "skill",
         Globe => "globe",
+        Agents => "agents",
     }
 );
 
 marks!(
     /// A status or to-do glyph (`[glyphs.<name>]`, a 12 x 12 grid).
-    Glyph, 13, {
+    Glyph, 14, {
         RingDot => "ring_dot",
         HalfRing => "half_ring",
         DiamondFilled => "diamond_filled",
@@ -123,6 +124,7 @@ marks!(
         TodoProgress => "todo_progress",
         Spinner => "spinner",
         Wrap => "wrap",
+        Agents => "agents",
     }
 );
 

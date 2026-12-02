@@ -1095,7 +1095,7 @@ impl Transcript {
         let grouped: Vec<RowKind> = match steps {
             // A sub-agent's step is its `task` row, as a row of its own (with the reasoning
             // before it): the row already says what it does and shows its newest step.
-            ToolSteps::Grouped => group::steps(cells, state.pending.front(), state.busy)
+            ToolSteps::Grouped => group::steps(cells, &state.agents, &state.pending, state.busy)
                 .into_iter()
                 .flat_map(|r| match r {
                     StepRow::Cell(i) => vec![RowKind::Cell(i)],
@@ -1438,7 +1438,7 @@ impl Transcript {
 
     fn tool_open(&self, i: usize, state: &AppState, steps: ToolSteps) -> tool::Open {
         let c = &state.cells[i];
-        let st = tool::state_of(c, state.pending.front());
+        let st = tool::state_of(c, &state.pending);
         let user = self
             .blocks
             .open
@@ -1465,8 +1465,7 @@ impl Transcript {
             None => {
                 let loud = st.cells.iter().any(|&i| {
                     state.cells[i].kind == CellKind::Tool
-                        && tool::state_of(&state.cells[i], state.pending.front())
-                            == ToolState::Failed
+                        && tool::state_of(&state.cells[i], &state.pending) == ToolState::Failed
                         && tool::failure_is_loud(i, state)
                 });
                 if loud { st.cells.clone() } else { Vec::new() }
@@ -2488,7 +2487,7 @@ fn allowed(state: &AppState, call: &str) -> bool {
         .find(|c| c.call.as_deref() == Some(call))
         .is_some_and(|c| {
             matches!(&state.phase, low_view::Phase::Tool(t) if *t == c.title)
-                || group::tool_state(c, state.pending.front()) == ToolState::Done
+                || group::tool_state(c, &state.pending) == ToolState::Done
         })
 }
 
@@ -2574,7 +2573,7 @@ fn tool_paint(
     id: Id,
 ) -> Option<tool::CardOutcome> {
     let cell: &Cell = &state.cells[i];
-    let st = tool::state_of(cell, state.pending.front());
+    let st = tool::state_of(cell, &state.pending);
     let details = match st {
         ToolState::Running => {
             let since = blocks.started.get(&i).copied().unwrap_or(now);

@@ -62,6 +62,10 @@ pub enum Broad {
     Wide,
 }
 
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -525,6 +529,9 @@ pub enum AppEvent {
         /// changed`, the error's first line). Left out when there is nothing to add.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// Live sub-agents of the running turn, for the sidebar's marker. Left out when 0.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        agents: u32,
     },
     Titled {
         id: SessionId,
@@ -1098,6 +1105,7 @@ mod tests {
             id: SessionId("s1".into()),
             status: SessionStatus::NeedsApproval,
             detail: Some("edit tests/parser.rs".into()),
+            agents: 0,
         };
         let s = serde_json::to_string(&e).unwrap();
         assert_eq!(
@@ -1114,9 +1122,24 @@ mod tests {
             id: SessionId("s1".into()),
             status: SessionStatus::Idle,
             detail: None,
+            agents: 0,
         };
         assert_eq!(serde_json::to_string(&e).unwrap(), bare);
         assert_eq!(serde_json::from_str::<AppEvent>(bare).unwrap(), e);
+
+        // Live sub-agents ride along for the sidebar's marker.
+        let e = AppEvent::Status {
+            id: SessionId("s1".into()),
+            status: SessionStatus::Running,
+            detail: Some("3 sub-agents working".into()),
+            agents: 3,
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"status","data":{"id":"s1","status":"running","detail":"3 sub-agents working","agents":3}}"#
+        );
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
     }
 
     #[test]

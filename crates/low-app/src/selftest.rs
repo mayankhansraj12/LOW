@@ -902,7 +902,8 @@ impl Screens {
                 | Case::Review
                 | Case::Launch
                 | Case::Attach
-                | Case::AttachDrop,
+                | Case::AttachDrop
+                | Case::Agents,
                 0,
             ) => {
                 if !on_workspace {
@@ -995,7 +996,8 @@ impl Screens {
                 }
                 ready.then_some(true)
             }
-            (Case::Workspace, _) => {
+            // Until the Agents tab is drawn (PA-EGUI2), the workspace stands in.
+            (Case::Workspace | Case::Agents, _) => {
                 shell.view(&first)?.focus_composer(ctx);
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }

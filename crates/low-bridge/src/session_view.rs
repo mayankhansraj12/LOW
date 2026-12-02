@@ -1418,6 +1418,7 @@ mod tests {
 
     fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
         Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,
@@ -1495,6 +1496,7 @@ mod tests {
         );
         a.shown.notes = vec![0];
         a.shown.tools = vec![low_types::CallSummary {
+            agent: None,
             call: "c1".into(),
             summary: low_types::ToolSummary {
                 ok: true,

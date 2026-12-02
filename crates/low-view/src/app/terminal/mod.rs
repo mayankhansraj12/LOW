@@ -339,9 +339,13 @@ const ADVANCED: &[Group] = &[
         &[
             "agents.enabled",
             "agents.local",
+            "agents.parallel",
             "agents.max_steps",
             "agents.timeout_secs",
             "agents.max_tokens",
+            "agents.turn_max_tokens",
+            "agents.turn_timeout_secs",
+            "agents.turn_max_cost_usd",
             "agents.tools",
         ],
     ),

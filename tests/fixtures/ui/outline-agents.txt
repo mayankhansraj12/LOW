@@ -1,0 +1,22 @@
+# The Agents tab of the inspector (plan-parallel-agents 4.12), on the fixture screen
+# Screen::Agents: the session "Fix flaky parser test" in the middle of a batch of four in
+# turn 6, the second sub-agent selected and open, turn 4's two sub-agents closed. The tab
+# panel alone, as outline-plan.txt and outline-review.txt are. Written by hand in the seam
+# (PA-S); paused in outline-paused.txt until PA-EGUI2 and PA-MACU draw it.
+tab-panel Agents
+  heading Fix flaky parser test
+  list Sub-agents
+    row Turn 6
+    row Sub-agent: Find where tokens are made
+    row Sub-agent: Check the lexer tests
+      row glob tests/**/*.rs
+      row read tests/lexer.rs:1-150
+      row bash cargo test lexer
+    row Sub-agent: Read the parser docs
+    row Sub-agent: Summarise the open issues
+    row Turn 4
+  group Sub-agent: Check the lexer tests
+    button Review in chat
+    button Stop this sub-agent
+    button Show in chat
+    button Open log

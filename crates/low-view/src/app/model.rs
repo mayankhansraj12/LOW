@@ -178,6 +178,11 @@ pub struct SessionFacts {
     /// Something was said in it: a message, a turn, a command the user ran. A draft is a
     /// session from then on.
     pub talked: bool,
+    /// The running turn's sub-agents, for the header's chip ([`crate::agents::chip`]);
+    /// all zero when no turn runs or it has none.
+    pub agents: low_types::AgentCounts,
+    /// The session has had a sub-agent: its inspector has the Agents tab.
+    pub has_agents: bool,
 }
 
 impl SessionFacts {
@@ -201,6 +206,12 @@ impl SessionFacts {
                             .as_deref()
                             .is_some_and(|k| k.starts_with("user-shell-"))
                 }),
+            agents: if state.busy {
+                state.agents.counts(state.turn())
+            } else {
+                low_types::AgentCounts::default()
+            },
+            has_agents: !state.agents.is_empty(),
         }
     }
 
@@ -292,6 +303,9 @@ pub struct AppModel {
     pub statuses: HashMap<SessionId, SessionStatus>,
     /// The host's words for each status ([`low_types::AppEvent::Status`]'s `detail`).
     pub details: HashMap<SessionId, String>,
+    /// Live sub-agents of each session's running turn, for the sidebar's marker
+    /// ([`low_types::AppEvent::Status`]'s `agents`); a session with none is not in it.
+    pub agents: HashMap<SessionId, u32>,
     /// Unix seconds of each open session's last change of state.
     pub activity: HashMap<SessionId, i64>,
     /// Open sessions, in the order they were opened (the Ctrl+Tab order).
@@ -394,6 +408,7 @@ impl AppModel {
             elsewhere: HashMap::new(),
             statuses: HashMap::new(),
             details: HashMap::new(),
+            agents: HashMap::new(),
             activity: HashMap::new(),
             open: Vec::new(),
             active: None,

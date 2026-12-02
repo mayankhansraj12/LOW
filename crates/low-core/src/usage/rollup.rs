@@ -448,6 +448,7 @@ mod tests {
 
     pub(crate) fn record(day: &str, seq: u32, session: &str) -> UsageRecord {
         UsageRecord {
+            agent: None,
             at_ms: 1_796_116_512_345 + i64::from(seq),
             day: day.into(),
             session: Some(SessionId(session.into())),

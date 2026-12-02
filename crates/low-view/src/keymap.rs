@@ -383,6 +383,8 @@ actions! {
         mac ["cmd+alt+b"], other ["ctrl+shift+b"];
     InspectorChanges => "inspector.changes", "Open the Review tab", General, true,
         mac ["cmd+shift+d"], other ["ctrl+shift+d"];
+    ShowAgents => "view.agents", "Show agents", General, true,
+        mac ["cmd+shift+g"], other ["ctrl+shift+g"];
     Switcher => "session.switcher", "Most recent sessions", General, true,
         mac ["ctrl+tab", "ctrl+shift+tab"], other ["ctrl+tab", "ctrl+shift+tab"];
     GotoSession => "session.goto_n", "Session 1 to 9 in the sidebar", General, true,
@@ -724,6 +726,13 @@ mod tests {
                 true,
                 &["cmd+shift+d"],
                 &["ctrl+shift+d"],
+            ),
+            (
+                "view.agents",
+                General,
+                true,
+                &["cmd+shift+g"],
+                &["ctrl+shift+g"],
             ),
             (
                 "session.switcher",

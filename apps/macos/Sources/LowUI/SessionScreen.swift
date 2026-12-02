@@ -150,8 +150,11 @@ public struct SessionInspector: ViewModifier {
             content.inspector(isPresented: shown) {
                 Group {
                     if drawn == session.id {
-                        InspectorView(model: session.inspector, approvals: session.approvals)
-                            .id(session.id)
+                        InspectorView(
+                            model: session.inspector, approvals: session.approvals,
+                            agents: session.agents
+                        )
+                        .id(session.id)
                     } else {
                         look.color(.background)
                     }

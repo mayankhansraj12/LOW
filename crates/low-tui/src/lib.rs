@@ -1069,6 +1069,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,

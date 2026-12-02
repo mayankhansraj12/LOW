@@ -69,8 +69,11 @@ impl Open {
 /// The state a tool row shows: [`group::tool_state`], except that a command that exited
 /// with a code other than 0 is failed (ui-spec.md 5.20: `exit 101 · 3.2 s` in `error`),
 /// though the engine hands its output to the model as a result rather than an error.
-pub fn state_of(cell: &Cell, first_pending: Option<&low_types::Pending>) -> ToolState {
-    let st = group::tool_state(cell, first_pending);
+pub fn state_of(
+    cell: &Cell,
+    pending: &std::collections::VecDeque<low_types::Pending>,
+) -> ToolState {
+    let st = group::tool_state(cell, pending);
     let exited = |d: &str| {
         d.strip_prefix("exit ")
             .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
@@ -907,6 +910,7 @@ pub(crate) mod tests {
 
     pub(crate) fn snapshot() -> low_types::Snapshot {
         low_types::Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,

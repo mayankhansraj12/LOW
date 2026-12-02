@@ -64,6 +64,7 @@ fn days_ago(n: i64) -> String {
 
 fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> UsageRecord {
     UsageRecord {
+        agent: None,
         at_ms: low_core::usage::now_ms() - 1000 + i64::from(seq),
         day: day.into(),
         session: Some(SessionId("20261129-0915-k3f9aq".into())),

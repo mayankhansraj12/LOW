@@ -125,6 +125,9 @@ pub enum UiAction {
     /// The review chip and Mod+Shift+D: the inspector on Review, or closed when it is
     /// already there.
     ShowReview,
+    /// The sub-agents chip, Mod+Shift+G, the palette's "Show agents", `/agents`: the
+    /// inspector on Agents, or closed when it is already there (the Review chip's rule).
+    ShowAgents,
     InspectorTab(InspectorTab),
     /// Show the inspector on a tab (the plan strip, the context meter).
     ShowInspector(InspectorTab),

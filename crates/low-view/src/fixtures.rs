@@ -48,6 +48,11 @@ pub enum Screen {
     /// and a tray with a ready image and a PDF that needs a choice ([`attach_tray`]). Not
     /// in [`Screen::ALL`] until its outline is proved (`outline-paused.txt`).
     Attach,
+    /// The Agents tab (the plan for parallel sub-agents, 4.12): the workspace's session in
+    /// the middle of a batch of four, with one finished turn before it, the inspector on
+    /// Agents. Not in [`Screen::ALL`] until its outline is proved (`outline-agents.txt`).
+    /// Seam (PA-S): the workspace's session until PA-VIEW gives it its sub-agents.
+    Agents,
 }
 
 impl Screen {
@@ -69,6 +74,7 @@ impl Screen {
             Screen::Models => "models",
             Screen::Palette => "palette",
             Screen::Attach => "attach",
+            Screen::Agents => "agents",
         }
     }
 
@@ -76,9 +82,11 @@ impl Screen {
     /// (the panes docked at this width, 4.5).
     pub fn size(self) -> (f32, f32) {
         match self {
-            Screen::Workspace | Screen::Terminal | Screen::Palette | Screen::Attach => {
-                (1440.0, 932.0)
-            }
+            Screen::Workspace
+            | Screen::Terminal
+            | Screen::Palette
+            | Screen::Attach
+            | Screen::Agents => (1440.0, 932.0),
             Screen::Models => (1440.0, 960.0),
             Screen::Onboarding | Screen::SettingsProviders => (1200.0, 772.0),
         }
@@ -88,7 +96,11 @@ impl Screen {
     pub fn has_session(self) -> bool {
         matches!(
             self,
-            Screen::Workspace | Screen::Terminal | Screen::Palette | Screen::Attach
+            Screen::Workspace
+                | Screen::Terminal
+                | Screen::Palette
+                | Screen::Attach
+                | Screen::Agents
         )
     }
 }
@@ -461,6 +473,7 @@ pub fn keys() -> Vec<KeyRow> {
 /// on the local model, asking before edits, medium effort.
 pub fn session_snapshot() -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,
@@ -1235,6 +1248,7 @@ pub fn screen(screen: Screen) -> ScreenState {
     for s in states {
         clock(&mut m, s.meta.updated);
         m.apply(AppAction::Host(AppEvent::Status {
+            agents: 0,
             id: s.meta.id,
             status: s.status,
             detail: s.detail.map(str::to_string),
@@ -1283,9 +1297,15 @@ pub fn screen(screen: Screen) -> ScreenState {
             id: id.clone(),
             facts: crate::app::SessionFacts::of(&state),
         });
-        // The attach screen's inspector is closed (outline-attach.txt).
-        if screen != Screen::Attach {
-            m.apply(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
+        // The attach screen's inspector is closed (outline-attach.txt); the agents
+        // screen's is on Agents.
+        let tab = match screen {
+            Screen::Attach => None,
+            Screen::Agents => Some(InspectorTab::Agents),
+            _ => Some(InspectorTab::Review),
+        };
+        if let Some(tab) = tab {
+            m.apply(AppAction::Ui(UiAction::ShowInspector(tab)));
         }
         if screen == Screen::Terminal {
             m.apply(AppAction::Ui(UiAction::SetView {

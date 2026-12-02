@@ -63,8 +63,10 @@ mod terminal_a {
             "local": {"server_binary": "/opt/llama/llama-server", "keep_alive": "always",
                       "idle_minutes": 0, "port": 8080, "gpu_headroom_mib": 2048},
             "anthropic": {"fallbacks": "off"},
-            "agents": {"enabled": false, "local": true, "max_steps": 40, "timeout_secs": 60,
-                       "max_tokens": 0, "tools": ["read", "grep"]},
+            "agents": {"enabled": false, "local": true, "parallel": 2, "max_steps": 40,
+                       "timeout_secs": 60, "max_tokens": 0, "turn_max_tokens": 0,
+                       "turn_timeout_secs": 600, "turn_max_cost_usd": 2,
+                       "tools": ["read", "grep"]},
             "skills": {"disabled": ["sql-style"]},
         })
     }

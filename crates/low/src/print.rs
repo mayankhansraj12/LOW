@@ -60,6 +60,7 @@ fn plain_record(
     let rate = rate.filter(|_| cost_usd.is_some());
     let at_ms = low_core::usage::now_ms();
     let r = UsageRecord {
+        agent: None,
         at_ms,
         day: low_core::usage::day_of(at_ms),
         session: None,

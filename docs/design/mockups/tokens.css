@@ -305,6 +305,7 @@ html:has(#mono:target) {
   --h-file-tile: 48px;
   --h-file-well: 40px;
   --h-file-card: 56px;
+  --h-agent-row: 44px;
   --w-sidebar: 264px;
   --w-inspector: 360px;
   --w-column: 760px;

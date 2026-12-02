@@ -45,10 +45,24 @@ pub enum InspectorTab {
     Plan,
     Context,
     Model,
+    /// A session's sub-agents (the plan for parallel sub-agents, 4.3): the tab is there
+    /// only in a session that has had one, or when the user asks for it; a window that
+    /// remembers it shows Review in a session without it.
+    Agents,
 }
 
 impl InspectorTab {
+    /// The tabs every session has, in order.
     pub const ALL: [InspectorTab; 4] = [Self::Review, Self::Plan, Self::Context, Self::Model];
+    /// Every tab, in order, for a session with sub-agents: Agents is last, so no tab
+    /// moves.
+    pub const WITH_AGENTS: [InspectorTab; 5] = [
+        Self::Review,
+        Self::Plan,
+        Self::Context,
+        Self::Model,
+        Self::Agents,
+    ];
 }
 
 /// The inspector pane. It is closed until a session first changes a file or makes a plan;

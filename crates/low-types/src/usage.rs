@@ -259,6 +259,9 @@ pub struct UsageRecord {
     /// A sub-agent's requests: the session that ran `task`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<SessionId>,
+    /// A sub-agent's requests: its task's description, which tells it from its siblings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// The session's folder; left out when empty (a benchmark).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,
@@ -335,6 +338,7 @@ mod tests {
 
     fn record() -> UsageRecord {
         UsageRecord {
+            agent: None,
             at_ms: 1_796_116_512_345,
             day: "2026-11-29".into(),
             session: Some(SessionId("20261129-0915-k3f9aq".into())),

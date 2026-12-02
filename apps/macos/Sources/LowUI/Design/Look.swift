@@ -74,7 +74,7 @@ public struct Look: Hashable, Sendable {
             reviewSummary: h(s.reviewSummary), reviewIndexRow: h(s.reviewIndexRow),
             reviewFile: h(s.reviewFile), reviewHunk: h(s.reviewHunk), reviewSend: h(s.reviewSend),
             settingsRow: h(s.settingsRow), fileTile: h(s.fileTile), fileWell: h(s.fileWell),
-            fileCard: h(s.fileCard))
+            fileCard: h(s.fileCard), agentRow: h(s.agentRow))
     }
 
     /// A length that grows with the text (a control's height, an icon), at a text scale.

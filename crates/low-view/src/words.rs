@@ -236,6 +236,90 @@ words! { SHARED:
     BACK_TO_USAGE = "‹ Usage";
     REQUESTS = "Requests";
     NO_USAGE = "No usage yet";
+    // Sub-agents (the plan for parallel sub-agents, 4.13): "sub-agent" is the thing,
+    // "Agents" the place. `{n}`, `{m}`, `{task}`, `{why}`, `{limit}`, `{title}`,
+    // `{tokens}`, `{money}` are filled.
+    AGENTS = "Agents";
+    AGENTS_SHOW = "Show agents";
+    SUB_AGENT_ONE = "1 sub-agent";
+    SUB_AGENT_MANY = "{n} sub-agents";
+    SUB_AGENT_TITLE = "Sub-agent · {task}";
+    SUB_AGENT_NAME = "Sub-agent: {task}";
+    /// [`low_types::AgentCounts::working_words`] says these; a test pins them to it.
+    AGENTS_WORKING_ONE = "1 sub-agent working";
+    AGENTS_WORKING_MANY = "{n} sub-agents working";
+    AGENTS_WAITING_YOU = "{n} waiting for you";
+    AGENTS_ALL_WAITING = "{n} sub-agents waiting for you";
+    AGENTS_ALL_RETRYING = "{n} sub-agents waiting to retry";
+    AGENTS_QUEUED = "{n} queued";
+    AGENTS_RETRYING = "{n} waiting to retry";
+    AGENTS_WORKING_N = "{n} working";
+    AGENTS_DONE_N = "{n} done";
+    AGENTS_CHIP_WAITING = "{n} waiting";
+    AGENTS_CHIP_FAILED = "{n} failed";
+    AGENTS_CHIP_STOPPED = "{n} stopped";
+    AGENTS_IN_TURNS = "{n} sub-agents in {m} turns";
+    AGENTS_IN_ONE_TURN = "{n} sub-agents in 1 turn";
+    AGENT_IN_ONE_TURN = "1 sub-agent in 1 turn";
+    TURN_N = "Turn {n}";
+    AGENT_QUEUED = "queued";
+    AGENT_QUEUED_LONG = "queued · starts when one ends";
+    AGENT_WAITING = "waiting for approval";
+    AGENT_RETRY = "waiting to retry";
+    AGENT_RETRY_LINE = "Waiting to retry";
+    AGENT_MODEL = "Waiting for the model";
+    AGENT_THINKING = "Thinking";
+    AGENT_WRITING = "Writing";
+    AGENT_COMPACTING = "Compacting";
+    AGENT_BASH_TURN = "Waiting for a command to finish";
+    AGENT_FAILED = "failed · {why}";
+    AGENT_STOPPED = "stopped";
+    AGENT_STOPPED_BY = "stopped · {limit}";
+    AGENT_NOT_STARTED = "not started · {why}";
+    LIMIT_STEPS = "step limit of {n}";
+    LIMIT_TIME = "time limit of {n} s";
+    LIMIT_TOKENS = "token limit of {n}";
+    LIMIT_TURN_TOKENS = "the turn's token limit of {n}";
+    LIMIT_TURN_TIME = "the turn's time limit of {n}";
+    LIMIT_TURN_COST = "the turn's cost limit of {money}";
+    LIMIT_TURN = "stopped with the turn";
+    LIMIT_USAGE = "the plan's usage limit";
+    LIMIT_TOO_MANY = "more than {n} in one step";
+    AGENT_STEPS_TOK = "{n} steps · {tokens} tok";
+    AGENT_STEP_TOK = "1 step · {tokens} tok";
+    AGENTS_DONE_MIX = "{a} done · {b} failed · {c} stopped";
+    EARLIER_STEPS = "Show {n} earlier steps";
+    EARLIER_STEP = "Show 1 earlier step";
+    TASK = "Task";
+    REPORT = "Report";
+    SO_FAR = "So far";
+    IN_ALL = "In all";
+    FACT_STATUS = "Status";
+    FACT_STOPPED_BY = "Stopped by";
+    FACT_STEPS = "Steps";
+    FACT_INPUT = "Input tokens";
+    FACT_OUTPUT = "Output tokens";
+    FACT_COST = "Cost";
+    N_OF_M = "{n} of {m}";
+    NEEDS_APPROVAL_FOR = "Needs approval · {title}";
+    REVIEW_IN_CHAT = "Review in chat";
+    STOP_AGENT = "Stop this sub-agent";
+    SHOW_IN_CHAT = "Show in chat";
+    OPEN_LOG = "Open log";
+    SHOW_IN_AGENTS = "Show in Agents";
+    COPY_REPORT = "Copy report";
+    NEXT_REQUEST = "Next request";
+    AGENTS_EMPTY = "No sub-agents yet";
+    AGENTS_EMPTY_LINE = "When LOW hands part of a task to sub-agents, they appear here.";
+    AGENTS_OFF_MODEL = "Sub-agents are off for this model";
+    AGENTS_OFF_MODEL_LINE = "A model on this computer answers one request at a time, so LOW does not offer it sub-agents.";
+    AGENTS_OFF = "Sub-agents are turned off";
+    AGENTS_OFF_LINE = "Turn them on in Settings › Advanced › Sub-agents.";
+    AGENT_LOG_GONE = "Its steps are not shown: this sub-agent's log was removed. Its report is in the chat.";
+    AGENT_STOPPED_SAID = "Stopped {task}.";
+    TUI_AGENTS_HINT = "ctrl+g agents";
+    TUI_MORE_WAITING = "{n} more waiting · tab shows the next";
+    TUI_AGENTS_SMALL = "Make the terminal larger for Agents (40 × 10 at least).";
 }
 
 // ---------------------------------------------------------------------------------------
@@ -543,6 +627,13 @@ words! { NEW:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The host and the views say the same: `low_types` makes the sidebar's words.
+    #[test]
+    fn the_working_words_are_low_types_own() {
+        assert_eq!(AGENTS_WORKING_ONE, low_types::AGENTS_WORKING_ONE);
+        assert_eq!(AGENTS_WORKING_MANY, low_types::AGENTS_WORKING_MANY);
+    }
 
     #[test]
     fn templates_fill_and_names_are_unique() {

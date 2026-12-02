@@ -3,12 +3,14 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The inspector's four tabs (ui-spec 6.1.5).
+/// The inspector's tabs (ui-spec 6.1.5): four in every session, and Agents (6.1.6), last,
+/// in a session that has had a sub-agent or when the user asks for it.
 public enum InspectorTab: String, CaseIterable, Codable, Hashable, Sendable {
     case changes
     case plan
     case context
     case model
+    case agents
 }
 
 /// The diff of a changed file in the Review tab.
@@ -397,7 +399,7 @@ public enum DiffLoad: Equatable, Sendable {
             loadKey()
             loadOverview()
         case .context: loadContextFiles()
-        case .plan: break
+        case .plan, .agents: break
         }
     }
 

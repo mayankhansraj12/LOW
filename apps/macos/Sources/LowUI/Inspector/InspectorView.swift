@@ -12,15 +12,20 @@ public struct InspectorView: View {
     /// The session's approvals: in plan mode the Plan tab offers the plan card's two
     /// approve buttons while a plan waits.
     let approvals: ApprovalsModel?
+    /// The session's sub-agents, for the Agents tab (PA-MACU draws it).
+    let agents: AgentsModel?
     @State private var width = Tokens.Layout.inspectorDefault
     /// The session whose inspector is on screen: the view stays when another session is
     /// selected, so the models are told in turn.
     @State private var shown: InspectorModel?
     @Environment(\.look) private var look
 
-    public init(model: InspectorModel, approvals: ApprovalsModel? = nil) {
+    public init(
+        model: InspectorModel, approvals: ApprovalsModel? = nil, agents: AgentsModel? = nil
+    ) {
         self.model = model
         self.approvals = approvals
+        self.agents = agents
     }
 
     /// The tabs and their badges (8.3: "Changes, Plan, Context, Model"; the badge as
@@ -45,6 +50,7 @@ public struct InspectorView: View {
         case .plan: A11y.plan
         case .context: A11y.context
         case .model: A11y.model
+        case .agents: A11y.agents
         }
     }
 
@@ -77,6 +83,8 @@ public struct InspectorView: View {
                     case .plan: PlanPanel(model: model, approvals: approvals)
                     case .context: ContextPanel(model: model)
                     case .model: ModelPanel(model: model)
+                    // Seam (PA-S): the Agents panel is PA-MACU's.
+                    case .agents: Color.clear
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

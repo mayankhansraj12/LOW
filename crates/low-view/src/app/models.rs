@@ -3016,6 +3016,7 @@ mod tests {
         use low_types::AppEvent;
         let (mut m, a, b) = queue_rig();
         m.apply(AppAction::Host(AppEvent::Status {
+            agents: 0,
             id: a.clone(),
             status: SessionStatus::NeedsApproval,
             detail: None,

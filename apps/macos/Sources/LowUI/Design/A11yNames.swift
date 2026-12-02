@@ -345,6 +345,24 @@ public enum A11y {
     public static let fileRowTemplate = "{file name}"
     /// A file reference's popover (a dialog): "report.pdf, page 3".
     public static let filePageTemplate = "{file name}, page {n}"
+    /// Sub-agents (ui-spec 5.27, 6.1.6): the header's chip, and the Agents tab's tree.
+    public static let subAgents = "Sub-agents"
+    /// The inspector's Agents tab and its panel.
+    public static let agents = "Agents"
+    /// A sub-agent's row in the tree, its line in the transcript: "Sub-agent: Find the
+    /// parser".
+    public static let subAgentTemplate = "Sub-agent: {task}"
+    /// A batch's step in the transcript: "3 sub-agents".
+    public static let nSubAgentsTemplate = "{n} sub-agents"
+    /// A turn's row in the tree: "Turn 6".
+    public static let turnTemplate = "Turn {n}"
+    /// The Agents tab's foot, a sub-agent row's menu.
+    public static let stopThisSubAgent = "Stop this sub-agent"
+    public static let showInChat = "Show in chat"
+    public static let showInAgents = "Show in Agents"
+    public static let openLog = "Open log"
+    /// The approval card's queue badge.
+    public static let nextRequest = "Next request"
 
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
@@ -379,7 +397,8 @@ public enum A11y {
         attachFiles, attachments, fileTileTemplate, fileImageTemplate, removeFileTemplate,
         moreImagesTemplate, moreFilesTemplate, needsAChoiceTemplate, previewOfTemplate, previous,
         next, openInTheDefaultApp, closePreview, filesInContext, fileRowTemplate,
-        filePageTemplate,
+        filePageTemplate, subAgents, agents, subAgentTemplate, nSubAgentsTemplate, turnTemplate,
+        stopThisSubAgent, showInChat, showInAgents, openLog, nextRequest,
     ]
 
     /// A project row: "api-server, project".

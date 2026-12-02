@@ -454,6 +454,17 @@ public struct WindowState: Codable, Hashable, Sendable {
         }
     }
 
+    /// The sub-agents chip and ⇧⌘G (ui-spec 6.1.6): open the inspector on Agents; close it
+    /// when it is already there, as the changes chip does.
+    public func toggleAgents(for session: SessionID?) {
+        if inspectorOpen && tab(for: session) == .agents {
+            setInspector(false)
+        } else {
+            setTab(.agents, for: session)
+            setInspector(true)
+        }
+    }
+
     /// What the session on screen has: the inspector opens by itself once, on Changes or
     /// Plan, the first time a session changes a file or makes a plan (4.4).
     public func noteActivity(session: SessionID, changes: Bool, plan: Bool) {

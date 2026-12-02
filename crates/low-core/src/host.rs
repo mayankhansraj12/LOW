@@ -1177,7 +1177,12 @@ impl Host {
             }
         }
         for (id, status, detail) in changed {
-            self.emit(AppEvent::Status { id, status, detail });
+            self.emit(AppEvent::Status {
+                agents: 0,
+                id,
+                status,
+                detail,
+            });
         }
     }
 
@@ -1780,6 +1785,7 @@ impl Host {
         };
         if cleared {
             self.emit(AppEvent::Status {
+                agents: 0,
                 id: id.clone(),
                 status: SessionStatus::Idle,
                 detail: None,
@@ -2308,6 +2314,7 @@ impl Host {
                 };
                 if let Some((status, detail)) = changed {
                     host.emit(AppEvent::Status {
+                        agents: 0,
                         id: id.clone(),
                         status,
                         detail,
@@ -3836,6 +3843,7 @@ mod tests {
         assert_eq!(
             rx.try_recv().ok(),
             Some(AppEvent::Status {
+                agents: 0,
                 id: s.id.clone(),
                 status: SessionStatus::Idle,
                 detail: None,

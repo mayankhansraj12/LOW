@@ -381,6 +381,7 @@ pub(crate) fn invoke(m: &mut AppModel, a: Action) -> Vec<Effect> {
         Action::ViewSidebar => reduce::ui(m, UiAction::ToggleSidebar),
         Action::ViewInspector => reduce::ui(m, UiAction::ToggleInspector),
         Action::InspectorChanges => reduce::ui(m, UiAction::ShowReview),
+        Action::ShowAgents => reduce::ui(m, UiAction::ShowAgents),
         Action::ViewTerminal => reduce::ui(m, UiAction::ToggleView),
         Action::Models => reduce::ui(m, UiAction::OpenModels(ModelsView::Library)),
         Action::Usage => reduce::ui(
@@ -555,6 +556,7 @@ pub(crate) mod fixture {
         host(
             m,
             AppEvent::Status {
+                agents: 0,
                 id: sid(id),
                 status,
                 detail: detail.map(str::to_string),

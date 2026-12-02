@@ -1124,6 +1124,7 @@ fn status(m: &mut AppModel, id: &str, status: SessionStatus, detail: Option<&str
         utc_offset: 0,
     });
     m.apply(AppAction::Host(AppEvent::Status {
+        agents: 0,
         id: sid(id),
         status,
         detail: detail.map(str::to_string),

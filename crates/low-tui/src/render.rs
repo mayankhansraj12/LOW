@@ -276,14 +276,15 @@ impl Place {
 /// Ctrl+O shows wherever it is.
 pub fn places(
     cells: &[Cell],
-    first_pending: Option<&Pending>,
+    agents: &low_view::agents::AgentTree,
+    pending: &std::collections::VecDeque<Pending>,
     busy: bool,
     todos: &[low_types::Todo],
 ) -> Vec<Place> {
     let chip = group::todo_chip(todos);
     let mut out = vec![Place::OWN; cells.len()];
     let mut after_step = false;
-    for row in group::steps(cells, first_pending, busy) {
+    for row in group::steps(cells, agents, pending, busy) {
         let step = match row {
             StepRow::Cell(_) => {
                 after_step = false;
@@ -297,7 +298,7 @@ pub fn places(
             out[i].body = if shown.contains(&i) || cells[i].expanded {
                 Body::Trace {
                     waiting: cells[i].kind == CellKind::Tool
-                        && group::tool_state(&cells[i], first_pending) == ToolState::Waiting,
+                        && group::tool_state(&cells[i], pending) == ToolState::Waiting,
                 }
             } else {
                 Body::Hidden
@@ -405,7 +406,7 @@ fn trace_tool(
         output_lines(cell, width, pal, RAIL_OUT, out);
         return;
     }
-    let state = match group::tool_state(cell, None) {
+    let state = match group::tool_state(cell, &Default::default()) {
         ToolState::Running if waiting => ToolState::Waiting,
         state => state,
     };
@@ -2514,6 +2515,7 @@ mod tests {
     fn the_usage_report_is_cut_at_the_width_not_wrapped() {
         let body = "Usage, 23 to 29 Nov 2026 · all projects        prices as of 2026-11-29\nModel                     Requests   Read   Written   Cost\nclaude-opus-5-5                289   3.3M       52K   $2.45\nTotal                          412   5.9M      185K   $2.45 · 12 requests have no price";
         let snap = low_types::Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,
@@ -2615,6 +2617,7 @@ mod tests {
         };
         use ratatui::{Terminal, backend::TestBackend};
         let snap = Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,

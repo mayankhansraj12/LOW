@@ -25,9 +25,10 @@ pub const SCREENS: [&str; 7] = [
 ];
 
 /// Outlines of a page or a panel rather than a mockup screen: the Usage page
-/// (`outline-usage.txt`), and the workspace's Plan and Review tabs (`outline-plan.txt`,
-/// `outline-review.txt`: the tab panel alone).
-pub const PAGES: [&str; 3] = ["usage", "plan", "review"];
+/// (`outline-usage.txt`), the workspace's Plan and Review tabs (`outline-plan.txt`,
+/// `outline-review.txt`: the tab panel alone), and the Agents tab of the fixture screen
+/// `Screen::Agents` (`outline-agents.txt`, the plan for parallel sub-agents 4.12).
+pub const PAGES: [&str; 4] = ["usage", "plan", "review", "agents"];
 
 /// `tests/fixtures/ui/outline-paused.txt`: the outlines under construction, whose files
 /// hold a target the apps do not draw yet (plan-finish FS-8).

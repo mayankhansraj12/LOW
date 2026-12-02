@@ -58,6 +58,7 @@ fn peek() -> FileChangeSummary {
 
 fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

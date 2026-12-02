@@ -943,6 +943,7 @@ mod tests {
         };
         let mut cfg = Config::default();
         let provider = |kind, base_url: Option<&str>| ProviderConfig {
+            parallel: None,
             web_search: None,
             body_encoding: Default::default(),
             hide: Vec::new(),

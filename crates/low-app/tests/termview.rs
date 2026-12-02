@@ -35,6 +35,7 @@ impl Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,
@@ -629,6 +630,7 @@ fn fixture(platform: Platform) -> AppModel {
         model: "mock/demo".into(),
     }));
     m.apply(AppAction::Host(low_types::AppEvent::Status {
+        agents: 0,
         id: SessionId("s2".into()),
         status: SessionStatus::NeedsApproval,
         detail: None,

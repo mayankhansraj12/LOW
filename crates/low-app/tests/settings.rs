@@ -765,6 +765,30 @@ fn every_row_writes_its_key_and_value() {
         ),
         (
             Section::Advanced,
+            "agents.parallel",
+            vec![Number("Run at once", "2")],
+            c("agents.parallel", json!(2)),
+        ),
+        (
+            Section::Advanced,
+            "agents.turn_max_tokens",
+            vec![Number("Most input tokens per turn", "500000")],
+            c("agents.turn_max_tokens", json!(500000)),
+        ),
+        (
+            Section::Advanced,
+            "agents.turn_timeout_secs",
+            vec![Number("Time limit per turn", "600")],
+            c("agents.turn_timeout_secs", json!(600)),
+        ),
+        (
+            Section::Advanced,
+            "agents.turn_max_cost_usd",
+            vec![Number("Most cost per turn", "2")],
+            c("agents.turn_max_cost_usd", json!(2)),
+        ),
+        (
+            Section::Advanced,
             "agents.tools",
             vec![Add("New entry for Tools", "ls")],
             c(

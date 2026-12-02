@@ -338,6 +338,12 @@ pub enum Activity<'a> {
     ApprovalLent,
     /// The model sums up the conversation for a new epoch, whatever phase that is in.
     Compacting,
+    /// The turn's sub-agents are live (the plan for parallel sub-agents, 4.5): how many
+    /// are in each state, and the newest step of the one working when one is.
+    Agents {
+        counts: low_types::AgentCounts,
+        step: Option<&'a str>,
+    },
 }
 
 impl<'a> Activity<'a> {
@@ -663,6 +669,34 @@ pub fn status_line(activity: Activity<'_>, elapsed_secs: f64) -> StatusLine {
             false,
         ),
         Activity::Compacting => line(spin, "Compacting".into(), clock, true),
+        Activity::Agents { counts, step } => {
+            let waits = counts.waiting > 0;
+            let glyph = if waits {
+                Some(LineGlyph::Approval)
+            } else {
+                spin
+            };
+            let (text, then) = crate::agents::status_words(&counts, step).unwrap_or_else(|| {
+                (
+                    counts.working_words().unwrap_or_else(|| "Waiting".into()),
+                    String::new(),
+                )
+            });
+            let mut detail = if then.is_empty() {
+                String::new()
+            } else {
+                format!(" · {then}")
+            };
+            if waits {
+                // No clock while someone waits; a wait for the only one says how long.
+                if counts.live() == counts.waiting {
+                    detail += &format!(" · {}", waited(elapsed_secs));
+                }
+            } else {
+                detail += &clock;
+            }
+            line(glyph, text, detail, !waits)
+        }
     }
 }
 
@@ -2015,6 +2049,7 @@ mod tests {
         use low_types::{ModelRef, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot};
         AppState::new(
             &Snapshot {
+                agents: Vec::new(),
                 inputs: None,
                 profile: None,
                 vision: None,

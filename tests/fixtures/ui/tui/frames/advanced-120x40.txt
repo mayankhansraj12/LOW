@@ -14,10 +14,14 @@
   Projects              │ Sub-agents                                               │ c          Copy
   Desktop app           │   Let the model start sub-agents                 [x] on  │
 ▌ Advanced              │   Also for local models                         [ ] off  │
-  About                 │   Most steps                                         25  │
- ────────────────────── │   Time limit                                      900 s  │
-  Model manager         │   Most input tokens                       300000 tokens  │
-  Usage                 │   Tools                                                  │
+  About                 │   Run at once                                         4  │
+ ────────────────────── │   Most steps                                         25  │
+  Model manager         │   Time limit                                      900 s  │
+  Usage                 │   Most input tokens                       300000 tokens  │
+                        │   Most input tokens per turn             1000000 tokens  │
+                        │   Time limit per turn                            1800 s  │
+                        │   Most cost per turn                           No limit  │
+                        │   Tools                                                  │
                         │     + Add a tool…                                        │
                         │                                                          │
                         │ Diagnostics                                              │
@@ -26,10 +30,6 @@
                         │                                                          │
                         │ Setup                                                    │
                         │   Setup                             ( Run setup again )  │
-                        │                                                          │
-                        │                                                          │
-                        │                                                          │
-                        │                                                          │
                         │                                                          │
                         │                                                          │
                         │                                                          │

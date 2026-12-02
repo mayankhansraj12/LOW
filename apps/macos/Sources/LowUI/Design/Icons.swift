@@ -66,6 +66,8 @@ public enum Icon: String, CaseIterable, Hashable, Sendable {
     case fork
     case skill
     case globe
+    /// The Agents tab, the sidebar's marker (ui-spec 6.1.6).
+    case agents
 
     /// The token entry: the SF Symbol and the path data.
     public var paths: IconPaths {
@@ -104,6 +106,8 @@ public enum Glyph: String, CaseIterable, Hashable, Sendable {
     case todoProgress = "todo_progress"
     /// A diff line continues on the next row (ui-spec 5.23).
     case wrap
+    /// The Agents tab's icon at 12: a node above two, joined (ui-spec 6.1.6).
+    case agents
 
     /// The token entry.
     public var paths: IconPaths {

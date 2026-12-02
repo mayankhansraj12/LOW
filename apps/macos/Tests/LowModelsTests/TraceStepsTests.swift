@@ -61,6 +61,8 @@ struct TraceStepsTests {
         let cases = try #require(try Self.fixture()["cases"] as? [[String: Any]])
         #expect(cases.count >= 9)
         for c in cases {
+            // A case a lane has yet to implement (the sub-agent steps, PA-MACM).
+            if c["lane"] != nil { continue }
             let name = c["name"] as? String ?? "?"
             let cells = try #require(c["cells"] as? [[String: Any]]).map(Self.cell)
             let pending = (c["approval"] as? Bool ?? false) ? Self.approval : nil

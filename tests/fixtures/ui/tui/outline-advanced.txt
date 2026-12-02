@@ -22,9 +22,13 @@ toggle Fall back to another Claude model after a refusal
 heading Sub-agents
 toggle Let the model start sub-agents
 toggle Also for local models
+text-field Run at once
 text-field Most steps
 text-field Time limit
 text-field Most input tokens
+text-field Most input tokens per turn
+text-field Time limit per turn
+text-field Most cost per turn
 text Tools
   button Add a tool…
 heading Diagnostics

@@ -3,10 +3,12 @@
 //! for approval (ui-spec.md, 5.20); which side panes a window of some width
 //! docks (4.5); how many terminal cells fit the chat area (6.2).
 
+use crate::agents::AgentTree;
 use crate::format;
 use crate::state::{Cell, CellKind};
 use crate::tokens::Tokens;
 use low_types::Pending;
+use std::collections::VecDeque;
 use std::ops::Range;
 
 // ---------------------------------------------------------------------------------------
@@ -44,9 +46,12 @@ pub enum ToolState {
 
 /// The state of a tool cell. A tool waits for approval when its cell is still streaming
 /// and the session's first pending request is an approval.
-pub fn tool_state(cell: &Cell, first_pending: Option<&Pending>) -> ToolState {
+///
+/// Seam (PA-S): takes the whole queue; PA-VIEW makes a row wait only when a pending
+/// request names its call.
+pub fn tool_state(cell: &Cell, pending: &VecDeque<Pending>) -> ToolState {
     if cell.streaming {
-        return match first_pending {
+        return match pending.front() {
             Some(Pending::Approval(_)) => ToolState::Waiting,
             _ => ToolState::Running,
         };
@@ -65,6 +70,20 @@ pub fn tool_state(cell: &Cell, first_pending: Option<&Pending>) -> ToolState {
 
 /// The verb of a sub-agent's row (`task Find the parser`).
 pub const TASK: &str = "task";
+
+/// A finished `task` row's report: its output after the steps, which an empty line sets
+/// off, without the `sub-agent log: <path>` line that ends it. `None` while nothing
+/// follows the steps.
+pub fn task_report(cell: &Cell) -> Option<&str> {
+    let (_, rest) = cell.text.split_once("\n\n")?;
+    let rest = match rest.rfind("\nsub-agent log: ") {
+        Some(i) => &rest[..i],
+        None if rest.starts_with("sub-agent log: ") => "",
+        None => rest,
+    };
+    let rest = rest.trim_matches('\n');
+    (!rest.is_empty()).then_some(rest)
+}
 
 /// The newest step of a running `task` row: the last line of its output before the report,
 /// which is set off by an empty line (`grep parse src`). Lines that start with a space say
@@ -231,7 +250,7 @@ pub enum Row {
 /// `fetch`, each finished without error, is one group; so is such a run whose newest step
 /// still runs. A step that fails, is denied or waits for approval is not folded: it ends
 /// the group and gets its own row.
-pub fn rows(cells: &[Cell], first_pending: Option<&Pending>) -> Vec<Row> {
+pub fn rows(cells: &[Cell], pending: &VecDeque<Pending>) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut i = 0;
     while i < cells.len() {
@@ -242,7 +261,7 @@ pub fn rows(cells: &[Cell], first_pending: Option<&Pending>) -> Vec<Row> {
         let running = end > i
             && end < cells.len()
             && is_read_only(&cells[end])
-            && tool_state(&cells[end], first_pending) == ToolState::Running;
+            && tool_state(&cells[end], pending) == ToolState::Running;
         let end = end + usize::from(running);
         if end - i >= 2 {
             rows.push(Row::Group(ToolGroup::of(cells, i..end, running)));
@@ -328,6 +347,13 @@ pub struct Step {
     pub state: StepState,
     /// A sub-agent's step: one `task` call.
     pub task: bool,
+    /// The sub-agents of a step made of adjacent `task` calls ("3 sub-agents"); 0 when it
+    /// is not a sub-agent step. Seam (PA-S): always 0 until PA-VIEW groups batches.
+    pub agents: usize,
+    /// A finished sub-agent step's meta, made from its nodes ("12 steps · 48K tok · 0:32",
+    /// "1 done · 1 failed · 1 stopped · 1:12"): [`Step::meta`] says it once the step ended.
+    /// `None` for any other step. Seam (PA-S): always `None` until PA-VIEW.
+    pub agents_meta: Option<String>,
 }
 
 impl Step {
@@ -346,6 +372,9 @@ impl Step {
                 };
             }
             StepState::Done | StepState::Failed => {}
+        }
+        if let Some(m) = &self.agents_meta {
+            return m.clone();
         }
         let mut s = match self.actions {
             1 => "1 action".to_string(),
@@ -585,7 +614,13 @@ struct Gathering {
 ///   A finished step whose last call failed is failed.
 ///
 /// Computed once per change of cells (cache it by `AppState::generation`).
-pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec<StepRow> {
+pub fn steps(
+    cells: &[Cell],
+    agents: &AgentTree,
+    pending: &VecDeque<Pending>,
+    busy: bool,
+) -> Vec<StepRow> {
+    let _ = agents;
     let mut rows: Vec<StepRow> = Vec::new();
     let mut open: Option<Gathering> = None;
     // Reasoning not yet in a step.
@@ -601,7 +636,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
             alone.push(n);
             alone.sort_unstable();
             rows.extend(alone.into_iter().map(StepRow::Cell));
-        } else if let Some(step) = finish(cells, g, first_pending) {
+        } else if let Some(step) = finish(cells, g, pending) {
             rows.push(StepRow::Step(step));
         }
     };
@@ -677,7 +712,7 @@ pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec
 }
 
 /// A gathered step with its title, counts and state; `None` for text that got no call.
-fn finish(cells: &[Cell], g: Gathering, first_pending: Option<&Pending>) -> Option<Step> {
+fn finish(cells: &[Cell], g: Gathering, pending: &VecDeque<Pending>) -> Option<Step> {
     let calls: Vec<usize> = g
         .cells
         .iter()
@@ -709,7 +744,7 @@ fn finish(cells: &[Cell], g: Gathering, first_pending: Option<&Pending>) -> Opti
         .sum();
     let states: Vec<ToolState> = calls
         .iter()
-        .map(|&i| tool_state(&cells[i], first_pending))
+        .map(|&i| tool_state(&cells[i], pending))
         .collect();
     let streaming = g
         .narration
@@ -734,6 +769,8 @@ fn finish(cells: &[Cell], g: Gathering, first_pending: Option<&Pending>) -> Opti
         elapsed_ms,
         state,
         task: g.task,
+        agents: 0,
+        agents_meta: None,
     })
 }
 
@@ -870,6 +907,7 @@ mod tests {
 
     fn state() -> AppState {
         let snap = Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,
@@ -1031,7 +1069,12 @@ mod tests {
         ];
         for (steps, want) in cases {
             let cells = cells(steps);
-            assert_eq!(shape(&rows(&cells, None)), *want, "{:?}", titles(steps));
+            assert_eq!(
+                shape(&rows(&cells, &VecDeque::new())),
+                *want,
+                "{:?}",
+                titles(steps)
+            );
         }
     }
 
@@ -1046,8 +1089,14 @@ mod tests {
             ("fetch x.org", Outcome::Runs),
         ]);
         let pending = approval();
-        assert_eq!(shape(&rows(&cells, Some(&pending))), "c c");
-        assert_eq!(tool_state(&cells[1], Some(&pending)), ToolState::Waiting);
+        assert_eq!(
+            shape(&rows(&cells, &VecDeque::from([pending.clone()]))),
+            "c c"
+        );
+        assert_eq!(
+            tool_state(&cells[1], &VecDeque::from([pending.clone()])),
+            ToolState::Waiting
+        );
         assert_eq!(
             tool_details(&cells[1], ToolState::Waiting, 0.0),
             "waiting for approval"
@@ -1057,7 +1106,10 @@ mod tests {
             question: "?".into(),
             options: Vec::new(),
         });
-        assert_eq!(tool_state(&cells[1], Some(&ask)), ToolState::Running);
+        assert_eq!(
+            tool_state(&cells[1], &VecDeque::from([ask.clone()])),
+            ToolState::Running
+        );
     }
 
     #[test]
@@ -1072,7 +1124,7 @@ mod tests {
             ("read src/lexer.rs", Ok(1800)),
             ("read Cargo.toml", Ok(0)),
         ]);
-        let Row::Group(g) = &rows(&steps, None)[0] else {
+        let Row::Group(g) = &rows(&steps, &VecDeque::new())[0] else {
             panic!("a group")
         };
         assert_eq!((g.files, g.searches, g.pages, g.tokens), (4, 2, 0, 6300));
@@ -1083,7 +1135,7 @@ mod tests {
         assert_eq!(one.counts(), "1 search, 1 page");
 
         let running = cells(&[("read a.rs", Ok(5)), ("grep x", Ok(5)), ("read b.rs", Runs)]);
-        let Row::Group(g) = &rows(&running, None)[0] else {
+        let Row::Group(g) = &rows(&running, &VecDeque::new())[0] else {
             panic!("a group")
         };
         assert_eq!(g.argument(&running), "read b.rs");
@@ -1092,7 +1144,7 @@ mod tests {
     }
 
     fn cells_group(steps: &[(&str, Outcome)]) -> ToolGroup {
-        match rows(&cells(steps), None).remove(0) {
+        match rows(&cells(steps), &VecDeque::new()).remove(0) {
             Row::Group(g) => g,
             Row::Cell(_) => panic!("not a group"),
         }
@@ -1107,7 +1159,10 @@ mod tests {
             ("fetch x.org", Denied),
             ("bash sleep 9", Runs),
         ]);
-        let states: Vec<ToolState> = cells.iter().map(|c| tool_state(c, None)).collect();
+        let states: Vec<ToolState> = cells
+            .iter()
+            .map(|c| tool_state(c, &VecDeque::new()))
+            .collect();
         type S = ToolState;
         assert_eq!(states, [S::Done, S::Failed, S::Denied, S::Running]);
         assert_eq!(tool_details(&cells[0], S::Done, 0.0), "1.4K tok");
@@ -1116,7 +1171,7 @@ mod tests {
         assert_eq!(tool_details(&cells[3], S::Running, 3.4), "0:03");
         let mut stopped = cells[3].clone();
         stopped.streaming = false;
-        assert_eq!(tool_state(&stopped, None), S::Stopped);
+        assert_eq!(tool_state(&stopped, &VecDeque::new()), S::Stopped);
         assert_eq!(tool_details(&stopped, S::Stopped, 0.0), "stopped");
         assert_eq!(
             verb_and_argument("read  tests/parser.rs:1-150"),
@@ -1172,18 +1227,17 @@ mod tests {
         ask.call.id = "t1".into();
         ask.agent = Some("Find the parser".into());
         s.apply(&Event::ApprovalRequested(ask.clone()));
-        let first = s.pending.front().cloned();
-        assert_eq!(
-            tool_state(&s.cells[task], first.as_ref()),
-            ToolState::Waiting
-        );
+        assert_eq!(tool_state(&s.cells[task], &s.pending), ToolState::Waiting);
         s.apply(&Event::ApprovalDecided {
             request: ask.id,
             call: "t1".into(),
             allowed: true,
         });
         assert!(s.pending.is_empty());
-        assert_eq!(tool_state(&s.cells[task], None), ToolState::Running);
+        assert_eq!(
+            tool_state(&s.cells[task], &VecDeque::new()),
+            ToolState::Running
+        );
         out(&mut s, "read src/parse.rs\n");
         out(
             &mut s,
@@ -1227,7 +1281,7 @@ mod tests {
                 ..Default::default()
             },
         });
-        assert_eq!(shape(&rows(&s.cells, None)), "c c c c");
+        assert_eq!(shape(&rows(&s.cells, &VecDeque::new())), "c c c c");
         assert_eq!(
             verb_and_argument(&s.cells[task + 1].title),
             ("mcp", "github:search_issues")
@@ -1313,6 +1367,7 @@ mod tests {
         let mut c = Cell::new(kind, text("text"));
         c.title = text("title");
         c.label = v["label"].as_str().map(String::from);
+        c.call = v["call"].as_str().map(String::from);
         c.streaming = v["streaming"].as_bool().unwrap_or(false);
         c.elapsed_ms = v["elapsed_ms"].as_u64();
         c.summary = v.get("summary").map(|s| ToolSummary {
@@ -1346,30 +1401,59 @@ mod tests {
                 if s.task {
                     v["task"] = json!(true);
                 }
+                if s.agents > 0 {
+                    v["agents"] = json!(s.agents);
+                }
                 json!({ "step": v })
             }
         }
     }
 
-    /// `tests/fixtures/ui/steps.json`: every case's rows are what `steps` gives for its
-    /// cells. `LOW_BLESS=1` writes them.
-    #[test]
-    fn steps_json() {
+    /// A case's input: its cells, its sub-agents' nodes, its pending requests (`approval`:
+    /// the first is an approval; `pending`: approvals from these `task` calls), whether the
+    /// turn runs.
+    fn case_input(case: &serde_json::Value) -> (Vec<Cell>, AgentTree, VecDeque<Pending>, bool) {
+        let cells: Vec<Cell> = case["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(case_cell)
+            .collect();
+        let mut tree = AgentTree::default();
+        for n in case["agents"].as_array().into_iter().flatten() {
+            tree.put(serde_json::from_value(n.clone()).unwrap());
+        }
+        let mut pending: VecDeque<Pending> = VecDeque::new();
+        if case["approval"].as_bool().unwrap_or(false) {
+            pending.push_back(approval());
+        }
+        for (i, p) in case["pending"].as_array().into_iter().flatten().enumerate() {
+            let Pending::Approval(mut a) = approval() else {
+                unreachable!()
+            };
+            a.id = RequestId(10 + i as u64);
+            a.call.id = p["call"].as_str().unwrap().into();
+            a.agent = p["agent"].as_str().map(String::from);
+            pending.push_back(Pending::Approval(a));
+        }
+        let busy = case["busy"].as_bool().unwrap_or(false);
+        (cells, tree, pending, busy)
+    }
+
+    /// Checks the cases of `steps.json` that a lane has not yet implemented (`lane` names
+    /// it) when `lane`, else the others; `LOW_BLESS=1` writes the others' rows.
+    fn check_steps_json(lane: bool) {
         let path = steps_fixture_path();
         let mut doc: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let bless = std::env::var_os("LOW_BLESS").is_some();
+        let bless = !lane && std::env::var_os("LOW_BLESS").is_some();
         let mut wrong = Vec::new();
         for case in doc["cases"].as_array_mut().unwrap() {
-            let cells: Vec<Cell> = case["cells"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(case_cell)
-                .collect();
-            let pending = case["approval"].as_bool().unwrap_or(false).then(approval);
-            let busy = case["busy"].as_bool().unwrap_or(false);
-            let rows: Vec<serde_json::Value> = steps(&cells, pending.as_ref(), busy)
+            if case.get("lane").is_some() != lane {
+                continue;
+            }
+            let (cells, tree, pending, busy) = case_input(case);
+            let rows: Vec<serde_json::Value> = steps(&cells, &tree, &pending, busy)
                 .iter()
                 .map(row_json)
                 .collect();
@@ -1394,6 +1478,21 @@ mod tests {
         );
     }
 
+    /// `tests/fixtures/ui/steps.json`: every case's rows are what `steps` gives for its
+    /// cells. `LOW_BLESS=1` writes them.
+    #[test]
+    fn steps_json() {
+        check_steps_json(false);
+    }
+
+    /// The sub-agent cases of `steps.json` (the plan for parallel sub-agents, 6.3), written
+    /// by hand in the seam: PA-VIEW makes them pass, drops their `lane` and this test.
+    #[test]
+    #[ignore = "PA-VIEW"]
+    fn steps_json_sub_agents() {
+        check_steps_json(true);
+    }
+
     /// Design pass, 2.3: a step after the prose that narrates it does not repeat the
     /// prose's first sentence.
     #[test]
@@ -1409,7 +1508,7 @@ mod tests {
         .iter()
         .map(case_cell)
         .collect();
-        let rows = steps(&cells, None, false);
+        let rows = steps(&cells, &AgentTree::default(), &VecDeque::new(), false);
         let StepRow::Step(step) = &rows[1] else {
             panic!("{rows:?}")
         };
@@ -1429,16 +1528,16 @@ mod tests {
         .map(case_cell)
         .collect();
         assert!(matches!(
-            steps(&cells, None, false).as_slice(),
+            steps(&cells, &AgentTree::default(), &VecDeque::new(), false).as_slice(),
             [StepRow::Cell(0), StepRow::Cell(1)]
         ));
-        let live = steps(&cells[..1], None, true);
+        let live = steps(&cells[..1], &AgentTree::default(), &VecDeque::new(), true);
         assert!(
             matches!(live.as_slice(), [StepRow::Step(s)] if s.state == StepState::Live),
             "{live:?}"
         );
         assert!(matches!(
-            steps(&cells[..1], None, false).as_slice(),
+            steps(&cells[..1], &AgentTree::default(), &VecDeque::new(), false).as_slice(),
             [StepRow::Cell(0)]
         ));
     }
@@ -1485,6 +1584,8 @@ mod tests {
             elapsed_ms: 8000,
             state,
             task: false,
+            agents: 0,
+            agents_meta: None,
         };
         assert_eq!(step(StepState::Waiting).meta(Some((2, 5))), "waiting");
         assert_eq!(step(StepState::Live).meta(None), "live");

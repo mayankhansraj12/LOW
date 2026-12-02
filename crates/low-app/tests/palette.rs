@@ -116,6 +116,7 @@ fn app() -> App {
         }));
     }
     a.apply(AppAction::Host(AppEvent::Status {
+        agents: 0,
         id: sid("s2"),
         status: SessionStatus::Finished,
         detail: None,

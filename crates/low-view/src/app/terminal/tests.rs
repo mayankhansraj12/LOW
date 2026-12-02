@@ -56,7 +56,7 @@ fn state(page: Page) -> TerminalState {
 #[test]
 fn every_row_is_on_one_page_and_every_slot_is_a_row() {
     let all: Vec<&Row> = settings::ROWS.iter().chain(ROWS_TERMINAL).collect();
-    assert_eq!(ROWS_TERMINAL.len(), 20);
+    assert_eq!(ROWS_TERMINAL.len(), 24);
     for r in &all {
         let pages: Vec<Page> = NAV
             .iter()
@@ -78,7 +78,7 @@ fn every_row_is_on_one_page_and_every_slot_is_a_row() {
             }
         }
     }
-    // The 20 rows are keys of config.toml that no app had a control for. The apps take
+    // The 24 rows are keys of config.toml that no app had a control for. The apps take
     // all but three (owner decision Q2); those three are the terminal's own.
     let own = ["ui.frontend", "ui.mouse", "ui.intro"];
     for r in ROWS_TERMINAL {
@@ -495,7 +495,7 @@ fn row_json(r: &Row) -> Value {
     o
 }
 
-/// `tests/fixtures/ui/settings-terminal.json`: the navigation, every page's layout, the 20
+/// `tests/fixtures/ui/settings-terminal.json`: the navigation, every page's layout, the 24
 /// rows only the terminal has, where every row shows and when it applies, and the
 /// terminal's new words (plan-tui-settings 5.2).
 #[test]

@@ -46,6 +46,7 @@ impl OpSink for Recorder {
 
 fn snapshot(busy: bool) -> Snapshot {
     Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

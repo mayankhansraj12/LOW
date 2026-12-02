@@ -138,6 +138,7 @@ pub async fn measure(
 fn bench_record(id: &str, m: &Measured) -> UsageRecord {
     let at_ms = crate::usage::now_ms();
     UsageRecord {
+        agent: None,
         at_ms,
         day: crate::usage::day_of(at_ms),
         session: None,

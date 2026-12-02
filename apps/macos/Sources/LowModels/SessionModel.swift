@@ -48,6 +48,8 @@ public enum AttachState: Equatable, Sendable {
     public let status: StatusModel
     public let inspector: InspectorModel
     public let terminal: TerminalModel
+    /// The session's sub-agents (plan-parallel-agents 4.3).
+    public let agents: AgentsModel
     public var viewMode: ViewMode = .rich
     public internal(set) var title: String?
     public private(set) var cwd = ""
@@ -103,12 +105,13 @@ public enum AttachState: Equatable, Sendable {
         status = StatusModel(session: id, client: client, env: env)
         inspector = InspectorModel(session: id, client: client, env: env)
         terminal = TerminalModel(session: id, client: client, env: env)
+        agents = AgentsModel(session: id, client: client, env: env)
         connectParts()
     }
 
     /// Every part, in the order updates reach them.
     public var parts: [any SessionPart] {
-        [transcript, composer, approvals, status, inspector, terminal]
+        [transcript, composer, approvals, status, inspector, terminal, agents]
     }
 
     /// `session.attach`, then reset every part from the state it returns. The window

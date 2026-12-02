@@ -68,6 +68,9 @@ fn inspector_tab(t: InspectorTab) -> inspector::InspectorTab {
         InspectorTab::Plan => inspector::InspectorTab::Plan,
         InspectorTab::Context => inspector::InspectorTab::Context,
         InspectorTab::Model => inspector::InspectorTab::Model,
+        // Until the inspector draws the Agents tab (PA-EGUI2), Review stands in, as it does
+        // for a window that remembers Agents in a session without sub-agents.
+        InspectorTab::Agents => inspector::InspectorTab::Review,
     }
 }
 
@@ -1004,6 +1007,7 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         .map(|d| d.model.clone())
         .unwrap_or_default();
     let snapshot = low_types::Snapshot {
+        agents: Vec::new(),
         inputs: None,
         profile: None,
         vision: None,

@@ -131,9 +131,19 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                 m.statuses.insert(id.clone(), SessionStatus::Idle);
                 m.details.remove(&id);
             }
+            m.agents.remove(&id);
             notify::closed(m, &id)
         }
-        AppEvent::Status { id, status, detail } => {
+        AppEvent::Status {
+            id,
+            status,
+            detail,
+            agents,
+        } => {
+            match agents {
+                0 => m.agents.remove(&id),
+                n => m.agents.insert(id.clone(), n),
+            };
             let previous = m.status(&id);
             let shown = if status == SessionStatus::Finished && on_screen(m, &id) {
                 SessionStatus::Idle
@@ -264,6 +274,7 @@ fn leave_draft(m: &mut AppModel, keep: Option<&SessionId>) -> Vec<Effect> {
     m.open.retain(|o| o.id != id);
     m.statuses.remove(&id);
     m.details.remove(&id);
+    m.agents.remove(&id);
     m.facts.remove(&id);
     m.user_commands.remove(&id);
     m.views.remove(&id);
@@ -381,6 +392,7 @@ fn close(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
         .retain(|r| !matches!(r, OpenSession::Resume { id: x, .. } if *x == id));
     m.statuses.remove(&id);
     m.details.remove(&id);
+    m.agents.remove(&id);
     m.facts.remove(&id);
     m.user_commands.remove(&id);
     m.views.remove(&id);
@@ -549,6 +561,16 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
                 m.layout.set_shown(Pane::Inspector, false);
             } else {
                 m.layout.inspector.tab = InspectorTab::Review;
+                m.layout.set_shown(Pane::Inspector, true);
+            }
+            vec![Effect::SaveState]
+        }
+        UiAction::ShowAgents => {
+            m.layout.inspector.auto = false;
+            if m.inspector_shown() == Some(InspectorTab::Agents) {
+                m.layout.set_shown(Pane::Inspector, false);
+            } else {
+                m.layout.inspector.tab = InspectorTab::Agents;
                 m.layout.set_shown(Pane::Inspector, true);
             }
             vec![Effect::SaveState]
@@ -2079,6 +2101,7 @@ mod tests {
         let fx = host(
             &mut m,
             AppEvent::Status {
+                agents: 0,
                 id: sid("a1"),
                 status: SessionStatus::NeedsApproval,
                 detail: None,
@@ -2099,6 +2122,7 @@ mod tests {
         host(
             &mut m,
             AppEvent::Status {
+                agents: 0,
                 id: sid("a1"),
                 status: SessionStatus::Finished,
                 detail: None,
@@ -2117,6 +2141,7 @@ mod tests {
         host(
             &mut m,
             AppEvent::Status {
+                agents: 0,
                 id: sid("a1"),
                 status: SessionStatus::Finished,
                 detail: None,
@@ -2127,6 +2152,7 @@ mod tests {
         host(
             &mut m,
             AppEvent::Status {
+                agents: 0,
                 id: sid("b1"),
                 status: SessionStatus::Failed,
                 detail: None,
@@ -2136,6 +2162,7 @@ mod tests {
             host(
                 &mut m,
                 AppEvent::Status {
+                    agents: 0,
                     id: sid("b1"),
                     status: SessionStatus::Failed,
                     detail: None,
@@ -2233,6 +2260,7 @@ mod tests {
         host(
             m,
             AppEvent::Status {
+                agents: 0,
                 id: sid(id),
                 status,
                 detail: detail.map(str::to_string),
@@ -2394,6 +2422,20 @@ mod tests {
         assert_eq!(m.inspector_shown(), Some(InspectorTab::Review));
         ui(&mut m, UiAction::ToggleInspector);
         assert_eq!(m.inspector_shown(), None);
+        // The sub-agents chip keeps the Review chip's rule: it opens Agents, and closes
+        // the inspector when Agents is already showing.
+        ui(&mut m, UiAction::ShowAgents);
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Agents));
+        ui(&mut m, UiAction::ShowAgents);
+        assert_eq!(m.inspector_shown(), None);
+        ui(&mut m, UiAction::ShowInspector(InspectorTab::Plan));
+        ui(&mut m, UiAction::ShowAgents);
+        assert_eq!(
+            m.inspector_shown(),
+            Some(InspectorTab::Agents),
+            "from another tab"
+        );
+        ui(&mut m, UiAction::ToggleInspector);
         // Once the user closed it, a plan in a fresh session does not open it again.
         open(&mut m, "a", "a2");
         reduce(

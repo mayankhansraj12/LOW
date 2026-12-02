@@ -279,6 +279,11 @@ pub struct AppState {
     hosted: Vec<String>,
     /// The model's price, when one applies.
     pub price: Option<low_types::Rate>,
+    /// The session's sub-agents (the snapshot's, then `Event::Agent` and
+    /// `Event::AgentStep`).
+    pub agents: crate::agents::AgentTree,
+    /// The request the user stepped to with "Next request", while it still waits.
+    shown_pending: Option<low_types::RequestId>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -407,7 +412,15 @@ impl AppState {
             turn: 0,
             turn_calls: Vec::new(),
             hosted: Vec::new(),
+            agents: crate::agents::AgentTree::default(),
+            shown_pending: None,
         };
+        for a in &snap.agents {
+            s.agents.put(a.node.clone());
+            for step in &a.steps {
+                s.agents.step(&a.node.call, step.clone());
+            }
+        }
         for item in &snap.items {
             s.replay_item(item);
         }
@@ -1119,6 +1132,10 @@ impl AppState {
                 self.loaded = false;
             }
             Event::Problem(p) => self.problem = p.clone(),
+            Event::Agent(node) => self.agents.put(node.clone()),
+            Event::AgentStep { call, step } => self.agents.step(call, step.clone()),
+            // The engine's own wait, read by a parent from its sub-agents: their nodes say it.
+            Event::Held(_) => {}
             Event::ReasoningChanged { level } => self.reasoning = *level,
             Event::CompactionStarted(c) => {
                 self.compaction = Some(*c);
@@ -1290,6 +1307,51 @@ impl AppState {
         }
     }
 
+    /// The turn the cells reached (`Event::TurnStarted`); 0 before the first.
+    pub fn turn(&self) -> u32 {
+        self.turn
+    }
+
+    /// The request the approval card shows: the one the user stepped to while it still
+    /// waits, else the oldest.
+    pub fn current_pending(&self) -> Option<&Pending> {
+        let id = |p: &Pending| match p {
+            Pending::Approval(a) => a.id,
+            Pending::Ask(q) => q.id,
+        };
+        self.shown_pending
+            .and_then(|want| self.pending.iter().find(|p| id(p) == want))
+            .or_else(|| self.pending.front())
+    }
+
+    /// Show the next request in the queue (or the one before), without answering the one
+    /// shown. It wraps around.
+    pub fn step_pending(&mut self, forward: bool) {
+        let n = self.pending.len();
+        if n < 2 {
+            return;
+        }
+        let at = self
+            .current_pending()
+            .and_then(|c| self.pending.iter().position(|p| p == c))
+            .unwrap_or(0);
+        let next = if forward {
+            (at + 1) % n
+        } else {
+            (at + n - 1) % n
+        };
+        self.show_pending(match &self.pending[next] {
+            Pending::Approval(a) => a.id,
+            Pending::Ask(q) => q.id,
+        });
+    }
+
+    /// Show this request on the card ("Review in chat").
+    pub fn show_pending(&mut self, request: low_types::RequestId) {
+        self.shown_pending = Some(request);
+        self.generation += 1;
+    }
+
     /// An approval was answered: it leaves `pending`, and an allowed call shows as running
     /// from now on (a denied one finishes next).
     pub fn decided(&mut self, request: low_types::RequestId, call: &str, allowed: bool) {
@@ -1362,6 +1424,7 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot {
+            agents: Vec::new(),
             inputs: None,
             profile: None,
             vision: None,
@@ -1771,6 +1834,7 @@ mod tests {
             ..Default::default()
         };
         answer.shown.tools = vec![low_types::CallSummary {
+            agent: None,
             call: "r1".into(),
             summary: kept.clone(),
             label: None,
@@ -1786,6 +1850,7 @@ mod tests {
     fn a_snapshot_taken_while_calls_run_shows_only_the_calls_that_started() {
         let (mut answer, _) = answer_with_calls();
         answer.shown.tools = vec![low_types::CallSummary {
+            agent: None,
             call: "t1".into(),
             summary: ToolSummary {
                 ok: true,
@@ -2569,6 +2634,7 @@ mod tests {
         answer.shown.notes = vec![0];
         answer.shown.reasoning_ms = vec![300, 2000];
         answer.shown.tools = vec![low_types::CallSummary {
+            agent: None,
             call: "c1".into(),
             summary: ToolSummary {
                 ok: true,
@@ -2735,7 +2801,12 @@ mod tests {
         let search = replayed.cells[0].search.as_ref().unwrap();
         assert_eq!(search.results.as_ref().unwrap()[1].domain(), "lwn.net");
         // In the Steps view it is a step of its own, then the answer as prose.
-        let rows = crate::group::steps(&live.cells, None, false);
+        let rows = crate::group::steps(
+            &live.cells,
+            &crate::agents::AgentTree::default(),
+            &Default::default(),
+            false,
+        );
         match &rows[0] {
             crate::group::StepRow::Step(step) => {
                 assert_eq!(step.title, "Searched the web");
@@ -2790,7 +2861,12 @@ mod tests {
             Phase::Tool("web_search rust 2027 edition".into())
         );
         // In the Steps view it is a running step already.
-        let rows = crate::group::steps(&live.cells, None, false);
+        let rows = crate::group::steps(
+            &live.cells,
+            &crate::agents::AgentTree::default(),
+            &Default::default(),
+            false,
+        );
         assert!(matches!(&rows[0], crate::group::StepRow::Step(s) if s.cells == [0]));
         // Its results: the step as the answer will keep it.
         let done = low_types::search::web_searches(&searched().message.content)

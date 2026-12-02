@@ -329,6 +329,26 @@ pub static ROWS_TERMINAL: &[Row] = &[
     applies(
         in_group(
             with_default(
+                with_detail(
+                    row(
+                        "agents.parallel",
+                        S::Advanced,
+                        "Run at once",
+                        number("", 1, 8),
+                        Store::Config("agents.parallel"),
+                    ),
+                    "How many sub-agents run at the same time on a cloud model. A local model runs one \
+                     at a time.",
+                ),
+                V::Int(4),
+            ),
+            words::SUB_AGENTS,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
                 row(
                     "agents.max_steps",
                     S::Advanced,
@@ -379,6 +399,64 @@ pub static ROWS_TERMINAL: &[Row] = &[
     ),
     applies(
         in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "agents.turn_max_tokens",
+                        S::Advanced,
+                        "Most input tokens per turn",
+                        number("tokens", 0, u32::MAX as i64),
+                        Store::Config("agents.turn_max_tokens"),
+                    ),
+                    "Over all the sub-agents one message starts.",
+                ),
+                V::Int(1_000_000),
+            ),
+            words::SUB_AGENTS,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "agents.turn_timeout_secs",
+                        S::Advanced,
+                        "Time limit per turn",
+                        number("s", 0, 86_400),
+                        Store::Config("agents.turn_timeout_secs"),
+                    ),
+                    "For all the sub-agents one message starts. Time spent waiting for you is not \
+                     counted.",
+                ),
+                V::Int(1800),
+            ),
+            words::SUB_AGENTS,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
+            with_default(
+                with_detail(
+                    row(
+                        "agents.turn_max_cost_usd",
+                        S::Advanced,
+                        "Most cost per turn",
+                        number("$", 0, 1000),
+                        Store::Config("agents.turn_max_cost_usd"),
+                    ),
+                    "For all the sub-agents one message starts, on a model paid per token.",
+                ),
+                V::Int(0),
+            ),
+            words::SUB_AGENTS,
+        ),
+        Applies::Now,
+    ),
+    applies(
+        in_group(
             with_detail(
                 row(
                     "agents.tools",
@@ -417,7 +495,10 @@ pub fn number_words(row: &Row, n: f64) -> String {
     if n == 0.0 {
         let zero = match row.id {
             "local.idle_minutes" => Some(words::NEVER),
-            "agents.max_tokens" => Some(words::NO_LIMIT),
+            "agents.max_tokens"
+            | "agents.turn_max_tokens"
+            | "agents.turn_timeout_secs"
+            | "agents.turn_max_cost_usd" => Some(words::NO_LIMIT),
             "mcp.max_tools_lean" => Some(words::NONE),
             "attachments.keep_days" => Some(words::ONLY_WHEN_CLEANING),
             _ => None,
@@ -437,6 +518,8 @@ pub fn number_words(row: &Row, n: f64) -> String {
     };
     match unit {
         "" => num,
+        "$" if n.fract() != 0.0 => format!("${n:.2}"),
+        "$" => format!("${num}"),
         "days" if n == 1.0 => "1 day".into(),
         u => format!("{num} {u}"),
     }

@@ -567,7 +567,7 @@ impl Ctx {
             Some(id) => tokio::select! {
                 r = &mut opening => r,
                 _ = tokio::time::sleep(STARTING_AFTER) => {
-                    self.events.raise(AppEvent::Status {
+                    self.events.raise(AppEvent::Status { agents: 0,
                         id: id.clone(),
                         status: SessionStatus::Starting,
                         detail: Some("Opening".into()),
@@ -586,6 +586,7 @@ impl Ctx {
                 Err(_) => (SessionStatus::Idle, None),
             };
             self.events.raise(AppEvent::Status {
+                agents: 0,
                 id: id.clone(),
                 status,
                 detail,
@@ -773,6 +774,11 @@ impl Ctx {
             Some(UiCommand::Models(view)) => {
                 (SendAction::Models, (!view.is_empty()).then_some(view))
             }
+            // The Agents tab is the apps' (PA-HOST answers `agents`); until then a note.
+            Some(UiCommand::Agents) => (
+                SendAction::Note,
+                Some("Sub-agents show in the transcript as they work.".into()),
+            ),
             // The apps attach from the add menu, a drop or a paste (plan-attachments 7.2).
             Some(UiCommand::Attach(_) | UiCommand::Detach(_) | UiCommand::Files) => (
                 SendAction::Note,
