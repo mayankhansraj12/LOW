@@ -8665,6 +8665,8 @@ mod tests {
         );
     }
 
+    // The shell tests below run `sh` commands: unix only, like their helpers.
+    #[cfg(unix)]
     fn shell(command: &str, add_to_context: bool) -> Op {
         Op::Command {
             command: Command::RunShell {
@@ -8674,10 +8676,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn shell_done(e: &Event) -> bool {
         matches!(e, Event::ToolFinished { call, .. } if call.starts_with("user-shell-"))
     }
 
+    #[cfg(unix)]
     fn shell_summary(events: &[Event]) -> ToolSummary {
         match events.last() {
             Some(Event::ToolFinished { summary, .. }) => summary.clone(),

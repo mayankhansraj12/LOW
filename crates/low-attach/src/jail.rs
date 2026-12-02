@@ -17,7 +17,7 @@
 //! `sandbox-exec` cannot start) children run without it. `LOW_SANDBOX_MECHANISM=none`
 //! turns it off, as it does for `bash`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Whether reader children run inside the OS sandbox on this computer.
 pub fn available() -> bool {
@@ -50,22 +50,20 @@ pub(crate) fn give_up() {
     imp::give_up();
 }
 
-/// Canonical as far as the path exists (`/tmp` is `/private/tmp` on macOS).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn canonical(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn turned_off() -> bool {
-    std::env::var("LOW_SANDBOX_MECHANISM").is_ok_and(|m| m == "none")
-}
-
 #[cfg(target_os = "macos")]
 mod imp {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Stdio;
     use std::sync::Mutex;
+
+    /// Canonical as far as the path exists (`/tmp` is `/private/tmp` on macOS).
+    fn canonical(p: &Path) -> PathBuf {
+        std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    }
+
+    fn turned_off() -> bool {
+        std::env::var("LOW_SANDBOX_MECHANISM").is_ok_and(|m| m == "none")
+    }
 
     pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -94,7 +92,7 @@ mod imp {
     static STATE: Mutex<Option<bool>> = Mutex::new(None);
 
     pub(super) fn available() -> bool {
-        if super::turned_off() {
+        if turned_off() {
             return false;
         }
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -110,7 +108,7 @@ mod imp {
         if !Path::new(SANDBOX_EXEC).exists() {
             return false;
         }
-        let tmp = super::canonical(&std::env::temp_dir());
+        let tmp = canonical(&std::env::temp_dir());
         let exe = Path::new("/usr/bin/true");
         let args: Vec<std::ffi::OsString> = argv(exe, &[], exe, &tmp);
         std::process::Command::new(SANDBOX_EXEC)
@@ -144,9 +142,9 @@ mod imp {
         src: &Path,
         out: &Path,
     ) -> Option<tokio::process::Command> {
-        let exe = super::canonical(exe);
-        let src = super::canonical(src);
-        let out = super::canonical(out);
+        let exe = canonical(exe);
+        let src = canonical(src);
+        let out = canonical(out);
         let mut c = tokio::process::Command::new(SANDBOX_EXEC);
         c.args(argv(&exe, args, &src, &out));
         Some(c)

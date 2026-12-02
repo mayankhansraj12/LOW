@@ -171,6 +171,8 @@ impl Tool for Bash {
                 return Err(ToolError::Failed(format!("cannot start shell: {e}")));
             }
         };
+        // The process group to kill on timeout or cancel; Windows has no groups to kill.
+        #[cfg(unix)]
         let pid = child.id();
         let buf = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();

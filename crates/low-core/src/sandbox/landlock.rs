@@ -202,6 +202,7 @@ impl Restriction {
         // POSIX semaphores and shared memory (Python's multiprocessing) live here, shared
         // like /tmp; bubblewrap gives each command its own.
         beneath(std::path::Path::new("/dev/shm"), fs)?;
+        // The test hole a policy cannot hold (`super::with_hole` makes the others).
         if super::loosened() == Some("write_outside_refused") {
             beneath(std::path::Path::new("/"), fs)?;
         }

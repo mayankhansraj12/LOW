@@ -104,7 +104,7 @@ pub(crate) fn args(
         }
     }
     v.push("--unshare-all".into());
-    if policy.network || super::loosened() == Some("network_refused") {
+    if policy.network {
         v.push("--share-net".into());
     }
     v.push("--die-with-parent".into());
@@ -113,6 +113,7 @@ pub(crate) fn args(
         v.push("--unshare-user".into());
         v.push("--disable-userns".into());
     }
+    // The test hole a policy cannot hold (`super::with_hole` makes the others).
     if super::loosened() == Some("write_outside_refused") {
         v.splice(0..3, ["--bind".into(), "/".into(), "/".into()]);
     }

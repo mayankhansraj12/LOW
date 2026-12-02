@@ -21,6 +21,9 @@ use std::time::Duration;
 fn start(home: &Home, replies: Vec<MockReply>) -> Client {
     let provider = Arc::new(MockProvider::new(replies));
     let mut host = HostConfig::new(home.paths.clone());
+    // Diffs carry syntax classes only outside low-memory mode: off here, whatever memory
+    // this computer has (a CI runner has 7 GB).
+    host.low_memory = false;
     host.targets = Some(Arc::new(move |_: &ModelRequest| {
         Ok(Target {
             provider: provider.clone(),
@@ -115,6 +118,8 @@ fn read(dir: &Path, rel: &str) -> String {
 }
 
 /// The `app.event`s of these types queued so far, as `type` and `data`.
+/// (For the unix-only sidebar test below.)
+#[cfg(unix)]
 fn events(c: &mut Client, types: &[&str]) -> Vec<Value> {
     c.take("app.event")
         .into_iter()
@@ -497,6 +502,8 @@ async fn the_rewind_preview_lists_the_files_a_rewind_would_put_back() {
 }
 
 /// A new session in `folder` that answered `text`, detached: (project, session).
+/// (For the unix-only sidebar test below.)
+#[cfg(unix)]
 async fn answered(c: &mut Client, folder: &Path, text: &str) -> (String, String) {
     let (project, id) = c.new_session(folder).await;
     let mut m = c.attach(&id, 200).await;
@@ -508,6 +515,8 @@ async fn answered(c: &mut Client, folder: &Path, text: &str) -> (String, String)
 }
 
 /// The saved sessions of a project as (id, title, status).
+/// (For the unix-only sidebar test below.)
+#[cfg(unix)]
 async fn rows(c: &mut Client, project: &str, archived: bool) -> Vec<(String, String, String)> {
     let mut q = json!({"project": project});
     if archived {

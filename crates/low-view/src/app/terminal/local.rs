@@ -199,9 +199,15 @@ fn runnable(path: &std::path::Path) -> bool {
         path.metadata()
             .is_ok_and(|md| md.is_file() && md.permissions().mode() & 0o111 != 0)
     }
+    // Windows runs a file by its extension, not a mode bit.
     #[cfg(not(unix))]
     {
         path.is_file()
+            && path.extension().is_some_and(|e| {
+                ["exe", "com", "bat", "cmd"]
+                    .iter()
+                    .any(|x| e.eq_ignore_ascii_case(x))
+            })
     }
 }
 

@@ -25,7 +25,10 @@ use std::time::{Duration, Instant};
 /// (`glow` or `wgpu`), else `[app] renderer`, else Metal (wgpu) on macOS and OpenGL (glow)
 /// elsewhere, since GL 2.0 runs on the oldest GPUs. The Linux build has no wgpu.
 pub fn renderer(configured: config::Renderer) -> (eframe::Renderer, &'static str) {
-    use low_view::app::settings::{Backend, RenderPlatform, choose_renderer};
+    // The Linux build has no wgpu, so no `Backend::Wgpu` arm to name.
+    #[cfg(any(target_os = "macos", windows))]
+    use low_view::app::settings::Backend;
+    use low_view::app::settings::{RenderPlatform, choose_renderer};
     let key = match configured {
         config::Renderer::Auto => "auto",
         config::Renderer::Opengl => "opengl",

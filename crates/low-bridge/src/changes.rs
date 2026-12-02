@@ -68,6 +68,7 @@ async fn diff(ctx: &Ctx, q: &DiffQuery) -> Reply {
             )));
         };
         drop(snap);
+        let low_memory = ctx.low_memory();
         // What the engine says instead of a diff (`Engine::file_diff`).
         let unreadable = format!("cannot show the changes to {path}: ");
         let reverted = format!("{path} has no changes from this session");
@@ -81,10 +82,7 @@ async fn diff(ctx: &Ctx, q: &DiffQuery) -> Reply {
                 } if p == path => {
                     return Reply::ok(&Diff {
                         // No classes in low-memory mode: the apps colour nothing there.
-                        lines: diff_lines(
-                            &unified,
-                            (!crate::dispatch::low_memory()).then_some(path.as_str()),
-                        ),
+                        lines: diff_lines(&unified, (!low_memory).then_some(path.as_str())),
                         path,
                         rev,
                     });

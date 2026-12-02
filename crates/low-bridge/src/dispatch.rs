@@ -175,6 +175,8 @@ pub(crate) struct Ctx {
     events: Events,
     visible: watch::Sender<bool>,
     auto_allowed: bool,
+    /// `HostConfig::low_memory`, as the host was started with it.
+    low_memory: bool,
     mock: Option<Arc<Mock>>,
     /// The project and model of each session this host opened.
     opened: Mutex<HashMap<SessionId, (ProjectId, String)>>,
@@ -206,6 +208,7 @@ impl Ctx {
             host.starter.get_or_insert_with(|| m.starter());
         }
         let auto_allowed = host.auto_allowed;
+        let low_memory = host.low_memory;
         // The same keychain the host's jobs use; `Host::start` takes the config.
         let store = host.key_store.clone().or_else(secrets::default_store);
         let keys = Keys::with_store(&host.paths, store);
@@ -222,6 +225,7 @@ impl Ctx {
             events,
             visible: watch::Sender::new(true),
             auto_allowed,
+            low_memory,
             mock,
             opened: Mutex::new(HashMap::new()),
             lanes: Mutex::new(HashMap::new()),
@@ -284,6 +288,13 @@ impl Ctx {
     /// The `auto` permission mode may be chosen (`Hello.auto_allowed`).
     pub fn auto_allowed(&self) -> bool {
         self.auto_allowed
+    }
+
+    /// Low-memory mode, as the host runs in it: `HostConfig::low_memory` (which `low host`
+    /// sets from `[app] low_memory` and this computer's memory) or `low_memory = "on"`.
+    /// `Hello.low_memory` says only whether the computer has 8 GB or less.
+    pub(crate) fn low_memory(&self) -> bool {
+        self.low_memory || self.host.config().app.low_memory == low_core::config::LowMemory::On
     }
 
     /// The engine of an open session, or the `unknown_session` reply.
@@ -910,12 +921,6 @@ fn keymap(keys: &std::collections::BTreeMap<String, low_types::KeyChords>) -> Ve
             }
         })
         .collect()
-}
-
-/// This computer is in low-memory mode (8 GB or less).
-pub(crate) fn low_memory() -> bool {
-    let total = total_ram_mb();
-    total > 0 && total <= LOW_MEMORY_MB
 }
 
 fn total_ram_mb() -> u64 {

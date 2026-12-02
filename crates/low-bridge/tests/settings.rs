@@ -444,6 +444,8 @@ async fn rules_check_gives_the_parsers_answer() {
     c.shutdown().await;
 }
 
+/// A server record as llama-server's manager writes it (for the unix-only test below).
+#[cfg(unix)]
 fn server_record(home: &Home, id: &str, pid: u32) {
     let record = json!({
         "model_id": id, "pid": pid, "port": 41231, "api_key": "not-a-key",

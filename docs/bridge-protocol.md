@@ -1439,7 +1439,8 @@ The rewind dialog asks which files a rewind would put back with `session.op`
 run list over the UTF-8 bytes of `t`: `[[4,null],[3,"keyword"],[1,null],[2,"keyword"],…]`,
 the lengths summing to the line's length in bytes, the class `null` for plain text. It
 covers the whole line. `c` is left out on `hunk` and `meta` lines, for a language the host
-does not know, and in low-memory mode; the apps then colour the line as before. This is
+does not know, and in the host's low-memory mode (`[app] low_memory`, by default on with
+8 GB or less); the apps then colour the line as before. This is
 the one place outside the engine's types where the protocol writes `null`.
 
 ### 9.8 Windows and paging

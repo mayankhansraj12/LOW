@@ -76,16 +76,13 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
             }
             text.push_str(")\n");
         };
-    let loose = super::loosened();
-    if loose != Some("read_denied") {
-        group(
-            &mut text,
-            "(deny file-read*",
-            "subpath",
-            "DENY_READ",
-            &policy.deny_read,
-        );
-    }
+    group(
+        &mut text,
+        "(deny file-read*",
+        "subpath",
+        "DENY_READ",
+        &policy.deny_read,
+    );
     group(
         &mut text,
         "(allow file-write*",
@@ -95,27 +92,26 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
     );
     // The protected folders, and the folders between them and their root as entries
     // (so `.git` cannot be renamed away, edited and put back).
-    if loose != Some("protected_refused") {
-        group(
-            &mut text,
-            "(deny file-write*",
-            "subpath",
-            "RO",
-            &policy.read_only,
-        );
-        let between = between(policy);
-        group(
-            &mut text,
-            "(deny file-write*",
-            "literal",
-            "RO_DIR",
-            &between,
-        );
-    }
-    if loose == Some("write_outside_refused") {
+    group(
+        &mut text,
+        "(deny file-write*",
+        "subpath",
+        "RO",
+        &policy.read_only,
+    );
+    let between = between(policy);
+    group(
+        &mut text,
+        "(deny file-write*",
+        "literal",
+        "RO_DIR",
+        &between,
+    );
+    // The test hole a policy cannot hold (`super::with_hole` makes the others).
+    if super::loosened() == Some("write_outside_refused") {
         text.push_str("(allow file-write*)\n");
     }
-    if policy.network || super::loosened() == Some("network_refused") {
+    if policy.network {
         text.push_str(NETWORK);
     }
     (text, params)

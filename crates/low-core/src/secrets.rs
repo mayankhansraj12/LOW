@@ -600,6 +600,7 @@ mod tests {
             panic!("{saved:?}")
         };
         assert!(saved.describe().contains("credentials.toml"));
+        assert!(path.is_file(), "{}", path.display());
         let (k, src) = keys
             .lookup(
                 "lowtest",

@@ -2972,7 +2972,8 @@ mod tests {
         assert_eq!(status_after(&done, Running, true), None);
     }
 
-    /// The next `n` statuses the host reports.
+    /// The next `n` statuses the host reports (for the unix-only shell test).
+    #[cfg(unix)]
     async fn statuses(rx: &mut mpsc::UnboundedReceiver<AppEvent>, n: usize) -> Vec<SessionStatus> {
         let mut out = Vec::new();
         while out.len() < n {

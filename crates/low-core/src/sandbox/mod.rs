@@ -223,6 +223,7 @@ enum Prepared {
 
 impl Prepared {
     fn new(mech: &Mech, policy: &Policy) -> std::io::Result<Prepared> {
+        let policy = &with_hole(policy, loosened());
         match mech {
             Mech::Seatbelt => {
                 let (profile, params) = seatbelt::profile(policy);
@@ -404,6 +405,20 @@ static LOOSEN: Mutex<Option<&'static str>> = Mutex::new(None);
 
 fn loosened() -> Option<&'static str> {
     *LOOSEN.lock().unwrap()
+}
+
+/// `policy` with the test's `hole` in it, for the holes a policy can hold, so every
+/// mechanism leaves the same one. A write outside the roots has no policy form: each
+/// mechanism opens that one itself.
+fn with_hole(policy: &Policy, hole: Option<&str>) -> Policy {
+    let mut p = policy.clone();
+    match hole {
+        Some("read_denied") => p.deny_read.clear(),
+        Some("protected_refused") => p.read_only.clear(),
+        Some("network_refused") => p.network = true,
+        _ => {}
+    }
+    p
 }
 
 /// The line added to a failed command that the sandbox seems to have stopped.
@@ -1115,5 +1130,45 @@ mod tests {
         s.state = SandboxState::Unavailable;
         s.reason = Some("bubblewrap not found; Landlock ABI 0".into());
         assert_eq!(summary(&s), "none (bubblewrap not found; Landlock ABI 0)");
+    }
+
+    /// A test's hole reaches every mechanism through the policy it is built from: bwrap's
+    /// arguments (checked here on any system) and Landlock's ruleset lose the same rule
+    /// Seatbelt's profile does.
+    #[test]
+    fn a_test_hole_opens_the_policy_for_every_mechanism() {
+        let policy = Policy {
+            roots: vec!["/p".into(), "/s".into()],
+            read_only: vec!["/p/.low".into()],
+            deny_read: vec!["/home/me/.ssh".into()],
+            network: false,
+        };
+        assert_eq!(with_hole(&policy, None), policy);
+        assert_eq!(with_hole(&policy, Some("write_outside_refused")), policy);
+        assert!(with_hole(&policy, Some("read_denied")).deny_read.is_empty());
+        assert!(
+            with_hole(&policy, Some("protected_refused"))
+                .read_only
+                .is_empty()
+        );
+        assert!(with_hole(&policy, Some("network_refused")).network);
+        let bwrap = |hole| {
+            let args = bwrap::args(&with_hole(&policy, hole), false, &|_| Some(true));
+            args.iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let tight = bwrap(None);
+        assert!(tight.contains("--tmpfs /home/me/.ssh") && tight.contains("--ro-bind /p/.low"));
+        assert!(!tight.contains("--share-net"));
+        assert!(!bwrap(Some("read_denied")).contains(".ssh"));
+        assert!(!bwrap(Some("protected_refused")).contains(".low"));
+        assert!(bwrap(Some("network_refused")).contains("--share-net"));
+        let seatbelt = |hole| seatbelt::profile(&with_hole(&policy, hole)).0;
+        assert!(seatbelt(None).contains("(deny file-read*"));
+        assert!(!seatbelt(Some("read_denied")).contains("(deny file-read*"));
+        assert!(!seatbelt(Some("protected_refused")).contains("RO_0"));
+        assert!(seatbelt(Some("network_refused")).contains("(allow network*)"));
     }
 }

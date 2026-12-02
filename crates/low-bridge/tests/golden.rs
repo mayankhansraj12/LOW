@@ -36,7 +36,6 @@ mod fake_hub;
 use common::{Client, Home};
 use fake_hub::FakeHub;
 use low_bridge::mock::{MockModel, MockReading, MockReply, MockServer};
-use low_bridge::wire::PendingView;
 use low_bridge::{BridgeConfig, MockScript};
 use low_core::host::HostConfig;
 use low_core::models::Machine;
@@ -1024,6 +1023,7 @@ criterion_main!(benches);
 /// long benchmark run (approved) and a table. It takes the fixture's id from the plain one.
 #[cfg(unix)]
 async fn bench_with_tools(home: &Home, map: &mut Map) {
+    use low_bridge::wire::PendingView;
     let manifest = |extra: &str| format!("[dev-dependencies]\ncriterion = \"0.5\"\n{extra}");
     let replies = vec![
         MockReply::tool("read", json!({"path": "Cargo.toml"})),

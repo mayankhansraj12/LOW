@@ -282,6 +282,7 @@ mod tests {
         let saved = file.save("chatgpt-work", &record()).unwrap();
         assert!(matches!(saved, Saved::File { .. }), "{saved:?}");
         let creds = paths.config.join("credentials.toml");
+        assert!(creds.is_file(), "{}", creds.display());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -892,12 +892,14 @@ mod tests {
     }
 
     /// A book in memory: what a start recorded and probed.
+    #[cfg(unix)]
     #[derive(Default)]
     struct Book {
         loads: Mutex<std::collections::HashMap<(String, String), crate::load::LoadTimes>>,
         sse: Mutex<std::collections::HashMap<String, bool>>,
     }
 
+    #[cfg(unix)]
     impl LoadBook for Book {
         fn last(&self, model: &str, settings: &str) -> Option<crate::load::LoadTimes> {
             let key = (model.to_string(), settings.to_string());
@@ -1024,12 +1026,14 @@ mod tests {
     }
 
     /// What one start reported.
+    #[cfg(unix)]
     #[derive(Default)]
     struct Seen {
         events: Mutex<Vec<ServerEvent>>,
         parts: Mutex<Vec<LoadParts>>,
     }
 
+    #[cfg(unix)]
     impl LoadWatch for Seen {
         fn event(&self, event: ServerEvent) {
             self.events.lock().unwrap().push(event);
@@ -1039,6 +1043,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Seen {
         fn stages(&self) -> Vec<(low_types::LoadStage, Option<f32>, Option<u64>)> {
             self.events
