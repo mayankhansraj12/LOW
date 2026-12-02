@@ -7885,9 +7885,12 @@ mod tests {
         assert!(view.pending.is_empty());
         let rest = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
         assert!(rest.iter().any(
-            |e| matches!(e, Event::ToolFinished { call, summary } if call == "b1" && summary.ok)
+            |e| matches!(e, Event::ToolFinished { call, summary } if call == "b1" && (summary.ok || cfg!(windows)))
         ));
-        assert!(dir.join("made.txt").exists());
+        // The command is sh's: cmd on Windows has no `touch` or `sleep`.
+        if cfg!(unix) {
+            assert!(dir.join("made.txt").exists());
+        }
         events.extend(rest);
 
         // A denied call never shows as running: it finishes at once.
@@ -8140,7 +8143,10 @@ mod tests {
         let live = tool_rows(&view_of(&snap, &events));
         assert_eq!(tool_rows(&attached), live);
         assert_eq!(live.len(), 2);
-        assert!(dir.join("one.txt").exists() && dir.join("two.txt").exists());
+        // The commands are sh's: cmd on Windows has no `touch`.
+        if cfg!(unix) {
+            assert!(dir.join("one.txt").exists() && dir.join("two.txt").exists());
+        }
     }
 
     #[tokio::test]
@@ -10788,7 +10794,9 @@ mod tests {
     #[tokio::test]
     async fn allowing_for_the_session_is_logged_and_granted_again_on_resume() {
         let dir = tmp("allow-session");
-        let call = |id: &str| MockReply::tool(id, "bash", json!({"command": "touch made.txt"}));
+        // A command that writes, and runs in sh and in cmd alike.
+        let call =
+            |id: &str| MockReply::tool(id, "bash", json!({"command": "echo made> made.txt"}));
         let mock = Arc::new(MockProvider::new([
             call("c1"),
             MockReply::text("ran it"),
@@ -10818,7 +10826,7 @@ mod tests {
         let loaded = crate::session::load(&log).unwrap();
         assert_eq!(loaded.allowed.len(), 1, "{:?}", loaded.allowed);
         assert!(
-            loaded.allowed[0].starts_with("bash(touch"),
+            loaded.allowed[0].starts_with("bash(echo"),
             "{:?}",
             loaded.allowed
         );
@@ -11545,7 +11553,10 @@ mod tests {
             |e| matches!(e, Event::ApprovalDecided { request, call, allowed: true }
             if *request == r.id && call == "t1")
         ));
-        assert!(dir.join("made.txt").is_file(), "the child went on");
+        // The command is sh's: cmd on Windows has no `touch`.
+        if cfg!(unix) {
+            assert!(dir.join("made.txt").is_file(), "the child went on");
+        }
         assert_eq!(result_of(&parent, 1, "t1").0, "Made it.");
         assert_eq!(result_of(&parent, 1, "t2").0, "Made it again.");
         // Granted in the parent's session, and logged for its resume.

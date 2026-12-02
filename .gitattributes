@@ -4,5 +4,7 @@
 *.json text eol=lf
 *.toml text eol=lf
 *.txt text eol=lf
+*.keys text eol=lf
+*.md text eol=lf
 *.desktop text eol=lf
 *.ttf binary

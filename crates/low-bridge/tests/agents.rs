@@ -93,6 +93,9 @@ fn task(id: &str, description: &str, prompt: &str) -> low_bridge::mock::MockTool
     }
 }
 
+/// Makes the marker file, in sh and in cmd alike.
+const MARK: &str = "echo made> marker.txt";
+
 fn bash(command: &str, needle: &str) -> MockReply {
     MockReply::tool(
         "bash",
@@ -138,7 +141,7 @@ async fn a_sub_agents_request_names_its_task_call() {
     let work = home.folder("work");
     // The sub-agent's replies come first: the parent's requests pass them over.
     let script = MockScript::replies([
-        bash("touch marker.txt", "Make a marker file"),
+        bash(MARK, "Make a marker file"),
         MockReply::text("Report: marker.txt is there.").for_prompt("Make a marker file"),
         MockReply {
             tools: vec![task(
@@ -221,7 +224,7 @@ async fn run_batch(calls: &[(&str, &str, &str)]) {
     let last = calls.len() - 1;
     for (i, (_, _, prompt)) in calls.iter().enumerate() {
         if i == 0 {
-            replies.push(bash("touch marker.txt", prompt));
+            replies.push(bash(MARK, prompt));
         }
         let mut report = MockReply::text(format!("Report {i}.")).for_prompt(*prompt);
         if i == last && last > 0 {
@@ -315,7 +318,7 @@ async fn run_batch(calls: &[(&str, &str, &str)]) {
     assert_eq!(d.prompt.as_deref(), Some(calls[0].2));
     assert!(!d.missing);
     assert_eq!(d.steps.len(), 1, "{:?}", d.steps);
-    assert_eq!(d.steps[0].title, "bash touch marker.txt");
+    assert_eq!(d.steps[0].title, format!("bash {MARK}"));
     assert_eq!(d.steps[0].state, AgentStepState::Done);
     assert_eq!(a.steps.get(first), Some(&d.steps), "the updates' steps");
 

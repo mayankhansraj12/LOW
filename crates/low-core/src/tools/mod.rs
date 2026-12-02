@@ -425,9 +425,14 @@ pub fn resolve(cwd: &Path, p: &str) -> PathBuf {
     out
 }
 
-/// Path relative to cwd when inside it, else absolute (for messages to the model).
+/// Path relative to cwd when inside it, else absolute (for messages to the model). A
+/// relative one has `/` between its parts on every system, as rules, rows and the wire
+/// spell paths (Windows takes `/` as well as `\`); an absolute one is the system's own.
 pub fn display(path: &Path, cwd: &Path) -> String {
     match path.strip_prefix(cwd) {
+        Ok(rel) if !rel.as_os_str().is_empty() && cfg!(windows) => {
+            rel.display().to_string().replace('\\', "/")
+        }
         Ok(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
         Ok(_) => ".".into(),
         Err(_) => path.display().to_string(),

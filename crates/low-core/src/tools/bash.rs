@@ -134,7 +134,13 @@ impl Tool for Bash {
             }
             None => {
                 let mut c = tokio::process::Command::new(&sh);
-                c.arg(flag).arg(&a.command).current_dir(&dir);
+                c.arg(flag).current_dir(&dir);
+                // cmd reads the rest of its command line as it is: quoted as a C program's
+                // argument, a command's own quotes would reach it as `\"`.
+                #[cfg(windows)]
+                c.raw_arg(&a.command);
+                #[cfg(not(windows))]
+                c.arg(&a.command);
                 c
             }
         };

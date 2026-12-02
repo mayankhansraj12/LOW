@@ -594,7 +594,10 @@ async fn approvals_from_two_sub_agents_queue_and_each_names_its_sub_agent() {
         |e| matches!(e, Event::ApprovalDecided { request, .. } if *request == one.id),
     );
     assert!(two_end < one_answered, "the second went on alone");
-    assert!(dir.join("one.txt").is_file() && dir.join("two.txt").is_file());
+    // The commands are sh's: cmd on Windows has no `touch`.
+    if cfg!(unix) {
+        assert!(dir.join("one.txt").is_file() && dir.join("two.txt").is_file());
+    }
     assert_eq!(result_of(&parent, 1, "t1").1, "Made one.");
     assert_eq!(result_of(&parent, 1, "t2").1, "Made two.");
     handle.send(Op::Shutdown);
@@ -694,7 +697,10 @@ async fn a_mode_change_during_a_batch_settles_what_it_allows() {
     }
     assert_eq!(result_of(&parent, 1, "t1").1, "One.");
     assert_eq!(result_of(&parent, 1, "t2").1, "Two.");
-    assert!(dir.join("one.txt").is_file() && dir.join("two.txt").is_file());
+    // The commands are sh's: cmd on Windows has no `touch`.
+    if cfg!(unix) {
+        assert!(dir.join("one.txt").is_file() && dir.join("two.txt").is_file());
+    }
     handle.send(Op::Shutdown);
 }
 
@@ -1285,6 +1291,9 @@ async fn the_plans_usage_limit_in_one_sub_agent_ends_the_batch() {
     handle.send(Op::Shutdown);
 }
 
+// The commands are sh's (`;`, `sleep`, `ls`), and what is checked is their timing: cmd on
+// Windows has none of them, so its commands would end at once, in any order.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sub_agents_commands_that_may_write_run_one_at_a_time_and_read_only_ones_together() {
     // Two commands that append to one file: one runs, then the other.

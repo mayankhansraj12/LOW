@@ -485,7 +485,13 @@ async fn run(
 ) -> Ran {
     let (sh, flag) = shell();
     let mut cmd = tokio::process::Command::new(sh);
-    cmd.arg(flag).arg(&spec.command).current_dir(dir);
+    cmd.arg(flag).current_dir(dir);
+    // cmd reads the rest of its command line as it is: quoted as a C program's argument,
+    // a hook's own quotes would reach it as `\"`.
+    #[cfg(windows)]
+    cmd.raw_arg(&spec.command);
+    #[cfg(not(windows))]
+    cmd.arg(&spec.command);
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str()
             && crate::secrets::is_secret_var(k)

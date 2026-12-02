@@ -969,7 +969,10 @@ async fn a_compound_command_is_allowed_after_one_grant() {
     })
     .await;
     assert_eq!(asked(&events).len(), 1, "both parts were granted");
-    assert!(dir.join("sub/a.txt").is_file() && dir.join("sub/out").is_dir());
+    // The command is sh's: cmd on Windows has no `touch`, and its `mkdir` no `-p`.
+    if cfg!(unix) {
+        assert!(dir.join("sub/a.txt").is_file() && dir.join("sub/out").is_dir());
+    }
     handle.send(Op::Shutdown);
 }
 
@@ -996,10 +999,13 @@ async fn a_heredoc_command_asks_once() {
     })
     .await;
     assert_eq!(asked(&events).len(), 1);
-    assert_eq!(
-        std::fs::read_to_string(dir.join("m2.txt")).unwrap(),
-        "more | 2\n"
-    );
+    // A heredoc is sh's: cmd on Windows has none.
+    if cfg!(unix) {
+        assert_eq!(
+            std::fs::read_to_string(dir.join("m2.txt")).unwrap(),
+            "more | 2\n"
+        );
+    }
     handle.send(Op::Shutdown);
 }
 
@@ -1232,7 +1238,10 @@ async fn a_headless_run_needs_the_flag_and_cannot_answer_what_still_asks() {
             .any(|(c, d)| c == "c2" && d.as_deref() == Some("needs permission")),
         "{d:?}"
     );
-    assert!(dir.join("made.txt").is_file());
+    // The command is sh's: cmd on Windows has no `touch`.
+    if cfg!(unix) {
+        assert!(dir.join("made.txt").is_file());
+    }
     let reqs = mock.requests.lock().unwrap();
     let last = serde_json::to_string(&*reqs.last().unwrap().messages).unwrap();
     assert!(
