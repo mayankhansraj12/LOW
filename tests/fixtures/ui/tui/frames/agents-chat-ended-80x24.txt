@@ -1,0 +1,24 @@
+ ⠺⠿⠿⠿⠿⠗     low  anthropic/claude-opus-5-5                                ● ask
+ ⢾⣿⣿⣿⣿⣿⣿⣏⡱  /work/lexer
+● Four crates and 212 tests, most of them in the parser.
+
+› The parser test tokens_after_comment fails about one run in five. Find out
+  why.
+
+● I'll look at three things at once.
+
+  ✗ 3 sub-agents                           1 done · 1 failed · 1 stopped · 1:12
+  │ ✓ Find where tokens are made · 12 steps · 48K tok · 32.0 s
+  │ ✗ Check the lexer tests · failed · the provider limited requests
+  │ – Read the parser docs · stopped · step limit of 25
+  ! The provider is limiting requests. Sub-agents now run 2 at a time and wait
+    before they retry.
+  ! Sub-agents stopped: this turn reached its limit of 1M input tokens for
+    sub-agents. Change it in Settings › Advanced › Sub-agents.
+
+● The leading zero is refused in src/lexer/number.rs:12.
+  Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc st
+┌ message ─────────────────────────────────────────────────────────────────────┐
+│Ask LOW anything about this project…                                          │
+└──────────────────────────────────────────────────────────────────────────────┘
+ ctx █░░░░░░░░░░░ 18.2K/200.0K 9% · input 0 · output 0

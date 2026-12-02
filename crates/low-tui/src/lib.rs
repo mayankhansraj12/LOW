@@ -6,6 +6,7 @@
 //! CPU when idle), redraws at most ~25 times a second while streaming, and restores the
 //! terminal on exit or panic.
 
+mod agents;
 mod app;
 pub mod clipboard;
 mod composer;
@@ -369,6 +370,25 @@ impl TuiSession {
             self.reply(reply, ops);
             return;
         }
+        // The Agents screen: the wheel scrolls the part under it, a click selects a row.
+        if self.app.modal == Some(app::Modal::Agents) {
+            let now = self.app.now_ms();
+            let a = &mut self.app;
+            match event.kind {
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => a.agents.wheel(
+                    event.column,
+                    event.row,
+                    event.kind == MouseEventKind::ScrollDown,
+                    &a.state,
+                    now,
+                ),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    a.agents.click(event.column, event.row, &a.state, now)
+                }
+                _ => {}
+            }
+            return;
+        }
         // Over the command menu the wheel moves its choice, and a click picks a row: a
         // command is put in, a command's choice runs it.
         let on_menu = self.app.menu.contains(event.column, event.row);
@@ -405,6 +425,18 @@ impl TuiSession {
             }
             _ => {}
         }
+    }
+
+    /// Draw the sub-agents' times as at `now_ms` (Unix ms) instead of the system's clock:
+    /// for tests and recordings that must draw the same frame each time.
+    pub fn set_clock(&mut self, now_ms: Option<u64>) {
+        self.app.clock = now_ms;
+        self.app.places.0 = None;
+    }
+
+    /// Whether the Agents screen (Ctrl+G, `/agents`) is open.
+    pub fn agents_open(&self) -> bool {
+        self.app.modal == Some(app::Modal::Agents)
     }
 
     /// Draw the whole interface into the frame.
@@ -2972,5 +3004,256 @@ mod tests {
         );
         assert!(todo.trim_end().ends_with('…'), "{todo}");
         assert!(todo.chars().count() <= 60);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Sub-agents (the plan for parallel sub-agents, 4.8 and 6.6)
+
+    const NOW: u64 = 1_795_000_000_000;
+
+    /// A turn of `n` sub-agents started from one answer, each given by `status`.
+    fn agents_turn(
+        nodes: &[(low_types::AgentStatus, Option<low_types::AgentPhase>)],
+    ) -> TuiSession {
+        use low_types::{AgentNode, AgentPhase, AgentStatus};
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_clock(Some(NOW));
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        let calls: Vec<String> = (0..nodes.len()).map(|k| format!("toolu_{k}")).collect();
+        let content = calls
+            .iter()
+            .enumerate()
+            .map(|(k, c)| ContentBlock::ToolUse {
+                id: c.clone(),
+                name: "task".into(),
+                input: serde_json::json!({"description": format!("Task {k}"), "prompt": "Look."}),
+                raw: None,
+            })
+            .collect();
+        tui.apply(&Event::ItemCommitted(item(
+            Origin::Assistant,
+            Message::new(Role::Assistant, content),
+        )));
+        for (k, c) in calls.iter().enumerate() {
+            tui.apply(&Event::ToolStarted {
+                call: c.clone(),
+                name: "task".into(),
+                title: format!("task Task {k}"),
+                label: None,
+            });
+        }
+        for (k, ((status, phase), c)) in nodes.iter().zip(&calls).enumerate() {
+            let started = (*status != AgentStatus::Queued).then_some(NOW - 42_000);
+            tui.apply(&Event::Agent(AgentNode {
+                status: *status,
+                phase: *phase,
+                step: (*phase == Some(AgentPhase::Tool)).then(|| "grep parse src".into()),
+                started_ms: started,
+                retry_at_ms: (*phase == Some(AgentPhase::Retry)).then_some(NOW + 8000),
+                ..AgentNode::queued(c.clone(), 1, format!("Task {k}"))
+            }));
+            if *status == AgentStatus::Waiting {
+                tui.apply(&Event::ApprovalRequested(low_types::ApprovalRequest {
+                    agent: Some(format!("Task {k}")),
+                    call: low_types::ToolCall {
+                        id: c.clone(),
+                        name: "bash".into(),
+                        input: Default::default(),
+                    },
+                    ..match approval(10 + k as u64, Vec::new(), &[], None) {
+                        Event::ApprovalRequested(r) => r,
+                        _ => unreachable!(),
+                    }
+                }));
+            }
+        }
+        tui
+    }
+
+    fn activity(tui: &mut TuiSession, w: u16) -> String {
+        let mut term = Terminal::new(TestBackend::new(w, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        let lines: Vec<&str> = s.lines().collect();
+        // The row above the message box.
+        let at = lines
+            .iter()
+            .rposition(|l| l.starts_with('┌'))
+            .unwrap_or_else(|| panic!("{s}"));
+        lines[at - 1].trim_end().to_string()
+    }
+
+    /// T1: every line of the activity line while sub-agents are live, and the hint to the
+    /// screen goes first when it does not fit.
+    #[test]
+    fn the_activity_line_counts_the_sub_agents() {
+        use low_types::{AgentPhase as P, AgentStatus as S};
+        let run = (S::Running, Some(P::Model));
+        let tool = (S::Running, Some(P::Tool));
+        let queued = (S::Queued, None);
+        let waits = (S::Waiting, Some(P::Tool));
+        let retry = (S::Running, Some(P::Retry));
+        type Case<'a> = (&'a [(S, Option<P>)], &'a str);
+        let cases: &[Case] = &[
+            (
+                &[run, run, run],
+                "3 sub-agents working · 42s   esc to stop · ctrl+g agents",
+            ),
+            (
+                &[run, run, run, run, queued, queued],
+                "4 sub-agents working · 2 queued · 42s   esc to stop · ctrl+g agents",
+            ),
+            (
+                &[tool],
+                "1 sub-agent working · grep parse src · 42s   esc to stop · ctrl+g agents",
+            ),
+            (
+                &[run, run, run, waits],
+                "◆ 3 sub-agents working · 1 waiting for you   ctrl+g agents",
+            ),
+            (
+                &[waits, waits],
+                "◆ 2 sub-agents waiting for you   ctrl+g agents",
+            ),
+            (
+                &[run, run, retry, retry],
+                "2 sub-agents working · 2 waiting to retry · 42s   esc to stop · ctrl+g agents",
+            ),
+        ];
+        for (nodes, want) in cases {
+            let mut tui = agents_turn(nodes);
+            let line = activity(&mut tui, 120);
+            assert!(line.ends_with(want), "{line:?} should end with {want:?}");
+        }
+        // Narrow: the hint to the screen goes first, then "esc to stop".
+        let mut tui = agents_turn(&[run, run, run]);
+        let line = activity(&mut tui, 50);
+        assert!(
+            line.ends_with("3 sub-agents working · 42s   esc to stop"),
+            "{line:?}"
+        );
+        let line = activity(&mut tui, 36);
+        assert!(line.ends_with("3 sub-agents working · 42s"), "{line:?}");
+    }
+
+    /// T3: a live batch's lines (always shown while it is live), its time on its line, and
+    /// the ASCII forms.
+    #[test]
+    fn a_live_batch_has_a_line_for_each_sub_agent() {
+        use low_types::{AgentPhase as P, AgentStatus as S};
+        let mut tui = agents_turn(&[
+            (S::Running, Some(P::Tool)),
+            (S::Running, Some(P::Thinking)),
+            (S::Running, Some(P::Retry)),
+            (S::Queued, None),
+        ]);
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("  ● 4 sub-agents"), "{s}");
+        assert!(s.contains("live · 0:42"), "{s}");
+        assert!(s.contains("  │ ◌ Task 0 · grep parse src · 0:42"), "{s}");
+        assert!(s.contains("  │ ◌ Task 1 · thinking · 0:42"), "{s}");
+        assert!(s.contains("  │ ◌ Task 2 · waiting to retry · 0:08"), "{s}");
+        assert!(s.contains("  │ ◷ Task 3 · queued"), "{s}");
+        tui.set_ascii(true);
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("  | ~ Task 0 - grep parse src - 0:42"), "{s}");
+        assert!(s.contains("  | . Task 3 - queued"), "{s}");
+    }
+
+    #[test]
+    fn ctrl_g_and_slash_agents_open_the_screen_and_esc_closes_it() {
+        let none = |_: Op| {};
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.on_key(ctrl('g'), &none);
+        assert!(tui.agents_open());
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("No sub-agents yet"));
+        tui.on_key(key(KeyCode::Esc), &none);
+        assert!(!tui.agents_open());
+        tui.on_paste("/agents");
+        tui.on_key(key(KeyCode::Enter), &none);
+        assert!(tui.agents_open(), "{:?}", tui.draft());
+        tui.on_key(key(KeyCode::Char('q')), &none);
+        assert!(!tui.agents_open());
+        // Nothing is live: the screen open never ticks by itself.
+        tui.on_key(ctrl('g'), &none);
+        assert!(!tui.tick());
+    }
+
+    /// `s` stops the selected sub-agent (only a live one) and says so; `c` closes the
+    /// screen with the transcript at its step.
+    #[test]
+    fn s_stops_the_selected_sub_agent_and_c_shows_it_in_the_chat() {
+        use low_types::{AgentPhase as P, AgentStatus as S};
+        let mut tui = agents_turn(&[(S::Running, Some(P::Tool)), (S::Running, Some(P::Thinking))]);
+        // Enough before it that the batch is out of sight.
+        for i in 0..40 {
+            tui.app
+                .state
+                .note(low_types::Level::Info, format!("line {i}"));
+        }
+        let sent = Sent::default();
+        tui.on_key(ctrl('g'), &sent);
+        tui.on_key(key(KeyCode::Down), &sent);
+        tui.on_key(key(KeyCode::Char('s')), &sent);
+        assert_eq!(
+            sent.0.borrow().as_slice(),
+            &[Op::StopAgent {
+                call: "toolu_1".into()
+            }]
+        );
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.lines().last().unwrap().starts_with(" Stopped Task 1."),
+            "{s}"
+        );
+        // `c`: the chat, held at the batch's line.
+        tui.on_key(key(KeyCode::Char('c')), &sent);
+        assert!(!tui.agents_open());
+        let head = tui
+            .app
+            .state
+            .cells
+            .iter()
+            .position(|c| c.call.as_deref() == Some("toolu_0"))
+            .unwrap();
+        assert_eq!(tui.app.view.top, (head, 0));
+        assert!(!tui.app.view.follow);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains("● 2 sub-agents"),
+            "{}",
+            screen(&term)
+        );
+    }
+
+    /// `NO_COLOR`: no colour anywhere on the screen, every state still a glyph and a word.
+    #[test]
+    fn the_agents_screen_without_colour() {
+        use low_types::{AgentPhase as P, AgentStatus as S};
+        let mut tui = agents_turn(&[(S::Running, Some(P::Tool)), (S::Queued, None)]);
+        tui.app.pal = crate::style::Palette::new(low_view::theme::mono());
+        tui.on_key(ctrl('g'), &|_: Op| {});
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("● Task 0 · grep parse src"), "{s}");
+        assert!(s.contains("◷ Task 1 · queued"), "{s}");
+        let buf = term.backend().buffer();
+        for y in 0..24 {
+            for x in 0..100 {
+                let c = &buf[(x, y)];
+                assert!(
+                    c.fg == ratatui::style::Color::Reset && c.bg == ratatui::style::Color::Reset,
+                    "({x}, {y}) {c:?}\n{s}"
+                );
+            }
+        }
     }
 }

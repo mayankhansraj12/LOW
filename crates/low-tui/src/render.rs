@@ -242,8 +242,24 @@ pub struct Head {
     pub after_step: bool,
 }
 
+/// A line under a sub-agent step (the plan for parallel sub-agents, 4.4): in a batch, one
+/// per sub-agent ("◌ Find where tokens are made · grep Token:: src · 0:42"); under one
+/// sub-agent, its own newest steps, as trace rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentLine {
+    pub glyph: low_view::agents::Glyph,
+    /// The task; a step's title ("grep Token:: src").
+    pub title: String,
+    /// A step's label, said in place of its verb.
+    pub label: Option<String>,
+    /// "grep Token:: src · 0:42", "14 files".
+    pub details: String,
+    /// A step of the sub-agent's own, drawn as a trace row (verb and argument).
+    pub step: bool,
+}
+
 /// How a cell is drawn among the steps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
     /// As itself: the user's message, prose, a notice, a report, a divider.
     Own,
@@ -254,6 +270,11 @@ pub enum Body {
     Note,
     /// Not drawn: under a folded step, or a note its step's line already says.
     Hidden,
+    /// A sub-agent's `task` call that has a node: its lines (the ASCII forms with
+    /// `ascii`).
+    Agents { lines: Vec<AgentLine>, ascii: bool },
+    /// A finished sub-agent opened with Ctrl+O: its report and its log's line.
+    Report,
 }
 
 /// Where a cell sits among the steps.
@@ -280,6 +301,8 @@ pub fn places(
     pending: &std::collections::VecDeque<Pending>,
     busy: bool,
     todos: &[low_types::Todo],
+    now_ms: u64,
+    ascii: bool,
 ) -> Vec<Place> {
     let chip = group::todo_chip(todos);
     let mut out = vec![Place::OWN; cells.len()];
@@ -316,12 +339,22 @@ pub fn places(
             };
             first = Some(first.map_or(n, |f| f.min(n)));
         }
-        let Some(first) = first else { continue };
-        let meta = if step.actions == 0 && !live {
+        let mut meta = if step.actions == 0 && !live {
             String::new()
         } else {
             step.meta(if live { chip } else { None })
         };
+        if step.task {
+            agent_bodies(cells, agents, &step, now_ms, ascii, &mut out);
+            // A live batch says its own time: "live · 0:42".
+            if step.agents > 1
+                && step.state == StepState::Live
+                && let Some(ms) = batch_ms(cells, agents, &step, now_ms)
+            {
+                meta += &format!(" · {}", low_view::format::elapsed(ms as f64 / 1000.0));
+            }
+        }
+        let Some(first) = first else { continue };
         out[first].head = Some(Head {
             title: step.title.clone(),
             meta,
@@ -331,6 +364,109 @@ pub fn places(
         after_step = true;
     }
     out
+}
+
+/// The `task` cells of a sub-agent step that have a node, drawn from it: a batch's lines
+/// (shown while it is live, or once one of them is opened with Ctrl+O), or one sub-agent's
+/// newest steps while it is live and its report when opened. A cell with no node (a
+/// session from before sub-agents had nodes) keeps its trace row.
+fn agent_bodies(
+    cells: &[Cell],
+    agents: &low_view::agents::AgentTree,
+    step: &group::Step,
+    now_ms: u64,
+    ascii: bool,
+    out: &mut [Place],
+) {
+    use low_types::{AgentStatus, AgentStepState};
+    use low_view::agents::Glyph;
+    let live = step.state.is_live();
+    let calls: Vec<usize> = step
+        .cells
+        .iter()
+        .copied()
+        .filter(|&i| cells[i].kind == CellKind::Tool)
+        .collect();
+    let entry = |i: usize| cells[i].call.as_deref().and_then(|c| agents.get(c));
+    let opened = calls.iter().any(|&i| cells[i].expanded);
+    if let [one] = calls.as_slice() {
+        let Some(e) = entry(*one) else { return };
+        out[*one].body = if live {
+            let n = low_view::tokens::Tokens::get().limits.trace_live_rows;
+            let lines = e.steps[e.steps.len().saturating_sub(n)..]
+                .iter()
+                .map(|st| AgentLine {
+                    glyph: match st.state {
+                        AgentStepState::Running => Glyph::Spinner,
+                        AgentStepState::Waiting => Glyph::Waiting,
+                        AgentStepState::Done => Glyph::Done,
+                        AgentStepState::Failed => Glyph::Failed,
+                        AgentStepState::Denied | AgentStepState::Stopped => Glyph::Stopped,
+                    },
+                    title: st.title.clone(),
+                    label: st.label.clone().filter(|l| !l.trim().is_empty()),
+                    details: match st.detail.as_deref() {
+                        Some(d) if !d.is_empty() => d.to_string(),
+                        _ if st.state == AgentStepState::Waiting => {
+                            low_view::words::AGENT_WAITING.to_string()
+                        }
+                        _ => String::new(),
+                    },
+                    step: true,
+                })
+                .collect();
+            Body::Agents { lines, ascii }
+        } else if opened {
+            Body::Report
+        } else {
+            Body::Hidden
+        };
+        return;
+    }
+    for &i in &calls {
+        let Some(e) = entry(i) else {
+            if live || opened {
+                out[i].body = Body::Trace { waiting: false };
+            }
+            continue;
+        };
+        out[i].body = if live || opened {
+            let w = low_view::agents::node_words(&e.node, now_ms);
+            let glyph = match (w.glyph, e.node.status) {
+                (Glyph::Running, AgentStatus::Running) => Glyph::Spinner,
+                (g, _) => g,
+            };
+            Body::Agents {
+                lines: vec![AgentLine {
+                    glyph,
+                    title: w.title,
+                    label: None,
+                    // In lower case, as the terminal's phases are: "thinking · 0:38".
+                    details: crate::agents::lower_first(&w.row_details),
+                    step: false,
+                }],
+                ascii,
+            }
+        } else {
+            Body::Hidden
+        };
+    }
+}
+
+/// The wall time of a batch's sub-agents so far: from the first start to now.
+fn batch_ms(
+    cells: &[Cell],
+    agents: &low_view::agents::AgentTree,
+    step: &group::Step,
+    now_ms: u64,
+) -> Option<u64> {
+    let start = step
+        .cells
+        .iter()
+        .filter_map(|&i| cells[i].call.as_deref().and_then(|c| agents.get(c)))
+        .filter_map(|e| e.node.started_ms)
+        .min()?;
+    Some(now_ms.saturating_sub(start))
 }
 
 /// A step's line: its node (filled `accent` while live, a ring when done, a cross in
@@ -535,8 +671,14 @@ pub fn cell_lines(
     if let Some(head) = &place.head {
         head_lines(head, w, pal, &mut out);
     }
-    match place.body {
+    match &place.body {
         Body::Own => out.extend(own_lines(cell, width, pal, show_thinking)),
+        Body::Agents { lines, ascii } => {
+            for l in lines {
+                agent_line(l, *ascii, w, pal, &mut out);
+            }
+        }
+        Body::Report => report_lines(cell, w, pal, &mut out),
         Body::Hidden => {}
         Body::Note => out.extend(wrap(
             vec![s(cell.text.trim().to_string(), pal.quiet())],
@@ -547,9 +689,80 @@ pub fn cell_lines(
         Body::Trace { .. } if cell.kind == CellKind::Thinking => {
             trace_thinking(cell, w, pal, show_thinking, &mut out)
         }
-        Body::Trace { waiting } => trace_tool(cell, waiting, w, pal, &mut out),
+        Body::Trace { waiting } => trace_tool(cell, *waiting, w, pal, &mut out),
     }
     out
+}
+
+/// A line under a sub-agent step: a batch's sub-agent (its task, then what it does in the
+/// quiet colour), or one sub-agent's own step (as a trace row).
+fn agent_line(
+    l: &AgentLine,
+    ascii: bool,
+    width: usize,
+    pal: &Palette,
+    out: &mut Vec<Line<'static>>,
+) {
+    let rail = if ascii { "  | " } else { RAIL };
+    let (glyph, gs) = crate::agents::glyph(l.glyph, ascii, pal);
+    let plain = |t: &str| crate::agents::plain(t, ascii);
+    let tail = if l.details.is_empty() {
+        String::new()
+    } else {
+        plain(&format!(" · {}", l.details))
+    };
+    let detail_style = if l.glyph == low_view::agents::Glyph::Waiting {
+        pal.warning()
+    } else {
+        pal.muted()
+    };
+    let lead = format!("{rail}{glyph} ");
+    let mut spans = vec![s(rail, pal.border_subtle()), s(format!("{glyph} "), gs)];
+    if l.step {
+        let (verb, arg) = group::verb_and_argument(&l.title);
+        let verb = l.label.as_deref().unwrap_or(verb).to_string();
+        let used = lead.width() + verb.width();
+        let room = width.saturating_sub(used + 2 + tail.width());
+        spans.push(s(plain(&verb), pal.tool().add_modifier(Modifier::BOLD)));
+        if !arg.is_empty() && room >= 4 {
+            spans.push(s(format!("  {}", plain(&clip(arg, room))), pal.quiet()));
+        }
+        spans.push(s(clip(&tail, width.saturating_sub(used)), detail_style));
+    } else {
+        // The task, then its details; the task is cut first, the details after.
+        let room = width.saturating_sub(lead.width());
+        let title = plain(&l.title);
+        let title = if title.width() + tail.width() <= room {
+            title
+        } else {
+            clip(&title, room.saturating_sub(tail.width()).max(12))
+        };
+        let rest = room.saturating_sub(title.width());
+        spans.push(s(title, pal.text()));
+        spans.push(s(clip(&tail, rest), detail_style));
+    }
+    out.push(Line::from(spans));
+}
+
+/// A finished sub-agent opened with Ctrl+O: what it reported and its log's line, under the
+/// step's line.
+fn report_lines(cell: &Cell, width: usize, pal: &Palette, out: &mut Vec<Line<'static>>) {
+    // Its steps come first, an empty line sets off the report.
+    let rest = match cell.text.strip_prefix('\n') {
+        Some(rest) => rest,
+        None => cell.text.split_once("\n\n").map_or("", |(_, r)| r),
+    };
+    let rail = || vec![s(RAIL_OUT, pal.border_subtle())];
+    for l in rest.trim_matches('\n').lines() {
+        let (text, st) = match l.strip_prefix("sub-agent log: ") {
+            Some(path) => (
+                format!("sub-agent log: {}", crate::agents::short_path(path)),
+                pal.quiet(),
+            ),
+            None => (l.to_string(), pal.text()),
+        };
+        out.extend(wrap(vec![s(text, st)], width, rail(), rail()));
+    }
 }
 
 /// A cell drawn as itself, outside any step.
@@ -951,6 +1164,30 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         return;
     }
+    // The Agents screen takes the whole screen; a request is drawn over it.
+    if let Some(Modal::Agents) = app.modal {
+        let area = f.area();
+        let now = app.now_ms();
+        crate::agents::draw(
+            f,
+            area,
+            &mut app.agents,
+            &app.state,
+            &app.pal,
+            app.ascii,
+            now,
+        );
+        if crate::agents::Layout::of(area.width, area.height).is_some()
+            && let Some(p) = app.state.current_pending().cloned()
+        {
+            let body = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            draw_pending(f, app, body, &p);
+        }
+        return;
+    }
     // The launch (ui-spec.md 6.14): over the interface, or on its own.
     if let Some(intro) = app.intro.take() {
         if intro.over_interface() {
@@ -1028,7 +1265,7 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_allow_all(f, app, body, info.as_ref());
     } else if let Some(Modal::Help) = app.modal {
         draw_help(f, app, body);
-    } else if let Some(p) = app.state.pending.front().cloned() {
+    } else if let Some(p) = app.state.current_pending().cloned() {
         draw_pending(f, app, body, &p);
     }
 }
@@ -1510,6 +1747,20 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
         spans.push(s(text, pal.muted()));
         spans.push(s("   esc to stop", pal.muted()));
         Line::from(spans)
+    } else if let low_view::format::Activity::Agents { counts, step } =
+        low_view::format::Activity::of(st)
+    {
+        // The batch's time: from its first start (as the phase's, but by the nodes'
+        // own clock).
+        let now = app.now_ms();
+        let batch = st
+            .agents
+            .of_turn(st.turn())
+            .filter(|e| e.node.status.is_live())
+            .filter_map(|e| e.node.started_ms)
+            .min()
+            .map_or(secs, |start| now.saturating_sub(start) / 1000);
+        agents_activity(app, &counts, step, batch, area.width as usize)
     } else {
         let text = match &st.phase {
             Phase::Reading => match &st.reading {
@@ -1540,6 +1791,56 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
         Line::from(spans)
     };
     f.render_widget(Paragraph::new(line), area);
+}
+
+/// The activity line while the turn's sub-agents are live (the plan for parallel
+/// sub-agents, 4.8, T1): their counts in lower case, the batch's time unless one waits for
+/// the user, then "esc to stop" and the key to the Agents screen, which goes first when the
+/// line does not fit.
+fn agents_activity(
+    app: &App,
+    counts: &low_types::AgentCounts,
+    step: Option<&str>,
+    secs: u64,
+    width: usize,
+) -> Line<'static> {
+    let pal = &app.pal;
+    let (text, then) = low_view::agents::status_words(counts, step).unwrap_or_else(|| {
+        (
+            counts.working_words().unwrap_or_else(|| "waiting".into()),
+            String::new(),
+        )
+    });
+    let waits = counts.waiting > 0;
+    let mut words = crate::agents::lower_first(&text);
+    if !then.is_empty() {
+        words += &format!(" · {then}");
+    }
+    if !waits {
+        words += &format!(" · {secs}s");
+    }
+    let words = crate::agents::plain(&words, app.ascii);
+    let light = working_light(app);
+    let light_w: usize = light.iter().map(|s| s.content.width()).sum();
+    let mut keys: Vec<&str> = Vec::new();
+    if !waits {
+        keys.push("esc to stop");
+    }
+    keys.push(low_view::words::TUI_AGENTS_HINT);
+    // The hint to the screen goes first, then "esc to stop".
+    while !keys.is_empty() {
+        let tail = 3 + keys.join(" · ").width();
+        if light_w + words.width() + tail <= width {
+            break;
+        }
+        keys.pop();
+    }
+    let mut spans = light;
+    spans.push(s(clip(&words, width.saturating_sub(light_w)), pal.muted()));
+    if !keys.is_empty() {
+        spans.push(s(format!("   {}", keys.join(" · ")), pal.muted()));
+    }
+    Line::from(spans)
 }
 
 /// The empty message box's hint gains this where the terminal can read the clipboard.
@@ -2049,7 +2350,7 @@ fn is_plan(app: &App) -> bool {
 }
 
 /// `text` cut to `width` columns, with an ellipsis when it was longer.
-fn clip(text: &str, width: usize) -> String {
+pub(crate) fn clip(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_string();
     }
@@ -2197,6 +2498,18 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
         }
     };
     lines.push(Line::from(""));
+    // More requests wait (several sub-agents ask): Tab shows the next (4.8, T5).
+    let more = app.state.pending.len().saturating_sub(1);
+    if more > 0 {
+        let words = low_view::words::fill(
+            low_view::words::TUI_MORE_WAITING,
+            &[("n", &more.to_string())],
+        );
+        lines.push(Line::from(s(
+            crate::agents::plain(&words, app.ascii),
+            pal.warning(),
+        )));
+    }
     lines.push(Line::from(s(footer, pal.accent())));
     let area = modal_area(body, lines.len());
     f.render_widget(Clear, area);

@@ -1,0 +1,16 @@
+ Agents                 2 working · 1 waiting · 1 queued
+────────────────────────────────────────────────────────
+ ◆ Check the lexer tests
+   waiting for your approval · just now
+
+ Task
+   Run the lexer tests under tests/lexer.rs and say
+   which fail and why. Name the failing assertions with
+   file and line.
+
+ So far
+   Steps                                         2 of 25
+   Input tokens                            12.4K of 300K
+   Cost                                           $0.006
+────────────────────────────────────────────────────────
+ PgUp PgDn scroll  s stop  c chat  Esc back

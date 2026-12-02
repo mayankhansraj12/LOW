@@ -1,0 +1,16 @@
+ Agents                 2 working · 1 waiting · 1 queued
+────────────────────────────────────────────────────────
+ ▾ Turn 6                                           0:42
+ ├─● Find where tokens are made · grep Token:: src  0:42
+▌├─◆ Check the lexer tests · waiting for approval   0:40
+ │  ├ ✓ glob tests/**/*.rs                       6 files
+ │  ├ ✓ read tests/lexer.rs:1-150               1.4K tok
+ │  └ ◆ bash cargo test lexer       waiting for approval
+ ├─● Read the parser docs · thinking                0:38
+ └─◷ Summarise the open issues · queued
+ ▸ Turn 4                                   2 sub-agents
+
+
+
+────────────────────────────────────────────────────────
+ ↑↓ move  Enter details  s stop  c chat  Esc back

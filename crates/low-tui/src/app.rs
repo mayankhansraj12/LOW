@@ -24,6 +24,7 @@ pub const ACTIONS: &[Action] = &[
     Action::Settings,
     Action::Models,
     Action::Usage,
+    Action::ShowAgents,
 ];
 
 /// A key press as the keymap writes chords. The terminal reports Command only where it
@@ -74,6 +75,9 @@ pub enum Modal {
     /// The confirmation before Allow everything (plan 3.1.3), with what the embedder said
     /// still stops or asks (`None`: it was not asked).
     AllowAll(Option<low_types::AllowAllInfo>),
+    /// The Agents screen (the plan for parallel sub-agents, 4.8): full screen, its state
+    /// in [`App::agents`]; the approval box is drawn over it and takes its keys first.
+    Agents,
 }
 
 /// The transcript's window: at the end and moving with it, or held at a line of a cell,
@@ -135,9 +139,8 @@ pub struct App {
     pub allow_all: Option<Box<dyn crate::AllowAll>>,
     /// The launch while it plays (ui-spec.md 6.14).
     pub intro: Option<crate::intro::Intro>,
-    /// Each cell's place among the steps, and the state they were found for (its
-    /// generation, whether it was busy, how many requests were pending).
-    pub places: (Option<(u64, bool, usize)>, Vec<crate::render::Place>),
+    /// Each cell's place among the steps, and the state they were found for.
+    pub places: (Option<PlacesKey>, Vec<crate::render::Place>),
     /// The skills the session offers (`/skills`).
     pub skills: Vec<low_types::SkillInfo>,
     /// LOW's folders, for `/fork`; `None` in an embedder that did not say.
@@ -169,7 +172,16 @@ pub struct App {
     pub models_asked: Option<std::time::Instant>,
     /// The models this session used, newest first: the menu lists them first.
     pub recent_models: Vec<String>,
+    /// The Agents screen's selection and what it opened, kept while it is closed.
+    pub agents: crate::agents::Agents,
+    /// The time the sub-agents' rows are drawn at, Unix ms; `None`: the system's clock.
+    pub clock: Option<u64>,
 }
+
+/// What [`App::places`] were found for: the state's generation, whether it was busy, how
+/// many requests were pending, the second a live sub-agent's time was said at (0 with
+/// none live), and the ASCII forms.
+pub type PlacesKey = (u64, bool, usize, u64, bool);
 
 /// What the menu over the message box shows: the commands, or a command's choices.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,17 +346,30 @@ impl App {
             models: Default::default(),
             models_asked: None,
             recent_models,
+            agents: Default::default(),
+            clock: None,
         }
     }
 
     /// Bring the transcript's wrapped lines up to date at the width last drawn, the steps
     /// first (once per change of the state).
     pub fn sync_cache(&mut self) {
+        let now = self.now_ms();
         let st = &self.state;
-        let key = (st.generation, st.busy, st.pending.len());
+        // A live sub-agent's rows say its time: they are found again each second.
+        let live = st.agents.iter().any(|e| e.node.status.is_live());
+        let second = if live { now / 1000 } else { 0 };
+        let key = (st.generation, st.busy, st.pending.len(), second, self.ascii);
         if self.places.0 != Some(key) {
-            let places =
-                crate::render::places(&st.cells, &st.agents, &st.pending, st.busy, &st.todos);
+            let places = crate::render::places(
+                &st.cells,
+                &st.agents,
+                &st.pending,
+                st.busy,
+                &st.todos,
+                now,
+                self.ascii,
+            );
             self.places = (Some(key), places);
         }
         let show = self.state.show_thinking;
@@ -355,6 +380,102 @@ impl App {
             &self.pal,
             show,
         );
+    }
+
+    /// The time now, Unix ms: the clock set for a test or a recording, else the system's.
+    pub fn now_ms(&self) -> u64 {
+        self.clock.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64)
+        })
+    }
+
+    /// Open the Agents screen (Ctrl+G, `/agents`).
+    pub fn open_agents(&mut self) {
+        self.modal = Some(Modal::Agents);
+    }
+
+    /// A key on the Agents screen.
+    fn agents_key(&mut self, key: &KeyEvent, h: &dyn OpSender) {
+        use crate::agents::Act;
+        let now = self.now_ms();
+        match self.agents.key(key, &self.state, now) {
+            Act::Stay => {}
+            Act::Close => self.modal = None,
+            Act::Stop { call, .. } => h.send(Op::StopAgent { call }),
+            Act::Chat(call) => {
+                self.modal = None;
+                self.show_call(&call);
+            }
+            Act::Copy(path) => self
+                .requests
+                .push_back(crate::settings::Request::Copy(path)),
+            Act::CtrlC => {
+                if self.state.busy {
+                    h.send(Op::Interrupt);
+                } else {
+                    self.modal = None;
+                    self.exit = Some(TuiExit::Quit);
+                }
+            }
+        }
+        self.read_opened();
+    }
+
+    /// A finished sub-agent opened on the Agents screen whose steps are not in memory:
+    /// they are read from its log (its notice says so when the log is gone).
+    fn read_opened(&mut self) {
+        use low_view::agents::Trace;
+        let wanted: Vec<(String, Option<String>)> = self
+            .state
+            .agents
+            .iter()
+            .filter(|e| {
+                !e.node.status.is_live()
+                    && e.trace == Trace::NotAsked
+                    && e.steps.is_empty()
+                    && self
+                        .agents
+                        .open
+                        .get(&format!("agent/{}", e.node.call))
+                        .unwrap_or(false)
+            })
+            .map(|e| (e.node.call.clone(), e.node.log.clone()))
+            .collect();
+        for (call, log) in wanted {
+            let trace =
+                log.and_then(|l| low_core::subagent::read_trace(std::path::Path::new(&l)).ok());
+            self.state.agents.loaded(&call, trace);
+            self.state.generation += 1;
+        }
+    }
+
+    /// Put the transcript at the row of the sub-agent of `call`: its step's line.
+    pub fn show_call(&mut self, call: &str) {
+        self.sync_cache();
+        let cells = &self.state.cells;
+        let cell = self
+            .state
+            .agents
+            .get(call)
+            .and_then(|e| e.cell)
+            .filter(|&i| {
+                cells
+                    .get(i)
+                    .is_some_and(|c| c.call.as_deref() == Some(call))
+            })
+            .or_else(|| cells.iter().rposition(|c| c.call.as_deref() == Some(call)));
+        let Some(i) = cell else { return };
+        let places = &self.places.1;
+        let head = (0..=i)
+            .rev()
+            .find(|&j| places.get(j).is_some_and(|p| p.head.is_some()))
+            .unwrap_or(i);
+        self.view = View {
+            follow: false,
+            top: (head, 0),
+        };
     }
 
     /// The window's first line, from the view and the cache as synced. A view held past
@@ -478,6 +599,7 @@ impl App {
             Action::ToggleLastTool => self.state.toggle_last_tool(),
             Action::JumpToLatest if self.composer.is_empty() => self.follow(),
             Action::Shortcuts => self.modal = Some(Modal::Help),
+            Action::ShowAgents => self.open_agents(),
             Action::Settings => self.open_settings(crate::settings::Target::Last),
             Action::Models => self.open_settings(crate::settings::Target::Page(
                 low_view::app::terminal::Page::Models(low_view::app::ModelsView::Library),
@@ -972,7 +1094,6 @@ impl App {
 
     pub fn on_key(&mut self, key: KeyEvent, h: &dyn OpSender) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
 
         if let Some(Modal::AllowAll(_)) = &self.modal {
             // `y` confirms; anything else, Enter too, cancels (Cancel is the default).
@@ -984,16 +1105,70 @@ impl App {
             }
             return;
         }
+        // The Agents screen: the approval box over it takes its keys first (all but
+        // Enter, which the tree keeps).
+        if let Some(Modal::Agents) = &self.modal {
+            let approval = matches!(self.state.current_pending(), Some(Pending::Approval(_)));
+            if !(approval && key.code != KeyCode::Enter && self.approval_key(&key, h)) {
+                self.agents_key(&key, h);
+            }
+            return;
+        }
         if self.modal.is_some() {
             self.modal = None;
             return;
         }
 
-        // Approval prompts take the keyboard: `y` once, `a` this pattern, `t` the whole
-        // tool (when offered), `n` deny (plan 3.1.2).
-        if let Some(Pending::Approval(r)) = self.state.pending.front().cloned() {
+        // Ctrl+G: the Agents screen, a request waiting or not, unless `[keys]` gave the
+        // chord to another action.
+        let taken = chord_of(&key).is_some_and(|c| {
+            self.keymap
+                .actions(c)
+                .into_iter()
+                .any(|a| a != Action::ShowAgents && ACTIONS.contains(&a))
+        });
+        if ctrl && key.code == KeyCode::Char('g') && !taken {
+            self.open_agents();
+            return;
+        }
+
+        if matches!(self.state.current_pending(), Some(Pending::Approval(_))) {
+            self.approval_key(&key, h);
+            return;
+        }
+
+        // The command menu, while it is open, takes its keys first.
+        if self.menu_key(&key, h) || self.args_key(&key, h) {
+            return;
+        }
+
+        self.chat_key(key, h);
+    }
+
+    /// Approval prompts take the keyboard: `y` once, `a` this pattern, `t` the whole tool
+    /// (when offered), `n` deny (plan 3.1.2); Tab or `]` shows the next request that waits
+    /// and Shift+Tab or `[` the one before, without answering this one. Whether the key was
+    /// the prompt's.
+    fn approval_key(&mut self, key: &KeyEvent, h: &dyn OpSender) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(Pending::Approval(r)) = self.state.current_pending().cloned() {
             let is_plan = r.kind == low_types::ToolKind::Meta;
             let offers = Offers::of(&r);
+            match key.code {
+                KeyCode::Tab | KeyCode::Char(']') => {
+                    self.state.step_pending(true);
+                    return true;
+                }
+                KeyCode::BackTab | KeyCode::Char('[') => {
+                    self.state.step_pending(false);
+                    return true;
+                }
+                _ => {}
+            }
+            let answered = |s: &mut AppState| {
+                s.pending
+                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id))
+            };
             let decision = match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                     Some(Decision::AllowOnce)
@@ -1005,13 +1180,13 @@ impl App {
                 KeyCode::Char('n') | KeyCode::Char('N') => Some(Decision::Deny { feedback: None }),
                 KeyCode::Esc => {
                     h.send(Op::Interrupt);
-                    self.state.pending.pop_front();
-                    return;
+                    answered(&mut self.state);
+                    return true;
                 }
                 KeyCode::Char('c') if ctrl => {
                     h.send(Op::Interrupt);
-                    self.state.pending.pop_front();
-                    return;
+                    answered(&mut self.state);
+                    return true;
                 }
                 _ => None,
             };
@@ -1036,16 +1211,18 @@ impl App {
                     request: r.id,
                     decision: d,
                 });
-                self.state.pending.pop_front();
+                answered(&mut self.state);
+                return true;
             }
-            return;
+            return false;
         }
+        false
+    }
 
-        // The command menu, while it is open, takes its keys first.
-        if self.menu_key(&key, h) || self.args_key(&key, h) {
-            return;
-        }
-
+    /// A key in the chat, with nothing over it.
+    fn chat_key(&mut self, key: KeyEvent, h: &dyn OpSender) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
         // The keymap first: its chords for the actions the interface knows.
         if let Some(chord) = chord_of(&key)
             && let Some(action) = self
@@ -1339,11 +1516,7 @@ impl App {
                     low_view::app::terminal::Page::Models(view),
                 ));
             }
-            // The Agents screen is PA-TUI's; until then the command says where they show.
-            Some(UiCommand::Agents) => self.state.note(
-                Level::Info,
-                "Sub-agents show in the transcript as they work.",
-            ),
+            Some(UiCommand::Agents) => self.open_agents(),
             Some(UiCommand::Attach(args)) => self.attach(&args),
             Some(UiCommand::Detach(n)) => self.detach(n),
             Some(UiCommand::Files) => {

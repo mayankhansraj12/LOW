@@ -1,0 +1,9 @@
+ Make the terminal larger for Agents
+ (40 × 10 at least).
+
+
+
+
+
+
+
