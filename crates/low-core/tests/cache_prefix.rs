@@ -1351,3 +1351,229 @@ mod files {
         assert_eq!(forked.messages[n - 1].content[0], parent[n - 1].content[0]);
     }
 }
+
+/// A batch of sub-agents (plan-parallel-agents 2.3, 6.1 "Cache prefix"): an answer with
+/// three `task` calls whose sub-agents finish in reverse order, then in order, then one at a
+/// time. The parent's requests only ever append, and its request after the batch is the
+/// same bytes on all three body builders whatever finished first; each sub-agent's own
+/// requests keep one cache key of their own and extend their own prefix; the tool list is
+/// the same bytes for `parallel = 1` and `parallel = 4`.
+#[path = "support/subagents.rs"]
+mod subagents;
+
+mod tasks {
+    use super::subagents::{Scripted, Step, by_task};
+    use low_core::config::{Config, Paths, SamplingProfiles};
+    use low_core::engine::{EngineConfig, spawn};
+    use low_core::permissions::AutoBasis;
+    use low_providers::ChatRequest;
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_providers::openai_chat::{self, Dialect};
+    use low_types::{ContentBlock, Event, ModelRef, Op, PermissionMode, ProviderKind, StopReason};
+    use serde_json::{Map, Value, json};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const PATIENCE: Duration = Duration::from_secs(30);
+    const JOBS: [(&str, &str); 3] = [("t1", "Job one"), ("t2", "Job two"), ("t3", "Job three")];
+
+    fn config(provider: Arc<dyn low_providers::Provider>, cwd: &Path, home: &Path) -> EngineConfig {
+        let home = home.to_path_buf();
+        EngineConfig {
+            profile: Default::default(),
+            skills: Vec::new(),
+            kind: ProviderKind::Mock,
+            provider,
+            model: "mock-model".into(),
+            model_ref: ModelRef::new("mock", "mock-model"),
+            window: 128_000,
+            max_output: 1024,
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            reasoning: None,
+            mode: PermissionMode::Ask,
+            auto_allowed: false,
+            auto_basis: AutoBasis::None,
+            allow_all_acked: Default::default(),
+            trusted: false,
+            cwd: cwd.to_path_buf(),
+            config: Config::default(),
+            paths: Paths::from_env(move |k| (k == "LOW_HOME").then(|| home.clone()), None),
+            headless: true,
+            max_steps: 10,
+            read_tps: None,
+            strict_history: false,
+            system_extra: None,
+            server: None,
+            resume: None,
+            pricing: None,
+            sandbox_roots: Vec::new(),
+        }
+    }
+
+    /// What one run sent: the parent's requests, each sub-agent's, and the order the
+    /// `task` calls finished in.
+    struct Sent {
+        parent: Vec<ChatRequest>,
+        children: Vec<Vec<ChatRequest>>,
+        finished: Vec<String>,
+    }
+
+    /// One session in `cwd` whose sub-agents report after `delays` (ms, in call order).
+    async fn run(cwd: &Path, delays: [u64; 3], parallel: u32) -> Sent {
+        let home = cwd
+            .parent()
+            .unwrap()
+            .join(format!("home-{}", fastrand::u32(..)));
+        let parent = Arc::new(MockProvider::new([
+            MockReply {
+                blocks: JOBS
+                    .iter()
+                    .map(|(id, job)| ContentBlock::ToolUse {
+                        id: (*id).into(),
+                        name: "task".into(),
+                        raw: None,
+                        input: json!({"description": job, "prompt": format!("{job}: read a.txt, then report.")}),
+                    })
+                    .collect(),
+                stop: StopReason::ToolUse,
+            },
+            MockReply::text("All three reported."),
+        ]));
+        let children: Vec<Arc<Scripted>> = JOBS
+            .iter()
+            .zip(delays)
+            .map(|((id, _), ms)| {
+                Scripted::new([
+                    Step::Reply(MockReply::tool(
+                        &format!("{id}-read"),
+                        "read",
+                        json!({"path": "a.txt"}),
+                    )),
+                    Step::After(
+                        Duration::from_millis(ms),
+                        MockReply::text(format!("Report of {id}: a.txt:1 says alpha.")),
+                    ),
+                ])
+            })
+            .collect();
+        let model = by_task(
+            parent.clone(),
+            JOBS.iter()
+                .zip(&children)
+                .map(|((_, job), c)| (*job, c.clone() as Arc<dyn low_providers::Provider>))
+                .collect(),
+        );
+        let mut cfg = config(model, cwd, &home);
+        cfg.config.agents.parallel = parallel;
+        let handle = spawn(cfg);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::user("Look at a.txt three ways"));
+        let mut finished = Vec::new();
+        tokio::time::timeout(PATIENCE, async {
+            while let Some(e) = rx.recv().await {
+                match e {
+                    Event::ToolFinished { call, .. } => finished.push(call),
+                    Event::TurnFinished { .. } => return,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the turn ended");
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let parent = parent.requests.lock().unwrap().clone();
+        let children = children
+            .iter()
+            .map(|c| c.requests.lock().unwrap().clone())
+            .collect();
+        Sent {
+            parent,
+            children,
+            finished,
+        }
+    }
+
+    /// `v` without what names the session: its cache key, and the cache markers.
+    fn unkeyed(v: &Value) -> Value {
+        match v {
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .filter(|(k, _)| {
+                        !matches!(
+                            k.as_str(),
+                            "prompt_cache_key" | "cache_control" | "prompt_cache_breakpoint"
+                        )
+                    })
+                    .map(|(k, v)| (k.clone(), unkeyed(v)))
+                    .collect::<Map<_, _>>(),
+            ),
+            Value::Array(a) => Value::Array(a.iter().map(unkeyed).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// The three builders' bodies of `req`, as the bytes they send (keys left out).
+    fn bodies(req: &ChatRequest) -> [String; 3] {
+        [
+            low_providers::anthropic::build_body(req, false),
+            low_providers::responses::build_body(
+                req,
+                &low_providers::responses::BodyOptions::default(),
+            ),
+            openai_chat::build_body(req, Dialect::OpenAi),
+        ]
+        .map(|b| serde_json::to_string(&unkeyed(&b)).unwrap())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_batchs_results_are_the_same_bytes_whatever_finished_first() {
+        let root = std::env::temp_dir().join(format!(
+            "low-cache-prefix-tasks-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let cwd = root.join("proj");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("a.txt"), "alpha\n").unwrap();
+
+        let reverse = run(&cwd, [400, 200, 0], 4).await;
+        let in_order = run(&cwd, [0, 200, 400], 4).await;
+        let one_at_a_time = run(&cwd, [0, 0, 0], 1).await;
+        assert_eq!(reverse.finished, ["t3", "t2", "t1"]);
+        assert_eq!(in_order.finished, ["t1", "t2", "t3"]);
+        assert_eq!(one_at_a_time.finished, ["t1", "t2", "t3"]);
+
+        for sent in [&reverse, &in_order, &one_at_a_time] {
+            // The parent only ever appends, with one cache key.
+            let p = &sent.parent;
+            assert_eq!(p.len(), 2);
+            assert_eq!(p[0].messages[..], p[1].messages[..p[0].messages.len()]);
+            assert_eq!(p[0].cache_key, p[1].cache_key);
+            assert!(p[0].cache_key.is_some());
+            // Each sub-agent: its own key, kept, and its own prefix, extended.
+            let mut keys = Vec::new();
+            for c in &sent.children {
+                assert_eq!(c.len(), 2, "a read, then the report");
+                assert_eq!(c[0].messages[..], c[1].messages[..c[0].messages.len()]);
+                assert_eq!(c[0].cache_key, c[1].cache_key);
+                assert_ne!(c[0].cache_key, p[0].cache_key, "not the parent's");
+                keys.push(c[0].cache_key.clone());
+            }
+            keys.dedup();
+            assert_eq!(keys.len(), 3, "one key each");
+        }
+        // The request after the batch: the same bytes whatever finished first, and one at
+        // a time.
+        let after = bodies(&reverse.parent[1]);
+        assert_eq!(after, bodies(&in_order.parent[1]));
+        assert_eq!(after, bodies(&one_at_a_time.parent[1]));
+        // The tool list does not depend on how many run at once.
+        let tools = |s: &Sent| serde_json::to_string(&s.parent[0].tools[..]).unwrap();
+        assert_eq!(tools(&reverse), tools(&one_at_a_time));
+        assert!(tools(&reverse).contains("call `task` several times in the same step"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

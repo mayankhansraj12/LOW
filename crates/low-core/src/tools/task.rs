@@ -1,7 +1,7 @@
 //! `task`: run a read-only sub-agent on a self-contained job and get its report. The
-//! engine handles it (`Engine::run_task`), since the sub-agent's approvals need the
-//! parent's user; [`Tool::run`] is never called. Offered only when
-//! [`crate::subagent::offered`] says so, so it is not in [`super::registry`].
+//! engine handles it (`Engine::run_tasks`, adjacent calls of one answer at once), since
+//! the sub-agent's approvals need the parent's user; [`Tool::run`] is never called. Offered
+//! only when [`crate::subagent::offered`] says so, so it is not in [`super::registry`].
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput};
 use async_trait::async_trait;
@@ -28,7 +28,9 @@ impl Tool for Task {
                 "Hand a self-contained job (finding where something is done, reading a large part of \
                  the code, checking a question) to a sub-agent with its own context. It can read, \
                  search, fetch and run commands, but not edit files or ask the user. Put everything it \
-                 needs in `prompt`; it ends with a report naming files and lines."
+                 needs in `prompt`; it ends with a report naming files and lines. For jobs that do \
+                 not depend on each other, call `task` several times in the same step: they run at \
+                 the same time, and each returns its own report."
             }
         };
         ToolSpec {

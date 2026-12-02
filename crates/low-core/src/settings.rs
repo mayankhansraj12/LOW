@@ -35,13 +35,14 @@ pub struct Setting {
 }
 
 /// The fields of a `[providers.<id>]` table that take one value.
-const PROVIDER_FIELDS: [&str; 6] = [
+const PROVIDER_FIELDS: [&str; 7] = [
     "type",
     "base_url",
     "api_key_env",
     "hide",
     "body_encoding",
     "web_search",
+    "parallel",
 ];
 
 /// Check `key` against the schema: every key of the default configuration, a provider's
@@ -62,6 +63,8 @@ pub fn locate(key: &str) -> Result<Setting, String> {
     }
     let leaf = match parts.as_slice() {
         ["providers", _, "web_search"] => Value::Bool(false),
+        // Sub-agents at once on this provider, 1 to 8 ([`check_value`]).
+        ["providers", _, "parallel"] => Value::from(1),
         ["providers", _, field] if PROVIDER_FIELDS.contains(field) => Value::String(String::new()),
         ["providers", _, "headers", _] => Value::String(String::new()),
         ["providers", ..] => return Err(unknown()),
@@ -146,9 +149,24 @@ pub enum SetError {
 /// the schema has a float is written as one. The caller reloads the host's configuration.
 pub fn set(paths: &Paths, key: &str, value: toml::Value) -> Result<(), SetError> {
     let at = locate(key).map_err(SetError::Key)?;
+    check_value(key, &value)?;
     let value = if at.float { floats(value) } else { value };
     write(paths, &at, value)?;
     Ok(())
+}
+
+/// Refuse a value the key cannot hold: `providers.<id>.parallel` is a whole number from 1
+/// to [`crate::subagent::PARALLEL_MAX`].
+fn check_value(key: &str, value: &toml::Value) -> Result<(), SetError> {
+    let max = i64::from(crate::subagent::PARALLEL_MAX);
+    match (key.split('.').collect::<Vec<_>>().as_slice(), value) {
+        (["providers", _, "parallel"], toml::Value::Integer(n)) if (1..=max).contains(n) => Ok(()),
+        (["providers", _, "parallel"], _) => Err(SetError::Key(format!(
+            "`{key}` is how many sub-agents run at once on this provider: a whole number from 1 \
+             to {max}"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// The settings of one `[[local.models]]` entry that the apps change, by key: its
@@ -295,6 +313,7 @@ pub fn set_in(
         return Err(SetError::Key(why));
     }
     let at = locate(key).map_err(SetError::Key)?;
+    check_value(key, &value)?;
     let value = if at.float { floats(value) } else { value };
     match scope {
         Scope::User => write(paths, &at, value)?,
@@ -958,6 +977,49 @@ mod tests {
         assert_eq!(get(&paths).0.app.density, config::Density::Comfortable);
         std::fs::write(paths.config_file(), "[app\n").unwrap();
         assert!(get(&paths).1.is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_providers_sub_agents_at_once_is_a_number_from_one_to_eight() {
+        let (home, paths) = temp_paths("parallel");
+        std::fs::create_dir_all(&paths.config).unwrap();
+        std::fs::write(
+            paths.config_file(),
+            "# mine\n[providers.together]\ntype = \"openai-compatible\"\nbase_url = \"https://api.together.xyz/v1\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            locate("providers.together.parallel").map(|s| (s.table, s.key, s.float)),
+            Ok((Some("providers.together".into()), "parallel".into(), false))
+        );
+        set(
+            &paths,
+            "providers.together.parallel",
+            toml::Value::Integer(4),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(
+            text.contains("# mine") && text.contains("parallel = 4"),
+            "{text}"
+        );
+        let (cfg, error) = get(&paths);
+        assert_eq!(error, None);
+        assert_eq!(cfg.providers["together"].parallel, Some(4));
+        for bad in [
+            toml::Value::Integer(0),
+            toml::Value::Integer(9),
+            toml::Value::String("4".into()),
+            toml::Value::Float(2.5),
+        ] {
+            let e = set(&paths, "providers.together.parallel", bad.clone()).unwrap_err();
+            assert!(
+                matches!(e, SetError::Key(ref w) if w.contains("1 to 8")),
+                "{bad}: {e}"
+            );
+        }
+        assert_eq!(get(&paths).0.providers["together"].parallel, Some(4));
         let _ = std::fs::remove_dir_all(&home);
     }
 

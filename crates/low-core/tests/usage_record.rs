@@ -523,6 +523,53 @@ mod usage_record {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A sub-agent's records name its task (`agent`), so siblings of one batch can be told
+    /// apart; the session's own records name none.
+    #[tokio::test]
+    async fn usage_records_name_the_sub_agent() {
+        let dir = tmp("named");
+        let task = |id: &str, description: &str| low_types::ContentBlock::ToolUse {
+            id: id.into(),
+            name: "task".into(),
+            raw: None,
+            input: json!({"description": description, "prompt": format!("{description}, then report.")}),
+        };
+        let model = Arc::new(
+            Scripted::new([
+                Step::Reply(
+                    MockReply {
+                        blocks: vec![task("t1", "Find the lexer"), task("t2", "Read the docs")],
+                        stop: low_types::StopReason::ToolUse,
+                    },
+                    None,
+                ),
+                reply("Both found."),
+            ])
+            .with_child([reply("Report."), reply("Report.")]),
+        );
+        let sink = Arc::new(MemorySink::default());
+        let handle = with_sink(config(model, &dir), &sink);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "find both").await;
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+
+        let records = sink.records();
+        let root = &snap.session.id;
+        let mut named: Vec<&str> = Vec::new();
+        for r in &records {
+            if r.session.as_ref() == Some(root) {
+                assert_eq!(r.agent, None, "the session's own");
+            } else {
+                assert_eq!(r.kind, UsageKind::SubAgent);
+                named.push(r.agent.as_deref().expect("named"));
+            }
+        }
+        named.sort();
+        assert_eq!(named, ["Find the lexer", "Read the docs"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn an_in_turn_compaction_joins_its_turn_and_the_invariant_holds_after_a_resume() {
         let dir = tmp("compact");

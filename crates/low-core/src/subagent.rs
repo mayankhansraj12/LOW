@@ -1,8 +1,8 @@
 //! Sub-agents: the `task` tool runs a child engine on a self-contained, read-only job and
 //! returns its report (docs/agents.md). The parent relays the child's approvals.
 //!
-//! The engine runs it (`Engine::run_task`): the child is an engine of its own, spawned with
-//! [`ChildOf`] in its extras, with its own context, step, time and token budgets.
+//! The engine runs them (`Engine::run_tasks`): each child is an engine of its own, spawned
+//! with [`ChildOf`] in its extras, with its own context, step, time and token budgets.
 //!
 //! Several `task` calls in one answer run as a batch (the plan for parallel sub-agents,
 //! 2.3 to 2.5): [`parallel_for`] says how many at once, a [`Scheduler`] starts them in call
@@ -12,7 +12,7 @@
 
 use crate::config::{AgentsConfig, Config};
 use crate::permissions::Rule;
-use low_types::{AgentLimit, AgentTrace, ModelRef, ProviderKind};
+use low_types::{AgentLimit, AgentStepState, AgentTrace, ModelRef, ProviderKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -224,6 +224,25 @@ impl Throttle {
     pub fn not_before(&self, now: Instant) -> Option<Instant> {
         self.state().not_before.filter(|t| *t > now)
     }
+
+    /// When the next slot comes back, while fewer than the limit the batch started with may
+    /// run: a minute after the last refusal (moved on by the slots given back since).
+    pub fn recovers_at(&self, now: Instant) -> Option<Instant> {
+        let mut s = self.state();
+        s.recover(now);
+        s.last_refusal.map(|t| t + RECOVER_EVERY)
+    }
+}
+
+/// How one step of a sub-agent ended, from its summary: `denied` and `interrupted` say so;
+/// any other failure is `failed`.
+pub fn step_state(ok: bool, detail: Option<&str>) -> AgentStepState {
+    match (ok, detail) {
+        (true, _) => AgentStepState::Done,
+        (false, Some("denied")) => AgentStepState::Denied,
+        (false, Some("interrupted")) => AgentStepState::Stopped,
+        (false, _) => AgentStepState::Failed,
+    }
 }
 
 /// `wait` plus up to 25 %, from a hash of the sub-agent's id and the attempt, so a batch
@@ -361,7 +380,7 @@ impl TurnBudget {
 /// gone is the IO error.
 pub fn read_trace(log: &Path) -> std::io::Result<AgentTrace> {
     use crate::session::Record;
-    use low_types::{AgentStep, AgentStepState, Role};
+    use low_types::{AgentStep, Role};
     use std::io::BufRead;
 
     let file = std::fs::File::open(log)?;
@@ -403,11 +422,7 @@ pub fn read_trace(log: &Path) -> std::io::Result<AgentTrace> {
                 let Some(step) = steps.iter_mut().rev().find(|s| s.id == call) else {
                     continue;
                 };
-                step.state = match (summary.ok, summary.detail.as_deref()) {
-                    (true, _) => AgentStepState::Done,
-                    (false, Some("denied")) => AgentStepState::Denied,
-                    (false, _) => AgentStepState::Failed,
-                };
+                step.state = step_state(summary.ok, summary.detail.as_deref());
                 if !summary.title.is_empty() {
                     step.title = summary.title;
                 }
@@ -797,8 +812,13 @@ mod tests {
         assert!(t.limited(t0 + Duration::from_secs(2), Duration::from_secs(1)));
         let last = t0 + Duration::from_secs(2);
         assert_eq!(t.allowed(last), 2);
+        assert_eq!(t.recovers_at(last), Some(last + Duration::from_secs(60)));
         assert_eq!(t.allowed(last + Duration::from_secs(59)), 2);
         assert_eq!(t.allowed(last + Duration::from_secs(60)), 3);
+        assert_eq!(
+            t.recovers_at(last + Duration::from_secs(60)),
+            Some(last + Duration::from_secs(120))
+        );
         // A refusal starts the minute again (and halves: the gate is long gone).
         let again = last + Duration::from_secs(90);
         assert!(t.limited(again, Duration::from_secs(1)));
@@ -807,6 +827,11 @@ mod tests {
         assert_eq!(t.allowed(again + Duration::from_secs(120)), 3);
         // Never past the limit it started with.
         assert_eq!(t.allowed(again + Duration::from_secs(3600)), 8);
+        assert_eq!(
+            t.recovers_at(again + Duration::from_secs(3600)),
+            None,
+            "whole"
+        );
         assert_eq!(t.allowed(again + Duration::from_secs(7200)), 8);
         assert!(t.limited(again + Duration::from_secs(7200), Duration::ZERO));
         assert_eq!(t.allowed(again + Duration::from_secs(7200)), 4);
@@ -820,6 +845,17 @@ mod tests {
         assert_eq!(t.allowed(t0), 1);
         assert_eq!(t.not_before(t0), Some(t0 + Duration::from_secs(4)));
         assert_eq!(Throttle::new(0).allowed(t0), 1);
+        assert_eq!(t.recovers_at(t0), None, "nothing to give back");
+    }
+
+    #[test]
+    fn a_steps_state_comes_from_its_summary() {
+        use low_types::AgentStepState as S;
+        assert_eq!(step_state(true, Some("3 matches")), S::Done);
+        assert_eq!(step_state(false, Some("denied")), S::Denied);
+        assert_eq!(step_state(false, Some("interrupted")), S::Stopped);
+        assert_eq!(step_state(false, Some("exit 101")), S::Failed);
+        assert_eq!(step_state(false, None), S::Failed);
     }
 
     #[test]

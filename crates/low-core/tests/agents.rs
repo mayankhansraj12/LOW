@@ -294,3 +294,74 @@ async fn a_sub_agent_uses_its_parents_turn_of_the_local_model() {
     assert!(r.statuses_of(&b.id).contains(&SessionStatus::Queued));
     r.host.shutdown().await;
 }
+
+/// Two `task` calls in one answer on a local model queue and run one at a time, in call
+/// order, each on its parent's turn of the model; the conversation's re-read is said once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_model_runs_them_one_at_a_time() {
+    let r = rig("batch", |n| {
+        if n == 0 {
+            vec![
+                MockReply {
+                    blocks: ["t1", "t2"]
+                        .iter()
+                        .map(|id| low_types::ContentBlock::ToolUse {
+                            id: (*id).into(),
+                            name: "task".into(),
+                            input: serde_json::json!({"description": id, "prompt": format!("Look {id}.")}),
+                            raw: None,
+                        })
+                        .collect(),
+                    stop: low_types::StopReason::ToolUse,
+                },
+                MockReply::text("Report one."),
+                MockReply::text("Report two."),
+                MockReply::text("Both saw nothing."),
+            ]
+        } else {
+            Vec::new()
+        }
+    })
+    .await;
+    let a = r.open().await;
+    let (_snap, mut events) = a.engine.attach().await.unwrap();
+    a.engine.send(Op::user("look twice"));
+    let seen = tokio::time::timeout(PATIENCE, async {
+        let mut seen = Vec::new();
+        while let Some(e) = events.recv().await {
+            let done = matches!(e, Event::TurnFinished { .. });
+            seen.push(e);
+            if done {
+                return seen;
+            }
+        }
+        seen
+    })
+    .await
+    .expect("the turn ended");
+
+    let requests = r.seen.requests.lock().unwrap().clone();
+    assert_eq!(
+        requests,
+        [(0, false), (0, true), (0, true), (0, false)],
+        "both children inside a's turn, one after the other"
+    );
+    assert_eq!(r.seen.most.load(Ordering::SeqCst), 1, "never two at once");
+    // The second was queued until the first ended.
+    let running = |call: &str| {
+        seen.iter()
+            .position(|e| matches!(e, Event::Agent(n) if n.call == call && n.status == low_types::AgentStatus::Running))
+            .unwrap()
+    };
+    let first_end = seen
+        .iter()
+        .position(|e| matches!(e, Event::ToolFinished { call, .. } if call == "t1"))
+        .unwrap();
+    assert!(running("t1") < first_end && first_end < running("t2"));
+    let rereads = seen
+        .iter()
+        .filter(|e| matches!(e, Event::Notice { text, .. } if text.contains("used the local model's cache")))
+        .count();
+    assert_eq!(rereads, 1, "said once, after the batch");
+    r.host.shutdown().await;
+}

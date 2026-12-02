@@ -553,6 +553,15 @@ struct Engine {
     next_config: Option<Box<Config>>,
     /// Why the configuration did not read when it was last read again, as told (once).
     config_told: Option<String>,
+    /// The running turn's sub-agents, each node with its steps ([`Snapshot::agents`]).
+    turn_agents: Vec<low_types::AgentSnapshot>,
+    /// What the running turn's sub-agents spent together (`[agents] turn_*`).
+    turn_budget: crate::subagent::TurnBudget,
+    /// The turn limit its sub-agents reached: later `task` calls of the turn are refused.
+    turn_limit: Option<crate::subagent::Limit>,
+    /// Held by a sub-agent's command that may write, so one runs at a time among the
+    /// session's sub-agents ([`ChildOf::bash_turn`]).
+    bash_turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What of the configuration a context epoch keeps fixed, because it is in every
@@ -851,10 +860,20 @@ impl Engine {
             Some(child) => child.root.clone(),
             None => cfg.paths.sessions_dir().join(project_key(&cfg.cwd)),
         };
-        let id = match cfg.resume.as_ref().and_then(|r| r.info.as_ref()) {
+        let mut id = match cfg.resume.as_ref().and_then(|r| r.info.as_ref()) {
             Some(info) => info.id.clone(),
             None => new_session_id(),
         };
+        // A batch's children start in the same minute: one never takes another's id.
+        if extras.child.is_some() {
+            let taken = |id: &SessionId| {
+                let log = project_dir.join(format!("{}.jsonl", id.0));
+                log.exists() || crate::session::lock::lock_path(&log).exists()
+            };
+            while taken(&id) {
+                id = new_session_id();
+            }
+        }
         let session_dir = project_dir.join(&id.0);
         let mem_budget = if local {
             cfg.config.memory.budget_local
@@ -1069,6 +1088,10 @@ impl Engine {
             given_allow,
             next_config: None,
             config_told: None,
+            turn_agents: Vec::new(),
+            turn_budget: crate::subagent::TurnBudget::of(&Default::default()),
+            turn_limit: None,
+            bash_turn: Arc::new(tokio::sync::Mutex::new(())),
         };
         engine.sync_inputs();
         // Before the saved conversation is restored: a resumed epoch offers what it did.
@@ -1546,7 +1569,15 @@ impl Engine {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            agents: Vec::new(),
+            agents: self
+                .turn_agents
+                .iter()
+                .map(|a| low_types::AgentSnapshot {
+                    node: a.node.clone(),
+                    steps: a.steps[a.steps.len().saturating_sub(crate::subagent::STEPS_KEPT)..]
+                        .to_vec(),
+                })
+                .collect(),
             inputs: Some(self.inputs()),
             // `None` is the built-in, so its snapshot is as before.
             profile: (self.cfg.profile.id() != crate::profiles::DEFAULT)
@@ -2927,6 +2958,45 @@ impl Engine {
         Ok(())
     }
 
+    /// A sub-agent waits here before each request while its batch is held back for rate
+    /// ([`crate::subagent::Throttle::not_before`]), saying so; a stop ends the wait.
+    async fn throttle_gate(
+        &mut self,
+        attempt: u32,
+        cancel: &CancellationToken,
+    ) -> Result<(), TurnEnd> {
+        let Some(throttle) = self.extras.child.as_ref().map(|c| c.throttle.clone()) else {
+            return Ok(());
+        };
+        let Some(until) = throttle.not_before(tokio::time::Instant::now()) else {
+            return Ok(());
+        };
+        let secs = (until - tokio::time::Instant::now()).as_secs_f64().ceil() as u32;
+        self.emit(Event::Held(low_types::Hold::Retry {
+            secs,
+            attempt,
+            of: 3,
+        }));
+        let wait = tokio::time::sleep_until(until);
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                _ = &mut wait => return Ok(()),
+                _ = cancel.cancelled() => return Err(TurnEnd::Interrupted { partial: String::new() }),
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cancel.cancel(),
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                        return Err(TurnEnd::Shutdown);
+                    }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        }
+    }
+
     async fn stream_once(
         &mut self,
         mut req: ChatRequest,
@@ -2953,6 +3023,8 @@ impl Engine {
         let first_attempt = Instant::now();
         let mut this_attempt: Instant;
         let mut stream = loop {
+            // A sub-agent's request waits while its batch is held back for rate (2.4).
+            self.throttle_gate(attempt, cancel).await?;
             this_attempt = Instant::now();
             // Kept across the ops that come meanwhile: a request that is starting (a local
             // server loading, say) is never started again because one came.
@@ -2993,13 +3065,35 @@ impl Engine {
                 }
                 Err(e) if e.retryable() && attempt < 3 => {
                     attempt += 1;
-                    let wait = e.retry_after_secs().unwrap_or(1 << attempt).min(30);
+                    let secs = e.retry_after_secs().unwrap_or(1 << attempt).min(30);
+                    let mut wait = Duration::from_secs(secs);
+                    if let Some(child) = &self.extras.child {
+                        // One refusal for rate holds the whole batch back, and halves it.
+                        if matches!(
+                            e,
+                            ProviderError::Http {
+                                status: 429 | 529,
+                                ..
+                            }
+                        ) {
+                            child.throttle.limited(tokio::time::Instant::now(), wait);
+                        }
+                        wait = crate::subagent::jitter(&self.info.id.0, attempt, wait);
+                        self.emit(Event::Held(low_types::Hold::Retry {
+                            secs: wait.as_secs_f64().ceil() as u32,
+                            attempt,
+                            of: 3,
+                        }));
+                    }
                     self.notice(
                         Level::Warn,
-                        format!("{e}; retrying in {wait}s ({attempt}/3)"),
+                        format!(
+                            "{e}; retrying in {}s ({attempt}/3)",
+                            wait.as_secs_f64().ceil()
+                        ),
                     );
                     tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+                        _ = tokio::time::sleep(wait) => {}
                         _ = cancel.cancelled() => return Err(TurnEnd::Interrupted { partial: String::new() }),
                     }
                 }
@@ -3324,7 +3418,7 @@ impl Engine {
         self.usage_seq += 1;
         let at_ms = crate::usage::now_ms();
         let r = low_types::UsageRecord {
-            agent: None,
+            agent: self.extras.child.as_ref().map(|c| c.label.clone()),
             at_ms,
             day: crate::usage::day_of(at_ms),
             session: Some(self.info.id.clone()),
@@ -4430,8 +4524,15 @@ impl Engine {
             });
         }
         let started = Instant::now();
-        let cancel = CancellationToken::new();
+        // A sub-agent's turn ends at once when it alone is stopped (`ChildOf::stop`).
+        let cancel = match &self.extras.child {
+            Some(child) => child.stop.child_token(),
+            None => CancellationToken::new(),
+        };
         let mut stats = TurnStats::default();
+        self.turn_agents.clear();
+        self.turn_budget = crate::subagent::TurnBudget::of(&self.cfg.config.agents);
+        self.turn_limit = None;
 
         // Compact between turns when the context is nearly full. The window may still be a
         // guess (a local model that has not loaded): a compaction needs the model anyway, so
@@ -4679,7 +4780,54 @@ impl Engine {
 
             let mut results = Vec::with_capacity(calls.len());
             let mut interrupted = false;
-            for call in calls {
+            // Adjacent `task` calls run together as a batch; any other call runs alone, in
+            // its place.
+            let batches = self.tools.iter().any(|t| t.name() == "task");
+            let mut calls = calls.into_iter().peekable();
+            while let Some(call) = calls.next() {
+                if batches && call.name == "task" {
+                    let mut batch = vec![call];
+                    while let Some(next) = calls.next_if(|c| c.name == "task") {
+                        batch.push(next);
+                    }
+                    let numbers: Vec<u32> = batch
+                        .iter()
+                        .map(|_| {
+                            calls_made += 1;
+                            calls_made
+                        })
+                        .collect();
+                    if interrupted || cancel.is_cancelled() {
+                        interrupted = true;
+                        for (call, n) in batch.iter().zip(numbers) {
+                            results.push(with_handle(
+                                error_result(&call.id, "Interrupted by the user before this ran."),
+                                turn,
+                                n,
+                            ));
+                        }
+                        continue;
+                    }
+                    let sigs: Vec<String> = batch
+                        .iter()
+                        .map(|c| format!("{}:{}", c.name, c.input))
+                        .collect();
+                    let blocks = self.run_tasks(batch, answer, &cancel, &mut stats).await;
+                    for (block, n) in blocks.into_iter().zip(numbers) {
+                        results.push(with_handle(block, turn, n));
+                    }
+                    self.log_changes();
+                    if cancel.is_cancelled() {
+                        interrupted = true;
+                    }
+                    for sig in sigs {
+                        recent.push_back(sig);
+                        if recent.len() > 3 {
+                            recent.pop_front();
+                        }
+                    }
+                    continue;
+                }
                 calls_made += 1;
                 if interrupted || cancel.is_cancelled() {
                     interrupted = true;
@@ -4768,6 +4916,8 @@ impl Engine {
         stats.cached_pct = stats.usage.cached_pct();
         self.stats.absorb(&stats);
         self.busy = false;
+        // Their final nodes are kept with the answers now.
+        self.turn_agents.clear();
         let meter = self.ctx.meter();
         self.emit(Event::Context(meter));
         self.emit(Event::TurnFinished { reason, stats });
@@ -5126,20 +5276,6 @@ impl Engine {
                 );
                 return admitted.block;
             }
-            "task" => {
-                let out = self.run_task(&call, cancel, stats).await;
-                let admitted = self.ctx.admit(&call.name, &call.id, &out);
-                let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
-                finish(
-                    self,
-                    !out.is_error,
-                    String::new(),
-                    out.detail.clone(),
-                    admitted.tokens,
-                    spilled,
-                );
-                return admitted.block;
-            }
             _ => {}
         }
 
@@ -5386,52 +5522,280 @@ impl Engine {
         }
     }
 
-    /// The `task` tool: run a sub-agent on the call's prompt and give its report. The child
-    /// is an engine of its own; its approvals are asked here, labelled with the task, its
-    /// steps show as the call's output, and its usage counts in this turn's. An interrupt
-    /// stops both; a limit of `[agents]` stops the child, and its result says which.
-    async fn run_task(
+    /// A run of adjacent `task` calls (plan-parallel-agents 2.3): each runs a sub-agent on
+    /// its prompt, up to [`crate::subagent::parallel_for`] at once, the rest queued in call
+    /// order. Each child is an engine of its own; its events come here tagged with its place
+    /// in the batch, and every decision (approvals, limits, results) is taken here, in
+    /// order. Returns one result per call, in call order, whatever finished first.
+    async fn run_tasks(
         &mut self,
-        call: &ToolCall,
+        batch: Vec<ToolCall>,
+        answer: low_types::ItemId,
         cancel: &CancellationToken,
         stats: &mut TurnStats,
-    ) -> tools::ToolOutput {
-        use crate::subagent::Limit;
-        let failed = |text: &str, detail: &str| tools::ToolOutput {
-            text: text.into(),
-            is_error: true,
-            detail: Some(detail.into()),
-            ..Default::default()
+    ) -> Vec<ContentBlock> {
+        use crate::subagent::{BATCH_MAX, Limit, Scheduler, Throttle};
+        let started = Instant::now();
+        let turn = self.ctx.turn;
+        let agents = self.cfg.config.agents.clone();
+        let offered = self.extras.child.is_none()
+            && crate::subagent::offered(&self.cfg.config, self.cfg.kind, false);
+        let task = self.tools.iter().find(|t| t.name() == "task").cloned();
+        let first_spill = self.ctx.reserve_spills(batch.len());
+        // Never more slots than calls: a batch of one never halves.
+        let limit =
+            crate::subagent::parallel_for(&self.cfg.config, &self.cfg.model_ref, self.cfg.kind)
+                .min(batch.len().clamp(1, BATCH_MAX) as u32);
+        let mut b = Batch {
+            sched: Scheduler::new(batch.len()),
+            throttle: Arc::new(Throttle::new(limit)),
+            allowed: limit,
+            told_throttle: false,
+            usage_limited: false,
+            subs: Vec::with_capacity(batch.len()),
+            closing: Vec::new(),
         };
-        if self.extras.child.is_some()
-            || !crate::subagent::offered(&self.cfg.config, self.cfg.kind, false)
-        {
-            return failed(
-                "Sub-agents are not available in this session.",
-                "not available",
+
+        // Announce every call, then queue each that may run.
+        let mut too_many = 0usize;
+        for (i, mut call) in batch.into_iter().enumerate() {
+            if let Value::String(raw) = &call.input
+                && let Some(fixed) = tools::repair_json(raw)
+            {
+                call.input = fixed;
+            }
+            let field = |k: &str| {
+                call.input
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            };
+            let label = match field("description") {
+                d if d.is_empty() => "sub-agent".to_string(),
+                d => d.chars().take(60).collect(),
+            };
+            let prompt = field("prompt");
+            let mut sub = Sub::new(call, label, prompt, first_spill + i as u32);
+            if !sub.call.input.is_object() {
+                sub.block = Some(error_result(
+                    &sub.call.id,
+                    "Tool arguments must be a JSON object.",
+                ));
+                b.sched.ended(i);
+                b.subs.push(sub);
+                continue;
+            }
+            if let Some(task) = &task {
+                self.emit(Event::ToolStarted {
+                    call: sub.call.id.clone(),
+                    name: sub.call.name.clone(),
+                    title: task.title(&sub.call.input),
+                    label: task.label(&sub.call.input),
+                });
+            }
+            let failed = |text: &str, detail: &str| tools::ToolOutput {
+                text: text.into(),
+                is_error: true,
+                detail: Some(detail.into()),
+                ..Default::default()
+            };
+            if !offered {
+                sub.out = Some(failed(
+                    "Sub-agents are not available in this session.",
+                    "not available",
+                ));
+            } else if sub.prompt.is_empty() {
+                sub.out = Some(failed(
+                    "`prompt` is empty: put everything the sub-agent needs to know in it.",
+                    "error",
+                ));
+            } else {
+                let mut node = low_types::AgentNode::queued(sub.call.id.clone(), turn, &sub.label);
+                node.max_steps = Some(agents.max_steps.max(1));
+                node.max_tokens = Some(agents.max_tokens);
+                let not_now = if i >= BATCH_MAX {
+                    too_many += 1;
+                    Some(Limit::TooMany(BATCH_MAX))
+                } else {
+                    self.turn_limit
+                };
+                if let Some(limit) = not_now {
+                    sub.stopped = Some(limit);
+                    sub.out = Some(failed(&limit.not_started(), "not started"));
+                } else {
+                    sub.queued = true;
+                }
+                sub.slot = Some(self.turn_agents.len());
+                self.turn_agents.push(low_types::AgentSnapshot {
+                    node,
+                    steps: Vec::new(),
+                });
+            }
+            b.subs.push(sub);
+        }
+        let slots: Vec<usize> = b.subs.iter().filter_map(|s| s.slot).collect();
+        for slot in slots {
+            self.agent_changed(slot);
+        }
+        if too_many > 0 {
+            self.notice(Level::Warn, crate::subagent::too_many_notice(too_many));
+        }
+        self.batch_live(&b);
+        for i in 0..b.subs.len() {
+            if b.subs[i].out.is_some() {
+                self.finish_sub(&mut b, i, answer);
+            }
+        }
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<(usize, Option<Event>)>();
+        let now = tokio::time::Instant::now;
+        // Since when at least one sub-agent runs and waits for nobody: the turn's time.
+        let mut active_since: Option<tokio::time::Instant> = None;
+        loop {
+            if !cancel.is_cancelled() && !self.shutdown && self.turn_limit.is_none() {
+                let allowed = b.throttle.allowed(now());
+                for i in b.sched.startable(allowed) {
+                    self.start_sub(&mut b, i, &tx, answer).await;
+                }
+            }
+            if b.sched.finished() || self.shutdown {
+                break;
+            }
+            let t = now();
+            if let Some(since) = active_since.take() {
+                self.turn_budget.ran(t - since);
+            }
+            let active = b.subs.iter().any(|s| s.running() && s.relayed.is_empty());
+            if active {
+                active_since = Some(t);
+            }
+            if self.turn_limit.is_none()
+                && let Some(limit) = self.turn_budget.spent()
+            {
+                self.turn_spent(&mut b, limit, answer);
+                continue;
+            }
+            let mut timer: Option<tokio::time::Instant> = None;
+            let mut at = |when: tokio::time::Instant| {
+                timer = Some(timer.map_or(when, |x| x.min(when)));
+            };
+            for s in b.subs.iter().filter(|s| s.running()) {
+                match (s.grace, s.deadline) {
+                    (Some(g), _) => at(g),
+                    (None, Some(d)) if s.relayed.is_empty() => at(d),
+                    _ => {}
+                }
+            }
+            if active && let Some(left) = self.turn_budget.left() {
+                at(t + left);
+            }
+            if b.subs.iter().any(|s| s.queued)
+                && let Some(r) = b.throttle.recovers_at(t)
+            {
+                at(r);
+            }
+            tokio::select! {
+                Some((i, ev)) = rx.recv() => {
+                    self.sub_event(&mut b, i, ev, stats, answer);
+                }
+                op = self.ops.recv(), if !self.shutdown => match op {
+                    Some(Op::Approval { request, decision }) => {
+                        self.sub_answered(&mut b, request, decision);
+                    }
+                    Some(Op::StopAgent { call }) => {
+                        if let Some(i) = b.subs.iter().position(|s| s.call.id == call) {
+                            self.stop_sub(&mut b, i, Limit::ByUser, answer);
+                        }
+                    }
+                    Some(Op::Interrupt) => {
+                        cancel.cancel();
+                        for i in 0..b.subs.len() {
+                            self.stop_sub(&mut b, i, Limit::Interrupted, answer);
+                        }
+                    }
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                        for s in &mut b.subs {
+                            s.stopped.get_or_insert(Limit::Interrupted);
+                            s.stop.cancel();
+                            if let Some(child) = &s.child {
+                                child.send(Op::Shutdown);
+                            }
+                        }
+                    }
+                    Some(op @ (Op::SetMode { .. } | Op::Reconfigure)) => {
+                        // What the mode or the rules allow now is no longer asked.
+                        self.defer(op);
+                        self.settle_relayed(&mut b);
+                    }
+                    Some(other) => self.defer(other),
+                },
+                Some(reply) = self.attach_rx.recv() => self.handle_attach(reply),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
+                _ = sleep_until(timer), if timer.is_some() => self.sub_timers(&mut b, answer),
+            }
+        }
+        // A shutdown ends whatever still runs, as it is.
+        for i in 0..b.subs.len() {
+            if b.subs[i].block.is_none() {
+                self.finish_sub(&mut b, i, answer);
+            }
+        }
+        if let Some(since) = active_since {
+            self.turn_budget.ran(now() - since);
+        }
+        let closing = std::mem::take(&mut b.closing);
+        let _ = tokio::time::timeout(
+            CHILD_GRACE,
+            futures_util::future::join_all(closing.iter().map(|c| c.closed())),
+        )
+        .await;
+        self.live = None;
+        stats.tool_ms += started.elapsed().as_millis() as u64;
+        let ran = b.subs.iter().any(|s| s.log.is_some());
+        if ran && self.cfg.kind.is_local() && !self.shutdown {
+            let secs = self.ctx.meter().full_reread_secs;
+            let cost = if secs.is_finite() && secs > 0.0 {
+                format!(" (about {})", duration_words(secs))
+            } else {
+                String::new()
+            };
+            let who = if b.subs.iter().filter(|s| s.log.is_some()).count() == 1 {
+                "The sub-agent"
+            } else {
+                "The sub-agents"
+            };
+            self.notice(
+                Level::Info,
+                format!(
+                    "{who} used the local model's cache: this conversation is read again on the next step{cost}."
+                ),
             );
         }
-        let field = |k: &str| {
-            call.input
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
-        let prompt = field("prompt");
-        if prompt.is_empty() {
-            return failed(
-                "`prompt` is empty: put everything the sub-agent needs to know in it.",
-                "error",
-            );
-        }
-        let label = match field("description") {
-            d if d.is_empty() => "sub-agent".to_string(),
-            d => d.chars().take(60).collect(),
-        };
+        b.subs
+            .into_iter()
+            .map(|s| s.block.expect("every call of the batch ended"))
+            .collect()
+    }
+
+    /// Start the queued sub-agent `i` of the batch: its engine, its events' forwarding into
+    /// `tx`, its prompt, its node.
+    async fn start_sub(
+        &mut self,
+        b: &mut Batch,
+        i: usize,
+        tx: &mpsc::UnboundedSender<(usize, Option<Event>)>,
+        answer: low_types::ItemId,
+    ) {
         let agents = self.cfg.config.agents.clone();
         let root = self.session_dir.join("agents");
+        b.sched.started(i);
+        let s = &mut b.subs[i];
+        s.queued = false;
+        s.started = Instant::now();
         let extras = Extras {
             files: None,
             models: self.extras.models.clone(),
@@ -5443,272 +5807,746 @@ impl Engine {
                 root: root.clone(),
                 tools: agents.tools.clone(),
                 granted: self.perms.session_rules().to_vec(),
-                label: label.clone(),
+                label: s.label.clone(),
                 parent: self.info.id.clone(),
-                call: call.id.clone(),
-                stop: CancellationToken::new(),
-                throttle: Arc::new(crate::subagent::Throttle::new(1)),
-                bash_turn: Arc::new(tokio::sync::Mutex::new(())),
+                call: s.call.id.clone(),
+                stop: s.stop.clone(),
+                throttle: b.throttle.clone(),
+                bash_turn: self.bash_turn.clone(),
             }),
             // Its records go where this session's go.
             usage: Some(self.usage.clone()),
         };
         let child = spawn_with(self.child_config(), extras);
         let Some((snap, mut events)) = child.attach().await else {
-            return failed("The sub-agent did not start.", "error");
+            let s = &mut b.subs[i];
+            s.error = Some("it did not start".into());
+            s.out = Some(tools::ToolOutput {
+                text: "The sub-agent did not start.".into(),
+                is_error: true,
+                detail: Some("error".into()),
+                ..Default::default()
+            });
+            self.finish_sub(b, i, answer);
+            return;
         };
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(e) = events.recv().await {
+                if tx.send((i, Some(e))).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send((i, None));
+        });
         let log = root.join(format!("{}.jsonl", snap.session.id.0));
-        child.send(Op::user(prompt));
+        let s = &mut b.subs[i];
+        child.send(Op::user(s.prompt.clone()));
+        s.child = Some(child);
+        s.log = Some(log.clone());
+        s.deadline = (agents.timeout_secs > 0)
+            .then(|| tokio::time::Instant::now() + Duration::from_secs(agents.timeout_secs));
+        if let Some(slot) = s.slot {
+            let n = &mut self.turn_agents[slot].node;
+            n.status = low_types::AgentStatus::Running;
+            n.phase = Some(low_types::AgentPhase::Model);
+            n.started_ms = Some(crate::usage::now_ms().max(0) as u64);
+            n.session = Some(snap.session.id.clone());
+            n.log = Some(log.display().to_string());
+            self.agent_changed(slot);
+        }
+        self.batch_live(b);
+    }
 
-        let started = Instant::now();
-        let now = tokio::time::Instant::now;
-        // The time limit does not run while the user is asked.
-        let mut deadline =
-            (agents.timeout_secs > 0).then(|| now() + Duration::from_secs(agents.timeout_secs));
-        let mut asking_since: Option<tokio::time::Instant> = None;
-        // (the parent's request id, the child's, the request as the parent asked it)
-        let mut relayed: Vec<(RequestId, RequestId, ApprovalRequest)> = Vec::new();
-        let mut stopped: Option<Limit> = None;
-        // Set once the child was told to stop: by then it must have ended its turn.
-        let mut grace: Option<tokio::time::Instant> = None;
-        let mut wrote: Vec<String> = Vec::new();
-        let mut prompt_tokens: u64 = 0;
-        let mut steps: u32 = 0;
-        // The child sums its conversation up: the request it makes is no step.
-        let mut summing = false;
-        let mut ended: Option<StopReason> = None;
-        let mut gone = false;
-
-        loop {
-            let timer = grace.or(deadline.filter(|_| relayed.is_empty()));
-            tokio::select! {
-                ev = events.recv() => {
-                    let Some(ev) = ev else {
-                        gone = true;
-                        break;
-                    };
-                    match ev {
-                        Event::ApprovalRequested(r) => {
-                            let id = self.request_id();
-                            let req = ApprovalRequest {
-                                id,
-                                call: ToolCall {
-                                    id: call.id.clone(),
-                                    name: r.call.name.clone(),
-                                    input: r.call.input.clone(),
-                                },
-                                kind: r.kind,
-                                title: r.title.clone(),
-                                label: r.label.clone(),
-                                preview: r.preview.clone(),
-                                preview_kind: r.preview_kind,
-                                risk: r.risk.clone(),
-                                suggested_rule: r.suggested_rule.clone(),
-                                scopes: r.scopes.clone(),
-                                rules: r.rules.clone(),
-                                why: r.why.clone(),
-                                agent: Some(label.clone()),
-                            };
-                            if relayed.is_empty() {
-                                asking_since = Some(now());
-                            }
-                            relayed.push((id, r.id, req.clone()));
-                            self.pending.push(Pending::Approval(req.clone()));
-                            self.emit(Event::ApprovalRequested(req));
-                        }
-                        Event::ToolStarted { title, .. } => {
-                            self.emit(Event::ToolOutput {
-                                call: call.id.clone(),
-                                chunk: format!("{title}\n"),
-                            });
-                        }
-                        Event::ToolFinished { summary, .. } if !summary.ok => {
-                            let detail = summary.detail.as_deref().unwrap_or("error");
-                            self.emit(Event::ToolOutput {
-                                call: call.id.clone(),
-                                chunk: format!("  failed: {detail}\n"),
-                            });
-                        }
-                        Event::CompactionStarted(_) => summing = true,
-                        Event::CompactionFinished { .. } => summing = false,
-                        Event::Usage { usage, timings, cost_usd, unpriced } => {
-                            steps += u32::from(!summing);
-                            prompt_tokens += usage.prompt_total();
-                            stats.usage.add(&usage);
-                            stats.requests += 1;
-                            // The child priced it, by the model that answered it.
-                            if let Some(c) = cost_usd {
-                                *stats.cost_usd.get_or_insert(0.0) += c;
-                            }
-                            stats.unpriced += u32::from(unpriced);
-                            if let Some(t) = &timings {
-                                stats.read_ms += t.prompt_ms;
-                                stats.gen_ms += t.predicted_ms;
-                            }
-                            if agents.max_tokens > 0
-                                && prompt_tokens >= agents.max_tokens
-                                && stopped.is_none()
-                            {
-                                stopped = Some(Limit::Tokens(agents.max_tokens));
-                                child.send(Op::Interrupt);
-                                grace = Some(now() + CHILD_GRACE);
-                            }
-                        }
-                        Event::Server(e) => self.server_event(e),
-                        Event::ItemCommitted(item) if item.message.role == Role::Assistant => {
-                            wrote.push(item.message.text());
-                        }
-                        Event::TurnFinished { reason, .. } => {
-                            ended = Some(reason);
-                            break;
-                        }
-                        _ => {}
-                    }
+    /// What the sub-agent `i` of the batch said (`None`: its engine is gone).
+    fn sub_event(
+        &mut self,
+        b: &mut Batch,
+        i: usize,
+        ev: Option<Event>,
+        stats: &mut TurnStats,
+        answer: low_types::ItemId,
+    ) {
+        use crate::subagent::Limit;
+        use low_types::{AgentPhase, AgentStep, AgentStepState};
+        if b.subs[i].block.is_some() {
+            return;
+        }
+        let Some(ev) = ev else {
+            b.subs[i].gone = true;
+            self.finish_sub(b, i, answer);
+            return;
+        };
+        let agents = &self.cfg.config.agents;
+        let (max_tokens, max_steps) = (agents.max_tokens, agents.max_steps);
+        let task_call = b.subs[i].call.id.clone();
+        let slot = b.subs[i].slot;
+        let at_ms = || crate::usage::now_ms().max(0) as u64;
+        match ev {
+            Event::ApprovalRequested(r) => self.relay(b, i, r),
+            Event::ToolStarted {
+                call, title, label, ..
+            } => {
+                self.emit(Event::ToolOutput {
+                    call: task_call,
+                    chunk: format!("{title}\n"),
+                });
+                if let Some(slot) = slot {
+                    let n = &mut self.turn_agents[slot].node;
+                    n.phase = Some(AgentPhase::Tool);
+                    n.step = Some(title.clone());
+                    n.actions += 1;
+                    self.agent_changed(slot);
+                    self.agent_step(
+                        slot,
+                        AgentStep {
+                            id: call,
+                            title,
+                            label,
+                            state: AgentStepState::Running,
+                            detail: None,
+                            at_ms: at_ms(),
+                            elapsed_ms: None,
+                        },
+                    );
                 }
-                op = self.ops.recv(), if !self.shutdown => match op {
-                    Some(Op::Approval { request, decision }) => {
-                        let Some(i) = relayed.iter().position(|r| r.0 == request) else {
-                            continue;
-                        };
-                        let (_, theirs, req) = relayed.remove(i);
-                        self.pending
-                            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == request));
-                        self.decided(request, &call.id, Some(&decision));
-                        // Granted in this session too: the next sub-agent gets it. The child
-                        // grants it in its own; one saved for the project is saved here only.
-                        let tool_rules = match self.tools.iter().find(|t| t.name() == req.call.name) {
-                            Some(t) => crate::permissions::tool_scope_rules(t.as_ref(), &req.call.input),
-                            None => vec![Rule::tool(&req.call.name)],
-                        };
-                        let decision = self.grant(&decision, &req, tool_rules);
-                        child.send(Op::Approval { request: theirs, decision });
-                        if relayed.is_empty()
-                            && let (Some(since), Some(d)) = (asking_since.take(), deadline.as_mut())
-                        {
-                            *d += now() - since;
+            }
+            Event::ToolOutput { call, .. } => {
+                // A command that waited for the command turn runs now.
+                if let Some(slot) = slot
+                    && self.turn_agents[slot].node.phase == Some(AgentPhase::Turn)
+                    && self.step_of(slot, &call).is_some()
+                {
+                    self.set_agent_phase(slot, Some(AgentPhase::Tool));
+                }
+            }
+            Event::ToolFinished { call, summary } => {
+                if !summary.ok {
+                    let detail = summary.detail.as_deref().unwrap_or("error");
+                    self.emit(Event::ToolOutput {
+                        call: task_call,
+                        chunk: format!("  failed: {detail}\n"),
+                    });
+                }
+                if let Some(slot) = slot {
+                    if let Some(mut step) = self.step_of(slot, &call) {
+                        step.state =
+                            crate::subagent::step_state(summary.ok, summary.detail.as_deref());
+                        if !summary.title.is_empty() {
+                            step.title = summary.title.clone();
                         }
+                        step.detail = summary.detail.clone();
+                        step.elapsed_ms = Some(summary.elapsed_ms);
+                        self.agent_step(slot, step);
                     }
-                    Some(Op::Interrupt) => {
-                        cancel.cancel();
-                        if stopped.is_none() {
-                            stopped = Some(Limit::Interrupted);
-                        }
-                        child.send(Op::Interrupt);
-                        grace.get_or_insert(now() + CHILD_GRACE);
+                    self.set_agent_phase(slot, Some(AgentPhase::Model));
+                }
+            }
+            Event::BlockStart { kind, .. } => {
+                let phase = match kind {
+                    BlockKind::Thinking => AgentPhase::Thinking,
+                    BlockKind::Text => AgentPhase::Writing,
+                    _ => AgentPhase::Model,
+                };
+                if let Some(slot) = slot {
+                    self.set_agent_phase(slot, Some(phase));
+                }
+            }
+            Event::CompactionStarted(_) => {
+                b.subs[i].summing = true;
+                if let Some(slot) = slot {
+                    self.set_agent_phase(slot, Some(AgentPhase::Compacting));
+                }
+            }
+            Event::CompactionFinished { .. } => {
+                b.subs[i].summing = false;
+                if let Some(slot) = slot {
+                    self.set_agent_phase(slot, Some(AgentPhase::Model));
+                }
+            }
+            Event::Usage {
+                usage,
+                timings,
+                cost_usd,
+                unpriced,
+            } => {
+                let s = &mut b.subs[i];
+                let step = !s.summing;
+                s.steps += u32::from(step);
+                s.prompt_tokens += usage.prompt_total();
+                stats.usage.add(&usage);
+                stats.requests += 1;
+                // The child priced it, by the model that answered it.
+                if let Some(c) = cost_usd {
+                    *stats.cost_usd.get_or_insert(0.0) += c;
+                }
+                stats.unpriced += u32::from(unpriced);
+                if let Some(t) = &timings {
+                    stats.read_ms += t.prompt_ms;
+                    stats.gen_ms += t.predicted_ms;
+                }
+                self.turn_budget.add(usage.prompt_total(), cost_usd);
+                if let Some(slot) = slot {
+                    let n = &mut self.turn_agents[slot].node;
+                    n.steps += u32::from(step);
+                    n.tokens_in += usage.prompt_total();
+                    n.tokens_out += usage.output;
+                    if let Some(c) = cost_usd {
+                        *n.cost_usd.get_or_insert(0.0) += c;
                     }
-                    Some(Op::Shutdown) | None => {
-                        cancel.cancel();
-                        self.shutdown = true;
-                        stopped.get_or_insert(Limit::Interrupted);
-                        child.send(Op::Shutdown);
-                        break;
+                    n.unpriced |= unpriced;
+                    if n.phase == Some(AgentPhase::Retry) {
+                        n.phase = Some(AgentPhase::Model);
+                        n.retry_at_ms = None;
                     }
-                    Some(other) => self.defer(other),
-                },
-                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
-                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
-                _ = sleep_until(timer), if timer.is_some() => {
-                    if grace.is_some() {
-                        // It did not end its turn in time.
-                        break;
-                    }
-                    stopped = Some(Limit::Time(agents.timeout_secs));
-                    child.send(Op::Interrupt);
-                    grace = Some(now() + CHILD_GRACE);
+                    self.agent_changed(slot);
+                }
+                let s = &b.subs[i];
+                if max_tokens > 0 && s.prompt_tokens >= max_tokens && s.stopped.is_none() {
+                    self.stop_sub(b, i, Limit::Tokens(max_tokens), answer);
+                }
+                if self.turn_limit.is_none()
+                    && let Some(limit) = self.turn_budget.spent()
+                {
+                    self.turn_spent(b, limit, answer);
+                }
+            }
+            Event::Held(low_types::Hold::Retry { secs, .. }) => {
+                if let Some(slot) = slot {
+                    let n = &mut self.turn_agents[slot].node;
+                    n.phase = Some(AgentPhase::Retry);
+                    n.retry_at_ms = Some(at_ms() + u64::from(secs) * 1000);
+                    self.agent_changed(slot);
+                }
+                // The first halving of the batch's limit is said once.
+                let allowed = b.throttle.allowed(tokio::time::Instant::now());
+                if allowed < b.allowed && !b.told_throttle {
+                    b.told_throttle = true;
+                    self.notice(Level::Warn, crate::subagent::throttled_notice(allowed));
+                }
+                b.allowed = b.allowed.min(allowed);
+            }
+            Event::Held(low_types::Hold::Command { .. }) => {
+                if let Some(slot) = slot {
+                    self.set_agent_phase(slot, Some(AgentPhase::Turn));
+                }
+            }
+            Event::Server(e) => self.server_event(e),
+            Event::ItemCommitted(item) if item.message.role == Role::Assistant => {
+                b.subs[i].wrote.push(item.message.text());
+            }
+            Event::TurnFinished { reason, .. } => {
+                if let StopReason::Other { detail } = &reason
+                    && detail == "max_steps"
+                {
+                    b.subs[i].stopped.get_or_insert(Limit::Steps(max_steps));
+                }
+                b.subs[i].ended = Some(reason);
+                self.finish_sub(b, i, answer);
+            }
+            _ => {}
+        }
+    }
+
+    /// The sub-agent `i` asks the user: the session's rules decide first (2.6), so what
+    /// they allow or deny now is answered at once; anything else is asked here, named by
+    /// its sub-agent, on its `task` call's row.
+    fn relay(&mut self, b: &mut Batch, i: usize, r: ApprovalRequest) {
+        let verdict = self
+            .tools
+            .iter()
+            .find(|t| t.name() == r.call.name)
+            .cloned()
+            .map(|t| self.perms.check(t.as_ref(), &r.call.input));
+        let answer = match verdict {
+            Some(Verdict::Allow) => Some(Decision::AllowOnce),
+            Some(Verdict::Deny { reason }) => Some(Decision::Deny {
+                feedback: Some(reason),
+            }),
+            _ => None,
+        };
+        let s = &mut b.subs[i];
+        if let Some(decision) = answer {
+            if let Some(child) = &s.child {
+                child.send(Op::Approval {
+                    request: r.id,
+                    decision,
+                });
+            }
+            return;
+        }
+        let id = self.request_id();
+        let s = &mut b.subs[i];
+        let req = ApprovalRequest {
+            id,
+            call: ToolCall {
+                id: s.call.id.clone(),
+                name: r.call.name.clone(),
+                input: r.call.input.clone(),
+            },
+            kind: r.kind,
+            title: r.title.clone(),
+            label: r.label.clone(),
+            preview: r.preview.clone(),
+            preview_kind: r.preview_kind,
+            risk: r.risk.clone(),
+            suggested_rule: r.suggested_rule.clone(),
+            scopes: r.scopes.clone(),
+            rules: r.rules.clone(),
+            why: r.why.clone(),
+            agent: Some(s.label.clone()),
+        };
+        if s.relayed.is_empty() {
+            s.asking_since = Some(tokio::time::Instant::now());
+        }
+        s.relayed.push(Relayed {
+            id,
+            theirs: r.id,
+            step: r.call.id.clone(),
+            req: req.clone(),
+        });
+        let slot = s.slot;
+        self.pending.push(Pending::Approval(req.clone()));
+        self.emit(Event::ApprovalRequested(req));
+        if let Some(slot) = slot {
+            let n = &mut self.turn_agents[slot].node;
+            n.status = low_types::AgentStatus::Waiting;
+            n.pending.push(id);
+            self.agent_changed(slot);
+            if let Some(mut step) = self.step_of(slot, &r.call.id) {
+                step.state = low_types::AgentStepState::Waiting;
+                self.agent_step(slot, step);
+            }
+        }
+    }
+
+    /// The user answered a request a sub-agent of the batch asked: it is granted here as
+    /// the session's own would be, and the sub-agent is told to go on once (or not at all).
+    /// A rule granted answers the other sub-agents' requests it now allows.
+    fn sub_answered(&mut self, b: &mut Batch, request: RequestId, decision: Decision) {
+        let Some((i, k)) = b.subs.iter().enumerate().find_map(|(i, s)| {
+            s.relayed
+                .iter()
+                .position(|r| r.id == request)
+                .map(|k| (i, k))
+        }) else {
+            return;
+        };
+        let req = b.subs[i].relayed[k].req.clone();
+        self.decided(request, &req.call.id, Some(&decision));
+        let tool_rules = match self.tools.iter().find(|t| t.name() == req.call.name) {
+            Some(t) => crate::permissions::tool_scope_rules(t.as_ref(), &req.call.input),
+            None => vec![Rule::tool(&req.call.name)],
+        };
+        let given = self.grant(&decision, &req, tool_rules);
+        // The child holds no grant the session does not: it is let through once, and asks
+        // again next time, which the session's rules then answer.
+        let to_child = match given {
+            Decision::Deny { .. } => given,
+            _ => Decision::AllowOnce,
+        };
+        self.answer_relayed(b, i, k, to_child);
+        if !matches!(decision, Decision::AllowOnce | Decision::Deny { .. }) {
+            self.settle_relayed(b);
+        }
+    }
+
+    /// Answer the sub-agents' requests that wait and that the session's rules or mode now
+    /// allow, without asking (2.6): "for this session" reaches the requests already queued.
+    fn settle_relayed(&mut self, b: &mut Batch) {
+        let mut allowed = Vec::new();
+        for (i, s) in b.subs.iter().enumerate() {
+            for r in &s.relayed {
+                let Some(tool) = self.tools.iter().find(|t| t.name() == r.req.call.name) else {
+                    continue;
+                };
+                if matches!(
+                    self.perms.check(tool.as_ref(), &r.req.call.input),
+                    Verdict::Allow
+                ) {
+                    allowed.push((i, r.id));
                 }
             }
         }
-        child.send(Op::Shutdown);
-        let _ = tokio::time::timeout(CHILD_GRACE, child.closed()).await;
-        for (id, ..) in relayed {
-            self.pending
-                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+        for (i, id) in allowed {
+            let Some(k) = b.subs[i].relayed.iter().position(|r| r.id == id) else {
+                continue;
+            };
+            let call = b.subs[i].call.id.clone();
+            self.decided(id, &call, Some(&Decision::AllowOnce));
+            self.answer_relayed(b, i, k, Decision::AllowOnce);
         }
-        stats.tool_ms += started.elapsed().as_millis() as u64;
+    }
 
-        let mut error = None;
-        match &ended {
-            Some(StopReason::Other { detail }) if detail == "max_steps" => {
-                stopped.get_or_insert(Limit::Steps(agents.max_steps));
+    /// Take the request `k` of the sub-agent `i` off the queue and give its child
+    /// `decision`; once nothing of its waits, it runs again and its time limit goes on.
+    fn answer_relayed(&mut self, b: &mut Batch, i: usize, k: usize, decision: Decision) {
+        let s = &mut b.subs[i];
+        let r = s.relayed.remove(k);
+        if let Some(child) = &s.child {
+            child.send(Op::Approval {
+                request: r.theirs,
+                decision,
+            });
+        }
+        let mut waited = Duration::ZERO;
+        if s.relayed.is_empty()
+            && let Some(since) = s.asking_since.take()
+        {
+            waited = since.elapsed();
+            if let Some(d) = s.deadline.as_mut() {
+                *d += waited;
             }
-            // Told to stop, it may end with what that cut short.
-            Some(StopReason::Other { .. }) if stopped.is_some() => {}
-            Some(StopReason::Other { detail }) => error = Some(detail.clone()),
-            Some(StopReason::ContextOverflow) => error = Some("its context is full".into()),
-            Some(StopReason::Interrupted) => {
-                stopped.get_or_insert(Limit::Interrupted);
+        }
+        let (slot, live) = (s.slot, s.relayed.is_empty());
+        self.pending
+            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+        if let Some(slot) = slot {
+            let n = &mut self.turn_agents[slot].node;
+            n.pending.retain(|p| *p != r.id);
+            n.waited_ms += waited.as_millis() as u64;
+            if live && n.status == low_types::AgentStatus::Waiting {
+                n.status = low_types::AgentStatus::Running;
             }
-            Some(_) => {}
-            None if stopped.is_none() => {
-                error = Some(
-                    if gone {
-                        "it stopped"
+            self.agent_changed(slot);
+            if let Some(mut step) = self.step_of(slot, &r.step)
+                && step.state == low_types::AgentStepState::Waiting
+            {
+                step.state = low_types::AgentStepState::Running;
+                self.agent_step(slot, step);
+            }
+        }
+    }
+
+    /// Stop the sub-agent `i` for `limit`: one that has not started never will; a running
+    /// one is cancelled (its stream, tool and retry wait end at once), its requests leave
+    /// the queue, and it has [`CHILD_GRACE`] to end its turn.
+    fn stop_sub(
+        &mut self,
+        b: &mut Batch,
+        i: usize,
+        limit: crate::subagent::Limit,
+        answer: low_types::ItemId,
+    ) {
+        let s = &mut b.subs[i];
+        if s.block.is_some() {
+            return;
+        }
+        if s.queued {
+            s.queued = false;
+            s.stopped = Some(limit);
+            s.out = Some(tools::ToolOutput {
+                text: limit.not_started(),
+                is_error: true,
+                detail: Some(
+                    if limit == crate::subagent::Limit::Interrupted {
+                        "interrupted"
                     } else {
-                        "it did not finish"
+                        "not started"
                     }
                     .into(),
-                );
-            }
-            None => {}
-        }
-        let wrote: Vec<String> = wrote
-            .iter()
-            .map(|t| {
-                let t = t.trim();
-                t.strip_suffix("(interrupted)")
-                    .unwrap_or(t)
-                    .trim()
-                    .to_string()
-            })
-            .filter(|t| !t.is_empty() && t != "(no response)")
-            .collect();
-        // A report when it finished; else everything it wrote on the way.
-        let mut text = if stopped.is_some() || error.is_some() {
-            wrote.join("\n\n")
-        } else {
-            wrote.last().cloned().unwrap_or_default()
-        };
-        if text.is_empty() {
-            text = "The sub-agent wrote no report.".into();
-        }
-        if let Some(limit) = stopped {
-            text.push_str("\n\n");
-            text.push_str(&limit.marker());
-        }
-        if let Some(e) = &error {
-            text.push_str(&format!("\n\n[the sub-agent failed: {e}]"));
-        }
-        self.emit(Event::ToolOutput {
-            call: call.id.clone(),
-            chunk: format!("\n{text}\n\nsub-agent log: {}\n", Paths::pretty(&log)),
-        });
-        if self.cfg.kind.is_local() && !self.shutdown {
-            let secs = self.ctx.meter().full_reread_secs;
-            let cost = if secs.is_finite() && secs > 0.0 {
-                format!(" (about {})", duration_words(secs))
-            } else {
-                String::new()
-            };
-            self.notice(
-                Level::Info,
-                format!(
-                    "The sub-agent used the local model's cache: this conversation is read again on the next step{cost}."
                 ),
-            );
+                ..Default::default()
+            });
+            b.sched.ended(i);
+            self.finish_sub(b, i, answer);
+            return;
         }
-        let tokens = tokens_words(u32::try_from(prompt_tokens).unwrap_or(u32::MAX));
-        let plural = if steps == 1 { "" } else { "s" };
-        let interrupted = stopped == Some(Limit::Interrupted);
-        tools::ToolOutput {
-            text,
-            is_error: interrupted || error.is_some(),
-            detail: Some(if interrupted {
-                "interrupted".to_string()
+        let Some(child) = s.child.clone() else {
+            return;
+        };
+        s.stopped.get_or_insert(limit);
+        s.stop.cancel();
+        child.send(Op::Interrupt);
+        s.grace
+            .get_or_insert(tokio::time::Instant::now() + CHILD_GRACE);
+        let call = s.call.id.clone();
+        for r in std::mem::take(&mut s.relayed) {
+            self.pending
+                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+            self.decided(r.id, &call, Some(&Decision::Deny { feedback: None }));
+        }
+        if let Some(slot) = s.slot {
+            let n = &mut self.turn_agents[slot].node;
+            n.pending.clear();
+            if n.status == low_types::AgentStatus::Waiting {
+                n.status = low_types::AgentStatus::Running;
+            }
+            self.agent_changed(slot);
+        }
+    }
+
+    /// A turn limit of the sub-agents was reached (2.5): one notice, the running ones stop,
+    /// the queued ones never start, and later `task` calls in the turn are refused.
+    fn turn_spent(
+        &mut self,
+        b: &mut Batch,
+        limit: crate::subagent::Limit,
+        answer: low_types::ItemId,
+    ) {
+        self.turn_limit = Some(limit);
+        if let Some(text) = limit.notice() {
+            self.notice(Level::Warn, text);
+        }
+        for i in 0..b.subs.len() {
+            self.stop_sub(b, i, limit, answer);
+        }
+    }
+
+    /// The batch's timer: a grace that ran out ends its sub-agent as it is; a time limit
+    /// reached stops one; the turn's time limit is looked at by the loop.
+    fn sub_timers(&mut self, b: &mut Batch, answer: low_types::ItemId) {
+        let now = tokio::time::Instant::now();
+        let secs = self.cfg.config.agents.timeout_secs;
+        for i in 0..b.subs.len() {
+            let s = &b.subs[i];
+            if !s.running() {
+                continue;
+            }
+            let late = s.grace.is_some_and(|g| g <= now);
+            let timed_out =
+                s.grace.is_none() && s.relayed.is_empty() && s.deadline.is_some_and(|d| d <= now);
+            if late {
+                // It did not end its turn in time.
+                self.finish_sub(b, i, answer);
+            } else if timed_out {
+                self.stop_sub(b, i, crate::subagent::Limit::Time(secs), answer);
+            }
+        }
+    }
+
+    /// The sub-agent `i` ended (or never started): its result is built and admitted, its
+    /// row finishes, its final node is told and kept with the answer, its slot frees.
+    fn finish_sub(&mut self, b: &mut Batch, i: usize, answer: low_types::ItemId) {
+        use crate::subagent::Limit;
+        use low_types::AgentStatus;
+        if b.subs[i].block.is_some() {
+            return;
+        }
+        b.sched.ended(i);
+        let s = &mut b.subs[i];
+        s.queued = false;
+        if let Some(child) = s.child.take() {
+            child.send(Op::Shutdown);
+            b.closing.push(child);
+        }
+        let mut error = s.error.clone();
+        let out = match s.out.take() {
+            Some(out) => out,
+            None => {
+                match &s.ended {
+                    // Told to stop, it may end with what that cut short.
+                    Some(StopReason::Other { .. }) if s.stopped.is_some() => {}
+                    Some(StopReason::Other { detail }) => error = Some(detail.clone()),
+                    Some(StopReason::ContextOverflow) => error = Some("its context is full".into()),
+                    Some(StopReason::Interrupted) => {
+                        s.stopped.get_or_insert(Limit::Interrupted);
+                    }
+                    Some(_) => {}
+                    None if s.stopped.is_none() => {
+                        error = Some(
+                            if s.gone {
+                                "it stopped"
+                            } else {
+                                "it did not finish"
+                            }
+                            .into(),
+                        );
+                    }
+                    None => {}
+                }
+                let wrote: Vec<String> = s
+                    .wrote
+                    .iter()
+                    .map(|t| {
+                        let t = t.trim();
+                        t.strip_suffix("(interrupted)")
+                            .unwrap_or(t)
+                            .trim()
+                            .to_string()
+                    })
+                    .filter(|t| !t.is_empty() && t != "(no response)")
+                    .collect();
+                // A report when it finished; else everything it wrote on the way.
+                let mut text = if s.stopped.is_some() || error.is_some() {
+                    wrote.join("\n\n")
+                } else {
+                    wrote.last().cloned().unwrap_or_default()
+                };
+                if text.is_empty() {
+                    text = "The sub-agent wrote no report.".into();
+                }
+                if let Some(limit) = s.stopped {
+                    text.push_str("\n\n");
+                    text.push_str(&limit.marker());
+                }
+                if let Some(e) = &error {
+                    text.push_str(&format!("\n\n[the sub-agent failed: {e}]"));
+                }
+                let tokens = tokens_words(u32::try_from(s.prompt_tokens).unwrap_or(u32::MAX));
+                let plural = if s.steps == 1 { "" } else { "s" };
+                let detail = match s.stopped {
+                    Some(Limit::Interrupted) => "interrupted".to_string(),
+                    Some(Limit::ByUser) => "stopped".to_string(),
+                    _ => format!("{} step{plural} · {tokens}", s.steps),
+                };
+                tools::ToolOutput {
+                    is_error: matches!(s.stopped, Some(Limit::Interrupted | Limit::ByUser))
+                        || error.is_some(),
+                    text,
+                    detail: Some(detail),
+                    ..Default::default()
+                }
+            }
+        };
+        if let Some(log) = &s.log {
+            self.emit(Event::ToolOutput {
+                call: s.call.id.clone(),
+                chunk: format!("\n{}\n\nsub-agent log: {}\n", out.text, Paths::pretty(log)),
+            });
+        }
+        let s = &mut b.subs[i];
+        let call = s.call.clone();
+        let (stopped, slot, spill) = (s.stopped, s.slot, s.spill);
+        for r in std::mem::take(&mut s.relayed) {
+            self.pending
+                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == r.id));
+        }
+        // The node as it ends, kept with the call's summary.
+        let node = slot.map(|slot| {
+            let n = &mut self.turn_agents[slot].node;
+            n.status = match (&error, stopped) {
+                (Some(_), _) => AgentStatus::Failed,
+                (None, Some(_)) => AgentStatus::Stopped,
+                (None, None) if out.is_error => AgentStatus::Failed,
+                (None, None) => AgentStatus::Done,
+            };
+            n.limit = stopped.map(|l| l.wire());
+            n.error = error
+                .as_deref()
+                .map(|e| e.lines().next().unwrap_or("").to_string());
+            n.phase = None;
+            n.retry_at_ms = None;
+            n.pending.clear();
+            n.ended_ms = Some(crate::usage::now_ms().max(0) as u64);
+            let node = n.clone();
+            self.agent_changed(slot);
+            node
+        });
+        // Fail what the plan's usage limit stopped: the others would meet it next.
+        if error
+            .as_deref()
+            .is_some_and(|e| e.contains(low_types::CHATGPT_USAGE_URL))
+            && !b.usage_limited
+        {
+            b.usage_limited = true;
+            for j in 0..b.subs.len() {
+                if j != i {
+                    self.stop_sub(b, j, Limit::UsageLimit, answer);
+                }
+            }
+        }
+        let admitted = self.ctx.admit_as(&call.name, &call.id, &out, Some(spill));
+        let summary = ToolSummary {
+            ok: !out.is_error,
+            title: self
+                .tools
+                .iter()
+                .find(|t| t.name() == call.name)
+                .map(|t| t.title(&call.input))
+                .unwrap_or_else(|| low_types::tool_title(&call.name, &call.input)),
+            detail: out.detail.clone(),
+            tokens: admitted.tokens,
+            elapsed_ms: b.subs[i].started.elapsed().as_millis() as u64,
+            spilled: admitted.spilled.as_ref().map(|p| p.display().to_string()),
+            allowed_by_mode: false,
+            by_user: false,
+        };
+        let label = self
+            .tools
+            .iter()
+            .find(|t| t.name() == call.name)
+            .and_then(|t| t.label(&call.input));
+        self.emit(Event::ToolFinished {
+            call: call.id.clone(),
+            summary: summary.clone(),
+        });
+        self.log(crate::session::Record::Tool {
+            agent: node.clone(),
+            item: answer,
+            call: call.id.clone(),
+            summary: summary.clone(),
+            label: label.clone(),
+        });
+        self.ctx.note_tool(
+            answer,
+            low_types::CallSummary {
+                agent: node,
+                call: call.id.clone(),
+                summary,
+                label,
+            },
+        );
+        b.subs[i].block = Some(admitted.block);
+        self.batch_live(b);
+    }
+
+    /// The batch's calls that have not ended, for a frontend that attaches now.
+    fn batch_live(&mut self, b: &Batch) {
+        let open: Vec<String> = b
+            .subs
+            .iter()
+            .filter(|s| s.block.is_none())
+            .map(|s| s.call.id.clone())
+            .collect();
+        self.live = open.first().map(|first| LiveTurn {
+            turn: self.ctx.turn,
+            tool: Some(first.clone()),
+            tools: if open.len() > 1 {
+                open.clone()
             } else {
-                format!("{steps} step{plural} · {tokens}")
-            }),
+                Vec::new()
+            },
             ..Default::default()
+        });
+    }
+
+    /// Tell frontends the sub-agent in `slot` changed: its whole node.
+    fn agent_changed(&mut self, slot: usize) {
+        let node = self.turn_agents[slot].node.clone();
+        self.emit(Event::Agent(node));
+    }
+
+    /// The sub-agent in `slot` does something else now; told when it changed.
+    fn set_agent_phase(&mut self, slot: usize, phase: Option<low_types::AgentPhase>) {
+        let n = &mut self.turn_agents[slot].node;
+        if n.phase != phase {
+            n.phase = phase;
+            if phase != Some(low_types::AgentPhase::Retry) {
+                n.retry_at_ms = None;
+            }
+            self.agent_changed(slot);
         }
+    }
+
+    /// The step `id` of the sub-agent in `slot`, as last told.
+    fn step_of(&self, slot: usize, id: &str) -> Option<low_types::AgentStep> {
+        self.turn_agents[slot]
+            .steps
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+    }
+
+    /// Put a step of the sub-agent in `slot` by its id, and tell frontends.
+    fn agent_step(&mut self, slot: usize, step: low_types::AgentStep) {
+        let a = &mut self.turn_agents[slot];
+        match a.steps.iter_mut().find(|s| s.id == step.id) {
+            Some(s) => *s = step.clone(),
+            None => a.steps.push(step.clone()),
+        }
+        let call = a.node.call.clone();
+        self.emit(Event::AgentStep { call, step });
     }
 
     /// The text of the turn's last answer, for the stop hooks.
@@ -5900,6 +6738,16 @@ impl Engine {
             live: Some(live_tx),
             ..cx
         };
+        // Among a session's sub-agents, one command that may write runs at a time (2.9).
+        let _turn = match self.command_turn(tool, call, &cx.cancel).await {
+            Ok(turn) => turn,
+            Err(e) => {
+                if cx.cancel.is_cancelled() {
+                    cancel.cancel();
+                }
+                return Err(e);
+            }
+        };
         let fut = tool.run(call.input.clone(), &cx);
         tokio::pin!(fut);
         let result = loop {
@@ -5928,6 +6776,54 @@ impl Engine {
             cancel.cancel();
         }
         result
+    }
+
+    /// The command turn a sub-agent's `bash` call takes when the command may write (the
+    /// classifier does not call it read-only): held while it runs. Waiting for it is told
+    /// ([`low_types::Hold::Command`]); an interrupt ends the wait. `None` for anything else.
+    async fn command_turn(
+        &mut self,
+        tool: &Arc<dyn Tool>,
+        call: &ToolCall,
+        cancel: &CancellationToken,
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, ToolError> {
+        let Some(turn) = self.extras.child.as_ref().map(|c| c.bash_turn.clone()) else {
+            return Ok(None);
+        };
+        if tool.name() != "bash" {
+            return Ok(None);
+        }
+        let command = call
+            .input
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if crate::permissions::classify(command, &self.cfg.cwd).read_only {
+            return Ok(None);
+        }
+        if let Ok(guard) = turn.clone().try_lock_owned() {
+            return Ok(Some(guard));
+        }
+        self.emit(Event::Held(low_types::Hold::Command {
+            call: call.id.clone(),
+        }));
+        let lock = turn.lock_owned();
+        tokio::pin!(lock);
+        loop {
+            tokio::select! {
+                guard = &mut lock => return Ok(Some(guard)),
+                _ = cancel.cancelled() => return Err(ToolError::Cancelled),
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cancel.cancel(),
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                    }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        }
     }
 
     /// [`Command::RunShell`]: the user's `!command`, run as a `bash` call of their own.
@@ -6027,6 +6923,106 @@ impl Engine {
         let spilled = admitted.spilled.map(|p| p.display().to_string());
         (admitted.tokens, spilled)
     }
+}
+
+/// A run of adjacent `task` calls while it runs ([`Engine::run_tasks`]).
+struct Batch {
+    subs: Vec<Sub>,
+    sched: crate::subagent::Scheduler,
+    /// Shared by the batch's children: when a request may start, how many run at once.
+    throttle: Arc<crate::subagent::Throttle>,
+    /// How many may run at once, as last seen (the first halving is told once).
+    allowed: u32,
+    told_throttle: bool,
+    /// A sub-agent met the plan's usage limit: the others were stopped.
+    usage_limited: bool,
+    /// The children that ended, whose engines are let go when the batch ends.
+    closing: Vec<EngineHandle>,
+}
+
+/// One `task` call of a batch, as its parent keeps it.
+struct Sub {
+    call: ToolCall,
+    label: String,
+    prompt: String,
+    /// Its node's place in `Engine::turn_agents`; `None` for a call refused outright.
+    slot: Option<usize>,
+    /// The number of the file its result spills to, reserved in call order.
+    spill: u32,
+    /// Waiting for a slot.
+    queued: bool,
+    /// Its result when it is known before it runs (refused, not started).
+    out: Option<tools::ToolOutput>,
+    /// Its result, once it ended.
+    block: Option<ContentBlock>,
+    /// Its engine, while it runs.
+    child: Option<EngineHandle>,
+    /// Cancelled to stop it alone ([`ChildOf::stop`]).
+    stop: CancellationToken,
+    log: Option<PathBuf>,
+    started: Instant,
+    /// Its time limit, moved on by the time its requests waited for the user.
+    deadline: Option<tokio::time::Instant>,
+    asking_since: Option<tokio::time::Instant>,
+    relayed: Vec<Relayed>,
+    stopped: Option<crate::subagent::Limit>,
+    /// Set once it was told to stop: by then it must have ended its turn.
+    grace: Option<tokio::time::Instant>,
+    wrote: Vec<String>,
+    prompt_tokens: u64,
+    steps: u32,
+    /// It sums its conversation up: the request it makes is no step.
+    summing: bool,
+    ended: Option<StopReason>,
+    /// Its engine stopped without ending its turn.
+    gone: bool,
+    error: Option<String>,
+}
+
+impl Sub {
+    fn new(call: ToolCall, label: String, prompt: String, spill: u32) -> Self {
+        Sub {
+            call,
+            label,
+            prompt,
+            slot: None,
+            spill,
+            queued: false,
+            out: None,
+            block: None,
+            child: None,
+            stop: CancellationToken::new(),
+            log: None,
+            started: Instant::now(),
+            deadline: None,
+            asking_since: None,
+            relayed: Vec::new(),
+            stopped: None,
+            grace: None,
+            wrote: Vec::new(),
+            prompt_tokens: 0,
+            steps: 0,
+            summing: false,
+            ended: None,
+            gone: false,
+            error: None,
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.child.is_some()
+    }
+}
+
+/// A sub-agent's request, as its parent asked it.
+struct Relayed {
+    /// The parent's request.
+    id: RequestId,
+    /// The child's.
+    theirs: RequestId,
+    /// The child's own call: its step.
+    step: String,
+    req: ApprovalRequest,
 }
 
 /// Sleep until `at`; never, without one.
@@ -10493,12 +11489,16 @@ mod tests {
             MockReply::tool("c1", "bash", json!({"command": "touch made.txt"})),
             MockReply::text("Made it again."),
         ]));
-        let handle = spawn(config(
+        let mut cfg = config(
             routed(&parent, child.clone()),
             dir.clone(),
             false,
             PermissionMode::Ask,
-        ));
+        );
+        // One at a time, so the second asks after the first was answered (the batch of
+        // two at once is `agents_parallel`'s).
+        cfg.config.agents.parallel = 1;
+        let handle = spawn(cfg);
         let (_snap, mut rx) = handle.attach().await.unwrap();
         handle.send(Op::user("go"));
         let mut asked = Vec::new();
@@ -10555,12 +11555,16 @@ mod tests {
             look(),
             MockReply::text("Read it again."),
         ]));
-        let handle = spawn(config(
+        let mut cfg = config(
             routed(&parent, child.clone()),
             dir.clone(),
             false,
             PermissionMode::Ask,
-        ));
+        );
+        // One at a time, so the second asks after the first was answered (the batch of
+        // two at once is `agents_parallel`'s).
+        cfg.config.agents.parallel = 1;
+        let handle = spawn(cfg);
         let (_snap, mut rx) = handle.attach().await.unwrap();
         handle.send(Op::user("go"));
         let mut asked = Vec::new();

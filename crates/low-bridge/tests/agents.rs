@@ -336,9 +336,8 @@ fn status_agents(v: &Value) -> u64 {
     v.get("agents").and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// One sub-agent: until the engine tells of its node (PA-ENGINE), there is none to check.
+/// One sub-agent: a batch of one, with its node, its steps and its request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "PA-ENGINE: the engine tells of no sub-agent node yet"]
 async fn a_batch_of_one_goes_out_as_its_node_and_steps() {
     run_batch(&[(
         "toolu_01",
@@ -348,9 +347,8 @@ async fn a_batch_of_one_goes_out_as_its_node_and_steps() {
     .await;
 }
 
-/// Three in one answer (un-ignored at the close, once PA-ENGINE runs batches).
+/// Three in one answer, run at once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "PA-ENGINE: batches"]
 async fn a_batch_of_three_goes_out_as_its_nodes_steps_request_and_stop() {
     run_batch(&[
         (

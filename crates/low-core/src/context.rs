@@ -532,16 +532,40 @@ impl ContextEngine {
 
     /// Budget a tool result: cap it, spill the rest to a file, count it.
     pub fn admit(&mut self, tool: &str, call_id: &str, out: &ToolOutput) -> Admitted {
+        self.admit_as(tool, call_id, out, None)
+    }
+
+    /// Hand a batch of `n` results the numbers of the files they may spill to, in call
+    /// order, whatever order they are admitted in ([`Self::admit_as`]): the first of them.
+    pub fn reserve_spills(&mut self, n: usize) -> u32 {
+        let first = self.spill_seq + 1;
+        self.spill_seq += u32::try_from(n).unwrap_or(u32::MAX);
+        first
+    }
+
+    /// [`Self::admit`], spilling to the file numbered `spill` (from
+    /// [`Self::reserve_spills`]) when given, else to the next one.
+    pub fn admit_as(
+        &mut self,
+        tool: &str,
+        call_id: &str,
+        out: &ToolOutput,
+        spill: Option<u32>,
+    ) -> Admitted {
         let cap = self.result_cap();
         let ratio = self.calib.ratio();
         let est = tokens::estimate(&out.text, ratio);
         let (text, spilled) = if est <= cap {
             (out.text.clone(), None)
         } else {
-            self.spill_seq += 1;
-            let path = self
-                .spill_dir
-                .join(format!("{:04}-{tool}.txt", self.spill_seq));
+            let seq = match spill {
+                Some(n) => n,
+                None => {
+                    self.spill_seq += 1;
+                    self.spill_seq
+                }
+            };
+            let path = self.spill_dir.join(format!("{seq:04}-{tool}.txt"));
             let saved = std::fs::create_dir_all(&self.spill_dir)
                 .and_then(|_| std::fs::write(&path, &out.text))
                 .is_ok();
@@ -939,6 +963,29 @@ mod tests {
                 .unwrap()
                 .contains("line 2500")
         );
+    }
+
+    #[test]
+    fn a_batch_spills_to_the_files_it_reserved_whatever_order_it_ends_in() {
+        let mut e = engine(true);
+        let big: String = (0..5000).map(|i| format!("report line {i}\n")).collect();
+        let first = e.reserve_spills(3);
+        assert_eq!(first, 1);
+        // The third ends first, then the first; the second is small.
+        let c = e.admit_as("task", "t3", &ToolOutput::ok(big.clone()), Some(first + 2));
+        let a = e.admit_as("task", "t1", &ToolOutput::ok(big.clone()), Some(first));
+        let b = e.admit_as("task", "t2", &ToolOutput::ok("short"), Some(first + 1));
+        let name = |p: &Option<std::path::PathBuf>| {
+            p.as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        };
+        assert_eq!(name(&a.spilled).as_deref(), Some("0001-task.txt"));
+        assert_eq!(b.spilled, None);
+        assert_eq!(name(&c.spilled).as_deref(), Some("0003-task.txt"));
+        // What comes after the batch takes the next number.
+        let d = e.admit("bash", "c9", &ToolOutput::ok(big));
+        assert_eq!(name(&d.spilled).as_deref(), Some("0004-bash.txt"));
     }
 
     #[test]

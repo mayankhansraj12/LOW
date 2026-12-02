@@ -14,7 +14,6 @@ All notable changes to LOW are documented here. The format follows
 - **The `task` tool's description gains a sentence** telling the model to start
   independent sub-agents in the same step, so the first request of each conversation
   with sub-agents offered misses the prompt cache once after you upgrade.
-  <!-- confirm (lead): no lane owns crates/low-core/src/tools/task.rs; drop this entry if the sentence is not added. -->
 - **LOW no longer works in your home folder without asking.** `low` started in a very
   broad folder (the home folder, `/`, `/Users`, a drive's root, the top-level Desktop,
   Documents or Downloads) asks first: "This is your home folder. LOW can read everything
