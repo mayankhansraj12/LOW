@@ -996,19 +996,18 @@ pub fn draw(
 
     let rows = screen.rows(state, now_ms);
     if rows.is_empty() {
-        // Nothing to show (4.9): the two lines, and the way back.
+        // Nothing to show (4.9): the two lines, none yet or why the model is not offered
+        // sub-agents, and the way back.
+        let (title, line) = view::empty_words(state.agents_off);
         let mut lines = vec![
             Line::from(""),
             Line::from(vec![
                 Span::raw("   "),
-                Span::styled(
-                    words::AGENTS_EMPTY,
-                    pal.strong().add_modifier(Modifier::BOLD),
-                ),
+                Span::styled(title, pal.strong().add_modifier(Modifier::BOLD)),
             ]),
         ];
         lines.extend(crate::render::wrap(
-            vec![sp(words::AGENTS_EMPTY_LINE, pal.muted(), ascii)],
+            vec![sp(line, pal.muted(), ascii)],
             width,
             vec![Span::raw("   ")],
             vec![Span::raw("   ")],

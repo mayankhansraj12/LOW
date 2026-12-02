@@ -202,7 +202,7 @@ fn agents_width(ui: &Ui, chip: &AgentsChip, compact: bool) -> f32 {
 /// `warning_soft` while one waits for the user, quiet with no fill once all ended. A button
 /// named "Sub-agents", its value the counts ("2 working, 1 waiting for you"). It appears
 /// with opacity and `pill_scale` over `base_ms`; a new state pops its glyph over `fast_ms`.
-fn agents_chip_ui(ui: &mut Ui, chip: &AgentsChip, compact: bool, id: Id) -> Response {
+fn agents_chip_ui(ui: &mut Ui, chip: &AgentsChip, tip: &str, compact: bool, id: Id) -> Response {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -299,8 +299,7 @@ fn agents_chip_ui(ui: &mut Ui, chip: &AgentsChip, compact: bool, id: Id) -> Resp
         current_text_value: Some(value.clone()),
         ..WidgetInfo::new(Role::Button)
     });
-    let tip = chip.value.replace(", ", " · ");
-    widgets::tooltip::show(&resp, &tip, Some(&agents_keys(ctx.os())));
+    widgets::tooltip::show(&resp, tip, Some(&agents_keys(ctx.os())));
     resp
 }
 
@@ -570,8 +569,13 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
             }));
         }
     }
-    if let Some(chip) = &agents
-        && agents_chip_ui(&mut r, chip, compact, agents_id).clicked()
+    // The tooltip's time counts on the app's clock, as the Agents tab's does.
+    let agents_tip = agents.as_ref().map(|chip| {
+        let now_ms = (model.clock.unix.max(0) as u64) * 1000;
+        low_view::agents::chip_tip(chip, facts.agents_since_ms, now_ms)
+    });
+    if let (Some(chip), Some(tip)) = (&agents, &agents_tip)
+        && agents_chip_ui(&mut r, chip, tip, compact, agents_id).clicked()
     {
         out.push(UiAction::ShowAgents);
     }

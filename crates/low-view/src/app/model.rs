@@ -183,6 +183,9 @@ pub struct SessionFacts {
     pub agents: low_types::AgentCounts,
     /// The session has had a sub-agent: its inspector has the Agents tab.
     pub has_agents: bool,
+    /// When the running turn's first sub-agent started (Unix ms), for the chip's tooltip
+    /// ("0:42"); `None` when no turn runs or none of its sub-agents started.
+    pub agents_since_ms: Option<u64>,
 }
 
 impl SessionFacts {
@@ -212,6 +215,16 @@ impl SessionFacts {
                 low_types::AgentCounts::default()
             },
             has_agents: !state.agents.is_empty(),
+            agents_since_ms: state
+                .busy
+                .then(|| {
+                    state
+                        .agents
+                        .of_turn(state.turn())
+                        .filter_map(|e| e.node.started_ms)
+                        .min()
+                })
+                .flatten(),
         }
     }
 

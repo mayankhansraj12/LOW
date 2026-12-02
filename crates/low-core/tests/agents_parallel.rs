@@ -1492,3 +1492,166 @@ async fn a_resumed_session_has_each_sub_agents_final_node() {
         assert!(trace.steps.is_empty(), "it only reported");
     }
 }
+
+/// Four sub-agents' reports, each far past `[context] cloud_result_cap`, given back at once:
+/// each is capped, and the parent's next request as the ChatGPT plan route would send it
+/// stays under the route's 1 MiB body limit before any compression (plan 6.1, "Body
+/// size").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn four_reports_at_the_result_cap_keep_the_plan_routes_body_under_its_limit() {
+    use low_providers::responses::{BODY_LIMIT, BodyOptions, build_body};
+    let dir = tmp("body");
+    let ids = ["t1", "t2", "t3", "t4"];
+    let parent = Arc::new(MockProvider::new([
+        answer(
+            &ids.iter()
+                .map(|id| task(id, id, &format!("Job {id}: report.")))
+                .collect::<Vec<_>>(),
+        ),
+        MockReply::text("Read all four."),
+    ]));
+    // 400 KB each, in lines: ten times the cap's 10,000 tokens.
+    let long = |id: &str| {
+        format!(
+            "Report {id}:\n{}",
+            "The lexer peeks one token ahead.\n".repeat(12_000)
+        )
+    };
+    let model = by_task(
+        parent.clone(),
+        ids.iter()
+            .map(|id| {
+                (
+                    Box::leak(format!("Job {id}").into_boxed_str()) as &str,
+                    Scripted::new([Step::After(
+                        Duration::from_millis(200),
+                        MockReply::text(long(id)),
+                    )]) as Arc<dyn Provider>,
+                )
+            })
+            .collect(),
+    );
+    let mut cfg = config(model.clone(), &dir, true);
+    // The plan's window, so the four fit without compacting.
+    cfg.window = 272_000;
+    cfg.config.agents.parallel = 4;
+    let handle = spawn(cfg);
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    let events = drive(&handle, &mut rx, "Four jobs", |_, _| Vec::new()).await;
+    assert_eq!(reason(&events), StopReason::EndTurn);
+    assert_eq!(model.seen.most(), 4, "all four at once");
+
+    let cap_bytes = 10_000 * 4 * 2;
+    for id in ids {
+        let (_, text, _) = result_of(&parent, 1, id);
+        assert!(
+            text.contains(&format!("Report {id}:")),
+            "{id}: {}",
+            &text[..text.len().min(400)]
+        );
+        assert!(
+            text.len() < cap_bytes && text.contains("omitted"),
+            "{id}'s report is capped: {} bytes",
+            text.len()
+        );
+    }
+    let next = parent.requests.lock().unwrap()[1].clone();
+    let body = serde_json::to_vec(&build_body(&next, &BodyOptions::default())).unwrap();
+    assert!(
+        (body.len() as u64) < BODY_LIMIT,
+        "the parent's next body is {} bytes",
+        body.len()
+    );
+    handle.send(Op::Shutdown);
+}
+
+/// A 429 halves a batch's limit; a quiet minute later one slot comes back, and a queued
+/// sub-agent starts while the others still run (plan 2.5). On tokio's paused clock, so the
+/// minute takes no time.
+#[tokio::test(start_paused = true)]
+async fn a_halved_limit_gives_a_slot_back_after_a_quiet_minute() {
+    let dir = tmp("recover");
+    let ids = ["t1", "t2", "t3", "t4", "t5"];
+    let parent = Arc::new(MockProvider::new([
+        answer(
+            &ids.iter()
+                .map(|id| task(id, id, &format!("Job {id}: report.")))
+                .collect::<Vec<_>>(),
+        ),
+        MockReply::text("Done."),
+    ]));
+    let after = |secs: u64, id: &str| {
+        Scripted::new([Step::After(
+            Duration::from_secs(secs),
+            MockReply::text(format!("Report {id}.")),
+        )])
+    };
+    // t1 is refused once (the limit halves, 4 to 2), then reports; t2 ends at 20 s; t3
+    // and t4 run on to 150 s. With two running and two allowed, t5 waits for the slot.
+    let limited = Scripted::new([
+        Step::Fail(ProviderError::Http {
+            status: 429,
+            body: "rate_limit_error: slow down".into(),
+            retry_after: Some(1),
+        }),
+        text("Report t1."),
+    ]);
+    let routes: Vec<(&str, Arc<dyn Provider>)> = vec![
+        ("Job t1", limited.clone()),
+        ("Job t2", after(20, "t2")),
+        ("Job t3", after(150, "t3")),
+        ("Job t4", after(150, "t4")),
+        ("Job t5", after(1, "t5")),
+    ];
+    let model = by_task(parent.clone(), routes);
+    let mut cfg = config(model.clone(), &dir, true);
+    cfg.config.agents.parallel = 4;
+    let handle = spawn(cfg);
+    let (_snap, mut rx) = handle.attach().await.unwrap();
+    handle.send(Op::user("Five jobs"));
+    let mut events = Vec::new();
+    tokio::time::timeout(Duration::from_secs(900), async {
+        while let Some(e) = rx.recv().await {
+            let done = matches!(e, Event::TurnFinished { .. });
+            events.push(e);
+            if done {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the turn ends");
+    assert_eq!(reason(&events), StopReason::EndTurn);
+    assert_eq!(
+        notices(&events, "limiting requests"),
+        [
+            "The provider is limiting requests. Sub-agents now run 2 at a time and wait before they retry."
+        ]
+    );
+    let refused = limited.failed_at.lock().unwrap()[0];
+    let started = model.seen.started.lock().unwrap().clone();
+    let t5 = started
+        .iter()
+        .find(|(who, _)| who == "Job t5")
+        .map(|(_, at)| *at)
+        .expect("t5 started");
+    let waited = t5 - refused;
+    assert!(
+        waited >= Duration::from_secs(60) && waited < Duration::from_secs(150),
+        "t5 started {waited:?} after the refusal: a minute on, before t3 and t4 ended"
+    );
+    // It ran beside t3 and t4: three at once, one more than the halved limit.
+    let t5_running = position(
+        &events,
+        |e| matches!(e, Event::Agent(n) if n.call == "t5" && n.status == AgentStatus::Running),
+    );
+    let t3_done = position(
+        &events,
+        |e| matches!(e, Event::ToolFinished { call, .. } if call == "t3"),
+    );
+    assert!(t5_running < t3_done);
+    for id in ids {
+        assert_eq!(result_of(&parent, 1, id).1, format!("Report {id}."));
+    }
+    handle.send(Op::Shutdown);
+}

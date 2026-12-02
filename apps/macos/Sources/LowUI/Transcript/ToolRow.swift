@@ -381,7 +381,7 @@ struct AgentCellView: View {
     /// Its report, once it ended: the `task` cell's output after the steps.
     static func report(_ cell: CellModel, _ node: AgentView) -> String? {
         guard !node.status.isLive else { return nil }
-        return AgentWords.report(cell.fullText ?? cell.text)
+        return AgentWords.report(cell.fullText ?? cell.text, streaming: cell.streaming)
     }
 
     /// Role, name and value (4.12): "Sub-agent: {task}", its words as spoken.

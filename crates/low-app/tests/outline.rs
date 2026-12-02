@@ -45,6 +45,7 @@ struct App {
 
 fn snapshot(state: &AppState) -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,
@@ -520,6 +521,30 @@ fn show_agents_opens_the_tab_and_a_second_time_closes_the_inspector() {
         Some(InspectorTab::Agents)
     );
     assert!(panel(&h, "Agents"));
+
+    // The palette's "Show agents" does the same, where Review stands in.
+    let mut h = harness_set(Screen::Workspace, |m| {
+        let _ = low_view::app::reduce(
+            m,
+            AppAction::Ui(UiAction::InspectorTab(InspectorTab::Agents)),
+        );
+    });
+    h.state_mut().reduces = true;
+    assert!(panel(&h, "Review"), "Review stands in");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_ok();
+    assert!(h.state().model.palette.open);
+    h.event(egui::Event::Text("Show agents".into()));
+    h.run_ok();
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    assert!(!h.state().model.palette.open);
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents),
+        "shown, not closed"
+    );
+    assert!(panel(&h, "Agents"));
 }
 
 /// The workspace screen's Review tab panel equals `outline-review.txt` (the design pass,
@@ -764,6 +789,18 @@ fn show_in_agents_selects_the_sub_agent() {
     h.run_ok();
     h.get_by_label("Sub-agent: List the crates").click();
     h.run_ok();
+    // Its card holds its report, not its row's words.
+    assert!(
+        h.root().children_recursive().any(|n| {
+            let text = format!(
+                "{} {}",
+                name_of(&n),
+                n.accesskit_node().value().unwrap_or_default()
+            );
+            text.contains("There are four crates: lexer, parser, cli and docs.")
+        }),
+        "the report card shows the report"
+    );
     h.get_by_role_and_label(Role::Button, "Show in Agents")
         .click();
     h.run_ok();
@@ -778,5 +815,33 @@ fn show_in_agents_selects_the_sub_agent() {
         h.query_by_role_and_label(Role::Group, "Sub-agent: List the crates")
             .is_some(),
         "its detail"
+    );
+}
+
+/// The approval card on the agents screen with a second sub-agent's request queued behind
+/// it: its "From the sub-agent" link and "Next request" equal `outline-agents-card.txt`.
+#[test]
+fn the_agents_card_outline() {
+    if skipped("agents-card") {
+        return;
+    }
+    let mut h = harness(Screen::Agents);
+    {
+        let App { session, .. } = h.state_mut();
+        let (view, _, _) = session.as_mut().expect("a session");
+        view.state.apply(&fixtures::agents_second_request());
+    }
+    h.run_ok();
+    let lines = outline::parse(&fixture("agents-card")).expect("outline-agents-card.txt");
+    let want = outline::for_platform(&lines, Platform::Egui);
+    let head = want.lines().next().expect("the card's group");
+    let got = outline::subtree(&egui_outline(&h), head);
+    if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
+        eprintln!("--- agents-card (egui)\n{got}\n");
+    }
+    assert!(
+        want == got,
+        "the card differs from outline-agents-card.txt at {}\n--- the app's\n{got}",
+        first_difference(&want, &got)
     );
 }

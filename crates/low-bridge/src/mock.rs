@@ -368,6 +368,13 @@ impl MockScript {
             .with_context(|| format!("cannot read the mock script {}", path.display()))?;
         Self::parse(&text)
     }
+
+    /// The script's first model (or `default_model`, or `mock/demo`) as one target whose
+    /// requests take the replies in order, `for` replies included: `low -p` and the
+    /// terminal with `LOW_MOCK_REPLIES=<file>` (hidden), as `low host --mock` does.
+    pub fn target(self, paths: Paths) -> anyhow::Result<Target> {
+        Mock::new(self, paths).target(None)
+    }
 }
 
 /// The script at work: the models and the shared queue of replies.

@@ -917,6 +917,7 @@ impl SessionView {
             price: s.price.clone(),
             pdf: s.inputs.as_ref().map(|i| i.pdf),
             inputs: s.inputs.clone().map(Box::new),
+            agents_off: s.agents_off,
         }
     }
 
@@ -1224,6 +1225,7 @@ fn placeholder_status() -> Status {
         price: None,
         pdf: None,
         inputs: None,
+        agents_off: None,
     }
 }
 
@@ -1572,6 +1574,7 @@ mod tests {
 
     fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
         Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,
@@ -1946,6 +1949,7 @@ mod tests {
             port: 41231,
         }));
         v.apply(&Event::ModelChanged {
+            agents_off: None,
             inputs: None,
             model: ModelRef::new("local", "other"),
             reasoning_control: None,

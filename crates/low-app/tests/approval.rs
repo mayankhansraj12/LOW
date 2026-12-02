@@ -37,6 +37,7 @@ impl Recorder {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,

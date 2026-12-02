@@ -186,8 +186,8 @@ every command, Esc closes the list, and a message that starts with `//` goes as 
 
 The app shows sub-agents as [app.md](app.md#sub-agents) describes: the header's chip, the
 status line, the transcript's sub-agent steps, the sidebar's marker, and the inspector's
-Agents tab. View › Agents and ⇧⌘G (**Show agents**) open the tab; again, they close the
-inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
+Agents tab. View › Show agents (after Review) and ⇧⌘G open the tab; again, they close
+the inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
 and open its log; **Open log**'s menu has Reveal in Finder and Copy path.
 
 The helper sends the session's sub-agents in `session.update` (`agents`, the nodes that
@@ -206,7 +206,8 @@ selected, and must draw nothing in two idle seconds:
 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case agents
 ```
 
-<!-- confirm (PA-MACU): the menu item's name and place (View › Agents, after Review); the self-test case name "agents" on the Mac; a --screens capture name if one is added. -->
+`--screens` draws the agents screen as `mac-agents-1280` and `mac-light-agents-1280`, and
+its Agents tab alone as `mac-agents-tab` and `mac-light-agents-tab`.
 
 ## Disk image and notarization
 

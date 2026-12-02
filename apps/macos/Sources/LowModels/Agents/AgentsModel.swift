@@ -74,6 +74,9 @@ public struct AgentNodes: Hashable, Sendable {
     public private(set) var asked = false
     /// Who pays for the session's model, for the Cost fact.
     public private(set) var billing: Billing?
+    /// Why the session's model is not offered sub-agents (the host's `agents_off`): the
+    /// empty state says so. `nil` when it is offered, or the host does not say.
+    public private(set) var off: AgentsOff?
     /// The approvals and questions waiting: a sub-agent's request names its call.
     public private(set) var pending: [PendingView] = []
     /// The session's title, for the Agents tab's head ("" until it has one).
@@ -108,6 +111,23 @@ public struct AgentNodes: Hashable, Sendable {
 
     /// The tab is there: the session has had a sub-agent, or the user asked for it.
     public var hasTab: Bool { hasAgents || asked }
+
+    /// The empty state's title and line (4.9): none yet, or why the model is not offered
+    /// sub-agents, as `low_view::agents::empty_words` says it.
+    public var emptyWords: (title: String, line: String) {
+        switch off {
+        case .model: (AgentWordsText.offModel, AgentWordsText.offModelLine)
+        case .off: (AgentWordsText.off, AgentWordsText.offLine)
+        case .unknown, nil: (AgentWordsText.empty, AgentWordsText.emptyLine)
+        }
+    }
+
+    /// "Open Settings" of a "not offered" empty state: Settings › Advanced, at the row that
+    /// turns sub-agents on for this model.
+    public func openSettings() {
+        guard let off, off != .unknown else { return }
+        link.composer?.onIntent?(.openSettings(off == .off ? "agents.enabled" : "agents.local"))
+    }
 
     /// The nodes, in order.
     public var nodes: [AgentView] { entries.map(\.node) }
@@ -169,10 +189,9 @@ public struct AgentNodes: Hashable, Sendable {
         guard let key = selected else { return nil }
         let call = AgentTreeRows.call(of: key)
         let report = call.flatMap { c -> String? in
-            guard let cell = entry(c)?.node.cell,
-                let text = link.transcript?.cell(at: cell)?.text
+            guard let at = entry(c)?.node.cell, let cell = link.transcript?.cell(at: at)
             else { return nil }
-            return AgentWords.report(text)
+            return AgentWords.report(cell.text, streaming: cell.streaming)
         }
         return AgentTreeRows.detail(
             key, entries: entries, pending: pending, report: report, billing: billing,
@@ -312,6 +331,7 @@ public struct AgentNodes: Hashable, Sendable {
         title = state.title ?? ""
         busy = state.status.busy
         billing = state.status.billing
+        off = state.status.agentsOff
         pending = state.pending
         lastUser = state.cells.last { $0.kind == .user && !$0.steered }?.index ?? -1
         let old = Dictionary(entries.map { ($0.node.call, $0) }, uniquingKeysWith: { a, _ in a })
@@ -329,6 +349,7 @@ public struct AgentNodes: Hashable, Sendable {
         if let status = update.status {
             busy = status.busy
             billing = status.billing
+            off = status.agentsOff
         }
         if let pending = update.pending { self.pending = pending }
         for patch in update.cells {

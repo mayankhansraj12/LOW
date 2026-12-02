@@ -195,6 +195,35 @@ struct OutlineTests {
         #expect(panel.map(\.description) == ParityOutline.forMac(want))
     }
 
+    /// The second request of `outline-agents-card.txt`, as the host sends
+    /// `low_view::fixtures::agents_second_request`.
+    static let secondRequest = """
+        {"type":"approval","id":8,"call":"toolu_03","agent":"Read the parser docs",
+         "kind":"execute","title":"bash git log --oneline -- src/lexer.rs",
+         "label":"Read the lexer's history","preview_kind":"command",
+         "preview":[{"k":"ctx","t":"git log --oneline -- src/lexer.rs"}],
+         "risk":[],"suggested_rule":"bash(git log*)"}
+        """
+
+    @Test("the agents screen's card with a request behind it is outline-agents-card.txt's")
+    func agentsCard() async throws {
+        guard !Self.paused("agents-card") else { return }
+        let (app, _) = try await Self.agentsScreen()
+        let id = try #require(app.selection)
+        let approvals = try #require(app.sessions.model(for: id)?.approvals)
+        let second = try JSONDecoder().decode(PendingView.self, from: Data(Self.secondRequest.utf8))
+        approvals.apply(SessionUpdate(id: id, seq: 0, pending: approvals.pending + [second]))
+        #expect(approvals.moreWaiting == 1)
+        let want = try Self.expected("agents-card")
+        let mac = ParityOutline.forMac(want)
+        let have = ParityOutline.lines("agents", model: app, now: Date(timeIntervalSince1970: 0))
+        let card = ParityOutline.subtree(have, head: try #require(mac.first))
+        if ProcessInfo.processInfo.environment["LOW_OUTLINE"] == "print" {
+            print("== agents-card\n" + card.map(\.description).joined(separator: "\n"))
+        }
+        #expect(card.map(\.description) == mac)
+    }
+
     @Test("the outline files read, with their platform prefixes")
     func format() throws {
         let lines = try ParityOutline.parse(
@@ -210,7 +239,7 @@ struct OutlineTests {
         for bad in ["Button New session", "button", " button New"] {
             #expect(throws: (any Error).self) { try ParityOutline.parse(bad) }
         }
-        for name in ParityOutline.screens + ["plan", "review", "agents"] {
+        for name in ParityOutline.screens + ["plan", "review", "agents", "agents-card"] {
             _ = try Self.expected(name)
         }
     }

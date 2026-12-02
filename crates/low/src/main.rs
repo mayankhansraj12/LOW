@@ -132,7 +132,9 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         }
         let prompt = agent_print::with_stdin(prompt)?;
         // `LOW_MOCK_SCRIPT=<file>` (hidden): the scripted model, as in the terminal.
-        let target = match interactive::paced::from_env() {
+        let target = match interactive::paced::from_env()
+            .or_else(|| interactive::paced::replies_from_env(&paths))
+        {
             Some(t) => t,
             None => {
                 low_core::wiring::resolve(&cli.model_request(), &cfg, &paths, &local_cmd::progress)

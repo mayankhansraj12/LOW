@@ -34,6 +34,17 @@ impl AgentStatus {
     }
 }
 
+/// Why a session's model is not offered sub-agents (the `task` tool), for the Agents
+/// tab's empty state. A session whose model is offered them has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentsOff {
+    /// A model on this computer, and `[agents] local` is off.
+    Model,
+    /// `[agents] enabled` is off.
+    Off,
+}
+
 /// What a running sub-agent does now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

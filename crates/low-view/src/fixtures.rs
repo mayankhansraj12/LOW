@@ -473,6 +473,7 @@ pub fn keys() -> Vec<KeyRow> {
 /// on the local model, asking before edits, medium effort.
 pub fn session_snapshot() -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,
@@ -1185,6 +1186,17 @@ pub fn agents_events() -> Vec<Event> {
             ..Default::default()
         },
     };
+    // A sub-agent's report streams into its row as the engine sends it: after its steps,
+    // set off by an empty line, with its log's path (`group::task_report`).
+    let report = |call: &str, text: &str| Event::ToolOutput {
+        call: call.into(),
+        chunk: format!(
+            "\n{text}\n\nsub-agent log: ~/.local/state/low/sessions/{API_SERVER}/{ACTIVE}/agents/\
+             20261127-0921-{call}.jsonl\n"
+        ),
+    };
+    const CRATES_REPORT: &str = "There are four crates: lexer, parser, cli and docs.";
+    const TESTS_REPORT: &str = "There are 212 tests, 118 of them in the parser.";
     let result = |call: &str, text: &str| ContentBlock::ToolResult {
         tool_use_id: call.into(),
         content: vec![low_types::ResultPart::text(text)],
@@ -1218,8 +1230,10 @@ pub fn agents_events() -> Vec<Event> {
         started("toolu_a1", "List the crates"),
         started("toolu_a2", "Count the tests"),
         Event::Agent(done("toolu_a1", "List the crates", 3, 8000, 400, 370)),
+        report("toolu_a1", CRATES_REPORT),
         finished("toolu_a1", "List the crates", "3 steps · 8K tok", 30_000),
         Event::Agent(done("toolu_a2", "Count the tests", 5, 11_000, 399, 346)),
+        report("toolu_a2", TESTS_REPORT),
         finished("toolu_a2", "Count the tests", "5 steps · 11K tok", 53_000),
         Event::ItemCommitted(item(
             3,
@@ -1228,14 +1242,8 @@ pub fn agents_events() -> Vec<Event> {
             Message::new(
                 Role::User,
                 vec![
-                    result(
-                        "toolu_a1",
-                        "There are four crates: lexer, parser, cli and docs.",
-                    ),
-                    result(
-                        "toolu_a2",
-                        "There are 212 tests, 118 of them in the parser.",
-                    ),
+                    result("toolu_a1", CRATES_REPORT),
+                    result("toolu_a2", TESTS_REPORT),
                 ],
             ),
         )),
@@ -1401,6 +1409,32 @@ pub fn agents_events() -> Vec<Event> {
         }),
     ]);
     ev
+}
+
+/// A second sub-agent's request on the agents screen, queued behind [`AGENTS_REQUEST`]:
+/// the third sub-agent asks to read the lexer's history (request 8). The approval card
+/// then has its "Next request" button (plan-parallel-agents 4.7); `outline-agents-card.txt`
+/// is the card with it.
+pub fn agents_second_request() -> Event {
+    Event::ApprovalRequested(ApprovalRequest {
+        id: RequestId(AGENTS_REQUEST + 1),
+        call: ToolCall {
+            id: "toolu_03".into(),
+            name: "bash".into(),
+            input: json!({"command": "git log --oneline -- src/lexer.rs", "description": "Read the lexer's history"}),
+        },
+        kind: ToolKind::Execute,
+        title: "bash git log --oneline -- src/lexer.rs".into(),
+        label: Some("Read the lexer's history".into()),
+        preview: Some("git log --oneline -- src/lexer.rs".into()),
+        preview_kind: PreviewKind::Command,
+        risk: Vec::new(),
+        suggested_rule: Some("bash(git log*)".into()),
+        scopes: Vec::new(),
+        rules: vec!["bash(git log*)".into()],
+        why: None,
+        agent: Some("Read the parser docs".into()),
+    })
 }
 
 /// The session of the agents screen: [`session_snapshot`] on a Claude model with

@@ -777,6 +777,9 @@ public struct Status: Codable, Hashable, Sendable {
     /// What the model takes of attached files, for planning a tray; `nil` from a host that
     /// does not say.
     public var inputs: InputLimits?
+    /// Why the session's model is not offered sub-agents, for the Agents tab's empty state;
+    /// `nil` when it is, or from a host that does not say.
+    public var agentsOff: AgentsOff?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -787,7 +790,7 @@ public struct Status: Codable, Hashable, Sendable {
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
         autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
         price: Rate? = nil, profile: String? = nil, vision: Bool? = nil, pdf: Bool? = nil,
-        inputs: InputLimits? = nil
+        inputs: InputLimits? = nil, agentsOff: AgentsOff? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -813,6 +816,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.vision = vision
         self.pdf = pdf
         self.inputs = inputs
+        self.agentsOff = agentsOff
     }
 
     enum CodingKeys: String, CodingKey {
@@ -840,6 +844,7 @@ public struct Status: Codable, Hashable, Sendable {
         case vision
         case pdf
         case inputs
+        case agentsOff = "agents_off"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -869,6 +874,7 @@ public struct Status: Codable, Hashable, Sendable {
         vision = try c.decodeIfPresent(Bool.self, forKey: .vision)
         pdf = try c.decodeIfPresent(Bool.self, forKey: .pdf)
         inputs = try c.decodeIfPresent(InputLimits.self, forKey: .inputs)
+        agentsOff = try c.decodeIfPresent(AgentsOff.self, forKey: .agentsOff)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -897,6 +903,7 @@ public struct Status: Codable, Hashable, Sendable {
         try c.encodeIfPresent(vision, forKey: .vision)
         try c.encodeIfPresent(pdf, forKey: .pdf)
         try c.encodeIfPresent(inputs, forKey: .inputs)
+        try c.encodeIfPresent(agentsOff, forKey: .agentsOff)
     }
 }
 

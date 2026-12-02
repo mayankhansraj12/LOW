@@ -17,6 +17,15 @@ public enum AgentStatus: String, WireEnum {
     case unknown
 }
 
+/// Why a session's model is not offered sub-agents, for the Agents tab's empty state.
+public enum AgentsOff: String, WireEnum {
+    /// A model on this computer, and `[agents] local` is off.
+    case model
+    /// `[agents] enabled` is off.
+    case off
+    case unknown
+}
+
 /// What a running sub-agent does now.
 public enum AgentPhase: String, WireEnum {
     /// Waiting for the model's answer.

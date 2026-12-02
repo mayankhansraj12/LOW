@@ -476,6 +476,10 @@ struct Blocks {
     /// The block menu open (a right click on an answer or a tool call): its row's first
     /// cell and the cell it is for.
     menu: Option<(usize, usize)>,
+    /// The clock sub-agents' times count on, in Unix milliseconds: the app's (the
+    /// sidebar's and the Agents tab's), so a still screen keeps its words. `None`: the
+    /// wall clock (a view on its own).
+    clock_ms: Option<u64>,
 }
 
 /// A streaming reply's ink edge (1.7 #6): where the text ends, where the veil's leading
@@ -671,6 +675,12 @@ impl Transcript {
             extras: new_session::Extras::default(),
             low_memory: false,
         }
+    }
+
+    /// The clock sub-agents' times count on, in Unix milliseconds (the app's clock, which
+    /// the Agents tab reads too).
+    pub fn set_clock_ms(&mut self, ms: u64) {
+        self.blocks.clock_ms = Some(ms);
     }
 
     /// Low-memory mode: a message's images are cards, with no thumbnails.
@@ -1606,7 +1616,7 @@ impl Transcript {
                             None => push(&mut rows, i, Trace::Tool(self.tool_layout(i, cx, w))),
                         }
                     } else {
-                        let text = report_text(state, i);
+                        let text = report_text(state, i, &self.blocks);
                         let l = tool::report_layout(cx.ctx, look, &text, w);
                         push(&mut rows, i, Trace::Report(l));
                     }
@@ -1622,7 +1632,7 @@ impl Transcript {
                         };
                         push(&mut rows, i, line);
                         if open {
-                            let text = report_text(state, i);
+                            let text = report_text(state, i, &self.blocks);
                             let l = tool::report_layout(cx.ctx, look, &text, w);
                             push(&mut rows, i, Trace::Report(l));
                         }
@@ -2399,7 +2409,7 @@ impl Transcript {
                     }
                 }
                 let (meta, name) = if st.task {
-                    agent_step_words(st, state)
+                    agent_step_words(st, state, blocks)
                 } else {
                     (tool::step_meta(st), None)
                 };
@@ -2448,7 +2458,7 @@ impl Transcript {
                             reasoning_paint(&mut ui, tr, rl, state, *i, blocks, now, tid);
                         }
                         Trace::AgentStep { step, .. } => {
-                            agent_step_paint(&mut ui, tr, state, *i, *step, lift, tid);
+                            agent_step_paint(&mut ui, tr, state, blocks, *i, *step, lift, tid);
                         }
                         Trace::Agent { open, chevron, .. } => {
                             let w = agent_line(state, *i, blocks, now);
@@ -3132,11 +3142,14 @@ fn entry_of(state: &AppState, i: usize) -> Option<&low_view::agents::AgentEntry>
     state.agents.get(state.cells[i].call.as_deref()?)
 }
 
-/// Now, in Unix milliseconds: the clock sub-agents' times count on.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+/// Now, in Unix milliseconds: the clock sub-agents' times count on (the app's, the one
+/// the Agents tab reads; else the wall clock).
+fn now_ms(blocks: &Blocks) -> u64 {
+    blocks.clock_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    })
 }
 
 /// "Sub-agent: Find the parser", a sub-agent's accessible name.
@@ -3147,7 +3160,7 @@ fn sub_agent_name(task: &str) -> String {
 /// A sub-agent step line's meta and accessible name: "live · 0:42" while it runs (the
 /// batch's own wall time), nothing while one waits, else its sub-agents' totals; one
 /// sub-agent's line is named "Sub-agent: {task}".
-fn agent_step_words(st: &Step, state: &AppState) -> (String, Option<String>) {
+fn agent_step_words(st: &Step, state: &AppState, blocks: &Blocks) -> (String, Option<String>) {
     let calls = task_calls(st, state);
     let meta = match st.state {
         group::StepState::Live => {
@@ -3158,7 +3171,7 @@ fn agent_step_words(st: &Step, state: &AppState) -> (String, Option<String>) {
             match started {
                 Some(at) => format!(
                     "live · {}",
-                    low_view::format::elapsed(now_ms().saturating_sub(at) as f64 / 1000.0)
+                    low_view::format::elapsed(now_ms(blocks).saturating_sub(at) as f64 / 1000.0)
                 ),
                 None => "live".into(),
             }
@@ -3195,7 +3208,7 @@ fn agent_line(state: &AppState, i: usize, blocks: &Blocks, now: f64) -> AgentLin
     use low_view::agents::Glyph as G;
     let cell = &state.cells[i];
     if let Some(e) = entry_of(state, i) {
-        let w = low_view::agents::node_words(&e.node, now_ms());
+        let w = low_view::agents::node_words(&e.node, now_ms(blocks));
         let glyph = match w.glyph {
             G::Running => G::Spinner,
             g => g,
@@ -3236,10 +3249,12 @@ fn agent_line(state: &AppState, i: usize, blocks: &Blocks, now: f64) -> AgentLin
 
 /// One of a sub-agent's own steps as a trace row: its verb and argument, and what it found
 /// ("23 matches"), its time while it runs.
+#[allow(clippy::too_many_arguments)]
 fn agent_step_paint(
     ui: &mut Ui,
     rect: Rect,
     state: &AppState,
+    blocks: &Blocks,
     i: usize,
     k: usize,
     lift: f32,
@@ -3253,7 +3268,7 @@ fn agent_step_paint(
     let details = match (st, &step.detail) {
         (_, Some(d)) if !d.is_empty() => d.clone(),
         (ToolState::Running, _) => {
-            low_view::format::elapsed(now_ms().saturating_sub(step.at_ms) as f64 / 1000.0)
+            low_view::format::elapsed(now_ms(blocks).saturating_sub(step.at_ms) as f64 / 1000.0)
         }
         (ToolState::Waiting, _) => low_view::words::AGENT_WAITING.to_string(),
         (_, _) => step
@@ -3289,7 +3304,7 @@ fn agent_step_paint(
 
 /// A sub-agent's report as its card shows it: what it wrote, and why it failed or what
 /// stopped it; else what its row says.
-fn report_text(state: &AppState, i: usize) -> String {
+fn report_text(state: &AppState, i: usize, blocks: &Blocks) -> String {
     use low_types::AgentStatus;
     let cell = &state.cells[i];
     let mut text = group::task_report(cell).unwrap_or("").to_string();
@@ -3297,7 +3312,7 @@ fn report_text(state: &AppState, i: usize) -> String {
         let n = &e.node;
         let end = match n.status {
             AgentStatus::Failed => n.error.clone(),
-            AgentStatus::Stopped => Some(low_view::agents::node_words(n, now_ms()).doing),
+            AgentStatus::Stopped => Some(low_view::agents::node_words(n, now_ms(blocks)).doing),
             _ => None,
         };
         if let Some(end) = end.filter(|e| !e.is_empty() && !text.contains(e.as_str())) {
@@ -3307,7 +3322,7 @@ fn report_text(state: &AppState, i: usize) -> String {
             text += &end;
         }
         if text.is_empty() {
-            text = low_view::agents::node_words(n, now_ms()).doing;
+            text = low_view::agents::node_words(n, now_ms(blocks)).doing;
         }
     }
     if text.is_empty() {

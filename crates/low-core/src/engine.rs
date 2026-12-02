@@ -1605,6 +1605,22 @@ impl Engine {
             modes: PermissionMode::offered(self.cfg.auto_allowed),
             billing: Some(self.billing),
             price: self.rate.clone(),
+            agents_off: self.agents_off(),
+        }
+    }
+
+    /// Why the session's model is not offered sub-agents, for the Agents tab's empty
+    /// state: `[agents] enabled` is off, or the model is local and `[agents] local` is off.
+    fn agents_off(&self) -> Option<low_types::AgentsOff> {
+        let agents = &self.cfg.config.agents;
+        if self.extras.child.is_some() {
+            None
+        } else if !agents.enabled {
+            Some(low_types::AgentsOff::Off)
+        } else if self.cfg.kind.is_local() && !agents.local {
+            Some(low_types::AgentsOff::Model)
+        } else {
+            None
         }
     }
 
@@ -3984,6 +4000,7 @@ impl Engine {
         self.model_is_back();
         self.provider_is_back();
         self.emit(Event::ModelChanged {
+            agents_off: self.agents_off(),
             inputs: Some(self.inputs()),
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
@@ -9937,6 +9954,7 @@ mod tests {
         });
         let events = until(&mut rx, switched).await;
         assert!(events.contains(&Event::ModelChanged {
+            agents_off: None,
             inputs: Some(b.input_limits(&other.model, None)),
             model: other.clone(),
             reasoning_control: None,
@@ -10000,6 +10018,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
+                    agents_off: None,
                     inputs: Some(b.input_limits(&plan.model, None)),
                     model: plan.clone(),
                     // The ChatGPT plan's efforts, for the picker.
@@ -10108,6 +10127,7 @@ mod tests {
             .iter()
             .position(|e| {
                 *e == Event::ModelChanged {
+                    agents_off: None,
                     inputs: Some(b.input_limits(&other.model, None)),
                     model: other.clone(),
                     reasoning_control: None,
@@ -11684,7 +11704,9 @@ mod tests {
         let mut cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
         cfg.config.agents.enabled = false;
         let handle = spawn(cfg);
-        let (_s, mut rx) = handle.attach().await.unwrap();
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        // The Agents tab says why.
+        assert_eq!(snap.agents_off, Some(low_types::AgentsOff::Off));
         handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(!tool_names(&mock.requests.lock().unwrap()[0]).contains(&"task".into()));
@@ -11700,16 +11722,28 @@ mod tests {
             ProviderKind::Anthropic,
         )));
         let handle = with_source(local_config(local.clone(), dir.clone(), "qwen"), &source);
-        let (_s, mut rx) = handle.attach().await.unwrap();
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.agents_off, Some(low_types::AgentsOff::Model));
         handle.send(Op::user("hi"));
         run_until_finished(&mut rx, &handle, |_| None).await;
         let lean = tool_names(&local.requests.lock().unwrap()[0]);
         assert!(!lean.contains(&"task".into()), "{lean:?}");
         handle.send(Op::SetModel { model: to });
         handle.send(Op::user("hi"));
-        run_until_finished(&mut rx, &handle, |_| None).await;
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
         let full = tool_names(&cloud.requests.lock().unwrap()[0]);
         assert!(full.contains(&"task".into()), "{full:?}");
+        // The switch says the new model is offered them.
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                Event::ModelChanged {
+                    agents_off: None,
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
         handle.send(Op::Shutdown);
     }
 

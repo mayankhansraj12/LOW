@@ -48,13 +48,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Why a session is not offered sub-agents (4.9): its tab says so in place of the empty
 /// state. The shell decides it from `[agents]` and the session's model.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentsOff {
-    /// A model on this computer, with `[agents] local` off.
-    Model,
-    /// `[agents] enabled` off.
-    Off,
-}
+pub use low_types::AgentsOff;
 
 /// What the Agents tab keeps between frames for one session.
 #[derive(Debug, Default)]
@@ -317,11 +311,7 @@ fn ask_steps(
 
 /// The empty states (4.9): none yet, or not offered and why.
 fn empty(ui: &mut Ui, off: Option<AgentsOff>, out: &mut Vec<InspectorAction>) {
-    let (title, body) = match off {
-        Some(AgentsOff::Model) => (words::AGENTS_OFF_MODEL, words::AGENTS_OFF_MODEL_LINE),
-        Some(AgentsOff::Off) => (words::AGENTS_OFF, words::AGENTS_OFF_LINE),
-        None => (words::AGENTS_EMPTY, words::AGENTS_EMPTY_LINE),
-    };
+    let (title, body) = low_view::agents::empty_words(off);
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -336,7 +326,7 @@ fn empty(ui: &mut Ui, off: Option<AgentsOff>, out: &mut Vec<InspectorAction>) {
     let mut settings = false;
     let mut e = EmptyState::new(title).icon(Icon::Agents).text(body);
     if off.is_some() {
-        e = e.secondary("Open Settings", &mut settings);
+        e = e.secondary(words::AGENTS_OPEN_SETTINGS, &mut settings);
     }
     ui.add(e);
     if settings {
@@ -1204,7 +1194,7 @@ fn detail_body(
     let (facts, result): (Vec<_>, Vec<_>) = d
         .facts
         .iter()
-        .partition(|(label, _)| !(step && label == "Result"));
+        .partition(|(label, _)| !(step && label == words::FACT_RESULT));
     if !d.facts_head.is_empty() {
         section(ui, &d.facts_head);
     } else {
@@ -1218,7 +1208,7 @@ fn detail_body(
         text(ui, failure, Type::Small, c.text, Fit::Wrap(w));
     }
     for (_, sentence) in result {
-        section(ui, "Result");
+        section(ui, words::FACT_RESULT);
         text(ui, sentence, Type::Small, c.text, Fit::Wrap(w));
     }
 }

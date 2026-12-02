@@ -54,7 +54,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     low_core::session::lock::set_program("terminal");
     // `LOW_MOCK_SCRIPT=<file>` (hidden, for `scripts/repro-t1.sh`): a scripted model that
     // streams the file line by line, paced, with no network and no setup.
-    let mock = paced::from_env();
+    let mock = paced::from_env().or_else(|| paced::replies_from_env(&paths));
     let first_run = mock.is_none()
         && !paths.config_file().exists()
         && cli.model.is_none()
@@ -450,6 +450,22 @@ pub mod paced {
         pace: Duration,
         /// It reads pictures and PDFs (`LOW_MOCK_VISION=1`).
         vision: bool,
+    }
+
+    /// `LOW_MOCK_REPLIES=<file>` (hidden): the scripted model of `low host --mock`'s format
+    /// (`low_bridge::mock`), whose replies may call tools and answer sub-agents by their
+    /// prompt (`for`), for running a batch of sub-agents end to end without a network.
+    pub fn replies_from_env(paths: &low_core::config::Paths) -> Option<low_core::wiring::Target> {
+        let file = std::env::var_os("LOW_MOCK_REPLIES")?;
+        match low_bridge::MockScript::load(std::path::Path::new(&file))
+            .and_then(|s| s.target(paths.clone()))
+        {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("low: LOW_MOCK_REPLIES: {e:#}");
+                None
+            }
+        }
     }
 
     /// The target `LOW_MOCK_SCRIPT` names, if it is set and readable.

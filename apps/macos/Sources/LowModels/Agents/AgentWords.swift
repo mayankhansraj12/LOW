@@ -42,6 +42,20 @@ public enum AgentWordsText {
     public static let factInput = "Input tokens"
     public static let factOutput = "Output tokens"
     public static let factCost = "Cost"
+    public static let factSubAgent = "Sub-agent"
+    public static let factStep = "Step"
+    public static let factResult = "Result"
+    /// The "Stopped by" fact's words; `{n}` and `{money}` are filled in.
+    public static let stoppedBySteps = "the step limit ({n})"
+    public static let stoppedByTime = "the time limit ({n} s)"
+    public static let stoppedByTokens = "the token limit ({n})"
+    public static let stoppedByTurnTokens = "the turn's token limit ({n})"
+    public static let stoppedByTurnTime = "the turn's time limit ({n})"
+    public static let stoppedByTurnCost = "the turn's cost limit ({money})"
+    public static let stoppedByUser = "you"
+    public static let stoppedByTurn = "the turn's stop"
+    /// The button under a "not offered" empty state.
+    public static let openSettings = "Open Settings"
     public static let reviewInChat = "Review in chat"
     public static let stopAgent = "Stop this sub-agent"
     public static let showInChat = "Show in chat"
@@ -322,15 +336,20 @@ public enum AgentWords {
 
     /// The "Stopped by" fact: "the step limit (25)", "you", "the turn's stop".
     public static func stoppedBy(_ limit: AgentLimit) -> String {
-        switch limit {
-        case .steps(let n): "the step limit (\(n))"
-        case .time(let n): "the time limit (\(n) s)"
-        case .tokens(let n): "the token limit (\(AgentFormat.tokens(n)))"
-        case .turnTokens(let n): "the turn's token limit (\(AgentFormat.tokens(n)))"
-        case .turnTime(let n): "the turn's time limit (\(AgentFormat.turnTime(n)))"
-        case .turnCost(let usd): "the turn's cost limit (\(AgentFormat.money(usd)))"
-        case .user: "you"
-        case .turn: "the turn's stop"
+        func fill(_ template: String, _ n: String) -> String {
+            template.replacingOccurrences(of: "{n}", with: n)
+        }
+        return switch limit {
+        case .steps(let n): fill(AgentWordsText.stoppedBySteps, "\(n)")
+        case .time(let n): fill(AgentWordsText.stoppedByTime, "\(n)")
+        case .tokens(let n): fill(AgentWordsText.stoppedByTokens, AgentFormat.tokens(n))
+        case .turnTokens(let n): fill(AgentWordsText.stoppedByTurnTokens, AgentFormat.tokens(n))
+        case .turnTime(let n): fill(AgentWordsText.stoppedByTurnTime, AgentFormat.turnTime(n))
+        case .turnCost(let usd):
+            AgentWordsText.stoppedByTurnCost.replacingOccurrences(
+                of: "{money}", with: AgentFormat.money(usd))
+        case .user: AgentWordsText.stoppedByUser
+        case .turn: AgentWordsText.stoppedByTurn
         case .usageLimit: AgentWordsText.limitUsage
         case .tooMany(let n): "more than \(n) in one step"
         case .unknown(let what): what
@@ -486,10 +505,20 @@ public enum AgentWords {
     }
 
     /// A finished `task` cell's report: its output after the steps, which an empty line sets
-    /// off, without the `sub-agent log: <path>` line that ends it (`group::task_report`).
-    public static func report(_ text: String) -> String? {
-        guard let split = text.range(of: "\n\n") else { return nil }
-        var rest = text[split.upperBound...]
+    /// off, without the `sub-agent log: <path>` line that ends it (`group::task_report`). A
+    /// cell read back from the session's log (resumed) holds the result alone, all report.
+    public static func report(_ text: String, streaming: Bool = false) -> String? {
+        let streamed = text.contains("\nsub-agent log: ") || text.hasPrefix("sub-agent log: ")
+        var rest: Substring
+        if text.hasPrefix("\n") {
+            // A sub-agent that took no step starts with the empty line.
+            rest = text.dropFirst()
+        } else if !streamed && !streaming {
+            rest = text[...]
+        } else {
+            guard let split = text.range(of: "\n\n") else { return nil }
+            rest = text[split.upperBound...]
+        }
         if let log = rest.range(of: "\nsub-agent log: ", options: .backwards) {
             rest = rest[..<log.lowerBound]
         } else if rest.hasPrefix("sub-agent log: ") {

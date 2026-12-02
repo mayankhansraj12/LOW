@@ -298,7 +298,17 @@ pub fn frame(
         }
         // The modal layer (4.3), drawn before the workspace so it takes Esc, Enter and the
         // arrows while it is open.
+        let from = out.len();
         palette::palette(ui, model, cache, &mut out);
+        // The palette's "Show agents" goes the chord's way, which knows when Review stands
+        // in for a remembered Agents tab (and gives the session the tab when asked).
+        let show = UiAction::Palette(low_view::app::PaletteAction::Run(
+            low_view::palette::Target::Action(low_view::keymap::Action::ShowAgents),
+        ));
+        if let Some(i) = out[from..].iter().position(|a| *a == show) {
+            out[from + i] = UiAction::Palette(low_view::app::PaletteAction::Close);
+            out.insert(from + i + 1, show_agents(model, session.as_mut()));
+        }
         switcher::switcher(ui, model, cache, &mut out);
     }
     toasts::show(ui, model, cache, &mut out);
@@ -956,6 +966,11 @@ fn chat_area(
                         let queue = low_view::app::queue_note(model, &id);
                         let note = low_view::app::cache_note(model, &id, &s.view.state.meter);
                         s.view.set_queue(queue, note);
+                        // The clock the Agents tab reads: the transcript's sub-agent times
+                        // count on it too.
+                        if model.clock.unix > 0 {
+                            s.view.set_clock_ms(model.clock.unix as u64 * 1000);
+                        }
                         s.view.show(ui);
                         for r in s.view.take_requests() {
                             match r {
@@ -1064,6 +1079,7 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         .map(|d| d.model.clone())
         .unwrap_or_default();
     let snapshot = low_types::Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,

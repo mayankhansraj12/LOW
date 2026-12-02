@@ -827,6 +827,10 @@ pub struct Snapshot {
     /// when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<crate::AgentSnapshot>,
+    /// Why the session's model is not offered sub-agents; `None` when it is, or from an
+    /// engine that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents_off: Option<crate::AgentsOff>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -946,6 +950,9 @@ pub enum Event {
         /// What the new model takes of attached files, as [`Snapshot::inputs`] says it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inputs: Option<crate::InputLimits>,
+        /// Why the new model is not offered sub-agents, as [`Snapshot::agents_off`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents_off: Option<crate::AgentsOff>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,
@@ -1198,6 +1205,7 @@ mod tests {
         }
 
         let mut snap = Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,
@@ -1246,6 +1254,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,

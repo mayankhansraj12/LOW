@@ -78,13 +78,17 @@ pub fn tool_state(cell: &Cell, pending: &VecDeque<Pending>) -> ToolState {
 pub const TASK: &str = "task";
 
 /// A finished `task` row's report: its output after the steps, which an empty line sets
-/// off, without the `sub-agent log: <path>` line that ends it. `None` while nothing
-/// follows the steps.
+/// off, without the `sub-agent log: <path>` line that ends it. A row read back from the
+/// session's log (resumed) holds the result alone, which is all report. `None` while
+/// nothing follows the steps.
 pub fn task_report(cell: &Cell) -> Option<&str> {
-    // A sub-agent that took no step starts with the empty line.
-    let rest = match cell.text.strip_prefix('\n') {
+    let text = cell.text.as_str();
+    let streamed = text.contains("\nsub-agent log: ") || text.starts_with("sub-agent log: ");
+    let rest = match text.strip_prefix('\n') {
+        // A sub-agent that took no step starts with the empty line.
         Some(rest) => rest,
-        None => cell.text.split_once("\n\n")?.1,
+        None if !streamed && !cell.streaming => text,
+        None => text.split_once("\n\n")?.1,
     };
     without_log(rest)
 }
@@ -1072,6 +1076,7 @@ mod tests {
 
     fn state() -> AppState {
         let snap = Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,
@@ -1149,6 +1154,30 @@ mod tests {
             });
         }
         s.cells
+    }
+
+    #[test]
+    fn a_task_rows_report_streamed_or_read_back() {
+        let mut c = cells(&[("task Find the parser", Outcome::Ok(10))]).remove(0);
+        // Streamed live: the steps, the report after an empty line, the log's line.
+        c.text =
+            "grep parse src\nread src/parse.rs\n\nIt is in src/parse.rs:12.\n\nsub-agent log: \
+                  ~/a.jsonl\n"
+                .into();
+        assert_eq!(task_report(&c), Some("It is in src/parse.rs:12."));
+        // No step: the empty line first.
+        c.text = "\nIt is in src/parse.rs:12.\n\nsub-agent log: ~/a.jsonl\n".into();
+        assert_eq!(task_report(&c), Some("It is in src/parse.rs:12."));
+        // Read back from the session's log: the result alone, every paragraph of it.
+        c.text = "It is in src/parse.rs:12.\n\nIts test is flaky.".into();
+        assert_eq!(
+            task_report(&c),
+            Some("It is in src/parse.rs:12.\n\nIts test is flaky.")
+        );
+        // Still running: its steps are not a report.
+        c.text = "grep parse src".into();
+        c.streaming = true;
+        assert_eq!(task_report(&c), None);
     }
 
     fn approval() -> Pending {

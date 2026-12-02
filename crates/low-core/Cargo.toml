@@ -54,7 +54,7 @@ testkit = []
 pdf-render = ["low-attach/pdf-render"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "test-util"] }
 # Capturing logs, to check that no token is ever written to one.
 tracing-subscriber.workspace = true
 

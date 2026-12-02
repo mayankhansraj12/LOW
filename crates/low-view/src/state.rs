@@ -269,6 +269,10 @@ pub struct AppState {
     /// What the model takes of attached files (`Snapshot::inputs`); `None` when the engine
     /// does not say.
     pub inputs: Option<low_types::InputLimits>,
+    /// Why the session's model is not offered sub-agents (`Snapshot::agents_off`, then
+    /// `Event::ModelChanged`): the Agents tab's empty state says so. `None` when it is
+    /// offered, or the engine does not say.
+    pub agents_off: Option<low_types::AgentsOff>,
     /// The turn the cells reached, and the ids of its tool calls in the order the model
     /// made them: a call's handle is its place there (`#turn.n`).
     turn: u32,
@@ -415,6 +419,7 @@ impl AppState {
             profile: snap.profile.clone(),
             vision: snap.vision,
             inputs: snap.inputs.clone(),
+            agents_off: snap.agents_off,
             turn: 0,
             turn_calls: Vec::new(),
             hosted: Vec::new(),
@@ -1245,8 +1250,10 @@ impl AppState {
                 price,
                 vision,
                 inputs,
+                agents_off,
             } => {
                 self.model = model.to_string();
+                self.agents_off = *agents_off;
                 // The old model's answer is not the new one's: unknown until it is said.
                 self.vision = *vision;
                 self.inputs = inputs.clone();
@@ -1574,6 +1581,7 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,
@@ -2550,6 +2558,7 @@ mod tests {
         s.reasoning_control = Some(ReasoningControl::fixed());
         let levels = ReasoningControl::levels([ReasoningLevel::Low, ReasoningLevel::High]);
         s.apply(&Event::ModelChanged {
+            agents_off: None,
             inputs: None,
             model: ModelRef::new("local", "granite-4.2-3b"),
             reasoning_control: Some(levels.clone()),
@@ -2563,6 +2572,7 @@ mod tests {
         assert_eq!(s.vision, Some(true));
         // Not known: what was offered stays.
         s.apply(&Event::ModelChanged {
+            agents_off: None,
             inputs: None,
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
@@ -2588,6 +2598,7 @@ mod tests {
         s.apply(&Event::Problem(None));
         assert_eq!(s.problem, None);
         s.apply(&Event::ModelChanged {
+            agents_off: None,
             inputs: None,
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,

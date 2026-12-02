@@ -1175,6 +1175,7 @@ pub(crate) mod tests {
 
     pub(crate) fn snapshot() -> low_types::Snapshot {
         low_types::Snapshot {
+            agents_off: None,
             agents: Vec::new(),
             inputs: None,
             profile: None,

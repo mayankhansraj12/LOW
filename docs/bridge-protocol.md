@@ -1299,6 +1299,7 @@ Sent whole whenever any part changes.
 | `vision` | bool? | The model reads images; left out when not known (offer none). |
 | `pdf` | bool? | The model reads a PDF itself; left out when not known. |
 | `inputs` | `InputLimits`? | What the model takes of attached files (section 13), so the app can say what a file will cost before it asks `attach.plan`; left out by a host that does not say. |
+| `agents_off` | string? | Why the session's model is not offered sub-agents, for the Agents tab's empty state: `model` (a model on this computer, with `[agents] local` off) or `off` (`[agents] enabled` is off). Left out when it is offered, or not known. |
 
 The leaf types are the engine's (section 13).
 
@@ -1893,6 +1894,7 @@ Attachment additions (plan-attachments 4, 8; all optional):
 | `FileCard` | section 9.2 |
 | `InputLimits` | `route` (`anthropic`, `open_ai`, `chatgpt_plan`, `compatible`, `llama_server`, `other`), `vision`, `pdf`, `image_types`, `image_edge`, `image_max_bytes`, `image_tokens` (`{"rule":"patch","px","max_tokens","times_1000"}`, `{"rule":"tiles","base","tile"}` or `{"rule":"flat","tokens"}`), `max_images`, `pdf_max_pages`, `pdf_max_bytes`, `pdf_page_tokens`, `pdf_detail`, `files_room`? (bytes of files one request may carry: the ChatGPT plan route's) |
 | `Snapshot`, `ModelChanged` | `inputs`? (`InputLimits`) |
+| `Snapshot`, `ModelChanged` | `agents_off`? (`model` or `off`) |
 | `Capabilities` | `pdf`? (left out when false) |
 | `CacheMiss` | gains `files`: an attached file was removed or is missing |
 | `Handle` | `#6.f1` (file 1 of turn 6), `#6.f1:p3-5` (its pages), `#6.f1:120-140` (lines of its text); `RefItem.kind` gains `file` |

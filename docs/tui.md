@@ -351,17 +351,17 @@ each sub-agent with what it does now, its time and tokens, and its steps when op
 or `q` goes back to the chat.
 
 ```
- Agents · Fix flaky parser test                                    2 working · 1 waiting · 1 queued
+ Agents · Fix flaky parser test                                     2 working · 1 waiting · 1 queued
 ────────────────────────────────────────────────────────────┬───────────────────────────────────────
  ▾ Turn 6                                              0:42 │ ◆ Check the lexer tests
- ├─● Find where tokens are made · grep To… 0:42 · 18.2K tok │   waiting for approval · just now
-▌├─◆ Check the lexer tests · waiting for … 0:40 · 12.4K tok │
- │  ├ ✓ glob tests/**/*.rs                          6 files │ Needs approval
- │  ├ ✓ read tests/lexer.rs:1-150                  1.4K tok │   bash cargo test lexer
- │  └ ◆ bash cargo test lexer                       waiting │
- ├─● Read the parser docs · thinking        0:38 · 9.6K tok │ Task
- └─◷ Summarise the open issues · queued                     │   Run the lexer tests under
- ▸ Turn 4                               2 sub-agents · 0:54 │   tests/lexer.rs and say which fail
+ ├─● Find where tokens are made · grep To… 0:42 · 18.2K tok │   waiting for your approval · just
+▌├─◆ Check the lexer tests · waiting for … 0:40 · 12.4K tok │   now
+ │  ├ ✓ glob tests/**/*.rs                          6 files │
+ │  ├ ✓ read tests/lexer.rs:1-150                  1.4K tok │ Task
+ │  └ ◆ bash cargo test lexer          waiting for approval │   Run the lexer tests under
+ ├─● Read the parser docs · thinking        0:38 · 9.6K tok │   tests/lexer.rs and say which fail
+ └─◷ Summarise the open issues · queued                     │   and why. Name the failing
+ ▸ Turn 4                               2 sub-agents · 0:54 │   assertions with file and line.
 ```
 
 - **Layout.** At 100 columns or more the tree and the selected row's details sit side by
@@ -376,7 +376,10 @@ or `q` goes back to the chat.
   `LOW_ASCII=1` they are `*`, `!`, `.`, `v`, `x`, `-`, with `|-`, `` `- `` and `>` for the
   lines. Every state is also a word, so `NO_COLOR` loses nothing.
 - **Nothing yet**: "No sub-agents yet" and "When LOW hands part of a task to sub-agents,
-  they appear here." With sub-agents off it says why and that Ctrl+, opens Settings.
+  they appear here." When the session's model is not offered sub-agents it says why, in
+  the apps' words: "Sub-agents are turned off" (`[agents] enabled = false`, with "Turn them
+  on in Settings › Advanced › Sub-agents.") or "Sub-agents are off for this model" (a local
+  model, with `[agents] local = false`).
 
 | Key | Does |
 |---|---|
@@ -396,7 +399,9 @@ in a real terminal. The screen redraws only when a sub-agent changes, and on the
 tick while the turn runs; with nothing live it draws nothing. The apps' terminal view shows
 the same screen.
 
-<!-- confirm (PA-TUI): Ctrl+G is fixed, not a [keys] action; the frames and key hints as built. -->
+Ctrl+G is the terminal's own key for the screen, not a `[keys]` action; it gives way when
+`[keys]` binds Ctrl+G to another action. Show agents (`view.agents`, Ctrl+Shift+G or what
+`[keys]` gives it) opens the screen too, and `?` lists Ctrl+G with the other keys.
 
 ## Allow everything
 

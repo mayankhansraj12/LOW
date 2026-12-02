@@ -345,7 +345,8 @@ public enum AgentTreeRows {
                     } : nil,
                 task: nil, report: nil, result: result, factsHead: "",
                 facts: [
-                    .init(label: "Sub-agent", value: n.title), .init(label: "Step", value: place),
+                    .init(label: AgentWordsText.factSubAgent, value: n.title),
+                    .init(label: AgentWordsText.factStep, value: place),
                 ],
                 failure: nil, notice: nil, canStop: live, log: e.trace == .missing ? nil : n.log,
                 call: call, step: id)

@@ -203,6 +203,30 @@ pub(crate) fn sub_agents(n: u32) -> String {
     }
 }
 
+/// The Agents tab's empty state (4.9), its title and line: none yet, or why the session's
+/// model is not offered sub-agents (`AppState::agents_off`). The apps add "Open Settings"
+/// when it is not offered.
+pub fn empty_words(off: Option<low_types::AgentsOff>) -> (&'static str, &'static str) {
+    match off {
+        Some(low_types::AgentsOff::Model) => {
+            (words::AGENTS_OFF_MODEL, words::AGENTS_OFF_MODEL_LINE)
+        }
+        Some(low_types::AgentsOff::Off) => (words::AGENTS_OFF, words::AGENTS_OFF_LINE),
+        None => (words::AGENTS_EMPTY, words::AGENTS_EMPTY_LINE),
+    }
+}
+
+/// The chip's tooltip before its chord (4.2): its value, then the batch's time since
+/// `since_ms` (its first sub-agent's start): "2 working · 1 waiting for you · 0:42".
+pub fn chip_tip(chip: &Chip, since_ms: Option<u64>, now_ms: u64) -> String {
+    let mut tip = chip.value.replace(", ", " · ");
+    if let Some(at) = since_ms {
+        tip += " · ";
+        tip += &clock(now_ms.saturating_sub(at));
+    }
+    tip
+}
+
 /// The chip for the running turn's sub-agents; `None` when no turn runs or it has none.
 pub fn chip(counts: &AgentCounts, busy: bool) -> Option<Chip> {
     let total = counts.total();
@@ -406,17 +430,19 @@ fn limit_words(limit: AgentLimit) -> Option<String> {
 
 /// What stopped a sub-agent, as the detail's "Stopped by" row says it.
 fn stopped_by(limit: AgentLimit) -> String {
+    let n = |template: &str, n: &str| words::fill(template, &[("n", n)]);
     match limit {
-        AgentLimit::Steps(n) => format!("the step limit ({n})"),
-        AgentLimit::Time(s) => format!("the time limit ({s} s)"),
-        AgentLimit::Tokens(n) => format!("the token limit ({})", format::token_limit(n)),
-        AgentLimit::TurnTokens(n) => {
-            format!("the turn's token limit ({})", format::token_limit(n))
-        }
-        AgentLimit::TurnTime(s) => format!("the turn's time limit ({})", duration_limit(s)),
-        AgentLimit::TurnCost(usd) => format!("the turn's cost limit ({})", format::money(usd)),
-        AgentLimit::User => "you".into(),
-        AgentLimit::Turn => "the turn's stop".into(),
+        AgentLimit::Steps(s) => n(words::STOPPED_BY_STEPS, &s.to_string()),
+        AgentLimit::Time(s) => n(words::STOPPED_BY_TIME, &s.to_string()),
+        AgentLimit::Tokens(t) => n(words::STOPPED_BY_TOKENS, &format::token_limit(t)),
+        AgentLimit::TurnTokens(t) => n(words::STOPPED_BY_TURN_TOKENS, &format::token_limit(t)),
+        AgentLimit::TurnTime(s) => n(words::STOPPED_BY_TURN_TIME, &duration_limit(s)),
+        AgentLimit::TurnCost(usd) => words::fill(
+            words::STOPPED_BY_TURN_COST,
+            &[("money", &format::money(usd))],
+        ),
+        AgentLimit::User => words::STOPPED_BY_USER.into(),
+        AgentLimit::Turn => words::STOPPED_BY_TURN.into(),
         AgentLimit::UsageLimit => words::LIMIT_USAGE.into(),
         AgentLimit::TooMany(n) => n_of(words::LIMIT_TOO_MANY, n),
     }
@@ -950,11 +976,11 @@ fn step_detail(state: &AppState, e: &AgentEntry, at: usize) -> Detail {
         place += &format!(" · {}", format::took(ms));
     }
     let mut facts = vec![
-        ("Sub-agent".to_string(), n.title.clone()),
-        ("Step".to_string(), place),
+        (words::FACT_SUB_AGENT.to_string(), n.title.clone()),
+        (words::FACT_STEP.to_string(), place),
     ];
     if let Some(result) = step_result(e, at) {
-        facts.push(("Result".to_string(), result));
+        facts.push((words::FACT_RESULT.to_string(), result));
     }
     Detail {
         glyph: step_glyph(step.state),

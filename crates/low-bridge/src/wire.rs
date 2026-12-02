@@ -1382,6 +1382,11 @@ pub struct Status {
     /// asking; left out by a host that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Box<InputLimits>>,
+    /// Why the session's model is not offered sub-agents, for the Agents tab's empty
+    /// state: `model` (a model on this computer, with `[agents] local` off) or `off`
+    /// (`[agents] enabled` is off). Left out when it is offered, or not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents_off: Option<low_types::AgentsOff>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").

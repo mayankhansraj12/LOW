@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 
 fn snapshot(cwd: &Path) -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: Some(InputLimits::default()),
         profile: None,
@@ -820,6 +821,7 @@ fn enter_on_model_lists_the_models_grouped_and_enter_switches() {
 
     // The model now in use is first among the recent ones next time.
     t.s.apply(&low_types::Event::ModelChanged {
+        agents_off: None,
         inputs: None,
         model: ModelRef::new("chatgpt", "gpt-6.2-mini"),
         reasoning_control: None,
@@ -976,6 +978,7 @@ fn mode_lists_the_modes_and_allow_everything_still_asks_first() {
 fn effort_lists_the_levels_the_model_accepts() {
     let mut t = T::new("effort", 100, 30);
     t.s.apply(&low_types::Event::ModelChanged {
+        agents_off: None,
         inputs: None,
         model: ModelRef::new("anthropic", "claude-opus-5-5"),
         reasoning_control: Some(ReasoningControl::levels([

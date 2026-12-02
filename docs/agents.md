@@ -52,7 +52,9 @@ is no batch tool and no new parameter.
 | The ChatGPT plan | `[agents] parallel`, at most 4 |
 | Any other cloud model | `[agents] parallel` |
 
-<!-- confirm (lead, live test U2): the ChatGPT plan's cap of 4 (subagent::PLAN_PARALLEL); it drops to 2 if the plan throttles at 4. -->
+How many requests at once the ChatGPT plan takes from one account depends on the
+provider; LOW caps the plan at 4, and the shared throttle below slows a batch that the plan
+refuses for rate.
 
 A route that returns one call per answer still works: its sub-agents run one per step.
 A llama-server is told not to return several calls at once, so a local model usually asks
@@ -72,11 +74,10 @@ A batch shares one throttle:
 - The first halving says so once: "The provider is limiting requests. Sub-agents now run 2
   at a time and wait before they retry." A sub-agent that waits reads "waiting to retry ·
   0:08".
-- A sub-agent still gives up after three attempts at one request; its result then ends
+- A sub-agent still gives up after three retries of one request; its result then ends
   `[the sub-agent failed: …]` and the model may start it again.
-- A refusal that says your organisation's spend limit is reached is not retried.
-
-<!-- confirm (PA-ENGINE): the halving notice's words; (PA-CORE) the spend-limit 429 is classified as not retryable. -->
+- A refusal that says your organisation's spend limit is reached (Anthropic's
+  `enforced_spend_limit_reached`) is not retried and does not halve the batch.
 
 ### On the ChatGPT plan
 
@@ -86,7 +87,9 @@ weekly allowance about four times as fast as one. When one of them reaches the p
 batch starts no more and stops the ones running; each result says so, and the session is
 then held with the usual words.
 
-<!-- confirm (lead, live test U1/U3): the plan route returns several calls in one response; a sub-agent's later requests read its earlier ones from the cache. -->
+Whether the plan route returns several `task` calls in one answer, and whether a
+sub-agent's later requests read its earlier ones from the plan's cache, depends on the
+provider. A route that returns one call per answer runs its sub-agents one per step.
 
 ## Config
 
@@ -183,8 +186,6 @@ history cover them.
 
 What a sub-agent wrote before it stopped is kept, with the marker after it, so the model
 can use what it found or start a narrower task.
-
-<!-- confirm (PA-ENGINE): the notice's words in step 4. -->
 
 ## Approvals
 

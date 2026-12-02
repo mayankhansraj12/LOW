@@ -999,6 +999,12 @@ impl SessionUi {
         self.settings = settings;
     }
 
+    /// The app's clock, in Unix milliseconds: the transcript's sub-agent times count on
+    /// it, as the Agents tab's do.
+    pub fn set_clock_ms(&mut self, ms: u64) {
+        self.transcript.set_clock_ms(ms);
+    }
+
     /// The transcript's settings in use.
     pub fn transcript_settings(&self) -> Settings {
         self.settings

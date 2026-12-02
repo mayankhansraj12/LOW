@@ -300,6 +300,17 @@ words! { SHARED:
     FACT_INPUT = "Input tokens";
     FACT_OUTPUT = "Output tokens";
     FACT_COST = "Cost";
+    FACT_SUB_AGENT = "Sub-agent";
+    FACT_STEP = "Step";
+    FACT_RESULT = "Result";
+    STOPPED_BY_STEPS = "the step limit ({n})";
+    STOPPED_BY_TIME = "the time limit ({n} s)";
+    STOPPED_BY_TOKENS = "the token limit ({n})";
+    STOPPED_BY_TURN_TOKENS = "the turn's token limit ({n})";
+    STOPPED_BY_TURN_TIME = "the turn's time limit ({n})";
+    STOPPED_BY_TURN_COST = "the turn's cost limit ({money})";
+    STOPPED_BY_USER = "you";
+    STOPPED_BY_TURN = "the turn's stop";
     N_OF_M = "{n} of {m}";
     NEEDS_APPROVAL_FOR = "Needs approval · {title}";
     REVIEW_IN_CHAT = "Review in chat";
@@ -315,6 +326,7 @@ words! { SHARED:
     AGENTS_OFF_MODEL_LINE = "A model on this computer answers one request at a time, so LOW does not offer it sub-agents.";
     AGENTS_OFF = "Sub-agents are turned off";
     AGENTS_OFF_LINE = "Turn them on in Settings › Advanced › Sub-agents.";
+    AGENTS_OPEN_SETTINGS = "Open Settings";
     AGENT_LOG_GONE = "Its steps are not shown: this sub-agent's log was removed. Its report is in the chat.";
     AGENT_STOPPED_SAID = "Stopped {task}.";
     TUI_AGENTS_HINT = "ctrl+g agents";

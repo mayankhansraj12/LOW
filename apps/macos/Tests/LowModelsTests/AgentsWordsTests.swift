@@ -155,6 +155,17 @@ struct AgentsWordsTests {
             ("NEEDS_APPROVAL_FOR", AgentWordsText.needsApproval("{title}")),
             ("AGENT_STOPPED_SAID", AgentWordsText.stoppedSaid("{task}")),
             ("N_OF_M", AgentWordsText.nOfM("{n}", "{m}")),
+            ("FACT_SUB_AGENT", AgentWordsText.factSubAgent),
+            ("FACT_STEP", AgentWordsText.factStep), ("FACT_RESULT", AgentWordsText.factResult),
+            ("STOPPED_BY_STEPS", AgentWordsText.stoppedBySteps),
+            ("STOPPED_BY_TIME", AgentWordsText.stoppedByTime),
+            ("STOPPED_BY_TOKENS", AgentWordsText.stoppedByTokens),
+            ("STOPPED_BY_TURN_TOKENS", AgentWordsText.stoppedByTurnTokens),
+            ("STOPPED_BY_TURN_TIME", AgentWordsText.stoppedByTurnTime),
+            ("STOPPED_BY_TURN_COST", AgentWordsText.stoppedByTurnCost),
+            ("STOPPED_BY_USER", AgentWordsText.stoppedByUser),
+            ("STOPPED_BY_TURN", AgentWordsText.stoppedByTurn),
+            ("AGENTS_OPEN_SETTINGS", AgentWordsText.openSettings),
         ]
         for (key, have) in pairs {
             let want = try #require(words[key], "\(key)")
@@ -185,7 +196,13 @@ struct AgentsWordsTests {
         #expect(AgentWords.stepMeta([done, stopped]) == "1 done · 1 stopped · 1:12")
         let text = "glob src\nread a.rs\n\nIt is in a.rs:12.\nsub-agent log: /x/y.jsonl"
         #expect(AgentWords.report(text) == "It is in a.rs:12.")
-        #expect(AgentWords.report("glob src\n") == nil)
+        #expect(AgentWords.report("glob src\n", streaming: true) == nil)
+        // No step: the empty line first.
+        let noStep = "\nIt is in a.rs:12.\n\nsub-agent log: /x/y.jsonl"
+        #expect(AgentWords.report(noStep) == "It is in a.rs:12.")
+        // Read back from the session's log: the result alone, every paragraph of it.
+        let readBack = "It is in a.rs:12.\n\nIt is flaky."
+        #expect(AgentWords.report(readBack) == readBack)
     }
 
     @Test("the tree's keys: arrows move, → opens then goes in, ← closes then goes up")

@@ -255,7 +255,21 @@ fn pending(p: &Pending) -> PendingView {
             label: r.label.clone(),
             kind: r.kind,
             preview_kind: r.preview_kind,
-            preview: r.preview.as_deref().map(diff_lines).unwrap_or_default(),
+            // As the host sends it: a diff's lines, else each line as context.
+            preview: match (r.preview.as_deref(), r.preview_kind) {
+                (None, _) => Vec::new(),
+                (Some(diff), low_types::PreviewKind::Diff) => diff_lines(diff),
+                (Some(text), _) => text
+                    .lines()
+                    .map(|l| DiffLine {
+                        c: None,
+                        k: DiffKind::Ctx,
+                        t: l.to_string(),
+                        o: None,
+                        n: None,
+                    })
+                    .collect(),
+            },
             risk: r.risk.clone(),
             suggested_rule: r.suggested_rule.clone(),
             scopes: Vec::new(),
@@ -333,6 +347,7 @@ fn attached(s: &AppState) -> SessionState {
             price: None,
             pdf: s.inputs.as_ref().map(|i| i.pdf),
             inputs: s.inputs.clone().map(Box::new),
+            agents_off: s.agents_off,
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),

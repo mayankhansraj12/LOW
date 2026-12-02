@@ -28,6 +28,7 @@ default_effort = \"high\" # think hard\n\
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,

@@ -1,0 +1,11 @@
+# The approval card on the agents screen (plan-parallel-agents 4.7): the second sub-agent's
+# request, with a third sub-agent's request queued behind it
+# (low_view::fixtures::agents_second_request). Its "From the sub-agent" line is a link to
+# the Agents tab, and "Next request" steps to the request behind it. The card's group alone.
+group Approval needed: bash cargo test lexer
+  button From the sub-agent: Check the lexer tests
+  button Next request
+  button Allow once
+  menu-button Allow for this session
+  button Deny
+  button Stop turn

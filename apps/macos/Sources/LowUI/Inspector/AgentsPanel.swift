@@ -27,11 +27,21 @@ struct AgentsPanel: View {
     static let footHeight: CGFloat = 44
 
     /// The tab asked for in a session without a sub-agent (4.9).
-    static var empty: some View {
-        EmptyState(AgentWordsText.empty, message: AgentWordsText.emptyLine, icon: .agents)
-            .accessibility(
-                EmptyState.descriptor(AgentWordsText.empty, message: AgentWordsText.emptyLine),
-                grouping: .contain)
+    static var empty: some View { empty(nil) }
+
+    /// The tab without a sub-agent (4.9): none yet, or why the session's model is not
+    /// offered sub-agents, with "Open Settings".
+    static func empty(_ model: AgentsModel?) -> some View {
+        let words =
+            model?.emptyWords ?? (title: AgentWordsText.empty, line: AgentWordsText.emptyLine)
+        let off = model.map { $0.off != nil && $0.off != .unknown } ?? false
+        return EmptyState(
+            words.title, message: words.line, icon: .agents,
+            secondary: off
+                ? EmptyStateAction(AgentWordsText.openSettings) { model?.openSettings() } : nil
+        )
+        .accessibility(
+            EmptyState.descriptor(words.title, message: words.line), grouping: .contain)
     }
 
     /// The tree's clock runs: a turn runs and one of its sub-agents is live.
@@ -39,7 +49,7 @@ struct AgentsPanel: View {
 
     var body: some View {
         if !model.hasAgents {
-            AgentsPanel.empty
+            AgentsPanel.empty(model)
         } else if AgentsPanel.ticks(model) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 content(nowMs: model.nowMs)
@@ -214,7 +224,7 @@ struct AgentDetailView: View {
             if detail.step != nil {
                 facts
                 if let result = detail.result {
-                    head("Result")
+                    head(AgentWordsText.factResult)
                     paragraph(result)
                 }
             } else {

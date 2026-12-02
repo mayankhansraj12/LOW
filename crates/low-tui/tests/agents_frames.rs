@@ -44,6 +44,7 @@ fn check(name: &str, w: u16, h: u16, have: &str) {
 
 fn snapshot(title: Option<&str>) -> Snapshot {
     Snapshot {
+        agents_off: None,
         agents: Vec::new(),
         inputs: None,
         profile: None,
@@ -878,7 +879,10 @@ fn the_screen_without_a_request_at_each_size_and_in_ascii() {
     );
     let s = text(&mut t, 100, 24);
     assert!(
-        s.lines().last().unwrap().starts_with(" Copied the log's path."),
+        s.lines()
+            .last()
+            .unwrap()
+            .starts_with(" Copied the log's path."),
         "{s}"
     );
     // The tree alone: Enter shows the selected row's details as a page; Esc goes back.
@@ -928,6 +932,29 @@ fn the_screen_empty_and_too_small() {
         let s = text(&mut t, w, h);
         assert!(s.contains("No sub-agents yet"), "{s}");
         check("agents-empty", w, h, &s);
+    }
+    // A model not offered sub-agents says why (4.9), in the apps' words.
+    for (off, title, line) in [
+        (
+            low_types::AgentsOff::Model,
+            low_view::words::AGENTS_OFF_MODEL,
+            "does not offer it sub-agents",
+        ),
+        (
+            low_types::AgentsOff::Off,
+            low_view::words::AGENTS_OFF,
+            "Settings › Advanced › Sub-agents",
+        ),
+    ] {
+        let mut snap = snapshot(Some("Fix flaky parser test"));
+        snap.agents_off = Some(off);
+        let mut t = TuiSession::new(&snap, options(low_view::theme::low_dark()));
+        t.set_clock(Some(NOW));
+        t.on_paste("/agents");
+        t.on_key(key(KeyCode::Enter), &Sent::default());
+        let s = text(&mut t, 120, 40);
+        assert!(s.contains(title) && s.contains(line), "{s}");
+        assert!(!s.contains("No sub-agents yet"), "{s}");
     }
     let mut t = live_screen();
     let s = text(&mut t, 39, 9);
