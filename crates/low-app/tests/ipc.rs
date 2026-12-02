@@ -146,7 +146,7 @@ fn actions(rx: &std::sync::mpsc::Receiver<Inbound>) -> Vec<AppAction> {
 #[test]
 fn a_second_app_hands_its_request_to_the_first_which_adopts_the_server() {
     let r = rig("fwd");
-    let folder = std::fs::canonicalize(r.home.join("project")).unwrap();
+    let folder = low_types::fs::canonicalize(r.home.join("project")).unwrap();
     let started = Started {
         folder: Some(folder.clone()),
         resume: Some(SessionId("20261128-1200-handed".into())),

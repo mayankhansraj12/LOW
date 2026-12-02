@@ -83,7 +83,7 @@ fn dir(tag: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("low-tui-menu-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    Dir(std::fs::canonicalize(&d).unwrap())
+    Dir(low_types::fs::canonicalize(&d).unwrap())
 }
 
 /// What a stage was asked for: the path and the name it is to be shown under.

@@ -44,7 +44,7 @@ fn dir(tag: &str) -> Dir {
     ] {
         std::fs::write(d.join(f), b"x").unwrap();
     }
-    Dir(std::fs::canonicalize(&d).unwrap())
+    Dir(low_types::fs::canonicalize(&d).unwrap())
 }
 
 fn blob(name: &str) -> BlobId {
@@ -496,7 +496,13 @@ fn a_pasted_path_to_an_attachable_file_becomes_a_mention() {
     assert_eq!(t.s.draft(), "@report.pdf ");
     // A path with a space cannot be a mention: it goes to the tray. Text stays text.
     t.s.set_draft("");
-    t.s.on_paste(&format!("{}/My\\ Report.pdf", d.0.display()));
+    // As a terminal pastes it: escaped on Unix, quoted on Windows.
+    let spaced = d.0.join("My Report.pdf");
+    if cfg!(windows) {
+        t.s.on_paste(&format!("\"{}\"", spaced.display()));
+    } else {
+        t.s.on_paste(&spaced.display().to_string().replace(' ', "\\ "));
+    }
     t.s.poll_files();
     assert_eq!(t.s.tray().len(), 1);
     t.s.on_paste(&format!("{}/notes.md", d.0.display()));

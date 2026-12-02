@@ -9,19 +9,26 @@ use low_types::{
 use std::path::{Path, PathBuf};
 
 /// `--attach PATH` or `--attach PATH:3-5`: the path, and the pages (or lines) asked for.
-/// A file whose own name ends in `:3-5` is that file.
+/// A file whose own name ends in `:3-5` is that file, and on Windows a drive's colon
+/// (`C:\x.pdf`, `C:5`) is never a range's.
 pub fn parse_arg(arg: &str, cwd: &Path) -> (PathBuf, Option<[u32; 2]>) {
     let whole = resolve(arg, cwd);
     if whole.exists() {
         return (whole, None);
     }
     match arg.rsplit_once(':') {
+        Some((p, _)) if is_drive(p) => (whole, None),
         Some((p, r)) => match range(r) {
             Some(r) => (resolve(p, cwd), Some(r)),
             None => (whole, None),
         },
         None => (whole, None),
     }
+}
+
+/// `C` of `C:`: on Windows, a drive letter.
+fn is_drive(p: &str) -> bool {
+    cfg!(windows) && p.len() == 1 && p.as_bytes()[0].is_ascii_alphabetic()
 }
 
 /// `3-5` or `7`, from 1.
@@ -219,11 +226,27 @@ mod tests {
             parse_arg("report.pdf", &cwd),
             (cwd.join("report.pdf"), None)
         );
+        // An absolute path, with its drive on Windows.
+        let abs = cwd.join("abs").join("r.pdf");
+        assert!(abs.is_absolute());
         assert_eq!(
-            parse_arg("/abs/r.pdf:5-3", &cwd),
-            (PathBuf::from("/abs/r.pdf:5-3"), None),
+            parse_arg(&format!("{}:3-5", abs.display()), &cwd),
+            (abs.clone(), Some([3, 5]))
+        );
+        let backward = format!("{}:5-3", abs.display());
+        assert_eq!(
+            parse_arg(&backward, &cwd),
+            (PathBuf::from(&backward), None),
             "a backward range is part of the name"
         );
+        if cfg!(windows) {
+            // A drive's colon is never a range's.
+            assert_eq!(parse_arg("C:5", &cwd), (cwd.join("C:5"), None));
+            assert_eq!(
+                parse_arg(r"C:\x.pdf:2", &cwd),
+                (PathBuf::from(r"C:\x.pdf"), Some([2, 2]))
+            );
+        }
         // A file whose own name ends like a range is that file.
         std::fs::write(cwd.join("odd:1-2"), "x").unwrap();
         assert_eq!(parse_arg("odd:1-2", &cwd), (cwd.join("odd:1-2"), None));

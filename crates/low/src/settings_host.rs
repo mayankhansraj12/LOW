@@ -117,12 +117,14 @@ impl AppHost for TerminalHost {
 
     fn project(&self) -> Option<ProjectId> {
         let folder = self.folder.as_ref()?;
-        let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+        let real = low_types::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone());
         self.executor()
             .host()
             .projects()
             .into_iter()
-            .find(|p| std::fs::canonicalize(&p.path).unwrap_or_else(|_| p.path.clone()) == real)
+            .find(|p| {
+                low_types::fs::canonicalize(&p.path).unwrap_or_else(|_| p.path.clone()) == real
+            })
             .map(|p| p.id)
     }
 }
@@ -136,11 +138,11 @@ pub fn project_folder(paths: &Paths, cwd: &Path) -> Option<PathBuf> {
     {
         return Some(cwd.to_path_buf());
     }
-    let real = std::fs::canonicalize(cwd).ok()?;
+    let real = low_types::fs::canonicalize(cwd).ok()?;
     low_core::project::Projects::load(paths)
         .list()
         .into_iter()
-        .any(|p| std::fs::canonicalize(&p.path).is_ok_and(|q| q == real))
+        .any(|p| low_types::fs::canonicalize(&p.path).is_ok_and(|q| q == real))
         .then(|| cwd.to_path_buf())
 }
 

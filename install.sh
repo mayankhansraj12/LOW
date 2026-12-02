@@ -436,8 +436,8 @@ main() {
         DIR="$HOME/.local/bin"
     fi
     case "$DIR" in
-        "~") DIR="$HOME" ;;
-        "~/"*) DIR="$HOME/${DIR#"~/"}" ;;
+        "$TILDE") DIR="$HOME" ;;
+        "$TILDE"/*) DIR="$HOME/${DIR#"$TILDE"/}" ;;
         /*) ;;
         *) DIR="$(pwd)/$DIR" ;;
     esac

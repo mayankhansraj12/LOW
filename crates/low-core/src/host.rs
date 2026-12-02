@@ -4436,7 +4436,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let me = home.join("me");
         std::fs::create_dir_all(&me).unwrap();
-        let me = std::fs::canonicalize(&me).unwrap();
+        let me = low_types::fs::canonicalize(&me).unwrap();
         let h = home.clone();
         let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
         let dir = paths.sessions_dir().join(engine::project_key(&me));
@@ -4624,7 +4624,7 @@ mod tests {
         while rx.try_recv().is_ok() {}
         let moved = host.relocate_project(&proj.id, &new).await.unwrap();
         assert_eq!(moved.id, proj.id, "the id stays");
-        assert_eq!(moved.path, std::fs::canonicalize(&new).unwrap());
+        assert_eq!(moved.path, low_types::fs::canonicalize(&new).unwrap());
         assert_eq!(
             moved.name, "api",
             "the old folder's name becomes the new one's"

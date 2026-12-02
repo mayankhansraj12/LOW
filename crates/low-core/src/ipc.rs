@@ -2,7 +2,8 @@
 //! `low-app` reach the running one over a local socket.
 //!
 //! JSON lines over `<state>/app.sock` (`Paths::app_socket`, mode 0600; a stale socket is
-//! removed), or the named pipe `\\.\pipe\low-app-<user>` on Windows. The client sends one
+//! removed), or the named pipe `\\.\pipe\low-app-<user>` on Windows (with a mark of the
+//! state folder when it is not the usual one, as under `LOW_HOME`). The client sends one
 //! [`IpcMsg`] and reads one [`IpcReply`]; a connection may carry several in turn.
 
 use crate::config::Paths;
@@ -285,8 +286,9 @@ mod sys {
     /// Windows' ERROR_PIPE_BUSY: every instance is taken; wait for the next.
     const PIPE_BUSY: i32 = 231;
 
-    /// `\\.\pipe\low-app-<user>`, with a mark of the state folder when `LOW_HOME` moves it
-    /// (tests), so a test never reaches the user's app.
+    /// `\\.\pipe\low-app-<user>` for the user's own state folder; any other state folder
+    /// (`LOW_HOME`, every test's) adds a mark of it, as a Unix socket lives in its state
+    /// folder: a test never reaches the user's app, nor another test's listener.
     pub fn pipe_name(paths: &Paths) -> String {
         let user: String = std::env::var("USERNAME")
             .unwrap_or_else(|_| "user".into())
@@ -300,7 +302,14 @@ mod sys {
             })
             .collect();
         let mut name = format!(r"\\.\pipe\low-app-{user}");
-        if std::env::var_os("LOW_HOME").is_some_and(|h| !h.is_empty()) {
+        let usual = Paths::from_env(
+            |k| match k {
+                "LOW_HOME" => None,
+                _ => std::env::var_os(k).map(PathBuf::from),
+            },
+            std::env::home_dir(),
+        );
+        if paths.state != usual.state {
             use sha2::Digest;
             let digest = sha2::Sha256::digest(paths.state.to_string_lossy().as_bytes());
             let mark: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
@@ -498,6 +507,29 @@ mod tests {
         assert_eq!(send(&paths, &IpcMsg::Focus).await.unwrap().app, "first");
         drop(first);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn two_state_folders_have_two_apps() {
+        let (home, paths) = temp_paths("one");
+        let (home2, paths2) = temp_paths("other");
+        let _first = listen(&paths, |_| IpcReply::ok("first")).await.unwrap();
+        assert_eq!(
+            send(&paths2, &IpcMsg::Focus).await.unwrap_err().kind(),
+            io::ErrorKind::NotConnected,
+            "another state folder's app is never reached"
+        );
+        let _second = listen(&paths2, |_| IpcReply::ok("second")).await.unwrap();
+        assert_eq!(send(&paths, &IpcMsg::Focus).await.unwrap().app, "first");
+        assert_eq!(send(&paths2, &IpcMsg::Focus).await.unwrap().app, "second");
+        #[cfg(windows)]
+        {
+            let (a, b) = (sys::pipe_name(&paths), sys::pipe_name(&paths2));
+            assert_ne!(a, b);
+            assert!(a.starts_with(r"\\.\pipe\low-app-"), "{a}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&home2);
     }
 
     #[cfg(unix)]

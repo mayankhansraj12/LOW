@@ -46,12 +46,12 @@ struct TranscriptFollowTests {
         defer { hosted.close() }
         let t = session.transcript
         for distance: Int32 in [400, 4000] {
-            hosted.wheel(distance, times: 10)
+            await wheelAway(hosted, t, distance, times: 10)
             #expect(!t.follow.following)
             t.jumpToLatest()
             await settle(hosted, t, "a jump from \(distance)")
             // Up again from there: the view moves and stops following.
-            hosted.wheel(300, times: 2)
+            await wheelAway(hosted, t, 300, times: 2)
             #expect(!t.follow.following, "after a jump from \(distance)")
         }
     }
@@ -70,12 +70,27 @@ struct TranscriptFollowTests {
             await settle(hosted, t, "by row, \(lines) lines")
         }
         for distance: Int32 in [400, 4000] {
-            hosted.wheel(distance, times: 10)
+            await wheelAway(hosted, t, distance, times: 10)
             #expect(!t.follow.following)
             t.jumpToLatest()
             await settle(hosted, t, "by row, a jump from \(distance)")
-            hosted.wheel(300, times: 2)
+            await wheelAway(hosted, t, 300, times: 2)
             #expect(!t.follow.following, "by row, after a jump from \(distance)")
+        }
+    }
+
+    /// The user turns the wheel up, `times` notches of `dy`, and again while the view
+    /// still follows, at most 12 times, as `TranscriptViewTests` goes up to the top. In a
+    /// window that does not draw (a headless runner's), the stack lays out little beyond
+    /// the view, so the rows a turn brings in can come out far shorter than it estimated:
+    /// the content shrinks under the view by more than the turn moved it, which is no
+    /// scroll away from the end, and the scroll view puts the view back on it. The next
+    /// turn goes over rows already measured.
+    func wheelAway(_ hosted: HostedView, _ t: TranscriptModel, _ dy: Int32, times: Int) async {
+        for _ in 0..<12 {
+            hosted.wheel(dy, times: times)
+            await hosted.turn(1)
+            if !t.follow.following { return }
         }
     }
 

@@ -183,7 +183,7 @@ pub fn app_installed() -> bool {
 /// The app to start for this `low` when none runs.
 pub fn installed_app() -> Plan {
     let exe = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
+        .and_then(low_types::fs::canonicalize)
         .unwrap_or_else(|_| PathBuf::from("low"));
     find_app(&exe, std::env::var_os("PATH").as_deref())
 }
@@ -296,10 +296,11 @@ pub fn run(
     let resume = crate::sessions_cmd::resume_target(cli, paths)?;
     let session = resume.as_ref().and_then(|r| r.info.as_ref());
     let folder = match path {
-        Some(p) => {
-            Some(std::fs::canonicalize(p).with_context(|| format!("cannot open {}", p.display()))?)
-        }
-        None => session.and_then(|s| std::fs::canonicalize(&s.cwd).ok()),
+        Some(p) => Some(
+            low_types::fs::canonicalize(p)
+                .with_context(|| format!("cannot open {}", p.display()))?,
+        ),
+        None => session.and_then(|s| low_types::fs::canonicalize(&s.cwd).ok()),
     };
     let req = Request {
         folder,

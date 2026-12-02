@@ -479,7 +479,7 @@ mod tests {
         let bridge = Bridge::start(BridgeConfig { host, mock: None }, tx);
         let listener = listen_for_others(&bridge).await.expect("it listens");
 
-        let folder = std::fs::canonicalize(home.join("project")).unwrap();
+        let folder = low_types::fs::canonicalize(home.join("project")).unwrap();
         let open = IpcMsg::open(Some(folder.clone()), None, Some("tiny".into()));
         let reply = ipc::send(&paths, &open).await.unwrap();
         assert!(reply.ok);

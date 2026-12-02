@@ -95,7 +95,7 @@ pub async fn run(check_only: bool) -> Result<ExitCode> {
 /// The path of this `low`, with symlinks followed, so the file itself is replaced.
 fn this_exe() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("cannot tell where this `low` is")?;
-    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
+    Ok(low_types::fs::canonicalize(&exe).unwrap_or(exe))
 }
 
 /// The client a check uses: as the app's "Check for updates", no redirect and 10 s.

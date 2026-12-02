@@ -267,7 +267,7 @@ fn shown_as_text(h: &Harness<'_, Shell>, text: &str) -> bool {
 }
 
 fn project_id(host: &Host, path: &Path) -> ProjectId {
-    let path = std::fs::canonicalize(path).unwrap();
+    let path = low_types::fs::canonicalize(path).unwrap();
     host.projects()
         .into_iter()
         .find(|p| p.path == path)

@@ -318,7 +318,7 @@ pub(crate) fn canonical(p: &Path) -> PathBuf {
             _ => return p.to_path_buf(),
         }
     }
-    let mut out = std::fs::canonicalize(&existing).unwrap_or(existing);
+    let mut out = low_types::fs::canonicalize(&existing).unwrap_or(existing);
     for t in tail.into_iter().rev() {
         out.push(t);
     }

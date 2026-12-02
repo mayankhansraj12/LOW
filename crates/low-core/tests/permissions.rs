@@ -32,7 +32,7 @@ fn workspace() -> PathBuf {
     std::fs::create_dir_all(d.join("src/a")).unwrap();
     std::fs::write(d.join("src/a/x.rs"), "x").unwrap();
     std::fs::write(d.join(".env"), "KEY=1").unwrap();
-    std::fs::canonicalize(&d).unwrap()
+    low_types::fs::canonicalize(&d).unwrap()
 }
 
 /// An MCP tool, as `McpTool` presents itself.
@@ -749,7 +749,7 @@ fn tmp(name: &str) -> PathBuf {
         fastrand::u32(..)
     ));
     std::fs::create_dir_all(&d).unwrap();
-    std::fs::canonicalize(&d).unwrap()
+    low_types::fs::canonicalize(&d).unwrap()
 }
 
 fn paths_for(dir: &Path) -> Paths {

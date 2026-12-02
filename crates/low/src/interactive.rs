@@ -345,7 +345,7 @@ fn hand_off(
         eprintln!("low: the session took long to save; opening it in the app anyway");
     }
     let req = Request {
-        folder: std::fs::canonicalize(&cwd).ok(),
+        folder: low_types::fs::canonicalize(&cwd).ok(),
         session: Some(id.clone()),
         owned_server,
         // The session keeps its own model; the app resumes it on that.
@@ -735,7 +735,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let cwd = low_types::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
 
         let (handle, id, log) = engine(&rt, &paths);
         let heard = Arc::new(Mutex::new(Vec::new()));

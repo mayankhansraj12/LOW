@@ -56,7 +56,7 @@ pub struct Acks {
 
 /// The folder as confirmations are kept: canonical when it exists.
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    low_types::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 impl Acks {

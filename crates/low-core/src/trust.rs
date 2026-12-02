@@ -46,7 +46,7 @@ pub struct Trust {
 
 /// The folder as answers are kept: canonical when it exists.
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    low_types::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 impl Trust {
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn writing_an_answer_keeps_comments_and_other_answers() {
         let (home, paths) = home("comments");
-        let a = std::fs::canonicalize(&home).unwrap().join("a");
+        let a = low_types::fs::canonicalize(&home).unwrap().join("a");
         std::fs::create_dir_all(&a).unwrap();
         let key = toml::Value::String(a.to_string_lossy().into()).to_string();
         let mine = format!(

@@ -762,13 +762,14 @@ pub struct HostAllowAll {
 
 impl HostAllowAll {
     fn project(&self) -> Result<low_types::ProjectId, String> {
-        let canonical = std::fs::canonicalize(&self.cwd).ok();
+        let canonical = low_types::fs::canonicalize(&self.cwd).ok();
         self.host
             .projects()
             .into_iter()
             .find(|p| {
                 p.path == self.cwd
-                    || (canonical.is_some() && std::fs::canonicalize(&p.path).ok() == canonical)
+                    || (canonical.is_some()
+                        && low_types::fs::canonicalize(&p.path).ok() == canonical)
             })
             .map(|p| p.id)
             .ok_or_else(|| "this session's project is not in the app's list".to_string())

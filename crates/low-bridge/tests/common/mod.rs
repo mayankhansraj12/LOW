@@ -32,7 +32,7 @@ impl Home {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         // Canonical, so paths the host reports (it canonicalises projects) start with it.
-        let root = std::fs::canonicalize(&root).unwrap();
+        let root = low_types::fs::canonicalize(&root).unwrap();
         let r = root.clone();
         let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| r.join("home")), None);
         Self { root, paths }

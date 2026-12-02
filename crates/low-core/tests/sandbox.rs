@@ -53,7 +53,7 @@ fn home(tag: &str) -> (Paths, PathBuf) {
         fastrand::u32(..)
     ));
     std::fs::create_dir_all(&d).unwrap();
-    let d = std::fs::canonicalize(&d).unwrap();
+    let d = low_types::fs::canonicalize(&d).unwrap();
     let h = d.clone();
     (
         Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.join("home")), None),

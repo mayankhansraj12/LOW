@@ -214,7 +214,7 @@ async fn profiles_and_skills_are_listed_and_a_scratch_project_is_made() {
         let path = Path::new(s["path"].as_str().unwrap());
         assert!(path.is_dir(), "{s}");
         assert!(
-            path.starts_with(std::fs::canonicalize(home.paths.data.join("scratch")).unwrap()),
+            path.starts_with(low_types::fs::canonicalize(home.paths.data.join("scratch")).unwrap()),
             "{s}"
         );
         assert!(s["name"].as_str().unwrap().starts_with("Scratch "), "{s}");

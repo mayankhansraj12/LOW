@@ -8,6 +8,7 @@ pub mod agent;
 pub mod app;
 pub mod attach;
 pub mod cache;
+pub mod fs;
 pub mod history;
 pub mod ids;
 pub mod message;

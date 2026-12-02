@@ -527,7 +527,9 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
         }
     };
     let folder = folder
-        .map(|f| std::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display())))
+        .map(|f| {
+            low_types::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display()))
+        })
         .transpose()?;
     let started = Started {
         folder: folder.clone(),

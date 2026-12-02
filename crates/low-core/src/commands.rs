@@ -49,7 +49,7 @@ pub fn load(paths: &Paths, cwd: &Path, trusted: bool) -> Vec<UserCommand> {
 /// Whether the folder's own commands may be used: the user said it is trusted
 /// (`trust.toml`, or `projects.toml` before it).
 pub fn folder_trusted(paths: &Paths, cwd: &Path) -> bool {
-    let dir = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let dir = low_types::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     crate::trust::Trust::load(paths)
         .decision(&dir)
         .unwrap_or_else(|| crate::project::Projects::load(paths).trusted(&dir))

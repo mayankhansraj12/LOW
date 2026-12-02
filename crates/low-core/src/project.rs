@@ -108,11 +108,7 @@ pub fn broad_unanswered(paths: &Paths, path: &Path, home: Option<&Path>) -> Opti
 /// `path`'s real path when it exists (no `\\?\` prefix on Windows), without `.` and
 /// trailing separators.
 fn real(path: &Path) -> PathBuf {
-    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let p = match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        Some(rest) => PathBuf::from(rest),
-        None => p,
-    };
+    let p = low_types::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     p.components().collect()
 }
 
@@ -282,7 +278,7 @@ impl Projects {
 
     /// Add a folder (or find it if it is already there) and mark it opened now.
     pub fn add(&mut self, path: &Path) -> std::io::Result<Project> {
-        let path = std::fs::canonicalize(path)?;
+        let path = low_types::fs::canonicalize(path)?;
         if !path.is_dir() {
             return Err(std::io::Error::other(format!(
                 "{} is not a folder",
@@ -373,7 +369,7 @@ impl Projects {
                 "unknown project",
             ));
         };
-        let path = std::fs::canonicalize(path)?;
+        let path = low_types::fs::canonicalize(path)?;
         if !path.is_dir() {
             return Err(std::io::Error::other(format!(
                 "{} is not a folder",
@@ -426,7 +422,7 @@ impl Projects {
         };
         let mut added = 0;
         let scratch_root = crate::scratch::root(paths);
-        let scratch_root = std::fs::canonicalize(&scratch_root).unwrap_or(scratch_root);
+        let scratch_root = low_types::fs::canonicalize(&scratch_root).unwrap_or(scratch_root);
         for e in rd.flatten() {
             let dir = e.path();
             if !dir.is_dir() {
@@ -671,7 +667,7 @@ mod tests {
         let (home, paths) = home("discover");
         let work = home.join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let work = std::fs::canonicalize(&work).unwrap();
+        let work = low_types::fs::canonicalize(&work).unwrap();
         let dir = paths.sessions_dir().join(crate::engine::project_key(&work));
         std::fs::create_dir_all(&dir).unwrap();
         let mut log = crate::session::SessionLog::open(&dir.join("s1.jsonl")).unwrap();

@@ -392,11 +392,12 @@ pub fn room(state: &low_view::AppState) -> Room {
     }
 }
 
-/// `name` as a word `/attach` reads back: spaces and quotes escaped.
+/// `name` as a word `/attach` reads back: spaces and quotes escaped (and backslashes,
+/// except on Windows, where a backslash is the path's own separator).
 fn shell_word(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
-        if c.is_whitespace() || matches!(c, '"' | '\'' | '\\') {
+        if c.is_whitespace() || matches!(c, '"' | '\'') || (c == '\\' && !cfg!(windows)) {
             out.push('\\');
         }
         out.push(c);
@@ -469,7 +470,8 @@ pub fn choice_words(f: &TrayFile, n: u32) -> String {
 // `/attach`'s words
 
 /// The words of a command line, as a shell splits them: quotes hold spaces, a backslash
-/// keeps the next character.
+/// keeps the next character. On Windows a backslash is a path's separator, and escapes
+/// only a space or a quote ([`shell_word`] writes no other).
 pub fn shell_words(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -487,6 +489,18 @@ pub fn shell_words(s: &str) -> Vec<String> {
             (Some(_), c) => cur.push(c),
             (None, '"' | '\'') => {
                 quote = Some(c);
+                started = true;
+            }
+            (None, '\\') if cfg!(windows) => {
+                let escapes = chars
+                    .clone()
+                    .next()
+                    .is_some_and(|n| n.is_whitespace() || matches!(n, '"' | '\''));
+                if escapes && let Some(n) = chars.next() {
+                    cur.push(n);
+                } else {
+                    cur.push('\\');
+                }
                 started = true;
             }
             (None, '\\') => {
@@ -733,11 +747,13 @@ pub fn pasted(text: &str, cwd: &Path, host: &dyn FileHost) -> Option<Pasted> {
         return None;
     }
     let paths: Vec<PathBuf> = ws.iter().map(|w| resolve(w, cwd)).collect();
-    if !ws
-        .iter()
-        .all(|w| w.starts_with('/') || w.starts_with("~/") || w.starts_with("file://"))
-        || !paths.iter().all(|p| p.is_file())
-    {
+    let absolute = |w: &String| {
+        w.starts_with('/')
+            || w.starts_with("~/")
+            || w.starts_with("file://")
+            || Path::new(w).is_absolute()
+    };
+    if !ws.iter().all(absolute) || !paths.iter().all(|p| p.is_file()) {
         return None;
     }
     let mut out = Pasted::default();
@@ -758,7 +774,7 @@ pub fn pasted(text: &str, cwd: &Path, host: &dyn FileHost) -> Option<Pasted> {
         let inside = p
             .strip_prefix(cwd)
             .ok()
-            .map(|r| r.to_string_lossy().into_owned())
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
             .filter(|r| !r.chars().any(char::is_whitespace));
         match (attachable, inside) {
             (false, _) => parts.push(shell_word(w)),

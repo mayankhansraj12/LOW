@@ -573,7 +573,8 @@ fn mmproj_line(path: &Path) -> String {
 /// Give local model `id`'s entry `mmproj = <path>` after its own keys, unless it names a
 /// projector already (the user's choice stays).
 fn set_mmproj(paths: &Paths, id: &str, mmproj: &Path) -> Result<(), ConfigError> {
-    let file = std::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
+    let file =
+        low_types::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
     let shown = file.display().to_string();
     let io = |source| ConfigError::Io {
         path: shown.clone(),
@@ -802,7 +803,8 @@ pub fn remove_local_model(
     paths: &Paths,
     id: &str,
 ) -> Result<crate::config::LocalModel, ConfigError> {
-    let file = std::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
+    let file =
+        low_types::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
     let shown = file.display().to_string();
     let text = std::fs::read_to_string(&file).map_err(|source| ConfigError::Io {
         path: shown.clone(),

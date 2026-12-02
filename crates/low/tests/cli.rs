@@ -39,7 +39,7 @@ impl Home {
     /// The project folder, as the operating system names it (macOS's temporary folder is
     /// behind a link, and `low` keys sessions by the real path).
     fn project(&self) -> PathBuf {
-        std::fs::canonicalize(self.root.join("project")).unwrap()
+        low_types::fs::canonicalize(self.root.join("project")).unwrap()
     }
 
     /// `low ARGS` in the project folder.

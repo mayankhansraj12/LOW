@@ -153,7 +153,7 @@ fn query(args: &UsageArgs, model: Option<&str>) -> anyhow::Result<UsageQuery> {
     let project = match args.project.as_deref() {
         Some(p) => {
             let path = std::path::absolute(p)?;
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            let path = low_types::fs::canonicalize(&path).unwrap_or(path);
             Some(path.display().to_string())
         }
         None => None,

@@ -38,7 +38,7 @@ fn io_err(path: &Path, source: std::io::Error) -> ConfigError {
 
 /// The real file behind `config.toml`, so a symlink into a dotfiles repo stays a symlink.
 fn real_target(file: &Path) -> PathBuf {
-    std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
+    low_types::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf())
 }
 
 fn write_atomic(file: &Path, text: &str) -> std::io::Result<()> {

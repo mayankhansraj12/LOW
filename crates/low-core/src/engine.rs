@@ -1690,6 +1690,12 @@ impl Engine {
             self.handle_op(op).await;
             self.steer_next();
         }
+        // The log and the lock go before the ops channel closes with `self`: whoever waits
+        // on [`EngineHandle::closed`] (a parent ending its batch, a resume) never sees this
+        // session's lock still there.
+        self.log = None;
+        self._lock = None;
+        self.ops.close();
     }
 
     /// `Op::Steer` while a turn runs: the text (or the waiting message `queued` names,

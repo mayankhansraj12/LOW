@@ -45,7 +45,7 @@ fn stdout(o: &Output) -> String {
 }
 
 fn project(home: &Home) -> PathBuf {
-    std::fs::canonicalize(home.root.join("project")).unwrap()
+    low_types::fs::canonicalize(home.root.join("project")).unwrap()
 }
 
 #[test]

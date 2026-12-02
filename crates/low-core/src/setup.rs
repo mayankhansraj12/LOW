@@ -590,7 +590,7 @@ pub fn add_local_file(paths: &Paths, file: &Path) -> anyhow::Result<String> {
     if let Err(e) = low_local::gguf::read_meta(file) {
         bail!("{} is not a readable GGUF file: {e}", file.display());
     }
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let file = low_types::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     match edit::add_local_model(paths, &local::id_from_path(&file), &file, None)? {
         Added::New(id) | Added::Existing(id) => Ok(id),
     }

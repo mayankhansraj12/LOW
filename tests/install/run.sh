@@ -113,7 +113,7 @@ reset() {
     for tag in v9.9.9 v9.9.10; do
         (cd "$ROOT/releases/download/$tag" && for f in *; do printf '%s  %s\n' "$(sha "$f")" "$f"; done | grep -v ' SHA256SUMS$' >SHA256SUMS)
     done
-    rm -rf "$WORK/home"
+    rm -rf "${WORK:?}/home"
     mkdir -p "$WORK/home/.config/low"
     echo 'default_model = "local/x"' >"$WORK/home/.config/low/config.toml"
 }
@@ -128,11 +128,14 @@ while [ ! -f "$WORK/port" ]; do
 done
 BASE="http://127.0.0.1:$(cat "$WORK/port")"
 CLOSED="http://127.0.0.1:9"
+# A tilde as install.sh shows it, never expanded.
+TILDE='~'
 
 # Stubs that make this computer look like another: uname and ldd on PATH.
 stub() {
     d="$WORK/stubs/$1"
     mkdir -p "$d"
+    # shellcheck disable=SC2016 # $1 is the stub's own argument, written out unexpanded.
     printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo %s ;; *) echo Linux ;; esac\n' "$2" >"$d/uname"
     printf '#!/bin/sh\n%s\n' "$3" >"$d/ldd"
     chmod 755 "$d/uname" "$d/ldd"
@@ -289,11 +292,12 @@ cases() {
     reset
     run SHELL=/usr/local/bin/fish "$SH" "$SCRIPT"
     expect has "fish_add_path \"\$HOME/.local/bin\""
-    expect has "~/.config/fish/config.fish"
+    expect has "$TILDE/.config/fish/config.fish"
     run SHELL=/bin/bash "$SH" "$SCRIPT"
     expect has "export PATH=\"\$HOME/.local/bin:\$PATH\""
     run LOW_MODIFY_PATH=1 "$SH" "$SCRIPT"
     expect has "Added \$HOME/.local/bin to PATH in ~/.zshrc"
+    # shellcheck disable=SC2016 # The line as written into .zshrc, unexpanded.
     expect grep -qF 'export PATH="$HOME/.local/bin:$PATH"' "$WORK/home/.zshrc"
     run LOW_MODIFY_PATH=1 "$SH" "$SCRIPT"
     expect has "already adds"
@@ -358,7 +362,7 @@ for SH in $SHELLS; do
 done
 
 # scripts/update-homebrew-tap.sh: the formula and cask from a release's SHA256SUMS.
-SH=sh
+SH="sh"
 CASE="the Homebrew tap"
 TAP="$WORK/tap"
 mkdir -p "$TAP"

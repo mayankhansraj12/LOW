@@ -283,7 +283,8 @@ mod tests {
         };
         assert!(
             dir.is_dir()
-                && dir.starts_with(std::fs::canonicalize(paths.data.join("scratch")).unwrap())
+                && dir
+                    .starts_with(low_types::fs::canonicalize(paths.data.join("scratch")).unwrap())
         );
         assert!(said.contains("Working in a new scratch folder: "), "{said}");
         // Listed under "No project", trusted, and nothing remembered for the home folder.
