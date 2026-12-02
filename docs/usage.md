@@ -11,7 +11,8 @@ Costs are estimates from list prices. Your provider's invoice is what you pay.
 One record per model request:
 
 - when it ended, and the local day it is filed under;
-- the session, its request number and turn, and the session that ran it for a sub-agent;
+- the session, its request number and turn, and for a sub-agent the session that ran it
+  and the sub-agent's task (`agent`), which tells it from the sub-agents that ran beside it;
 - the project folder, the provider and model asked for, and the model that answered when
   it was another;
 - what it was for: a turn, a compaction, a sub-agent, a pre-warm or a benchmark;

@@ -6,8 +6,8 @@ say what they cover". The sub-agent is a second session of its own, with its own
 that reads, searches and runs commands, then answers with a report. Only that report goes
 back into your conversation, so the reading it did costs your session's context nothing.
 
-In v0.2 a sub-agent is **read-only**: it cannot edit or write files, ask you questions,
-keep a todo list or start sub-agents of its own.
+A sub-agent is **read-only**: it cannot edit or write files, ask you questions, keep a
+todo list or start sub-agents of its own. Several can run at the same time.
 
 ## When it is offered
 
@@ -25,6 +25,69 @@ notice that says how long that re-read takes.
 Switching a session's model changes this at once: a session moved from a local model to a
 cloud one is offered `task` from its next message.
 
+## Several at once
+
+The model asks for several sub-agents by calling `task` several times in the same step.
+The tool's description tells it to do so for jobs that do not depend on each other. There
+is no batch tool and no new parameter.
+
+- **A batch** is a run of adjacent `task` calls in one answer. They start together; any
+  other call keeps its place, so in `read A, task X, task Y, bash Z, task W` the command
+  runs after X and Y end and before W starts.
+- **How many run at once** is `[agents] parallel` (4 by default, 1 to 8). A batch larger
+  than that queues in call order: a queued sub-agent shows "queued" and starts when one
+  ends.
+- **At most 16 start from one step.** Past that, each extra call's result is "This
+  sub-agent was not started: one step starts at most 16." and one notice says how many
+  were left out.
+- **Results go back in call order**, whichever finished first, so the next request's
+  bytes, and the provider's prompt cache, do not depend on timing. Each result is that
+  sub-agent's own report.
+
+| The session's model | At once |
+|---|---|
+| A local model | 1, always |
+| A provider with `[providers.<id>] parallel = n` | n (1 to 8) |
+| An OpenAI-compatible server on this computer or a private network (loopback, 10/8, 172.16/12, 192.168/16, `.local`) | 1 |
+| The ChatGPT plan | `[agents] parallel`, at most 4 |
+| Any other cloud model | `[agents] parallel` |
+
+<!-- confirm (lead, live test U2): the ChatGPT plan's cap of 4 (subagent::PLAN_PARALLEL); it drops to 2 if the plan throttles at 4. -->
+
+A route that returns one call per answer still works: its sub-agents run one per step.
+A llama-server is told not to return several calls at once, so a local model usually asks
+for one at a time anyway.
+
+### Rate limits
+
+A batch shares one throttle:
+
+- When a sub-agent's request is refused for rate (429 or 529), nobody in the batch starts
+  a request before the provider's `Retry-After` (at most 30 s) or 2, 4, 8 s. One refusal
+  holds them all back once, instead of each finding out for itself.
+- The number at once **halves** (never below 1) for the rest of the batch, and grows back
+  by one for each minute without a refusal. Nothing running is stopped.
+- Each sub-agent adds up to a quarter to its own wait, so they do not all come back in the
+  same instant.
+- The first halving says so once: "The provider is limiting requests. Sub-agents now run 2
+  at a time and wait before they retry." A sub-agent that waits reads "waiting to retry ·
+  0:08".
+- A sub-agent still gives up after three attempts at one request; its result then ends
+  `[the sub-agent failed: …]` and the model may start it again.
+- A refusal that says your organisation's spend limit is reached is not retried.
+
+<!-- confirm (PA-ENGINE): the halving notice's words; (PA-CORE) the spend-limit 429 is classified as not retryable. -->
+
+### On the ChatGPT plan
+
+Each sub-agent is its own conversation with its own cache key and affinity headers, so
+each keeps its own prompt cache. Four sub-agents at once use the plan's five-hour and
+weekly allowance about four times as fast as one. When one of them reaches the plan's usage limit, the
+batch starts no more and stops the ones running; each result says so, and the session is
+then held with the usual words.
+
+<!-- confirm (lead, live test U1/U3): the plan route returns several calls in one response; a sub-agent's later requests read its earlier ones from the cache. -->
+
 ## Config
 
 In `config.toml` only (a project's `.low/settings.toml` cannot change it):
@@ -32,16 +95,26 @@ In `config.toml` only (a project's `.low/settings.toml` cannot change it):
 ```toml
 [agents]
 enabled = true
-local = false          # also offer it to local models
-max_steps = 25         # model steps of one sub-agent
-timeout_secs = 900     # wall clock of one sub-agent; time spent waiting on you is not counted
-max_tokens = 300000    # prompt tokens over its run; 0 for no limit
+local = false             # also offer it to local models
+parallel = 4              # sub-agents at once on a cloud model, 1 to 8
+max_steps = 25            # model steps of one sub-agent
+timeout_secs = 900        # wall clock of one sub-agent; time spent waiting on you is not counted
+max_tokens = 300000       # prompt tokens over its run; 0 for no limit
+turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
+turn_timeout_secs = 1800  # their time together, not counting time spent waiting on you; 0 for no limit
+turn_max_cost_usd = 0     # their cost together on a model paid per token; 0 for no limit
 tools = ["bash", "fetch", "glob", "grep", "read"]
 ```
 
 `tools` names the built-in tools a sub-agent gets. `edit`, `write`, `ask`, `todo`,
 `exit_plan` and `task` are never given, whatever the list says. MCP tools are not given
 either.
+
+`parallel` is read as 1 to 8 whatever the file says. `turn_max_cost_usd` is dollars and may
+hold a fraction (`2.5`). Settings › Advanced › Sub-agents shows them as "Run at once",
+"Most input tokens per turn", "Time limit per turn" and "Most cost per turn"; each applies
+from the next batch, also in an open session. A provider of your own can set its own
+number at once with `[providers.<id>] parallel` ([config.md](config.md#providersid)).
 
 ## What a sub-agent is
 
@@ -54,12 +127,28 @@ either.
   you allowed "for this session" so far. `bash` runs under the same rules and the same
   sandbox as the session's own commands.
 - **Its hooks** are the session's. A sub-agent's tool calls carry its task's description
-  as `agent` in the hooks' input (`hooks.md`); the stop hooks run once, when your turn ends.
-- **One at a time**, and never nested.
+  as `agent` in the hooks' input, and hooks may run at the same time for different
+  sub-agents (`hooks.md`); the stop hooks run once, when your turn ends.
+- **One level deep.** A sub-agent never starts sub-agents of its own.
+
+### Commands
+
+Sub-agents share your project folder, and a read-only sub-agent can still run a build or a
+test that writes. So among a session's sub-agents:
+
+- a command the permission classifier calls read-only (`ls`, `git status`, `rg`, …) runs
+  at once, beside any other;
+- any other command waits until the one before it has ended. A sub-agent that waits reads
+  "Waiting for a command to finish".
+
+Reads, searches, fetches and model requests are never made to wait. A sub-agent's `bash`
+runs with `GIT_OPTIONAL_LOCKS=0`, so `git status` in one does not take the index lock from
+another. A sub-agent's time limit runs while it waits for a command, so a long test in one
+can stop another at its own limit; the result then says which.
 
 ## Limits
 
-A sub-agent stops at the first of:
+Each sub-agent stops at the first of:
 
 | Limit | Set by | Its result ends with |
 |---|---|---|
@@ -67,48 +156,120 @@ A sub-agent stops at the first of:
 | Wall clock | `timeout_secs` | `[stopped: time limit of 900 s]` |
 | Prompt tokens over its run | `max_tokens` | `[stopped: token limit of 300000]` |
 
-What it wrote before it stopped is kept, with the marker after it, so the model can use
-what it found or start a narrower task.
+Its time does not run before it starts, nor while its own approval waits for you.
+
+All the sub-agents one message starts share three more:
+
+| Limit | Set by | Default | Counts |
+|---|---|---|---|
+| Input tokens | `turn_max_tokens` | 1,000,000 | the input tokens of all of them |
+| Time | `turn_timeout_secs` | 1800 s (30 min) | the time during which at least one runs and is not waiting for you |
+| Cost | `turn_max_cost_usd` | none | their cost on a model paid per token; requests with no price are not counted |
+
+When one of these is reached:
+
+1. The running sub-agents are stopped and give what they wrote, ending `[stopped: this
+   turn's sub-agents reached their token limit of 1000000]` (or `… time limit of 1800 s`,
+   `… cost limit of $2.00`).
+2. The queued ones are not started: "This sub-agent was not started: this turn's
+   sub-agents reached their token limit of 1000000."
+3. A later `task` call in the same turn is refused with the same sentence.
+4. One notice says so: "Sub-agents stopped: this turn reached its limit of 1M input tokens
+   for sub-agents. Change it in Settings › Advanced › Sub-agents."
+5. **The turn goes on.** The model gets every result and answers with what it has.
+
+Your session's own requests are not part of these limits; the context meter and the usage
+history cover them.
+
+What a sub-agent wrote before it stopped is kept, with the marker after it, so the model
+can use what it found or start a narrower task.
+
+<!-- confirm (PA-ENGINE): the notice's words in step 4. -->
 
 ## Approvals
 
-When a sub-agent's call needs your approval, the session asks you, on the `task` call's
-row, which shows "waiting for approval". The card says **From the sub-agent:** and the
-task's description above its usual question.
+When a sub-agent's call needs your approval, LOW first checks it against the session's
+rules as they are now: a call a rule allows since the sub-agent started is allowed without
+asking, and one a rule denies is denied. Only what the rules ask about reaches you.
+
+The card says **From the sub-agent:** and the task's description above its usual
+question; in the apps it is a link that shows that sub-agent in the Agents tab. The
+sub-agent's row in the transcript reads "waiting for approval"; the other sub-agents keep
+running.
 
 - **Allow once** and **Deny** answer that one call.
 - **This pattern, for this session** (and **every call of the tool, this session**)
-  allows it for the rest of the session: for this sub-agent, for the next ones, and for
-  the session's own calls.
+  allows it for the rest of the session: for this sub-agent, for the next ones, for the
+  session's own calls, **and for the other sub-agents' requests already waiting**, which
+  leave the queue at once.
 - **This pattern, for this project** saves the rule to `.low/settings.toml` as for any
   call.
-- **Stop turn** stops the sub-agent and your turn.
+- **Stop turn** stops every sub-agent and your turn.
+
+Requests from several sub-agents queue in the order asked, each named by its sub-agent.
+The card's "2 more waiting" badge is a button, **Next request**: it shows the next request
+without answering this one (`]` and `[` with focus on the card; Tab in the terminal). An
+answer goes to the request on the card, whichever it is. A call asked about every time (a
+flagged command, a read outside the project, …) is still asked for each sub-agent.
 
 A headless run (`low -p`) cannot ask, so a sub-agent's call that needs an approval is
 denied with an explanation, as the session's own would be.
 
 ## Stopping
 
-An interrupt (Esc, Stop, `Op::Interrupt`) stops both the sub-agent and your turn: the
-sub-agent is told to stop and is given 5 s to end its turn, then it is shut down. Closing
-the session shuts a running sub-agent down with it.
+| You | Does |
+|---|---|
+| **Stop this sub-agent** (the Agents tab's foot, a sub-agent row's menu, `S` in the apps' tree, `s` on the terminal's Agents screen) | Stops that one. A queued one is never started. A running one is told to stop and has 5 s to end its turn; its requests leave the queue. Its result is what it wrote, then `[stopped by the user: do not start it again unless asked]`. The other sub-agents and your turn go on. There is no confirmation. |
+| Esc, **Stop turn** | Stops every sub-agent and your turn, with one shared 5 s grace. Queued ones get "Interrupted by the user before this ran." |
+| Closing the session | Shuts every sub-agent down with it. |
 
-## In the transcript
+There is no "stop every sub-agent but keep the turn": Esc already stops everything. To
+stop only the sub-agent that asks, deny its call or stop it.
 
-A task is one tool row in both apps (the terminal shows the same lines under its title):
+A stop also ends a sub-agent's wait to retry at once.
 
-- the verb `task` and the task's description;
-- while it runs, the newest step (`grep parse src · 0:12`); the row's card shows the steps
-  as they start, a line `failed: …` under any that failed;
-- while one of its calls waits for you, "waiting for approval";
-- when done, its steps and the prompt tokens it read, and how long it took
-  (`12 steps · 48K tokens · 32.0 s`); the card then shows the report and, last, the
-  sub-agent's log.
+## Seeing them
 
-A task row never folds into an "explored" group. A session opened again from its log shows
-the report only.
+| Where | What |
+|---|---|
+| The header (apps) | A chip, "3 sub-agents", while the turn has sub-agents: "3 sub-agents · 1 waiting" when one needs you, "· 1 failed" or "· 1 stopped" once they ended. It leaves when the turn ends. A click opens the Agents tab. |
+| The status line | "3 sub-agents working · 1 waiting for you", "4 sub-agents working · 2 queued · 0:42", "1 sub-agent working · grep parse src · 0:12". |
+| The transcript | One sub-agent is a step "Sub-agent · Find where tokens are made" with its newest steps; adjacent ones are one step, "3 sub-agents", with a line each. Ended: "12 steps · 48K tok · 0:32", or "1 done · 1 failed · 1 stopped · 1:12"; opened, each one's report. |
+| The sidebar (apps) | The row's second line says "3 sub-agents working", with a marker and the live count at its end. |
+| The Agents tab (apps) | A tree of turns, sub-agents and their steps, with the selected one's task, report, limits and cost, and Stop this sub-agent, Show in chat and Open log. |
+| The terminal | The same lines in the activity line and the transcript, and the Agents screen on Ctrl+G or `/agents`. |
 
-The tokens and cost of a sub-agent count in the turn that started it.
+**Show agents** (`view.agents`, ⇧⌘G on a Mac, Ctrl+Shift+G on Windows and Linux, "Show
+agents" in the palette, `/agents`) opens the Agents tab; again, it closes the inspector.
+The tab is there in a session that has had a sub-agent. [app.md](app.md#sub-agents) and
+[tui.md](tui.md#sub-agents) describe each interface.
+
+A sub-agent's status is one of queued, running (also "waiting to retry" and "waiting for a
+command to finish"), waiting for approval, done, failed and stopped. A stopped one says
+why: "step limit of 25", "time limit of 900 s", "token limit of 300K", "the turn's token
+limit of 1M", "the turn's time limit of 30 min", "the turn's cost limit of $2.00", "the
+plan's usage limit", "stopped with the turn", or "stopped" when you stopped it. One never
+started says "not started · the turn's token limit of 1M" or "not started · more than 16 in
+one step".
+
+### After the turn, and after a resume
+
+Each sub-agent's final state is kept with its `task` call in the session's log, so the
+tree, the transcript's rows and their counts are the same after a resume. A finished
+sub-agent's steps are not copied into your session: they are read from its own log when
+you open it. When that log was removed, the tab says "Its steps are not shown: this
+sub-agent's log was removed. Its report is in the chat."
+
+A session from before parallel sub-agents shows its tasks as "Sub-agent · {task}" rows;
+the Agents tab does not list them.
+
+## Usage and cost
+
+The tokens and cost of a sub-agent count in the turn that started it. The Agents tab shows
+each one's own steps, input and output tokens, and cost ("$0.006", "$0.006 +" when a
+request had no price, "ChatGPT plan", "—" for a local model). Each usage record of a
+sub-agent names its task (`agent`), so siblings can be told apart
+([usage.md](usage.md#what-is-kept)).
 
 ## Logs
 
@@ -120,12 +281,26 @@ Each sub-agent's session log is kept with its parent session's:
 ```
 
 Sub-agents' logs are not sessions of their own: the sidebar and `sessions.list` never list
-them. The last line of a task's card names its log.
+them. The last line of a task's result names its log, and the Agents tab's **Open log**
+opens it.
 
 ## Local models
 
 With `[agents] local = true`, a sub-agent on a local model uses its parent's turn of the
 model: it never waits in line behind the session that waits for it, and another session
-that wants the model still waits until your turn ends (`local-models.md`). While a
-sub-agent's approval waits for you, the model may be lent to a session that waits for it,
-as for any approval; the sub-agent then waits its turn again.
+that wants the model still waits until your turn ends (`local-models.md`). Several `task`
+calls in one answer queue and run one at a time, in call order, and the notice that the
+conversation is read again comes once, after the batch. While a sub-agent's approval waits
+for you, the model may be lent to a session that waits for it, as for any approval; the
+sub-agent then waits its turn again.
+
+A server of your own on this computer or a private network runs one sub-agent at a time
+too, unless its `[providers.<id>] parallel` says otherwise. A hosted OpenAI-compatible
+provider (a public address) gets `[agents] parallel`.
+
+## For frontends
+
+Sub-agents reach a frontend as additive events (`agent`, `agent_step`, `held`), the op
+`stop_agent`, the snapshot's `agents`, and on the bridge `SessionState.agents`, the
+update's `agents` and `agent_steps`, an approval's `call`, and `session.agent`, which
+returns one sub-agent in full ([bridge-protocol.md](bridge-protocol.md#910-sub-agents)).

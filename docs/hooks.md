@@ -78,6 +78,13 @@ Pre-tool hooks run in list order, before the permission check. Post-tool hooks r
 the call, before LOW shows its summary. Stop hooks run once per turn, before the turn is
 shown as finished; they cannot make the model go on.
 
+Sub-agents that run at the same time ([agents.md](agents.md#several-at-once)) run their
+`pre_tool_use` and `post_tool_use` hooks at the same time too: one process per call, so two
+calls from different sub-agents may each have a hook running at once. A hook that writes a
+shared file should append one line at a time, or take a lock of its own. The input's
+`agent` says which sub-agent the call is from. Stop hooks still run once, when your turn
+ends.
+
 ## What a hook reads
 
 Before a call:

@@ -182,6 +182,32 @@ every command, Esc closes the list, and a message that starts with `//` goes as 
 `--screens` draws `mac-menu-slash`, `mac-menu-filter`, `mac-menu-unknown`,
 `mac-menu-unknown-enter` and `mac-menu-known`.
 
+## Sub-agents
+
+The app shows sub-agents as [app.md](app.md#sub-agents) describes: the header's chip, the
+status line, the transcript's sub-agent steps, the sidebar's marker, and the inspector's
+Agents tab. View › Agents and ⇧⌘G (**Show agents**) open the tab; again, they close the
+inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
+and open its log; **Open log**'s menu has Reveal in Finder and Copy path.
+
+The helper sends the session's sub-agents in `session.update` (`agents`, the nodes that
+changed, and `agent_steps`); the app computes the tree, the chip, the status line and the
+transcript's steps itself, against the same fixtures as `low-view`
+(`tests/fixtures/ui/agents.json` and `steps.json`). Opening a finished sub-agent whose
+steps are not in memory asks the helper with `session.agent`, which reads its log, so the
+app never parses a sub-agent's log itself ([bridge-protocol.md](bridge-protocol.md#910-sub-agents)).
+"Stop this sub-agent" sends the `stop_agent` op, and `/agents` comes back from
+`session.send` as the `agents` action, which opens the tab.
+
+The self-test's `agents` case opens the Agents tab on a finished batch with a sub-agent
+selected, and must draw nothing in two idle seconds:
+
+```sh
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case agents
+```
+
+<!-- confirm (PA-MACU): the menu item's name and place (View › Agents, after Review); the self-test case name "agents" on the Mac; a --screens capture name if one is added. -->
+
 ## Disk image and notarization
 
 ```sh

@@ -73,8 +73,9 @@ Calls with nothing said before them get a title made from the calls ("Explored 2
   │ ◌ Run the parser tests  cargo test parser
 ```
 
-A finished step is one line. The live one shows its last 3 trace rows. A `task` call is a
-step of its own. Ctrl+O opens the last call wherever it is.
+A finished step is one line. The live one shows its last 3 trace rows. A sub-agent is a
+step of its own, and adjacent ones are one step ([Sub-agents](#sub-agents)). Ctrl+O opens
+the last call wherever it is.
 
 | Step node | Means |
 |---|---|
@@ -283,12 +284,119 @@ reason on stderr and exit code 2.
 | `a` | the request's rules for this session (when offered) |
 | `t` | the whole tool for this session (when offered): "every bash call", "every edit", "every github call" |
 | `n` | denies |
+| Tab | shows the next request without answering this one (when more wait) |
 | Esc, Ctrl+C | stops the turn |
 
 The line under the prompt says what `a` grants, for example `[a] allows bash(cargo test*)
 for this session`. When only "once" is offered, the line says why instead ("Asked every
 time: runs as administrator"). Requests from an older engine carry no scopes. For those,
 `a` works as before and `t` is not offered.
+
+## Sub-agents
+
+When the model hands work to sub-agents ([agents.md](agents.md)), the terminal shows them
+in the activity line, in the transcript, and on a full screen of their own.
+
+**The activity line** counts them while they are live, and ends with the key to the
+screen:
+
+```
+ ⠭⠤ 3 sub-agents working · 42s   esc to stop · ctrl+g agents
+ ⠭⠤ 4 sub-agents working · 2 queued · 42s   esc to stop · ctrl+g agents
+ ⠭⠤ 1 sub-agent working · grep parse src · 12s   esc to stop · ctrl+g agents
+ ◆ 3 sub-agents working · 1 waiting for you   ctrl+g agents
+ ◆ 2 sub-agents waiting for you   ctrl+g agents
+ ⠭⠤ 2 sub-agents working · 2 waiting to retry · 65s   esc to stop · ctrl+g agents
+```
+
+"working" counts those that run and wait for nothing. The hint `ctrl+g agents` is the
+first thing dropped when the line does not fit.
+
+**The transcript.** One sub-agent is a step titled "Sub-agent · {task}" with its own
+newest calls under it while it works; Ctrl+O opens a finished one on its report and the
+log's path. Adjacent sub-agents are one step with a line each:
+
+```
+  ● 3 sub-agents                                                     waiting
+  │ ◌ Find where tokens are made · grep Token:: src · 0:42
+  │ ◆ Check the lexer tests · waiting for approval
+  │ ◷ Read the parser docs · queued
+
+  ✗ 3 sub-agents                        1 done · 1 failed · 1 stopped · 1:12
+  │ ✓ Find where tokens are made · 12 steps · 48K tok · 32.0 s
+  │ ✗ Check the lexer tests · failed · the provider limited requests
+  │ – Read the parser docs · stopped · step limit of 25
+```
+
+A finished batch folds to one line, "3 sub-agents  36 steps · 142K tok · 1:12". The time
+is the batch's own, not the sum.
+
+**A request from a sub-agent** says "From the sub-agent: {task}" under its title. When
+more requests wait, a line above the keys says `1 more waiting · tab shows the next`, and
+Tab shows it without answering this one.
+
+**Notices**, as any notice in the transcript:
+
+```
+  ! The provider is limiting requests. Sub-agents now run 2 at a time and wait
+    before they retry.
+  ! Sub-agents stopped: this turn reached its limit of 1M input tokens for
+    sub-agents. Change it in Settings › Advanced › Sub-agents.
+```
+
+### The Agents screen
+
+Ctrl+G or `/agents` opens the session's sub-agents full screen: every turn that had any,
+each sub-agent with what it does now, its time and tokens, and its steps when opened. Esc
+or `q` goes back to the chat.
+
+```
+ Agents · Fix flaky parser test                                    2 working · 1 waiting · 1 queued
+────────────────────────────────────────────────────────────┬───────────────────────────────────────
+ ▾ Turn 6                                              0:42 │ ◆ Check the lexer tests
+ ├─● Find where tokens are made · grep To… 0:42 · 18.2K tok │   waiting for approval · just now
+▌├─◆ Check the lexer tests · waiting for … 0:40 · 12.4K tok │
+ │  ├ ✓ glob tests/**/*.rs                          6 files │ Needs approval
+ │  ├ ✓ read tests/lexer.rs:1-150                  1.4K tok │   bash cargo test lexer
+ │  └ ◆ bash cargo test lexer                       waiting │
+ ├─● Read the parser docs · thinking        0:38 · 9.6K tok │ Task
+ └─◷ Summarise the open issues · queued                     │   Run the lexer tests under
+ ▸ Turn 4                               2 sub-agents · 0:54 │   tests/lexer.rs and say which fail
+```
+
+- **Layout.** At 100 columns or more the tree and the selected row's details sit side by
+  side; from 60 to 99 the details go under the tree; narrower than 60 columns or 16 rows
+  the tree is alone, and Enter shows the selected row's details as a page. Below 40 × 10 it
+  says "Make the terminal larger for Agents (40 × 10 at least)."
+- **The details** of a sub-agent: a request that waits for you, its task, its report once
+  it ended, its steps, tokens and cost "so far" or "in all", and its log. A finished
+  sub-agent's steps are read from its log when you open it ("Reading its steps…").
+- **Glyphs**: `●` running, `◆` waiting for you, `◷` queued, `✓` done, `✗` failed, `–`
+  stopped; a turn is `▾` open or `▸` closed, and `▌` marks the selected row. With
+  `LOW_ASCII=1` they are `*`, `!`, `.`, `v`, `x`, `-`, with `|-`, `` `- `` and `>` for the
+  lines. Every state is also a word, so `NO_COLOR` loses nothing.
+- **Nothing yet**: "No sub-agents yet" and "When LOW hands part of a task to sub-agents,
+  they appear here." With sub-agents off it says why and that Ctrl+, opens Settings.
+
+| Key | Does |
+|---|---|
+| ↑ ↓, `k` `j` | move |
+| → or Enter | open a turn or a sub-agent; on an open one, go to its first row |
+| ← | close it; on a closed one, go to its parent |
+| PgUp, PgDn | scroll the details |
+| `s` | stop this sub-agent (only while it is live); the last line says "Stopped {task}." |
+| `c` | show in chat: back to the transcript at that sub-agent's row |
+| `l` | copy the log's path |
+| Esc, `q` | back to the chat |
+
+The last line lists the keys that work where the cursor is. A request that arrives while
+the screen is open is drawn over it and takes its keys first, so you answer it without
+leaving the tree. The wheel scrolls the part under the pointer, and a click selects a row
+in a real terminal. The screen redraws only when a sub-agent changes, and on the 100 ms
+tick while the turn runs; with nothing live it draws nothing. The apps' terminal view shows
+the same screen.
+
+<!-- confirm (PA-TUI): Ctrl+G is fixed, not a [keys] action; the frames and key hints as built. -->
 
 ## Allow everything
 

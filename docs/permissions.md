@@ -73,6 +73,13 @@ What you allow for the session is written to the session's log, so a session tha
 hibernates or is resumed allows it again. Sub-agents get the session's grants, and what you
 allow for one is allowed for the session too.
 
+The session's rules decide every sub-agent's request. Before a request reaches you it is
+checked against the rules as they are now, so a rule you granted since the sub-agent
+started answers it without asking. When several sub-agents run at once, "for this
+session" (or "every call of the tool, this session", or "for this project") also answers
+the other sub-agents' matching requests that already wait: they leave the queue at once.
+A request asked every time is still asked for each sub-agent ([agents.md](agents.md#approvals)).
+
 An `edit` rule covers new files as well: `edit(src/a/**)` lets `write` create
 `src/a/new.rs`. A `write` rule covers only `write`.
 

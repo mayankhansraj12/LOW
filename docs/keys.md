@@ -27,7 +27,8 @@ Chords are modifiers and a key joined by `+`. LOW writes them one way: the modif
 
 The actions and their defaults are the keyboard map of `docs/design/ui-spec.md` 7.1, for
 example `app.palette`, `session.new`, `view.terminal`, `turn.stop`, `mode.cycle`,
-`reasoning.toggle`.
+`reasoning.toggle`, and `view.agents` ("Show agents": the inspector's Agents tab, ⇧⌘G on a
+Mac and Ctrl+Shift+G elsewhere; again, it closes the inspector).
 
 The terminal interface takes its keys for these actions from the table: `turn.stop`,
 `mode.cycle`, `reasoning.toggle`, `tool.toggle_last`, `transcript.latest`,
@@ -36,6 +37,9 @@ the Model manager and Usage. A terminal does not pass the Command key on, so cho
 `cmd` do nothing there, and most terminals do not pass Ctrl+, or Ctrl+Shift+M either: give
 the last three a key your terminal sends, such as `"app.settings" = "f2"`, or use
 `/settings`, `/models` and `/usage`.
+
+The terminal opens its Agents screen with Ctrl+G or `/agents` ([tui.md](tui.md#sub-agents));
+the apps' terminal view passes Ctrl+G on to it.
 
 In the terminal's Settings › Keybindings, Enter on a shortcut waits for you to press the
 new chord, and `t` lets you type it instead (`ctrl+shift+p`, several separated by

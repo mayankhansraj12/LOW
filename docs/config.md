@@ -99,9 +99,9 @@ A change reaches an open session as the key allows. Settings says which for ever
 
 | When | Keys |
 |---|---|
-| now, also in an open session | `ui.mouse`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.max_steps`, `timeout_secs`, `max_tokens` and `tools`, the theme, "Show reasoning", `[keys]` |
+| now, also in an open session | `ui.mouse`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), the theme, "Show reasoning", `[keys]` |
 | from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local` |
-| to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf` |
+| to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf`, `[providers.<id>] parallel` |
 | the next time a model loads | `[local]`: `server_binary`, `keep_alive`, `idle_minutes`, `port`, `gpu_headroom_mib` |
 | when LOW restarts | `ui.frontend`, `ui.intro`, `attachments.strip_metadata`, `max_file_mb` and `keep_days`, `secrets.store`, `app.renderer` |
 | in the LOW app | the rest of `[app]` and `[app.notify]`, `ui.follow_system`, `ui.theme_light`, `ui.theme_dark` |
@@ -343,6 +343,19 @@ hide = ["claude-haiku-5-5"]    # model ids as the provider lists them
 ```
 
 Any other id needs its `type`.
+
+`parallel` sets how many sub-agents run at once on this provider, 1 to 8, in place of
+`[agents] parallel`. Without it, a server on this computer or a private network (loopback,
+10/8, 172.16/12, 192.168/16, `.local`) runs one at a time and any other provider gets
+`[agents] parallel`; a local model always runs one at a time. It has no row in Settings,
+and applies to sessions opened afterwards ([agents.md](agents.md#several-at-once)).
+
+```toml
+[providers.together]
+type = "openai-compatible"
+base_url = "https://api.together.xyz/v1"
+parallel = 4                   # sub-agents at once on this provider
+```
 
 ## ChatGPT plan
 
@@ -627,17 +640,31 @@ the check LOW runs before it trusts it, and its known limits.
 ## `[agents]` (v0.2)
 
 ```toml
-[agents]           # config.toml only
+[agents]                  # config.toml only
 enabled = true
-local = false      # also for local models (a sub-agent would evict the parent's cache)
-max_steps = 25
-timeout_secs = 900
-max_tokens = 300000
+local = false             # also for local models (a sub-agent would evict the parent's cache)
+parallel = 4              # sub-agents at once on a cloud model, 1 to 8
+max_steps = 25            # of one sub-agent
+timeout_secs = 900        # of one sub-agent
+max_tokens = 300000       # of one sub-agent; 0 for no limit
+turn_max_tokens = 1000000 # input tokens of all the sub-agents one message starts; 0 for no limit
+turn_timeout_secs = 1800  # their time together, not counting time spent waiting for you; 0 for no limit
+turn_max_cost_usd = 0     # their cost together, in dollars, on a model paid per token; 0 for no limit
 tools = ["bash", "fetch", "glob", "grep", "read"]
 ```
 
-The `task` tool runs a read-only sub-agent with its own limits;
-[agents.md](agents.md) describes it.
+The `task` tool runs a read-only sub-agent with its own limits, several at once when the
+model asks for several in one step; [agents.md](agents.md) describes it. `parallel` is read
+as 1 to 8 whatever the file says; a local model runs one at a time, and a provider can set
+its own number with `[providers.<id>] parallel`. `turn_max_cost_usd` may hold a fraction
+(`2.5`); Settings shows it as "$2.50" and its field takes whole dollars. The three `turn_`
+keys bound all the sub-agents one message starts together: when one is reached, the running
+ones stop, the queued ones do not start, and the turn goes on with what they wrote.
+
+Settings › Advanced › Sub-agents has a row for each key, in this order: "Let the model
+start sub-agents", "Also for local models", "Run at once", "Most steps", "Time limit",
+"Most input tokens", "Most input tokens per turn", "Time limit per turn", "Most cost per
+turn", "Tools". A 0 in a token, time or cost limit reads "No limit".
 
 ## `[profiles]`
 

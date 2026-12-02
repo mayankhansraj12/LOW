@@ -142,6 +142,72 @@ becomes and what it costs):
 `low-app` keeps at most 24 thumbnails in memory (`thumb_textures` in its self-test) and
 none in low-memory mode, where files show as cards only.
 
+## Sub-agents
+
+When the model hands work to sub-agents, several at once ([agents.md](agents.md)), both
+apps show them in the same places and words:
+
+- **The chip.** While the turn has sub-agents, the session header carries a chip after
+  "Allow everything": "3 sub-agents", "3 sub-agents · 1 waiting" when one needs you, and
+  once they ended "3 sub-agents", "· 1 failed" or "· 1 stopped". Its tooltip says "2
+  working · 1 waiting for you · 0:42". It leaves when the turn ends. A click, Enter or
+  Space opens the inspector on the Agents tab; when that tab already shows, it closes the
+  inspector, as the Review chip does.
+- **The status line** says "3 sub-agents working · 0:42", "4 sub-agents working · 2 queued",
+  "3 sub-agents working · 1 waiting for you" or, for one, "1 sub-agent working · grep parse
+  src · 0:12".
+- **The transcript.** One sub-agent is a step "Sub-agent · Find where tokens are made" with
+  its newest calls; several from one answer are one step, "3 sub-agents", with a line each.
+  Ended, the step folds to "12 steps · 48K tok · 0:32" (or "1 done · 1 failed · 1 stopped ·
+  1:12"), and opened it shows each report with "Show in Agents" and "Open log". A
+  sub-agent's menu has "Show in Agents", "Stop this sub-agent" (while it is live), "Open
+  log" and "Copy report".
+- **The sidebar.** A session's second line says "3 sub-agents working", with the `agents`
+  mark and the live count at its end; when one needs you it says "Needs approval · bash
+  cargo test lexer".
+- **Approvals.** "From the sub-agent: Check the lexer tests" above the card is a link to
+  that sub-agent in the Agents tab. Only the sub-agent that asks waits; the others run.
+  When more requests wait, the card's "2 more waiting" badge is a button, **Next request**,
+  that shows the next one without answering this one; with focus on the card `]` shows the
+  next and `[` the one before. "Allow … for this session" also answers the other
+  sub-agents' matching requests already waiting.
+
+### The Agents tab
+
+The inspector's fifth tab, after Model, in a session that has had a sub-agent. A dot
+follows its label while one is live. **Show agents** opens it: ⇧⌘G on a Mac, Ctrl+Shift+G
+on Windows and Linux (`view.agents` in `[keys]`), "Show agents" in the palette, or
+`/agents`; again, it closes the inspector.
+
+- **The head** names the session and says "2 working · 1 waiting · 1 queued" while live,
+  "5 sub-agents in 2 turns" after.
+- **The tree** has a row per turn, a row per sub-agent with what it does now ("grep
+  Token:: src · 18.2K tok") and its time, and the sub-agent's steps when you open it. The
+  newest turn is open; what you open stays open for the session. A sub-agent with more than
+  8 steps shows "Show 9 earlier steps" above them.
+- **The detail** of the selected sub-agent: when it waits for you, "Needs approval · bash
+  cargo test lexer" with **Review in chat**, which brings that request to the card; its
+  task; its report once it ended; and "So far" or "In all": Status, Stopped by, Steps ("2
+  of 25"), Input tokens ("12.4K of 300K"), Output tokens and Cost.
+- **The foot**: **Stop this sub-agent** while it is live (no confirmation; the turn goes
+  on), **Show in chat**, which scrolls the transcript to its row, and **Open log**, which
+  opens its log file; that button's menu has "Reveal in Finder" (the file manager's name
+  elsewhere) and "Copy path".
+
+The tree is one Tab stop: ↑ ↓ move, → opens or goes to the first child, ← closes or goes to
+the parent, Home and End, Enter or Space opens and closes. With a sub-agent selected, `S`
+stops it, `C` shows it in the chat and `L` opens its log. Tab goes on to the detail and its
+buttons.
+
+With no sub-agent yet the tab says "No sub-agents yet". On a local model that is not
+offered sub-agents it says "Sub-agents are off for this model" with **Open Settings**, and
+with `[agents] enabled` off "Sub-agents are turned off". A finished sub-agent's steps are
+read from its log when you open it; a log that was removed leaves "Its steps are not shown:
+this sub-agent's log was removed. Its report is in the chat." In a narrow window the tab
+opens in the inspector's drawer, and Show in chat closes the drawer first.
+
+Every mark is a still picture: nothing here moves or draws while no sub-agent is live.
+
 ## `low app`
 
 `low app` opens the app from a terminal:

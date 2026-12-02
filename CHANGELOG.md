@@ -7,6 +7,14 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Hooks may run at the same time** for different sub-agents: `pre_tool_use` and
+  `post_tool_use` run one process per call, so a hook that writes a shared file should
+  append one line at a time ([docs/hooks.md](docs/hooks.md)). Stop hooks still run once a
+  turn.
+- **The `task` tool's description gains a sentence** telling the model to start
+  independent sub-agents in the same step, so the first request of each conversation
+  with sub-agents offered misses the prompt cache once after you upgrade.
+  <!-- confirm (lead): no lane owns crates/low-core/src/tools/task.rs; drop this entry if the sentence is not added. -->
 - **LOW no longer works in your home folder without asking.** `low` started in a very
   broad folder (the home folder, `/`, `/Users`, a drive's root, the top-level Desktop,
   Documents or Downloads) asks first: "This is your home folder. LOW can read everything
@@ -162,6 +170,46 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Parallel sub-agents** ([docs/agents.md](docs/agents.md)). The model starts several
+  sub-agents in one step by calling `task` several times; adjacent calls run as a batch,
+  up to `[agents] parallel` at once (4 by default, 1 to 8), and the rest queue in call
+  order. Results go back in call order, so the prompt cache does not depend on which
+  finished first. A local model, and a server on this computer or a private network, run
+  them one at a time (`[providers.<id>] parallel` overrides); the ChatGPT plan runs at most
+  4. A batch shares one throttle: a rate-limit refusal holds every sub-agent back once and
+  halves the number at once, which recovers by one a quiet minute. At most 16 start from
+  one step. Each sub-agent keeps its own limits, and the sub-agents of one turn share three
+  more: `turn_max_tokens` (1,000,000 input tokens), `turn_timeout_secs` (30 minutes, not
+  counting time spent waiting for you) and `turn_max_cost_usd` (off); when one is reached
+  the running ones stop, the queued ones do not start, and the turn goes on. Settings ›
+  Advanced › Sub-agents gains "Run at once", "Most input tokens per turn", "Time limit per
+  turn" and "Most cost per turn". Among a session's sub-agents a command that may write
+  runs one at a time; reads, searches, fetches and read-only commands run together.
+- **Seeing and stopping sub-agents.** In both apps a header chip, "3 sub-agents" ("3
+  sub-agents · 1 waiting" when one needs you), shows while the turn has any and opens a
+  fifth inspector tab, **Agents**: a tree of turns, sub-agents and their steps, with the
+  selected one's task, report, steps, tokens and cost, and **Stop this sub-agent**, **Show
+  in chat** and **Open log**. **Show agents** (⇧⌘G, Ctrl+Shift+G, the palette, `/agents`)
+  opens it. The transcript titles a sub-agent "Sub-agent · {task}" instead of the raw
+  `task`, and adjacent ones are one step, "3 sub-agents", with a line each; the status line
+  says "3 sub-agents working · 1 waiting for you"; the sidebar's row carries the live count.
+  The terminal says the same in its activity line and transcript, and opens a full-screen
+  Agents tree on Ctrl+G or `/agents` (`s` stops a sub-agent, `c` shows it in the chat, `l`
+  copies its log's path). "Stop this sub-agent" stops one and lets the turn go on; Esc
+  still stops them all with the turn. A finished sub-agent's steps are read from its own
+  log, and its final state is kept in the session's log, so the tree is there after a
+  resume.
+- **Approvals from several sub-agents** queue in the order asked, each named by its
+  sub-agent, and only the sub-agent that asks waits. Each request is checked against the
+  session's rules first, so "for this session" also answers the other sub-agents' matching
+  requests already waiting. The card's "2 more waiting" badge is a **Next request** button
+  (`]` and `[` with focus on the card, Tab in the terminal) that shows the next request
+  without answering this one.
+- **On the bridge**: `SessionState.agents`, the update's `agents` and `agent_steps`, an
+  approval's `call`, the `session.agent` method, the `stop_agent` op, the `agents` action
+  of `session.send`, and `agents` on the `status` app event
+  ([docs/bridge-protocol.md](docs/bridge-protocol.md#910-sub-agents)). A sub-agent's usage
+  records name its task (`agent`).
 - **Settings in the terminal.** `/settings` (or `/config`), `/models` and `/usage` open
   Settings, the Model manager and Usage full screen in `low`, with the apps' rows and
   words, every row's value in words, who set it, and when a change applies ("now", "from a
