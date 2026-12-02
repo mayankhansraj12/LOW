@@ -148,6 +148,8 @@ impl Tool for Bash {
         cmd.env("TERM", "dumb")
             .env("PAGER", "cat")
             .env("GIT_PAGER", "cat")
+            // Sub-agents' `git status` and the like run side by side: no index refresh lock.
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("NO_COLOR", "1")
             .env("LOW_AGENT", "1")
             .stdin(std::process::Stdio::null())
