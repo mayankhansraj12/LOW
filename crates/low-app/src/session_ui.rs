@@ -152,6 +152,9 @@ pub struct SessionUi {
     removing: Option<(low_types::BlobId, String)>,
     /// The Context tab's files (plan 7.12), and what they were made for.
     context_files: (u64, Option<crate::ui::inspector::context::ContextFiles>),
+    /// The sub-agent (its `task` call) the user asked to see in the Agents tab, until the
+    /// shell takes it ([`SessionUi::take_agent_shown`]).
+    agent_shown: Option<String>,
     /// What the store said of each sent file: its thumbnail and whether it is gone.
     cards: std::collections::HashMap<
         low_types::BlobId,
@@ -228,6 +231,7 @@ impl SessionUi {
             removing: None,
             cards: Default::default(),
             context_files: (0, None),
+            agent_shown: None,
         }
     }
 
@@ -1096,6 +1100,21 @@ impl SessionUi {
         true
     }
 
+    /// The sub-agent the user asked to see in the Agents tab ("Show in Agents" on its row or
+    /// report, the approval card's "From the sub-agent" line), by its `task` call. The
+    /// session view asks the shell to show the tab at the same time
+    /// (`UiAction::ShowInspector(InspectorTab::Agents)`); the tab selects the sub-agent's
+    /// row (`agent/<call>`) when it takes this.
+    pub fn take_agent_shown(&mut self) -> Option<String> {
+        self.agent_shown.take()
+    }
+
+    /// Show a sub-agent in the Agents tab.
+    fn show_agent(&mut self, ctx: &egui::Context, call: String) {
+        self.agent_shown = Some(call);
+        self.ask(ctx, UiAction::ShowInspector(InspectorTab::Agents));
+    }
+
     /// Send text as if typed in the composer and submitted.
     /// What the shell keeps of the session's state ([`SessionFacts`]): its own, and
     /// whether the user said something here, even before the engine answers.
@@ -1463,8 +1482,12 @@ impl SessionUi {
             }
         };
         let actions = transcript.show(ui, state, *settings, Some(&mut card));
-        for CardAction::Answered(id) in cards {
-            self.answered(id);
+        for a in cards {
+            match a {
+                CardAction::Answered(id) => self.answered(id),
+                CardAction::Step { forward } => self.state.step_pending(forward),
+                CardAction::ShowAgent(call) => self.show_agent(ui.ctx(), call),
+            }
         }
         if let Some(a) = problem {
             self.requests.push(SessionRequest::Problem(a));
@@ -1477,9 +1500,10 @@ impl SessionUi {
 
     /// A question was answered: no event takes it out of `pending`.
     fn answered(&mut self, id: low_types::RequestId) {
-        if matches!(self.state.pending.front(), Some(Pending::Ask(q)) if q.id == id) {
-            self.state.pending.pop_front();
-        }
+        // The card may show a request other than the oldest ("Next request").
+        self.state
+            .pending
+            .retain(|p| !matches!(p, Pending::Ask(q) if q.id == id));
     }
 
     fn act(&mut self, ctx: &egui::Context, a: Action) {
@@ -1522,6 +1546,14 @@ impl SessionUi {
                     let items = items.into_iter().map(|(_, it)| it).collect();
                     self.preview(ctx, items, at, page.unwrap_or(1));
                 }
+            }
+            Action::ShowAgent(call) => self.show_agent(ctx, call),
+            Action::OpenLog(path) => {
+                let path = match (path.strip_prefix("~/"), std::env::var("HOME")) {
+                    (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+                    _ => path,
+                };
+                ctx.open_url(egui::OpenUrl::new_tab(file_url("", &path)));
             }
             Action::RevealFile(path) => {
                 let full = std::path::Path::new(&self.state.session.cwd).join(&path);

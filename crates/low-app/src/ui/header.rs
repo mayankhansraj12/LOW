@@ -12,11 +12,18 @@
 //! toggle; More. With no session on screen it holds the sidebar toggle and the word LOW.
 //! Below 640 wide the project and the Review chip give way; the Allow everything chip
 //! stays.
+//!
+//! While the running turn has sub-agents, the Sub-agents chip sits between the Allow
+//! everything chip and the view switch (the plan for parallel sub-agents, 4.2): "3
+//! sub-agents", "3 sub-agents · 1 waiting", the count alone in a compact window. It shows
+//! the Agents tab, or closes the inspector when that tab is showing. Its glyph is still; it
+//! moves only when it appears or its state changes, and never asks for a frame otherwise.
 
 use super::UiCache;
 use super::a11y::names;
 use super::frame;
 use super::icons::{self, Icon};
+use super::motion::Motion;
 use super::theme::{Fit, Type, look};
 use super::widgets::{self, Chip, IconButton, Keys, Menu, MenuEntry, Segmented, TextField};
 use egui::accesskit::HasPopup;
@@ -26,6 +33,7 @@ use egui::{
     UiBuilder, WidgetInfo, pos2, vec2,
 };
 use low_types::{PermissionMode, SessionId};
+use low_view::agents::{Chip as AgentsChip, ChipTone};
 use low_view::app::permissions::PermissionsAction;
 use low_view::app::{AppModel, SessionFacts, UiAction, ViewMode};
 use low_view::group::{Pane, WidthClass};
@@ -147,6 +155,152 @@ fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
     });
     let keys = shortcut(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::D);
     widgets::tooltip::show(&resp, &f.changes_spoken(), Some(&keys));
+    resp
+}
+
+/// Show agents (`view.agents`): ⇧⌘G, Ctrl+Shift+G.
+pub fn agents_keys(os: OperatingSystem) -> Keys {
+    Keys::of_os(
+        KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::G),
+        os,
+    )
+}
+
+/// The Sub-agents chip of the running turn, when it has sub-agents (4.2).
+pub fn agents_chip(f: &SessionFacts) -> Option<AgentsChip> {
+    // The facts count the running turn's sub-agents only, all zero when none runs.
+    low_view::agents::chip(&f.agents, true)
+}
+
+/// The chip's glyph and its colour, by its state.
+fn agents_glyph(tone: ChipTone, c: &super::theme::Colors32) -> (icons::Glyph, egui::Color32) {
+    match tone {
+        ChipTone::Live => (icons::Glyph::RingDot, c.accent),
+        ChipTone::Waiting => (icons::Glyph::DiamondFilled, c.warning),
+        ChipTone::Done => (icons::Glyph::Check, c.success_quiet),
+        ChipTone::Failed => (icons::Glyph::Cross, c.error_quiet),
+        ChipTone::Stopped => (icons::Glyph::Dash, c.text_muted),
+    }
+}
+
+/// The chip's label: the count alone in a compact window.
+fn agents_label(chip: &AgentsChip, compact: bool) -> &str {
+    if compact { &chip.compact } else { &chip.label }
+}
+
+/// The chip's width: padding 6, the 12 glyph and 4, the label in tabular figures.
+fn agents_width(ui: &Ui, chip: &AgentsChip, compact: bool) -> f32 {
+    let look = look(ui);
+    let t = look.tokens();
+    2.0 * t.space.sp6
+        + t.size.fixed.status_glyph
+        + t.space.sp4
+        + look.numbers_width(ui.ctx(), agents_label(chip, compact), Type::Small)
+}
+
+/// The Sub-agents chip (4.2): 20 high in a hit area of `hit_min`, `accent_soft` while live,
+/// `warning_soft` while one waits for the user, quiet with no fill once all ended. A button
+/// named "Sub-agents", its value the counts ("2 working, 1 waiting for you"). It appears
+/// with opacity and `pill_scale` over `base_ms`; a new state pops its glyph over `fast_ms`.
+fn agents_chip_ui(ui: &mut Ui, chip: &AgentsChip, compact: bool, id: Id) -> Response {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let m = &t.motion;
+    let w = agents_width(ui, chip, compact);
+    let h = t.size.fixed.hit_min.max(t.size.fixed.chip);
+    let (hit, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let appear = Motion::tween_from(
+        &ctx,
+        id.with("appear"),
+        Some(0.0),
+        1.0,
+        m.base_ms,
+        low_view::motion::Curve::enter(),
+    );
+    // A new state: the glyph pops from `pop_scale` to 1.
+    let key = id.with("tone");
+    let (tone, n) = ctx
+        .data(|d| d.get_temp::<(ChipTone, u32)>(key))
+        .unwrap_or((chip.tone, 0));
+    let n = if tone != chip.tone { n + 1 } else { n };
+    ctx.data_mut(|d| d.insert_temp(key, (chip.tone, n)));
+    let popped = Motion::tween(
+        &ctx,
+        id.with("pop"),
+        n as f32,
+        m.fast_ms,
+        low_view::motion::Curve::enter(),
+    );
+    let k = (1.0 - (n as f32 - popped)).clamp(0.0, 1.0);
+    let pop = m.pop_scale - (m.pop_scale - 1.0) * k;
+    if ui.is_rect_visible(hit) {
+        let scale = m.pill_scale + (1.0 - m.pill_scale) * appear;
+        let rect = Rect::from_center_size(hit.center(), vec2(w, t.size.fixed.chip) * scale);
+        let mut p = ui.painter().clone();
+        p.set_opacity(p.opacity() * appear);
+        let r = super::theme::corner(t.radius.xs);
+        let fill = match chip.tone {
+            ChipTone::Live => Some(c.accent_soft),
+            ChipTone::Waiting => Some(c.warning_soft),
+            ChipTone::Done | ChipTone::Failed | ChipTone::Stopped => None,
+        };
+        if let Some(fill) = fill {
+            p.rect_filled(rect, r, fill);
+        } else {
+            p.rect_stroke(
+                rect,
+                r,
+                egui::Stroke::new(t.stroke.hairline, c.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if resp.is_pointer_button_down_on() {
+            p.rect_filled(rect, r, c.pressed);
+        } else if resp.hovered() {
+            p.rect_filled(rect, r, c.hover);
+        }
+        let gs = t.size.fixed.status_glyph;
+        let (glyph, ink) = agents_glyph(chip.tone, &c);
+        let at = pos2(
+            rect.left() + t.space.sp6 * scale + gs * scale / 2.0,
+            rect.center().y,
+        );
+        // In steps of 0.05, so the icon cache holds a few sizes only.
+        let size = ((gs * scale * pop) * 20.0).round() / 20.0;
+        icons::paint(&p, glyph, at, size, ink);
+        let text = match chip.tone {
+            ChipTone::Live | ChipTone::Waiting => c.text,
+            _ => c.text_muted,
+        };
+        let g = look.layout_numbers(
+            &ctx,
+            agents_label(chip, compact),
+            Type::Small,
+            text,
+            Fit::Extend,
+        );
+        let x = rect.left() + (t.space.sp6 + gs + t.space.sp4) * scale;
+        p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, text);
+        if resp.has_focus() && super::theme::focus_visible(&ctx) {
+            let st = t.stroke.focus;
+            p.rect_stroke(
+                rect.expand(t.stroke.focus_offset + st / 2.0),
+                super::theme::corner(t.radius.xs + t.stroke.focus_offset + st / 2.0),
+                egui::Stroke::new(st, c.accent),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+    let value = chip.value.clone();
+    resp.widget_info(|| WidgetInfo {
+        label: Some(names::SUB_AGENTS.to_string()),
+        current_text_value: Some(value.clone()),
+        ..WidgetInfo::new(Role::Button)
+    });
+    let tip = chip.value.replace(", ", " · ");
+    widgets::tooltip::show(&resp, &tip, Some(&agents_keys(ctx.os())));
     resp
 }
 
@@ -278,6 +432,18 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         .unwrap_or_default();
     let show_chip = facts.files > 0 && !compact;
     let allow_all = (facts.mode == PermissionMode::AllowAll).then(allow_all_chip);
+    let agents = agents_chip(&facts);
+    let agents_id = Id::unique(("low-agents-chip", session.as_ref().map(|s| s.id.0.clone())));
+    if agents.is_none() {
+        // Gone: at rest at 0 at once, so it appears again when the next turn has some.
+        Motion::tween(
+            ui.ctx(),
+            agents_id.with("appear"),
+            0.0,
+            0,
+            low_view::motion::Curve::exit(),
+        );
+    }
     // The controls at the right, measured first so the title gets what is left; drawn
     // after it, so Tab follows reading order.
     let right_w = if session.is_some() {
@@ -288,6 +454,9 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         }
         if let Some(chip) = &allow_all {
             w += chip.width(ui) + gap;
+        }
+        if let Some(chip) = &agents {
+            w += agents_width(ui, chip, compact) + gap;
         }
         w
     } else {
@@ -400,6 +569,11 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
                 session: id.clone(),
             }));
         }
+    }
+    if let Some(chip) = &agents
+        && agents_chip_ui(&mut r, chip, compact, agents_id).clicked()
+    {
+        out.push(UiAction::ShowAgents);
     }
     let mut view = match model.view(&id) {
         ViewMode::Rich => 0,

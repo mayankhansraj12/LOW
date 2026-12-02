@@ -15,6 +15,10 @@
 //! count from `phase_since` and change once a second; while the session waits for the user
 //! nothing is scheduled, so its wait is said in minutes ("Waiting for your approval · 4
 //! min"), never as a clock that would stand still.
+//!
+//! While the turn's sub-agents are live the line says them ("3 sub-agents working · 2
+//! queued · 0:42", `Activity::Agents`), with the batch's time; the diamond in `warning`
+//! and no clock while one waits for the user.
 
 use super::meter::{self, MeterAction, MeterProps};
 use crate::OpSink;
@@ -104,16 +108,21 @@ fn allow_all(props: &StatusProps<'_>, activity: Activity<'_>, l: StatusLine) -> 
 
 /// Whether the line shows a time that changes once a second (`phase_since`). A session
 /// that waits for the user schedules nothing: nothing moves then.
-fn ticks(activity: Activity<'_>) -> bool {
-    matches!(
-        activity,
-        Activity::Loading { .. }
-            | Activity::Waiting
-            | Activity::Thinking
-            | Activity::Writing(_)
-            | Activity::Tool(_)
-            | Activity::Compacting
-    )
+/// Sub-agents count the batch's time while nobody waits (the plan for parallel
+/// sub-agents, 4.5); when one waits for the user nothing is scheduled.
+pub fn ticks(activity: Activity<'_>) -> bool {
+    match activity {
+        Activity::Agents { counts, .. } => counts.waiting == 0,
+        _ => matches!(
+            activity,
+            Activity::Loading { .. }
+                | Activity::Waiting
+                | Activity::Thinking
+                | Activity::Writing(_)
+                | Activity::Tool(_)
+                | Activity::Compacting
+        ),
+    }
 }
 
 /// The right side's facts: a local model's speeds, else who pays in the words of

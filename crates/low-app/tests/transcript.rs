@@ -2445,3 +2445,87 @@ fn a_web_search_shows_live_then_is_the_same_step_once_committed() {
         Some("failed, search limit reached")
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Sub-agents (the plan for parallel sub-agents, 4.4)
+
+/// A sub-agent's node, running since `secs` ago.
+fn agent(call: &str, title: &str, status: low_types::AgentStatus, secs: u64) -> Event {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    Event::Agent(low_types::AgentNode {
+        status,
+        phase: Some(low_types::AgentPhase::Tool),
+        step: Some("grep Token:: src".into()),
+        steps: 3,
+        tokens_in: 18_200,
+        started_ms: Some(now - secs * 1000),
+        log: Some("/tmp/agents/a.jsonl".into()),
+        ..low_types::AgentNode::queued(call, 1, title)
+    })
+}
+
+/// A batch of two: one step "2 sub-agents", live with the batch's time, a line each;
+/// a line's menu stops that sub-agent (`Op::StopAgent`). With Tool steps › Each, every
+/// sub-agent is its own row, "Sub-agent · task".
+#[test]
+fn a_batch_of_sub_agents_is_one_step_and_a_line_stops_its_own() {
+    use low_types::AgentStatus;
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    let s = h.state_mut();
+    s.apply(&user(1, "Look at both"));
+    s.apply(&Event::TurnStarted { turn: 1 });
+    started(s, "t1", "task Find where tokens are made");
+    started(s, "t2", "task Check the lexer tests");
+    s.apply(&agent(
+        "t1",
+        "Find where tokens are made",
+        AgentStatus::Running,
+        42,
+    ));
+    s.apply(&agent(
+        "t2",
+        "Check the lexer tests",
+        AgentStatus::Queued,
+        0,
+    ));
+    h.run_ok();
+    let rows = outline(&h);
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert!(
+        rows[1].starts_with("button 2 sub-agents = live · 0:4"),
+        "the batch's own time: {rows:#?}"
+    );
+    let line = h.get_by_role_and_label(Role::Button, "Sub-agent: Find where tokens are made");
+    let v = line.accesskit_node().value().unwrap_or_default();
+    assert!(v.starts_with("grep Token:: src, 18.2K tokens, 0:4"), "{v}");
+    line.click_secondary();
+    h.run_ok();
+    h.get_by_label("Stop this sub-agent").click();
+    h.run_ok();
+    assert!(
+        rec.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|op| matches!(op, Op::StopAgent { call } if call == "t1")),
+        "{:?}",
+        rec.0.lock().unwrap()
+    );
+    // Each on its own row: "Sub-agent · task", named "Sub-agent: task".
+    h.state_mut()
+        .set_transcript_settings(low_app::ui::session::transcript::Settings {
+            tool_steps: low_core::config::ToolSteps::Each,
+            ..Default::default()
+        });
+    h.run_ok();
+    let rows = outline(&h);
+    assert!(
+        rows.iter()
+            .any(|r| r == "button Sub-agent: Check the lexer tests = queued"),
+        "{rows:#?}"
+    );
+}

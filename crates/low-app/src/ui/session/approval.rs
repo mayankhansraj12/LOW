@@ -131,11 +131,16 @@ impl<'a> CardProps<'a> {
 }
 
 /// What a card asks the session for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardAction {
     /// A question was answered (`Op::AskAnswer` was sent): no event takes it out of
     /// `pending`, so the session does.
     Answered(RequestId),
+    /// "Next request" (the badge, `]`) or the one before (`[`): show another request of
+    /// the queue on the card without answering this one (`AppState::step_pending`).
+    Step { forward: bool },
+    /// "From the sub-agent: …": show that sub-agent (its `task` call) in the Agents tab.
+    ShowAgent(String),
 }
 
 /// The question of an approval, from its request's title: `edit X` asks "Allow edit to X?",
@@ -170,7 +175,7 @@ pub fn counts(diff: &str) -> (usize, usize) {
     (added, removed)
 }
 
-/// "2 more waiting", when more requests wait after this one.
+/// "2 more waiting", when more requests wait besides the one on the card.
 pub fn more_waiting(state: &AppState) -> Option<String> {
     let n = state.pending.len().saturating_sub(1);
     (n > 0).then(|| format!("{n} more waiting"))
@@ -204,6 +209,10 @@ struct CardState {
     rect: Option<Rect>,
     /// Focus the card and scroll to it once it is drawn.
     focus_card: bool,
+    /// The "Next request" badge was used this frame.
+    next: bool,
+    /// The "From the sub-agent" line was clicked this frame.
+    from: bool,
 }
 
 /// The id of the card of a session.
@@ -211,8 +220,11 @@ pub fn card_id(state: &AppState) -> Id {
     Id::unique(("low-card", state.session.id.0.as_str()))
 }
 
-/// Draw the card of the first request that waits for the user, if any: the last block of
-/// the transcript. Its buttons and keys send their ops through `sink`.
+/// Draw the card of the request that waits for the user, if any: the last block of the
+/// transcript. It is `AppState::current_pending`, the one the user stepped to with "Next
+/// request" (`]`, `[` with focus on the card) while it still waits, else the oldest
+/// (the plan for parallel sub-agents, 4.7). Its buttons and keys send their ops through
+/// `sink`.
 pub fn approval_block(
     ui: &mut Ui,
     props: &CardProps<'_>,
@@ -221,7 +233,7 @@ pub fn approval_block(
 ) -> Option<Response> {
     let ctx = ui.ctx().clone();
     let id = card_id(props.state);
-    let Some(front) = props.state.pending.front() else {
+    let Some(front) = props.state.current_pending() else {
         ctx.data_mut(|d| d.remove::<CardState>(id));
         return None;
     };
@@ -274,6 +286,27 @@ pub fn approval_block(
         )
         .inner;
     if st.rect.is_none_or(|r| r != resp.rect) {
+        ctx.request_repaint();
+    }
+    // The queue: the badge, or `]` and `[` with focus on the card.
+    let on_card = card_focused(&ctx, &card, st.rect);
+    let several = props.state.pending.len() > 1;
+    let mut step = std::mem::take(&mut st.next).then_some(true);
+    if several && on_card && keys_free(&ctx) && !ctx.text_edit_focused() {
+        if take_key(&ctx, Modifiers::NONE, Key::CloseBracket) {
+            step = Some(true);
+        } else if take_key(&ctx, Modifiers::NONE, Key::OpenBracket) {
+            step = Some(false);
+        }
+    }
+    if let Some(forward) = step.filter(|_| several) {
+        out.push(CardAction::Step { forward });
+        ctx.request_repaint();
+    }
+    if std::mem::take(&mut st.from)
+        && let Pending::Approval(r) = front
+    {
+        out.push(CardAction::ShowAgent(r.call.id.clone()));
         ctx.request_repaint();
     }
     if card.gained_focus() {
@@ -440,6 +473,9 @@ fn rule(ui: &mut Ui, look: &Look) {
 
 /// The header: an icon, the title (with a part in the mono font), and at the right the
 /// line counts and the count of requests waiting.
+///
+/// The count of requests waiting is a button named "Next request": it shows the next
+/// request of the queue on the card. Returns whether it was used.
 fn header(
     ui: &mut Ui,
     look: &Look,
@@ -448,7 +484,7 @@ fn header(
     title: (&str, &str, &str),
     counts: Option<(usize, usize)>,
     more: Option<String>,
-) {
+) -> bool {
     let t = look.tokens();
     let c = look.colors();
     let ctx = ui.ctx().clone();
@@ -461,11 +497,32 @@ fn header(
     let size = t.size.fixed.icon;
     icons::paint(p, icon, pos2(rect.left() + pad + size / 2.0, y), size, tint);
     let mut right = rect.right() - pad;
+    let mut next = false;
     if let Some(m) = &more {
         let badge = Badge::text(m.clone()).warning();
         let sz = badge.size(look, ui);
         let r = Rect::from_min_size(pos2(right - sz.x, y - sz.y / 2.0), sz);
+        let b = ui.interact(r.expand(2.0), resp.id.with("next"), Sense::click());
         badge.paint(look, ui, p, r);
+        if b.hovered() {
+            p.rect_filled(r, theme::corner(t.radius.pill), c.hover);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if b.has_focus() && focus_visible(&ctx) {
+            focus_ring(p, r, t.radius.pill, look);
+        }
+        let value = m.clone();
+        b.widget_info(|| WidgetInfo {
+            label: Some(names::NEXT_REQUEST.to_string()),
+            current_text_value: Some(value.clone()),
+            ..WidgetInfo::new(Role::Button)
+        });
+        crate::ui::widgets::tooltip::show(
+            &b,
+            names::NEXT_REQUEST,
+            Some(&Keys::from(Key::CloseBracket)),
+        );
+        next = b.clicked();
         right = r.left() - t.space.sp6;
     }
     if let Some((added, removed)) = counts {
@@ -507,6 +564,7 @@ fn header(
     p.galley(pos2(x, y - g.size().y / 2.0), g, c.text_strong);
     let text = format!("{}{}{}", title.0, title.1, title.2);
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+    next
 }
 
 /// One `warning_soft` strip per risk.
@@ -570,6 +628,47 @@ fn from_line(ui: &mut Ui, look: &Look, text: &str) {
     );
     let text = text.to_string();
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+}
+
+/// "From the sub-agent: <description>" as a link: underlined under the pointer, a click
+/// shows that sub-agent in the Agents tab. Returns whether it was clicked.
+fn from_link(ui: &mut Ui, look: &Look, text: &str) -> bool {
+    let t = look.tokens();
+    let c = look.colors();
+    let w = ui.available_width();
+    let pad = t.space.sp12;
+    let g = look.layout(
+        ui.ctx(),
+        text,
+        Type::Small,
+        c.text_muted,
+        Fit::Truncate((w - 2.0 * pad).max(0.0)),
+    );
+    let h = t.space.sp8 + g.size().y;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let at = pos2(rect.left() + pad, rect.top() + t.space.sp8);
+    let hit = Rect::from_min_size(at, g.size());
+    let resp = ui.interact(hit, ui.scope_id().with("low-from"), Sense::click());
+    let ink = if resp.hovered() { c.text } else { c.text_muted };
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().hline(
+            hit.x_range(),
+            hit.bottom() - 1.0,
+            Stroke::new(t.stroke.hairline, ink),
+        );
+    }
+    if resp.has_focus() && focus_visible(ui.ctx()) {
+        focus_ring(&painter(ui), hit.expand(2.0), t.radius.xs, look);
+    }
+    ui.painter().galley(at, g, ink);
+    let text = text.to_string();
+    resp.widget_info(|| WidgetInfo {
+        label: Some(text.clone()),
+        current_text_value: Some(text.clone()),
+        ..WidgetInfo::new(Role::Link)
+    });
+    resp.clicked()
 }
 
 /// The preview of an approval, by its kind (an MCP tool's call shows its arguments).
@@ -1525,9 +1624,9 @@ fn approval_card(
     let more = more_waiting(props.state);
     let resp = shell(ui, &look, |ui| {
         if let Some(from) = &from {
-            from_line(ui, &look, from);
+            st.from |= from_link(ui, &look, from);
         }
-        header(
+        st.next |= header(
             ui,
             &look,
             Icon::Shield,
@@ -1590,7 +1689,7 @@ fn plan_card(
     let more = more_waiting(props.state);
     let plan = r.preview.as_deref().unwrap_or("");
     let resp = shell(ui, &look, |ui| {
-        header(
+        st.next |= header(
             ui,
             &look,
             Icon::Plan,
@@ -1741,7 +1840,7 @@ fn question_card(
     }
     let more = more_waiting(props.state);
     let resp = shell(ui, &look, |ui| {
-        header(
+        st.next |= header(
             ui,
             &look,
             Icon::Question,

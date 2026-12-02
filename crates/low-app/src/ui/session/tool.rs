@@ -338,15 +338,28 @@ fn glyph_of(state: ToolState, c: &Colors32) -> (Glyph, Color32) {
 /// one, which pops from 1.15 to 1 over `fast_ms` (1.7 #10). The first time a row is drawn
 /// its glyph is still.
 fn paint_glyph(ui: &Ui, p: &egui::Painter, id: Id, state: ToolState, at: egui::Pos2, size: f32) {
-    let ctx = ui.ctx();
     let c = theme::look(ui).colors();
+    paint_mark(ui, p, id, glyph_of(state, &c), at, size);
+}
+
+/// [`paint_glyph`] for any glyph and colour: a new one cross-fades in with the pop.
+fn paint_mark(
+    ui: &Ui,
+    p: &egui::Painter,
+    id: Id,
+    mark: (Glyph, Color32),
+    at: egui::Pos2,
+    size: f32,
+) {
+    let ctx = ui.ctx();
     let m = &low_view::Tokens::get().motion;
     let key = id.with("low-glyph");
+    type Marks = ((Glyph, Color32), (Glyph, Color32), u32);
     let (mut prev, mut cur, mut n) = ctx
-        .data(|d| d.get_temp::<(ToolState, ToolState, u32)>(key))
-        .unwrap_or((state, state, 0));
-    if cur != state {
-        (prev, cur, n) = (cur, state, n + 1);
+        .data(|d| d.get_temp::<Marks>(key))
+        .unwrap_or((mark, mark, 0));
+    if cur != mark {
+        (prev, cur, n) = (cur, mark, n + 1);
         ctx.data_mut(|d| d.insert_temp(key, (prev, cur, n)));
     } else if n == 0 {
         ctx.data_mut(|d| d.insert_temp(key, (prev, cur, n)));
@@ -360,10 +373,9 @@ fn paint_glyph(ui: &Ui, p: &egui::Painter, id: Id, state: ToolState, at: egui::P
     );
     let k = (1.0 - (n as f32 - v)).clamp(0.0, 1.0);
     if k < 1.0 && prev != cur {
-        let (g, color) = glyph_of(prev, &c);
         let mut old = p.clone();
         old.set_opacity(p.opacity() * (1.0 - k));
-        icons::paint(&old, g, at, size, color);
+        icons::paint(&old, prev.0, at, size, prev.1);
     }
     // The pop, in steps of 0.05 so the icon cache holds a few sizes only.
     let pop = m.pop_scale - (m.pop_scale - 1.0) * k;
@@ -372,10 +384,9 @@ fn paint_glyph(ui: &Ui, p: &egui::Painter, id: Id, state: ToolState, at: egui::P
     } else {
         (pop * 20.0).round() / 20.0
     };
-    let (g, color) = glyph_of(cur, &c);
     let mut new = p.clone();
     new.set_opacity(p.opacity() * if n == 0 { 1.0 } else { k });
-    icons::paint(&new, g, at, size * pop, color);
+    icons::paint(&new, cur.0, at, size * pop, cur.1);
 }
 
 /// The state as a word, for the row's accessible value.
@@ -768,6 +779,9 @@ pub fn trace_gap(open_above: bool, open_below: bool) -> f32 {
 /// What a step line shows.
 pub struct StepFacts<'a> {
     pub title: &'a str,
+    /// Its accessible name, when it is not the title ("Sub-agent: Find the parser" for
+    /// the line "Sub-agent · Find the parser").
+    pub name: Option<&'a str>,
     pub meta: &'a str,
     pub state: group::StepState,
     /// Its trace rows show.
@@ -889,7 +903,7 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     } else {
         f.meta.to_string()
     };
-    let (name, open) = (f.title.to_string(), f.open);
+    let (name, open) = (f.name.unwrap_or(f.title).to_string(), f.open);
     resp.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Button, true, &name);
         info.current_text_value = (!value.is_empty()).then(|| value.clone());
@@ -900,6 +914,257 @@ pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bo
     let keys =
         resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
     resp.clicked() || keys
+}
+
+// ---------------------------------------------------------------------------------------
+// Sub-agents (the plan for parallel sub-agents, 4.4)
+
+/// A sub-agent's glyph in the transcript and its colour: a running one is the still
+/// spinner in `accent`, an ended one in the quiet colours.
+pub fn agent_mark(g: low_view::agents::Glyph, c: &Colors32) -> (Glyph, Color32) {
+    use low_view::agents::Glyph as G;
+    match g {
+        G::Queued => (Glyph::Clock, c.text_muted),
+        G::Running | G::Spinner => (Glyph::Spinner, c.accent),
+        G::Waiting => (Glyph::DiamondFilled, c.warning),
+        G::Done => (Glyph::Check, c.success_quiet),
+        G::Failed => (Glyph::Cross, c.error_quiet),
+        G::Stopped => (Glyph::Dash, c.text_muted),
+    }
+}
+
+/// The state a sub-agent's own step shows as a trace row.
+pub fn agent_step_state(state: low_types::AgentStepState) -> ToolState {
+    use low_types::AgentStepState as S;
+    match state {
+        S::Running => ToolState::Running,
+        S::Waiting => ToolState::Waiting,
+        S::Done => ToolState::Done,
+        S::Failed => ToolState::Failed,
+        S::Denied => ToolState::Denied,
+        S::Stopped => ToolState::Stopped,
+    }
+}
+
+/// What a sub-agent's line in a batch shows.
+pub struct AgentLineFacts<'a> {
+    pub glyph: low_view::agents::Glyph,
+    /// The task, in `ui` `text`.
+    pub title: &'a str,
+    /// "grep Token:: src · 0:42", "12 steps · 48K tok · 32.0 s", in `small` `text_muted`
+    /// (`warning` while it waits for the user).
+    pub details: &'a str,
+    /// It ended with a report to open.
+    pub chevron: bool,
+    pub open: bool,
+    /// "Sub-agent: Find the parser", and as spoken: "waiting for approval, 12.4K tokens".
+    pub name: &'a str,
+    pub value: &'a str,
+}
+
+/// Draw a sub-agent's line (a trace row, `tool_row` high): its still glyph, the task in
+/// `ui`, then its details in `small` tabular figures, and a chevron once it has a report to
+/// open. A button named "Sub-agent: {task}". Returns whether it was used to open or close.
+pub fn agent_line_paint(ui: &mut Ui, rect: Rect, f: &AgentLineFacts<'_>, id: Id) -> bool {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let hit = rect.expand2(vec2(t.space.sp6, 0.0));
+    let resp = ui.interact(hit, id, Sense::click());
+    let st = state(ui, &resp, true, None);
+    let p = ui.painter().clone();
+    let r = theme::corner(t.radius.sm);
+    if st.hovered && f.chevron {
+        p.rect_filled(hit, r, c.hover);
+    }
+    if st.pressed && f.chevron {
+        p.rect_filled(hit, r, c.pressed);
+    }
+    let y = rect.center().y;
+    let gs = t.size.fixed.status_glyph;
+    paint_mark(
+        ui,
+        &p,
+        id,
+        agent_mark(f.glyph, &c),
+        pos2(rect.left() + GLYPH_COL / 2.0, y),
+        gs,
+    );
+    let x = rect.left() + GLYPH_COL + t.space.sp8;
+    let end = if f.chevron {
+        rect.right() - CHEVRON - t.space.sp8
+    } else {
+        rect.right()
+    };
+    let ink = if f.glyph == low_view::agents::Glyph::Waiting {
+        c.warning
+    } else {
+        c.text_muted
+    };
+    let details = look.layout_numbers(ui.ctx(), f.details, Type::Small, ink, Fit::Extend);
+    let room = (end - x - details.size().x - t.space.sp8).max(0.0);
+    let title = look.layout(ui.ctx(), f.title, Type::Ui, c.text, Fit::Truncate(room));
+    p.galley(pos2(x, y - title.size().y / 2.0), title.clone(), c.text);
+    let dx = x + title.size().x + t.space.sp8;
+    p.galley(pos2(dx, y - details.size().y / 2.0), details, ink);
+    if f.chevron {
+        let turn = Motion::tween(
+            ui.ctx(),
+            id.with("low-chevron"),
+            f32::from(u8::from(f.open)),
+            t.motion.fast_ms,
+            low_view::motion::Curve::in_out(),
+        );
+        paint_chevron(
+            &p,
+            pos2(rect.right() - CHEVRON / 2.0, y),
+            CHEVRON,
+            c.text_disabled,
+            turn,
+        );
+    }
+    if st.ring {
+        focus_ring_inside(&p, hit, t.radius.sm, &look);
+    }
+    let (name, value, open, chevron) = (f.name.to_string(), f.value.to_string(), f.open, f.chevron);
+    resp.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, true, &name);
+        info.current_text_value = (!value.is_empty()).then(|| value.clone());
+        info
+    });
+    if chevron {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
+    }
+    let keys =
+        resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    f.chevron && (resp.clicked() || keys)
+}
+
+/// A sub-agent's report card laid out: its text and the foot's words.
+pub struct ReportLayout {
+    pub body: Arc<Galley>,
+    /// How high the text's view is: at most `limits.agent_report_lines` lines, then it
+    /// scrolls.
+    pub view: f32,
+    /// "Report · 2 lines".
+    pub foot: String,
+    pub height: f32,
+}
+
+/// Lay out a sub-agent's report (plain text) as a card for a width.
+pub fn report_layout(ctx: &Context, look: &Look, text: &str, width: f32) -> ReportLayout {
+    let t = look.tokens();
+    let line = t.stroke.hairline;
+    let c = look.colors();
+    let inner = (width - 2.0 * line - 2.0 * BODY_RIGHT).max(1.0);
+    let body = look.layout(ctx, text, Type::Ui, c.text, Fit::Wrap(inner));
+    let max = t.limits.agent_report_lines as f32 * look.line(Type::Ui);
+    let view = body.size().y.min(max);
+    let lines = text.lines().count().max(1);
+    let foot = match lines {
+        1 => format!("{} · 1 line", low_view::words::REPORT),
+        n => format!("{} · {n} lines", low_view::words::REPORT),
+    };
+    ReportLayout {
+        body,
+        view,
+        foot,
+        height: line + BODY_TOP + view + BODY_BOTTOM + line + FOOT + line,
+    }
+}
+
+/// What the user did on a report card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportOutcome {
+    /// "Show in Agents".
+    ShowInAgents,
+    /// "Open log".
+    OpenLog,
+}
+
+/// Draw a report card in `rect`: the text (selectable, scrolling past its limit), then a
+/// foot 28 high, "Report · 2 lines", with "Show in Agents" and "Open log" (when its log
+/// is known) at its right.
+pub fn report_paint(
+    ui: &mut Ui,
+    rect: Rect,
+    l: &ReportLayout,
+    log: bool,
+    id: Id,
+) -> Option<ReportOutcome> {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let line = t.stroke.hairline;
+    ui.painter().rect(
+        rect,
+        theme::corner(t.radius.md),
+        c.surface,
+        Stroke::new(line, c.border_subtle),
+        StrokeKind::Inside,
+    );
+    let inner = Rect::from_min_size(
+        pos2(
+            rect.left() + line + BODY_RIGHT,
+            rect.top() + line + BODY_TOP,
+        ),
+        vec2(rect.width() - 2.0 * line - 2.0 * BODY_RIGHT, l.view),
+    );
+    let mut child = ui.new_child(UiBuilder::new().max_rect(inner).id_salt(id.with("body")));
+    child.set_clip_rect(inner.intersect(ui.clip_rect()));
+    let label = Label::new(l.body.clone()).selectable(true);
+    if l.body.size().y <= l.view + 0.5 {
+        child.place(Rect::from_min_size(inner.min, l.body.size()), label);
+    } else {
+        egui::ScrollArea::vertical()
+            .id_salt(id.with("out"))
+            .auto_shrink([false, false])
+            .max_height(l.view)
+            .show(&mut child, |ui| {
+                ui.add(label);
+            });
+    }
+    let top = inner.bottom() + BODY_BOTTOM;
+    ui.painter().hline(
+        rect.x_range(),
+        top + line / 2.0,
+        Stroke::new(line, c.border_subtle),
+    );
+    let foot = Rect::from_min_size(
+        pos2(rect.left() + line, top + line),
+        vec2(rect.width() - 2.0 * line, FOOT),
+    );
+    let g = look.layout(ui.ctx(), &l.foot, Type::Small, c.text_muted, Fit::Extend);
+    ui.painter().galley(
+        pos2(foot.left() + BODY_RIGHT, foot.center().y - g.size().y / 2.0),
+        g,
+        c.text_muted,
+    );
+    // The links, in reading order at the foot's right: "Show in Agents", "Open log".
+    let mut links = vec![(low_view::words::SHOW_IN_AGENTS, ReportOutcome::ShowInAgents)];
+    if log {
+        links.push((low_view::words::OPEN_LOG, ReportOutcome::OpenLog));
+    }
+    let buttons: Vec<(Button<'_>, f32, ReportOutcome)> = links
+        .into_iter()
+        .map(|(label, what)| {
+            let b = Button::new(label).ghost().small();
+            let w = b.width(ui);
+            (b, w, what)
+        })
+        .collect();
+    let all: f32 = buttons.iter().map(|(_, w, _)| w + t.space.sp4).sum::<f32>() - t.space.sp4;
+    let mut x = foot.right() - HEADER_PAD_RIGHT - all;
+    let mut out = None;
+    for (b, w, what) in buttons {
+        let r = Rect::from_min_size(pos2(x, foot.center().y - 12.0), vec2(w, 24.0));
+        x = r.right() + t.space.sp4;
+        if ui.place(r, b).clicked() {
+            out = Some(what);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

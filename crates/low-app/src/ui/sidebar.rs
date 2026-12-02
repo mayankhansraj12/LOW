@@ -695,6 +695,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                                     .detail(s.detail.as_deref())
                                     .model(s.model.as_str())
                                     .allow_all(s.mode == PermissionMode::AllowAll)
+                                    .agents(model.agents.get(&s.id).copied().unwrap_or(0))
                                     .selected(s.active)
                                     .list_item(is_current)
                                     .menu(&entries, &mut pick),

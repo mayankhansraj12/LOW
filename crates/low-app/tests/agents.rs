@@ -12,6 +12,7 @@ use low_types::{
     PreviewKind, RequestId, SessionId, SessionInfo, SessionStats, Snapshot, TokenCount, ToolCall,
     ToolKind, ToolSummary, TranscriptItem,
 };
+use low_view::app::{InspectorTab, UiAction};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -156,8 +157,13 @@ fn request(id: u64, kind: ToolKind, title: &str, agent: Option<&str>) -> Approva
     }
 }
 
+/// One sub-agent is a step of its own (the plan for parallel sub-agents, 4.4): "Sub-agent ·
+/// task" (spoken "Sub-agent: task"), live while it runs, waiting while its sub-agent asks
+/// (the card says who asks), then folded with its totals; opened, its report card, whose
+/// "Show in Agents" asks for the Agents tab on it. Without a node (an engine that told of
+/// none), its `task` row stands in for its steps.
 #[test]
-fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_its_totals() {
+fn a_sub_agent_is_a_step_that_waits_for_its_approval_and_ends_with_its_report() {
     let mut h = harness("task");
     let s = h.state_mut();
     s.apply(&Event::ItemCommitted(TranscriptItem {
@@ -175,13 +181,18 @@ fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_it
     output(s, "t1", "bash cargo test\n");
     h.run_ok();
     let rows = tool_rows(&h);
-    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows, ["Sub-agent: Find the parser = live"]);
+    let line = h
+        .query_all_by_label("Sub-agent: Find the parser")
+        .filter_map(|n| n.accesskit_node().value())
+        .find(|v| v.starts_with("running"))
+        .expect("its row under the step");
     assert!(
-        rows[0].starts_with("task Find the parser = running, bash cargo test · 0:0"),
-        "the newest step and the time: {rows:#?}"
+        line.starts_with("running, bash cargo test · 0:0"),
+        "the newest step and the time: {line}"
     );
 
-    // Its sub-agent asks: the row waits, and the card says who asks.
+    // Its sub-agent asks: the step waits, and the card says who asks.
     h.state_mut().apply(&Event::ApprovalRequested(request(
         7,
         ToolKind::Execute,
@@ -189,10 +200,7 @@ fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_it
         Some("Find the parser"),
     )));
     h.run_ok();
-    assert_eq!(
-        tool_rows(&h)[0],
-        "task Find the parser = waiting for approval"
-    );
+    assert_eq!(tool_rows(&h)[0], "Sub-agent: Find the parser = waiting");
     assert!(
         h.query_by_value("From the sub-agent: Find the parser")
             .is_some()
@@ -210,7 +218,7 @@ fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_it
     output(
         s,
         "t1",
-        "\nIt is in src/parse.rs:12.\n\nsub-agent log: ~/agents/a.jsonl\n",
+        "\nIt is in src/parse.rs:12.\n\nsub-agent log: /tmp/agents/a.jsonl\n",
     );
     finished(
         s,
@@ -219,14 +227,116 @@ fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_it
         Some("3 steps · 12K tokens"),
         1500,
     );
+    s.apply(&Event::TurnFinished {
+        reason: low_types::StopReason::EndTurn,
+        stats: Default::default(),
+    });
     h.run_ok();
-    assert_eq!(
-        tool_rows(&h)[0],
-        "task Find the parser = done, 3 steps · 12K tokens · 1.5 s"
+    let rows = tool_rows(&h);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(
+        rows[0].starts_with("Sub-agent: Find the parser = 3 steps · 12K tokens"),
+        "{rows:#?}"
     );
     assert!(
         h.query_by_value("From the sub-agent: Find the parser")
             .is_none()
+    );
+    assert!(h.query_by_label("Show in Agents").is_none(), "folded");
+    h.get_by_role_and_label(Role::Button, "Sub-agent: Find the parser")
+        .click();
+    h.run_ok();
+    assert!(
+        h.query_all_by_value("It is in src/parse.rs:12.")
+            .next()
+            .is_some()
+            || h.query_all_by_label("It is in src/parse.rs:12.")
+                .next()
+                .is_some(),
+        "the report"
+    );
+    assert!(h.query_by_label("Open log").is_some());
+    h.get_by_role_and_label(Role::Button, "Show in Agents")
+        .click();
+    h.run_ok();
+    assert_eq!(h.state_mut().take_agent_shown().as_deref(), Some("t1"));
+    assert!(h.state_mut().take_requests().iter().any(|r| matches!(
+        r,
+        low_app::session_ui::SessionRequest::Ui(UiAction::ShowInspector(InspectorTab::Agents))
+    )));
+}
+
+/// The fixture's session (`low_view::fixtures::agents_events`): turn 4's two sub-agents,
+/// finished, and turn 6's batch of four, one waiting for request 7.
+fn fixture_harness(tag: &str) -> Harness<'static, SessionUi> {
+    let mut h = harness(tag);
+    for e in low_view::fixtures::agents_events() {
+        h.state_mut().apply(&e);
+    }
+    h.run_ok();
+    h
+}
+
+/// The value of a sub-agent's line, by its task.
+fn sub(h: &Harness<'_, SessionUi>, task: &str) -> String {
+    value_of(h, &format!("Sub-agent: {task}")).unwrap_or_default()
+}
+
+/// The value of the button named `name` that has one.
+fn value_of(h: &Harness<'_, SessionUi>, name: &str) -> Option<String> {
+    h.query_all_by_label(name)
+        .filter(|n| n.accesskit_node().role() == Role::Button)
+        .find_map(|n| n.accesskit_node().value())
+}
+
+/// Several sub-agents from one answer are one step, "4 sub-agents", with a line each, its
+/// glyph and its details (4.4): the one that waits waits, the others work or are queued.
+/// A finished batch folds to its totals; opened, its lines open to their reports.
+#[test]
+fn a_batch_is_one_step_with_a_line_per_sub_agent() {
+    let mut h = fixture_harness("batch");
+    let rows = tool_rows(&h);
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("2 sub-agents = 8 steps · 19K tok")),
+        "turn 4's batch folds to its totals: {rows:#?}"
+    );
+    assert!(
+        rows.contains(&"4 sub-agents = waiting".to_string()),
+        "{rows:#?}"
+    );
+    assert!(
+        sub(&h, "Find where tokens are made").starts_with("grep Token:: src, 18.2K tokens"),
+        "{}",
+        sub(&h, "Find where tokens are made")
+    );
+    assert!(sub(&h, "Check the lexer tests").starts_with("waiting for approval, 12.4K tokens"));
+    assert!(
+        sub(&h, "Read the parser docs").starts_with("Thinking, 9.6K tokens"),
+        "{}",
+        sub(&h, "Read the parser docs")
+    );
+    assert_eq!(sub(&h, "Summarise the open issues"), "queued");
+    // The finished batch: folded, then opened; a line opens to its report.
+    assert!(h.query_by_label("Sub-agent: List the crates").is_none());
+    h.get_by_role_and_label(Role::Button, "2 sub-agents")
+        .click();
+    h.run_ok();
+    assert!(
+        sub(&h, "List the crates").starts_with("done, 3 steps, 8K tokens"),
+        "{}",
+        sub(&h, "List the crates")
+    );
+    assert!(h.query_by_label("Show in Agents").is_none());
+    h.get_by_role_and_label(Role::Button, "Sub-agent: List the crates")
+        .click();
+    h.run_ok();
+    h.get_by_role_and_label(Role::Button, "Show in Agents")
+        .click();
+    h.run_ok();
+    assert_eq!(
+        h.state_mut().take_agent_shown().as_deref(),
+        Some("toolu_a1")
     );
 }
 
@@ -271,4 +381,167 @@ fn mcp_calls_join_their_step_and_an_mcp_card_names_its_server() {
         "the arguments are the preview"
     );
     assert!(h.query_by_value("From the sub-agent: x").is_none());
+}
+
+// ---------------------------------------------------------------------------------------
+// The header's chip (the plan for parallel sub-agents, 4.2)
+
+struct Screen {
+    model: low_view::app::AppModel,
+    cache: low_app::ui::UiCache,
+}
+
+/// The app's frame with one session open on screen, `width` wide.
+fn screen(width: f32) -> Harness<'static, Screen> {
+    use low_types::{Project, ProjectId, SessionMeta};
+    use low_view::app::{AppAction, AppModel, Outcome, SavedState};
+    let mut m = AppModel::new(true);
+    m.start(&SavedState::default());
+    let pid = ProjectId("p1".into());
+    m.apply(AppAction::Done(Outcome::Projects(vec![Project {
+        scratch: false,
+        broad: None,
+        id: pid.clone(),
+        path: PathBuf::from("/work/parsekit"),
+        name: "parsekit".into(),
+        last_opened: 0,
+        pinned: false,
+        trusted: true,
+        trust_pending: false,
+        missing: false,
+    }])));
+    m.apply(AppAction::Done(Outcome::Sessions {
+        project: pid.clone(),
+        list: vec![SessionMeta {
+            forked_from: None,
+            profile: None,
+            id: SessionId("s1".into()),
+            title: "Fix flaky parser test".into(),
+            model: "mock/demo".into(),
+            turns: 1,
+            updated: 0,
+            cost_usd: 0.0,
+        }],
+    }));
+    m.apply(AppAction::Ui(UiAction::SelectSession {
+        project: pid.clone(),
+        id: SessionId("s1".into()),
+    }));
+    m.apply(AppAction::Done(Outcome::Opened {
+        request: low_types::OpenSession::Resume {
+            project: pid.clone(),
+            id: SessionId("s1".into()),
+        },
+        id: SessionId("s1".into()),
+        project: pid,
+        model: "mock/demo".into(),
+    }));
+    Harness::builder()
+        .with_size(vec2(width, 760.0))
+        .with_max_steps(40)
+        .build_ui_state(
+            |ui, s: &mut Screen| {
+                let r = ui.ctx().content_rect();
+                s.model.apply(AppAction::Ui(UiAction::WindowSize {
+                    width: r.width(),
+                    height: r.height(),
+                }));
+                let out = low_app::ui::frame(ui, &s.model, &mut s.cache, None);
+                for a in out {
+                    s.model.apply(AppAction::Ui(a));
+                }
+                low_app::ui::end_frame(ui.ctx());
+            },
+            Screen {
+                model: m,
+                cache: Default::default(),
+            },
+        )
+}
+
+/// The running turn's sub-agents, as the session view reports them to the shell.
+fn counts(h: &mut Harness<'static, Screen>, agents: low_types::AgentCounts) {
+    use low_view::app::{AppAction, SessionFacts};
+    let id = SessionId("s1".into());
+    let facts = h.state().model.facts(&id);
+    h.state_mut().model.apply(AppAction::SessionFacts {
+        id,
+        facts: SessionFacts { agents, ..facts },
+    });
+    h.run_ok();
+}
+
+fn chip(h: &Harness<'_, Screen>) -> Option<String> {
+    h.query_by_role_and_label(Role::Button, "Sub-agents")
+        .map(|n| n.accesskit_node().value().unwrap_or_default())
+}
+
+/// The chip shows while the running turn has sub-agents: its value says them as 4.2's
+/// table does; its name stays "Sub-agents". A click shows the Agents tab, a second closes
+/// the inspector. No sub-agent, no chip.
+#[test]
+fn the_chip_says_the_turns_sub_agents_and_opens_agents() {
+    use low_types::AgentCounts;
+    let mut h = screen(1200.0);
+    h.run_ok();
+    assert_eq!(chip(&h), None, "no sub-agent, no chip");
+    counts(
+        &mut h,
+        AgentCounts {
+            working: 2,
+            waiting: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(chip(&h).as_deref(), Some("2 working, 1 waiting for you"));
+    counts(
+        &mut h,
+        AgentCounts {
+            working: 4,
+            queued: 2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(chip(&h).as_deref(), Some("4 working, 2 queued"));
+    counts(
+        &mut h,
+        AgentCounts {
+            done: 2,
+            failed: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(chip(&h).as_deref(), Some("2 done, 1 failed"));
+    h.get_by_role_and_label(Role::Button, "Sub-agents").click();
+    h.run_ok();
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents),
+        "the chip shows the Agents tab"
+    );
+    h.get_by_role_and_label(Role::Button, "Sub-agents").click();
+    h.run_ok();
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        None,
+        "and closes it again"
+    );
+    counts(&mut h, AgentCounts::default());
+    assert_eq!(chip(&h), None, "the turn ended: the chip goes");
+}
+
+/// In a compact window (below 640) the chip stays, the count alone, as the Review chip
+/// gives way.
+#[test]
+fn the_chip_stays_in_a_compact_window() {
+    use low_types::AgentCounts;
+    let mut h = screen(600.0);
+    counts(
+        &mut h,
+        AgentCounts {
+            working: 3,
+            ..Default::default()
+        },
+    );
+    assert_eq!(chip(&h).as_deref(), Some("3 working"));
 }

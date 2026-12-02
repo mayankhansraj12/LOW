@@ -153,6 +153,8 @@ struct Session {
     sink: Recorder,
     dock: Vec<DockAction>,
     cards: Vec<CardAction>,
+    /// The sub-agents the card asked to show in the Agents tab.
+    shown: Vec<String>,
 }
 
 fn draw(ui: &mut egui::Ui, s: &mut Session) {
@@ -162,6 +164,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         sink,
         dock,
         cards,
+        shown,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let props = ComposerProps::new(state);
@@ -177,15 +180,18 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         DockAction::Answered(id) => Some(*id),
         _ => None,
     });
-    let answered: Vec<RequestId> = cards
-        .drain(..)
-        .map(|CardAction::Answered(id)| id)
-        .chain(from_dock)
-        .collect();
-    for id in answered {
-        if matches!(state.pending.front(), Some(Pending::Ask(q)) if q.id == id) {
-            state.pending.pop_front();
+    let mut answered: Vec<RequestId> = from_dock.collect();
+    for a in cards.drain(..) {
+        match a {
+            CardAction::Answered(id) => answered.push(id),
+            CardAction::Step { forward } => state.step_pending(forward),
+            CardAction::ShowAgent(call) => shown.push(call),
         }
+    }
+    for id in answered {
+        state
+            .pending
+            .retain(|p| !matches!(p, Pending::Ask(q) if q.id == id));
     }
 }
 
@@ -197,6 +203,7 @@ fn harness_with(width: f32) -> Harness<'static, Session> {
         sink: Recorder::default(),
         dock: Vec::new(),
         cards: Vec::new(),
+        shown: Vec::new(),
     };
     Harness::builder()
         .with_size(vec2(width, 900.0))
@@ -799,4 +806,101 @@ fn the_scope_button_says_the_shared_words() {
     );
     press(&mut h, Modifiers::NONE, Key::T);
     assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowTool)]);
+}
+
+/// A sub-agent's approval, relayed: its `call` is the `task` call the sub-agent runs in.
+fn relayed(id: u64, task_call: &str, agent: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        call: ToolCall {
+            id: task_call.into(),
+            name: "bash".into(),
+            input: serde_json::json!({"command": "cargo test"}),
+        },
+        agent: Some(agent.into()),
+        ..command(id)
+    }
+}
+
+/// The plan for parallel sub-agents, 4.7: requests queue with a count; the badge is a
+/// button, "Next request", that shows the next one without answering this one; `]` and
+/// `[` do the same with focus on the card; an answer goes to the request on the card; the
+/// "From the sub-agent" line is a link to that sub-agent.
+#[test]
+fn next_request_steps_through_the_queue_and_the_answer_goes_to_the_card_shown() {
+    let mut h = harness();
+    h.run();
+    for (id, call, task) in [(1, "t1", "Check the lexer"), (2, "t2", "Run the docs")] {
+        h.state_mut().state.apply(&Event::ToolStarted {
+            call: call.into(),
+            name: "task".into(),
+            title: format!("task {task}"),
+            label: None,
+        });
+        h.state_mut()
+            .state
+            .apply(&Event::ApprovalRequested(relayed(id, call, task)));
+    }
+    h.run();
+    assert!(
+        h.query_by_value("From the sub-agent: Check the lexer")
+            .is_some()
+    );
+    let next = button(&h, "Next request");
+    assert_eq!(
+        next.accesskit_node().value().as_deref(),
+        Some("1 more waiting")
+    );
+    next.click();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_value("From the sub-agent: Run the docs")
+            .is_some(),
+        "the second request is on the card"
+    );
+    assert_eq!(h.state().state.pending.len(), 2, "nothing was answered");
+    // The answer goes to the request on the card.
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    assert_eq!(
+        h.state().sink.take(),
+        vec![approval(2, Decision::AllowOnce)]
+    );
+    h.state_mut().state.apply(&Event::ApprovalDecided {
+        request: RequestId(2),
+        call: "t2".into(),
+        allowed: true,
+    });
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_value("From the sub-agent: Check the lexer")
+            .is_some()
+    );
+    assert!(h.query_by_label("Next request").is_none(), "one waits now");
+
+    // `]` and `[` with focus on the card, and the from-line's link.
+    h.state_mut()
+        .state
+        .apply(&Event::ApprovalRequested(relayed(3, "t2", "Run the docs")));
+    h.run();
+    h.run();
+    let card = h.get_by_role_and_label(Role::Group, "Approval needed: bash cargo test parser");
+    card.focus();
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::CloseBracket);
+    h.run();
+    assert!(
+        h.query_by_value("From the sub-agent: Run the docs")
+            .is_some()
+    );
+    press(&mut h, Modifiers::NONE, Key::OpenBracket);
+    h.run();
+    assert!(
+        h.query_by_value("From the sub-agent: Check the lexer")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Link, "From the sub-agent: Check the lexer")
+        .click();
+    h.run();
+    assert_eq!(h.state().shown, ["t1"]);
 }

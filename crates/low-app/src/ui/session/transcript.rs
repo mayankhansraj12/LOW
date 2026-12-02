@@ -110,6 +110,11 @@ pub enum Action {
         file: usize,
         page: Option<u32>,
     },
+    /// "Show in Agents" on a sub-agent's row or report: the Agents tab on the sub-agent of
+    /// this `task` call.
+    ShowAgent(String),
+    /// "Open log" of a sub-agent: its log file.
+    OpenLog(String),
 }
 
 /// The marker in `Blocks::whole` of a message whose cards all show ("Show 3 more files").
@@ -338,10 +343,25 @@ pub(crate) struct StepLayout {
     height: f32,
 }
 
-/// A trace row: a tool call or reasoning.
+/// A trace row: a tool call or reasoning; in a sub-agent's step, one of its own steps,
+/// its line in a batch, or its report card. The cell of a sub-agent's row is its `task`
+/// call's.
 pub(crate) enum Trace {
     Tool(tool::ToolLayout),
     Reasoning(reasoning::ReasoningLayout),
+    /// Step `step` of the sub-agent's steps (`AgentEntry::steps`).
+    AgentStep {
+        step: usize,
+        height: f32,
+    },
+    /// A sub-agent's line in a batch; `open` when its report shows below it.
+    Agent {
+        open: bool,
+        chevron: bool,
+        height: f32,
+    },
+    /// A sub-agent's report.
+    Report(tool::ReportLayout),
 }
 
 impl Trace {
@@ -349,6 +369,8 @@ impl Trace {
         match self {
             Trace::Tool(l) => l.height,
             Trace::Reasoning(l) => l.height,
+            Trace::AgentStep { height, .. } | Trace::Agent { height, .. } => *height,
+            Trace::Report(l) => l.height,
         }
     }
 
@@ -356,6 +378,8 @@ impl Trace {
         match self {
             Trace::Tool(l) => l.open.is_open(),
             Trace::Reasoning(l) => l.open,
+            Trace::AgentStep { .. } | Trace::Agent { .. } => false,
+            Trace::Report(_) => true,
         }
     }
 }
@@ -1036,7 +1060,7 @@ impl Transcript {
         self.follow.place(max_off - clamped, view_h);
         let pill = self
             .follow
-            .pill(state.pending.front())
+            .pill(state.current_pending())
             .or_else(|| previewing_pill(&ctx).then_some(Pill::Latest));
         if jump::show(ui, area, pill, id.with("pill")) {
             self.jump();
@@ -1093,14 +1117,14 @@ impl Transcript {
         });
         let cells = &state.cells;
         let grouped: Vec<RowKind> = match steps {
-            // A sub-agent's step is its `task` row, as a row of its own (with the reasoning
-            // before it): the row already says what it does and shows its newest step.
+            // A sub-agent's work is a step: "Sub-agent · task", or "3 sub-agents" for the
+            // `task` calls of one answer, with a line each (the plan for parallel
+            // sub-agents, 4.4).
             ToolSteps::Grouped => group::steps(cells, &state.agents, &state.pending, state.busy)
                 .into_iter()
-                .flat_map(|r| match r {
-                    StepRow::Cell(i) => vec![RowKind::Cell(i)],
-                    StepRow::Step(s) if s.task => s.cells.into_iter().map(RowKind::Cell).collect(),
-                    StepRow::Step(s) => vec![RowKind::Step(s)],
+                .map(|r| match r {
+                    StepRow::Cell(i) => RowKind::Cell(i),
+                    StepRow::Step(s) => RowKind::Step(s),
                 })
                 .collect(),
             _ => (0..cells.len()).map(RowKind::Cell).collect(),
@@ -1321,10 +1345,22 @@ impl Transcript {
                     if cx.state.cells[i].kind == CellKind::Tool {
                         tool::failure_is_loud(i, cx.state).hash(&mut h);
                     }
+                    // A sub-agent's rows come from its node and its steps.
+                    if st.task
+                        && let Some(e) = entry_of(cx.state, i)
+                    {
+                        (
+                            e.node.status,
+                            e.steps.len(),
+                            &e.node.error,
+                            &e.node.limit.is_some(),
+                        )
+                            .hash(&mut h);
+                    }
                 }
             }
         }
-        matches!(cx.state.pending.front(), Some(Pending::Approval(_))).hash(&mut h);
+        matches!(cx.state.current_pending(), Some(Pending::Approval(_))).hash(&mut h);
         h.finish()
     }
 
@@ -1474,6 +1510,9 @@ impl Transcript {
     }
 
     fn step_layout(&self, first: usize, st: &Step, cx: &Cx<'_>) -> StepLayout {
+        if st.task {
+            return self.agent_step_layout(first, st, cx);
+        }
         let look = cx.look;
         let w = cx.width - tool::STEP_INDENT;
         let shows = self.step_shows(first, st, cx.state);
@@ -1499,6 +1538,97 @@ impl Transcript {
             let h = trace.height();
             rows.push((i, y, trace));
             y += h;
+        }
+        StepLayout {
+            open: !rows.is_empty(),
+            rows,
+            height: y,
+        }
+    }
+
+    /// Whether a sub-agent step shows what is under its line: as the user left it, else
+    /// while one of its sub-agents runs (4.4).
+    fn agent_open(&self, first: usize, st: &Step, state: &AppState) -> bool {
+        match self.blocks.steps.get(&first) {
+            Some(open) => *open,
+            None => task_calls(st, state)
+                .iter()
+                .any(|&i| state.cells[i].streaming),
+        }
+    }
+
+    /// A sub-agent step laid out (4.4). One sub-agent: while it runs, its newest steps
+    /// (`limits.trace_live_rows`, all once the user opened it; its `task` row while the
+    /// engine told of none); once it ended, its report card. Several: a line each, which
+    /// opens to its report once it ended. The reasoning before the calls shows only when
+    /// the user opened the step.
+    fn agent_step_layout(&self, first: usize, st: &Step, cx: &Cx<'_>) -> StepLayout {
+        let look = cx.look;
+        let state = cx.state;
+        let w = cx.width - tool::STEP_INDENT;
+        let row = look.size.tool_row;
+        let mut y = row;
+        let mut rows: Vec<(usize, f32, Trace)> = Vec::new();
+        let mut push = |rows: &mut Vec<(usize, f32, Trace)>, i: usize, trace: Trace| {
+            if let Some((_, _, above)) = rows.last() {
+                y += tool::trace_gap(above.open(), trace.open());
+            }
+            let h = trace.height();
+            rows.push((i, y, trace));
+            y += h;
+        };
+        if self.agent_open(first, st, state) {
+            let user = self.blocks.steps.get(&first) == Some(&true);
+            if user {
+                for &i in &st.cells {
+                    let c = &state.cells[i];
+                    if c.kind == CellKind::Thinking {
+                        let open = self.reasoning_open(i, state);
+                        let l = reasoning::layout(cx.ctx, look, &c.text, c.streaming, open, w);
+                        push(&mut rows, i, Trace::Reasoning(l));
+                    }
+                }
+            }
+            match task_calls(st, state).as_slice() {
+                [one] => {
+                    let i = *one;
+                    if state.cells[i].streaming {
+                        match entry_of(state, i).filter(|e| !e.steps.is_empty()) {
+                            Some(e) => {
+                                let n = e.steps.len();
+                                let live = Tokens::get().limits.trace_live_rows;
+                                let from = if user { 0 } else { n.saturating_sub(live) };
+                                for step in from..n {
+                                    let height = row;
+                                    push(&mut rows, i, Trace::AgentStep { step, height });
+                                }
+                            }
+                            None => push(&mut rows, i, Trace::Tool(self.tool_layout(i, cx, w))),
+                        }
+                    } else {
+                        let text = report_text(state, i);
+                        let l = tool::report_layout(cx.ctx, look, &text, w);
+                        push(&mut rows, i, Trace::Report(l));
+                    }
+                }
+                many => {
+                    for &i in many {
+                        let ended = !state.cells[i].streaming;
+                        let open = ended && self.blocks.open.get(&i) == Some(&true);
+                        let line = Trace::Agent {
+                            open,
+                            chevron: ended,
+                            height: row,
+                        };
+                        push(&mut rows, i, line);
+                        if open {
+                            let text = report_text(state, i);
+                            let l = tool::report_layout(cx.ctx, look, &text, w);
+                            push(&mut rows, i, Trace::Report(l));
+                        }
+                    }
+                }
+            }
         }
         StepLayout {
             open: !rows.is_empty(),
@@ -1649,7 +1779,11 @@ impl Transcript {
         let user_after = r.user_after;
         match r.row.clone() {
             RowKind::Step(st) => {
-                let open = !self.step_shows(first, &st, state).is_empty();
+                let open = if st.task {
+                    self.agent_open(first, &st, state)
+                } else {
+                    !self.step_shows(first, &st, state).is_empty()
+                };
                 self.blocks.set_step_open(first, !open);
             }
             RowKind::Cell(i) => match state.cells[i].kind {
@@ -1852,7 +1986,13 @@ impl Transcript {
         }
         let k = self.row_of(cell);
         let first = self.rows[k].first;
-        if matches!(&self.rows[k].row, RowKind::Step(st) if st.cells.contains(&cell)) {
+        if let RowKind::Step(st) = &self.rows[k].row
+            && st.cells.contains(&cell)
+        {
+            // A sub-agent of a batch that ended shows its report.
+            if st.task && st.agents > 1 && !st.state.is_live() {
+                self.blocks.set_open(cell, true);
+            }
             self.blocks.set_step_open(first, true);
         }
         Some(Some(pos[k] - look_gap()))
@@ -1958,7 +2098,7 @@ impl Transcript {
             draw(&mut card);
             let h = card.min_rect().height().max(0.0);
             measured = Some(h);
-            drawn = cx.state.pending.front().and_then(|p| match p {
+            drawn = cx.state.current_pending().and_then(|p| match p {
                 Pending::Approval(a) => Some(CardSpot {
                     pass: ui.ctx().cumulative_pass_nr(),
                     call: a.call.id.clone(),
@@ -2258,9 +2398,14 @@ impl Transcript {
                         ui.painter().vline(x, (node + tool::NODE / 2.0)..=to, rail);
                     }
                 }
-                let meta = tool::step_meta(st);
+                let (meta, name) = if st.task {
+                    agent_step_words(st, state)
+                } else {
+                    (tool::step_meta(st), None)
+                };
                 let facts = tool::StepFacts {
                     title: &st.title,
+                    name: name.as_deref(),
                     meta: &meta,
                     state: st.state,
                     open: l.open,
@@ -2301,6 +2446,39 @@ impl Transcript {
                         // Its rows' changes are in the step's key (their revisions).
                         Trace::Reasoning(rl) => {
                             reasoning_paint(&mut ui, tr, rl, state, *i, blocks, now, tid);
+                        }
+                        Trace::AgentStep { step, .. } => {
+                            agent_step_paint(&mut ui, tr, state, *i, *step, lift, tid);
+                        }
+                        Trace::Agent { open, chevron, .. } => {
+                            let w = agent_line(state, *i, blocks, now);
+                            let name = sub_agent_name(&w.title);
+                            let facts = tool::AgentLineFacts {
+                                glyph: w.glyph,
+                                title: &w.title,
+                                details: &w.details,
+                                chevron: *chevron,
+                                open: *open,
+                                name: &name,
+                                value: &w.value,
+                            };
+                            if tool::agent_line_paint(&mut ui, tr, &facts, tid) {
+                                blocks.set_open(*i, !*open);
+                            }
+                        }
+                        Trace::Report(rl) => {
+                            let log = log_of(state, *i);
+                            match tool::report_paint(&mut ui, tr, rl, log.is_some(), tid) {
+                                Some(tool::ReportOutcome::ShowInAgents) => {
+                                    if let Some(call) = state.cells[*i].call.clone() {
+                                        out.push(Action::ShowAgent(call));
+                                    }
+                                }
+                                Some(tool::ReportOutcome::OpenLog) => {
+                                    out.extend(log.map(Action::OpenLog));
+                                }
+                                None => {}
+                            }
                         }
                     }
                 }
@@ -2346,16 +2524,21 @@ impl Transcript {
             if let Some(at) = pointer.filter(|p| body.contains(*p)) {
                 let target = match &r.row {
                     RowKind::Cell(i) => Some(*i),
-                    RowKind::Step(_) => match &cached.laid {
+                    RowKind::Step(st) => match &cached.laid {
                         Laid::Step(l) => l
                             .rows
                             .iter()
-                            .filter(|(_, _, t)| matches!(t, Trace::Tool(_)))
+                            .filter(|(_, _, t)| st.task || matches!(t, Trace::Tool(_)))
                             .find(|(_, y, t)| {
                                 let top = body.top() + y;
                                 at.y >= top && at.y < top + t.height()
                             })
-                            .map(|(i, _, _)| *i),
+                            .map(|(i, _, _)| *i)
+                            // One sub-agent's step line is its row too.
+                            .or_else(|| match task_calls(st, state).as_slice() {
+                                [one] if st.task => Some(*one),
+                                _ => None,
+                            }),
                         _ => None,
                     },
                 };
@@ -2366,7 +2549,22 @@ impl Transcript {
                     Menu::open_at(ui.ctx(), anchor.id, at);
                 }
             }
-            if let Some((_, i)) = blocks.menu.filter(|(f, _)| *f == r.first) {
+            if let Some((_, i)) = blocks.menu.filter(|(f, _)| *f == r.first)
+                && is_task(&state.cells[i])
+            {
+                // A sub-agent's row (4.4).
+                let items = agent_items(state, i);
+                let entries: Vec<MenuEntry> = items
+                    .iter()
+                    .map(|a| MenuEntry::from(MenuItem::new(a.label())))
+                    .collect();
+                if let Some(k) = Menu::new(&entries).context(&mut ui, &anchor) {
+                    agent_action(&ui, state, i, items[k], out);
+                }
+                if !Menu::is_open(ui.ctx(), anchor.id) {
+                    blocks.menu = None;
+                }
+            } else if let Some((_, i)) = blocks.menu.filter(|(f, _)| *f == r.first) {
                 let cell = &state.cells[i];
                 let items = cells::block_items(cell);
                 let entries: Vec<MenuEntry> = items
@@ -2492,7 +2690,7 @@ fn allowed(state: &AppState, call: &str) -> bool {
 }
 
 fn pending_id(state: &AppState) -> Option<u64> {
-    state.pending.front().map(|p| match p {
+    state.current_pending().map(|p| match p {
         Pending::Approval(a) => a.id.0,
         Pending::Ask(q) => q.id.0,
     })
@@ -2610,10 +2808,26 @@ fn tool_paint(
         };
     }
     let path = matches!(l.verb.as_str(), "read" | "write" | "edit");
+    // A sub-agent on its own row (Tool steps › Each, Open): "Sub-agent · task", its
+    // node's details (4.4).
+    let mut verb = l.verb.as_str();
+    let mut argument = l.argument.clone();
+    if is_task(cell) {
+        let w = agent_line(state, i, blocks, now);
+        verb = SUB_AGENT;
+        if !w.title.is_empty() {
+            argument = w.title.clone();
+        }
+        name = sub_agent_name(&argument);
+        if st != ToolState::Waiting {
+            details = w.details;
+        }
+        value = w.value;
+    }
     let facts = tool::RowFacts {
         glyph: st,
-        verb: &l.verb,
-        argument: &l.argument,
+        verb,
+        argument: &argument,
         details: &details,
         path,
         chevron: l.output,
@@ -2621,7 +2835,7 @@ fn tool_paint(
         name: &name,
         value: &value,
         lift,
-        prose: cell.search.is_some(),
+        prose: cell.search.is_some() || is_task(cell),
     };
     tool::paint(ui, rect, l, &facts, id)
 }
@@ -2891,6 +3105,285 @@ pub fn cell_of(state: &AppState, handle: &str) -> Option<usize> {
         .cells
         .iter()
         .position(|c| c.handle.as_ref() == Some(&want))
+}
+
+// ---------------------------------------------------------------------------------------
+// Sub-agents (the plan for parallel sub-agents, 4.4)
+
+/// The verb of a sub-agent's own row: "Sub-agent · Find the parser".
+const SUB_AGENT: &str = "Sub-agent";
+
+/// A `task` cell: a sub-agent's.
+fn is_task(cell: &Cell) -> bool {
+    cell.kind == CellKind::Tool && group::verb_and_argument(&cell.title).0 == group::TASK
+}
+
+/// The `task` cells of a sub-agent step, in order.
+fn task_calls(st: &Step, state: &AppState) -> Vec<usize> {
+    st.cells
+        .iter()
+        .copied()
+        .filter(|&i| state.cells[i].kind == CellKind::Tool)
+        .collect()
+}
+
+/// The sub-agent of `task` cell `i`, when the engine told of it.
+fn entry_of(state: &AppState, i: usize) -> Option<&low_view::agents::AgentEntry> {
+    state.agents.get(state.cells[i].call.as_deref()?)
+}
+
+/// Now, in Unix milliseconds: the clock sub-agents' times count on.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// "Sub-agent: Find the parser", a sub-agent's accessible name.
+fn sub_agent_name(task: &str) -> String {
+    low_view::words::fill(low_view::words::SUB_AGENT_NAME, &[("task", task)])
+}
+
+/// A sub-agent step line's meta and accessible name: "live · 0:42" while it runs (the
+/// batch's own wall time), nothing while one waits, else its sub-agents' totals; one
+/// sub-agent's line is named "Sub-agent: {task}".
+fn agent_step_words(st: &Step, state: &AppState) -> (String, Option<String>) {
+    let calls = task_calls(st, state);
+    let meta = match st.state {
+        group::StepState::Live => {
+            let started = calls
+                .iter()
+                .filter_map(|&i| entry_of(state, i)?.node.started_ms)
+                .min();
+            match started {
+                Some(at) => format!(
+                    "live · {}",
+                    low_view::format::elapsed(now_ms().saturating_sub(at) as f64 / 1000.0)
+                ),
+                None => "live".into(),
+            }
+        }
+        _ => tool::step_meta(st),
+    };
+    let name = match calls.as_slice() {
+        [one] => {
+            let task = entry_of(state, *one)
+                .map(|e| e.node.title.clone())
+                .unwrap_or_else(|| {
+                    group::verb_and_argument(&state.cells[*one].title)
+                        .1
+                        .to_string()
+                });
+            (!task.trim().is_empty()).then(|| sub_agent_name(task.trim()))
+        }
+        _ => None,
+    };
+    (meta, name)
+}
+
+/// What a sub-agent's line says.
+struct AgentLine {
+    glyph: low_view::agents::Glyph,
+    title: String,
+    details: String,
+    value: String,
+}
+
+/// A sub-agent's line from its node, or from its `task` cell when the engine told of none
+/// (a session from before sub-agents had nodes): the title and today's details.
+fn agent_line(state: &AppState, i: usize, blocks: &Blocks, now: f64) -> AgentLine {
+    use low_view::agents::Glyph as G;
+    let cell = &state.cells[i];
+    if let Some(e) = entry_of(state, i) {
+        let w = low_view::agents::node_words(&e.node, now_ms());
+        let glyph = match w.glyph {
+            G::Running => G::Spinner,
+            g => g,
+        };
+        return AgentLine {
+            glyph,
+            title: w.title,
+            details: w.row_details,
+            value: w.value,
+        };
+    }
+    let st = tool::state_of(cell, &state.pending);
+    let secs = blocks
+        .started
+        .get(&i)
+        .map_or(0.0, |since| (now - since).max(0.0));
+    let details = group::tool_details(cell, st, secs);
+    let word = tool::state_word(st);
+    let value = if details.is_empty() || details == word {
+        word.to_string()
+    } else {
+        format!("{word}, {details}")
+    };
+    let glyph = match st {
+        ToolState::Running => G::Spinner,
+        ToolState::Waiting => G::Waiting,
+        ToolState::Done => G::Done,
+        ToolState::Failed => G::Failed,
+        ToolState::Denied | ToolState::Stopped => G::Stopped,
+    };
+    AgentLine {
+        glyph,
+        title: group::verb_and_argument(&cell.title).1.to_string(),
+        details,
+        value,
+    }
+}
+
+/// One of a sub-agent's own steps as a trace row: its verb and argument, and what it found
+/// ("23 matches"), its time while it runs.
+fn agent_step_paint(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &AppState,
+    i: usize,
+    k: usize,
+    lift: f32,
+    id: Id,
+) {
+    let Some(step) = entry_of(state, i).and_then(|e| e.steps.get(k)) else {
+        return;
+    };
+    let st = tool::agent_step_state(step.state);
+    let (verb, argument) = group::verb_and_argument(&step.title);
+    let details = match (st, &step.detail) {
+        (_, Some(d)) if !d.is_empty() => d.clone(),
+        (ToolState::Running, _) => {
+            low_view::format::elapsed(now_ms().saturating_sub(step.at_ms) as f64 / 1000.0)
+        }
+        (ToolState::Waiting, _) => low_view::words::AGENT_WAITING.to_string(),
+        (_, _) => step
+            .elapsed_ms
+            .filter(|ms| *ms >= 1000)
+            .map(low_view::format::took)
+            .unwrap_or_default(),
+    };
+    let name = names::fill(names::TOOL, &[("verb", verb), ("argument", argument)])
+        .trim()
+        .to_string();
+    let word = tool::state_word(st);
+    let value = if details.is_empty() || details == word {
+        word.to_string()
+    } else {
+        format!("{word}, {details}")
+    };
+    let facts = tool::RowFacts {
+        glyph: st,
+        verb,
+        argument,
+        details: &details,
+        path: matches!(verb, "read" | "write" | "edit"),
+        chevron: false,
+        open: false,
+        name: &name,
+        value: &value,
+        lift,
+        prose: false,
+    };
+    tool::row_paint(ui, rect, &facts, false, id);
+}
+
+/// A sub-agent's report as its card shows it: what it wrote, and why it failed or what
+/// stopped it; else what its row says.
+fn report_text(state: &AppState, i: usize) -> String {
+    use low_types::AgentStatus;
+    let cell = &state.cells[i];
+    let mut text = group::task_report(cell).unwrap_or("").to_string();
+    if let Some(e) = entry_of(state, i) {
+        let n = &e.node;
+        let end = match n.status {
+            AgentStatus::Failed => n.error.clone(),
+            AgentStatus::Stopped => Some(low_view::agents::node_words(n, now_ms()).doing),
+            _ => None,
+        };
+        if let Some(end) = end.filter(|e| !e.is_empty() && !text.contains(e.as_str())) {
+            if !text.is_empty() {
+                text += "\n\n";
+            }
+            text += &end;
+        }
+        if text.is_empty() {
+            text = low_view::agents::node_words(n, now_ms()).doing;
+        }
+    }
+    if text.is_empty() {
+        let st = tool::state_of(cell, &state.pending);
+        text = group::tool_details(cell, st, 0.0);
+    }
+    text
+}
+
+/// A sub-agent's log file: its node's, else the `sub-agent log: <path>` line of its result.
+fn log_of(state: &AppState, i: usize) -> Option<String> {
+    entry_of(state, i)
+        .and_then(|e| e.node.log.clone())
+        .or_else(|| {
+            state.cells[i]
+                .text
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix("sub-agent log: "))
+                .map(|p| p.trim().to_string())
+        })
+        .filter(|p| !p.is_empty())
+}
+
+/// The items of a sub-agent row's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AgentItem {
+    ShowInAgents,
+    Stop,
+    OpenLog,
+    CopyReport,
+}
+
+impl AgentItem {
+    fn label(self) -> &'static str {
+        use low_view::words;
+        match self {
+            AgentItem::ShowInAgents => words::SHOW_IN_AGENTS,
+            AgentItem::Stop => words::STOP_AGENT,
+            AgentItem::OpenLog => words::OPEN_LOG,
+            AgentItem::CopyReport => words::COPY_REPORT,
+        }
+    }
+}
+
+/// A sub-agent row's menu (4.4): "Show in Agents", "Stop this sub-agent" while it is
+/// live, "Open log" when its log is known, "Copy report" once it wrote one.
+fn agent_items(state: &AppState, i: usize) -> Vec<AgentItem> {
+    let live =
+        state.cells[i].streaming || entry_of(state, i).is_some_and(|e| e.node.status.is_live());
+    let mut items = vec![AgentItem::ShowInAgents];
+    if live {
+        items.push(AgentItem::Stop);
+    }
+    if log_of(state, i).is_some() {
+        items.push(AgentItem::OpenLog);
+    }
+    if group::task_report(&state.cells[i]).is_some() {
+        items.push(AgentItem::CopyReport);
+    }
+    items
+}
+
+fn agent_action(ui: &Ui, state: &AppState, i: usize, item: AgentItem, out: &mut Vec<Action>) {
+    let call = state.cells[i].call.clone();
+    match item {
+        AgentItem::ShowInAgents => out.extend(call.map(Action::ShowAgent)),
+        AgentItem::Stop => out.extend(call.map(|call| Action::Op(Op::StopAgent { call }))),
+        AgentItem::OpenLog => out.extend(log_of(state, i).map(Action::OpenLog)),
+        AgentItem::CopyReport => {
+            if let Some(r) = group::task_report(&state.cells[i]) {
+                ui.ctx().copy_text(r.to_string());
+            }
+        }
+    }
+    ui.ctx().request_repaint();
 }
 
 fn step_span(st: &Step) -> (usize, usize) {

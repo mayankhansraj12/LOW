@@ -102,6 +102,8 @@ pub struct SessionRow<'a> {
     matched: &'a [usize],
     /// The session runs in Allow everything: a `warning` ring around its glyph.
     allow_all: bool,
+    /// Its live sub-agents: the marker at the end of the second line.
+    agents: u32,
 }
 
 impl<'a> SessionRow<'a> {
@@ -127,7 +129,17 @@ impl<'a> SessionRow<'a> {
             preview: None,
             matched: &[],
             allow_all: false,
+            agents: 0,
         }
+    }
+
+    /// Its live sub-agents (the plan for parallel sub-agents, 4.6): at the right end of
+    /// the second line the `agents` glyph at 12 in `accent`, 3, then the count in `micro`
+    /// `text_muted`; before the time in compact density. Drawn while above 0, still. The
+    /// row's value says "3 sub-agents working".
+    pub fn agents(mut self, live: u32) -> Self {
+        self.agents = live;
+        self
     }
 
     /// The session runs in Allow everything: a hairline `warning` ring, the size of an
@@ -235,6 +247,9 @@ fn matched_job(
     job
 }
 
+/// Between the sub-agents' glyph and their count on a session row.
+const MARKER_GAP: f32 = 3.0;
+
 impl Widget for SessionRow<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let look = look(ui);
@@ -298,7 +313,38 @@ impl Widget for SessionRow<'_> {
                 c.text_muted,
                 Fit::Extend,
             );
-            let right_w = if show_more { more_w } else { time_g.size().x };
+            // The sub-agents' marker: the glyph, 3, the count.
+            let gs = t.size.fixed.status_glyph;
+            let marker = (self.agents > 0).then(|| {
+                look.layout_numbers(
+                    ui.ctx(),
+                    self.agents.to_string(),
+                    Type::Micro,
+                    c.text_muted,
+                    Fit::Extend,
+                )
+            });
+            let marker_w = marker
+                .as_ref()
+                .map_or(0.0, |g| gs + MARKER_GAP + g.size().x);
+            let paint_marker = |right_x: f32, y: f32| {
+                if let Some(g) = &marker {
+                    let gx = right_x - g.size().x;
+                    p.galley(text_pos(gx, y, g.size().y), g.clone(), c.text_muted);
+                    icons::paint(
+                        &p,
+                        icons::Glyph::Agents,
+                        pos2(gx - MARKER_GAP - gs / 2.0, y),
+                        gs,
+                        c.accent,
+                    );
+                }
+            };
+            let mut right_w = if show_more { more_w } else { time_g.size().x };
+            if compact && marker_w > 0.0 {
+                paint_marker(rect.right() - right - right_w - t.space.sp6, line1_y);
+                right_w += marker_w + t.space.sp6;
+            }
             let title_room = (rect.right() - right - right_w - t.space.sp8 - text_x).max(0.0);
             let (ty, ink) = if self.state == SessionState::Finished {
                 (Type::UiStrong, c.text_strong)
@@ -333,7 +379,13 @@ impl Widget for SessionRow<'_> {
                 );
             }
             if !compact {
-                let room = (rect.right() - right - text_x).max(0.0);
+                let line2_y = rect.top() + top + line1 + t.space.sp2;
+                let mut room = (rect.right() - right - text_x).max(0.0);
+                if marker_w > 0.0 {
+                    let y = line2_y + look.line(Type::Small) / 2.0;
+                    paint_marker(rect.right() - right, y);
+                    room = (room - marker_w - t.space.sp8).max(0.0);
+                }
                 let col = self.line2_color(&c);
                 let g = look.layout(
                     ui.ctx(),
@@ -342,7 +394,7 @@ impl Widget for SessionRow<'_> {
                     col,
                     Fit::Truncate(room),
                 );
-                p.galley(pos2(text_x, rect.top() + top + line1 + t.space.sp2), g, col);
+                p.galley(pos2(text_x, line2_y), g, col);
             }
             if ring(self.reach, st.ring) {
                 focus_ring_inside(&p, rect, t.radius.sm, &look);
@@ -353,6 +405,13 @@ impl Widget for SessionRow<'_> {
             value.push(d.to_string());
         }
 
+        let agents = low_types::AgentCounts {
+            working: self.agents,
+            ..Default::default()
+        };
+        if let Some(working) = agents.working_words().filter(|w| !value.contains(w)) {
+            value.push(working);
+        }
         if !self.project.is_empty() {
             value.push(self.project.to_string());
         }

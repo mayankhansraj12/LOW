@@ -329,3 +329,51 @@ fn a_row_forks_its_session_and_scratch_folders_have_no_project() {
         "{rows:?}"
     );
 }
+
+/// The plan for parallel sub-agents, 4.6: a session whose sub-agents work says so on its
+/// second line (the host's words) and draws the marker, the `agents` glyph and the count;
+/// its value says "3 sub-agents working", also while one needs the user (the line says
+/// that). The marker goes with the count.
+#[test]
+fn a_session_with_live_sub_agents_shows_the_marker_and_says_them() {
+    use low_types::{AppEvent, SessionStatus};
+    let mut h = harness();
+    let status = |h: &mut Harness<'static, App>, status, detail: &str, agents| {
+        h.state_mut().apply(AppAction::Host(AppEvent::Status {
+            id: SessionId("s1".into()),
+            status,
+            detail: Some(detail.into()),
+            agents,
+        }));
+        h.run_ok();
+    };
+    let value = |h: &Harness<'static, App>| {
+        h.get_by_role_and_label(Role::Row, "Fix flaky parser test")
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
+    status(&mut h, SessionStatus::Running, "3 sub-agents working", 3);
+    assert_eq!(
+        h.state().model.agents.get(&SessionId("s1".into())),
+        Some(&3)
+    );
+    assert!(value(&h).contains("3 sub-agents working"), "{}", value(&h));
+    assert!(
+        h.query_by_label("3 sub-agents working").is_none(),
+        "not a node of its own"
+    );
+    status(
+        &mut h,
+        SessionStatus::NeedsApproval,
+        "Needs approval · bash cargo test lexer",
+        3,
+    );
+    let v = value(&h);
+    assert!(
+        v.contains("Needs approval · bash cargo test lexer") && v.contains("3 sub-agents working"),
+        "{v}"
+    );
+    status(&mut h, SessionStatus::Running, "Working", 0);
+    assert!(!value(&h).contains("sub-agent"), "{}", value(&h));
+}
