@@ -55,6 +55,23 @@ struct ExternalTests {
         #expect(app.selection == session)
     }
 
+    /// A model freed after its start leaves its address to the next: that one still waits
+    /// for its own start. Several in turn, so some take an earlier one's address.
+    @Test("a request before the start waits in each of several models in turn")
+    func earlyInTurn() async throws {
+        var addresses: Set<ObjectIdentifier> = []
+        var reused = 0
+        for _ in 0..<12 {
+            let (host, app) = try playing()
+            if !addresses.insert(ObjectIdentifier(app)).inserted { reused += 1 }
+            host.emit(.external(.open(project: nil, session: session, ownedServer: nil)))
+            await app.start()
+            await host.settle()
+            await eventually { app.selection == session }
+            #expect(app.selection == session, "after \(reused) models at a freed address")
+        }
+    }
+
     @Test("focus changes nothing; an unknown session is said")
     func focusAndUnknown() async throws {
         let (host, app) = try playing()

@@ -56,6 +56,29 @@ struct TranscriptFollowTests {
         }
     }
 
+    /// macOS 14's way, which places the view through the AppKit scroll view: the same end
+    /// after a reply grows and shrinks, and after jumps from near and far.
+    @Test("on macOS 14's path too, growth, shrinking and a jump leave the view on the end")
+    func byRow() async {
+        let (session, hosted) = await shown(glides: false, byRow: true)
+        defer { hosted.close() }
+        let t = session.transcript
+        var seq = session.seq
+        for lines in [34, 121, 3] {
+            seq += 1
+            session.apply(reply(lines, seq: seq))
+            await settle(hosted, t, "by row, \(lines) lines")
+        }
+        for distance: Int32 in [400, 4000] {
+            hosted.wheel(distance, times: 10)
+            #expect(!t.follow.following)
+            t.jumpToLatest()
+            await settle(hosted, t, "by row, a jump from \(distance)")
+            hosted.wheel(300, times: 2)
+            #expect(!t.follow.following, "by row, after a jump from \(distance)")
+        }
+    }
+
     /// Waits for the view to stop moving, then checks it is on the end, following.
     /// Turns until the view has stood still for 30 of them, at most 4 seconds scaled by
     /// `Slowdown`; then it is on the end, following.
@@ -74,8 +97,8 @@ struct TranscriptFollowTests {
     }
 
     /// 400 rows of very different heights, so the lazy stack's estimates are wrong, and a
-    /// reply streaming at the end; shown at its end.
-    func shown(glides: Bool) async -> (SessionModel, HostedView) {
+    /// reply streaming at the end; shown at its end. `byRow`: macOS 14's way to the end.
+    func shown(glides: Bool, byRow: Bool = false) async -> (SessionModel, HostedView) {
         let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
         var cells = (0..<399).map { (i: Int) -> Cell in
             guard i % 3 == 0 else {
@@ -95,7 +118,8 @@ struct TranscriptFollowTests {
                 status: Status(busy: true, model: "m")))
         let hosted = HostedView(
             TranscriptView(model: session.transcript)
-                .environment(\.transcriptGlidesAnyway, glides),
+                .environment(\.transcriptGlidesAnyway, glides)
+                .environment(\.transcriptScrollsByRow, byRow),
             height: 600, onScreen: true)
         await hosted.turn(20)
         // A new view starts at its end by the scroll view's initial anchor, which over rows of

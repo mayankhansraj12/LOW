@@ -385,6 +385,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Requests from other LOW processes (`host.external`) that arrived before the start
     /// finished; `AppModel+External.swift` serves them.
     @ObservationIgnored var pendingExternal: [ExternalRequest] = []
+    /// The start has finished, so requests are served as they come. Kept on the model: a set
+    /// of started models by `ObjectIdentifier` matched a later model at a freed one's
+    /// address, which then served an early request before its hello and lost it.
+    @ObservationIgnored var servingExternal = false
     @ObservationIgnored private var focusedPane: Pane?
     /// `config_problem` events applied so far.
     @ObservationIgnored private var configEvents = 0

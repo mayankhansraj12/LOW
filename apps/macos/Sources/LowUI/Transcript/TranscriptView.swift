@@ -83,8 +83,43 @@ public struct TranscriptView: View {
     /// The viewport's height at the last sample: after a resize the scroll view puts its
     /// offset back in range itself.
     var sampledViewport: Double?
+    /// macOS 14's way: the AppKit scroll view SwiftUI draws the transcript in, which places
+    /// the view by its measured content where SwiftUI has no `ScrollPosition`.
+    weak var scrollView: NSScrollView?
 
     static let maxPasses = 3
+
+    /// Puts the view at the end of the content as the scroll view measures it now, at once;
+    /// false when there is no scroll view to place. A scroll to a row goes by the lazy
+    /// stack's estimate of where the row is, and the stack measures rows only as it lays
+    /// them out (a window that does not draw lays out little beyond the view), so it can
+    /// land short of the end; this goes by the measured height, and each pass after it
+    /// takes the view the rest of the way as rows below are measured.
+    ///
+    /// The scroll view takes the content's new height on the layout after the sample that
+    /// asked for this, so it is placed once more on the main queue's next turn, unless
+    /// something moved it in between (the user's scrolling is theirs).
+    func placeAtEnd() -> Bool {
+        guard let placed = placeAtEndNow() else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.scrollView?.contentView.bounds.origin.y == placed else { return }
+            _ = self.placeAtEndNow()
+        }
+        return true
+    }
+
+    /// `placeAtEnd`, now: where the view's top is afterwards, in the scroll view.
+    private func placeAtEndNow() -> CGFloat? {
+        guard let scrollView, let document = scrollView.documentView else { return nil }
+        let clip = scrollView.contentView
+        let end = max(0, document.frame.height - clip.bounds.height)
+        let y = document.isFlipped ? end : 0
+        if abs(clip.bounds.origin.y - y) > ScrollSample.epsilon / 2 {
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            scrollView.reflectScrolledClipView(clip)
+        }
+        return clip.bounds.origin.y
+    }
 
     /// How far the view's top is past the farthest it can scroll to, the content's end at
     /// the viewport's bottom; never past for content shorter than the viewport.
@@ -135,8 +170,9 @@ struct Glider {
 
 /// The scrolling column and the "Jump to latest" pill over it. On macOS 15 and later the
 /// end is the scroll view's bottom edge (`ScrollPosition`), which needs no row laid out, and
-/// the view glides there; on macOS 14 it is the last row, then the space under it once
-/// that row is laid out, and the view moves at once.
+/// the view glides there; on macOS 14 it is the end of the content as the AppKit scroll
+/// view under it measures it, placed again as rows below are measured, and the view moves
+/// at once.
 struct TranscriptScroll: View {
     let model: TranscriptModel
     var approvals: ApprovalsModel? = nil
@@ -154,9 +190,10 @@ struct TranscriptScroll: View {
         } else {
             TranscriptScroller(
                 model: model, approvals: approvals, position: BottomAnchored(), glider: nil,
-                place: nil
+                place: nil, placesByScrollView: true
             ) {
                 proxy, jump in
+                // Only where the scroll view could not be reached: by rows.
                 if jump, let last = model.rows.last?.id {
                     // The space under the last block is laid out only once that block is,
                     // so it is scrolled to on the next turn; that scroll goes by where the
@@ -280,13 +317,16 @@ private struct EdgeScroll: View {
 
 /// The scroll view, its samples and the pill; `toEnd` scrolls to the end at once, for a
 /// jump (`true`) or for another pass after one (`false`); `glider`, when there is one,
-/// glides instead; `place`, when there is one, puts the view's top at a measured offset.
+/// glides instead; `place`, when there is one, puts the view's top at a measured offset;
+/// `placesByScrollView` (macOS 14) places the view at the end through the AppKit scroll
+/// view, and `toEnd` runs only where that cannot be reached.
 private struct TranscriptScroller<Position: ViewModifier>: View {
     let model: TranscriptModel
     let approvals: ApprovalsModel?
     let position: Position
     let glider: Glider?
     let place: (@MainActor (_ y: Double) -> Void)?
+    var placesByScrollView = false
     let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
     @State private var tracker = ScrollTracker()
     /// The dip of a fade-through (1.7 #8): the column is hidden while the view moves.
@@ -301,6 +341,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         ScrollViewReader { proxy in
             ScrollView {
                 TranscriptColumn(model: model, approvals: approvals)
+                    .background(alignment: .top) {
+                        if placesByScrollView {
+                            ScrollViewProbe { tracker.scrollView = $0 }.frame(width: 0, height: 0)
+                        }
+                    }
                     .onGeometryChange(for: CGRect.self) { geometry in
                         geometry.frame(in: .scrollView)
                     } action: { frame in
@@ -470,9 +515,15 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     }
 
     /// A pass that places the view moves it only to where the end was measured, so each
-    /// new measure may take another; a scroll to a row is given `maxPasses`.
+    /// new measure may take another, until the view is at the end and the measure holds; a
+    /// scroll to a row is given `maxPasses`.
     private var morePasses: Bool {
-        place != nil || tracker.passes < ScrollTracker.maxPasses
+        place != nil || placesAtEnd || tracker.passes < ScrollTracker.maxPasses
+    }
+
+    /// macOS 14's way has its scroll view to place the view by.
+    private var placesAtEnd: Bool {
+        placesByScrollView && tracker.scrollView != nil
     }
 
     /// Another scroll to the end, at once. Where the view can be placed, it goes to the end
@@ -480,6 +531,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// could take the view back to the end after the user scrolled away. Else to the space
     /// under the last block.
     private func pass(_ proxy: ScrollViewProxy) {
+        if placesByScrollView, tracker.placeAtEnd() { return }
         guard let place, let sample = tracker.sample else {
             toEnd(proxy, false)
             return
@@ -514,7 +566,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         tracker.passes = 0
         tracker.followTarget = nil
         guard let glider, let sample = tracker.sample else {
-            toEnd(proxy, true)
+            if !(placesByScrollView && tracker.placeAtEnd()) { toEnd(proxy, true) }
             // Already at the end: nothing will move, so the glide is over.
             if let sample = tracker.sample, sample.distanceFromEnd <= ScrollSample.epsilon {
                 model.glideEnded()
@@ -629,6 +681,33 @@ private struct WindowProbe: NSViewRepresentable {
             // Not during the view update that moved it into the window.
             DispatchQueue.main.async { report?(now) }
         }
+    }
+}
+
+/// Finds the AppKit scroll view a view is drawn in, for macOS 14's way to the end: once on
+/// entering a window, and again if it moves.
+private struct ScrollViewProbe: NSViewRepresentable {
+    let found: @MainActor (NSScrollView?) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.found = found
+    }
+
+    final class Probe: NSView {
+        var found: (@MainActor (NSScrollView?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(window == nil ? nil : enclosingScrollView)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 

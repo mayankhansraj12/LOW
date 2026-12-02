@@ -16,12 +16,10 @@ import LowProtocol
 // During onboarding only the window comes forward.
 
 extension AppModel {
-    /// Models whose start has finished, so requests are served at once.
-    private static var serving: Set<ObjectIdentifier> = []
-
-    /// A request from another process, as it arrives.
+    /// A request from another process, as it arrives: served at once after the start has
+    /// finished, else kept until it has.
     func receiveExternal(_ request: ExternalRequest) {
-        guard Self.serving.contains(ObjectIdentifier(self)) else {
+        guard servingExternal else {
             pendingExternal.append(request)
             return
         }
@@ -30,7 +28,7 @@ extension AppModel {
 
     /// Serve the requests that arrived before the start finished (`pendingExternal`).
     func serveExternal() async {
-        Self.serving.insert(ObjectIdentifier(self))
+        servingExternal = true
         let pending = pendingExternal
         pendingExternal = []
         for request in pending { await serve(request) }
