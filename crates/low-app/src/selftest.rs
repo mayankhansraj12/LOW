@@ -115,6 +115,70 @@ pub fn attach_files() -> std::io::Result<Vec<std::path::PathBuf>> {
 }
 
 // ---------------------------------------------------------------------------------------
+// Sub-agents
+
+/// The agents case's selected sub-agent.
+pub const AGENTS_SELECTED: &str = "selftest-agent-2";
+
+/// A finished batch of three sub-agents in turn 1, each with its steps (so nothing is read
+/// from a log): one done, one failed, one stopped at its step limit.
+pub fn agents_batch() -> Vec<low_types::Event> {
+    use low_types::{AgentLimit, AgentNode, AgentStatus, AgentStep, AgentStepState, Event};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let node = |k: u32, title: &str, status, steps: u32| AgentNode {
+        status,
+        steps,
+        actions: steps,
+        tokens_in: 12_400 * u64::from(k),
+        tokens_out: 310,
+        cost_usd: Some(0.006),
+        started_ms: Some(now - 60_000),
+        ended_ms: Some(now - 20_000 + u64::from(k) * 1000),
+        max_steps: Some(25),
+        max_tokens: Some(300_000),
+        ..AgentNode::queued(format!("selftest-agent-{k}"), 1, title)
+    };
+    let mut out = vec![
+        Event::Agent(node(1, "Find where tokens are made", AgentStatus::Done, 3)),
+        Event::Agent(node(2, "Check the lexer tests", AgentStatus::Done, 3)),
+        Event::Agent(AgentNode {
+            error: Some("the provider limited requests".into()),
+            ..node(3, "Read the parser docs", AgentStatus::Failed, 3)
+        }),
+        Event::Agent(AgentNode {
+            limit: Some(AgentLimit::Steps(25)),
+            ..node(4, "Summarise the open issues", AgentStatus::Stopped, 3)
+        }),
+    ];
+    for k in 1..=4u32 {
+        for (j, title) in [
+            "glob tests/**/*.rs",
+            "read tests/lexer.rs:1-150",
+            "bash cargo test lexer",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            out.push(Event::AgentStep {
+                call: format!("selftest-agent-{k}"),
+                step: AgentStep {
+                    id: format!("s{j}"),
+                    title: title.into(),
+                    label: None,
+                    state: AgentStepState::Done,
+                    detail: Some("6 files".into()),
+                    at_ms: now - 50_000,
+                    elapsed_ms: Some(100),
+                },
+            });
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------
 // The scripted model
 
 /// How the scripted model answers one request: it reads for `read` (a progress chunk
@@ -893,6 +957,7 @@ impl Screens {
         let usage_up =
             model.route == Route::Usage && u.summary.is_some() && !u.loading && u.import.is_none();
         let downloads = model.models.downloads.len();
+        let agents_shown = model.inspector_shown() == Some(InspectorTab::Agents);
         match (case, step) {
             (
                 Case::Workspace
@@ -996,8 +1061,31 @@ impl Screens {
                 }
                 ready.then_some(true)
             }
-            // Until the Agents tab is drawn (PA-EGUI2), the workspace stands in.
-            (Case::Workspace | Case::Agents, _) => {
+            // A finished batch of three in the first session, the Agents tab open on it
+            // and its second sub-agent selected (plan-parallel-agents 6.5).
+            (Case::Agents, 1) => {
+                (shows_first && first_view == ViewMode::Rich).then_some(())?;
+                let view = shell.view(&first)?;
+                if view.state.agents.is_empty() {
+                    for e in agents_batch() {
+                        view.apply(&e);
+                    }
+                }
+                let agents = view.state.agents.clone();
+                shell
+                    .inspector(&first)?
+                    .agents
+                    .select(&agents, &format!("agent/{AGENTS_SELECTED}"));
+                shell.dispatch(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Agents)));
+                Some(false)
+            }
+            (Case::Agents, _) => {
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
+                (shows_first && first_view == ViewMode::Rich && agents_shown).then_some(true)
+            }
+            (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }

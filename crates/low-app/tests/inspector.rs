@@ -108,8 +108,18 @@ fn harness_sized(
     dt: f32,
     size: egui::Vec2,
 ) -> Harness<'static, Fx> {
+    harness_state(AppState::new(&snap, false), tab, dt, size)
+}
+
+/// [`harness_sized`] on a session state as it is.
+fn harness_state(
+    state: AppState,
+    tab: InspectorTab,
+    dt: f32,
+    size: egui::Vec2,
+) -> Harness<'static, Fx> {
     let fx = Fx {
-        state: AppState::new(&snap, false),
+        state,
         tab,
         ui: InspectorUi::default(),
         out: Vec::new(),
@@ -127,6 +137,8 @@ fn harness_sized(
                 input.review = f.model.review.of(&f.state.session.id);
                 input.review_mode = f.model.review.mode;
                 input.prefs = f.model.review.prefs;
+                // The fixtures' clock, so the Agents tab's times read as they were written.
+                input.now_ms = low_view::fixtures::NOW as u64 * 1000;
                 let mut out = Vec::new();
                 inspector(ui, &input, &mut f.ui, &mut out);
                 rewind::show(ui.ctx(), &f.state, &mut f.ui.rewind, &mut out);
@@ -2181,4 +2193,248 @@ fn the_context_tab_lists_the_files_in_context() {
             .iter()
             .any(|a| matches!(a, InspectorAction::Reveal(0)))
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// The Agents tab (plan-parallel-agents 4.3, 6.7)
+
+/// The agents screen's session (a batch of four in turn 6, one waiting for approval, and
+/// two finished sub-agents in turn 4) with the inspector on Agents.
+fn agents_harness() -> Harness<'static, Fx> {
+    let mut h = harness_state(
+        low_view::fixtures::agents_session(),
+        InspectorTab::Agents,
+        1.0 / 4.0,
+        vec2(400.0, 900.0),
+    );
+    h.run();
+    h
+}
+
+fn selected(h: &Harness<'_, Fx>) -> Option<String> {
+    h.state().ui.agents.selected().map(str::to_string)
+}
+
+fn tree_rows(h: &Harness<'_, Fx>) -> Vec<String> {
+    h.query_all_by_role(Role::TreeItem)
+        .map(|n| n.accesskit_node().label().unwrap_or_default())
+        .collect()
+}
+
+fn press(h: &mut Harness<'_, Fx>, key: Key) {
+    h.key_press(key);
+    h.run();
+}
+
+/// The tab is there in a session that has had a sub-agent, with the live dot said as
+/// "live"; in one without, the window's Agents shows Review until the user asks, and then
+/// the empty state.
+#[test]
+fn the_agents_tab_comes_with_sub_agents_or_when_asked() {
+    let mut h = harness_of(snapshot(vec![lexer()]), InspectorTab::Agents);
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Tab, "Agents").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::TabPanel, "Review")
+            .is_some()
+    );
+    h.state_mut().ui.agents.ask();
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Tab, "Agents").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::TabPanel, "Agents")
+            .is_some()
+    );
+    assert!(has_label(&h, "No sub-agents yet"));
+
+    let h = agents_harness();
+    let tab = h.get_by_role_and_label(Role::Tab, "Agents");
+    assert_eq!(tab.value().as_deref(), Some("live"));
+    assert_eq!(
+        h.query_all_by_role(Role::Tab).count(),
+        5,
+        "Review, Plan, Context, Model, Agents"
+    );
+    assert!(has_label(&h, "Fix flaky parser test"));
+}
+
+/// One Tab stop: the arrows move and open, Home and End jump, Enter opens and closes, all
+/// without the pointer (4.12).
+#[test]
+fn the_agents_tree_works_with_the_keyboard_alone() {
+    let mut h = agents_harness();
+    h.get_by_role_and_label(Role::Tree, "Sub-agents").focus();
+    h.run();
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(selected(&h).as_deref(), Some("turn/6"));
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::ArrowDown);
+    assert_eq!(selected(&h).as_deref(), Some("agent/toolu_02"));
+    assert!(!tree_rows(&h).contains(&"glob tests/**/*.rs".to_string()));
+    // Right opens it, then goes to its first step; Left goes back up, then closes it.
+    press(&mut h, Key::ArrowRight);
+    assert!(tree_rows(&h).contains(&"glob tests/**/*.rs".to_string()));
+    press(&mut h, Key::ArrowRight);
+    assert!(selected(&h).unwrap().starts_with("step/toolu_02/"));
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!(selected(&h).as_deref(), Some("agent/toolu_02"));
+    press(&mut h, Key::ArrowLeft);
+    assert!(!tree_rows(&h).contains(&"glob tests/**/*.rs".to_string()));
+    // End: the closed turn 4; Enter opens it.
+    press(&mut h, Key::End);
+    assert_eq!(selected(&h).as_deref(), Some("turn/4"));
+    let before = tree_rows(&h).len();
+    press(&mut h, Key::Enter);
+    assert_eq!(tree_rows(&h).len(), before + 2, "turn 4's two sub-agents");
+    press(&mut h, Key::Home);
+    assert_eq!(selected(&h).as_deref(), Some("turn/6"));
+    // Left on an open turn closes it.
+    press(&mut h, Key::ArrowLeft);
+    assert!(
+        !tree_rows(&h)
+            .iter()
+            .any(|r| r.contains("Find where tokens"))
+    );
+    // The selected row says so, and whether it is open.
+    let turn = h.get_by_role_and_label(Role::TreeItem, "Turn 6");
+    assert_eq!(turn.accesskit_node().is_selected(), Some(true));
+    assert_eq!(turn.accesskit_node().data().is_expanded(), Some(false));
+}
+
+/// S, C and L act on the selected sub-agent, as the foot's buttons do; "Review in chat"
+/// puts its request on the card.
+#[test]
+fn the_agents_keys_and_buttons_act_on_the_selected_sub_agent() {
+    let mut h = agents_harness();
+    let key = format!("agent/{}", low_view::fixtures::AGENTS_WAITING);
+    {
+        let f = h.state_mut();
+        f.ui.agents.select(&f.state.agents, &key);
+    }
+    h.run();
+    h.get_by_role_and_label(Role::Tree, "Sub-agents").focus();
+    h.run();
+    press(&mut h, Key::S);
+    press(&mut h, Key::C);
+    press(&mut h, Key::L);
+    let stop = Op::StopAgent {
+        call: low_view::fixtures::AGENTS_WAITING.into(),
+    };
+    assert_eq!(ops(&h), vec![stop.clone()]);
+    let out = h.state().out.clone();
+    assert!(
+        out.iter()
+            .any(|a| matches!(a, InspectorAction::ShowInChat(_)))
+    );
+    assert!(
+        out.iter()
+            .any(|a| matches!(a, InspectorAction::OpenLog(l) if l.ends_with(".jsonl")))
+    );
+    h.state_mut().out.clear();
+
+    click(&mut h, Role::Button, "Stop this sub-agent");
+    assert_eq!(ops(&h), vec![stop]);
+    click(&mut h, Role::Button, "Show in chat");
+    click(&mut h, Role::Button, "Review in chat");
+    let out = h.state().out.clone();
+    assert!(
+        out.iter()
+            .any(|a| matches!(a, InspectorAction::ShowInChat(_)))
+    );
+    assert!(out.iter().any(|a| matches!(
+        a,
+        InspectorAction::ShowRequest { request, .. }
+            if *request == low_types::RequestId(low_view::fixtures::AGENTS_REQUEST)
+    )));
+    // The detail is a group named by the row, with the facts so far.
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Sub-agent: Check the lexer tests")
+            .is_some()
+    );
+    assert!(has_label(&h, "So far"));
+}
+
+/// A finished sub-agent's steps are not in memory: opening it asks for them once, a
+/// skeleton holds their place, and they show once read; a log that is gone says so.
+#[test]
+fn a_finished_sub_agent_s_steps_are_read_from_its_log() {
+    let mut h = agents_harness();
+    let earlier: Vec<(String, Option<String>)> = h
+        .state()
+        .state
+        .agents
+        .of_turn(4)
+        .map(|e| (e.node.call.clone(), e.node.log.clone()))
+        .collect();
+    assert_eq!(earlier.len(), 2);
+    let (call, log) = earlier[0].clone();
+    {
+        let f = h.state_mut();
+        f.ui.agents
+            .select(&f.state.agents, &format!("agent/{call}"));
+    }
+    h.run();
+    h.run();
+    let asked: Vec<_> = h
+        .state()
+        .out
+        .iter()
+        .filter_map(|a| match a {
+            InspectorAction::ReadAgent { call, log } => Some((call.clone(), log.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, vec![(call.clone(), log)], "asked once");
+    // The shell read it (as `Shell::read_agent` does) and gave it to the tree.
+    let step = |id: &str, title: &str| low_types::AgentStep {
+        id: id.into(),
+        title: title.into(),
+        label: None,
+        state: low_types::AgentStepState::Done,
+        detail: Some("23 matches".into()),
+        at_ms: 1,
+        elapsed_ms: Some(100),
+    };
+    h.state_mut().state.agents.loaded(
+        &call,
+        Some(low_types::AgentTrace {
+            steps: vec![
+                step("a", "grep Token:: src"),
+                step("b", "read src/lexer.rs"),
+            ],
+            earlier: 0,
+        }),
+    );
+    h.run();
+    let rows = tree_rows(&h);
+    assert!(rows.contains(&"grep Token:: src".to_string()), "{rows:?}");
+    // The other one's log is gone.
+    let (other, _) = earlier[1].clone();
+    h.state_mut().state.agents.loaded(&other, None);
+    {
+        let f = h.state_mut();
+        f.ui.agents
+            .select(&f.state.agents, &format!("agent/{other}"));
+    }
+    h.run();
+    assert!(has_label(&h, low_view::words::AGENT_LOG_GONE));
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Open log")
+            .is_none()
+    );
+}
+
+/// Nothing in the tab asks for a frame (4.11): its glyphs are still pictures.
+#[test]
+fn the_agents_tab_goes_idle() {
+    let mut h = agents_harness();
+    let key = format!("agent/{}", low_view::fixtures::AGENTS_WAITING);
+    {
+        let f = h.state_mut();
+        f.ui.agents.select(&f.state.agents, &key);
+    }
+    h.run();
+    let frames = h.run();
+    assert!(frames <= 2, "settled after {frames} frames");
+    assert_eq!(root_repaint_delay(&h), Duration::MAX);
 }

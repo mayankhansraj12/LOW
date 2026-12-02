@@ -145,6 +145,26 @@ pub struct Shell {
     /// The first terminal view shown in this run may play the terminal's launch
     /// ([`Shell::allow_terminal_intro`]); cleared once one was built with it.
     terminal_intro: bool,
+    /// Finished sub-agents' steps read from their logs off the UI thread (the Agents tab's
+    /// `ReadAgent`): the session, the sub-agent's call, and its steps (`None`: its log is
+    /// gone).
+    traces: AgentTraces,
+}
+
+/// A finished sub-agent's steps, read from its log: the session, its call and its steps.
+type AgentTrace = (SessionId, String, Option<low_types::AgentTrace>);
+
+/// Where the reader threads send what they read, and where the frame loop takes it.
+struct AgentTraces {
+    tx: mpsc::Sender<AgentTrace>,
+    rx: mpsc::Receiver<AgentTrace>,
+}
+
+impl Default for AgentTraces {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        AgentTraces { tx, rx }
+    }
 }
 
 impl Shell {
@@ -191,6 +211,7 @@ impl Shell {
             storage_busy: Arc::default(),
             acks_forgetting: false,
             terminal_intro: false,
+            traces: AgentTraces::default(),
         }
     }
 
@@ -290,6 +311,11 @@ impl Shell {
 
     pub fn view(&mut self, id: &SessionId) -> Option<&mut SessionUi> {
         self.views.get_mut(id).map(|v| &mut v.ui)
+    }
+
+    /// What a session's inspector keeps (the self-test selects a sub-agent with it).
+    pub fn inspector(&mut self, id: &SessionId) -> Option<&mut InspectorUi> {
+        self.views.get_mut(id).map(|v| &mut v.inspector)
     }
 
     /// Sessions with a view (open and running).
@@ -633,7 +659,73 @@ impl Shell {
                         v.ui.context_file(ctx, cell, file, what);
                     }
                 }
+                InspectorAction::ReadAgent { call, log } => self.read_agent(id, call, log, ctx),
+                // "Review in chat": the request goes on the card, the transcript to it.
+                InspectorAction::ShowRequest { request, cell } => {
+                    if let Some(v) = self.views.get_mut(id) {
+                        v.ui.state.show_pending(request);
+                        if let Some(cell) = cell {
+                            v.ui.reveal(cell);
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                // In a narrow window the inspector is a drawer over the chat: it closes
+                // first.
+                InspectorAction::ShowInChat(cell) => {
+                    if self.model.layout.drawer == Some(Pane::Inspector) {
+                        self.apply(AppAction::Ui(UiAction::CloseDrawer), ctx);
+                    }
+                    if let Some(v) = self.views.get_mut(id) {
+                        v.ui.reveal(cell);
+                        ctx.request_repaint();
+                    }
+                }
+                InspectorAction::OpenLog(path) => {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!("file://{path}")));
+                }
+                InspectorAction::RevealLog(path) => {
+                    if let Some(dir) = std::path::Path::new(&path).parent() {
+                        ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+                    }
+                }
             }
+        }
+    }
+
+    /// Read a finished sub-agent's steps from its log on a thread of its own, as the
+    /// bridge's `session.agent` reads them; they reach the session's tree on a later frame.
+    /// Without a log, or with one that is gone, the tree says its steps are not shown.
+    fn read_agent(
+        &mut self,
+        id: &SessionId,
+        call: String,
+        log: Option<String>,
+        ctx: &egui::Context,
+    ) {
+        let Some(v) = self.views.get_mut(id) else {
+            return;
+        };
+        let Some(log) = log else {
+            v.ui.state.agents.loaded(&call, None);
+            v.ui.state.generation += 1;
+            return;
+        };
+        if let Some(e) = v.ui.state.agents.get_mut(&call) {
+            e.trace = low_view::agents::Trace::Asked;
+        }
+        let tx = self.traces.tx.clone();
+        let waker = self.bus.waker().clone();
+        let id = id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("low-agent-steps".into())
+            .spawn(move || {
+                let trace = low_core::subagent::read_trace(std::path::Path::new(&log)).ok();
+                let _ = tx.send((id, call, trace));
+                waker.now();
+            });
+        if spawned.is_err() {
+            ctx.request_repaint();
         }
     }
 
@@ -706,6 +798,26 @@ impl Shell {
                 Inbound::Action(a) => self.apply(a, ctx),
                 Inbound::Opened(v) => self.opened(*v, ctx),
             }
+        }
+        // Sub-agents' steps read from their logs.
+        while let Ok((id, call, trace)) = self.traces.rx.try_recv() {
+            if let Some(v) = self.views.get_mut(&id) {
+                v.ui.state.agents.loaded(&call, trace);
+                v.ui.state.generation += 1;
+                ctx.request_repaint();
+            }
+        }
+        // Whether sub-agents are offered to each session's model: the Agents tab's empty
+        // state says why when they are not (plan-parallel-agents 4.9).
+        let agents = self.exec.host().config().agents.clone();
+        for v in self.views.values_mut() {
+            v.inspector.agents.off = if !agents.enabled {
+                Some(crate::ui::inspector::AgentsOff::Off)
+            } else if crate::ui::inspector::is_local(&v.ui.state.model) && !agents.local {
+                Some(crate::ui::inspector::AgentsOff::Model)
+            } else {
+                None
+            };
         }
         let mut titled = Vec::new();
         let mut facts = Vec::new();

@@ -39,6 +39,8 @@ struct App {
     cache: UiCache,
     session: Option<(SessionUi, InspectorUi, Option<TerminalView>)>,
     actions: Vec<InspectorAction>,
+    /// What the frame returns goes through the reducer, as the shell does it.
+    reduces: bool,
 }
 
 fn snapshot(state: &AppState) -> Snapshot {
@@ -109,7 +111,13 @@ fn terminal_view(state: AppState) -> TerminalView {
 }
 
 fn harness(screen: Screen) -> Harness<'static, App> {
-    let st = fixtures::screen(screen);
+    harness_set(screen, |_| {})
+}
+
+/// [`harness`], after `set` changed the model (before the first frame).
+fn harness_set(screen: Screen, set: impl FnOnce(&mut AppModel)) -> Harness<'static, App> {
+    let mut st = fixtures::screen(screen);
+    set(&mut st.model);
     // The terminal view, while the session shows in it (as the shell keeps one).
     let terminal = st
         .model
@@ -129,6 +137,7 @@ fn harness(screen: Screen) -> Harness<'static, App> {
             (ui, InspectorUi::default(), term)
         }),
         actions: Vec::new(),
+        reduces: false,
     };
     let mut h = Harness::builder()
         // The window the mockup draws.
@@ -144,6 +153,7 @@ fn harness(screen: Screen) -> Harness<'static, App> {
                     cache,
                     session,
                     actions,
+                    reduces,
                 } = app;
                 let on = session.as_mut().map(|(view, inspector, term)| OnScreen {
                     view,
@@ -152,7 +162,12 @@ fn harness(screen: Screen) -> Harness<'static, App> {
                     actions,
                     server_log: None,
                 });
-                let _ = low_app::ui::frame(ui, model, cache, on);
+                let acts = low_app::ui::frame(ui, model, cache, on);
+                if *reduces {
+                    for a in acts {
+                        let _ = low_view::app::reduce(model, AppAction::Ui(a));
+                    }
+                }
                 low_app::ui::end_frame(ui.ctx());
             },
             app,
@@ -247,6 +262,8 @@ fn walk<'t, N: NodeT<'t> + 't>(n: &N, depth: usize, out: &mut Vec<String>) {
     if a.is_hidden() {
         return;
     }
+    // A row of a tree (the Agents tab's) holds its children: a sub-agent's steps.
+    let tree_item = a.role() == Role::TreeItem;
     let below = match listed(n) {
         Some((role, name)) => {
             out.push(format!("{}{role} {name}", "  ".repeat(depth)));
@@ -261,7 +278,7 @@ fn walk<'t, N: NodeT<'t> + 't>(n: &N, depth: usize, out: &mut Vec<String>) {
                 }
                 return;
             }
-            if !nests(role) {
+            if !nests(role) && !tree_item {
                 return;
             }
             depth + 1
@@ -403,6 +420,106 @@ fn the_plan_tab_outline() {
         "the Plan tab differs from outline-plan.txt at {}\n--- the app's\n{got}",
         first_difference(&want, &got)
     );
+}
+
+/// The agents screen (plan-parallel-agents 4.12): the `tab-panel Agents` subtree, with the
+/// sub-agent that waits selected and open, equals `outline-agents.txt`.
+#[test]
+fn the_agents_tab_outline() {
+    if skipped("agents") {
+        return;
+    }
+    let mut h = harness(Screen::Agents);
+    {
+        let App { session, .. } = h.state_mut();
+        let (view, inspector, _) = session.as_mut().expect("a session");
+        let key = format!("agent/{}", fixtures::AGENTS_WAITING);
+        inspector.agents.select(&view.state.agents, &key);
+    }
+    h.run_ok();
+    let panel = h
+        .root()
+        .children_recursive()
+        .find(|n| {
+            n.accesskit_node().role() == Role::TabPanel
+                && n.accesskit_node().label().as_deref() == Some("Agents")
+        })
+        .expect("the Agents tab panel");
+    let mut out = Vec::new();
+    walk(&panel, 0, &mut out);
+    let got = out.join("\n");
+    if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
+        eprintln!("--- agents (egui)\n{got}\n");
+    }
+    let lines = outline::parse(&fixture("agents")).expect("outline-agents.txt");
+    let want = outline::for_platform(&lines, Platform::Egui);
+    assert!(
+        want == got,
+        "the Agents tab differs from outline-agents.txt at {}\n--- the app's\n{got}",
+        first_difference(&want, &got)
+    );
+}
+
+/// Show agents (⇧⌘G, Ctrl+Shift+G) in a session without sub-agents: the Agents tab and its
+/// empty state; again, the inspector closes (the Review chip's rule); again, it opens on
+/// Agents. A window that remembers Agents shows Review in a session without the tab, and
+/// the chord then shows the tab rather than closing the inspector.
+#[test]
+fn show_agents_opens_the_tab_and_a_second_time_closes_the_inspector() {
+    use low_view::app::InspectorTab;
+    let chord = |h: &mut Harness<'static, App>| {
+        h.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::G,
+        );
+        h.run_ok();
+    };
+    let panel = |h: &Harness<'static, App>, name: &str| {
+        h.root().children_recursive().any(|n| {
+            n.accesskit_node().role() == Role::TabPanel
+                && n.accesskit_node().label().as_deref() == Some(name)
+        })
+    };
+    let mut h = harness(Screen::Workspace);
+    h.state_mut().reduces = true;
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Review)
+    );
+    chord(&mut h);
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents)
+    );
+    assert!(panel(&h, "Agents"));
+    assert!(
+        h.root()
+            .children_recursive()
+            .any(|n| name_of(&n) == "No sub-agents yet")
+    );
+    chord(&mut h);
+    assert_eq!(h.state().model.inspector_shown(), None);
+    chord(&mut h);
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents)
+    );
+
+    // The window remembers Agents; this session has none and nobody asked.
+    let mut h = harness_set(Screen::Workspace, |m| {
+        let _ = low_view::app::reduce(
+            m,
+            AppAction::Ui(UiAction::InspectorTab(InspectorTab::Agents)),
+        );
+    });
+    h.state_mut().reduces = true;
+    assert!(panel(&h, "Review"), "Review stands in");
+    chord(&mut h);
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents)
+    );
+    assert!(panel(&h, "Agents"));
 }
 
 /// The workspace screen's Review tab panel equals `outline-review.txt` (the design pass,
@@ -610,4 +727,56 @@ fn the_frame_gives_review_its_kept_hunks_and_mode() {
     h.run_ok();
     assert!(conversation(&h), "Esc or the toggle brings the chat back");
     assert!(panel_w(&h) < 900.0);
+}
+
+/// "Show in Agents" and the approval card's "From the sub-agent" line show the Agents tab
+/// with that sub-agent selected.
+#[test]
+fn show_in_agents_selects_the_sub_agent() {
+    use egui_kittest::kittest::Queryable;
+    use low_view::app::InspectorTab;
+    let selected = |h: &Harness<'static, App>| {
+        h.state()
+            .session
+            .as_ref()
+            .and_then(|(_, i, _)| i.agents.selected().map(str::to_string))
+    };
+    let mut h = harness_set(Screen::Agents, |m| {
+        let _ = low_view::app::reduce(
+            m,
+            AppAction::Ui(UiAction::InspectorTab(InspectorTab::Review)),
+        );
+    });
+    h.state_mut().reduces = true;
+    assert_eq!(selected(&h), None);
+    h.get_by_label("From the sub-agent: Check the lexer tests")
+        .click();
+    h.run_ok();
+    assert_eq!(
+        h.state().model.inspector_shown(),
+        Some(InspectorTab::Agents)
+    );
+    let waiting = format!("agent/{}", fixtures::AGENTS_WAITING);
+    assert_eq!(selected(&h).as_deref(), Some(waiting.as_str()));
+
+    // A finished sub-agent's report card in the transcript.
+    h.get_by_label("2 sub-agents").click();
+    h.run_ok();
+    h.get_by_label("Sub-agent: List the crates").click();
+    h.run_ok();
+    h.get_by_role_and_label(Role::Button, "Show in Agents")
+        .click();
+    h.run_ok();
+    let key = selected(&h).expect("a sub-agent selected");
+    let call = key.strip_prefix("agent/").expect("a sub-agent's row");
+    let (view, _, _) = h.state().session.as_ref().unwrap();
+    assert_eq!(
+        view.state.agents.get(call).unwrap().node.title,
+        "List the crates"
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Sub-agent: List the crates")
+            .is_some(),
+        "its detail"
+    );
 }

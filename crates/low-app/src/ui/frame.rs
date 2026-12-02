@@ -68,9 +68,9 @@ fn inspector_tab(t: InspectorTab) -> inspector::InspectorTab {
         InspectorTab::Plan => inspector::InspectorTab::Plan,
         InspectorTab::Context => inspector::InspectorTab::Context,
         InspectorTab::Model => inspector::InspectorTab::Model,
-        // Until the inspector draws the Agents tab (PA-EGUI2), Review stands in, as it does
-        // for a window that remembers Agents in a session without sub-agents.
-        InspectorTab::Agents => inspector::InspectorTab::Review,
+        // In a session without the tab the inspector shows Review in its place
+        // (`InspectorUi::shown_tab`).
+        InspectorTab::Agents => inspector::InspectorTab::Agents,
     }
 }
 
@@ -81,6 +81,7 @@ pub fn model_tab(t: inspector::InspectorTab) -> InspectorTab {
         inspector::InspectorTab::Plan => InspectorTab::Plan,
         inspector::InspectorTab::Context => InspectorTab::Context,
         inspector::InspectorTab::Model => InspectorTab::Model,
+        inspector::InspectorTab::Agents => InspectorTab::Agents,
     }
 }
 
@@ -221,6 +222,25 @@ pub fn shortcuts(ctx: &Context, model: &AppModel, cache: &mut UiCache) -> Vec<Ui
     out
 }
 
+/// "Show agents" (`view.agents`: ⇧⌘G, Ctrl+Shift+G, `/agents`): the Agents tab, or the
+/// inspector closed when it shows it already (the Review chip's rule, 6.1.2). Asking
+/// gives a session without sub-agents the tab (its empty state); where the window
+/// remembered Agents and Review stands in for it, asking shows it rather than closing.
+pub fn show_agents(model: &AppModel, session: Option<&mut OnScreen<'_>>) -> UiAction {
+    let shown = model.inspector_shown();
+    if let Some(s) = session {
+        let standing_in =
+            shown == Some(InspectorTab::Agents) && !s.inspector.agents.has_tab(&s.view.state);
+        if shown != Some(InspectorTab::Agents) || standing_in {
+            s.inspector.agents.ask();
+        }
+        if standing_in {
+            return UiAction::ShowInspector(InspectorTab::Agents);
+        }
+    }
+    UiAction::ShowAgents
+}
+
 /// Esc, when no floating surface took it: the newest toast, then a drawer, then a route
 /// other than the workspace. Otherwise it is left for the session.
 fn escape(ctx: &Context, model: &AppModel, search_had_focus: bool, out: &mut Vec<UiAction>) {
@@ -259,18 +279,29 @@ pub fn frame(
 ) -> Vec<UiAction> {
     let mut out = Vec::new();
     let ctx = ui.ctx().clone();
+    let mut session = session;
+    // The window's tab, followed each frame for the session on screen: the Agents tab
+    // comes to a session when the user asks for it.
+    if let Some(s) = session.as_mut() {
+        s.inspector
+            .follow_tab(ctx.cumulative_pass_nr(), model.inspector_shown());
+    }
     if !matches!(model.route, Route::Onboarding(_)) {
         // The palette's and the switcher's keys first: they also close them.
         palette::keys(&ctx, model, &mut out);
         switcher::keys(&ctx, model, &mut out);
         out.extend(shortcuts(&ctx, model, cache));
+        if ctx.memory(|m| m.top_modal_layer().is_none()) {
+            for _ in palette::take_chords(&ctx, model, low_view::keymap::Action::ShowAgents) {
+                out.push(show_agents(model, session.as_mut()));
+            }
+        }
         // The modal layer (4.3), drawn before the workspace so it takes Esc, Enter and the
         // arrows while it is open.
         palette::palette(ui, model, cache, &mut out);
         switcher::switcher(ui, model, cache, &mut out);
     }
     toasts::show(ui, model, cache, &mut out);
-    let mut session = session;
     if model.route == Route::Workspace {
         pane_keys(&ctx, model, cache, session.as_mut());
     }
@@ -732,6 +763,10 @@ fn inspector_body(
     if let Some(s) = session {
         let mut input =
             InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
+        // The clock the sidebar's times are read at: a still screen keeps its words.
+        if model.clock.unix > 0 {
+            input.now_ms = model.clock.unix as u64 * 1000;
+        }
         // What the user noted in Review (kept hunks, comment drafts) and review mode.
         input.review = model.review.of(&s.view.state.session.id);
         input.review_mode = model.review.mode;
@@ -767,13 +802,23 @@ fn inspector_body(
             format!("{done} of {all}"),
         );
     }
-    let tabs = [
+    let mut tabs = vec![
         changes,
         plan,
         Tab::new("Context").icon(Icon::Context),
         Tab::new("Model").icon(Icon::Chip),
     ];
-    let mut i = InspectorTab::ALL
+    let list: &[InspectorTab] = if facts.has_agents {
+        tabs.push(
+            Tab::new(names::AGENTS)
+                .icon(Icon::Agents)
+                .dot(facts.agents.live() > 0),
+        );
+        &InspectorTab::WITH_AGENTS
+    } else {
+        &InspectorTab::ALL
+    };
+    let mut i = list
         .iter()
         .position(|x| *x == model.layout.inspector.tab)
         .unwrap_or(0);
@@ -782,12 +827,13 @@ fn inspector_body(
         Tabs::new(names::INSPECTOR, &mut i, tabs)
             .id(inspector::tabs_id())
             .header_band()
-            .icons_only(narrow),
+            .icons_only(narrow)
+            .icons_when_cramped(),
     );
     if r.changed() {
-        out.push(UiAction::InspectorTab(InspectorTab::ALL[i]));
+        out.push(UiAction::InspectorTab(list[i]));
     }
-    let label = ["Review", "Plan", "Context", "Model"][i.min(3)];
+    let label = ["Review", "Plan", "Context", "Model", names::AGENTS][i.min(4)];
     Tabs::panel(ui, label, |_| {});
 }
 
@@ -920,6 +966,9 @@ fn chat_area(
                                 SessionRequest::Rewind { to, text } => {
                                     s.inspector.open_rewind(to, &text)
                                 }
+                                SessionRequest::Ui(UiAction::ShowAgents) => {
+                                    out.push(show_agents(model, Some(&mut *s)))
+                                }
                                 SessionRequest::Ui(a) => out.push(a),
                                 SessionRequest::Toast(text) => {
                                     s.actions.push(InspectorAction::Toast(text))
@@ -932,6 +981,14 @@ fn chat_area(
                                     at: item,
                                 }),
                             }
+                        }
+                        // "Show in Agents" (a row's menu, a report's foot, the approval
+                        // card's from-line): the tab comes with the sub-agent selected.
+                        if let Some(call) = s.view.take_agent_shown() {
+                            s.inspector.agents.ask();
+                            s.inspector
+                                .agents
+                                .select(&s.view.state.agents, &format!("agent/{call}"));
                         }
                     }
                 }

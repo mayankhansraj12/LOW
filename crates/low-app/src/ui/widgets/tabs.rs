@@ -21,6 +21,9 @@ pub struct Tab<'a> {
     /// The badge as a screen reader says it: "2 files", "3 of 5" (ui-spec.md 8.3).
     pub spoken: Option<Cow<'a, str>>,
     pub enabled: bool,
+    /// A 6 pt `accent` dot 6 after the label (or the badge): something in the tab is live
+    /// (the Agents tab, plan-parallel-agents 4.3).
+    pub dot: bool,
 }
 
 impl<'a> Tab<'a> {
@@ -31,6 +34,7 @@ impl<'a> Tab<'a> {
             badge: None,
             spoken: None,
             enabled: true,
+            dot: false,
         }
     }
 
@@ -57,7 +61,19 @@ impl<'a> Tab<'a> {
         self.enabled = enabled;
         self
     }
+
+    /// The live dot, said as "live" when the tab has no badge of its own.
+    pub fn dot(mut self, on: bool) -> Self {
+        self.dot = on;
+        if on && self.spoken.is_none() {
+            self.spoken = Some(Cow::Borrowed(LIVE));
+        }
+        self
+    }
 }
+
+/// The value of a tab with the live dot.
+pub const LIVE: &str = "live";
 
 impl<'a> From<&'a str> for Tab<'a> {
     fn from(s: &'a str) -> Self {
@@ -78,6 +94,8 @@ pub struct Tabs<'a> {
     tabs: Vec<Tab<'a>>,
     band: bool,
     icons_only: bool,
+    /// Icons only as well when the labels with their badges do not fit the width.
+    fit: bool,
     preview: Option<Preview>,
     /// The tab bar's own id, for focusing it from outside (F6).
     id: Option<egui::Id>,
@@ -95,6 +113,7 @@ impl<'a> Tabs<'a> {
             tabs: tabs.into_iter().map(Into::into).collect(),
             band: false,
             icons_only: false,
+            fit: false,
             preview: None,
             id: None,
         }
@@ -115,6 +134,13 @@ impl<'a> Tabs<'a> {
     /// Icons only, each with its label as tooltip and name (an inspector narrower than 340).
     pub fn icons_only(mut self, on: bool) -> Self {
         self.icons_only = on;
+        self
+    }
+
+    /// Show icons only, too, when the labels with their badges and dots do not fit the
+    /// bar (the inspector's five tabs at a larger text size, plan-parallel-agents 4.3).
+    pub fn icons_when_cramped(mut self) -> Self {
+        self.fit = true;
         self
     }
 
@@ -164,23 +190,31 @@ impl Widget for Tabs<'_> {
         let between = t.space.sp16;
         let badge_gap = t.space.sp6;
         let icon = t.size.fixed.icon;
-        let widths: Vec<f32> = self
+        let dot = t.space.sp6;
+        let labelled: Vec<f32> = self
             .tabs
             .iter()
             .map(|tab| {
-                if self.icons_only {
-                    return t.size.fixed.hit_min.max(icon);
-                }
                 let mut w = look.text_width(ui.ctx(), &tab.label, Type::UiMedium);
                 if let Some(b) = &tab.badge {
                     w += badge_gap + b.size(&look, ui).x;
                 }
+                if tab.dot {
+                    w += badge_gap + dot;
+                }
                 w
             })
             .collect();
-        let natural = 2.0 * side
-            + widths.iter().sum::<f32>()
-            + between * (widths.len() as f32 - 1.0).max(0.0);
+        let span = |widths: &[f32]| {
+            2.0 * side + widths.iter().sum::<f32>() + between * (widths.len() as f32 - 1.0).max(0.0)
+        };
+        let icons_only = self.icons_only || (self.fit && span(&labelled) > ui.available_width());
+        let widths: Vec<f32> = if icons_only {
+            vec![t.size.fixed.hit_min.max(icon); self.tabs.len()]
+        } else {
+            labelled
+        };
+        let natural = span(&widths);
         let w = natural.max(ui.available_width());
         let any_enabled = ui.is_enabled() && self.tabs.iter().any(|t| t.enabled);
         let (rect, mut resp) = allocate(ui, vec2(w, h), sense(any_enabled), self.id);
@@ -249,7 +283,7 @@ impl Widget for Tabs<'_> {
             });
             ui.ctx()
                 .accesskit_node_builder(tr.id, |n| n.set_selected(selected));
-            if self.icons_only {
+            if icons_only {
                 tooltip::show(&tr, &tab.label, None);
             }
             placed.push((r, tr.hovered() && on));
@@ -277,11 +311,15 @@ impl Widget for Tabs<'_> {
                 let cy = r.center().y;
                 let mut content =
                     Rect::from_center_size(r.center(), vec2(r.width(), look.line(Type::UiMedium)));
-                if self.icons_only {
+                if icons_only {
                     if let Some(ic) = tab.icon {
                         icons::paint(&p, ic, r.center(), icon, ink);
                     }
                     content = Rect::from_center_size(r.center(), vec2(icon, icon));
+                    if tab.dot {
+                        let at = r.center() + vec2(icon / 2.0, -icon / 2.0);
+                        p.circle_filled(at, dot / 2.0, c.accent);
+                    }
                 } else {
                     let g = look.layout(
                         ui.ctx(),
@@ -299,6 +337,13 @@ impl Widget for Tabs<'_> {
                             bs,
                         );
                         b.paint(&look, ui, &p, br);
+                    }
+                    if tab.dot {
+                        let mut x = gx + g.size().x + badge_gap;
+                        if let Some(b) = &tab.badge {
+                            x += b.size(&look, ui).x + badge_gap;
+                        }
+                        p.circle_filled(pos2(x + dot / 2.0, cy), dot / 2.0, c.accent);
                     }
                 }
                 if selected {

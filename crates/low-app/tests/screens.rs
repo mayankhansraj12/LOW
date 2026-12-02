@@ -694,3 +694,91 @@ fn the_live_search_is_drawn_to_png() {
     }
     LIGHT.store(false, Ordering::Relaxed);
 }
+
+/// Select a row of the Agents tab (and open what holds it), then let the frames settle.
+fn select_agent(h: &mut Harness<'static, App>, key: &str) {
+    if let Some((view, inspector, _)) = h.state_mut().session.as_mut() {
+        inspector.agents.select(&view.state.agents, key);
+    }
+    for _ in 0..10 {
+        h.step();
+    }
+    h.run_ok();
+}
+
+/// The Agents tab (plan-parallel-agents 4.3; the mockup's section 5), in dark and light
+/// (`light-`): `agents` (the batch live, the sub-agent that waits selected),
+/// `agents-history` (the turn over: a done, a failed, a stopped one, the first selected),
+/// `agents-step` (a step of it selected) and `agents-empty` (asked for in a session with
+/// none).
+#[test]
+#[ignore = "draws the Agents tab's captures: needs a GPU, writes PNGs (see the header)"]
+fn the_agents_tab_is_drawn_to_png() {
+    use low_types::{AgentLimit, AgentStatus};
+    for light in [false, true] {
+        LIGHT.store(light, Ordering::Relaxed);
+        let prefix = if light { "light-" } else { "" };
+        let mut h = harness(Screen::Agents, |_| {});
+        select_agent(&mut h, &format!("agent/{}", fixtures::AGENTS_WAITING));
+        write(&mut h, &format!("{prefix}agents"));
+
+        // The turn ended: every sub-agent of it ended too.
+        let ended = |s: &mut AppState| {
+            let now = fixtures::NOW as u64 * 1000;
+            let nodes: Vec<_> = s.agents.iter().map(|e| e.node.clone()).collect();
+            for mut n in nodes.into_iter().filter(|n| n.turn == 6) {
+                n.ended_ms = Some(now);
+                n.started_ms = n.started_ms.or(Some(now - 30_000));
+                n.phase = None;
+                n.pending.clear();
+                match n.call.as_str() {
+                    "toolu_01" => n.status = AgentStatus::Done,
+                    "toolu_02" => {
+                        n.status = AgentStatus::Failed;
+                        n.error = Some("the provider limited requests".into());
+                    }
+                    "toolu_03" => {
+                        n.status = AgentStatus::Stopped;
+                        n.limit = Some(AgentLimit::Steps(25));
+                    }
+                    _ => {
+                        n.status = AgentStatus::Stopped;
+                        n.started_ms = None;
+                        n.limit = Some(AgentLimit::TurnTokens(1_000_000));
+                    }
+                }
+                s.agents.put(n);
+            }
+            s.busy = false;
+            s.pending.clear();
+        };
+        let mut h = harness_with(Screen::Agents, |_| {}, ended);
+        select_agent(&mut h, "agent/toolu_01");
+        write(&mut h, &format!("{prefix}agents-history"));
+        let mut h = harness_with(Screen::Agents, |_| {}, ended);
+        select_agent(&mut h, "agent/toolu_02");
+        let step = h
+            .state()
+            .session
+            .as_ref()
+            .and_then(|(v, _, _)| v.state.agents.get("toolu_02"))
+            .and_then(|e| e.steps.first())
+            .map(|s| s.id.clone())
+            .expect("a step");
+        select_agent(&mut h, &format!("step/toolu_02/{step}"));
+        write(&mut h, &format!("{prefix}agents-step"));
+
+        let mut h = harness(Screen::Workspace, |m| {
+            let _ = low_view::app::reduce(m, AppAction::Ui(UiAction::ShowAgents));
+        });
+        if let Some((_, inspector, _)) = h.state_mut().session.as_mut() {
+            inspector.agents.ask();
+        }
+        for _ in 0..10 {
+            h.step();
+        }
+        h.run_ok();
+        write(&mut h, &format!("{prefix}agents-empty"));
+    }
+    LIGHT.store(false, Ordering::Relaxed);
+}

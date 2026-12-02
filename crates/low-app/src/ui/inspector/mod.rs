@@ -1,6 +1,7 @@
 //! The inspector (ui-spec.md 6.1.5): what the session did and what it runs on, in four tabs,
 //! Review (was Changes, D18), Plan, Context and Model, with the revert prompts (6.9) and the rewind dialog
-//! (6.10).
+//! (6.10); a fifth, Agents (6.1.6), in a session that has had a sub-agent or when the user
+//! asks for it.
 //!
 //! [`inspector`] draws the pane's contents, the tab bar and the tab shown, from the
 //! session's state ([`InspectorInput`]). It never changes the session: what the user did
@@ -14,6 +15,7 @@
 //! ([`InspectorUi::open_rewind`]), so it has its own entry point, [`rewind::show`], which the
 //! shell calls every frame whether the pane is open or not.
 
+pub mod agents;
 pub mod changes;
 pub mod context;
 pub mod model;
@@ -21,6 +23,7 @@ pub mod plan;
 pub mod revert;
 pub mod rewind;
 
+pub use agents::{AgentsOff, AgentsUi};
 pub use changes::{ChangesUi, FileVersion};
 pub use model::{MemoryView, ServerInfo, ServerMemory, ServerState, memory_view};
 pub use plan::PlanUi;
@@ -36,7 +39,7 @@ use egui::{
     Color32, Context, Key, KeyboardShortcut, Modifiers, Rect, Response, Role, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use low_types::{ItemId, Op, TodoStatus};
+use low_types::{ItemId, Op, RequestId, TodoStatus};
 use low_view::AppState;
 use low_view::app::review::{ReviewAction, ReviewPrefs, SessionReview};
 use low_view::app::{ModelsAction, UiAction};
@@ -53,7 +56,7 @@ pub fn take_changes_key(ctx: &Context) -> bool {
     ctx.input_mut(|i| i.consume_shortcut(&CHANGES_KEY))
 }
 
-/// The inspector's four tabs.
+/// The inspector's tabs: the four every session has, and Agents.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InspectorTab {
     #[default]
@@ -61,14 +64,26 @@ pub enum InspectorTab {
     Plan,
     Context,
     Model,
+    /// The session's sub-agents (6.1.6): there in a session that has had one, or when the
+    /// user asked for it; a window that remembers it shows Review in another session.
+    Agents,
 }
 
 impl InspectorTab {
+    /// The tabs every session has.
     pub const ALL: [InspectorTab; 4] = [
         InspectorTab::Review,
         InspectorTab::Plan,
         InspectorTab::Context,
         InspectorTab::Model,
+    ];
+    /// Every tab, for a session with sub-agents: Agents is last, so no tab moves.
+    pub const WITH_AGENTS: [InspectorTab; 5] = [
+        InspectorTab::Review,
+        InspectorTab::Plan,
+        InspectorTab::Context,
+        InspectorTab::Model,
+        InspectorTab::Agents,
     ];
 
     /// Its name, which its tab panel has too (ui-spec.md 8.3).
@@ -78,6 +93,7 @@ impl InspectorTab {
             InspectorTab::Plan => names::PLAN,
             InspectorTab::Context => names::CONTEXT,
             InspectorTab::Model => names::MODEL,
+            InspectorTab::Agents => names::AGENTS,
         }
     }
 
@@ -88,11 +104,15 @@ impl InspectorTab {
             InspectorTab::Plan => Icon::Plan,
             InspectorTab::Context => Icon::Context,
             InspectorTab::Model => Icon::Chip,
+            InspectorTab::Agents => Icon::Agents,
         }
     }
 
     fn index(self) -> usize {
-        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+        Self::WITH_AGENTS
+            .iter()
+            .position(|t| *t == self)
+            .unwrap_or(0)
     }
 }
 
@@ -132,6 +152,9 @@ pub struct InspectorInput<'a> {
     /// The Context tab's attached files (plan-attachments 7.12), as the session view keeps
     /// them; `None`: none.
     pub files: Option<&'a context::ContextFiles>,
+    /// Now, in Unix ms: the Agents tab's times ("0:42") are read at it. The shell gives the
+    /// clock it draws the sidebar's times with, so a still screen keeps its words.
+    pub now_ms: u64,
 }
 
 impl<'a> InspectorInput<'a> {
@@ -152,6 +175,9 @@ impl<'a> InspectorInput<'a> {
             review_mode: false,
             prefs: ReviewPrefs::default(),
             files: None,
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
         }
     }
 }
@@ -199,6 +225,24 @@ pub enum InspectorAction {
         file: usize,
         what: context::FileAct,
     },
+    /// A finished sub-agent's steps are not in memory: read them from its log off the UI
+    /// thread (`session.agent`'s reading, here in process), and give them to the session's
+    /// [`low_view::agents::AgentTree::loaded`]. `log` is `None` when it has none.
+    ReadAgent { call: String, log: Option<String> },
+    /// "Review in chat": this request goes on the card, and the transcript scrolls to the
+    /// sub-agent's step (`cell`, when known).
+    ShowRequest {
+        request: RequestId,
+        cell: Option<usize>,
+    },
+    /// "Show in chat": the transcript scrolls to the sub-agent's step; in a narrow window
+    /// the inspector's drawer closes first.
+    ShowInChat(usize),
+    /// "Open log": the sub-agent's log file, with the system's program for it.
+    OpenLog(String),
+    /// "Reveal in Finder" (the file manager's name elsewhere): the folder that holds the
+    /// log.
+    RevealLog(String),
 }
 
 /// What the inspector keeps between frames for one session.
@@ -206,6 +250,7 @@ pub enum InspectorAction {
 pub struct InspectorUi {
     pub changes: ChangesUi,
     pub plan: PlanUi,
+    pub agents: AgentsUi,
     pub rewind: RewindDialog,
     /// The Model tab's "Server log" is open.
     pub log_open: bool,
@@ -232,6 +277,24 @@ impl InspectorUi {
     pub fn follow(&mut self, state: &AppState, out: &mut Vec<InspectorAction>) {
         self.changes.follow(state, out);
     }
+
+    /// The tab the window shows for this session, each frame, the pane open or not
+    /// (`AppModel::inspector_shown`): the Agents tab comes to a session without sub-agents
+    /// once the user asks for it (the chord, the palette, `/agents`), not because the
+    /// window remembers it from another session.
+    pub fn follow_tab(&mut self, pass: u64, shown: Option<low_view::app::InspectorTab>) {
+        self.agents.follow_tab(pass, shown);
+    }
+
+    /// The tab drawn for `tab`: Review in place of Agents in a session that has no Agents
+    /// tab (6.1.6).
+    pub fn shown_tab(&self, state: &AppState, tab: InspectorTab) -> InspectorTab {
+        if tab == InspectorTab::Agents && !self.agents.has_tab(state) {
+            InspectorTab::Review
+        } else {
+            tab
+        }
+    }
 }
 
 /// The inspector pane's contents: the tab bar, `header` high (the band beside the header,
@@ -250,11 +313,13 @@ pub fn inspector(
     }
     st.last_pass = Some(pass);
     st.follow(input.state, out);
+    let asked = st.shown_tab(input.state, input.tab);
+    let agents_tab = st.agents.has_tab(input.state);
     // Review mode: the Review tab's own band stands where the tab bar was (6.1.5).
-    let tab = if input.review_mode && input.tab == InspectorTab::Review {
+    let tab = if input.review_mode && asked == InspectorTab::Review {
         InspectorTab::Review
     } else {
-        tab_bar(ui, input, out)
+        tab_bar(ui, input, asked, agents_tab, out)
     };
     // The Model tab comes on screen for a local model: its memory is read from the
     // overview once, then follows server events.
@@ -286,6 +351,7 @@ pub fn inspector(
             InspectorTab::Plan => plan::show(ui, input, &mut st.plan, out),
             InspectorTab::Context => context::show(ui, input, out),
             InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
+            InspectorTab::Agents => agents::show(ui, input, &mut st.agents, out),
         }
     });
     changes::revert_all(ui.ctx(), input.state, &mut st.changes, out);
@@ -302,17 +368,26 @@ fn plan_counts(state: &AppState) -> (usize, usize) {
 }
 
 /// The tab bar, with the badges: the number of changed files and "3/5" of the plan, read as
-/// "2 files" and "3 of 5" (8.3). Narrower than 340 the tabs show their icons only (4.5).
+/// "2 files" and "3 of 5" (8.3), and the Agents tab's live dot. Narrower than 340, or when
+/// the labels do not fit, the tabs show their icons only (4.5; plan-parallel-agents 4.3).
 fn tab_bar(
     ui: &mut Ui,
     input: &InspectorInput<'_>,
+    shown: InspectorTab,
+    agents_tab: bool,
     out: &mut Vec<InspectorAction>,
 ) -> InspectorTab {
     let state = input.state;
     let files = state.changes.len();
     let (done, total) = plan_counts(state);
     let narrow = ui.available_width() < look(ui).tokens().layout.inspector_icon_tabs_below;
-    let tabs = InspectorTab::ALL.map(|t| {
+    let live = state.agents.iter().any(|e| e.node.status.is_live());
+    let list: &[InspectorTab] = if agents_tab {
+        &InspectorTab::WITH_AGENTS
+    } else {
+        &InspectorTab::ALL
+    };
+    let tabs = list.iter().map(|&t| {
         let tab = Tab::new(t.name()).icon(t.icon());
         match t {
             InspectorTab::Review if files > 0 => {
@@ -322,21 +397,20 @@ fn tab_bar(
                 Badge::text(format!("{done}/{total}")),
                 format!("{done} of {total}"),
             ),
+            InspectorTab::Agents => tab.dot(live),
             _ => tab,
         }
     });
-    let mut index = input.tab.index();
+    let mut index = shown.index().min(list.len() - 1);
     let bar = ui.add(
         Tabs::new(names::INSPECTOR, &mut index, tabs)
             .id(tabs_id())
             .header_band()
-            .icons_only(narrow),
+            .icons_only(narrow)
+            .icons_when_cramped(),
     );
-    let tab = InspectorTab::ALL
-        .get(index)
-        .copied()
-        .unwrap_or(InspectorTab::Review);
-    if tab != input.tab {
+    let tab = list.get(index).copied().unwrap_or(InspectorTab::Review);
+    if tab != shown {
         out.push(InspectorAction::Tab(tab));
     }
     // Review mode, at the bar's right while Review is shown: the tab takes the chat

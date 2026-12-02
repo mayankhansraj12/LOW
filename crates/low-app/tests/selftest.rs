@@ -270,8 +270,24 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Review,
         Case::Launch,
         Case::AttachDrop,
+        Case::Agents,
     ] {
         put_up(&mut h, &mut screens, case);
+        if case == Case::Agents {
+            // The finished batch, its second sub-agent selected, the tab on screen.
+            let first = screens.first.clone().unwrap();
+            let shell = &mut h.state_mut().shell;
+            assert_eq!(
+                shell.model().inspector_shown(),
+                Some(low_view::app::InspectorTab::Agents)
+            );
+            assert_eq!(shell.view(&first).unwrap().state.agents.len(), 4);
+            let selected = shell.inspector(&first).unwrap().agents.selected();
+            assert_eq!(
+                selected,
+                Some(format!("agent/{}", low_app::selftest::AGENTS_SELECTED).as_str())
+            );
+        }
         if case == Case::Review {
             // The edge moved by the whole 200 pt: the inspector's range allows it.
             assert_eq!(screens.review_moved, Some(200.0));
