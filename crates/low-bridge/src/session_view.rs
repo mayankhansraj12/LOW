@@ -7,6 +7,12 @@
 //! [`SessionView`] is the pure part (state in, updates out), used by the task and by the
 //! property test in `patch.rs`; [`Views`] is the registry of running tasks.
 //!
+//! A view is built on a blocking thread (a long session's replay takes milliseconds). A
+//! session the app keeps but does not show is parked (`session.visible`): its task folds
+//! events in as it does while the window is hidden and sends nothing; shown again, one
+//! update brings what changed, when anything did. A view parked for as long as the host
+//! keeps an idle engine ([`low_core::host::Host::hibernate_after`]) stops itself.
+//!
 //! What the view adds to `low_view::AppState`:
 //! - a reasoning cell stops streaming when the next block begins, and carries how long it
 //!   took (`elapsed_ms`): as long as it streamed, when it began while attached (the client
@@ -1265,6 +1271,14 @@ enum Cmd {
     /// The store no longer has this file.
     Files(BlobId),
     Pause(bool),
+    /// Show the view again (`shown`) or park it (`session.visible`). `done` answers once
+    /// the task has taken it in, so no update goes out after a park's reply; a view shown
+    /// again holds its catch-up update until `queued` is dropped (the reply is queued).
+    Show {
+        shown: bool,
+        done: oneshot::Sender<()>,
+        queued: oneshot::Receiver<()>,
+    },
     Stop,
 }
 
@@ -1291,7 +1305,7 @@ impl Views {
 
     /// Attach to a running engine: the state for the reply, and the call that lets updates
     /// follow once that reply is queued. Attaching again replaces the earlier view. `None`
-    /// when the engine has stopped.
+    /// when the engine has stopped. A view parked for `park_after` stops itself.
     pub async fn attach(
         &self,
         engine: &EngineHandle,
@@ -1299,10 +1313,35 @@ impl Views {
         out: Out,
         visible: watch::Receiver<bool>,
         files: Arc<Store>,
+        park_after: Duration,
     ) -> Option<(SessionState, impl FnOnce() + Send + 'static)> {
         let (snap, events) = engine.attach().await?;
-        let (view, state) = SessionView::with_files(&snap, window, Some(files));
-        let id = state.id.clone();
+        // The replay of a long session takes milliseconds: not on the reactor's threads.
+        let built = tokio::task::spawn_blocking(move || {
+            SessionView::with_files(&snap, window, Some(files))
+        })
+        .await;
+        let (view, state) = match built {
+            Ok(built) => built,
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            // The runtime shuts down.
+            Err(_) => return None,
+        };
+        let start = self.spawn(view, events, out, visible, park_after);
+        Some((state, start))
+    }
+
+    /// Run `view` as its session's attached view, in place of an earlier one: the call that
+    /// lets updates follow once the attach reply is queued.
+    fn spawn(
+        &self,
+        view: SessionView,
+        events: mpsc::UnboundedReceiver<Event>,
+        out: Out,
+        visible: watch::Receiver<bool>,
+        park_after: Duration,
+    ) -> impl FnOnce() + Send + 'static {
+        let id = view.id.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
         let old = self.map.lock().unwrap().insert(
@@ -1322,6 +1361,7 @@ impl Views {
             cmds: rx,
             out,
             visible,
+            park_after,
         };
         tokio::spawn(async move {
             task.run().await;
@@ -1330,9 +1370,9 @@ impl Views {
                 m.remove(&id);
             }
         });
-        Some((state, move || {
+        move || {
             let _ = tx.send(Cmd::Start);
-        }))
+        }
     }
 
     /// Stop the view; the engine keeps running. False when it was not attached.
@@ -1346,12 +1386,23 @@ impl Views {
         }
     }
 
-    /// Park the session's view, or show it again (`session.visible`): whether it is
-    /// attached. Parking itself is still to come: until then a parked view sends as a
-    /// shown one does.
-    pub fn set_shown(&self, id: &SessionId, shown: bool) -> bool {
-        let _ = shown;
-        self.is_attached(id)
+    /// Park the session's view, or show it again (`session.visible`). `None` when it is not
+    /// attached (a parked view stops itself in time); else the handle to drop once the
+    /// reply is queued. Parked, the view sends nothing from the moment this returns; shown
+    /// again, one update with what changed while it was parked follows the reply, when
+    /// anything did. Parking a parked view keeps the time it stops at.
+    pub async fn set_shown(&self, id: &SessionId, shown: bool) -> Option<oneshot::Sender<()>> {
+        let tx = self.sender(id)?;
+        let (done, taken) = oneshot::channel();
+        let (queued, hold) = oneshot::channel();
+        tx.send(Cmd::Show {
+            shown,
+            done,
+            queued: hold,
+        })
+        .ok()?;
+        taken.await.ok()?;
+        Some(queued)
     }
 
     pub fn detach_all(&self) {
@@ -1441,6 +1492,8 @@ struct ViewTask {
     cmds: mpsc::UnboundedReceiver<Cmd>,
     out: Out,
     visible: watch::Receiver<bool>,
+    /// How long the view may stay parked before it stops itself.
+    park_after: Duration,
 }
 
 impl ViewTask {
@@ -1461,13 +1514,15 @@ impl ViewTask {
         // Cell patches are held back (the terminal view is open).
         let mut paused = false;
         let mut hold: Option<oneshot::Receiver<()>> = None;
+        // Parked (`session.visible`): when the view stops itself.
+        let mut parked: Option<Instant> = None;
         let mut dirty: Option<Urgency> = None;
         let mut last_emit: Option<Instant> = None;
         let mut reserving: Option<Reserve> = None;
         let mut in_flight: Option<oneshot::Receiver<()>> = None;
         let mut engine_open = true;
         loop {
-            let shown = started && hold.is_none() && *self.visible.borrow();
+            let shown = started && hold.is_none() && parked.is_none() && *self.visible.borrow();
             if !shown {
                 reserving = None;
             }
@@ -1518,7 +1573,23 @@ impl ViewTask {
                             mark(&mut dirty, Some(Urgency::Major));
                         }
                     }
+                    Some(Cmd::Show { shown, done, queued }) => {
+                        match (shown, parked) {
+                            (false, None) => parked = Some(Instant::now() + self.park_after),
+                            (true, Some(_)) => {
+                                parked = None;
+                                // One update with the net change, after the reply; none
+                                // when nothing changed.
+                                mark(&mut dirty, Some(Urgency::Major));
+                                hold = Some(queued);
+                            }
+                            _ => {}
+                        }
+                        let _ = done.send(());
+                    }
                 },
+                // Parked as long as the host keeps an idle engine: the app attaches again.
+                _ = tokio::time::sleep_until(parked.unwrap_or(now)), if parked.is_some() => break,
                 permit = async { reserving.as_mut().expect("reserving").await }, if reserving.is_some() => {
                     reserving = None;
                     let Some(permit) = permit else { break };
@@ -2186,5 +2257,167 @@ mod tests {
         let u = v.update().expect("the new node");
         assert_eq!(u.agents.unwrap()[0].cell, None);
         assert!(u.agent_steps.is_none());
+    }
+
+    /// A view task on an empty session, its engine's end and the lines it writes held by
+    /// the test.
+    struct Task {
+        views: Views,
+        id: SessionId,
+        events: mpsc::UnboundedSender<Event>,
+        lines: mpsc::Receiver<String>,
+        /// The window, on screen.
+        _window: watch::Sender<bool>,
+    }
+
+    fn task(park_after: Duration) -> Task {
+        let views = Views::default();
+        let (view, _) = SessionView::new(&snapshot(Vec::new()), 100);
+        let id = view.id.clone();
+        let (events, rx) = mpsc::unbounded_channel();
+        let (out, lines) = mpsc::channel(64);
+        let (window, visible) = watch::channel(true);
+        let start = views.spawn(view, rx, Out::Plain(out), visible, park_after);
+        start();
+        Task {
+            views,
+            id,
+            events,
+            lines,
+            _window: window,
+        }
+    }
+
+    /// The next update within `wait`, if one comes.
+    async fn next_update(
+        lines: &mut mpsc::Receiver<String>,
+        wait: Duration,
+    ) -> Option<SessionUpdate> {
+        let line = tokio::time::timeout(wait, lines.recv()).await.ok()??;
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["method"], "session.update", "{line}");
+        Some(serde_json::from_value(v["params"].clone()).unwrap())
+    }
+
+    /// How long cell `index` is, as the update's patches say.
+    fn text_len(u: &SessionUpdate, index: u32) -> Option<u32> {
+        u.cells.iter().rev().find_map(|p| match p {
+            CellPatch::Put { cell } if cell.index == index => Some(cell.text_len),
+            CellPatch::Blocks {
+                index: i, text_len, ..
+            } if *i == index => Some(*text_len),
+            _ => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_parked_view_sends_nothing_then_one_update_with_the_net_change() {
+        let Task {
+            views,
+            id,
+            events,
+            mut lines,
+            _window,
+        } = task(Duration::from_secs(600));
+        let delta = |text: &str| Event::TextDelta {
+            index: 0,
+            text: text.into(),
+        };
+        events.send(Event::TurnStarted { turn: 1 }).unwrap();
+        events
+            .send(Event::BlockStart {
+                index: 0,
+                kind: low_types::BlockKind::Text,
+                note: false,
+            })
+            .unwrap();
+        events.send(delta("a")).unwrap();
+        let first = next_update(&mut lines, Duration::from_secs(5))
+            .await
+            .expect("an update while shown");
+        let mut seq = first.seq;
+        while let Some(u) = next_update(&mut lines, Duration::from_millis(100)).await {
+            seq = u.seq;
+        }
+
+        // Parked: the deltas are folded in, and nothing goes out.
+        drop(views.set_shown(&id, false).await.expect("attached"));
+        let mut full = "a".to_string();
+        for i in 0..200 {
+            let piece = format!(" w{i}");
+            full.push_str(&piece);
+            events.send(delta(&piece)).unwrap();
+        }
+        assert!(
+            next_update(&mut lines, Duration::from_millis(300))
+                .await
+                .is_none(),
+            "no update while parked"
+        );
+
+        // Shown again: one update with everything, after the reply is queued.
+        let queued = views.set_shown(&id, true).await.expect("still attached");
+        assert!(
+            next_update(&mut lines, Duration::from_millis(100))
+                .await
+                .is_none(),
+            "nothing before the reply"
+        );
+        drop(queued);
+        let u = next_update(&mut lines, Duration::from_secs(5))
+            .await
+            .expect("the catch-up update");
+        assert_eq!(u.seq, seq + 1);
+        assert_eq!(text_len(&u, 0), Some(full.len() as u32), "{:?}", u.cells);
+        assert!(
+            next_update(&mut lines, Duration::from_millis(200))
+                .await
+                .is_none(),
+            "one update"
+        );
+
+        // Shown with nothing changed, already shown or after a park: no update.
+        drop(views.set_shown(&id, true).await.unwrap());
+        drop(views.set_shown(&id, false).await.unwrap());
+        drop(views.set_shown(&id, true).await.unwrap());
+        assert!(
+            next_update(&mut lines, Duration::from_millis(200))
+                .await
+                .is_none()
+        );
+        // And it goes on sending as before.
+        events.send(delta(" end")).unwrap();
+        let u = next_update(&mut lines, Duration::from_secs(5))
+            .await
+            .expect("an update");
+        assert_eq!(u.seq, seq + 2);
+    }
+
+    #[tokio::test]
+    async fn a_parked_view_stops_itself_in_time_and_a_shown_one_does_not() {
+        let after = Duration::from_millis(300);
+        let t = task(after);
+        let (views, id) = (&t.views, &t.id);
+        tokio::time::sleep(after * 2).await;
+        assert!(views.is_attached(id), "a shown view stays");
+
+        let parked = Instant::now();
+        drop(views.set_shown(id, false).await.expect("attached"));
+        // Parking again keeps the time it stops at: it would stop at 500 ms else.
+        tokio::time::sleep(after * 2 / 3).await;
+        drop(views.set_shown(id, false).await.expect("still attached"));
+        while views.is_attached(id) {
+            assert!(
+                parked.elapsed() < Duration::from_secs(5),
+                "it never stopped"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let stopped = parked.elapsed();
+        assert!(
+            stopped >= after && stopped < after * 3 / 2,
+            "stopped {stopped:?} after it was parked"
+        );
+        assert!(views.set_shown(id, true).await.is_none(), "not attached");
     }
 }
