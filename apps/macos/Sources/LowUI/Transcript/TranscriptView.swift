@@ -627,7 +627,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard let sample = tracker.sample else { return }
         probe?.measured(sample, in: ObjectIdentifier(model))
         if sample.viewHeight > 0, tracker.hiddenAt == nil {
-            if tracker.blank {
+            if tracker.shown.isEmpty {
                 tracker.stillBlank = { placeByRow(proxy) }
             } else {
                 tracker.placedByRow = 0
@@ -808,22 +808,27 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// rows put in from the tall ones it had measured, so its column runs on far past the
     /// rows it lays out, and the end of the column, where a view that follows is held, is
     /// empty. A scroll to a row makes the stack place its rows from that row: the last, at
-    /// the bottom, for a view that follows; else the row read. Its samples while the stack
-    /// settles are geometry, not scrolls; then a view that follows goes onto the end as
-    /// measured.
+    /// the bottom, for a view that follows; else the row read, if known. Its samples while
+    /// the stack settles are geometry, not scrolls; then a view that follows goes onto the
+    /// end as measured.
     private func placeByRow(_ proxy: ScrollViewProxy) {
-        guard let last = model.rows.last?.id else { return }
+        // A page or a screen shown again holds the place itself, and a jump takes the
+        // view: none is undone.
+        guard tracker.rebase == nil, !tracker.jumping, !tracker.userScrolling,
+            let last = model.rows.last?.id
+        else { return }
         let following = model.follow.following
         let read = tracker.read.map(\.id).flatMap { id in
             model.rows.contains { $0.id == id } ? id : nil
         }
-        let id = following ? last : (read ?? last)
+        // Scrolled up with no row read known: where the reader was is not known, and the
+        // end is not where they were; the view is left to the stack.
+        guard let id = following ? last : read else { return }
         probe?.rebaseNote(
             tracker.tag + " blank after a nudge: placed by row \(id)"
                 + (following ? ", following" : ""))
-        tracker.cancelRebase()
         tracker.settleByRow()
-        proxy.scrollTo(id, anchor: following || read == nil ? .bottom : .top)
+        proxy.scrollTo(id, anchor: following ? .bottom : .top)
     }
 
     /// A pass that places the view moves it only to where the end was measured, so each

@@ -333,17 +333,6 @@ extension ScrollTracker {
         }
     }
 
-    /// No row is laid out where the view is now. The stack can keep a row alive that it no
-    /// longer places (far from the view, after its column changed under it): such a row
-    /// reported last from another place of the view, and every row placed reports again as
-    /// the view moves, so a row counts only when it reported from where the view is now.
-    var blank: Bool {
-        guard let offset = sample?.offset else { return shown.isEmpty }
-        return !shown.contains { id in
-            seen[id].map { abs(Double($0.offset) - offset) <= ScrollTracker.placeSlack } ?? true
-        }
-    }
-
     /// The row is laid out and its top was reported in the latest layout: where it says.
     func placed(_ id: Int) -> Bool {
         shown.contains(id) && (seen[id].map { $0.same(latest) } ?? true)
@@ -587,10 +576,10 @@ extension ScrollTracker {
     /// none laid out, the scroll view is moved a point and back, on the main queue's next
     /// turns, as the app's own placements: the stack then lays out the rows in view.
     func nudgeIfBlank(rowsExist: Bool) {
-        guard rowsExist, blank, !nudging, scrollView != nil else { return }
+        guard rowsExist, shown.isEmpty, !nudging, scrollView != nil else { return }
         nudging = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.blank, let scrollView = self.scrollView else {
+            guard let self, self.shown.isEmpty, let scrollView = self.scrollView else {
                 self?.nudging = false
                 return
             }
@@ -609,7 +598,7 @@ extension ScrollTracker {
                 // Still blank a few frames on: the view places itself by a row.
                 DispatchQueue.main.asyncAfter(deadline: .now() + ScrollTracker.blankWait) {
                     [weak self] in
-                    guard let self, self.blank, self.hiddenAt == nil,
+                    guard let self, self.shown.isEmpty, self.hiddenAt == nil,
                         self.placedByRow < ScrollTracker.maxPlacedByRow
                     else { return }
                     self.placedByRow += 1
