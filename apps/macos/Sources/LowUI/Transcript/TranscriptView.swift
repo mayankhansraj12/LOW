@@ -6,7 +6,8 @@ import SwiftUI
 /// column 760 wide with 16 above its first block and 16 below its last. A lazy stack lays
 /// out only the rows near the view; the view starts at the end and follows it (7.6).
 /// Skeletons stand in while the session attaches; a session with no messages shows the
-/// new-session block.
+/// new-session block. A guest (a sub-agent's conversation in the sub-agent sheet, 6.18) is
+/// the list "Sub-agent conversation" and never shows the new-session block.
 public struct TranscriptView: View {
     let model: TranscriptModel
     /// The cards that wait (5.21): the one on show is the last block.
@@ -22,7 +23,7 @@ public struct TranscriptView: View {
         Group {
             if !model.isLoaded {
                 TranscriptSkeleton()
-            } else if model.cells.isEmpty && !model.hasEarlier && approvals?.current == nil {
+            } else if model.showsNewSession && approvals?.current == nil {
                 NewSessionView(model: model)
             } else {
                 TranscriptScroll(model: model, approvals: approvals)
@@ -47,12 +48,49 @@ public struct TranscriptView: View {
         ) {
             if let peek = model.filePeek { FilePeekView(model: model, peek: peek) }
         }
-        .accessibility(TranscriptA11y.conversation, grouping: .contain)
+        .accessibility(TranscriptView.list(model), grouping: .contain)
         // A fetched page's messages are cut into segments off the main thread, in this look.
         .onAppear { model.prepare = DrawnMarkdown.prepare(look) }
         .onChange(of: look) { _, look in model.prepare = DrawnMarkdown.prepare(look) }
         // Another session is another scroll view, which starts at its end.
         .id(ObjectIdentifier(model))
+    }
+
+    /// The list's role and name (8.3): "Conversation", or in the sub-agent sheet "Sub-agent
+    /// conversation".
+    @MainActor static func list(_ model: TranscriptModel) -> A11yDescriptor {
+        model.isGuest
+            ? A11yDescriptor(.list, A11y.subAgentConversation) : TranscriptA11y.conversation
+    }
+
+    /// The sub-agent a row's line opens in the sub-agent sheet (6.18): the one sub-agent of
+    /// a "Sub-agent · {task}" step, or a `task` row of its own, once the host has its node.
+    /// `nil` for anything else, and in a guest.
+    @MainActor static func agentCall(_ model: TranscriptModel, _ row: TranscriptRow) -> String? {
+        guard !model.isGuest else { return nil }
+        switch row {
+        case .step(let step):
+            guard step.task, step.agents <= 1 else { return nil }
+            return step.cells.lazy.compactMap { model.agent(at: $0) }.first?.call
+        case .cell(let index):
+            return model.agent(at: index)?.call
+        case .group:
+            return nil
+        }
+    }
+
+    /// Enter or Space on the focused block: a sub-agent's line opens its transcript;
+    /// anything else does what the model's `activateFocus` does. Whether there was
+    /// something to do.
+    @MainActor static func activate(_ model: TranscriptModel) -> Bool {
+        if let focus = model.focus, focus.code == nil,
+            let row = model.rows.first(where: { $0.id == focus.row }),
+            let call = agentCall(model, row)
+        {
+            model.openAgent(call)
+            return true
+        }
+        return model.activateFocus()
     }
 }
 
@@ -338,6 +376,10 @@ private struct GlidesAnywayKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct TakesFocusKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Take macOS 14's way to the end on a newer system too; for the tests.
     var transcriptScrollsByRow: Bool {
@@ -350,6 +392,13 @@ extension EnvironmentValues {
     var transcriptGlidesAnyway: Bool {
         get { self[GlidesAnywayKey.self] }
         set { self[GlidesAnywayKey.self] = newValue }
+    }
+
+    /// The transcript's list takes focus when it appears: the sub-agent sheet's (6.18), so
+    /// the arrows, Page Up and Down, Home, End, Enter, Space and Mod+C work at once.
+    var transcriptTakesFocus: Bool {
+        get { self[TakesFocusKey.self] }
+        set { self[TakesFocusKey.self] = newValue }
     }
 }
 
@@ -447,6 +496,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     @Environment(\.transcriptProbe) private var probe
     /// False while the screen is a kept one, hidden (`KeptScreens`).
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.transcriptTakesFocus) private var takesFocus
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -524,7 +574,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 switch press.key {
                 case .upArrow: model.moveFocus(down: false)
                 case .downArrow: model.moveFocus(down: true)
-                default: return model.activateFocus() ? .handled : .ignored
+                default: return TranscriptView.activate(model) ? .handled : .ignored
                 }
                 return .handled
             }
@@ -559,6 +609,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 // Pages wait for this view to put them in (plan 3.3).
                 model.commitsThroughView = true
                 if !model.follow.following { model.jumpToLatest() }
+                if takesFocus {
+                    // On the next turn, once the view is in its window.
+                    DispatchQueue.main.async { focused = true }
+                }
             }
             .onDisappear {
                 tracker.rebaseEnded = nil
@@ -1257,8 +1311,10 @@ struct CellView: View {
                     SourcesRow(sources: sources)
                 }
                 if model.replyEnds.contains(cell.index) {
+                    // A guest's reply line says no cost: the sub-agent's is the parent's.
                     ReplyLine(
-                        model: model, end: cell.index, latest: model.latestReplyEnd == cell.index)
+                        model: model, end: cell.index,
+                        latest: !model.isGuest && model.latestReplyEnd == cell.index)
                 }
             }
         case .thinking:

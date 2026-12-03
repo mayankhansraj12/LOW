@@ -7,7 +7,8 @@ import SwiftUI
 /// at the block's left, level with its first line, in `micro` `text_disabled`; a click
 /// copies it and it reads "Copied" for `copied_ms`. Its context menu holds the block's
 /// reference items. Showing it changes one row's state on entering and leaving: no frame
-/// is asked for afterwards.
+/// is asked for afterwards. A guest (the sub-agent sheet's transcript, 6.18) has no
+/// handles: they name blocks of the session the composer is for.
 struct BlockHandle: ViewModifier {
     let model: TranscriptModel
     let row: TranscriptRow
@@ -25,7 +26,9 @@ struct BlockHandle: ViewModifier {
         content
             .padding(.leading, BlockHandle.width)
             .overlay(alignment: .topLeading) {
-                if let handle = model.handle(of: row), hovering || focused || copied {
+                if !model.isGuest, let handle = model.handle(of: row),
+                    hovering || focused || copied
+                {
                     label(handle)
                 }
             }
@@ -78,14 +81,14 @@ struct BlockHandle: ViewModifier {
 
 /// The reference items of a block's context menu (7.5, F5-06, F5-08, F5-11): Copy
 /// reference, Copy link, Quote in reply, Fork from here, each when the block has what it
-/// needs.
+/// needs. None in a guest, which is read only (6.18).
 enum BlockMenu {
     static let copyLink = A11y.copyLink
 
     @MainActor static func entries(
         _ model: TranscriptModel, _ cell: CellModel?, handle: String? = nil
     ) -> [MenuEntry] {
-        guard let cell else { return [] }
+        guard let cell, !model.isGuest else { return [] }
         var out: [MenuEntry] = []
         if let handle = handle ?? cell.handle {
             out.append(.item(MenuItem(A11y.copyReference) { model.copyReference(handle) }))

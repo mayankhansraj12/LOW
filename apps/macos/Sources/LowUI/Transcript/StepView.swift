@@ -9,7 +9,9 @@ import SwiftUI
 /// folds it. The live step carries no plan chip: the plan shelf says where the plan is.
 /// Open, the trace rows sit under the title, 24 in; a note that says more than its title is
 /// shown whole above them. Hovering the step lifts its trace from `quiet` to `text_muted`
-/// in `fast_ms` (the focus pull, 1.7 #20).
+/// in `fast_ms` (the focus pull, 1.7 #20). The line of a "Sub-agent · {task}" step is its
+/// sub-agent's line: a click, Enter or Space opens its transcript in the sub-agent sheet
+/// (5.27, 6.18), and the chevron opens and folds the step.
 struct StepView: View {
     let model: TranscriptModel
     let step: TraceStep
@@ -34,15 +36,20 @@ struct StepView: View {
         let trace = model.shownTrace(step)
         let lineHeight = look.size.toolRow
         let meta = StepLine.meta(step)
+        let agent = TranscriptView.agentCall(model, .step(step))
         VStack(alignment: .leading, spacing: 0) {
             TranscriptDisclosureRow(
                 // Spoken as the outline says it (`TranscriptA11y.outline`).
                 TranscriptA11y.step(step, meta: model.meta(step), isOpen: open),
-                height: lineHeight, action: { model.toggle(step: step) }
+                height: lineHeight,
+                action: {
+                    if let agent { model.openAgent(agent) } else { model.toggle(step: step) }
+                }
             ) {
                 StepLine(
                     step: step, meta: meta, isOpen: open,
-                    lifted: hovering || step.state.isLive)
+                    lifted: hovering || step.state.isLive,
+                    toggle: agent == nil ? nil : { model.toggle(step: step) })
             }
             if open {
                 VStack(alignment: .leading, spacing: 0) {
@@ -143,6 +150,8 @@ struct StepLine: View {
     let isOpen: Bool
     /// Live or hovered: the title in `text`.
     let lifted: Bool
+    /// A sub-agent's step: the chevron alone opens and folds it (the line opens the sheet).
+    var toggle: (() -> Void)?
     @Environment(\.look) private var look
 
     /// The meta of a step's line: "3 actions · 0:08" when done, "live" while live, and
@@ -169,8 +178,7 @@ struct StepLine: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            DisclosureChevron(isOpen: isOpen, inherit: true)
-                .foregroundStyle(look.color(.textDisabled))
+            AgentChevron(isOpen: isOpen, toggle: toggle)
             Spacer(minLength: 0)
         }
         .help(step.title)

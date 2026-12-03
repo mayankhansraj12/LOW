@@ -18,5 +18,6 @@ tab-panel Agents
   group Sub-agent: Check the lexer tests
     button Review in chat
     button Stop this sub-agent
+    button Open transcript
     button Show in chat
     button Open log

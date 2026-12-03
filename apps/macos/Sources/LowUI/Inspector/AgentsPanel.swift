@@ -10,8 +10,8 @@ import SwiftUI
 /// - The tree (`AgentTreeView`): its content's height, at most half the panel while a row
 ///   is selected; it scrolls.
 /// - The detail of the selected sub-agent or step, which scrolls, and the foot, 44 high:
-///   "Stop this sub-agent" at the left while it is live, "Show in chat" and "Open log" at
-///   the right.
+///   "Stop this sub-agent" at the left while it is live; "Open transcript" (a sub-agent's
+///   row: the sub-agent sheet, ui-spec 6.18), "Show in chat" and "Open log" at the right.
 ///
 /// Without a sub-agent, the empty state. Times change once a second only while one is
 /// live and the turn runs; otherwise nothing here asks for a frame.
@@ -306,8 +306,10 @@ struct ClampedText: View {
 }
 
 /// The foot (4.3): "Stop this sub-agent" (soft, small, at the left) while it is queued,
-/// running or waiting; "Show in chat" and, when it has a log, "Open log" (ghost, small, at
-/// the right; its context menu reveals the file or copies its path).
+/// running or waiting; at the right, for a sub-agent's own row "Open transcript" first (the
+/// sub-agent sheet, 6.1.6, 6.18; `T` and a double-click on the row do the same), "Show in
+/// chat" and, when it has a log, "Open log" (ghost, small; its context menu reveals the
+/// file or copies its path).
 struct AgentFoot: View {
     let model: AgentsModel
     let detail: AgentDetailWords
@@ -320,6 +322,12 @@ struct AgentFoot: View {
                 LowButton(AgentWordsText.stopAgent, size: .small) { model.stop(call) }
             }
             Spacer(minLength: 0)
+            if AgentFoot.opensTranscript(detail) {
+                LowButton(AgentSheetText.openTranscript, variant: .ghost, size: .small) {
+                    model.openTranscript(call)
+                }
+                .lowHelp(AgentSheetText.openTranscript + " (T)")
+            }
             LowButton(AgentWordsText.showInChat, variant: .ghost, size: .small) {
                 model.showInChat(call)
             }
@@ -334,4 +342,7 @@ struct AgentFoot: View {
         .frame(height: look.scaled(AgentsPanel.footHeight))
         .overlay(alignment: .top) { Hairline() }
     }
+
+    /// "Open transcript" is offered on a sub-agent's own row, not on one of its steps'.
+    static func opensTranscript(_ detail: AgentDetailWords) -> Bool { detail.step == nil }
 }
