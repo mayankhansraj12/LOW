@@ -563,9 +563,10 @@ of the Apple Developer Program.
   `scripts/swift.sh format lint --strict -r Sources Tests Package.swift`; `cargo build -p
   low`; the Swift integration tests against that `low`
   (`LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration`);
-  `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist` and the demo
-  self-test of the bundle, whose JSON goes into the job summary. The xtask unit tests run
-  with the rest of the workspace.
+  `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist`, the demo
+  self-test of the bundle, and the `switch` and `history` cases on the bundled host with
+  `LOW_SELF_TEST_DEBUG=1` (counts held, times reported), whose JSON goes into the job
+  summary. The xtask unit tests run with the rest of the workspace.
 - **Release** (`.github/workflows/release.yml`, job `macos-app`, on `macos-26`): both Rust
   targets; then, when the repository has the `MACOS_CERTIFICATE_P12` secret (the
   Developer ID Application certificate as a base64 `.p12`) and
