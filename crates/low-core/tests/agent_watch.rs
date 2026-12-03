@@ -23,16 +23,20 @@ use low_providers::{
 };
 use low_types::{
     AgentNode, AgentStatus, BlockKind, CallSummary, ContentBlock, Decision, Event, ModelInfo,
-    ModelRef, Op, Pending, PermissionMode, ProviderKind, StopReason, StreamEvent, TranscriptItem,
-    Usage,
+    ModelRef, Op, PermissionMode, ProviderKind, StopReason, StreamEvent, TranscriptItem, Usage,
 };
+// Only the test that runs a command (Unix) uses these.
+#[cfg(unix)]
+use low_types::Pending;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use support::{Scripted, Step, by_task};
+use support::by_task;
+#[cfg(unix)]
+use support::{Scripted, Step};
 use tokio::sync::{Semaphore, mpsc};
 
 const PATIENCE: Duration = Duration::from_secs(20);
