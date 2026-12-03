@@ -74,6 +74,13 @@ struct ScrollTrackerRebaseTests {
         tracker.scrollView?.contentView.scroll(to: NSPoint(x: 0, y: y))
     }
 
+    /// Turns until `condition` holds, at most ten seconds: timers fire late while window
+    /// tests hold the main actor alongside.
+    func eventually(_ condition: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(10)
+        while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     /// The main queue's next turns: the first look waits for the page's own layout to be
     /// over. Long enough for a few turns when window tests hold the main actor alongside
     /// (the fixture's timers are long, so nothing ends meanwhile).
@@ -456,7 +463,7 @@ struct ScrollTrackerRebaseTests {
         // Nothing moves: it ends after the quiet time, and the next sample is rebased.
         t.beginRebase(following: false)
         #expect(t.rebase != nil && !t.rebasedNext)
-        try await Task.sleep(for: .milliseconds(500))
+        try await eventually { t.rebase == nil }
         #expect(t.rebase == nil && t.rebasedNext)
         #expect(offset(t) == 3000)
 
@@ -465,16 +472,16 @@ struct ScrollTrackerRebaseTests {
         t.rebaseQuiet = .seconds(3)
         t.beginRebase(following: false)
         t.rowMoved(5, top: top(6) + 4000)
-        try await Task.sleep(for: .milliseconds(100))
+        try await eventually { t.rebase?.moves == 1 }
         #expect(t.rebase?.moves == 1)
-        try await Task.sleep(for: .seconds(4))
+        try await eventually { t.rebase == nil }
         #expect(t.rebase == nil && t.rebasedNext)
 
         // One that keeps moving ends at its longest; its timers end no later one.
         t.rebaseQuiet = .seconds(30)
         t.rebaseLongest = .milliseconds(200)
         t.beginRebase(following: false)
-        try await Task.sleep(for: .milliseconds(600))
+        try await eventually { t.rebase == nil }
         #expect(t.rebase == nil)
         t.beginRebase(following: false)
         t.cancelRebase()
@@ -553,9 +560,10 @@ struct TranscriptPiecesTests {
         #expect(t.stagedCells == 0)
     }
 
-    /// Turns the main queue until `condition` holds, at most two seconds.
+    /// Turns the main queue until `condition` holds, at most ten seconds (window tests can
+    /// hold the main actor alongside for long stretches).
     func waitFor(_ condition: () -> Bool) async throws {
-        let end = Date().addingTimeInterval(2)
+        let end = Date().addingTimeInterval(10)
         while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(5)) }
         #expect(condition())
     }

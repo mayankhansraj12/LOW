@@ -36,6 +36,10 @@ import Observation
 //   rows in the model (the mounted view commits it); reported, with no limit.
 // - `history_hitch_ms`: the longest frame, from one frame to the next while the wheel
 //   turned; at most `HISTORY_HITCH_MAX_MS` in a release build.
+// - `history_preload_ms`: from the click that opens the session to every earlier cell held
+//   by the preload (or `limits.transcript_preload_max` of them); the wheel turns only then,
+//   so the figures below measure scrolling a history that is held, as a reader finds it a
+//   moment after opening a session.
 // - `history_cuts_main`: fetched messages whose markdown was cut into segments on the main
 //   thread, not by the transcript's `prepare` off it; 0 to pass.
 // - This app's own: `history_frames`, `history_pages`; `history_moving_frames`,
@@ -54,6 +58,9 @@ struct HistoryResult {
     var pageMsP95: Double?
     var hitchMs: Double?
     var cutsMain: Int
+    /// From opening the session to its history held by the preload, in milliseconds; nil
+    /// when it did not finish in time.
+    var preloadMs: Double?
     var frames: Int
     var pages: Int
     var moving: Int
@@ -117,12 +124,21 @@ extension SelfTest {
         if let problem = await listed([(id: id, name: Self.historyID)], in: place.project) {
             return SelfTestCase(name: "history", problem: problem)
         }
+        let clicked = Date()
         await model.select(id)
         guard model.selection == id, let shown = model.sessions.model(for: id) else {
             return SelfTestCase(name: "history", problem: "the long session did not open")
         }
         let t = shown.transcript
         let target = ObjectIdentifier(t)
+        // `prepare` noted as soon as the view installs it: what is preloaded after that counts.
+        let cuts = PreparedCuts()
+        let installBy = Date().addingTimeInterval(5)
+        while t.prepare == nil && Date() < installBy {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        cuts.install(on: t)
+        let first = t.firstIndex
         let opened = Date().addingTimeInterval(15)
         while !atEnd(t, probe: probe) && Date() < opened {
             try? await Task.sleep(for: .milliseconds(20))
@@ -138,6 +154,18 @@ extension SelfTest {
                 name: "history",
                 problem: "the long session has \(t.totalCells) cells, not \(Self.longMinCells)")
         }
+        // The history held by the preload, then the wheel.
+        var preloadMs: Double?
+        let preloadBy = Date().addingTimeInterval(60)
+        while Date() < preloadBy {
+            let done =
+                t.preloadMax == 0 || !t.hasEarlier || t.cells.count >= t.preloadMax
+            if done, t.stagedCells == 0, !t.isLoadingEarlier {
+                preloadMs = Date().timeIntervalSince(clicked) * 1000
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         await settled(t)
         guard let scroll = transcriptScrollView(of: target) else {
             return SelfTestCase(
@@ -146,9 +174,6 @@ extension SelfTest {
                     + Self.found(probe.scrollView(of: target), target, probe: probe) + ")")
         }
 
-        let cuts = PreparedCuts()
-        cuts.install(on: t)
-        let first = t.firstIndex
         let drive = HistoryDrive(
             transcript: t, probe: probe, scroll: scroll, step: Self.historyStep,
             limit: Self.historyLimit)
@@ -157,7 +182,8 @@ extension SelfTest {
         history = HistoryResult(
             cells: t.totalCells, drift: meter.drift, gapFrames: drive.paceGaps.frames,
             pageMsP95: HistoryMeter.p95(drive.pages.ms), hitchMs: meter.hitch,
-            cutsMain: cuts.cutOnMain(t, before: first), frames: meter.frames,
+            cutsMain: cuts.cutOnMain(t, before: first), preloadMs: preloadMs,
+            frames: meter.frames,
             pages: drive.pages.ms.count, moving: meter.moving, stalled: meter.stalled,
             irregular: meter.irregular, held: meter.held, driftAt: meter.worst?.words,
             paceFrames: drive.paceFrames, pacePages: drive.pacePages,

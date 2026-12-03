@@ -107,6 +107,16 @@ public protocol Ticker: Sendable {
     public var lowMemory: Bool { hello?.lowMemory ?? false }
     /// How many cells to attach with.
     public var window: Int { lowMemory ? 100 : 200 }
+    /// The most cells a shown session holds by itself, a page at a time while it follows its
+    /// end and no turn runs (`[limits] transcript_preload_max`, 0 in low-memory mode); 0
+    /// with `preloads` off.
+    public var preloadMax: Int {
+        guard preloads else { return 0 }
+        return lowMemory ? TranscriptLimits.preloadMaxLowMemory : TranscriptLimits.preloadMax
+    }
+    /// Sessions preload their history. Tests turn it on only where they test it, so the
+    /// pages they count are their own.
+    public var preloads = true
 }
 
 public struct AppEnvironment: Sendable {
@@ -137,13 +147,15 @@ public struct AppEnvironment: Sendable {
     /// Fakes for tests and previews.
     @MainActor public static func testing(
         hello: Hello? = nil, folder: URL? = nil, now: Date = Date(timeIntervalSince1970: 0),
-        ticker: any Ticker = SystemTicker()
+        ticker: any Ticker = SystemTicker(), preloads: Bool = false
     ) -> AppEnvironment {
-        AppEnvironment(
+        let info = HostInfo(hello: hello)
+        info.preloads = preloads
+        return AppEnvironment(
             notifier: RecordingNotifier(), clipboard: MemoryClipboard(),
             folders: FixedFolderPicker(folder), urls: RecordingURLOpener(),
             defaults: MemoryDefaults(), clock: FixedClock(now), ticker: ticker,
-            info: HostInfo(hello: hello))
+            info: info)
     }
 }
 

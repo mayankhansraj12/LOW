@@ -885,6 +885,8 @@ impl Driver {
             history_hitch_ms: None,
             // Markdown is laid out on the UI thread, a row at a time, near the view.
             history_cuts_main: None,
+            // egui holds every cell from the start.
+            history_preload_ms: None,
             thumb_textures: self.screens.thumb_textures,
             cases: self.reports.clone(),
             problem: self.problem.clone(),

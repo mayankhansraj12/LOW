@@ -317,6 +317,11 @@ pub struct Report {
     /// the main thread; 0 to pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_cuts_main: Option<u32>,
+    /// [`Case::History`] (macOS): from opening the session to every earlier cell held by
+    /// the preload (or `limits.transcript_preload_max` of them), in milliseconds. Reported,
+    /// with no limit; the case scrolls once it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_preload_ms: Option<f64>,
     /// Thumbnail textures alive after [`Case::Attach`] (egui); at most
     /// `limits.thumb_textures`, and 0 in low-memory mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]

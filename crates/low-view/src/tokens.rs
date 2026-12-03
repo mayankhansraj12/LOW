@@ -1177,6 +1177,9 @@ table! {
         transcript_page_max: usize,
         /// A page is fetched while the view is this many cells from the first one held.
         transcript_runway: usize,
+        /// macOS: the cells a shown session holds by itself while it follows its end and no
+        /// turn runs, fetched a page at a time in the background.
+        transcript_preload_max: usize,
         /// egui: the rows used last whose layouts are kept (ui-spec.md 10.2).
         layout_cache_rows: usize,
         kept_sessions: usize,
@@ -1372,6 +1375,7 @@ table! {
         transcript_window: usize,
         transcript_page: usize,
         transcript_runway: usize,
+        transcript_preload_max: usize,
         layout_cache_rows: usize,
         kept_sessions: usize,
         stream_fps: u32,

@@ -20,6 +20,7 @@
   "history_page_ms_p95": 22.5,
   "history_hitch_ms": 19.0,
   "history_cuts_main": 0,
+  "history_preload_ms": 640.0,
   "thumb_textures": 3,
   "cases": [
     {"case": "workspace", "idle_2s": 0, "input_2s": 0},

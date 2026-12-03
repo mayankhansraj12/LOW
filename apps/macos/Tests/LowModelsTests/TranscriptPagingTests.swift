@@ -349,10 +349,12 @@ struct TranscriptPagingTests {
         #expect(limits["transcript_page"] == TranscriptLimits.page)
         #expect(limits["transcript_page_max"] == TranscriptLimits.pageMax)
         #expect(limits["transcript_runway"] == TranscriptLimits.runway)
+        #expect(limits["transcript_preload_max"] == TranscriptLimits.preloadMax)
         #expect(limits["transcript_window"] == HostInfo().window)
         #expect(limits["kept_sessions"] == SessionStore.keptSessions)
         #expect(lean["transcript_page"] == TranscriptLimits.pageLowMemory)
         #expect(lean["transcript_runway"] == TranscriptLimits.runwayLowMemory)
+        #expect(lean["transcript_preload_max"] == TranscriptLimits.preloadMaxLowMemory)
         #expect(lean["kept_sessions"] == SessionStore.keptSessionsLowMemory)
         #expect(lean["transcript_page_max"] == nil, "the same 500 in low-memory mode")
     }

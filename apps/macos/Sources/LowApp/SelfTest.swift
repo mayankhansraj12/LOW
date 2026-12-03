@@ -188,6 +188,9 @@ import LowUI
                 shared.append(("history_hitch_ms", number(hitch, digits: 1)))
             }
             shared.append(("history_cuts_main", "\(history.cutsMain)"))
+            if let preload = history.preloadMs {
+                shared.append(("history_preload_ms", number(preload, digits: 0)))
+            }
         }
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")

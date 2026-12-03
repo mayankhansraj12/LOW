@@ -173,6 +173,11 @@ import Observation
     @ObservationIgnored private var cutting: Task<Void, Never>?
     /// How long after leaving the screen the cells are cut back.
     @ObservationIgnored var cutAfter: Duration = .milliseconds(500)
+    /// The next page preloaded waits this long after the last one went in, so its layout
+    /// is over and the reader's own work goes first.
+    @ObservationIgnored var preloadGap: Duration = .milliseconds(150)
+    /// The wait before the next page preloaded (`preloadSoon`).
+    @ObservationIgnored private var preloadWait: Task<Void, Never>?
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -234,6 +239,7 @@ import Observation
         set(\.agentNodes, AgentNodes(state.agents ?? []))
         nodesChanged()
         if !isLoaded { isLoaded = true }
+        defer { preloadSoon() }
         segments.reset()
         regroup()
     }
@@ -393,7 +399,10 @@ import Observation
     }
 
     private func status(_ status: Status) {
+        let wasBusy = busy
         set(\.busy, status.busy)
+        // The turn ended: preloading resumes.
+        if wasBusy, !busy { preloadSoon() }
         set(\.lastTurn, status.lastTurn)
         set(\.modelName, status.model)
         // A local model that has not loaded yet has no server, and is still local.
@@ -585,7 +594,10 @@ import Observation
         let count = insert(Array(waiting.suffix(take)))
         // A page that no longer ends next to the cells held goes nowhere, nor does its rest.
         if count == 0 { page = nil }
-        if page == nil { fetchIfNeeded() }
+        if page == nil {
+            fetchIfNeeded()
+            preloadSoon()
+        }
         return count
     }
 
@@ -625,6 +637,40 @@ import Observation
         }
     }
 
+    /// The most cells a shown session holds by itself (`HostInfo.preloadMax`).
+    public var preloadMax: Int { env.info.preloadMax }
+
+    /// Earlier cells are preloaded now: the session is on screen and loaded, the view follows
+    /// its end, no turn runs, earlier cells exist and fewer than `preloadMax` are held, and
+    /// no page is on its way or waits. Scrolled up, the runway fetches as the reader goes;
+    /// while a turn streams, nothing competes with it.
+    var preloads: Bool {
+        preloadMax > 0 && isShown && isLoaded && machine.following && !busy && hasEarlier
+            && cells.count < preloadMax && fetch == nil && page == nil && asked == 0
+    }
+
+    /// The next page of earlier cells, `pageMax` (at most up to `preloadMax` held), after
+    /// `preloadGap`, if the session still preloads then. It goes in whole while the view
+    /// follows (the end is held); one that lands after the view scrolled up goes in as the
+    /// runway's do. Each page in asks for the next.
+    func preloadSoon() {
+        guard preloadWait == nil, preloads else { return }
+        let gap = preloadGap
+        preloadWait = Task { [weak self] in
+            try? await Task.sleep(for: gap)
+            guard let self, !Task.isCancelled else { return }
+            self.preloadWait = nil
+            guard self.preloads else { return }
+            let limit = min(self.pageMax, self.preloadMax - self.cells.count)
+            self.fetch = Task { [weak self] in
+                guard let self else { return }
+                let fetched = try? await self.fetchPage(limit: limit)
+                self.fetch = nil
+                if let fetched { self.stage(fetched) }
+            }
+        }
+    }
+
     /// `session.cells` before the first cell held, then `prepare`: the page's models, or nil
     /// when none came or the cells held changed meanwhile.
     private func fetchPage(limit: Int) async throws -> [CellModel]? {
@@ -655,6 +701,7 @@ import Observation
         } else {
             insert(waiting)
             fetchIfNeeded()
+            preloadSoon()
         }
     }
 
@@ -709,6 +756,8 @@ import Observation
         isShown = false
         topWanted = false
         page = nil
+        preloadWait?.cancel()
+        preloadWait = nil
     }
 
     /// On screen again (shown after being parked): a cut not made yet is not made.
@@ -717,6 +766,7 @@ import Observation
         cutting = nil
         isShown = true
         fetchIfNeeded()
+        preloadSoon()
     }
 
     /// The full text of a cell (tool output, an assistant's markdown).
@@ -998,8 +1048,11 @@ import Observation
     }
 
     private func handle(_ event: FollowState.Event) {
+        let wasFollowing = machine.following
         machine.handle(event)
         if machine.outward != follow.outward { follow = machine }
+        // Back on the end: preloading resumes.
+        if !wasFollowing, machine.following { preloadSoon() }
     }
 
     // MARK: Actions
@@ -1180,6 +1233,10 @@ public enum TranscriptLimits {
     /// `transcript_runway`: fetch while the reader is this near the first cell held.
     public static let runway = 150
     public static let runwayLowMemory = 75
+    /// `transcript_preload_max`: the cells a shown session holds by itself while it follows
+    /// its end and no turn runs; none in low-memory mode.
+    public static let preloadMax = 10_000
+    public static let preloadMaxLowMemory = 0
 }
 
 /// A cell the transcript view scrolls to; `serial` tells two asks for the same cell apart.

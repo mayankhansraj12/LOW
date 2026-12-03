@@ -1,0 +1,154 @@
+import Foundation
+import LowClient
+import LowProtocol
+import Testing
+
+@testable import LowModels
+
+/// A shown session that follows its end and runs no turn holds its history by itself: pages
+/// of `pageMax` fetched one after another in the background, up to `preloadMax` cells.
+@MainActor
+@Suite("Earlier history preloaded while the view follows")
+struct TranscriptPreloadTests {
+    /// A transcript of `host`'s session, preloading with a short gap, reset to its last
+    /// `window` cells.
+    func transcript(_ host: PagingHost, window: Int = 200, busy: Bool = false) -> TranscriptModel {
+        let t = TranscriptModel(session: host.id, client: host.fake, env: .testing(preloads: true))
+        t.preloadGap = .milliseconds(1)
+        var state = host.state(window: window)
+        state.status = Status(busy: busy, model: "m")
+        t.reset(state)
+        return t
+    }
+
+    /// A session of `host` attached, preloading with a short gap.
+    func session(_ host: PagingHost, window: Int = 200, hello: Hello? = nil) async throws
+        -> SessionModel
+    {
+        host.fake.reply(RPC.SessionAttach.self, with: host.state(window: window))
+        let session = SessionModel(
+            id: host.id, client: host.fake, env: .testing(hello: hello, preloads: true))
+        session.transcript.preloadGap = .milliseconds(1)
+        try await session.attach()
+        return session
+    }
+
+    /// Turns the main actor until `condition` holds, at most three seconds.
+    func until(_ condition: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(3)
+        while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    /// Turns the main actor for `ms` milliseconds: nothing that is not due happens.
+    func idle(_ ms: Int = 60) async throws {
+        try await Task.sleep(for: .milliseconds(ms))
+    }
+
+    @Test("shown, following and idle: pages of 500 one after another until every cell is held")
+    func preloads() async throws {
+        let host = PagingHost(total: 1_300)
+        let t = transcript(host)
+        #expect(t.preloadMax == 10_000)
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+        #expect(host.pages.map(\.before) == [1_100, 600, 100])
+        #expect(host.pages.map(\.limit) == [500, 500, 500])
+        try await idle()
+        #expect(host.pages.count == 3)
+    }
+
+    @Test("not while a turn runs; it resumes when the turn ends")
+    func busy() async throws {
+        let host = PagingHost(total: 1_300)
+        let t = transcript(host, busy: true)
+        try await idle()
+        #expect(host.pages.isEmpty)
+        t.apply(SessionUpdate(id: host.id, seq: 1, status: Status(busy: false, model: "m")))
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+    }
+
+    @Test("not while the view is scrolled up; it resumes back on the end")
+    func scrolledUp() async throws {
+        let host = PagingHost(total: 1_300)
+        let t = transcript(host)
+        t.sampled(ScrollSample(offset: 1_000, distanceFromEnd: 0, viewHeight: 600))
+        t.sampled(ScrollSample(offset: 600, distanceFromEnd: 400, viewHeight: 600))
+        #expect(!t.follow.following)
+        try await idle()
+        #expect(host.pages.isEmpty)
+        t.sampled(ScrollSample(offset: 1_000, distanceFromEnd: 0, viewHeight: 600))
+        #expect(t.follow.following)
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+    }
+
+    @Test("at most 10,000 cells held: the last page is what is left of that")
+    func cap() async throws {
+        let host = PagingHost(total: 12_000)
+        let t = transcript(host)
+        try await until { t.cells.count >= 10_000 }
+        #expect(t.cells.count == 10_000 && t.hasEarlier)
+        #expect(host.pages.count == 20)
+        #expect(host.pages.last?.limit == 300)
+        try await idle()
+        #expect(host.pages.count == 20)
+    }
+
+    @Test("parked: no page more, and one on its way is dropped; shown again, it goes on")
+    func parked() async throws {
+        let host = PagingHost(total: 1_300)
+        host.held = true
+        let session = try await session(host)
+        let t = session.transcript
+        try await until { host.pages.count == 1 }
+        t.cutAfter = .seconds(30)
+        await session.park()
+        host.held = false
+        try await idle()
+        #expect(t.cells.count == 200 && host.pages.count == 1)
+        try await session.unpark()
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+    }
+
+    @Test("left at its end it is cut back; a page that lands after the cut goes nowhere")
+    func cut() async throws {
+        let host = PagingHost(total: 1_300)
+        let session = try await session(host, window: 300)
+        let t = session.transcript
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+        // Left following: cut back to the window. Shown again: it preloads again.
+        t.cutAfter = .zero
+        await session.park()
+        try await until { t.cells.count == 200 }
+        try await session.unpark()
+        try await until { !t.hasEarlier }
+        #expect(t.cells.count == 1_300)
+
+        // A page on its way while the session is left and cut: it no longer fits.
+        let other = PagingHost(total: 1_300)
+        other.held = true
+        let second = try await self.session(other, window: 300)
+        let s = second.transcript
+        try await until { other.pages.count == 1 }
+        s.cutAfter = .zero
+        await second.park()
+        try await until { s.cells.count == 200 }
+        other.held = false
+        try await idle()
+        #expect(s.cells.count == 200 && s.firstIndex == 1_100)
+    }
+
+    @Test("off in low-memory mode")
+    func lowMemory() async throws {
+        let host = PagingHost(total: 1_300)
+        var hello = Hello.shellTest()
+        hello.lowMemory = true
+        let session = try await session(host, window: 100, hello: hello)
+        #expect(session.transcript.preloadMax == 0)
+        try await idle()
+        #expect(host.pages.isEmpty)
+    }
+}

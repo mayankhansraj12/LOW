@@ -134,6 +134,7 @@ public enum Tokens {
         public static let transcriptPage: Int = 200
         public static let transcriptPageMax: Int = 500
         public static let transcriptRunway: Int = 150
+        public static let transcriptPreloadMax: Int = 10000
         public static let layoutCacheRows: Int = 256
         public static let keptSessions: Int = 5
         public static let userMessageLines: Int = 12
@@ -261,6 +262,7 @@ public enum Tokens {
         public static let transcriptWindow: Int = 100
         public static let transcriptPage: Int = 100
         public static let transcriptRunway: Int = 75
+        public static let transcriptPreloadMax: Int = 0
         public static let layoutCacheRows: Int = 64
         public static let keptSessions: Int = 1
         public static let streamFps: Int = 20
