@@ -142,7 +142,8 @@ whole message. The host answers anything it does not know with `bad_params` or
    either way its engine keeps running and its status keeps arriving as `app.event`. The
    app keeps the five most recent sessions (one in low-memory mode), so going back is
    instant: `session.visible {visible:true}` shows it again as it was left, and one update
-   brings what changed meanwhile. A session that was detached is attached again.
+   brings what changed meanwhile, when anything did. A session that was detached is
+   attached again.
    A new session is a draft: the host writes and lists nothing of it until its first
    message, `!command` or turn, so `sessions.list` leaves it out until then (the app keeps
    its own transient row). An app that leaves a draft closes it (`session.close`), and
@@ -426,11 +427,16 @@ session that is not attached is not an error.
 app keeps while another is on screen, or shows it again (`true`). A parked session stays
 attached and keeps its view: the host folds its events in as it does while the window is
 hidden (section 5, item 5) and sends it no `session.update`; `session.cells` and
-`session.cell_text` still answer. Shown again, one update with what changed while it was
-parked follows, with the next `seq`. A view parked for longer than the host keeps an idle
-engine (10 minutes; 3 in low-memory mode) is dropped, and `session.visible` then answers
-`not_attached`: the app attaches again. A session's requests are answered in the order sent,
-so a park and a show never cross. `not_attached`.
+`session.cell_text` still answer, and the cells fetched before or during a park stay held.
+No update for the session follows the reply to a park. Shown again, one update with what
+changed while it was parked follows the reply, with the next `seq`, when anything changed:
+no update means nothing did. A park sets the session as not viewed, so its engine may
+hibernate; showing it wakes it. Parking again does not push back when a parked view stops: a
+view parked for longer than the host keeps an idle engine (10 minutes; 3 in low-memory mode)
+is dropped, and `session.visible` and `session.cells` then answer `not_attached`: the app
+attaches again. `session.attach` replaces a parked view with a shown one. A session's
+requests are answered in the order sent, so a park and a show never cross. Errors:
+`not_attached`.
 
 **`session.cells`** `{"id":…, "before":7, "limit":100}` → `{"cells":[Cell]}`: the cells
 with an index below `before`, at most `limit`, ascending. Fewer than `limit` (and the first
