@@ -142,8 +142,9 @@ public struct TranscriptView: View {
     var placedByRow = 0
     /// The most times it is, before rows are laid out again.
     static let maxPlacedByRow = 2
-    /// How many times a landed jump is looked at again (`afterLanding`).
+    /// How many times a landed jump is looked at again (`afterLanding`), and how soon.
     static let landingLooks = 4
+    static let landingWait = 0.1
     /// How long a nudged view may stay blank before it is placed by a row: a few frames.
     static let blankWait = 0.05
     /// The view is being placed by a row: its samples are not scrolls (`settleByRow`).
@@ -951,15 +952,20 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// shrank under the view), a view that follows is not left off its end. At its end
     /// with no row in its range (`ScrollTracker.nothingInView`: the stack's column runs on
     /// past the rows it lays out, and a row it keeps alive far above counts as shown), it
-    /// is placed by its last row. Looked at again after each, `tries` times at most.
-    private func afterLanding(_ proxy: ScrollViewProxy, serial: Int, tries: Int) {
-        after(Glider.settleSeconds) {
+    /// is placed by its last row. Looked at `landingWait` after it landed and after each
+    /// placement has settled, `tries` times at most, so the end shows within a fraction of
+    /// a second.
+    private func afterLanding(
+        _ proxy: ScrollViewProxy, serial: Int, tries: Int,
+        wait: Double = ScrollTracker.landingWait
+    ) {
+        after(wait) {
             guard tries > 0, tracker.jumpSerial == serial, !tracker.jumping,
                 !tracker.userScrolling, tracker.rebase == nil, model.follow.following,
                 let sample = tracker.sample
             else { return }
             if tracker.settlingByRow {
-                afterLanding(proxy, serial: serial, tries: tries)
+                afterLanding(proxy, serial: serial, tries: tries, wait: 0.05)
                 return
             }
             if abs(sample.distanceFromEnd) > ScrollSample.epsilon {
