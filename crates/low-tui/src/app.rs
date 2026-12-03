@@ -96,6 +96,46 @@ impl View {
     };
 }
 
+/// The first line of a window `height` rows high onto `cache` as synced, from `view`. A
+/// view held past the last full window (the transcript shrank, the window grew) follows
+/// again. The chat's window and a sub-agent's page share it.
+pub fn window_top(view: &mut View, cache: &RenderCache, height: usize) -> usize {
+    let last = cache.total().saturating_sub(height);
+    if view.follow {
+        return last;
+    }
+    let (cell, line) = view.top;
+    if cell >= cache.cells() {
+        *view = View::FOLLOW;
+        return last;
+    }
+    // A cell that shrank keeps the window on its last line.
+    let line = line.min(cache.len(cell).saturating_sub(1));
+    let top = cache.start(cell) + line;
+    if top >= last {
+        *view = View::FOLLOW;
+        return last;
+    }
+    view.top = (cell, line);
+    top
+}
+
+/// Move `view` by `delta` lines (negative: toward older lines) over `cache` as synced, in
+/// a window `height` rows high. Reaching the end follows it again.
+pub fn scroll(view: &mut View, cache: &RenderCache, height: usize, delta: i64) {
+    let last = cache.total().saturating_sub(height);
+    let top = window_top(view, cache, height) as i64;
+    let to = (top + delta).clamp(0, last as i64) as usize;
+    *view = if to >= last {
+        View::FOLLOW
+    } else {
+        View {
+            follow: false,
+            top: cache.locate(to),
+        }
+    };
+}
+
 pub struct App {
     pub state: AppState,
     pub composer: Composer,
@@ -174,6 +214,13 @@ pub struct App {
     pub recent_models: Vec<String>,
     /// The Agents screen's selection and what it opened, kept while it is closed.
     pub agents: crate::agents::Agents,
+    /// The sub-agent's conversation shown as a page over the Agents screen (ui-spec.md
+    /// 6.18's terminal page): its own state, render cache and window.
+    pub agent_page: Option<Box<crate::agents::Page>>,
+    /// The sub-agent the page asked the embedder for, not taken yet.
+    pub agent_request: Option<String>,
+    /// A page whose sub-agent the embedder may follow was closed since it last asked.
+    pub agent_closed: bool,
     /// The time the sub-agents' rows are drawn at, Unix ms; `None`: the system's clock.
     pub clock: Option<u64>,
 }
@@ -347,6 +394,9 @@ impl App {
             models_asked: None,
             recent_models,
             agents: Default::default(),
+            agent_page: None,
+            agent_request: None,
+            agent_closed: false,
             clock: None,
         }
     }
@@ -396,31 +446,240 @@ impl App {
         self.modal = Some(Modal::Agents);
     }
 
-    /// A key on the Agents screen.
+    /// A key on the Agents screen, or on the sub-agent's page over it.
     fn agents_key(&mut self, key: &KeyEvent, h: &dyn OpSender) {
         use crate::agents::Act;
         let now = self.now_ms();
-        match self.agents.key(key, &self.state, now) {
+        let act = match self.agent_page.is_some() {
+            true => self.page_key(key, now),
+            false => self.agents.key(key, &self.state, now),
+        };
+        match act {
             Act::Stay => {}
-            Act::Close => self.modal = None,
+            Act::Close => self.close_agents(),
             Act::Stop { call, .. } => h.send(Op::StopAgent { call }),
             Act::Chat(call) => {
-                self.modal = None;
+                self.close_agents();
                 self.show_call(&call);
             }
             Act::Copy(path) => self
                 .requests
                 .push_back(crate::settings::Request::Copy(path)),
+            Act::Transcript(call) => self.open_page(call),
+            Act::Back => self.close_page(),
             Act::CtrlC => {
                 if self.state.busy {
                     h.send(Op::Interrupt);
                 } else {
-                    self.modal = None;
+                    self.close_agents();
                     self.exit = Some(TuiExit::Quit);
                 }
             }
         }
         self.read_opened();
+    }
+
+    /// Close the Agents screen, and the page over it.
+    fn close_agents(&mut self) {
+        self.close_page();
+        self.modal = None;
+    }
+
+    /// Show the conversation of the sub-agent of `call` as a page over the Agents screen:
+    /// its head at once, its transcript once the embedder answers
+    /// ([`App::agent_opened`]). A page open before is closed first.
+    pub fn open_page(&mut self, call: String) {
+        self.close_page();
+        let live = self
+            .state
+            .agents
+            .get(&call)
+            .is_some_and(|e| e.node.status.is_live());
+        self.agent_page = Some(Box::new(crate::agents::Page::new(call.clone(), live)));
+        self.agent_request = Some(call);
+    }
+
+    /// Back from the page to the tree; the embedder stops following its sub-agent.
+    pub fn close_page(&mut self) {
+        if let Some(page) = self.agent_page.take() {
+            if self.agent_request.as_deref() == Some(page.call.as_str()) {
+                self.agent_request = None;
+            }
+            self.agent_closed = true;
+        }
+    }
+
+    /// What the embedder found for the sub-agent of `call`: the page shows it, at its end.
+    pub fn agent_opened(&mut self, call: &str, source: crate::AgentSource) {
+        use crate::AgentSource as S;
+        use crate::agents::Shown;
+        let show = self.state.show_thinking;
+        let node = self.state.agents.get(call).map(|e| &e.node);
+        let asked = node.map(|n| (n.status, n.log.clone()));
+        let Some(page) = self.agent_page.as_mut().filter(|p| p.call == call) else {
+            return;
+        };
+        let shown = match source {
+            S::Live(snap) | S::Saved(snap) => {
+                Shown::Transcript(Box::new(AppState::new(&snap, show)))
+            }
+            S::NotStarted => Shown::NotStarted,
+            S::Missing => Shown::Missing,
+        };
+        page.show(shown, asked);
+    }
+
+    /// An event of the live sub-agent of `call`: the page's state takes it.
+    pub fn agent_event(&mut self, call: &str, ev: &low_types::Event) {
+        if let Some(page) = self.agent_page.as_mut().filter(|p| p.call == call)
+            && let crate::agents::Shown::Transcript(st) = &mut page.shown
+        {
+            st.apply(ev);
+        }
+    }
+
+    /// After an event of the session: the page follows its sub-agent's node. Its end is
+    /// said once; a queued one asks again once it started; one a rewind took away closes
+    /// the page.
+    pub fn page_follows_node(&mut self) {
+        use crate::agents::Shown;
+        let Some(page) = self.agent_page.as_mut() else {
+            return;
+        };
+        let Some(node) = self.state.agents.get(&page.call).map(|e| &e.node) else {
+            self.close_page();
+            return;
+        };
+        let live = node.status.is_live();
+        if page.was_live
+            && !live
+            && let Some(words) = low_view::agents::sheet_ended(node.status)
+        {
+            self.agents.said = Some(words.to_string());
+        }
+        page.was_live = live;
+        let now = (node.status, node.log.clone());
+        if matches!(page.shown, Shown::NotStarted)
+            && node.status != low_types::AgentStatus::Queued
+            && page.asked.as_ref().is_some_and(|a| *a != now)
+        {
+            page.shown = Shown::Opening;
+            page.asked = None;
+            self.agent_request = Some(page.call.clone());
+        }
+    }
+
+    /// A key on the sub-agent's page (ui-spec.md 6.18's terminal page): ↑ ↓ `k` `j`, PgUp,
+    /// PgDn, Home and End move its window; `[` `]` show the turn's other sub-agents; `s`,
+    /// `c` and `l` act as on the tree; Ctrl+T shows reasoning; Esc, `q` and ← go back to
+    /// the tree.
+    fn page_key(&mut self, key: &KeyEvent, now: u64) -> crate::agents::Act {
+        use crate::agents::{Act, COPIED_LOG, Shown};
+        self.agents.said = None;
+        let Some(call) = self.agent_page.as_ref().map(|p| p.call.clone()) else {
+            return Act::Stay;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && key.code == KeyCode::Char('c') {
+            return Act::CtrlC;
+        }
+        // The keymap's own: reasoning shown or hidden, the latest.
+        let actions = chord_of(key)
+            .map(|c| self.keymap.actions(c))
+            .unwrap_or_default();
+        if actions.contains(&Action::ToggleReasoning) {
+            self.state.toggle_thinking();
+            self.prefs.show_thinking = self.state.show_thinking;
+            self.save_prefs();
+            let show = self.state.show_thinking;
+            if let Some(page) = self.agent_page.as_mut()
+                && let Shown::Transcript(st) = &mut page.shown
+                && st.show_thinking != show
+            {
+                st.toggle_thinking();
+            }
+            return Act::Stay;
+        }
+        if actions.contains(&Action::JumpToLatest) {
+            if let Some(page) = self.agent_page.as_mut() {
+                page.view = View::FOLLOW;
+            }
+            return Act::Stay;
+        }
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            return Act::Stay;
+        }
+        let node = self.state.agents.get(&call).map(|e| e.node.clone());
+        let (pal, ascii) = (&self.pal, self.ascii);
+        let Some(page) = self.agent_page.as_mut() else {
+            return Act::Stay;
+        };
+        let rows = (page.height as i64 - 2).max(1);
+        let by = match key.code {
+            KeyCode::Up | KeyCode::Char('k') => Some(-1),
+            KeyCode::Down | KeyCode::Char('j') => Some(1),
+            KeyCode::PageUp => Some(-rows),
+            KeyCode::PageDown => Some(rows),
+            _ => None,
+        };
+        if let Some(by) = by {
+            page.scroll_by(by, pal, now, ascii);
+            return Act::Stay;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Left => Act::Back,
+            KeyCode::Home => {
+                page.view = View {
+                    follow: false,
+                    top: (0, 0),
+                };
+                Act::Stay
+            }
+            KeyCode::End => {
+                page.view = View::FOLLOW;
+                Act::Stay
+            }
+            KeyCode::Char('[') => self.step_page(&call, -1),
+            KeyCode::Char(']') => self.step_page(&call, 1),
+            KeyCode::Char('s') => match node {
+                Some(n) if n.status.is_live() => {
+                    self.agents.said = Some(low_view::words::fill(
+                        low_view::words::AGENT_STOPPED_SAID,
+                        &[("task", &n.title)],
+                    ));
+                    Act::Stop {
+                        call,
+                        task: n.title,
+                    }
+                }
+                _ => Act::Stay,
+            },
+            KeyCode::Char('c') => Act::Chat(call),
+            KeyCode::Char('l') => match page.log(node.as_ref()) {
+                Some(log) => {
+                    self.agents.said = Some(COPIED_LOG.into());
+                    Act::Copy(log)
+                }
+                None => Act::Stay,
+            },
+            _ => Act::Stay,
+        }
+    }
+
+    /// `[` and `]` on the page: the turn's sub-agent before or after this one, its row
+    /// selected on the tree.
+    fn step_page(&mut self, call: &str, by: isize) -> crate::agents::Act {
+        let (at, calls) = crate::agents::turn_calls(&self.state, call);
+        if let Some(to) = at.and_then(|i| i.checked_add_signed(by))
+            && let Some(next) = calls.get(to)
+        {
+            self.agents.selected = Some(format!("agent/{next}"));
+            return crate::agents::Act::Transcript(next.clone());
+        }
+        crate::agents::Act::Stay
     }
 
     /// A finished sub-agent opened on the Agents screen whose steps are not in memory:
@@ -478,28 +737,9 @@ impl App {
         };
     }
 
-    /// The window's first line, from the view and the cache as synced. A view held past
-    /// the last full window (the transcript shrank, the window grew) follows again.
+    /// The window's first line, from the view and the cache as synced ([`window_top`]).
     pub fn window_top(&mut self) -> usize {
-        let h = self.transcript_height as usize;
-        let last = self.cache.total().saturating_sub(h);
-        if self.view.follow {
-            return last;
-        }
-        let (cell, line) = self.view.top;
-        if cell >= self.cache.cells() {
-            self.view = View::FOLLOW;
-            return last;
-        }
-        // A cell that shrank keeps the window on its last line.
-        let line = line.min(self.cache.len(cell).saturating_sub(1));
-        let top = self.cache.start(cell) + line;
-        if top >= last {
-            self.view = View::FOLLOW;
-            return last;
-        }
-        self.view.top = (cell, line);
-        top
+        window_top(&mut self.view, &self.cache, self.transcript_height as usize)
     }
 
     /// Scroll the transcript by `delta` lines (negative: toward older lines). Reaching the
@@ -510,17 +750,7 @@ impl App {
         }
         self.sync_cache();
         let h = self.transcript_height as usize;
-        let last = self.cache.total().saturating_sub(h);
-        let top = self.window_top() as i64;
-        let to = (top + delta).clamp(0, last as i64) as usize;
-        self.view = if to >= last {
-            View::FOLLOW
-        } else {
-            View {
-                follow: false,
-                top: self.cache.locate(to),
-            }
-        };
+        scroll(&mut self.view, &self.cache, h, delta);
     }
 
     /// Show the end and move with it again.

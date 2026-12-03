@@ -5,13 +5,21 @@
 //! stop, opened, with the notices (T4, T6); one sub-agent live and then opened (T2); the
 //! Agents screen live at its three layouts (T7 to T9), in ASCII (T10), after the turn
 //! (T11), empty and too small (T12).
+//!
+//! The sub-agent's page over the screen (ui-spec.md 6.18, the terminal): its conversation
+//! live, ended, queued and with its log gone, at 120 × 40, 80 × 24 and 60 × 16, in ASCII and
+//! without colour (`agent-page-*.txt`); how it opens and goes back, its window held while
+//! text streams, its keys, a request over it, and no frame while nothing is live.
 
-use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiOptions, TuiSession, UiPrefs};
+use low_tui::{
+    AgentSource, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind, TuiOptions,
+    TuiSession, UiPrefs,
+};
 use low_types::{
     AgentLimit, AgentNode, AgentPhase, AgentStatus, AgentStep, AgentStepState, ApprovalRequest,
-    ContentBlock, ContextMeter, Event, ItemId, Level, Message, ModelRef, Op, Origin,
-    PermissionMode, PreviewKind, RequestId, ResultPart, Role, SessionId, SessionInfo, SessionStats,
-    Snapshot, StopReason, ToolCall, ToolKind, ToolSummary, TranscriptItem, TurnStats,
+    BlockKind, ContentBlock, ContextMeter, Event, ItemId, Level, LiveTurn, Message, ModelRef, Op,
+    Origin, PermissionMode, PreviewKind, RequestId, ResultPart, Role, SessionId, SessionInfo,
+    SessionStats, Snapshot, StopReason, ToolCall, ToolKind, ToolSummary, TranscriptItem, TurnStats,
 };
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
@@ -98,7 +106,11 @@ fn options(theme: low_view::Theme) -> TuiOptions {
 }
 
 fn session(title: Option<&str>, events: &[Event]) -> TuiSession {
-    let mut t = TuiSession::new(&snapshot(title), options(low_view::theme::low_dark()));
+    session_in(low_view::theme::low_dark(), title, events)
+}
+
+fn session_in(theme: low_view::Theme, title: Option<&str>, events: &[Event]) -> TuiSession {
+    let mut t = TuiSession::new(&snapshot(title), options(theme));
     t.set_clock(Some(NOW));
     for e in events {
         t.apply(e);
@@ -963,4 +975,547 @@ fn the_screen_empty_and_too_small() {
     // Esc goes back to the chat.
     t.on_key(key(KeyCode::Char('q')), &Sent::default());
     assert!(!t.agents_open());
+}
+
+// ---------------------------------------------------------------------------------------
+// The sub-agent's page (ui-spec.md 6.18, the terminal)
+
+const SIZES: [(u16, u16); 3] = [(120, 40), (80, 24), (60, 16)];
+
+fn uses(id: u64, text: &str, calls: &[(&str, &str, serde_json::Value)]) -> TranscriptItem {
+    let mut content = vec![ContentBlock::Text { text: text.into() }];
+    content.extend(
+        calls
+            .iter()
+            .map(|(call, name, input)| ContentBlock::ToolUse {
+                id: (*call).into(),
+                name: (*name).into(),
+                input: input.clone(),
+                raw: None,
+            }),
+    );
+    item(
+        id,
+        1,
+        Origin::Assistant,
+        Message::new(Role::Assistant, content),
+    )
+}
+
+fn result(id: u64, call: &str, text: &str) -> TranscriptItem {
+    item(
+        id,
+        1,
+        Origin::ToolResults,
+        Message::new(
+            Role::User,
+            vec![ContentBlock::ToolResult {
+                tool_use_id: call.into(),
+                content: vec![ResultPart::text(text)],
+                is_error: false,
+            }],
+        ),
+    )
+}
+
+/// The first sub-agent's own session as the embedder finds it: its task, a search and a
+/// read; `live`, its answer streaming, else its answer.
+fn child(live: bool) -> Snapshot {
+    let mut snap = snapshot(None);
+    snap.session.id = SessionId("20261202-1412-toolu_01".into());
+    snap.items = vec![
+        item(1, 1, Origin::User, Message::user_text(BATCH[0].2)),
+        uses(
+            2,
+            "I'll search the lexer first.",
+            &[("c1", "grep", json!({"pattern": "Token::", "path": "src"}))],
+        ),
+        result(
+            3,
+            "c1",
+            "src/lexer.rs:88:        Token::new(kind, span)\nsrc/lexer/number.rs:12:    Token::number(text)",
+        ),
+        uses(
+            4,
+            "",
+            &[(
+                "c2",
+                "read",
+                json!({"path": "src/lexer.rs", "offset": 1, "limit": 150}),
+            )],
+        ),
+        result(5, "c2", "fn next_token(&mut self) -> Token {"),
+    ];
+    let answer = "The tokens are made in two places: `Lexer::next_token` (src/lexer.rs:88) and";
+    if live {
+        snap.busy = true;
+        snap.live = Some(LiveTurn {
+            turn: 1,
+            text: answer.into(),
+            ..Default::default()
+        });
+    } else {
+        snap.items.push(item(
+            6,
+            1,
+            Origin::Assistant,
+            Message::assistant_text(format!(
+                "{answer} `number::read` (src/lexer/number.rs:12), which is where a leading \
+                 zero is refused."
+            )),
+        ));
+    }
+    snap
+}
+
+/// The live screen with its request answered, and `t` on the first sub-agent: its page,
+/// its conversation so far as the embedder found it.
+fn live_page(theme: low_view::Theme) -> TuiSession {
+    let mut t = session_in(theme, Some("Fix flaky parser test"), &live(false));
+    let sent = Sent::default();
+    t.on_key(ctrl('g'), &sent);
+    t.on_key(key(KeyCode::Char('y')), &sent);
+    t.on_key(key(KeyCode::Up), &sent);
+    t.on_key(key(KeyCode::Char('t')), &sent);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_01"));
+    t.agent_opened("toolu_01", AgentSource::Live(Box::new(child(true))));
+    t
+}
+
+/// After the turn: the first sub-agent's page, its conversation read from its log.
+fn ended_page(theme: low_view::Theme) -> TuiSession {
+    let mut t = session_in(theme, Some("Fix flaky parser test"), &history());
+    let none = Sent::default();
+    t.on_key(ctrl('g'), &none);
+    t.on_key(key(KeyCode::Char('t')), &none);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_01"));
+    t.agent_opened("toolu_01", AgentSource::Saved(Box::new(child(false))));
+    t
+}
+
+/// The live screen: the queued sub-agent's page.
+fn queued_page(theme: low_view::Theme) -> TuiSession {
+    let mut t = session_in(theme, Some("Fix flaky parser test"), &live(false));
+    let none = Sent::default();
+    t.on_key(ctrl('g'), &none);
+    t.on_key(key(KeyCode::Char('y')), &none);
+    t.on_key(key(KeyCode::Down), &none);
+    t.on_key(key(KeyCode::Down), &none);
+    t.on_key(key(KeyCode::Char('t')), &none);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_04"));
+    t.agent_opened("toolu_04", AgentSource::NotStarted);
+    t
+}
+
+/// After the turn: the stopped sub-agent's page, its log gone.
+fn missing_page(theme: low_view::Theme) -> TuiSession {
+    let mut t = session_in(theme, Some("Fix flaky parser test"), &history());
+    let none = Sent::default();
+    t.on_key(ctrl('g'), &none);
+    t.on_key(key(KeyCode::Down), &none);
+    t.on_key(key(KeyCode::Down), &none);
+    t.on_key(key(KeyCode::Char('t')), &none);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_03"));
+    t.agent_opened("toolu_03", AgentSource::Missing);
+    t
+}
+
+type Page = fn(low_view::Theme) -> TuiSession;
+
+const PAGES: [(&str, Page); 4] = [
+    ("live", live_page),
+    ("ended", ended_page),
+    ("queued", queued_page),
+    ("missing", missing_page),
+];
+
+#[test]
+fn the_page_live_ended_queued_and_missing_at_each_size() {
+    for (name, page) in PAGES {
+        let mut t = page(low_view::theme::low_dark());
+        for (w, h) in SIZES {
+            let s = text(&mut t, w, h);
+            check(&format!("agent-page-{name}"), w, h, &s);
+        }
+    }
+    let s = text(&mut live_page(low_view::theme::low_dark()), 120, 40);
+    assert!(
+        s.starts_with(" Agents › Find where tokens are made   1 of 4"),
+        "{s}"
+    );
+    assert!(
+        s.lines()
+            .next()
+            .unwrap()
+            .ends_with("● live · 0:42 · 3 of 25 steps · 18.2K of 300K tok"),
+        "{s}"
+    );
+    assert!(s.contains("› Find where the lexer makes its tokens"), "{s}");
+    assert!(s.contains("The tokens are made in two places"), "{s}");
+    assert!(s.contains("s stop this sub-agent"), "{s}");
+    let s = text(&mut ended_page(low_view::theme::low_dark()), 120, 40);
+    assert!(s.lines().next().unwrap().contains("✓ done · 0:32"), "{s}");
+    assert!(
+        s.contains("which is where a leading zero is refused"),
+        "{s}"
+    );
+    assert!(!s.contains(" s stop"), "{s}");
+    let s = text(&mut queued_page(low_view::theme::low_dark()), 80, 24);
+    assert!(s.contains("◷ Queued"), "{s}");
+    assert!(
+        s.contains("It starts when another sub-agent finishes."),
+        "{s}"
+    );
+    let s = text(&mut missing_page(low_view::theme::low_dark()), 80, 24);
+    assert!(s.contains("Its conversation is not shown"), "{s}");
+    // `l` has no log to copy.
+    assert!(!s.contains("l log path") && !s.contains("l copy"), "{s}");
+}
+
+#[test]
+fn the_page_in_ascii_and_without_colour() {
+    for (name, page) in PAGES {
+        let mut t = page(low_view::theme::low_dark());
+        t.set_ascii(true);
+        let s = text(&mut t, 80, 24);
+        assert!(s.is_ascii(), "{name}\n{s}");
+        check(&format!("agent-page-{name}-ascii"), 80, 24, &s);
+        // `NO_COLOR`: the terminal's own colours everywhere, every state still in words.
+        let mut t = page(low_view::theme::mono());
+        for (w, h) in SIZES {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| t.draw(f)).unwrap();
+            let buf = term.backend().buffer();
+            for y in 0..h {
+                for x in 0..w {
+                    let c = &buf[(x, y)];
+                    assert!(
+                        c.fg == ratatui::style::Color::Reset
+                            && c.bg == ratatui::style::Color::Reset,
+                        "{name} {w}x{h} ({x}, {y}) {c:?}"
+                    );
+                }
+            }
+        }
+    }
+    let s = text(&mut live_page(low_view::theme::low_dark()), 39, 9);
+    assert!(s.starts_with(" Make the terminal larger for Agents"), "{s}");
+}
+
+#[test]
+fn t_and_enter_open_the_page_and_esc_q_and_left_go_back_to_the_same_row() {
+    for back in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Left] {
+        let mut t = session(Some("Fix flaky parser test"), &history());
+        let none = Sent::default();
+        t.on_key(ctrl('g'), &none);
+        t.on_key(key(KeyCode::Down), &none);
+        let tree = text(&mut t, 120, 40);
+        assert!(tree.contains("▌├─✗ Check the lexer tests"), "{tree}");
+        assert!(tree.contains("t transcript"), "{tree}");
+        t.on_key(key(KeyCode::Char('t')), &none);
+        assert_eq!(t.agent_page(), Some("toolu_02"));
+        assert_eq!(t.take_agent_request().as_deref(), Some("toolu_02"));
+        // Until the embedder answers: the head at once, "Loading" under it.
+        let s = text(&mut t, 120, 40);
+        assert!(
+            s.starts_with(" Agents › Check the lexer tests   2 of 3"),
+            "{s}"
+        );
+        assert!(s.contains("Loading"), "{s}");
+        t.agent_opened("toolu_02", AgentSource::Saved(Box::new(child(false))));
+        let s = text(&mut t, 120, 40);
+        assert!(s.contains("✗ failed"), "{s}");
+        t.on_key(key(back), &none);
+        assert!(t.agent_page().is_none() && t.agents_open(), "{back:?}");
+        assert!(t.take_agent_closed());
+        assert!(!t.take_agent_closed(), "said once");
+        assert_eq!(text(&mut t, 120, 40), tree, "{back:?}");
+    }
+    // The tree alone: Enter shows the details, Enter on them the conversation, and Esc goes
+    // back to the tree.
+    let mut t = session(Some("Fix flaky parser test"), &history());
+    let none = Sent::default();
+    t.on_key(ctrl('g'), &none);
+    let tree = text(&mut t, 56, 16);
+    t.on_key(key(KeyCode::Enter), &none);
+    let s = text(&mut t, 56, 16);
+    assert!(s.contains("Enter transcript"), "{s}");
+    t.on_key(key(KeyCode::Enter), &none);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_01"));
+    t.agent_opened("toolu_01", AgentSource::Saved(Box::new(child(false))));
+    let s = text(&mut t, 56, 16);
+    assert!(s.starts_with(" Agents › Find where tokens are…"), "{s}");
+    t.on_key(key(KeyCode::Esc), &none);
+    assert_eq!(text(&mut t, 56, 16), tree);
+    // A row with no sub-agent opens nothing.
+    t.on_key(key(KeyCode::Up), &none);
+    t.on_key(key(KeyCode::Char('t')), &none);
+    assert!(t.agent_page().is_none() && t.take_agent_request().is_none());
+}
+
+/// The live page with a long answer streaming, enough to scroll.
+fn streaming(t: &mut TuiSession, from: usize, n: usize) {
+    for i in from..from + n {
+        t.agent_event(
+            "toolu_01",
+            &Event::TextDelta {
+                index: 0,
+                text: format!("\n\nLine {i} of what it found."),
+            },
+        );
+    }
+}
+
+/// The body's first line, under the head and its rule.
+fn first_body_line(s: &str) -> String {
+    s.lines().nth(2).unwrap().to_string()
+}
+
+#[test]
+fn a_held_page_stays_while_text_streams() {
+    let mut t = live_page(low_view::theme::low_dark());
+    let none = Sent::default();
+    streaming(&mut t, 0, 30);
+    let s = text(&mut t, 80, 24);
+    assert!(s.contains("Line 29 of what it found."), "{s}");
+    assert!(!s.contains("lines below"), "{s}");
+    // Up a page and a line: held.
+    t.on_key(key(KeyCode::PageUp), &none);
+    t.on_key(key(KeyCode::Char('k')), &none);
+    let held = text(&mut t, 80, 24);
+    assert!(held.contains("lines below · End"), "{held}");
+    assert!(held.contains("End latest"), "{held}");
+    let top = first_body_line(&held);
+    // Twenty more paragraphs: the window does not move, the label counts them.
+    streaming(&mut t, 30, 20);
+    let s = text(&mut t, 80, 24);
+    assert_eq!(first_body_line(&s), top, "{s}");
+    assert!(!s.contains("Line 49 of"), "{s}");
+    // The wheel moves it too.
+    t.on_mouse(
+        MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        },
+        &none,
+    );
+    assert_ne!(first_body_line(&text(&mut t, 80, 24)), top);
+    // So does the apps' scroll input; End follows the end again.
+    let wheeled = first_body_line(&text(&mut t, 80, 24));
+    t.on_scroll(-1);
+    assert_ne!(first_body_line(&text(&mut t, 80, 24)), wheeled);
+    t.on_key(key(KeyCode::End), &none);
+    let s = text(&mut t, 80, 24);
+    assert!(s.contains("Line 49 of what it found."), "{s}");
+    assert!(!s.contains("lines below"), "{s}");
+    // Home: its task at the top.
+    t.on_key(key(KeyCode::Home), &none);
+    let s = text(&mut t, 80, 24);
+    assert!(s.contains("› Find where the lexer"), "{s}");
+}
+
+#[test]
+fn s_c_l_and_the_brackets_on_the_page() {
+    let mut t = live_page(low_view::theme::low_dark());
+    let sent = Sent::default();
+    // `s` stops it, and says so.
+    t.on_key(key(KeyCode::Char('s')), &sent);
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        &[Op::StopAgent {
+            call: "toolu_01".into()
+        }]
+    );
+    let s = text(&mut t, 120, 40);
+    assert!(
+        s.lines()
+            .last()
+            .unwrap()
+            .starts_with(" Stopped Find where tokens are made."),
+        "{s}"
+    );
+    // `l` copies its log's path.
+    t.on_key(key(KeyCode::Char('l')), &sent);
+    assert_eq!(
+        t.take_request(),
+        Some(low_tui::Request::Copy(log("20261202-1412-toolu_01")))
+    );
+    let s = text(&mut t, 120, 40);
+    assert!(
+        s.lines()
+            .last()
+            .unwrap()
+            .starts_with(" Copied the log's path."),
+        "{s}"
+    );
+    // `]`: the next sub-agent of the turn; the one before stops being followed.
+    t.on_key(key(KeyCode::Char(']')), &sent);
+    assert!(t.take_agent_closed());
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_02"));
+    assert_eq!(t.agent_page(), Some("toolu_02"));
+    let s = text(&mut t, 120, 40);
+    assert!(
+        s.starts_with(" Agents › Check the lexer tests   2 of 4"),
+        "{s}"
+    );
+    // An answer for the page left is dropped.
+    t.agent_opened("toolu_01", AgentSource::Live(Box::new(child(true))));
+    assert!(text(&mut t, 120, 40).contains("Loading"));
+    // `[` twice: the first, then nothing before it.
+    t.on_key(key(KeyCode::Char('[')), &sent);
+    assert!(t.take_agent_closed());
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_01"));
+    t.on_key(key(KeyCode::Char('[')), &sent);
+    assert!(!t.take_agent_closed() && t.take_agent_request().is_none());
+    assert_eq!(t.agent_page(), Some("toolu_01"));
+    // `]` to the second, then back to the tree: on its row.
+    t.on_key(key(KeyCode::Char(']')), &sent);
+    t.on_key(key(KeyCode::Esc), &sent);
+    let s = text(&mut t, 120, 40);
+    assert!(s.contains("▌├─◆ Check the lexer tests"), "{s}");
+    // `c`: the chat, at its row; the page and the screen close.
+    t.on_key(key(KeyCode::Char('t')), &sent);
+    t.on_key(key(KeyCode::Char('c')), &sent);
+    assert!(!t.agents_open() && t.agent_page().is_none());
+    assert!(t.take_agent_closed());
+    // Ctrl+T shows reasoning there as in the chat.
+    let mut t = live_page(low_view::theme::low_dark());
+    let shown = t.state().show_thinking;
+    t.on_key(ctrl('t'), &sent);
+    assert_ne!(t.state().show_thinking, shown);
+    assert_eq!(t.agent_page(), Some("toolu_01"));
+}
+
+#[test]
+fn a_request_drawn_over_the_page_takes_its_keys_first() {
+    let mut t = session(Some("Fix flaky parser test"), &live(true));
+    let sent = Sent::default();
+    t.on_key(ctrl('g'), &sent);
+    // The box does not take ↑ or `t` (it offers no "allow the tool"): the tree does.
+    t.on_key(key(KeyCode::Up), &sent);
+    t.on_key(key(KeyCode::Char('t')), &sent);
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_01"));
+    t.agent_opened("toolu_01", AgentSource::Live(Box::new(child(true))));
+    assert!(sent.0.borrow().is_empty());
+    let s = text(&mut t, 120, 40);
+    assert!(s.starts_with(" Agents › Find where tokens are made"), "{s}");
+    assert!(s.contains("Allow bash cargo test lexer?"), "{s}");
+    check("agent-page-box", 120, 40, &s);
+    // `]` steps through the requests, not the sub-agents.
+    t.on_key(key(KeyCode::Char(']')), &sent);
+    assert!(t.take_agent_request().is_none() && !t.take_agent_closed());
+    assert_eq!(t.agent_page(), Some("toolu_01"));
+    let s = text(&mut t, 120, 40);
+    assert!(s.contains("$ cargo test number"), "{s}");
+    // `y` answers the request shown; the page stays.
+    t.on_key(key(KeyCode::Char('y')), &sent);
+    assert!(
+        matches!(sent.0.borrow().as_slice(), [Op::Approval { request, .. }] if *request == RequestId(8)),
+        "{:?}",
+        sent.0.borrow()
+    );
+    assert_eq!(t.agent_page(), Some("toolu_01"));
+    // `q` is not the box's: back to the tree.
+    t.on_key(key(KeyCode::Char('q')), &sent);
+    assert!(t.agent_page().is_none() && t.agents_open());
+}
+
+#[test]
+fn a_finished_sub_agent_s_page_never_asks_for_a_frame() {
+    let mut t = ended_page(low_view::theme::low_dark());
+    assert!(!t.state().busy);
+    assert!(!t.tick(), "nothing live: no frame");
+    let before = text(&mut t, 80, 24);
+    // Another sub-agent's event is not this page's.
+    t.agent_event(
+        "toolu_02",
+        &Event::TextDelta {
+            index: 0,
+            text: "elsewhere".into(),
+        },
+    );
+    assert!(!t.tick());
+    assert_eq!(text(&mut t, 80, 24), before);
+    assert!(t.take_agent_request().is_none(), "asked once");
+    // While its sub-agent works, the page moves.
+    let mut t = live_page(low_view::theme::low_dark());
+    assert!(t.tick());
+}
+
+#[test]
+fn a_queued_page_attaches_by_itself_once_its_sub_agent_starts() {
+    let mut t = queued_page(low_view::theme::low_dark());
+    assert!(t.take_agent_request().is_none());
+    // Another sub-agent's news asks nothing.
+    t.apply(&Event::Agent(AgentNode {
+        steps: 4,
+        ..node("toolu_03", 6, BATCH[2].1)
+    }));
+    assert!(t.take_agent_request().is_none());
+    t.apply(&Event::Agent(AgentNode {
+        started_ms: Some(ago(1)),
+        ..node("toolu_04", 6, BATCH[3].1)
+    }));
+    assert_eq!(t.take_agent_request().as_deref(), Some("toolu_04"));
+    let s = text(&mut t, 80, 24);
+    assert!(s.contains("Loading") && !s.contains("Queued"), "{s}");
+}
+
+#[test]
+fn the_page_says_once_that_its_sub_agent_ended() {
+    let mut t = live_page(low_view::theme::low_dark());
+    t.agent_event(
+        "toolu_01",
+        &Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+            note: false,
+        },
+    );
+    t.apply(&Event::Agent(AgentNode {
+        status: AgentStatus::Done,
+        phase: None,
+        steps: 5,
+        actions: 5,
+        tokens_in: 21_000,
+        started_ms: Some(ago(42)),
+        ended_ms: Some(ago(0)),
+        ..node("toolu_01", 6, BATCH[0].1)
+    }));
+    let s = text(&mut t, 120, 40);
+    assert!(s.lines().next().unwrap().contains("✓ done"), "{s}");
+    assert_eq!(s.lines().last().unwrap(), " Sub-agent finished", "{s}");
+    // Said once: the next key's line is the keys again, without `s`.
+    t.on_key(key(KeyCode::Down), &Sent::default());
+    let s = text(&mut t, 120, 40);
+    let last = s.lines().last().unwrap();
+    assert!(
+        last.contains("Esc back") && !last.contains(" s stop"),
+        "{s}"
+    );
+    t.apply(&Event::Agent(AgentNode {
+        status: AgentStatus::Done,
+        phase: None,
+        ..node("toolu_01", 6, BATCH[0].1)
+    }));
+    assert!(!text(&mut t, 120, 40).contains("Sub-agent finished"));
+}
+
+#[test]
+fn a_rewind_that_takes_the_sub_agent_away_closes_its_page() {
+    let mut t = ended_page(low_view::theme::low_dark());
+    // Another turn's news keeps it.
+    t.apply(&Event::Notice {
+        level: Level::Info,
+        text: "a note".into(),
+    });
+    assert_eq!(t.agent_page(), Some("toolu_01"));
+    // Back to before turn 6: its sub-agents are gone, and so is the page.
+    t.apply(&Event::Rewound { to: ItemId(5) });
+    assert!(t.agent_page().is_none() && t.agents_open());
+    assert!(t.take_agent_closed());
+    let s = text(&mut t, 120, 40);
+    assert!(s.contains("▾ Turn 4") && !s.contains("Turn 6"), "{s}");
 }

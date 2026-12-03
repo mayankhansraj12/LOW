@@ -21,4 +21,4 @@
    Steps 12 of 25 · input tokens 48K of 300K · output tokens 1.1K · cost $0.021
    Log ~/.local/state/low/…/agents/20261202-1412-toolu_01.jsonl
 ────────────────────────────────────────────────────────────────────────────────
- ↑↓ move  →← open, close  c show in chat  l copy the log's path  Esc back
+ ↑↓ move  →← open, close  t transcript  c chat  l log path  Esc back

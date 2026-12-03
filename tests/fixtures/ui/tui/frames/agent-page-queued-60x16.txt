@@ -1,0 +1,16 @@
+ Agents › Summarise the open issues   4 of 4        ◷ queued
+────────────────────────────────────────────────────────────
+
+   ◷ Queued
+   It starts when another sub-agent finishes.
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+ [ ] others  s stop  c chat  l log path  Esc back

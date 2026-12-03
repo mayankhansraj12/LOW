@@ -201,6 +201,8 @@ impl TuiSession {
             }
             _ => {}
         }
+        // A sub-agent's page follows its node: its end, its start, a rewind.
+        self.app.page_follows_node();
     }
 
     /// The text in the message box, typed and not sent.
@@ -286,35 +288,39 @@ impl TuiSession {
     }
 
     /// The sub-agent whose transcript the user asked for since this was last called (`t`
-    /// on the Agents screen, Enter on its details), by its `task` call: the embedder finds
-    /// it (`low_core::subagent::watch`, or the host's) and answers with
+    /// on the Agents screen, Enter on its details, `[` or `]` on a page, or a queued one
+    /// that started while its page is open), by its `task` call: the embedder finds it
+    /// (`low_core::subagent::watch`, or the host's) and answers with
     /// [`agent_opened`](Self::agent_opened).
     ///
-    /// Seam (B-S): nothing asks yet; B-TUI draws the page.
+    /// Call [`take_agent_closed`](Self::take_agent_closed) first: `[` and `]` close one
+    /// page and ask for the next at once.
     pub fn take_agent_request(&mut self) -> Option<String> {
-        None
+        self.app.agent_request.take()
     }
 
-    /// What the embedder found for the sub-agent `call`: the page shows it.
-    ///
-    /// Seam (B-S): does nothing yet.
+    /// What the embedder found for the sub-agent `call`: the page shows it, at its end. An
+    /// answer for a page no longer open is dropped.
     pub fn agent_opened(&mut self, call: &str, source: AgentSource) {
-        let _ = (call, source);
+        self.app.agent_opened(call, source);
     }
 
-    /// An event of the live sub-agent `call` whose page is open.
-    ///
-    /// Seam (B-S): does nothing yet.
+    /// An event of the live sub-agent `call` whose page is open (those of any other call
+    /// are dropped).
     pub fn agent_event(&mut self, call: &str, ev: &Event) {
-        let _ = (call, ev);
+        self.app.agent_event(call, ev);
     }
 
-    /// The sub-agent's page was closed since this was last called: the embedder stops
-    /// following its events.
-    ///
-    /// Seam (B-S): never yet.
+    /// The sub-agent's page was closed since this was last called (Esc, `q` or ←, `[` or
+    /// `]`, `c`, the Agents screen closed, a rewind that took the sub-agent away): the
+    /// embedder stops following its events.
     pub fn take_agent_closed(&mut self) -> bool {
-        false
+        std::mem::take(&mut self.app.agent_closed)
+    }
+
+    /// The `task` call of the sub-agent whose page is open over the Agents screen.
+    pub fn agent_page(&self) -> Option<&str> {
+        self.app.agent_page.as_ref().map(|p| p.call.as_str())
     }
 
     /// The oldest thing the settings area asked of the embedder.
@@ -395,8 +401,17 @@ impl TuiSession {
     /// synthesising Ctrl+Up/Down (plan 4.1). Never touches the message box.
     ///
     /// The window then holds still while lines arrive below it, until it is scrolled back
-    /// to the end (or End, or a message is sent), when it follows the end again.
+    /// to the end (or End, or a message is sent), when it follows the end again. While a
+    /// sub-agent's page is open, its transcript scrolls instead.
     pub fn on_scroll(&mut self, lines: i32) {
+        if self.app.modal == Some(app::Modal::Agents) && self.app.agent_page.is_some() {
+            let now = self.app.now_ms();
+            let a = &mut self.app;
+            if let Some(page) = a.agent_page.as_mut() {
+                page.scroll_by(i64::from(lines), &a.pal, now, a.ascii);
+            }
+            return;
+        }
         self.app.scroll_by(i64::from(lines));
     }
 
@@ -414,6 +429,15 @@ impl TuiSession {
             let reply = screen.on_mouse(event, host.as_ref());
             self.app.sync_from_settings();
             self.reply(reply, ops);
+            return;
+        }
+        // A sub-agent's page: the wheel scrolls its transcript.
+        if self.app.modal == Some(app::Modal::Agents) && self.app.agent_page.is_some() {
+            match event.kind {
+                MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
+                MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
+                _ => {}
+            }
             return;
         }
         // The Agents screen: the wheel scrolls the part under it, a click selects a row.
@@ -520,7 +544,9 @@ impl TuiSession {
         {
             screen = s.tick(host.as_ref());
         }
-        self.app.state.busy || screen || shining
+        // A sub-agent's page moves while its sub-agent works; a finished one never asks.
+        let page = self.app.agent_page.as_ref().is_some_and(|p| p.busy());
+        self.app.state.busy || screen || shining || page
     }
 
     /// The transcript and session state the interface shows.
@@ -628,6 +654,9 @@ impl TuiSession {
     pub fn set_truecolor(&mut self, truecolor: bool) {
         self.app.pal.set_truecolor(truecolor);
         self.app.cache.clear();
+        if let Some(page) = self.app.agent_page.as_mut() {
+            page.cache.clear();
+        }
     }
 
     /// Draw in ASCII (`true`) or Unicode. By default this follows the environment
@@ -635,6 +664,9 @@ impl TuiSession {
     pub fn set_ascii(&mut self, ascii: bool) {
         self.app.ascii = ascii;
         self.app.cache.clear();
+        if let Some(page) = self.app.agent_page.as_mut() {
+            page.cache.clear();
+        }
     }
 }
 
@@ -868,6 +900,9 @@ pub async fn run_with(
     let min_frame = Duration::from_millis(40);
     let mut last_draw = Instant::now() - min_frame;
     let mut dirty = true;
+    // The sub-agent whose page is open: being found, then its events while it runs.
+    let mut finding: Option<(String, Finding)> = None;
+    let mut watched: Option<(String, tokio::sync::mpsc::UnboundedReceiver<Event>)> = None;
 
     let result: anyhow::Result<TuiExit> = loop {
         let settings_open = session.settings_open();
@@ -894,6 +929,26 @@ pub async fn run_with(
                 && let Some(screen) = session.app.settings.as_mut()
             {
                 screen.say(words);
+            }
+            dirty = true;
+        }
+        // A page closed stops following its sub-agent; one opened finds it (the engine's
+        // live child, else its log).
+        if session.take_agent_closed() {
+            finding = None;
+            watched = None;
+        }
+        if let Some(call) = session.take_agent_request() {
+            watched = None;
+            finding = None;
+            match session.state().agents.get(&call).map(|e| e.node.clone()) {
+                Some(node) => {
+                    let engine = handle.clone();
+                    let find: Finding =
+                        Box::pin(async move { low_core::subagent::watch(&engine, &node).await });
+                    finding = Some((call, find));
+                }
+                None => session.agent_opened(&call, AgentSource::Missing),
             }
             dirty = true;
         }
@@ -936,6 +991,33 @@ pub async fn run_with(
             Some(a) = next_app(&mut app_events) => {
                 dirty |= session.on_app(a);
             }
+            (call, found) = next_found(&mut finding) => {
+                finding = None;
+                let source = match found {
+                    low_core::subagent::Watch::Live(snap, rx) => {
+                        watched = Some((call.clone(), rx));
+                        AgentSource::Live(snap)
+                    }
+                    low_core::subagent::Watch::Saved(snap) => AgentSource::Saved(snap),
+                    low_core::subagent::Watch::NotStarted => AgentSource::NotStarted,
+                    low_core::subagent::Watch::Missing => AgentSource::Missing,
+                };
+                session.agent_opened(&call, source);
+                dirty = true;
+            }
+            ev = next_watched(&mut watched) => match ev {
+                Some(ev) => {
+                    if let Some((call, rx)) = watched.as_mut() {
+                        session.agent_event(call, &ev);
+                        while let Ok(more) = rx.try_recv() {
+                            session.agent_event(call, &more);
+                        }
+                    }
+                    dirty = true;
+                }
+                // Its engine stopped: what it showed last stays.
+                None => watched = None,
+            },
             _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() => {
                 if session.tick() {
                     dirty = true;
@@ -948,6 +1030,30 @@ pub async fn run_with(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// A sub-agent being found for its page (`low_core::subagent::watch`).
+type Finding = std::pin::Pin<Box<dyn std::future::Future<Output = low_core::subagent::Watch>>>;
+
+/// What was found for the page's sub-agent; never, while nothing is being found.
+async fn next_found(
+    finding: &mut Option<(String, Finding)>,
+) -> (String, low_core::subagent::Watch) {
+    match finding {
+        Some((call, find)) => (call.clone(), find.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The next event of the sub-agent whose page is open; `None` once its engine stopped;
+/// never, while none is followed.
+async fn next_watched(
+    watched: &mut Option<(String, tokio::sync::mpsc::UnboundedReceiver<Event>)>,
+) -> Option<Event> {
+    match watched {
+        Some((_, rx)) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// The next action of the settings area's host; never, without a receiver.

@@ -1,0 +1,16 @@
+ Agents › Find where tokens are made   1 of 3  ✓ done · 0:32
+────────────────────────────────────────────────────────────
+
+ › Find where the lexer makes its tokens and where a number
+   with a leading zero is refused.
+
+ ● I'll search the lexer first.
+
+   ○ Explored 1 file, 1 search                    2 actions
+
+ ● The tokens are made in two places: Lexer::next_token (
+   src/lexer.rs:88) and number::read (
+   src/lexer/number.rs:12), which is where a leading zero
+   is refused.
+────────────────────────────────────────────────────────────
+ ↑↓ scroll  [ ] others  c chat  l log path  Esc back
