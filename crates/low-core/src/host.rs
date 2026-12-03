@@ -271,7 +271,9 @@ pub struct SessionHandle {
 
 struct Slot {
     project: ProjectId,
-    /// The handle frontends hold: it stays valid while the engine behind it hibernates.
+    /// The handle frontends hold: it stays valid while the engine behind it hibernates. It
+    /// keeps the registry of the session's live sub-agents, which each engine that wakes
+    /// behind it shares ([`EngineHandle::attach_agent`]).
     engine: EngineHandle,
     status: SessionStatus,
     /// The words that go with `status` (see [`AppEvent::Status`]).
@@ -2150,6 +2152,7 @@ impl Host {
                 profile,
                 resume,
                 None,
+                None,
                 ResumeKind::Restart,
             )
             .await?;
@@ -2207,8 +2210,9 @@ impl Host {
 
     /// Start the engine of a session in `project` on `model` (or the default), from a saved
     /// log when `resume` is given. `models`: the session's [`HostModels`] when it has one
-    /// already (waking from hibernation); else a new one. Returns the engine, its model's
-    /// label and its `HostModels`.
+    /// already (waking from hibernation); else a new one. `children`: the registry of the
+    /// session's live sub-agents when it has one already (waking: its front's); else the
+    /// engine makes one. Returns the engine, its model's label and its `HostModels`.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_engine(
         &self,
@@ -2218,6 +2222,7 @@ impl Host {
         profile: Option<String>,
         resume: Option<crate::session::LoadedSession>,
         models: Option<Arc<HostModels>>,
+        children: Option<Arc<crate::subagent::Children>>,
         resume_kind: ResumeKind,
     ) -> Result<(EngineHandle, String, Arc<HostModels>), HostError> {
         // Never the network for a ChatGPT plan model's window: it is settled before the
@@ -2265,6 +2270,7 @@ impl Host {
             local_events: Some(hub.subscribe()),
             resume_kind,
             files: Some(self.inner.files.clone()),
+            children,
             ..wiring::extras(&ec, &self.inner.shared)
         };
         Ok((engine::spawn_with(ec, extras), label, models))
@@ -2288,8 +2294,8 @@ impl Host {
         let (ctl_tx, ctl) = mpsc::unbounded_channel();
         let (tx, rx) = mpsc::unbounded_channel();
         pipe(first, tx.clone());
-        // Its sub-agents are the engine's. Seam (B-S): B-ENGINE keeps one registry for the
-        // session across hibernations (`Slot`, `Extras::children`).
+        // Its sub-agents are the engine's, and every engine that wakes behind this front
+        // shares the same registry (`wake_engine`), which the slot's handle keeps.
         let children = real.children();
         let front = Front {
             host: Arc::downgrade(&self.inner),
@@ -2320,12 +2326,17 @@ impl Host {
     }
 
     /// Start a hibernating session's engine again from its log, keeping its
-    /// [`HostModels`] (its place among the users of its model).
+    /// [`HostModels`] (its place among the users of its model) and the registry of its
+    /// sub-agents that its front's handle reaches.
     async fn wake_engine(&self, id: &SessionId) -> Result<EngineHandle, HostError> {
-        let (project, models) = {
+        let (project, models, children) = {
             let slots = self.inner.slots.lock().unwrap();
             let slot = slots.get(id).ok_or(HostError::UnknownSession)?;
-            (slot.project.clone(), slot.models.clone())
+            (
+                slot.project.clone(),
+                slot.models.clone(),
+                slot.engine.children(),
+            )
         };
         let project = self.project(&project).ok_or(HostError::UnknownProject)?;
         let log = self.log_path(&project, id);
@@ -2343,6 +2354,7 @@ impl Host {
                 None,
                 Some(loaded),
                 Some(models),
+                Some(children),
                 ResumeKind::Hibernation,
             )
             .await?;
