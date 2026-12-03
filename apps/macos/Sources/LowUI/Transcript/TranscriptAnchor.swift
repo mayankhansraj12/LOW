@@ -83,6 +83,12 @@ extension Place {
     }
 }
 
+/// The top visible block and its top in the column when it was last measured.
+struct ReadRow: Equatable {
+    let id: Int
+    let top: CGFloat
+}
+
 /// Where a hidden screen's view was last held, and the column's height then.
 struct HiddenSync: Equatable {
     let offset: Double
@@ -267,6 +273,7 @@ extension ScrollTracker {
         }
         // Reported again only because the view scrolled: nothing moved.
         guard moved else { return }
+        keepRead(id, top: top)
         if let hidden = hiddenAt, hidden.tops[id] != nil {
             holdHidden(hidden)
             return
@@ -571,6 +578,45 @@ extension ScrollTracker {
                 self.nudging = false
             }
         }
+    }
+
+    /// The top visible block now: the row over the view's top edge, else the first below
+    /// it; with its top in the column (`keepRead`).
+    func noteRead() {
+        guard let live = liveOffset else { return }
+        let inset = live - (sample?.offset ?? live)
+        var views: [Int: Double] = [:]
+        for id in shown where placed(id) {
+            if let top = tops[id] {
+                views[id] = ScrollTracker.view(top: top, live: live, inset: inset)
+            }
+        }
+        let over = views.filter { $0.value <= 0 }.max { ($0.value, -$0.key) < ($1.value, -$1.key) }
+        guard let id = over?.key ?? ScrollTracker.anchor(views), let top = tops[id] else {
+            read = nil
+            return
+        }
+        read = ReadRow(id: id, top: top)
+    }
+
+    /// The top visible block moved in the column while nothing else holds the view: blocks
+    /// above it changed height (the stack measured rows it had estimated, as they first come
+    /// near the view). The view moves with it, as the app's own placement, so what is read
+    /// stays where it is (ui-spec 7.6) and the user's scrolling stands. Not while the view
+    /// follows (the end is held) or a page, a trim or a hidden screen is held.
+    private func keepRead(_ id: Int, top: CGFloat) {
+        guard keepsRead, rebase == nil, hiddenAt == nil, let read, read.id == id,
+            let live = liveOffset
+        else { return }
+        let delta = Double(top - read.top)
+        self.read = ReadRow(id: id, top: top)
+        guard abs(delta) > ScrollSample.epsilon else { return }
+        let inset = live - (sample?.offset ?? live)
+        note(
+            "kept read: row \(id) moved \(delta) in the column; the view's top \(live) → \(live + delta)"
+        )
+        placing(live + delta - inset)
+        place(at: live + delta)
     }
 
     /// The user's hand went onto the scroll view or off it; true when it was let go.

@@ -123,6 +123,12 @@ public struct TranscriptView: View {
     /// Where the view was when its screen was hidden (a kept session left), until it is
     /// shown again.
     var hiddenAt: Place?
+    /// The top visible block, kept where it is while the view does not follow (`keepRead`).
+    var read: ReadRow?
+    /// The view does not follow and nothing else holds it: what is read is kept in place.
+    var keepsRead = false
+    /// The last sample a hold of the end took: an upward scroll after it is the user's.
+    var heldSample: ScrollSample?
     /// Where the hidden screen's view was last held, for the screen shown again.
     var hiddenSync: HiddenSync?
     /// A nudge of a blank view is on its way (`nudgeIfBlank`).
@@ -615,9 +621,21 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 in: ObjectIdentifier(model))
             return
         }
+        if let rebase = tracker.rebase, rebase.end, let held = tracker.heldSample,
+            sample.scroll(since: held) == .up
+        {
+            // The user scrolled up while the end was held for a page: the hold gives way at
+            // once, and the scroll stops following.
+            tracker.cancelRebase()
+            tracker.heldSample = nil
+            probe?.rebaseNote(tracker.tag + " rebase: the user scrolled up: the end is let go")
+            measuredOrdinary(sample, proxy)
+            return
+        }
         if tracker.rebase != nil {
             // The tracker holds the place read (the end, while following); the follow
             // machine takes the geometry and nothing else: no scroll, no growth, no glide.
+            tracker.heldSample = sample
             tracker.rebaseSampled(sample)
             tracker.sampledViewport = sample.viewHeight
             model.sampled(sample, rebased: true)
@@ -630,6 +648,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             rebased(sample, proxy)
             return
         }
+        tracker.heldSample = nil
         measuredOrdinary(sample, proxy)
         commitStaged()
     }
@@ -664,6 +683,9 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         tracker.sampledViewport = sample.viewHeight
         let placed = tracker.byApp(sample)
         model.sampled(sample, placed: placed)
+        // Not following, nothing else holding it: the top visible block is kept in place.
+        tracker.keepsRead = !model.follow.following
+        if tracker.keepsRead { tracker.noteRead() } else { tracker.read = nil }
         probe?.traced(
             sample, placed: placed, following: model.follow.following,
             in: ObjectIdentifier(model))

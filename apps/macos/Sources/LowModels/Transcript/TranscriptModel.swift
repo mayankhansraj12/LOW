@@ -175,7 +175,10 @@ import Observation
     @ObservationIgnored var cutAfter: Duration = .milliseconds(500)
     /// The next page preloaded waits this long after the last one went in, so its layout
     /// is over and the reader's own work goes first.
-    @ObservationIgnored var preloadGap: Duration = .milliseconds(150)
+    @ObservationIgnored public var preloadGap: Duration = .milliseconds(150)
+    /// The first page preloaded waits this long after the session was shown, a turn ended or
+    /// the view came back to the end: a switch and its first frames go first.
+    @ObservationIgnored public var preloadDelay: Duration = .seconds(1)
     /// The wait before the next page preloaded (`preloadSoon`).
     @ObservationIgnored private var preloadWait: Task<Void, Never>?
 
@@ -596,7 +599,7 @@ import Observation
         if count == 0 { page = nil }
         if page == nil {
             fetchIfNeeded()
-            preloadSoon()
+            preloadSoon(starting: false)
         }
         return count
     }
@@ -649,19 +652,21 @@ import Observation
             && cells.count < preloadMax && fetch == nil && page == nil && asked == 0
     }
 
-    /// The next page of earlier cells, `pageMax` (at most up to `preloadMax` held), after
-    /// `preloadGap`, if the session still preloads then. It goes in whole while the view
-    /// follows (the end is held); one that lands after the view scrolled up goes in as the
-    /// runway's do. Each page in asks for the next.
-    func preloadSoon() {
+    /// The next page of earlier cells, `pageSize` (at most up to `preloadMax` held): a page
+    /// that size goes in within a frame. It waits `preloadDelay` when the preload starts or
+    /// resumes, `preloadGap` after the page before, and goes only if the session still
+    /// preloads then. It goes in whole while the view follows (the end is held); one that
+    /// lands after the view scrolled up goes in as the runway's do. Each page in asks for
+    /// the next.
+    func preloadSoon(starting: Bool = true) {
         guard preloadWait == nil, preloads else { return }
-        let gap = preloadGap
+        let gap = starting ? preloadDelay : preloadGap
         preloadWait = Task { [weak self] in
             try? await Task.sleep(for: gap)
             guard let self, !Task.isCancelled else { return }
             self.preloadWait = nil
             guard self.preloads else { return }
-            let limit = min(self.pageMax, self.preloadMax - self.cells.count)
+            let limit = min(self.pageSize, self.preloadMax - self.cells.count)
             self.fetch = Task { [weak self] in
                 guard let self else { return }
                 let fetched = try? await self.fetchPage(limit: limit)
@@ -701,7 +706,7 @@ import Observation
         } else {
             insert(waiting)
             fetchIfNeeded()
-            preloadSoon()
+            preloadSoon(starting: false)
         }
     }
 

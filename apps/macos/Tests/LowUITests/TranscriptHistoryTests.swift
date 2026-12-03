@@ -625,9 +625,9 @@ struct MarkdownPrepareTests {
 struct TranscriptHistoryTests {
     /// A session of `total` cells of very different heights, the last `held` of them held,
     /// whose host answers `session.cells` from all of them.
-    static func paged(total: Int = 1200, held: Int = 400, id: SessionID = "s")
-        -> (FakeHost, SessionModel)
-    {
+    static func paged(
+        total: Int = 1200, held: Int = 400, id: SessionID = "s", preloads: Bool = false
+    ) -> (FakeHost, SessionModel) {
         let all = (0..<total).map { (i: Int) -> Cell in
             switch i % 4 {
             case 0:
@@ -649,7 +649,7 @@ struct TranscriptHistoryTests {
         host.on(RPC.SessionCells.self) { query in
             CellList(cells: Array(all.filter { $0.index < query.before }.suffix(query.limit)))
         }
-        let session = SessionModel(id: id, client: host, env: .testing())
+        let session = SessionModel(id: id, client: host, env: .testing(preloads: preloads))
         session.reset(
             SessionState(
                 id: id, cwd: "/p", totalCells: total, cells: Array(all.suffix(held)),
@@ -873,6 +873,54 @@ struct TranscriptHistoryTests {
             scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0,
             wheel3: 0)
         if let event, let ns = NSEvent(cgEvent: event) { scroll.scrollWheel(with: ns) }
+    }
+
+    @Test("small wheel steps up from the end stop following, after a preload and during one")
+    func wheelUpFromEnd() async throws {
+        // (A step that rows below the view then undo, by coming out shorter than their
+        // estimates as they leave the layout, puts the view past the end, where the follow
+        // rules resume following: 7.6's rule, left as it is.)
+        for (step, during) in [(10, false), (50, false), (50, true)] {
+            let probe = TranscriptProbe()
+            let (_, session) = Self.paged(total: 3000, held: 200, preloads: true)
+            let t = session.transcript
+            t.preloadGap = .milliseconds(during ? 1 : 50)
+            t.preloadDelay = .milliseconds(1)
+            let hosted = HostedView(
+                TranscriptView(model: t).environment(\.transcriptProbe, probe), height: 600,
+                onScreen: true)
+            defer { hosted.close() }
+            let what = "\(step) pt, \(during ? "during the preload" : "after it")"
+            if during {
+                // Right after a page of the preload went in.
+                _ = await hosted.until(5) { t.cells.count > 200 }
+            } else {
+                _ = await hosted.until(10) { !t.hasEarlier }
+                await settle(hosted, t)
+            }
+            if !t.follow.following {
+                t.jumpToLatest()
+                _ = await hosted.until(5) { t.follow.following && !t.follow.gliding }
+            }
+            #expect(t.follow.following, "\(what)")
+            let end = hosted.offset
+            for _ in 0..<3 {
+                hosted.wheel(Int32(step), times: 1)
+                await hosted.turn(1)
+            }
+            await hosted.turn(20)
+            #expect(!t.follow.following, "\(what): still following")
+            // Off the end (pages going in above move the offset, not that).
+            #expect(
+                hosted.distanceFromEnd > 1,
+                "\(what): \(hosted.distanceFromEnd) from the end")
+            print(
+                "[history] wheel \(what): \(end) → \(hosted.offset), following \(t.follow.following)"
+            )
+            if t.follow.following || hosted.offset >= end - 1 {
+                print("[history] " + probe.trace.suffix(25).joined(separator: "\n"))
+            }
+        }
     }
 
     @Test("the top sentinel fetches earlier cells as it appears")
