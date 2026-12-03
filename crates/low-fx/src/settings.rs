@@ -153,7 +153,7 @@ pub(crate) fn load(env: &Env) -> Loaded {
             .map(|t| t.name)
             .unwrap_or_else(|_| "low-dark".into())
     };
-    let show_thinking = if prefs_file.exists() {
+    let show_thinking = if low_view::UiPrefs::sets_thinking(&prefs_file) {
         prefs.show_thinking
     } else {
         cfg.ui.show_thinking

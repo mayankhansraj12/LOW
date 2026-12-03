@@ -285,9 +285,7 @@ pub async fn run_plain(
                 block: ContentBlock::ToolUse { name, .. },
                 ..
             } => {
-                eprintln!(
-                    "\n(model asked for tool `{name}`; tools run in the agent loop, not in -p yet)"
-                );
+                eprintln!("\n(the model asked for the tool `{name}`, but --no-tools runs none)");
             }
             _ => {}
         }

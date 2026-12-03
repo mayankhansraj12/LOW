@@ -263,7 +263,7 @@ fn options(ctx: &Ctx) -> TuiOptions {
     let paths = ctx.host.paths();
     let prefs_file = paths.state.join("ui.toml");
     let mut prefs = UiPrefs::load(&prefs_file);
-    if !prefs_file.exists() {
+    if !UiPrefs::sets_thinking(&prefs_file) {
         prefs.show_thinking = cfg.ui.show_thinking;
     }
     let name = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());

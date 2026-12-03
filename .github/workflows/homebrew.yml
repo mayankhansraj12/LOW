@@ -1,6 +1,6 @@
 name: Homebrew
 
-# When the owner publishes a release, write its formula (`low`, the terminal command) and
+# When a maintainer publishes a release, write its formula (`low`, the terminal command) and
 # cask (`low-app`, LOW.app) into the tap, mayankhansraj12/homebrew-low, from the
 # templates in packaging/homebrew and the release's SHA256SUMS
 # (scripts/update-homebrew-tap.sh), and push.

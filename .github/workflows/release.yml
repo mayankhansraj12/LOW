@@ -77,7 +77,7 @@ jobs:
 
       - name: Windows icon
         # The .ico that crates/low-app/build.rs embeds in low-app.exe with its version (the
-        # icon drawn from the brand mark, or the owner's PNG). Without it only the version goes in.
+        # icon drawn from the brand mark, or a maintainer's PNG). Without it only the version goes in.
         if: runner.os == 'Windows' && matrix.variant == 'app'
         continue-on-error: true
         shell: bash

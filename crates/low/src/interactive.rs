@@ -195,7 +195,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     // The launch animation plays at most once a run, on the first interface.
     let mut intro = intro_due(&cfg, &UiPrefs::load(&prefs_path), resumed);
     let outcome: anyhow::Result<()> = loop {
-        let prefs = UiPrefs::load(&prefs_path);
+        let prefs = UiPrefs::load_or(&prefs_path, cfg.ui.show_thinking);
         let app = rt.block_on(app_cmd::plan(&paths));
         let opts = TuiOptions {
             theme: load_theme(&prefs),

@@ -43,15 +43,42 @@ impl UiPrefs {
         }
     }
 
-    /// Note in `path` that `version`'s launch animation played, leaving the rest as it is.
+    /// Note in `path` that `version`'s launch animation played, leaving the rest as it is:
+    /// a file it makes holds only that, so `[ui] show_thinking` in config.toml still
+    /// applies (see [`UiPrefs::sets_thinking`]).
     pub fn mark_intro_seen(path: &Path, version: &str) -> std::io::Result<()> {
-        let mut prefs = UiPrefs::load(path);
-        prefs.intro_seen = Some(minor_version(version).to_string());
-        let text = toml::to_string(&prefs).map_err(std::io::Error::other)?;
+        let mut table: toml::Table = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_default();
+        table.insert(
+            "intro_seen".into(),
+            toml::Value::String(minor_version(version).to_string()),
+        );
+        let text = toml::to_string(&table).map_err(std::io::Error::other)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, text)
+    }
+
+    /// Whether `path` holds a `show_thinking` of the user's (from showing or hiding the
+    /// reasoning); without one, `[ui] show_thinking` in config.toml applies.
+    pub fn sets_thinking(path: &Path) -> bool {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .is_some_and(|t| t.contains_key("show_thinking"))
+    }
+
+    /// [`UiPrefs::load`], with `show_thinking` (config.toml's `[ui] show_thinking`) when
+    /// the file does not set it.
+    pub fn load_or(path: &Path, show_thinking: bool) -> Self {
+        let mut prefs = Self::load(path);
+        if !Self::sets_thinking(path) {
+            prefs.show_thinking = show_thinking;
+        }
+        prefs
     }
 
     pub fn load(path: &Path) -> Self {
@@ -79,15 +106,7 @@ impl UiPrefs {
         theme: Option<String>,
         show_thinking: Option<bool>,
     ) -> std::io::Result<()> {
-        let mut prefs = if path.exists() {
-            UiPrefs::load(path)
-        } else {
-            UiPrefs {
-                theme: None,
-                show_thinking: show_thinking_now,
-                intro_seen: None,
-            }
-        };
+        let mut prefs = UiPrefs::load_or(path, show_thinking_now);
         if let Some(name) = theme {
             prefs.theme = Some(name);
         }
@@ -105,6 +124,24 @@ impl UiPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_intro_mark_leaves_config_show_thinking_in_effect_until_the_user_toggles_it() {
+        let dir = std::env::temp_dir().join(format!("low-prefs-think-{}", std::process::id()));
+        let path = dir.join("ui.toml");
+        let _ = std::fs::remove_file(&path);
+        // The first launch animation makes the file, with nothing but its own mark.
+        UiPrefs::mark_intro_seen(&path, "0.1.0").unwrap();
+        assert!(!UiPrefs::sets_thinking(&path));
+        assert!(UiPrefs::load_or(&path, true).show_thinking);
+        assert!(!UiPrefs::load_or(&path, false).show_thinking);
+        // Showing or hiding the reasoning is the user's choice from then on.
+        UiPrefs::change(&path, true, None, Some(false)).unwrap();
+        assert!(UiPrefs::sets_thinking(&path));
+        assert!(!UiPrefs::load_or(&path, true).show_thinking);
+        assert_eq!(UiPrefs::load(&path).intro_seen.as_deref(), Some("0.1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_intro_plays_once_per_minor_version_and_is_remembered_with_the_rest() {

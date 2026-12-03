@@ -1026,7 +1026,7 @@ fn chat_area(
                                 .icon(Icon::Folder)
                                 .text(
                                     "LOW works inside a folder: it reads, edits and runs code \
-                                     there. You can also drop a folder on this window.",
+                                     there.",
                                 )
                                 .primary("Add a project…", &mut clicked),
                         );

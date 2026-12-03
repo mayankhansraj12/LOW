@@ -9,9 +9,21 @@ struct AboutPage: View {
     @State private var licencesOpen = false
     @Environment(\.look) private var look
 
-    /// The links, which have no address yet: Cargo.toml waits for the public repository.
-    static let links = ["Documentation", "Source", "Report a problem"]
-    static let linkReason = "LOW has no public address yet."
+    /// One of the links, and the page it opens.
+    struct Link: Hashable {
+        let label: String
+        let url: String
+    }
+
+    /// The links.
+    static let links = [
+        Link(label: "Documentation", url: repo + "/blob/main/docs/README.md"),
+        Link(label: "Source", url: repo),
+        Link(label: "Report a problem", url: repo + "/issues/new/choose"),
+    ]
+
+    /// LOW's repository.
+    static let repo = "https://github.com/mayankhansraj12/LOW"
     /// What the disclosure holds: the app itself uses no packages besides the system's.
     static let licencesNote =
         "LOW for Mac uses no packages besides the system's frameworks. The components "
@@ -47,8 +59,10 @@ struct AboutPage: View {
         }
         HStack(spacing: Tokens.Space.sp8) {
             ForEach(AboutPage.links, id: \.self) { link in
-                LowButton(link, variant: .ghost, icon: .external) {}
-                    .disabled(true, reason: AboutPage.linkReason)
+                LowButton(link.label, variant: .ghost, icon: .external) {
+                    if let url = URL(string: link.url) { model.openLink(url) }
+                }
+                .help(link.url)
             }
         }
         .settingsHighlight(model.isHighlighted("about.links"))

@@ -28,6 +28,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Step 2 runs `low` from another folder, so a relative --bin-dir is made absolute first.
+[ -d "$bin_dir" ] || { echo "smoke: no folder $bin_dir" >&2; exit 1; }
+bin_dir="$(cd "$bin_dir" && pwd)"
+
 exe=""
 case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) exe=".exe" ;;

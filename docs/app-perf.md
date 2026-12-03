@@ -28,7 +28,7 @@ egui's own:
 | `read_frames` | frames that showed a new reading value while the scripted prompt was read (`read_updates_per_s` is these a second) |
 | `idle_causes` | what requested the idle frames of `idle_frames_2s`, if any (file:line) |
 
-## The cases of ui-spec.md 10.5 (both apps)
+## The self-test cases (both apps)
 
 Both apps' self-tests report the same thing, named in `low_view::selftest`
 (`crates/low-view/src/selftest.rs`); `tests/fixtures/ui/selftest-report.json` is an
@@ -41,15 +41,14 @@ cargo build -p low-app --profile perf
 ./target/perf/low-app --self-test --case all
 ./target/perf/low-app --self-test --case workspace --case terminal
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # the bundled host
-dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost, without switch
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost, without `switch`
 ```
 
 Measure in the `perf` profile: release code without fat LTO, so a build takes minutes
 rather than the release profile's link time, and the numbers are close to a release
 build's. `cargo test -p low-app --profile perf` runs the performance tests the same way.
-The figures in `cargo test`'s default profile are not optimised and say little. Only the
-lead runs `--self-test` and records figures, on a quiet machine: a build running beside
-it changes every number.
+The figures in `cargo test`'s default profile are not optimised and say little. Record
+figures on a quiet machine: a build running beside the self-test changes every number.
 
 **Method.** Each run first does what the self-test always did (open the window, run one
 scripted turn against a scripted model, no network and no model). Then each case asked
@@ -65,9 +64,15 @@ against the case.
 | `terminal` | the same session in the terminal view |
 | `models` | the model manager with a download paused |
 | `settings` | the settings page |
+| `usage` | the Usage page, on a week by model |
 | `background` | the workspace while a session in the background runs a scripted turn; its sidebar row's state changes may be drawn, nothing else |
-| `settle` | the workspace after the inspector opened and closed, once `settle_ms` (450) has passed: every transition has ended (ui-spec.md 3.8) |
-| `launch` | the workspace as the launch animation leaves it; until the launch exists (F2), the workspace as it opened |
+| `settle` | the workspace after the inspector opened and closed, once `settle_ms` (450) has passed: every transition has ended |
+| `review` | the inspector open on Review over a 30-file change, its edge moved by 200 points and back, review mode turned on and off, `settle_ms` later. It also reports the inspector's widths and `review_open_ms` |
+| `launch` | the workspace as the launch animation leaves it |
+| `attach` | a tray of three attached files and a sent message's gallery |
+| `attach_drop` | the chat area after a drag of files entered and left it |
+| `agents` | the Agents tab on a finished batch of sub-agents, one of them selected |
+| `switch` | macOS only, on the bundled host: a switch to the biggest saved session and back to a kept one, timed as `switch_ms` and `switch_back_ms`. `--demo --case all` leaves it out, since FakeHost saves no sessions |
 
 Around the cases it measures the redraws and text layouts a second while a scripted reply
 streams and the reading updates a second while a scripted prompt is read (from one step into each phase: a reading step, a
@@ -84,12 +89,15 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 | `first_frame_ms` | from the process starting to the first frame on screen |
 | `memory_mb` | the app's memory with one session open (egui: resident set; macOS: physical footprint) |
 | `stream_redraws_per_s` | redraws a second while the scripted reply streamed (text, follow glide and working indicator); reported, no limit, since motion may draw at the display's rate |
-| `stream_layouts_per_s` | text layouts a second while the scripted reply streamed; at most 30 (`stream_fps`). egui today lays out on every redraw, so it equals the redraws; the macOS app does not report it yet |
+| `stream_layouts_per_s` | text layouts a second while the scripted reply streamed; at most 30 (`stream_fps`). The macOS app does not report it yet |
 | `read_updates_per_s` | new reading values shown a second while the scripted prompt was read; at most 4 (`spinner_fps_reading`); the indicator's frames between them are not counted |
 | `low_memory_shadows` | shadows drawn in low-memory mode; must be 0 |
 | `frame_ms_p95` | the 95th percentile of the time to lay out and draw a frame, in ms |
-| `launch_ms` | how long the launch animation ran, in ms; at most 2200 (`intro_max_ms`). 0 until it exists |
+| `launch_ms` | how long the launch animation ran, in ms; at most 2200 (`intro_max_ms`). 0 when there is none |
 | `launch_live` | animations still live when it ended (`Motion::live()`); must be 0 |
+| `switch_ms` | macOS, case `switch`: from a click in the sessions list to the frame that draws the biggest saved session at its end; at most 150 |
+| `switch_back_ms` | macOS, case `switch`: the same for a session whose screen was kept (the last three); at most 150, target 60 |
+| `thumb_textures` | egui, case `attach`: thumbnail textures alive afterwards; at most 24, and 0 in low-memory mode |
 | `cases` | the cases that ran, in order (below) |
 | `problem` | why the self-test stopped before it finished |
 
@@ -102,13 +110,15 @@ Each entry of `cases`:
 | `input_2s` | what the user did cause in that window; not counted |
 | `idle_causes` | what asked for each counted one: `file:line reason` (egui) or an event's kind (macOS), with `xN` when it came N times; left out when empty |
 | `problem` | why the case could not be measured, e.g. the screen did not appear in time; left out when it was |
+| `inspector_min`, `inspector_max`, `inspector_w`, `inspector_moved` | case `review`: the inspector's narrowest and widest width (300 and 640 to pass), its width at the end, and how far moving its edge changed it |
+| `review_open_ms` | case `review`: from opening Review on the 30-file change to its first frame; at most 150 |
 
 A case asked for and not built yet is reported with `"problem":"not measured yet"`, and
 the run fails.
 
-### Figures for 10.5
+### Figures, 28 November 2026
 
-Measured by the lead on 2026-11-28, on an Apple silicon laptop with 16 GB of memory and
+Measured on 2026-11-28, on an Apple silicon laptop with 16 GB of memory and
 macOS 27: release builds (`cargo build --release -p low-app`; `cargo xtask bundle-mac
 --release --sign -`, on its bundled host), `--self-test --case all` three times each with
 a temporary `LOW_HOME` and `LOW_KEYCHAIN=off`, the median of the three. Every run of both
@@ -121,8 +131,8 @@ apps reported `ok: true`. A dash: the app does not measure it yet.
 | `models` idle | 0 | 0 | 0 |
 | `settings` idle | 0 | 0 | 0 |
 | `background` idle | 0 | 0 | 0 |
-| Stream redraws a second | at most 30 then; no limit since F1 | 28.2 | — |
-| Reading updates a second (then `read_redraws_per_s`) | at most 4 | 4.0 | — |
+| Stream redraws a second | at most 30 at the time; no limit now | 28.2 | — |
+| Reading updates a second (then reported as `read_redraws_per_s`) | at most 4 | 4.0 | — |
 | Low-memory shadows | 0 | 0 | — |
 | Memory, one session | | 110.5 MB | 49.3 MB (the host 4.5 MB more) |
 | First frame | | 118 ms | 218 ms |
@@ -136,14 +146,14 @@ The macOS runs also had 0 host updates in the idle window after the turn and in 
 terminal view, 23 to 28 main-thread wakeups and 4.8 to 7.1 ms of CPU in those two
 seconds, and a jump to the end that landed on it.
 
-Earlier figures, from the single-turn self-test before the cases existed: egui in the
-table below; the macOS bundle on the real host (lead, at the end of the M packages):
-first frame 1171 ms, 51.1 MB, 0 idle updates, 46 idle wakeups. The macOS bundle with
-`--demo` is in [mac-app.md](mac-app.md#the-self-test).
+Earlier figures, from the single-turn self-test before the cases existed: egui in
+[the first figures](#the-first-figures-27-november-2026) below; the macOS bundle on the
+real host: first frame 1171 ms, 51.1 MB, 0 idle updates, 46 idle wakeups. The macOS
+self-test's own fields are described in [mac-app.md](mac-app.md#the-self-test).
 
-### Figures at the end of the finish round
+### Figures, 30 November 2026
 
-Measured by the lead on 2026-11-30 on the same laptop, with no build running, a
+Measured on 2026-11-30 on the same laptop, with no build running, a
 temporary `LOW_HOME` and `LOW_KEYCHAIN=off`. egui: `--profile perf` with `wgpu` (two
 runs) and `glow`, and the release build with `wgpu`. macOS: the release bundle
 (`cargo xtask bundle-mac --release --sign -`), on its bundled host through `LOW_HOST_BIN`
@@ -171,15 +181,15 @@ every case (`workspace`, `terminal`, `models`, `settings`, `usage`, `background`
 others; the limit of both switches is 150 ms. The macOS first frame varies most between
 runs: the first runs after a bundle start a new binary cold.
 
-### Figures at the end of the attachments round
+### Figures with attached files, 30 November 2026
 
-Measured by the lead on 2026-11-30 on the same laptop, with no build running, a
+Measured on 2026-11-30 on the same laptop, with no build running, a
 temporary `LOW_HOME` and `LOW_KEYCHAIN=off`: egui in the `perf` profile (`wgpu` and
 `glow`) and the release build in `dist/low-app` (`wgpu`); macOS, the release bundle on
 its bundled host through `LOW_HOST_BIN` and with `--demo`. One run each. Every run
 reported `ok: true` and `idle_2s` 0 in every case, the two new ones included: `attach` (a
 tray of three files and a message's gallery on screen) and `attach_drop` (a drag enters
-and leaves). The reader children ran in their sandbox (docs/sandbox.md) in every run:
+and leaves). The reader children ran in their sandbox ([sandbox.md](sandbox.md)) in every run:
 `low-app` and the bundled `low` read the attached pictures in a child of themselves.
 
 | Figure | Limit | egui perf wgpu | egui perf glow | egui release wgpu | macOS, real host | macOS `--demo` |
@@ -204,9 +214,10 @@ Sizes of the release builds (arm64, macOS):
 
 The renderer adds 2.67 MB to `low`; before attachments `low` was 9.96 MB.
 
-## Results
+## The first figures, 27 November 2026
 
-Release build on a MacBook Air (Apple M5, 16 GB, macOS 27), 2026-11-27. Binary: 10.9 MB.
+From the single-turn self-test, before the cases existed. Release build on a MacBook Air
+(Apple M5, 16 GB, macOS 27). Binary: 10.9 MB.
 
 | Renderer | First frame | Memory | Idle frames | Frame p95 |
 |---|---|---|---|---|
@@ -218,8 +229,10 @@ compile. The shell costs about what the single-session window before it did (wgp
 114–130 ms, 116 MB, 1.9 ms; glow: 108–125 ms, 126 MB, 2.0 ms).
 
 On macOS wgpu is the default: it uses less memory than OpenGL, which Apple emulates on
-top of Metal. Elsewhere the default is OpenGL, which runs on the oldest GPUs. Numbers for
-Linux, Windows and an 8 GB machine are still to come.
+top of Metal. Elsewhere the default is OpenGL, which runs on the oldest GPUs; the Windows
+build can also draw with wgpu (`LOW_RENDERER=wgpu`, or Settings › Advanced › Renderer),
+and the Linux build draws with OpenGL only. There are no figures yet for Linux, Windows or
+an 8 GB machine.
 
 ## Rules the code follows
 
@@ -229,8 +242,9 @@ Linux, Windows and an 8 GB machine are still to come.
   events wait in a queue, with consecutive streamed text merged into one event, until the
   session is shown. Their status changes (running, needs approval, finished) reach the
   sidebar at most 4 times a second.
-- **Streaming text is drawn at most 30 times a second.** Token deltas schedule a frame
-  33 ms ahead instead of drawing each one.
+- **Streaming text is laid out at most 30 times a second.** Token deltas schedule a frame
+  33 ms ahead instead of drawing each one. The follow glide and the working indicator may
+  draw between those frames.
 - **Timers are slow.** While a turn runs, the elapsed-time label and the spinner redraw
   8 times a second, and 4 times a second while a local model reads the prompt. While a
   session waits for the user's approval or answer nothing moves at all. egui's built-in
@@ -255,7 +269,7 @@ Measured on an Apple silicon Mac running macOS 27.2.1, with Seatbelt:
 
 Release build on the same Mac (Apple M5, 16 GB, macOS 27.2.1), 2026-11-29. The ledger is
 written as requests end and read only by the Usage screen, `low usage` and `/usage`
-(docs/usage.md).
+([usage.md](usage.md)).
 
 **Recording one request** is two appends of one line, with no fsync, no read, no lock
 between processes and no thread: its `usage` record to the session log, and the same

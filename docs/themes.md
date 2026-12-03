@@ -1,23 +1,42 @@
 # Themes
 
 The terminal and the window share the same themes. Switch with `/theme <name>` in either
-one; the choice is remembered. `ui.theme` in `config.toml` sets the starting theme.
+one, or with Settings › Appearance › Theme (`/settings appearance`, `low settings
+appearance`). `/theme` alone lists the themes there are and says which one is in use.
 
-| Built-in | |
-|---|---|
-| `low-dark` | the default: LOW's ink, lifted into four steps, with paper text |
-| `low-light` | paper, with LOW's ink as its text; for light terminals |
-| `high-contrast` | strong colours on black |
-| `mono` | no colour; used automatically when `NO_COLOR` is set |
+The choice is remembered in `ui.toml` in the state folder ([files.md](files.md)), which
+the terminal and the apps share, and it wins over `config.toml`. `ui.theme` in
+`config.toml` is the theme until you choose one.
+
+| Built-in | Also | |
+|---|---|---|
+| `low-dark` | `dark` | the default: LOW's ink, lifted into four steps, with paper text |
+| `low-light` | `light` | paper, with LOW's ink as its text; for light terminals |
+| `high-contrast` | `contrast` | strong colours on black |
+| `mono` | `none` | no colour: the terminal draws in its own colours, with bold and dim for structure |
+
+When `NO_COLOR` is set (to anything but an empty value), the terminal uses `mono` whatever
+was chosen, and the apps start in `mono`; a theme you choose in an app after that is used.
+
+The apps can also follow the system's light or dark appearance (Settings › Appearance,
+apps only):
+
+```toml
+[ui]
+follow_system = true
+theme_light = "low-light"   # the defaults
+theme_dark = "low-dark"
+```
 
 Terminals without 24-bit colour get the nearest colours from the 256-colour palette. The
-built-in values are in `docs/design/tokens.toml`; every text colour in them reaches a
-contrast of 4.5 : 1 on the surfaces it is drawn on.
+built-in values are in [`docs/design/tokens.toml`](design/tokens.toml); every text colour
+in them reaches a contrast of 4.5 : 1 on the surfaces it is drawn on.
 
 ## Your own theme
 
 Put a file in the themes folder (`~/.config/low/themes/` on macOS and Linux,
-`%APPDATA%\low\themes\` on Windows). Its name is the theme's name:
+`%APPDATA%\low\themes\` on Windows). Its name is the theme's name; a file named like a
+built-in theme or one of its short names is never loaded:
 
 ```toml
 # ~/.config/low/themes/dusk.toml   ->   /theme dusk
@@ -31,7 +50,8 @@ accent = "#e0af68"
 user = "#7aa2f7"
 ```
 
-`dark` and `high_contrast` are inherited from `base` when left out. `high_contrast = true`
+`base` names a built-in theme; left out, or naming anything else, it is `low-dark`. `dark`
+and `high_contrast` are inherited from `base` when left out. `high_contrast = true`
 makes the window derive its extra colours the way the `high-contrast` theme does: stronger
 hover and selection, every border in the `border` colour, no shadows.
 
@@ -49,7 +69,9 @@ Every colour is a `#rrggbb` hex value:
 | `meter_ok`, `meter_warn`, `meter_crit` | the context meter |
 
 A key that is not in this table, in `[colors]` or in `[app]` below, is an error that names
-it, and the theme is not loaded.
+it, and so is a colour that is not `#rrggbb`; the theme is not loaded. `/theme` shows the
+error, and the terminal starts in `low-dark` when the theme it was to start in does not
+load.
 
 ## The window's extra colours
 
@@ -96,4 +118,5 @@ its twenty colours.
 
 Keep text readable: `text`, `text_muted` and the status colours should reach 4.5 : 1 against
 `background`, `surface`, `sidebar` and `overlay`, and `quiet` against `background` and
-`surface`. The built-in themes' figures are in ui-spec.md 3.4.
+`surface`. The built-in themes' figures are in the design spec's
+[contrast section](design/ui-spec.md#34-contrast).

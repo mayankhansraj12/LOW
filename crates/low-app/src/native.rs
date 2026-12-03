@@ -117,7 +117,7 @@ fn show_message(title: &str, text: String) -> anyhow::Result<()> {
 
 fn shell_options(paths: &Paths, cfg: &config::Config) -> ShellOptions {
     let prefs_file = paths.state.join("ui.toml");
-    let prefs = low_view::UiPrefs::load(&prefs_file);
+    let prefs = low_view::UiPrefs::load_or(&prefs_file, cfg.ui.show_thinking);
     let name = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());
     let theme = low_view::theme::load(&paths.themes_dir(), &name)
         .unwrap_or_else(|_| low_view::theme::low_dark());
@@ -424,7 +424,8 @@ Usage: low-app [OPTIONS] [FOLDER | low://LINK]
                       adopt the running server of a local model, as if this app started it
       --self-test     open a scripted session, print timings and memory as JSON, exit
       --case NAME     with --self-test: also hold a screen still and count its frames
-                      (workspace, terminal, models, settings, background, or all;
+                      (workspace, terminal, models, settings, usage, background,
+                      settle, review, launch, attach, attach_drop, agents, or all;
                       repeatable)
   -V, --version       print the version
   -h, --help          print this help

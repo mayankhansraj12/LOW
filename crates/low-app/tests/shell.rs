@@ -1339,7 +1339,7 @@ Splitter Resize sidebar = 264 points
 Button Sidebar (on)
 Label = LOW
 Label = Open a project folder
-Label = LOW works inside a folder: it reads, edits and runs code there. You can also drop a folder on this window.
+Label = LOW works inside a folder: it reads, edits and runs code there.
 Button Add a project…";
 
 const OUTLINE_ONE_IDLE_SESSION: &str = "\

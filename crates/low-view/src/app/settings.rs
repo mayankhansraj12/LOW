@@ -471,8 +471,7 @@ pub fn search_refused_line(models: &[String]) -> Option<String> {
     ))
 }
 
-pub const WEB_SEARCH_HELP: &str =
-    "Each search asks first unless you allow it. Local models never search.";
+pub const WEB_SEARCH_HELP: &str = "Claude, and a ChatGPT plan with its own search setting on, can search the web; searches do not ask first. Local models never search.";
 
 /// Why "Check now" and "Check for updates" are disabled while LOW has no releases address
 /// (`low_core::update::RELEASES_API`), as About's links say.
@@ -2832,6 +2831,8 @@ pub enum SettingsAction {
     SignOut(String),
     /// "Manage usage": ChatGPT's usage settings.
     ManageUsage,
+    /// One of About's links (Documentation, Source, Report a problem): open it.
+    OpenLink(String),
     /// "Add another ChatGPT account": open the row that takes its name.
     AddAccount,
     AccountName(String),
@@ -3276,6 +3277,7 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             fx(SettingsEffect::SignOut(provider))
         }
         A::ManageUsage => vec![Effect::OpenUrl(low_types::CHATGPT_USAGE_URL.into())],
+        A::OpenLink(url) => vec![Effect::OpenUrl(url)],
         A::AddAccount => {
             s.account_draft = Some(AccountDraft::default());
             Vec::new()

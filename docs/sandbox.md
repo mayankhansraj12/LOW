@@ -11,14 +11,16 @@ system's sandbox. A sandboxed command can write only to:
 Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`, or the
 session's `snapshots/` and `agents/`. It cannot read `~/.ssh`, `~/.aws`, `~/.gnupg`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains` or `~/.netrc`. It has
-no network unless you turn the network on.
+no network unless you turn the network on. (On Linux's Landlock path some of this does not
+hold; [below](#linux-bubblewrap-then-landlock).)
 
 A project's own `.low/settings.toml` `add_dirs` let LOW's edit tools write there, but they
 never widen the sandbox.
 
-LOW itself is not sandboxed, and neither are MCP servers or hooks. The readers of attached
-files are sandboxed on macOS whatever `[sandbox]` says ([below](#the-reader-child)). That means `fetch`,
-MCP tools and hooks still go through permission rules and trust.
+LOW itself is not sandboxed, and neither are `fetch`, MCP servers or hooks, so they still
+go through permission rules and trust ([permissions.md](permissions.md),
+[trust.md](trust.md)). The readers of attached files are sandboxed on macOS whatever
+`[sandbox]` says ([below](#the-reader-child)).
 
 ```toml
 [sandbox]            # config.toml only
@@ -27,12 +29,17 @@ network = false      # let sandboxed commands use the network
 ```
 
 Settings › Permissions › Sandbox has the same two switches, the status, "Check again", and
-the probes under "Details". `low doctor` checks the sandbox every time it runs:
+the probes under "Details" (`/settings permissions` or `low settings permissions` in the
+terminal, where `d` opens the details). `low doctor` checks the sandbox every time it runs,
+as if it were on, so it tells you whether turning it on would work:
 
 ```
 sandbox: seatbelt · verified (14 probes) · network off
   macOS 27.2.1 · /usr/bin/sandbox-exec
 ```
+
+When a probe fails, `low doctor` prints a `failed:` line for each, and what to do. With
+`enabled = false` its first line ends `· off in config.toml ([sandbox] enabled = false)`.
 
 A change of `[sandbox]` applies to sessions you open afterwards.
 
@@ -64,15 +71,16 @@ sandbox is **failed** and commands are refused, never run unsandboxed:
 > The sandbox check failed (network_refused); commands are not run. Turn the sandbox off
 > in Settings › Permissions or see `low doctor`.
 
-The result is cached in `<cache>/sandbox-probe.json`. The cache key covers LOW's version,
+The result is cached in `sandbox-probe.json` in LOW's cache folder
+([files.md](files.md)). The cache key covers LOW's version,
 the OS build, the wrapper programs (with their modification time and size), LOW's own
 program, the profile templates and the network switch. LOW checks again whenever the key
 changes, when the cache is older than 7 days (in the background), on "Check again", and
 in `low doctor`. A cache hit starts no process.
 
-Each `[sandbox]` state affects `bash`, `!` and auto mode:
+Each state of the sandbox affects `bash`, `!` and auto mode:
 
-- **off:** commands run as in v0.1. Auto mode needs `--dangerously-auto`.
+- **off:** commands run unsandboxed. Auto mode needs `--dangerously-auto`.
 - **checking:** a session's first command waits for the check to finish. Auto mode is not
   offered.
 - **verified:** commands run in the sandbox, and auto mode is offered.
@@ -81,8 +89,8 @@ Each `[sandbox]` state affects `bash`, `!` and auto mode:
   mode needs `--dangerously-auto`.
 
 If the wrapper itself fails at run time (it does not start, or prints its own error), that
-call fails. LOW also deletes the cache and treats the sandbox as failed until a check
-passes.
+call fails and is never run again unsandboxed. LOW also deletes the cache and treats the
+sandbox as failed until a check passes.
 
 ## Auto mode
 
@@ -93,8 +101,8 @@ Auto mode is offered when the sandbox is on and its check passes. Under it:
 - `fetch` and MCP tools still ask unless a rule allows them, because they run outside the
   sandbox.
 
-`--dangerously-auto` gives v0.1's auto mode instead, in which `fetch` and MCP tools are
-allowed too.
+With `--dangerously-auto`, auto mode does not rest on the sandbox, and `fetch` and MCP
+tools are allowed too ([permissions.md](permissions.md)).
 
 ## Leaving the sandbox
 
@@ -105,10 +113,15 @@ every time, in every mode and before any allow rule:
 
 A headless run denies it. When the sandbox is not in use, the field means nothing.
 
-When a sandboxed command fails and its output looks like a refusal, the result ends with:
+When a sandboxed command fails and its output looks like a refusal ("Operation not
+permitted", "Read-only file system", "Could not resolve host", "Connection refused", ...),
+the result ends with:
 
 > [sandbox] This command was kept from writing outside the project or from using the
 > network.
+
+When a tool tries to start its own sandbox inside LOW's, the result says so instead and
+names the usual way out (`swift build --disable-sandbox`).
 
 ## macOS: Seatbelt
 
@@ -197,7 +210,8 @@ Landlock cannot say "allow, then deny beneath", so on this path:
 
 - the read-deny list (`~/.ssh` and the rest) is **not** enforced;
 - `.low/`, `.git/hooks` and `.git/config` inside the project are **not** read-only.
-  Command pinning still guards `.low/`, but `.git/hooks` stays writable;
+  Trust still guards `.low/`: a server or hook a command adds there makes LOW ask about
+  the folder again before it runs ([trust.md](trust.md)). `.git/hooks` stays writable;
 - `/dev/shm` is shared, like `/tmp`.
 
 For tests and CI, `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`)
@@ -235,4 +249,4 @@ job still works inside it and that the child cannot write beside its folder, rea
 next to it, start a program or reach a listener on 127.0.0.1.
 
 On Linux and Windows the reader child has no OS sandbox yet; the process boundary stands
-alone. Wrapping it in bubblewrap or Landlock as commands are is planned.
+alone.

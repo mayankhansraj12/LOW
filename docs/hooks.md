@@ -7,9 +7,9 @@ every call that a hook lets through still needs its permission.
 
 ```toml
 [[hooks.pre_tool_use]]
-match = "bash(git push*)"     # a permission rule; left out, every tool
+match = "bash"                # a permission rule; left out, every tool
 command = "scripts/check-push.sh"
-timeout_secs = 30             # default 30, at most 600
+timeout_secs = 30             # default 30, 1 to 600
 
 [[hooks.post_tool_use]]
 match = "edit(src/**)"
@@ -35,30 +35,41 @@ the project's hooks (and its MCP servers) are left out and yours still run.
 
 ## `match`
 
-`match` is a permission rule, and it means what it means in `[permissions]`:
+`match` is written as a permission rule ([permissions.md](permissions.md#rules)):
 
 | `match` | Runs for |
 |---|---|
-| left out | every tool call |
+| left out, or `*` | every tool call |
+| `bash` | every `bash` command |
 | `bash(cargo *)` | `bash` commands that start with `cargo ` |
-| `edit(src/**)` | edits of files under `src/` |
+| `edit(src/**)` | edits and new files under `src/` |
+| `fetch(domain:docs.rs)` | fetches from `docs.rs` and its subdomains |
 | `mcp(tracker:create_*)` | the `tracker` MCP server's `create_…` tools |
 | `mcp(tracker)` | every tool of the `tracker` server |
 
+A `bash` pattern is matched against the whole command as the model wrote it. Unlike a
+`deny` or `ask` rule, it is not matched against each part of a compound command:
+`bash(git push*)` does not run for `cd app && git push`. Use `bash` with no pattern and
+look at the command yourself when that matters (the example below does).
+
 A `match` that is not a rule (`bash(git push`, with no closing bracket) never runs, and
-each call it would have seen shows a warning. `match` is ignored on `stop` hooks.
+every tool call shows a warning that names it. `match` is ignored on `stop` hooks.
+
+Hooks run for every tool call except `ask`, `exit_plan`, `recall` and `task`. A
+sub-agent's own calls do run them.
 
 ## How a hook runs
 
-- With `sh -c` (`cmd /C` on Windows), in the project folder, in a process group of its
-  own.
-- The environment is the one `bash` gets: variables that look like secrets
-  (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN`, `AWS_SECRET*`) are
-  removed. LOW adds `LOW_HOOK_EVENT` (`pre_tool_use`, `post_tool_use` or `stop`),
+- With `/bin/sh -c` (`cmd /C` on Windows), in the project folder, in a process group of
+  its own.
+- The environment is LOW's own without the variables that look like secrets, as for
+  `bash`: `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN` and `AWS_SECRET*`
+  are removed. LOW adds `LOW_HOOK_EVENT` (`pre_tool_use`, `post_tool_use` or `stop`),
   `LOW_PROJECT_DIR` and `LOW_SESSION_ID`.
 - Its stdin is one JSON object and a newline, then end of file. A hook does not have to
   read it.
-- The first 64 KB of its stdout and of its stderr are kept.
+- The first 64 KB of its stdout and of its stderr are kept. LOW uses only stderr; stdout
+  is read so a hook never blocks on it.
 - When it runs longer than `timeout_secs`, or you interrupt the turn, its whole process
   group is killed.
 - Hooks are not sandboxed, and `!` commands run none.
@@ -68,15 +79,17 @@ each call it would have seen shows a warning. `match` is ignored on `stop` hooks
 | Event | Exit 0 | Exit 2 | Any other exit, a timeout, a command that cannot start |
 |---|---|---|---|
 | `pre_tool_use` | The call goes on to its permission check. | The call is not run, and nobody is asked about it. The model reads "Blocked by a hook (`<command, 60 characters>`): <stderr, 2 KB>". Later hooks are skipped. | A warning; the call goes on. |
-| `post_tool_use` | Nothing. | Its stderr is added to the result the model reads, as `[hook] <stderr>`. | A warning. |
+| `post_tool_use` | Nothing. | Its stderr (the first 2 KB) is added to the result the model reads, as `[hook] <stderr>`. An empty stderr adds nothing. | A warning. |
 | `stop` | Nothing. | A warning. | A warning. |
 
 A pre-tool hook that times out or cannot start does not block the call: a broken hook
 should not stop your work. If a check must hold, make the hook fail fast with exit 2.
 
 Pre-tool hooks run in list order, before the permission check. Post-tool hooks run after
-the call, before LOW shows its summary. Stop hooks run once per turn, before the turn is
-shown as finished; they cannot make the model go on.
+a call that ran, whether it failed or not, before LOW shows its summary; a call that was
+denied, blocked or interrupted gets none. Stop hooks run once per turn, before the turn is
+shown as finished; they cannot make the model go on. A warning is a notice in the
+transcript, with the hook's command and the first 300 characters of its stderr.
 
 Sub-agents that run at the same time ([agents.md](agents.md#several-at-once)) run their
 `pre_tool_use` and `post_tool_use` hooks at the same time too: one process per call, so two
@@ -111,26 +124,43 @@ When a turn ends:
 ```
 
 - Each object is on one line; they are wrapped here to fit.
-- `mode` is `plan`, `ask`, `accept-edits` or `auto`.
+- `mode` is `plan`, `ask`, `accept-edits`, `auto` or `allow-all`.
 - `output` is the first 16 KB of the call's result, and `output_truncated` says whether
   there was more. `last_message` is the first 4 KB of the turn's last answer.
 - `reason` is `end_turn`, `max_tokens`, `interrupted`, `refusal`, `context_overflow`,
   `pause_turn`, `tool_use` or `other`.
+- `turn` is the number of the turn that ended.
 - A sub-agent's calls (the `task` tool) add `"agent":"<the task's description>"` at the
   end.
 
 ## Example: no force pushes
 
-```sh
-#!/bin/sh
-# scripts/check-push.sh, for match = "bash(git push*)"
-if grep -q -- '--force' ; then
-  echo "Force pushes are off in this repository; push without --force." >&2
-  exit 2
-fi
+```toml
+[[hooks.pre_tool_use]]
+match = "bash"
+command = "scripts/check-push.sh"
 ```
 
-`grep` reads the JSON on stdin, so the hook sees the command the model asked for.
+```sh
+#!/bin/sh
+# scripts/check-push.sh
+input=$(cat)
+case "$input" in
+  *"git push"*--force*)
+    echo "Force pushes are off in this repository; push without --force." >&2
+    exit 2 ;;
+esac
+```
+
+The script reads the JSON on stdin, so it sees the whole command the model asked for,
+`cd app && git push --force` included. Make it executable (`chmod +x`).
+
+## Settings › Hooks
+
+In the terminal, `/settings hooks` (or `low settings hooks`) lists every hook from
+`config.toml`, `.low/settings.toml` and `.low/settings.local.toml`, by event, with its
+`match`, command and time limit, and says which wait for trust. The page is read-only:
+`e` opens the file that holds the selected hook. You add and change hooks in the files.
 
 ## Windows
 

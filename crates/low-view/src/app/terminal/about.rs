@@ -1,19 +1,27 @@
-//! Settings › About (plan-tui-settings 3.14): the mark, the version, "Check for updates"
-//! with what it found, the licence, the three links (disabled until LOW has a public
-//! address), the privacy line and the licences of bundled components.
+//! Settings › About: the mark, the version, "Check for updates" with what it found, the
+//! licence, the three links (Enter opens one, `c` copies it), the privacy line and the
+//! licences of bundled components.
 
 use super::{Act, Ask, Detail, Does, Input, Item, Kind, Page, Step, TerminalState, layout, rows};
 use crate::app::model::AppModel;
 use crate::app::settings::{
-    self, LICENSE, OPEN_RELEASE, PRIVACY, Section, SettingsAction, UPDATES_HELP, UPDATES_REASON,
+    self, LICENSE, OPEN_RELEASE, PRIVACY, Section, SettingsAction, UPDATES_HELP,
 };
 use crate::words;
 
-/// The links, in order: their item ids and labels.
-const LINKS: [(&str, &str); 3] = [
-    ("about.links#docs", words::DOCUMENTATION),
-    ("about.links#source", words::SOURCE),
-    ("about.links#report", words::REPORT_PROBLEM),
+/// The links, in order: their item ids, labels and addresses.
+const LINKS: [(&str, &str, &str); 3] = [
+    (
+        "about.links#docs",
+        words::DOCUMENTATION,
+        low_types::DOCS_URL,
+    ),
+    ("about.links#source", words::SOURCE, low_types::SOURCE_URL),
+    (
+        "about.links#report",
+        words::REPORT_PROBLEM,
+        low_types::REPORT_URL,
+    ),
 ];
 
 /// The disclosure's id, which [`TerminalState::open`] holds while it is open.
@@ -68,14 +76,11 @@ pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
             "about.links" => Some(
                 LINKS
                     .iter()
-                    .map(|(id, label)| Item {
+                    .map(|(id, label, _)| Item {
                         id: (*id).into(),
                         kind: Kind::Link,
                         label: (*label).into(),
-                        disabled: Some(words::fill(
-                            words::NOT_AVAILABLE,
-                            &[("reason", UPDATES_REASON)],
-                        )),
+                        acts: vec![Act::new('c', words::COPY, Does::Copy)],
                         ..Item::default()
                     })
                     .collect(),
@@ -119,6 +124,12 @@ pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
             "about.version" | "about.license" => {
                 vec![(words::VALUE.into(), item.value.clone())]
             }
+            id if id.starts_with("about.links#") => LINKS
+                .iter()
+                .find(|(link, ..)| *link == id)
+                .map(|(.., url)| (words::VALUE.into(), (*url).to_string()))
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         },
         acts: item.acts.clone(),
@@ -137,10 +148,10 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
         ("about.updates", Input::Act('o')) => settings::updates_line(s)
             .and_then(|(_, url)| url)
             .map_or(Step::Nothing, |u| Step::Ask(Ask::Open(u))),
-        (id, Input::Enter | Input::Act('c')) if id.starts_with("about.links#") => {
-            // No address yet: each link says why (3.14).
-            match &item.disabled {
-                Some(why) => Step::Say(why.clone()),
+        (id, input @ (Input::Enter | Input::Act('c'))) if id.starts_with("about.links#") => {
+            match LINKS.iter().find(|(link, ..)| *link == id) {
+                Some((.., url)) if input == Input::Enter => Step::Ask(Ask::Open((*url).into())),
+                Some((.., url)) => Step::Ask(Ask::Copy((*url).into())),
                 None => Step::Nothing,
             }
         }

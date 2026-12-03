@@ -31,9 +31,10 @@ The system prompt comes in two parts. The first is the profile's own text, the s
 every project, session and day, so one cache entry serves them all. The second holds the
 environment line (working directory, OS, shell, date), extra instructions and memory. What
 reasoning shows (`[ui] reasoning`), the cache lifetimes (`[cache]`), the provider's own
-tools (web search, below) and the top-level effort are fixed for the epoch too. An effort change inside it rides as a control message
-just before the next user message, on the models that take one; elsewhere it changes the top of
-the request, and LOW says once that the conversation will be read again.
+tools (web search, below) and the top-level effort are fixed for the epoch too. An effort
+change inside it rides as a control message just before the next user message, on the
+models that take one; elsewhere it changes the top of the request, and LOW says once that
+the conversation will be read again.
 
 Notes for the model, such as a permission-mode change, a new pin, a line added to
 `LOW.md`, a warning about repeated tool calls or the reminder to say what it is doing, ride
@@ -47,11 +48,12 @@ interrupted, the text becomes the next message. With nothing running it is an or
 message. A queued message that is sent now leaves the queue at once; one with images or
 files waits for the turn to end.
 
-**Images.** A message's images (PNG or JPEG, at most 5 MB each) go to the model before
-its text. They are sent only to a model that takes them: LOW knows a Claude model's
-capabilities from its own table, and asks another model's provider once, when images
-first come. A model known to take none gets no message, and a notice says why. A model
-nobody knows is sent them, and its provider decides.
+**Pictures.** A picture is an attached file (below). It goes only to a model that reads
+images: LOW knows a Claude model's capabilities from its own table, and asks another
+model's provider once, when the first file comes. When the model does not read images,
+the picture waits in the tray with "Choose another model" or "Remove", and nothing is
+sent. A server's model can be marked as reading pictures with `vision = true` in its
+provider's `models` list ([attachments.md](attachments.md#settings)).
 
 **Attached files.** A message's files ([attachments.md](attachments.md)) come first, in
 the order they were added, each after a line LOW writes (`[#6.f1] report.pdf (PDF, 12
@@ -65,16 +67,20 @@ question pay to write the file again. A change of model starts a new epoch, and 
 is sent in the forms the new model takes.
 
 **Web search.** Cloud models that offer their provider's own web search get it, as a
-tool the provider runs: Anthropic's `web_search` today. It is never offered to local
-models, nor on the ChatGPT plan route for now. `[tools] web_search = false`, a profile
-whose tool list leaves it out, or a `deny = ["web_search"]` rule turns it off. The search
-results come back as blocks LOW does not read and sends back unchanged. When the provider
-pauses a long search (`pause_turn`), LOW sends the same conversation again, with no new
-message, and the provider carries on.
+tool the provider runs: Anthropic's `web_search`, and on the ChatGPT plan route OpenAI's
+hosted `web_search` once `[providers.<id>] web_search = true` (it is off there until you
+set it). It is never offered to local models. `[tools] web_search = false`,
+`[providers.<id>] web_search = false`, a profile whose tool list leaves it out, or a
+`deny = ["web_search"]` rule turns it off. The search results come back as blocks LOW
+does not read and sends back unchanged. When the provider pauses a long search
+(`pause_turn`), LOW sends the same conversation again, with no new message, and the
+provider carries on. Whether it is offered is fixed for the epoch, since the tool list is
+part of the prefix; [web-search.md](web-search.md) has the rest.
 
-A new epoch starts only for an explicit reason: compaction, `/clear`, `/memory reload`,
-a change of model, or a reasoning change on a local model (its template reads it). `/rewind` cuts the conversation back to an earlier
-turn, which leaves everything before that point cached.
+A new epoch starts only for an explicit reason: compaction, `/clear`, `/memory reload`
+when the files changed, a change of model, or a reasoning change on a local model (its
+template reads it). `/rewind` cuts the conversation back to an earlier turn, which leaves
+everything before that point cached.
 
 ## Budgets sized to the model
 
@@ -83,6 +89,9 @@ Every tool result is capped before it enters the conversation:
 - **Local models:** what the model reads in about 15 seconds, measured from llama-server's
   timings, between 600 and 4,000 tokens.
 - **Cloud models:** 10,000 tokens.
+
+Either cap is also held to a quarter of the room left in the window (never below 600
+tokens), so one result cannot fill what remains.
 
 Output over the cap keeps its first and last lines (mostly the end for shell commands,
 where errors land), and the rest is saved to a file in the session folder:
@@ -98,13 +107,16 @@ instead of the text again.
 
 ## Compaction
 
-When the conversation reaches 90% of the window (80% for cloud models), LOW compacts it:
+When the conversation reaches 90% of the window (80% for cloud models), LOW compacts it.
+The window here is the model's own less the room kept for its answer; a cloud model's is
+counted as at most 200,000 tokens (`cloud_max_tokens`), whatever the model allows.
 
 1. The model writes a summary of the conversation so far.
-2. A new epoch starts with the summary, your pinned notes and the memory files.
+2. A new epoch starts with your pinned notes, the summary, the todo list and the list of
+   files attached earlier. The system prompt, with the memory files, stays as it was.
 
-The notice gives the price up front ("Compacting 58,000 tokens (summary first, then ~40s
-to re-read the result)"). `/compact` does it on demand; `auto_compact = false` in
+The notice gives the price up front ("Compacting 58000 tokens (summary first, then ~40s
+to re-read the result)."). `/compact` does it on demand; `auto_compact = false` in
 `[context]` turns the automatic one into a suggestion.
 
 A route that refuses a request for its size (the ChatGPT plan route takes about 1 MiB)
@@ -122,10 +134,17 @@ in the message box.
 
 ## Keeping things in view
 
-- **Memory files.** `LOW.md` (or `AGENTS.md`) in the repository, from the root down to the
-  current folder, plus a global `LOW.md` and a private `LOW.local.md`, load at the start
-  of every epoch. `# some note` in the composer appends a line to the project's `LOW.md`,
-  and `/memory reload` re-reads them.
+- **Memory files.** Your global `LOW.md` (in LOW's config folder: `~/.config/low/LOW.md`
+  on macOS and Linux, `%APPDATA%\low\LOW.md` on Windows), then `LOW.md` (or `AGENTS.md`) in each folder from the repository's
+  root down to the session's folder, then a private `LOW.local.md` in the session's
+  folder, and any files the session's profile names ([profiles.md](profiles.md)). They
+  are read when the session starts and sit in the system prompt of every epoch, within a
+  budget: 2,000 tokens for a local model, 8,000 for a cloud one; past it, the later files
+  are cut. A line `@path` imports another file (three levels deep at most); in a folder
+  you have not trusted ([trust.md](trust.md)) only your global file imports.
+  `/memory reload` reads them again (a new epoch when they changed), and so does a change
+  of model. `# some note` in the composer appends `- some note` to `LOW.md` in the
+  session's folder and tells the model with your next message.
 - **Pins.** `/pin <text>` keeps a note in front of the model for the rest of the session,
   across compactions. `/unpin <n>` drops one, and the later pins move up a number.
   `/context` lists them by number, and so does the app's Context tab, where each has an
@@ -138,9 +157,31 @@ in the message box.
 
 `/context` shows what fills the window, by category (system prompt, tool definitions,
 memory and summary, pins, your messages, replies, reasoning, tool results) and by largest
-item; `/files` lists the attached files with their tokens, and the apps' meter counts them
-as "Attached files". For local models it also shows how much is cached on the server, the measured
-reading speed and how long re-reading everything would take. The meter in the status bar
+item; for local models it also shows how much is cached on the server, the measured
+reading speed and how long re-reading everything would take. `/files` lists the attached
+files with their tokens, and the apps' meter counts them as "Attached files". The meter in the status bar
 turns yellow at 70% and red at the compaction point.
 
-Settings are under `[context]` and `[memory]` in [config.md](config.md).
+## Settings
+
+Settings › Context, in the apps and in the terminal (`/settings context` or
+`low settings context`), has a row for each of these. A trusted project can set them too,
+in `.low/settings.toml` or `.low/settings.local.toml`; when you change one for a project
+in Settings, LOW writes it to `.low/settings.local.toml` only ([config.md](config.md)).
+
+| Row | Key | Default |
+|---|---|---|
+| Compact automatically | `[context] auto_compact` | `true` |
+| Warn at | `[context] warn_pct` | 70 (%) |
+| Compact at, local models | `[context] compact_pct_local` | 90 (%) |
+| Compact at, cloud models | `[context] compact_pct_cloud` | 80 (%) |
+| Longest tool result, local models | `[context] max_read_secs_per_result` | 15 (s) |
+| Longest tool result, cloud models | `[context] cloud_result_cap` | 10000 (tokens) |
+| Largest window for cloud models | `[context] cloud_max_tokens` | 200000 (tokens) |
+| Memory files | `[memory] files` | `["LOW.md", "AGENTS.md"]`, the first found in each folder |
+| Memory budget, local | `[memory] budget_local` | 2000 (tokens) |
+| Memory budget, cloud | `[memory] budget_cloud` | 8000 (tokens) |
+
+The context limits apply to an open session at once; the memory settings from its next
+epoch. The same page holds the `[cache]` lifetimes ([caching.md](caching.md));
+[config.md](config.md) has every key.

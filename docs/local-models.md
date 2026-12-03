@@ -1,7 +1,13 @@
 # Local models
 
 LOW runs GGUF models with llama.cpp's `llama-server`, which it starts, sizes and stops for
-you. Nothing leaves your machine.
+you. Nothing leaves your machine. LOW never downloads `llama-server` itself; you install
+it once.
+
+You can also talk to a server you run yourself (Ollama, LM Studio, a `llama-server` you
+started): `low --base-url http://127.0.0.1:8080/v1`, or an `openai-compatible` provider in
+config.toml ([providers.md](providers.md)). LOW then sizes and starts nothing, and counts
+the requests as "Local" when the address is on this computer.
 
 ## 1. Install llama-server
 
@@ -11,9 +17,12 @@ you. Nothing leaves your machine.
 | Windows | `winget install llama.cpp` |
 | Linux | `brew install llama.cpp`, your package manager, or a release from [github.com/ggml-org/llama.cpp/releases](https://github.com/ggml-org/llama.cpp/releases) |
 
-Forks work too (some models need one). LOW looks for the binary in `local.server_binary`,
-then `$LLAMA_SERVER`, then `PATH`, and reads the binary's `--help` to learn which options
-it supports. A model can name its own build with `binary = ...` in `[[local.models]]`.
+Forks work too (some quantisations, such as ternary `PTQ1_0`, need one). LOW looks for
+the binary in this order: the model's own `binary = ...` in `[[local.models]]`, then
+`[local] server_binary`, then `$LLAMA_SERVER`, then `llama-server` on your `PATH`. It
+reads the binary's `--version`, `--list-devices` and `--help` to learn its build, the
+GPUs it sees and which options it supports, and leaves out any option the build lacks.
+When none is found, LOW says "llama-server not found" and how to point it at one.
 
 ## 2. Get a model
 
@@ -22,8 +31,20 @@ low local catalog                   # suggested models and which fit this machin
 low local pull bonsai-2.5-27b       # a catalog model
 low local pull owner/Some-Model-GGUF            # any GGUF repo on Hugging Face
 low local pull owner/Some-Model-GGUF:Q4_K_M     # one quantisation
+low local pull owner/Some-Model-GGUF:file.gguf  # one file
 low local pull https://huggingface.co/owner/Some-Model-GGUF/blob/main/file.gguf
 ```
+
+The catalog lists official releases that are not gated and make tool calls, each with the
+smallest download and whether it likely fits ("likely fits" or "too big here").
+
+| `pull` option | What it does |
+|---|---|
+| `--list` | only show the files and how each would run here; download nothing |
+| `-y`, `--yes` | take the recommended file without asking |
+| `--rev REV` | a branch, tag or commit instead of `main` |
+| `--id ID` | the id to register the model under (default: from the file name) |
+| `--no-register` | download only; leave config.toml alone |
 
 Before downloading anything large, `pull`:
 
@@ -65,8 +86,20 @@ downloads.
   never to the download CDN after a redirect.
 - `HF_ENDPOINT` points LOW at a Hugging Face mirror. Your token is not sent to mirrors.
 
-You can also use a GGUF you already have: `low local run ./model.gguf`, or add it with
-`low setup` or a `[[local.models]]` entry ([config.md](config.md)).
+You can also use a GGUF you already have: `low local run ./model.gguf` (or `plan`,
+`inspect`), or add it with `low setup` or a `[[local.models]]` entry
+([config.md](config.md)):
+
+```toml
+[[local.models]]
+id = "my-model"
+path = "/path/to/My-Model-Q4_K_M.gguf"   # a full path: `~` is not expanded
+ctx = "auto"        # or a number of tokens, such as 32768
+kv = "q8_0"         # f16, q8_0 or q4_0; left out, LOW chooses
+```
+
+The other keys of an entry (`binary`, `mmproj`, `thinking`, `sampling`, `extra_args`, and
+the `read_tps`, `gen_tps` and `source` LOW writes) are in [config.md](config.md).
 
 ### Models that read pictures
 
@@ -102,11 +135,19 @@ a choice ("Choose another model" or "Remove") and a PDF goes as its text
 
 ```sh
 low -m local/bonsai-2.5-27b          # or set default_model and just run: low
+low local inspect bonsai-2.5-27b     # what the model needs in memory (reads its header only)
 low local plan bonsai-2.5-27b        # what LOW would start, and why
 low local run bonsai-2.5-27b         # start it in the background now
-low local ps                         # running models
-low local stop --all
+low local ps                         # running models: pid, address, context, log
+low local stop bonsai-2.5-27b        # or: low local stop --all
+low local ls                         # configured and downloaded models
 ```
+
+`plan` and `run` take `--ctx N` and `--kv f16|q8_0|q4_0` to try another context or KV
+cache type; `run` also takes `--port N` (default: a free port, or `[local] port`). `plan`
+exits with status 2 when the model does not fit. In the terminal, `/models` (or
+`low settings models`) opens the model manager, which does the same with a screen
+([tui.md](tui.md)). Every `low local` command is in [cli.md](cli.md).
 
 ### How LOW sizes a model
 
@@ -120,22 +161,24 @@ Memory on the GPU is the sum of:
 
 LOW aims for a default context of up to 64K tokens: less if the model was trained on
 less, or if your measured reading speed would need more than ten minutes to fill it. It
-then walks down a ladder of context sizes and KV cache types (f16, q8_0, q4_0) until the
-total fits the GPU budget, which is the free GPU memory reported by llama-server minus
-`gpu_headroom_mib`.
+then walks down a ladder of context sizes (to 8K at the least) and KV cache types (f16,
+q8_0, q4_0) until the total fits the GPU budget, which is the free GPU memory reported by
+llama-server minus `[local] gpu_headroom_mib` (1024 MiB by default). Without a GPU, the
+budget is free system memory. A model's own `ctx` or `kv` fixes that part of the ladder,
+and a projector (below) counts against the budget too.
 
 | Verdict | Meaning |
 |---|---|
 | fits | within budget with room to spare |
-| tight | within 5% of the budget: it runs, but other apps may push it out |
+| tight | within 5 % of the budget: it runs, but other apps may push it out |
 | does not fit | LOW refuses to start it and says how much memory it needs |
 
 While llama-server loads, LOW watches its log. If the server's own projection exceeds the
 budget, LOW stops it before it starts swapping.
 
-The model manager's context control asks for a plan as you move it (`models.plan`): the
-same sizing for the context and KV cache type you pick, from the model's header alone, so
-it runs no program and loads nothing.
+The model manager's context control asks for a plan as you move it: the same sizing for
+the context and KV cache type you pick, from the model's header alone, so it runs no
+program and loads nothing.
 
 ### Watching a model load
 
@@ -159,9 +202,12 @@ goes on without it.
 ### Thinking and sampling
 
 LOW reads the chat template for tool-call support and thinking controls
-(`reasoning_effort` levels, `enable_thinking`). `/effort` in the app, or `--effort` on the
-command line, then maps to what the template understands. Per-model overrides and
-sampling settings are described in [config.md](config.md).
+(`reasoning_effort` levels, `enable_thinking`). `/effort` in a session, or `--effort` on
+the command line, then maps to what the template understands. The template reads the
+effort at the top of the conversation, so a change starts a new context epoch and the
+model reads the conversation again ([caching.md](caching.md#effort-changes)). Per-model
+overrides (`thinking`) and sampling settings (`sampling`) are described in
+[config.md](config.md).
 
 ### Servers between sessions
 
@@ -170,9 +216,12 @@ as in the app; opening a session never starts it, and a server already running f
 used as it is. `low -p` loads it at once, since it sends straight away.
 
 A started server keeps running while you use it and is reused by later runs with the same
-settings (it shows in `low local ps`). With `keep_alive = "session"` (the default), LOW
-stops the servers it started when you quit. `"always"` leaves them running, so the next
-start is instant. Server logs are in `~/.local/state/low/logs/`.
+settings (it shows in `low local ps`). With `[local] keep_alive = "session"` (the
+default), LOW stops the servers it started when you quit, and a server it started stops
+after `[local] idle_minutes` (15) without a turn; `0` never stops it for being idle.
+`"always"` leaves them running, so the next start is instant. Server logs are in
+`~/.local/state/low/logs/`, and the record of each running server in
+`~/.local/state/low/servers/` ([files.md](files.md)).
 
 ### Several sessions on one model
 
@@ -191,16 +240,20 @@ When a session comes on screen and its model is running and free, LOW reads the
 session's system prompt and tools into the cache while you type (once per conversation
 epoch; it never starts a server for this).
 
-A session you are not looking at that stays idle for 10 minutes (3 in low-memory mode)
-has its engine shut down; it resumes from its log as soon as you look at it again, with
-nothing re-read when the server's cache still holds it. In low-memory mode a server LOW
-started also stops after 5 idle minutes instead of 15 (`[local] idle_minutes`).
+In the app, a session you are not looking at that stays idle for 10 minutes (3 in
+low-memory mode) has its engine shut down; it resumes from its log as soon as you look at
+it again, with nothing re-read when the server's cache still holds it. In low-memory mode
+(`[app] low_memory`: `"on"`, or `"auto"`, the default, on a computer with 8 GB of memory
+or less) a server LOW started also stops after 5 idle minutes instead of 15, unless you
+set `[local] idle_minutes` to something other than 15.
 
 ### In the model picker
 
 Each local model's row says "Local", with its reading speed once measured ("Local · 118
 tok/s"). A cloud model's row gives its price per million tokens in and out ("$4 / $20"),
-and a ChatGPT plan model says "Plan". To keep a provider's models out of the pickers:
+and a ChatGPT plan model says "Plan". A model that reads pictures adds "reads images". To
+keep a provider's models out of the pickers (the Providers page's "Models" toggles do the
+same):
 
 ```toml
 [providers.anthropic]
@@ -216,16 +269,22 @@ seconds.
 `low local bench <model>`, or Benchmark in the model manager, reads a fixed prompt and
 writes 64 tokens twice and keeps the second run's speeds as `read_tps` and `gen_tps` in
 the model's `[[local.models]]` entry. LOW uses them to price a context re-read and a model
-switch. The benchmark waits for a session's turn to end, and starts the model if it is not
-running (`low local bench` stops it again afterwards).
+switch, to cap the default context (above), and in the pickers. The benchmark waits for a
+session's turn to end, and starts the model if it is not running (`low local bench` stops
+it again afterwards). Both runs are one `bench` record in the usage history
+([usage.md](usage.md)).
 
 ## When memory is short
 
 - Pick a smaller file: `low local pull <repo> --list` shows what fits.
-- Use a q8_0 KV cache (`kv = "q8_0"`): half the memory of f16 at a quality cost that is
-  hard to notice. q4_0 costs more quality.
-- Use a shorter context: `ctx = 32768`.
+- Use a q8_0 KV cache (`kv = "q8_0"` in the model's entry, or `--kv q8_0`): half the
+  memory of f16 at a quality cost that is hard to notice. q4_0 costs more quality.
+- Use a shorter context: `ctx = 32768` (or `--ctx 32768`).
+- Keep less memory free for other apps: lower `[local] gpu_headroom_mib`, at the risk of
+  the system swapping.
 - Close memory-hungry apps. Browsers count.
 - On Apple Silicon, macOS lets the GPU use about 65–75% of RAM by default. Raising it
   with `sudo sysctl iogpu.wired_limit_mb=<MiB>` (it resets at reboot) helps, but leave
   macOS several GB. LOW never runs `sudo` for you.
+
+More help when a model does not start or runs slowly: [troubleshooting.md](troubleshooting.md).

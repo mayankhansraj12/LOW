@@ -71,7 +71,7 @@ kind:
 
 | `kind` | `data` |
 |---|---|
-| `locked` | `{pid, app?}`: the process that has the session open, and which program it is as its lock names it (`app`, `terminal`; older versions wrote `interactive` or `headless`). For "This session is open elsewhere. It is in use by low in a terminal (process 4242)." (ui-spec.md 6.12). |
+| `locked` | `{pid, app?}`: the process that has the session open, and which program it is as its lock names it (`app`, `terminal`; older versions wrote `interactive` or `headless`). For "This session is open elsewhere. It is in use by low in a terminal (process 4242)." |
 
 | `kind` | When |
 |---|---|
@@ -162,93 +162,93 @@ whole message. The host answers anything it does not know with `bad_params` or
 
 ## 6. Method summary
 
-Timeouts are 10 s unless noted. "Host" says which package implements the method in
-`crates/low-bridge`; until then the host answers `unsupported`.
+Timeouts are 10 s unless noted. A host that does not implement a method answers
+`unsupported`.
 
-| Method | Params | Result | Host |
-|---|---|---|---|
-| `hello` | `{protocol, client}` | `Hello` | R1 |
-| `shutdown` | `{}` | `{}` | P0 |
-| `ui.visible` | `{visible}` | `{}` | R1 |
-| `projects.list` | `{}` | `{projects}` | R1 |
-| `projects.add` | `{path}` | `Project` | R1 |
-| `projects.remove` | `{id}` | `{}` | R1 |
-| `projects.update` | `{id, name?, pinned?, trusted?, path?, work_here?}` | `Project` | R4 (`path`: S4; `work_here`: broad folders) |
-| `projects.scratch` | `{}` | `Project` | finish HOST |
-| `sessions.list` | `{project, archived?}` | `{sessions}` | R1 |
-| `sessions.rename` | `{project, id, title}` | `{}` | R4 |
-| `sessions.archive` | `{project, id, archived}` | `{}` | R4 |
-| `sessions.fork` (60 s) | `{project, id, at?}` | `SessionRow` | finish HOST |
-| `session.open` (180 s) | `OpenSession` | `{id, project, model}` | R1 |
-| `session.close` | `{id}` | `{}` | R1 |
-| `session.attach` | `{id, window}` | `SessionState` | R1 |
-| `session.detach` | `{id}` | `{}` | R1 |
-| `session.cells` | `{id, before, limit}` | `{cells}` | R1 |
-| `session.cell_text` | `{id, index}` | `{text}` | R1 |
-| `session.send` | `{id, text, images?, files?}` | `{action, arg?}` | R1 (`images`: finish seam; `files`: attachments) |
-| `session.op` | `{id, op}` | `{}` | R1 |
-| `session.seen` | `{id}` | `{}` | R1 (R4 adds `Host::mark_seen`) |
-| `session.diff` | `{id, path}` | `{path, lines}` | R4 |
-| `session.agent` | `{id, call}` | `{call, prompt?, steps, earlier, missing}` | PA-HOST (until then `bad_params`) |
-| `complete.files` | `{id, query, limit}` | `{items}` | R1 |
-| `complete.refs` | `{id, query, limit}` | `{refs}` | finish HOST |
-| `profiles.list` | `{}` | `{profiles, default}` | finish HOST |
-| `skills.list` | `{project?}` | `{skills}` | finish HOST |
-| `term.open` | `{id, cols, rows}` | `TermFrame` | R3 |
-| `term.input` | `{id, key}`, `{id, text}`, `{id, paste}`, `{id, scroll}` or `{id, click}` | `{}` or `{action, arg?}` | R3 |
-| `term.resize` | `{id, cols, rows}` | `{}` | R3 |
-| `term.close` | `{id}` | `{}` | R3 |
-| `jobs.start` | `{spec}` | `{job}` | R2 |
-| `jobs.cancel` | `{job}` | `{}` | R2 |
-| `jobs.list` | `{}` | `{jobs}` | R2 |
-| `jobs.discard` | `{job}` | `{}` | W3 DATA |
-| `models.overview` | `{}` | `ModelsOverview` | R2 |
-| `models.list` | `{}` | `{models}` | W1 |
-| `models.run` | `{model}` | `{}` | W1 |
-| `models.stop` | `{model}` | `{}` | W1 |
-| `models.delete` | `{id, delete_file?}` | `{}` | W3 DATA |
-| `models.add_file` | `{path}` | `{id}` | W4 |
-| `models.files` | `{spec}` | `RepoFiles` | W4 |
-| `models.plan` | `{model, ctx?, kv?}` | `MemoryPlan` | finish LOCAL |
-| `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
-| `settings.get` | `{}` | `Settings` | R2 |
-| `settings.set` | `{key, value, model?, project?}` | `{}` | R2 (`model`: S4, and for a server's model W5.5; `project`: W5) |
-| `settings.unset` | `{key, model?}` | `{}` | W2 KEYS (`model`: S4) |
-| `config.reload` | `{}` | `{config_problem?}` | S4 |
-| `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
-| `themes.list` | `{}` | `{names}` | R2 |
-| `themes.get` | `{name}` | `Theme` | R2 |
-| `keys.status` | `{}` | `{keys}` | R2 |
-| `keys.set` | `{provider, key}` | `{}` | R2 |
-| `keys.remove` | `{provider}` | `{}` | R2 |
-| `keymap.set` | `{action, chords?}` | `{}` | W2 KEYS |
-| `rules.check` | `{rule}` | `{ok, error?}` | R2 |
-| `mcp.list` | `{project?}` | `{servers}` | W5 (seam; MCP) |
-| `mcp.refresh` (60 s) | `{name, project?}` | `McpServer` | W5 (seam; MCP) |
-| `mcp.set_key` | `{name, project?, key}` | `{}` | W5 (seam; MCP) |
-| `mcp.remove_key` | `{name, project?}` | `{}` | W5 (seam; MCP) |
-| `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
-| `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
-| `permissions.allow_all_info` | `{project}` | `AllowAllInfo` | frontier S1 |
-| `permissions.ack_allow_all` | `{project}` | `{}` | frontier S1 |
-| `permissions.forget_acks` | `{}` | `{}` | frontier S1 |
-| `permissions.acks` | `{}` | `{"count"}` | tui-settings Q2 |
-| `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
-| `app.diagnostics` (90 s) | `{}` | `{text}` | W5.5 |
-| `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (STORE) |
-| `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` | Usage (STORE) |
-| `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (STORE) |
-| `usage.prices` | `{}` | `{version, currency, as_of?, updated?, prices, problems, can_update}` | Usage (seam) |
-| `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}` | Usage (STORE; `not_configured` without a prices address) |
-| `attach.stage` (120 s) | `{files: [{token, path, name?, temp?}]}` | `{files: [{token, file?, refused?}]}` | attachments BRIDGE |
-| `attach.again` | `{blob}` | `StagedFile` | attachments BRIDGE |
-| `attach.plan` | `{id?, model?, files: [FileSend]}` | `{plans: [FilePlan], total: FileTotal}` | attachments BRIDGE |
-| `attach.preview` | `{blob, name}` | `{path}` | attachments BRIDGE |
-| `attach.text` | `{blob, pages?, lines?}` | `{text, from, to, of}` | attachments BRIDGE |
-| `attach.page` | `{blob, page, edge}` | `{path}` | attachments BRIDGE (`unsupported` without the renderer) |
-| `attach.remove` | `{blob}` | `{}` | attachments BRIDGE |
-| `attach.usage` | `{}` | `{files, bytes, unused_files, unused_bytes}` | attachments BRIDGE |
-| `attach.sweep` | `{}` | `{removed, bytes}` | attachments BRIDGE |
+| Method | Params | Result |
+|---|---|---|
+| `hello` | `{protocol, client}` | `Hello` |
+| `shutdown` | `{}` | `{}` |
+| `ui.visible` | `{visible}` | `{}` |
+| `projects.list` | `{}` | `{projects}` |
+| `projects.add` | `{path}` | `Project` |
+| `projects.remove` | `{id}` | `{}` |
+| `projects.update` | `{id, name?, pinned?, trusted?, path?, work_here?}` | `Project` |
+| `projects.scratch` | `{}` | `Project` |
+| `sessions.list` | `{project, archived?}` | `{sessions}` |
+| `sessions.rename` | `{project, id, title}` | `{}` |
+| `sessions.archive` | `{project, id, archived}` | `{}` |
+| `sessions.fork` (60 s) | `{project, id, at?}` | `SessionRow` |
+| `session.open` (180 s) | `OpenSession` | `{id, project, model}` |
+| `session.close` | `{id}` | `{}` |
+| `session.attach` | `{id, window}` | `SessionState` |
+| `session.detach` | `{id}` | `{}` |
+| `session.cells` | `{id, before, limit}` | `{cells}` |
+| `session.cell_text` | `{id, index}` | `{text}` |
+| `session.send` | `{id, text, images?, files?}` | `{action, arg?}` |
+| `session.op` | `{id, op}` | `{}` |
+| `session.seen` | `{id}` | `{}` |
+| `session.diff` | `{id, path}` | `{path, lines}` |
+| `session.agent` | `{id, call}` | `{call, prompt?, steps, earlier, missing}` |
+| `complete.files` | `{id, query, limit}` | `{items}` |
+| `complete.refs` | `{id, query, limit}` | `{refs}` |
+| `profiles.list` | `{}` | `{profiles, default}` |
+| `skills.list` | `{project?}` | `{skills}` |
+| `term.open` | `{id, cols, rows}` | `TermFrame` |
+| `term.input` | `{id, key}`, `{id, text}`, `{id, paste}`, `{id, scroll}` or `{id, click}` | `{}` or `{action, arg?}` |
+| `term.resize` | `{id, cols, rows}` | `{}` |
+| `term.close` | `{id}` | `{}` |
+| `jobs.start` | `{spec}` | `{job}` |
+| `jobs.cancel` | `{job}` | `{}` |
+| `jobs.list` | `{}` | `{jobs}` |
+| `jobs.discard` | `{job}` | `{}` |
+| `models.overview` | `{}` | `ModelsOverview` |
+| `models.list` | `{}` | `{models}` |
+| `models.run` | `{model}` | `{}` |
+| `models.stop` | `{model}` | `{}` |
+| `models.delete` | `{id, delete_file?}` | `{}` |
+| `models.add_file` | `{path}` | `{id}` |
+| `models.files` | `{spec}` | `RepoFiles` |
+| `models.plan` | `{model, ctx?, kv?}` | `MemoryPlan` |
+| `server.log` | `{model, lines}` | `{lines}` |
+| `settings.get` | `{}` | `Settings` |
+| `settings.set` | `{key, value, model?, project?}` | `{}` |
+| `settings.unset` | `{key, model?}` | `{}` |
+| `config.reload` | `{}` | `{config_problem?}` |
+| `prefs.set` | `{theme?, show_thinking?}` | `{}` |
+| `themes.list` | `{}` | `{names}` |
+| `themes.get` | `{name}` | `Theme` |
+| `keys.status` | `{}` | `{keys}` |
+| `keys.set` | `{provider, key}` | `{}` |
+| `keys.remove` | `{provider}` | `{}` |
+| `keymap.set` | `{action, chords?}` | `{}` |
+| `rules.check` | `{rule}` | `{ok, error?}` |
+| `mcp.list` | `{project?}` | `{servers}` |
+| `mcp.refresh` (60 s) | `{name, project?}` | `McpServer` |
+| `mcp.set_key` | `{name, project?, key}` | `{}` |
+| `mcp.remove_key` | `{name, project?}` | `{}` |
+| `sandbox.status` | `{}` | `SandboxStatus` |
+| `sandbox.check` (60 s) | `{}` | `SandboxStatus` |
+| `permissions.allow_all_info` | `{project}` | `AllowAllInfo` |
+| `permissions.ack_allow_all` | `{project}` | `{}` |
+| `permissions.forget_acks` | `{}` | `{}` |
+| `permissions.acks` | `{}` | `{"count"}` |
+| `app.check_updates` | `{}` | `{current, latest?, url?}` |
+| `app.diagnostics` (90 s) | `{}` | `{text}` |
+| `usage.summary` | `UsageQuery` | `UsageSummary` |
+| `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` |
+| `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` |
+| `usage.prices` | `{}` | `{version, currency, as_of?, updated?, prices, problems, can_update}` |
+| `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}`; `not_configured` without a prices address |
+| `attach.stage` (120 s) | `{files: [{token, path, name?, temp?}]}` | `{files: [{token, file?, refused?}]}` |
+| `attach.again` | `{blob}` | `StagedFile` |
+| `attach.plan` | `{id?, model?, files: [FileSend]}` | `{plans: [FilePlan], total: FileTotal}` |
+| `attach.preview` | `{blob, name}` | `{path}` |
+| `attach.text` | `{blob, pages?, lines?}` | `{text, from, to, of}` |
+| `attach.page` | `{blob, page, edge}` | `{path}`; `unsupported` without the PDF renderer |
+| `attach.remove` | `{blob}` | `{}` |
+| `attach.usage` | `{}` | `{files, bytes, unused_files, unused_bytes}` |
+| `attach.sweep` | `{}` | `{removed, bytes}` |
 
 | Notification | Params | Sent |
 |---|---|---|
@@ -256,7 +256,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `session.update` | `SessionUpdate` | Changes to an attached session, at most 30 a second. |
 | `term.frame` | `TermFrame` | Changed rows of an open terminal view, at most 25 a second. |
 | `job.event` | `Job` | The whole job, each time it changes; progress at most 4 a second. |
-| `host.external` | `ExternalRequest` | Another LOW process asked the app to open something or come to the front (W2 LAUNCH). |
+| `host.external` | `ExternalRequest` | Another LOW process asked the app to open something or come to the front. |
 | `attach.progress` | `{token, phase, done?, total?}` | How far `attach.stage` has got with one file; at most 4 a second a file, none for a file done within 300 ms. |
 
 ## 7. Methods
@@ -285,10 +285,10 @@ Examples are lines from the fixtures, shortened with `…`.
 | `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
 | `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
 | `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto\|allow-all","about":"…"}`. `args` is `""` when there are none. |
-| `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads (W3 DATA). |
-| `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts (W5). |
-| `has_releases` | bool? | LOW has a releases address, so `app.check_updates` can ask for the latest version; without it "Check for updates" stays disabled with its reason. Left out when false, and read as false when missing (W5). |
-| `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of ui-spec.md 7.1 by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
+| `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads. |
+| `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts. |
+| `has_releases` | bool? | LOW has a releases address, so `app.check_updates` can ask for the latest version; without it "Check for updates" stays disabled with its reason. Left out when false, and read as false when missing. |
+| `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of the keyboard map ([keys.md](keys.md)) by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
 
@@ -311,7 +311,7 @@ records it in `trust.toml` and clears `trust_pending`. Until then the folder's o
 and commands are not used (`trust.jsonl`). `missing` (optional, left out when false): the
 folder is not there any more (moved, deleted, a disk not mounted); its sessions show the
 folder-missing banner with Locate… and Remove the project, and the composer is disabled
-(`problems.jsonl`, W3 DATA).
+(`problems.jsonl`).
 
 `broad` (optional, left out otherwise): `"home"` or `"wide"`. The folder is a very broad
 one (`"home"`: the user's home folder; `"wide"`: `/`, `/Users`, `/home`, `/root`, a drive's
@@ -343,7 +343,7 @@ they started with. `work_here: true` answers "Work here" for a `broad` project: 
 remembered for the folder and `broad` goes (only `true` is recorded).
 
 `path` moves the project to another folder: "Locate…" on the folder-missing banner, or a
-folder the user moved (S4). It is done first, before the other fields. The project keeps
+folder the user moved. It is done first, before the other fields. The project keeps
 its id, its saved sessions (archived ones stay archived), its pin, and its trust answer
 when the new folder has none; a name that was the old folder's becomes the new one's. Its
 open sessions stop their engines as when they hibernate and start again in the new folder,
@@ -509,8 +509,7 @@ sends files on this computer with the message. The host reads each, checks the P
 JPEG signature and the 5 MB cap, and sends them to the model before the text; the app
 writes a pasted image to `<cache>/paste/` first. Images cross the pipe as paths, never as
 bytes. A file that is missing, too big or of another kind is `bad_params` with the words
-for the status line; a model without vision answers with a notice. Until the bridge reads
-images (HOST), `images` are ignored.
+for the status line; a model without vision answers with a notice.
 
 **Steering.** `session.op` `{"type":"steer","data":{"text":"Only the 2025 column"}}`
 steers the running turn ("Send now"): while tools run, the text goes after the step's tool
@@ -595,7 +594,7 @@ are not listed.
 **`jobs.discard`** `{"job":4}` → `{}`: forget a download that stopped before it finished
 (one `jobs.list` lists as `cancelled` or `failed`), and delete what it fetched: the
 Downloads tab's Remove. A job this host does not know, or one still running, is not an
-error and changes nothing (W3 DATA; until then `unsupported`).
+error and changes nothing.
 
 **`models.overview`** `{}` → `ModelsOverview`. It reads every model file's header and
 may run llama-server to list the GPUs, so only the model manager, onboarding's local step
@@ -623,7 +622,7 @@ manager's Remove. The model's entry leaves config.toml, and with `delete_file` i
 deleted too. `bad_params` while its server runs or an open session uses it (the message
 says which), and for a model config.toml does not have; `io` when the file cannot be
 deleted (the entry is gone by then). The next `models.list` and `models.overview` leave it
-out (W3 DATA; until then `unsupported`).
+out.
 
 **`models.add_file`** `{"path":"/Users/demo/Downloads/Qwen3-4B-Q4_K_M.gguf"}` →
 `{"id":"qwen3-4b-q4_k_m"}`: "Add a .gguf file…". The file goes into config.toml's
@@ -636,7 +635,7 @@ config.toml cannot be written (`models_add.jsonl`).
 **`models.files`** `{"spec":"ibm-granite/granite-4.2-8b-GGUF"}` → `RepoFiles`
 `{repo, files:[{label, size, fit, ctx?, kv?}], recommended?, target_ctx?}`: the files a
 repository offers and how each would run here, for the file table of the catalog and of
-"Add from Hugging Face…" (ui-spec.md 6.5). `spec` is what `jobs.start` `pull` takes. A
+"Add from Hugging Face…". `spec` is what `jobs.start` `pull` takes. A
 `label` is the file's name, or the first part's with "(N parts)"; `size` is in bytes;
 `fit` is `fits`, `tight`, `no_fit` or `unknown` (the header did not read); `ctx` the
 context it would run with, left out when it does not fit; `kv` the KV cache type when it
@@ -648,8 +647,7 @@ repository fails, with the words of the error (`models_add.jsonl`).
 **`server.log`** `{"model":"bonsai-2.5-27b","lines":50}` → `{"lines":[string]}`: the last
 `lines` lines of the local model's server log, oldest first, at most 500: the inspector's
 Model tab and the disclosure of a model that could not be loaded. `[]` when it has no log
-yet; `bad_params` for a model config.toml does not have (W3 DATA; until then
-`unsupported`).
+yet; `bad_params` for a model config.toml does not have.
 
 **`settings.get`** `{}` → `Settings`.
 
@@ -665,7 +663,7 @@ provider without `type`); the file stays as it was. `io` when it cannot be writt
 host's edits of its files (`settings.set`, `prefs.set`, `keys.set`, `keys.remove`) take
 turns, so edits sent together are all kept.
 
-One `[[local.models]]` entry's own settings take its id as `model` (S4): `key`
+One `[[local.models]]` entry's own settings take its id as `model`: `key`
 `local.models.ctx` (a number of tokens from 512 to 1048576, or `"auto"`) or
 `local.models.kv` (a llama.cpp cache type: `f16`, `q8_0`, `q4_0`, …; `q8` is written
 `q8_0`), as the not-enough-memory remedies "Use a 32K context" and "Use a q8_0 KV cache" set
@@ -674,7 +672,7 @@ the entry changes, or is added at its end. A running server keeps its settings u
 starts again. `bad_params` for those keys without `model`, a `model` with any other key, a
 model config.toml does not have, or a value out of range (`problems.jsonl`).
 
-A custom server's model takes its id as `model` too (W5.5), for the context window the
+A custom server's model takes its id as `model` too, for the context window the
 server does not report: `{"key":"providers.lab.models.context_window","value":32768,"model":"qwen"}`
 → `{}`. The model's entry in `[providers.lab]`'s `models` gets that `context_window`, or is
 added; the provider's other models keep theirs. `bad_params` without `model`, for a
@@ -682,7 +680,7 @@ provider config.toml has no `[providers.<id>]` for, or for a window that is not 
 number from 1024 to 1048576 (`settings.jsonl`).
 
 **`config.reload`** `{}` → `{}` or `{"config_problem":ConfigProblem}`: reads config.toml
-again, what the config banner's Reload does (S4). When it reads, the host uses it from now
+again, what the config banner's Reload does. When it reads, the host uses it from now
 on (new sessions, the model list, the local models' settings) and, if a problem was shown,
 sends `app.event` `config_problem` without one, so the banner goes. When it does not, the
 host keeps what it read before, and both the answer and a `config_problem` event say why.
@@ -729,8 +727,7 @@ server do. `key` is a dotted path as for `settings.set`, or a table of it. Takin
 key that is not in the file is not an error. `bad_params` for a key that is not a setting
 or when the file would not parse afterwards; `io` when it cannot be written. It takes
 turns with the other edits. With `model`, `local.models.ctx` or `local.models.kv` of that
-`[[local.models]]` entry goes back to its default (`{"key":"local.models.ctx","model":"bonsai-2.5-27b"}`,
-S4).
+`[[local.models]]` entry goes back to its default (`{"key":"local.models.ctx","model":"bonsai-2.5-27b"}`).
 
 **`keymap.set`** `{"action":"app.palette","chords":["cmd+shift+p"]}` → `{}`. Gives an
 action of the keyboard map its chords in `[keys]` of config.toml (`"app.palette" =
@@ -748,14 +745,14 @@ rule as the engine reads it, without saving it. A rule that names no tool (`(src
 `cargo test*`) fails too: it would never match.
 
 `settings.set` also takes `mcp.servers.<name>.enabled` (a boolean), the Enabled toggle of
-Settings › MCP servers (W5), with `project` (a `ProjectId`) when the page lists that
+Settings › MCP servers, with `project` (a `ProjectId`) when the page lists that
 project's servers. A server config.toml names is turned on or off in config.toml. A server
 of the project is turned on or off in the project's own `.low/settings.local.toml`, never in
 config.toml, where an entry of that name would be a user server that hides the project's.
 `enabled` is not one of the commands trust approves, so the toggle asks for no new trust.
 Turning a server off stops it. `bad_params` for a name neither has.
 
-### 7.5a Finish-round additions to models, jobs and keys
+### 7.5a More on models, jobs and keys
 
 - **`models.plan`** `{"model":"bonsai-2.5-27b", "ctx":65536, "kv":"q8_0"}` →
   `MemoryPlan` (`{weights_mib, kv_mib, compute_mib, budget_mib, ctx, kv}`): how a local
@@ -778,7 +775,7 @@ Turning a server off stops it. `bad_params` for a name neither has.
 - **`keys.status`** rows carry `checked` `{at_ms, ok, latency_ms?}`: the last key check the
   user ran (Test), for the provider card's state line. Nothing polls.
 
-### 7.6 MCP servers, the sandbox, permissions, updates, diagnostics (W5, frontier S1)
+### 7.6 MCP servers, the sandbox, permissions, updates, diagnostics
 
 **`mcp.list`** `{"project"?: ProjectId}` → `{"servers":[McpServer]}`: the servers
 config.toml names and, with `project`, the project's (section 12). Cheap: no server starts.
@@ -799,7 +796,7 @@ to 60 s); `app.event` `sandbox` carries the new status to every window first.
 
 **`permissions.allow_all_info`** `{"project":ProjectId}` →
 `{"acked":false,"sandbox":true,"network":false,"ask_rules":["bash(git push*)"],"deny_rules":[]}`:
-what the "Allow everything in <project>?" dialog says (ui-spec 6.15), every field always
+what the "Allow everything in <project>?" dialog says, every field always
 written. `acked`: the user confirmed the mode in this project before (`<state>/acks.toml`),
 so choosing it needs no dialog. `sandbox`: commands run inside the OS sandbox (on and
 verified), the dialog's shield line; false gives the warning strip. `network`: the sandbox
@@ -823,7 +820,7 @@ asks on its own. `latest` and `url` are left out while LOW has no releases addre
 (`updates.jsonl`).
 
 **`app.diagnostics`** `{}` → `{"text":"low 0.1.0\n\nSystem\n…"}`: what `low doctor` prints,
-for Settings › Advanced's "Copy diagnostics" (W5.5): the version, the system, the paths,
+for Settings › Advanced's "Copy diagnostics": the version, the system, the paths,
 llama.cpp and the local models, the providers and the sign-ins. Keys are never in it. Only
 when asked: it may run llama-server and ask each configured server for its models, so it
 can take a while (timeout 90 s). The mock host (`--mock`) looks for no llama-server. An
@@ -863,7 +860,7 @@ written is `io` ("cannot write /Volumes/gone/usage.json: No such file or directo
 | `group` | `day`, `week` (ISO, `2026-W48`), `month` (`2026-11`), `project`, `model` (the default), `provider`, `kind`, `session` | What a row is. |
 | `reprice` | bool, left out when false | Also price every record of the range with today's prices (`cost_now_usd`, `api_equiv_now_usd`, `unpriced_now`); at most 366 days. |
 | `limit` | int? | At most this many rows, the largest first; `more_rows` says how many were left out. |
-| `series_by` | `model`, `project`, `kind`? | Stack the chart: `series_groups` names the five largest groups of the range and the rest, and each point's `groups` splits its totals by them (frontier S3). Left out: not stacked. |
+| `series_by` | `model`, `project`, `kind`? | Stack the chart: `series_groups` names the five largest groups of the range and the rest, and each point's `groups` splits its totals by them. Left out: not stacked. |
 | `unit` | `hour`, `day`, `week`, `month`? | The size of a bar instead of the one the range picks: `hour` over at most 2 days, `day` over at most 731 (the calendar of "When you work"); a longer range is `bad_params`. |
 
 `UsageSummary`: `from`, `to`, `group`, `series_unit` (`day` up to 92 days, `week` up to
@@ -886,8 +883,8 @@ had it or it is 0: `cost_usd` (float: what the priced metered requests cost), `a
 (float: ChatGPT plan requests at OpenAI's API price; never part of `cost_usd`), `unpriced`
 (metered requests without a price), `approx` (requests counted in `approx` records),
 `partial` (requests whose usage was not fully reported), with `reprice`
-`cost_now_usd`, `api_equiv_now_usd` and `unpriced_now`, and the cache and speed figures
-of frontier S3: `cache_expect` (the prompt tokens the records expected to read from the
+`cost_now_usd`, `api_equiv_now_usd` and `unpriced_now`, and the cache and speed figures:
+`cache_expect` (the prompt tokens the records expected to read from the
 cache), `saved_usd` (float: what reading from the cache saved against the full input
 price, priced metered records only), `ttft_ms` (the mean time to the first token) and
 `out_tps` (float: output tokens per second of writing, after the first token).
@@ -895,8 +892,7 @@ price, priced metered records only), `ttft_ms` (the mean time to the first token
 `UsageRow`: `key`, `label` (for people: a model id, a project's name, `Mon 23 Nov`,
 `Sub-agent`, a session's title), `provider`? and `billing`? (`model` and `provider` rows),
 `project`?, `project_id`?, `models`? (`[provider/model]`), `last_ms`? and `has_log`? (bool:
-"Open session" works; `session` rows), then the `UsageTotals` fields. The words for each
-billing class are ui-spec.md 7.9's.
+"Open session" works; `session` rows), then the `UsageTotals` fields.
 
 **`usage.records`** `{session?, from?, to?, project?, provider?, model?, kind?, before?,
 limit}` → `{records: [UsageRecord], more, next?, session?}`: records newest first, at most
@@ -941,7 +937,7 @@ while it is shown (at most every 5 s). There is no notification of its own.
 
 ### 7.8 Attached files
 
-Any supported file can go with a message (plan-attachments): an image, a PDF, text or code,
+Any supported file can go with a message ([attachments.md](attachments.md)): an image, a PDF, text or code,
 a Word document, a spreadsheet, slides. The app and the host are on one computer, so a file
 crosses the pipe as a **path**, never as bytes: `attach.stage` copies it into the host's
 store (`<state>/files/`, keyed by the SHA-256 of what is stored), reads it once, and answers
@@ -1056,7 +1052,7 @@ arrived, or went with its sign-in): ask `models.list` again.
 
 An `mcp_changed` event (no `data`) says an MCP server's state or tool list changed: ask
 `mcp.list` again. A `sandbox` event carries the OS sandbox's new status
-(`{"type":"sandbox","data":SandboxStatus}`) when a check starts or ends (W5).
+(`{"type":"sandbox","data":SandboxStatus}`) when a check starts or ends.
 
 A `config_problem` event says whether config.toml reads, after the host starts and after
 each reload: `{"type":"config_problem","data":{"problem":ConfigProblem}}` while it does not
@@ -1145,10 +1141,10 @@ Rules:
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has the summary the call had live, and the same `title`. From a log written before LOW kept summaries it has only `ok` and `title`: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known. A cell replayed from a session log has the time the engine recorded (`reasoning_ms`). |
-| `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself) (W3 DATA). |
+| `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself). |
 | `label` | string? | Tool cells: what the call does in the model's words, 5 to 10 words (`bash`'s `description`): the row's words and the approval's question ("Run the parser tests?"), with `title` as the line under it. Left out when the call has none. It comes with the cell's `put` and does not change. |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
-| `handle` | string? | The cell's reference, `#6` or `#6.3` (finish seam), always with its `#`; left out when it has none. |
+| `handle` | string? | The cell's reference, `#6` or `#6.3`, always with its `#`; left out when it has none. |
 | `images` | int? | User cells: how many images the message carried, for its image chips; left out when 0. |
 | `steered` | bool? | User cells: the user steered the running turn with this message ("Send now"): it sits after the step's tool results, has no `handle`, and cannot be rewound to on its own. Left out when false. |
 | `search` | `WebSearch`? | Tool cells: a web search the provider ran itself (Anthropic's `web_search` server tool, the ChatGPT plan's built-in `web_search`): `{"id":"srvtoolu_01","query":"rust 2027 edition","results":[{"url":"https://blog.rust-lang.org/…","title":"Announcing Rust 2027"}],"error":"search limit reached"}`. `results` is left out when the provider did not list them (the plan route lists none), `title` when a result has none, and `error` when the search worked (it may be `""`: it failed with no reason given). Additive: `action` (`"open_page"` or `"find_in_page"`, the plan's other web calls; left out for a search), `url` (the page opened or looked in) and `pattern` (the text looked for); `query` stays the page or the pattern for a client that reads only it. While the provider runs it the cell has `streaming: true` and no `summary` (see Web searches below). The cell's `title` is `web_search <query>` and its `text` one line per result (`<title> — <url>`), so a client that does not read `search` still shows a row. For display only: the answer's own blocks go back to the provider unchanged. Left out for other cells. |
@@ -1201,7 +1197,7 @@ searches come one after another as each starts. A live search no answer keeps (t
 stopped) is removed (`truncate` and puts of the cells after it). Nothing in it is sent back
 to the provider: the answer's own blocks are.
 
-**Handles and images** (finish seam). `handle` is the cell's reference: `#6` on turn 6's
+**Handles and images.** `handle` is the cell's reference: `#6` on turn 6's
 user cell and its answer, `#6.3` on its third tool call (`tests/fixtures/ui/refs.json` has
 the grammar). A cell's `handle` and a ref's `handle` in `complete.refs` always have their
 `#`. In prose (an answer's blocks) only the `#n.m` form becomes a reference span: `#6.3`,
@@ -1289,11 +1285,11 @@ Sent whole whenever any part changes.
 | `last_turn` | `TurnStats`? | The last finished turn. |
 | `server` | `ServerStatus`? | The local server behind the session. |
 | `loading` | `{model, needed_mb?, budget_mb?}`? | The session's local model is loading (`model` is its local id): "Loading granite-4.2-3b · needs 2.9 of 4.4 GB" once the server has projected what it needs (`needed_mb`) of the memory a local model may use (`budget_mb`). Left out once it is ready, failed or stopped. |
-| `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in (W3 DATA). |
-| `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block (ui-spec.md 6.11), with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`, W3 DATA). |
-| `auto_allowed` | bool? | Whether this session offers `auto` mode: the OS sandbox is on and verified, or the host runs with `--dangerously-auto`. Mode pickers read it first, then `Hello.auto_allowed`. A change of `[sandbox]` applies to sessions opened afterwards (W5). |
-| `modes` | `[PermissionMode]`, left out when empty | The modes this session offers, in ladder order: `plan`, `ask`, `accept-edits`, `auto` (only when `auto_allowed`), `allow-all`. Mode pickers list exactly these (Allow everything last, under a separator, and not in the Shift+Tab cycle). Left out by an older host: offer the first three, and `auto` by `auto_allowed` (frontier S1). |
-| `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it (ui-spec.md 7.9). Left out by an older host: show the cost as before. Changes with the model. |
+| `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in. |
+| `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block, with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`). |
+| `auto_allowed` | bool? | Whether this session offers `auto` mode: the OS sandbox is on and verified, or the host runs with `--dangerously-auto`. Mode pickers read it first, then `Hello.auto_allowed`. A change of `[sandbox]` applies to sessions opened afterwards. |
+| `modes` | `[PermissionMode]`, left out when empty | The modes this session offers, in ladder order: `plan`, `ask`, `accept-edits`, `auto` (only when `auto_allowed`), `allow-all`. Mode pickers list exactly these (Allow everything last, under a separator, and not in the Shift+Tab cycle). Left out by an older host: offer the first three, and `auto` by `auto_allowed`. |
+| `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it. Left out by an older host: show the cost as before. Changes with the model. |
 | `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
 | `profile` | string? | The session's profile when it is one of the user's own; left out for the built-in (`low`, and the earlier `code`, `general` and `research`) and by an engine that does not say. |
 | `vision` | bool? | The model reads images; left out when not known (offer none). |
@@ -1329,17 +1325,17 @@ as the `server` event does (section 7.5a).
 |---|---|---|
 | `id` | int | Answer with `Op` `approval` and this `request`. |
 | `title` | string | e.g. `edit src/lib.rs`, `bash cargo test`. |
-| `label` | string? | What the call does in the model's words (`bash`'s `description`, "Run the parser tests"), as on its tool cell. The card asks "Run the parser tests?" instead of "Allow this command?", the command under it. Left out when the call has none (frontier F2). |
+| `label` | string? | What the call does in the model's words (`bash`'s `description`, "Run the parser tests"), as on its tool cell. The card asks "Run the parser tests?" instead of "Allow this command?", the command under it. Left out when the call has none. |
 | `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`, `mcp`. |
 | `preview_kind` | `diff`, `command`, `text` | |
 | `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
 | `risk` | `[string]` | Why this call is risky, e.g. `force-pushes git history`. |
 | `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`: the first of `rules`, for older clients. Left out for a risky call. |
-| `scopes` | `[ApprovalScope]`, left out when empty | The choices the card offers, in its order: `once` (`allow_once`), `rule` (`allow_session`: the `rules` for this session), `tool` (`allow_tool`: every call of the tool this session), `project` (`allow_project`: the `rules`, saved to `.low/settings.toml`). A risky call offers `once` only; a call without a rule offers no `rule` or `project`. Left out by an older host, and for plan approvals: once, session and project as before (frontier S1). |
+| `scopes` | `[ApprovalScope]`, left out when empty | The choices the card offers, in its order: `once` (`allow_once`), `rule` (`allow_session`: the `rules` for this session), `tool` (`allow_tool`: every call of the tool this session), `project` (`allow_project`: the `rules`, saved to `.low/settings.toml`). A risky call offers `once` only; a call without a rule offers no `rule` or `project`. Left out by an older host, and for plan approvals: once, session and project as before. |
 | `rules` | `[string]`, left out when empty | The rules `rule` and `project` grant, one per part of a compound command. |
 | `why` | string? | Why only `once` is offered, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". |
-| `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls (W5). |
-| `call` | string? | A sub-agent asks: the parent's `task` call of that sub-agent, so the client marks that row (and that node) as waiting without matching names. Left out for the session's own calls (9.10). |
+| `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls. |
+| `call` | string? | A sub-agent asks: the parent's `task` call of that sub-agent, so the client marks that row (and that node) as waiting without matching names. Left out for the session's own calls (section 9.10). |
 
 An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
 answers; the user may type another). A question is the model's `ask` tool call, so like
@@ -1373,7 +1369,7 @@ changed them, measured from each file's content before the session first changed
 ```
 
 `created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
-that changed it. Three fields are left out at their defaults, and by older hosts (D1):
+that changed it. Three fields are left out at their defaults, and by older hosts:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -1395,7 +1391,7 @@ its state before this session`. During a turn the revert waits for the turn to e
 with nothing to revert gets a notice cell instead (`src/parse.rs has no changes from this
 session to revert`).
 
-**Reverting some hunks** (the Review tab's Revert, frontier S3):
+**Reverting some hunks** (the Review tab's Revert):
 `{"type":"revert_hunks","data":{"path":"src/lexer.rs","rev":"5f1c2a9e07b3d468","hunks":[1]}}`
 → `{}`. `hunks` are positions among the `hunk` lines of the `session.diff` answer whose
 `rev` is given, from 0. The engine applies the inverse of those hunks, records it as a
@@ -1435,7 +1431,7 @@ The rewind dialog asks which files a rewind would put back with `session.op`
 `{"type":"rewind_preview","data":{"to":3}}`; the answer comes in a `session.update` as
 `rewind_preview` (section 16; served by the host).
 
-**Syntax classes on diff lines** (D2-17). A `ctx`, `add` or `del` line may carry `c`, a
+**Syntax classes on diff lines.** A `ctx`, `add` or `del` line may carry `c`, a
 run list over the UTF-8 bytes of `t`: `[[4,null],[3,"keyword"],[1,null],[2,"keyword"],…]`,
 the lengths summing to the line's length in bytes, the class `null` for plain text. It
 covers the whole line. `c` is left out on `hunk` and `meta` lines, for a language the host
@@ -1663,7 +1659,7 @@ queued?}`; `owned`: started by this host (the server is its child process), so i
 shutdown unless `keep_alive = "always"`. `memory` (`MemoryPlan`): what it was started with,
 when known. `sessions`: the open sessions that use it, in the order they opened; `holder`:
 the session whose turn has the model now; `queued`: the sessions waiting for it, first in
-line first. The three lists are left out when empty (ui-spec.md 11.4 D8).
+line first. The three lists are left out when empty.
 
 **`ModelRow`** (`models.list`): `{id, name, provider, group, source, state?, fit?,
 read_tps?}`.
@@ -1789,8 +1785,8 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `models_changed` | | Ask `models.list` again (section 8). |
 | `queue` | `{model, holder?, waiting?}` | Who has a local model and who waits for it (section 8). |
 | `config_problem` | `{problem?}` | config.toml does not read (`ConfigProblem`), or, without `problem`, reads again (section 8). |
-| `mcp_changed` | | Ask `mcp.list` again (section 8, W5). |
-| `sandbox` | `SandboxStatus` | The OS sandbox's status changed (section 12, W5). |
+| `mcp_changed` | | Ask `mcp.list` again (section 8). |
+| `sandbox` | `SandboxStatus` | The OS sandbox's status changed (section 12). |
 
 An engine `AppEvent` `external` (a request from another process) is never sent as an
 `app.event`: the host sends it as `host.external` (section 8).
@@ -1805,8 +1801,7 @@ last start failed; the next turn or `models.run` tries again).
 `{"resume":{"project":…,"id":…}}`.
 
 **`SessionProblem`** (for `Status.problem`) names its kind in `kind`, with that kind's
-fields beside it, one per row of ui-spec.md 6.11 that has a session banner or an error
-block:
+fields beside it, one per kind of session banner or error block:
 
 | `kind` | Fields | The words |
 |---|---|---|
@@ -1860,12 +1855,12 @@ Structs (optional fields marked `?`):
 | `ServerStatus` | `model`, `port`, `ctx`, `ready` |
 | `ConfigProblem` | `file` (as the user writes it, `~/.config/low/config.toml`), `line`? (when the parser says), `message` (e.g. `expected a string`) |
 
-Finish-round additions (all optional, so older peers read them unchanged):
+Later additions (all optional, so older peers read them unchanged):
 
 | Type | Addition |
 |---|---|
 | `Op` | `user_message` gains `images: [{media_type, data}]` (left out when none; the apps send paths through `session.send` instead). New `steer {text, queued?}` (section 7.3) |
-| `OpenSession` | `new` gains `profile?` (the apps send none since the one-profile round; the host still reads it, and an earlier built-in's id is `low`) |
+| `OpenSession` | `new` gains `profile?` (the apps send none; the host still reads it, and an earlier built-in's id is `low`) |
 | `Project` | `scratch` (left out when false), `broad?` (`"home"`, `"wide"`) |
 | `ProjectUpdate` | `work_here?` (`projects.update`) |
 | `SessionMeta`, `SessionRow` | `profile?` (left out for the built-in), `forked_from?` |
@@ -1876,7 +1871,7 @@ Finish-round additions (all optional, so older peers read them unchanged):
 | `Usage` | `cache_write_reported?`: `false` when the route does not report cache writes, so a `cache_write` of 0 is unknown ("—") |
 | `UsageTotals` | `turns?`, `cache_write_unreported?` |
 
-Attachment additions (plan-attachments 4, 8; all optional):
+Attachment additions (all optional):
 
 | Type | Fields |
 |---|---|
@@ -1946,15 +1941,15 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
-| `review.jsonl` | The Review and Plan tabs (frontier S3): a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`). Written by hand; not replayed by the golden test until the engine reverts hunks |
-| `harness.jsonl` | The general harness (finish seam): `profiles.list`, `skills.list`, `projects.scratch`, a `session.open` with a profile, a `session.send` with images, `steer` with text and with a queued message, an update with handles, an image count, a steered user cell and a reference span, `complete.refs`, `sessions.fork`, and a `host.external` with `at`. Written by hand; HOST's `tests/harness.rs` replays it |
+| `review.jsonl` | The Review and Plan tabs: a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`). Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `harness.jsonl` | The general harness: `profiles.list`, `skills.list`, `projects.scratch`, a `session.open` with a profile, a `session.send` with images, `steer` with text and with a queued message, an update with handles, an image count, a steered user cell and a reference span, `complete.refs`, `sessions.fork`, and a `host.external` with `at`. Written by hand; `crates/low-bridge/tests/harness.rs` replays it |
 | `load_progress.jsonl` | `models.list` with `hint`, `models.plan`, `models.run` with `server` events through the five stages (`progress`, `eta_ms`, `parts`), a status whose `loading` has a stage, and a download's `job.event` with `rate`. Written by hand |
-| `usage_cache.jsonl` | The Usage page's frontier additions (S3): a week stacked by model (`series_by`, `series_groups`, each point's `groups`), the cache and speed totals and `cache_misses`; today by hour (`unit`); an `hour` unit over a week refused. Written by hand, from `tests/fixtures/ui/usage-summary.json`'s `by_model_stacked`; replayed by `crates/low-bridge/tests/usage.rs` once the host computes them |
+| `usage_cache.jsonl` | The Usage page's stacked chart, cache and speed figures: a week stacked by model (`series_by`, `series_groups`, each point's `groups`), the cache and speed totals and `cache_misses`; today by hour (`unit`); an `hour` unit over a week refused. Written by hand, from `tests/fixtures/ui/usage-summary.json`'s `by_model_stacked`; replayed by `crates/low-bridge/tests/usage.rs` once the host computes them |
 | `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
 | `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |
-| `attach.jsonl` | Attached files (plan-attachments 8): `attach.stage` of three files with one refusal and `attach.progress`, `attach.plan`, a choice and a second plan, `session.send` with `files`, the update with a user cell's `files`, a status with `pdf` and `inputs` and a meter with `files` and `files_bytes`, `attach.text`, `attach.preview`, `attach.page`, `complete.refs` with file handles, `attach.usage`, `attach.remove` and the update that marks the card `removed`, `attach.again` refused, `attach.sweep`. Written by hand; the BRIDGE lane's `crates/low-bridge/tests/attach.rs` replays it |
+| `attach.jsonl` | Attached files: `attach.stage` of three files with one refusal and `attach.progress`, `attach.plan`, a choice and a second plan, `session.send` with `files`, the update with a user cell's `files`, a status with `pdf` and `inputs` and a meter with `files` and `files_bytes`, `attach.text`, `attach.preview`, `attach.page`, `complete.refs` with file handles, `attach.usage`, `attach.remove` and the update that marks the card `removed`, `attach.again` refused, `attach.sweep`. Written by hand; `crates/low-bridge/tests/attach.rs` replays it |
 | `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, a cache expectation met and one missed, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
 Who reads them:
@@ -1967,12 +1962,12 @@ Who reads them:
   `LowApp --demo`; `LowFakeHost` replays one on stdio for the transport tests. Both answer
   a request with the first unused reply recorded for its method, preferring one whose
   recorded params equal the request's, and emit the notifications recorded around it.
-- Package R1's golden test runs a scripted mock session through the real host and must
+- The host's golden test (`crates/low-bridge/tests/golden.rs`) runs a scripted mock session through the real host and must
   reproduce the fixtures, with ids and times normalised (`LOW_BLESS=1` rewrites them).
   Jobs run against a fake Hugging Face and fake providers: of each job the first and the
   last event are compared, those between must be `running` with `done` never going down,
   and sizes, speeds, pids and the machine (all but its budget) are normalised. If the host
-  cannot, the fixture and this document change together, through the lead.
+  cannot, the fixture and this document change together.
 
 Writing fixtures: floats with a fraction (`0.0`), `f32` values with at most six significant
 digits, optional fields left out, `params` and `result` always present, no `null` outside
@@ -1980,9 +1975,9 @@ the engine's types and `DiffLine.c`. Run both round-trip tests after any change.
 
 ## 15. Rule for change
 
-- These are frozen and change only through the lead: this document, the fixtures,
-  `crates/low-bridge/src/wire.rs`, `apps/macos/Sources/LowProtocol/`, `LowClient.swift`,
-  `SessionModel.swift`, `SessionScreen.swift` and `Package.swift`.
+- The contract is this document, the fixtures, `crates/low-bridge/src/wire.rs` and
+  `apps/macos/Sources/LowProtocol/` (with `LowClient.swift`). They change together, in one
+  reviewed change.
 - Additive changes keep version 1: a new optional field (left out means the old behaviour)
   on both sides, a new method, a new notification, or a new enum value or union variant
   (clients decode unknown ones as unknown and ignore them).
@@ -1990,8 +1985,8 @@ the engine's types and `DiffLine.c`. Run both round-trip tests after any change.
   removing or renaming a field, a value or a method, changing a type or a meaning, making an
   optional field required.
 - A change updates the document, the fixtures, the Rust types and the Swift types in one
-  commit, and both round-trip tests pass. A package that needs something new adds it as an
-  optional field and describes it in section 16 until the lead merges it.
+  commit, and both round-trip tests pass. Something proposed but not built yet is described
+  in section 16 first.
 
 ## 16. Proposed
 
@@ -1999,15 +1994,15 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 
 | Proposal | Shape | Why, and status |
 |---|---|---|
-| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Review tab's (once Changes) Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
-| Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change" (6.10 of the UI spec). Served by the host (R4). `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
-| `!command` | `Op` `command` `{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"ls","add_to_context":true}}}}` | The composer's `!` (S4). The engine has `Command::RunShell` and the host passes it through `session.op` like any `Op`; the Swift `Command` has it as `runShell`. |
+| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Review tab's Revert. The engine has it and the host passes it through `session.op` (section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
+| Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change". Served by the host. `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
+| `!command` | `Op` `command` `{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"ls","add_to_context":true}}}}` | The composer's `!`. The engine has `Command::RunShell` and the host passes it through `session.op` like any `Op`; the Swift `Command` has it as `runShell`. |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
-| Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 22 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`, `quiet`, `error_quiet`, `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary`, `on_primary`, `raised`, and from D1 `control` and `ink`), the 16 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, from D1 `diff_add_word`, `diff_del_word` and `note_bg`, then `scrim`, `shadow`, `highlight`, `glow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). The Swift `Theme` decodes it as `ThemePalette` and falls back to a built-in palette without it; a palette without the D1 roles and layers gets them from the built-in profile's rules. Not in the fixtures yet; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
+| Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 22 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`, `quiet`, `error_quiet`, `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary`, `on_primary`, `raised`, `control` and `ink`), the 16 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `diff_add_word`, `diff_del_word`, `note_bg`, `scrim`, `shadow`, `highlight`, `glow`), `high_contrast` and `dark` | So the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get`. The Swift `Theme` decodes it as `ThemePalette` and falls back to a built-in palette without it; a palette without `control`, `ink`, `diff_add_word`, `diff_del_word` and `note_bg` gets them from the built-in profile's rules. Not in the fixtures yet; the golden test leaves it out. A notification when the theme changes is not built. |
 | A sandboxed Mac app | `attach.stage` with the file's bytes, or a security-scoped bookmark, in place of `path` | Files cross the pipe as paths because the app and the host share one computer and one user (section 7.8). Should the Mac app ever be sandboxed, `attach.stage` is the one method that changes. |
-| Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
-| The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host (R3), after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
-| Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host (R3); a client that does not know the bit draws the text plain. |
+| Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (the host reads both forms). |
+| The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host, after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
+| Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host; a client that does not know the bit draws the text plain. |
 
 ### Mock model scripts
 
@@ -2050,7 +2045,7 @@ request fails with "the mock script has no more replies".
 A reply may carry `for`: a string that a request's first user message must contain for
 the reply to answer it (a sub-agent's prompt, so several sub-agents running at once each
 take their own replies); requests that match no `for` take the replies without one, in
-order. (PA-HOST reads it; an older host ignores the member.)
+order. (An older host ignores the member.)
 
 ## 17. Type names
 

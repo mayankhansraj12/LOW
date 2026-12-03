@@ -1,8 +1,9 @@
 # Usage history
 
 LOW keeps the tokens of every model request on this computer, with its cost when a price
-applies. The Usage screen, `low usage` and `/usage` read it. Nothing is sent anywhere, and
-the history is kept until you delete it.
+applies. The app's Usage screen, the terminal's Usage page (`/usage`, or `low settings
+usage`) and `low usage` read it. Nothing is sent anywhere, and the history is kept until
+you delete it ([privacy.md](privacy.md)).
 
 Costs are estimates from list prices. Your provider's invoice is what you pay.
 
@@ -24,9 +25,9 @@ One record per model request:
   have cost at OpenAI's API price, kept apart and never added to a cost;
 - how long it took, the time to the first token, and the attempts that failed first;
 - what it was expected to read from the cache (the previous request's prompt in the same
-  context and model), and, when it read less than 80 % of that, why: the cache expired, the
-  effort, model, tools or system prompt changed, a new context began, a rewind cut the
-  conversation, or a cause LOW does not know (docs/caching.md).
+  context and model), and, when it read less than 80 % of that, why: the cache expired,
+  the effort, tools or system prompt changed, a rewind cut the conversation, an attached
+  file was removed, or a cause LOW does not know ([caching.md](caching.md#measuring-it)).
 
 A session's title is never kept here: it is the first line of a prompt. The views read
 titles from the sessions themselves.
@@ -37,7 +38,9 @@ start is not kept: it was not billed.
 
 ## Where
 
-`~/.local/state/low/usage/` (or `$LOW_HOME/state/usage/`):
+`~/.local/state/low/usage/` (`$XDG_STATE_HOME/low/usage/` when that is set,
+`%LOCALAPPDATA%\low\state\usage\` on Windows, `$LOW_HOME/state/usage/` with `LOW_HOME`;
+[files.md](files.md)). The ledgers are written readable only by you:
 
 | File | Holds |
 |---|---|
@@ -58,21 +61,26 @@ totals take about 16 ms once they are in memory, and about 60 ms for a new reade
 Several LOW processes may write the same month's file at once. A line that does not parse
 (a torn write, a hand edit) is skipped and counted; `low doctor` says how many.
 
-`[usage] record = false` in config.toml stops the history (docs/config.md). Each session's
-log still keeps its requests.
+`[usage] record = false` in config.toml stops the history ([config.md](config.md)). Each
+session's log still keeps its requests.
+
+To delete the history, delete the folder. Each session's log still holds its own
+requests, so the next `low usage` or Usage screen reads them in again (as it does for
+older sessions, below); to forget them for good, delete those sessions too.
 
 ## Older sessions
 
 Sessions saved before LOW kept each request have only their turns' totals. The first time
-the Usage screen opens, or `low usage` runs, LOW reads them in once: each such turn becomes
-one record marked approximate, on the day the session was started or resumed, with the
-turn's request count. Its cost is what the session showed. These rows carry an
-"Approximate" chip.
+a Usage screen opens (in the app or the terminal), or `low usage` runs, LOW reads them in
+once: each such turn becomes one record marked approximate, on the day the session was
+started or resumed, with the turn's request count. Its cost is what the session showed.
+These rows carry an "Approximate" chip. `low usage` shows a progress line while it reads
+them, and then how many sessions and requests it added.
 
 Reading them in again (`low usage rebuild --from-logs`) adds only what is missing, so
 nothing is counted twice. It also puts back any request a session's log holds that the
-ledger lost. `/usage` in a session never reads older sessions in; until something has, it
-says "Older sessions are not counted yet: run `low usage` once."
+ledger lost. The short `/usage` report (below) never reads older sessions in; until
+something has, it says "Older sessions are not counted yet: run `low usage` once."
 
 ## `low usage`
 
@@ -87,15 +95,18 @@ low usage rebuild [--from-logs]
 
 - Ranges roll back from today: `--day` is today, `--week` the last 7 days (the default),
   `--month` 30, `--year` 365, `--all` everything. `--from` and `--to` (`YYYY-MM-DD`, both
-  included) set the range instead.
-- `--by week` groups by ISO week (`2026-W48`), `--by month` by calendar month. `--by
-  session` counts a sub-agent's requests under the session that ran it.
-- `--project .` is the current folder. `--model` takes `provider/model`. `--session` is a
-  session and its sub-agents.
+  included; `--to` defaults to today) set the range instead.
+- Rows are grouped by model unless `--by` says otherwise. `--by week` groups by ISO week
+  (`2026-W48`), `--by month` by calendar month. `--by session` counts a sub-agent's
+  requests under the session that ran it.
+- `--project .` is the current folder. `--model` (or `-m`) takes `provider/model`.
+  `--session` is a session and its sub-agents. `--kind` is one of `turn`, `compaction`,
+  `sub-agent`, `prewarm` and `bench`.
 - `--records` lists the requests themselves, newest first.
-- `--reprice` adds what the same tokens cost at today's prices ("Cost now"), beside the
-  recorded cost. It covers at most 366 days.
-- `--format json` prints the summary of the protocol's `usage.summary` (or the records),
+- `--reprice` shows what the same tokens cost at today's prices ("Cost now"), with the
+  recorded cost beside it where they differ. It covers at most 366 days.
+- `--format json` prints the summary the protocol's `usage.summary` returns (or, with
+  `--records`, the records as the ledger keeps them),
   and `--format csv` one line per row (or record) with these columns:
   `key,label,billing,requests,retries,input,cache_read,cache_write,output,reasoning,wall_ms,cost_usd,api_equiv_usd,unpriced,approx,partial`.
   A money cell nobody had is empty.
@@ -111,10 +122,15 @@ Total                           412   5.9M    3.7M    185K  1 h 27 min  $2.45 ·
 96 turns · 63K per turn · $0.026 per turn
 Cache writes: — for 64 requests whose route does not report them.
 12 requests have no price: add a [[prices]] row to config.toml (`low usage prices`).
-Included in your ChatGPT plan: 620K read, 41K written · about $0.548 at API prices
-Local: 1.9M read, 88K written
+Included in your ChatGPT plan: 620K input, 41K output · about $0.548 at API prices
+Local: 1.9M input, 88K output
 62 % of input cached · 6 avoidable misses · $1.08 re-read
+Costs are estimates from list prices as of 29 Nov 2026. Your provider's invoice is what you pay. Usage is kept on this computer.
 ```
+
+A row rebuilt from an older session ends in "(approximate)". When some ledger lines could
+not be read, a line says how many. With nothing in the range, the table says "No usage
+yet."
 
 "Input" counts every input token (uncached, cached and cache writes); "Cached" is the part
 that was cached; "Output" is output, reasoning included.
@@ -126,22 +142,27 @@ its cost, when it has one) by them. A sub-agent's or a compaction's requests sta
 turn. The ChatGPT plan does not say what it wrote to its cache, so its requests show "—"
 for cache writes, not 0.
 
-The cache line is the Usage screen's Cache health card, in the same words
-(`low_view::usage::cache_health`): the share of the range's input that was cached (cached
-tokens over all input tokens, rounded down), the requests that missed it, and what reading
-their prompt again cost at
-the model's input price (in tokens when no price applies, as on a ChatGPT plan). A range
-with nothing cached or expected to be (a local model) has no cache line.
+The cache line is the first line of the Usage screen's Cache health card, in the same
+words: the share of the range's input that was cached (cached tokens over all input
+tokens, rounded down), the requests that missed it, and what reading their prompt again
+cost at the model's input price (in tokens when no price applies, as on a ChatGPT plan).
+A range with nothing cached or expected to be (a local model) has no cache line.
 
-`low usage rebuild` folds every ledger again from its first line; it reads only the ledgers.
+`low usage rebuild` folds every ledger again from its first line; it reads only the
+ledgers, and `--from-logs` also reads every session log again for what the ledgers lack.
 `low doctor` prints the folder, its size, the requests, the skipped lines, the prices' date
-and the problems of your price rows.
+and the problems of your price rows, and lists the last ten cache misses LOW could not
+explain.
 
 ## `/usage` in a session
 
-`/usage [day|week|month|all|session]` (`week` when bare) prints the range's totals, the top
-five models and this session's line in the terminal. In the apps it opens the Usage screen;
+`/usage [day|week|month|all|session]` (`week` when bare; `today` works for `day`) opens the
+Usage page of the terminal's Settings on that range, and the Usage screen in the apps.
 `/usage session` opens this session's requests.
+
+Where there is no Usage page to open, `/usage` prints a short report in the transcript
+instead: the range's totals, the top five models, this session's line, and the line
+"Costs are estimates from list prices. Your provider's invoice is what you pay."
 
 ## Prices
 
@@ -154,9 +175,13 @@ Prices are per million tokens in USD, Standard tier. They come from, in this ord
    page was read and the page.
 
 Within each, the model that answered wins over the one asked for, and an exact id over the
-longest `*` prefix. Nothing matching is "no price", never a guess. See docs/config.md for
-the row's keys; `low usage prices --format toml` prints every row in that form, to copy
-into config.toml.
+longest `*` prefix. Nothing matching is "no price", never a guess. See
+[config.md](config.md) for the row's keys; `low usage prices --format toml` prints every
+row in that form, to copy into config.toml.
+
+`low usage prices` lists every row with where it comes from: `yours` (config.toml),
+`fetched`, or `LOW` (the shipped table). `--format json` prints the same list as the
+protocol's `usage.prices`.
 
 - A ChatGPT plan is "Included in your ChatGPT plan". Its requests also get what they would
   have cost at OpenAI's API price for the model that answered, shown apart ("about $0.31 at
@@ -165,6 +190,9 @@ into config.toml.
   is "Local": no money.
 - An OpenAI request whose prompt is above 272,000 tokens has no price: the long-context
   price could not be confirmed.
+- A few ids LOW can select have no confirmed price on the provider's page and are left out
+  on purpose (Anthropic's fallback ids `claude-opus-5` and `claude-fable-5-1`, and
+  `o4-mini`): they show "no price" until you add a row.
 - A recorded cost never changes. "Current prices" (the Usage screen) and `--reprice` show
   what the same tokens cost now.
 
@@ -174,7 +202,11 @@ changed."
 ### Check for latest prices
 
 "Check for latest prices" (the Usage screen's Prices dialog, the palette, `low usage prices
---update`) asks LOW's own repository for a newer `prices.toml`:
+--update`) is meant to ask LOW's own repository for a newer `prices.toml`. This release has
+no address for it yet, so it is disabled everywhere and says "Price updates are not set up
+in this build." (`low usage prices --update` exits with status 1); nothing is ever
+fetched. To change a price now, add a `[[prices]]` row. Once it has an address, it works
+like this:
 
 - only when you ask: never at start, on a timer or in the background;
 - one `GET`, with `User-Agent: low` and nothing else of this computer, no redirect
@@ -184,14 +216,11 @@ changed."
 - it is saved as `prices-fetched.toml`, and the result says what changed: "3 prices
   changed, 2 added."
 
-While this build has no address for it, it is disabled: "Price updates are not set up in
-this build."
-
 ## Protocol
 
 The apps read the history with `usage.summary`, `usage.records`, `usage.export`,
 `usage.prices` and `usage.update_prices`, and read older sessions in with the
-`usage_import` job (docs/bridge-protocol.md 7.7).
+`usage_import` job ([bridge-protocol.md](bridge-protocol.md)).
 
 A summary also carries the figures of the Usage screen's tiles and Cache health card:
 

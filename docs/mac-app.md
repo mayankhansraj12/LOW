@@ -2,44 +2,365 @@
 
 `LOW.app` is the native app for macOS 14 and later: a SwiftUI program (`apps/macos`)
 with the `low` command inside it as a helper. The app starts the helper as
-`low host --stdio` and talks to it as `docs/bridge-protocol.md` describes; the helper runs
-the sessions and the models, the app draws them. On Windows, Linux and older macOS the
-egui app, the separate `low-app` program, is the graphical interface. Either way `low app`
-and `/app` in a terminal reach the app that runs (the helper listens on the app's socket
-and passes each request on as `host.external`), or start it.
+`low host --stdio` and talks to it as [bridge-protocol.md](bridge-protocol.md) describes;
+the helper runs the sessions and the models, the app draws them. It follows the same
+design as `low-app`, the egui desktop app for Windows, Linux and older macOS
+([app.md](app.md)), and shares its projects, sessions, settings, keys and models: you can
+close one, open the other, and use `low` in a terminal in between.
 
-```text
-LOW.app/Contents/Info.plist        from apps/macos/Support/Info.plist.in
-LOW.app/Contents/MacOS/LOW         the SwiftUI app (SwiftPM product LowApp)
-LOW.app/Contents/Helpers/low       the CLI, built without the egui interface
-LOW.app/Contents/Resources/AppIcon.icns   once apps/macos/Support/AppIcon.png exists
-```
+This page is the user's guide to `LOW.app`, then the contributor's: building, signing,
+notarizing and testing it. Where the two apps behave the same, it points to
+[app.md](app.md) for the details.
 
-The helper sits in `Contents/Helpers`, where Apple puts helper tools, rather than next to
-the app's executable: `LOW` and `low` are the same name on a case-insensitive disk.
+## System requirements
 
-## What you need
+- macOS 14 Sonoma or later.
+- A Mac with Apple silicon or an Intel processor: the app is universal.
+- For local models, llama.cpp's `llama-server` (`brew install llama.cpp`,
+  [local-models.md](local-models.md)). Cloud models need only a key or a sign-in
+  ([providers.md](providers.md)).
+
+On macOS 11 to 13, use `low-app` ([app.md](app.md#installing)).
+
+## Installing
+
+1. Download `LOW-<tag>-macos-universal.dmg` from the release, and check it against the
+   release's `SHA256SUMS` if you like: `shasum -a 256 -c SHA256SUMS --ignore-missing`.
+2. Open the disk image and drag **LOW** onto **Applications**.
+3. Eject the disk image and open LOW from Applications or Launchpad.
+
+The first time, LOW opens on onboarding ([app.md](app.md#first-run)): what LOW sends
+where, where your models run, and the folder of your first project. macOS may ask whether
+LOW may read your Desktop, Documents or Downloads folder, or a removable or network
+volume, when you open a project there: "LOW reads and edits the files of projects you
+open …, and runs commands in them when you allow it." Allow it, or keep your projects
+elsewhere.
+
+The `low` inside the app is at `/Applications/LOW.app/Contents/Helpers/low`. `low app`
+run from it, or from a link to it, opens `LOW.app` even when it is not running; a `low`
+installed with the install script ([install.md](install.md)) reaches `LOW.app` only while
+it runs.
+
+### Signed, unsigned, and what users see
+
+A release built with the project's Developer ID is signed and notarized, and opens like
+any other app. A build without them is signed ad hoc: it runs on the Mac that built it,
+and macOS blocks it anywhere else once it was downloaded. The first time, macOS says Apple
+could not verify that LOW is free of malware. On macOS 15 and later the Control-click,
+Open way around this is gone. Instead:
+
+1. Open LOW once and click Done in the warning.
+2. Open System Settings › Privacy & Security, scroll to Security, and click Open Anyway
+   next to the line about LOW. Confirm with your password.
+3. Open LOW again and click Open Anyway.
+
+From a terminal, `xattr -dr com.apple.quarantine /Applications/LOW.app` does the same. An
+ad-hoc signature also changes with every build, so macOS may ask again for keychain
+access after an update, and a privacy prompt for Desktop, Documents or Downloads may name
+the helper rather than LOW. [troubleshooting.md](troubleshooting.md) has more.
+
+## Uninstalling
+
+1. Quit LOW (⌘Q). It asks first if sessions are still working.
+2. Drag LOW from Applications to the Bin.
+
+Your settings, sessions, keys and models stay in LOW's four folders, which the terminal
+and `low-app` share. The app also keeps a few things in its own preferences,
+`~/Library/Preferences/io.github.mayankhansraj12.low.plist`: the window's layout, recent
+models and sessions, the last 50 messages you sent in each project folder (for ↑ in the
+message box), and the name or email of each ChatGPT account it has welcomed. To remove
+them too, quit LOW and run `defaults delete io.github.mayankhansraj12.low`;
+[files.md](files.md#removing-everything) removes the rest, keys in the keychain included.
+
+## The window
+
+One window, at least 640 by 400 points: the sidebar, the session, and the inspector.
+Window tabs are off, and the window remembers its size and layout.
+
+- **The sidebar** is [app.md's](app.md#the-sidebar): the LOW mark as a status light,
+  **New session** (⌘N; ⇧⌘N lists your projects to choose one, then "Add a project…"),
+  **Search sessions** (⇧⌘F) with **Filter sessions** (Group by project, Most recent
+  first, Show archived), the projects with their sessions, "No project" for scratch
+  folders, and the footer: the local model's row, downloads, then **Models**, **Usage**
+  (⇧⌘U) and **Settings** (⌘,). Folders dropped on the sidebar are added as projects.
+  ↑ ↓ move, Delete archives the session, and a right click opens the same menus as in
+  `low-app` (a session: Open, Rename, Fork, Copy resume command, Archive or Unarchive).
+- **The toolbar** has **Sidebar** (⌘B), the project (a menu: New session here, Show in
+  the file manager, Copy path; pointing at it shows its folder), the session's title
+  (double-click, or Enter, to rename it in place), then **Allow everything** while the
+  session is in that mode, the sub-agents chip, the **View** switch (Rich, Terminal; F2),
+  **Review 4** once files changed (⇧⌘D), **Inspector** (⌥⌘B) and **More actions** (Rename,
+  Copy resume command, Archive). On the Usage and Models pages it shows that page's
+  controls instead.
+- **The session** is [app.md's](app.md#the-new-session-view): the new-session view (a
+  new session is a draft until its first message), the transcript with its steps,
+  reasoning, live web-search rows and Sources, the **Jump to latest** pill and the
+  following rules, approval, plan and question cards, queued messages, the plan strip,
+  the message box and the status line with its context meter.
+- **The inspector** has the same five tabs, Review, Plan, Context, Model and Agents
+  ([app.md](app.md#the-inspector)). The Mac app has no drawer: below 1180 points wide only
+  one side pane stays docked, so opening one closes the other, and opening the inspector
+  widens a small window.
+
+**The message box** works as in [app.md](app.md#the-message-box): **+** (Attach files…
+⇧⌘I, Mention a file `@`, Command `/`, Remember a note in LOW.md `#`), the mode, the model
+(your recent models first, then the rest, with "Filter models" and **Manage models**), the
+effort, and Send or Stop. Enter sends, Shift+Enter, ⌥Enter or ⌃J adds a line, ↑ in an
+empty box recalls your last messages, Tab accepts a completion, ⇧Tab changes the mode,
+and Esc closes a completion or, with an empty box, stops the turn. The slash menu, `@`
+mentions, `#6` handles and `!` commands are the same as in `low-app`
+([app.md](app.md#the-slash-menu)).
+
+**Approvals** take Y (allow once), A (for the session), T (the whole tool for the
+session), N (deny), `]` and `[` (the next and previous request) and 1 to 9 (a question's
+options) with focus on the card, and ⌘↩, ⇧⌘↩ and ⇧⌘⌫ from anywhere unless you are typing.
+
+**The terminal view** (F2, View › Terminal View, the toolbar's switch, `/tui`) draws
+LOW's terminal interface in the chat area. The app keeps every ⌘ key, its global
+shortcuts (F2, ⌃Tab, F6, ⌘1 to ⌘9 …) and passes every other key to the terminal program,
+Esc, ⌃T, ⌃O, ⇧Tab and ⌃G included. Its right-click menu has Copy, Paste, Select all and
+Switch to the rich view. Files dropped on it are mentioned as `@path`.
+
+**If the engine stops.** The helper restarts at once, up to three times a minute, with
+"LOW's engine stopped. Restarting (attempt 1 of 3)." If it keeps stopping: "The engine
+keeps stopping. Your sessions are saved. They resume when it runs again.", with **Try
+again**, **Copy details** and **Open the logs folder**. Settings › Advanced › **Restart
+the engine** restarts it by hand.
+
+## The menu bar
+
+Every global shortcut is a menu item, so it works wherever focus is, the terminal view
+included. The shortcuts are the ones Settings › Keybindings holds.
+
+| Menu | Items |
+|---|---|
+| LOW | About LOW, Settings… (⌘,), the system's Services and Hide items, Quit LOW (⌘Q) |
+| File | New Session (⌘N), New Session In… (⇧⌘N), Add Project… |
+| Edit | the system's: Undo, Redo, Cut, Copy, Paste, Select All, and the rest |
+| View | Sidebar (⌘B), Inspector (⌥⌘B), Review (⇧⌘D), Show agents (⇧⌘G), Reset Pane Widths · Rich View, Terminal View (F2) · Zoom In (⌘=), Zoom Out (⌘-), Actual Size (⌘0), Compact Density · Command Palette (⌘K), Search Sessions (⇧⌘F), Model Manager (⇧⌘M), Usage (⇧⌘U) · Next Pane (F6), Previous Pane (⇧F6) |
+| Session | Attach Files… (⇧⌘I) · Stop, Next Mode, Model…, Effort…, Compact…, Rewind Last Turn… · Rename, Fork, Archive · Previous Session (⇧⌘[), Next Session (⇧⌘]), Next Session That Needs You (⇧⌘A), Recent Session (⌃Tab) · Session 1 to Session 9 (⌘1 to ⌘9) |
+| Window | the system's |
+| Help | Keyboard Shortcuts (⌘/), which opens Settings › Keybindings |
+
+A `·` in the table is a separator in the menu. Sidebar, Inspector, Rich View, Terminal
+View and Compact Density show a check mark when on. The Session menu works on the session on screen; Effort… is available only for a model
+with a reasoning control. Reset Pane Widths puts the panes back to their default widths,
+as a double click on a pane's edge does.
+
+## Keyboard shortcuts
+
+**General**, from anywhere in the window:
+
+| Action | Keys |
+|---|---|
+| Command palette | ⌘K, ⇧⌘P |
+| New session | ⌘N |
+| New session in a chosen project | ⇧⌘N |
+| Rich or terminal view | F2 |
+| Show or hide the sidebar | ⌘B |
+| Show or hide the inspector | ⌥⌘B |
+| Open the Review tab | ⇧⌘D |
+| Show agents | ⇧⌘G |
+| Most recent sessions | ⌃Tab, ⌃⇧Tab |
+| Session 1 to 9 in the sidebar | ⌘1 to ⌘9 |
+| Session above, below | ⇧⌘[, ⇧⌘] |
+| Next session that needs you | ⇧⌘A |
+| Search sessions | ⇧⌘F |
+| Model manager | ⇧⌘M |
+| Usage | ⇧⌘U |
+| Settings | ⌘, |
+| List of shortcuts (Settings › Keybindings) | ⌘/ |
+| Next pane, previous pane | F6, ⇧F6 |
+| Text size: larger, smaller, reset | ⌘=, ⌘-, ⌘0 |
+| Quit | ⌘Q |
+
+**Session**, in the rich view:
+
+| Action | Keys |
+|---|---|
+| Stop the turn (from an empty message box, or the card) | Esc |
+| Next permission mode | ⇧Tab |
+| Show or hide reasoning | ⌃T |
+| Open or close the last tool | ⌃O |
+| Jump to latest | End, ⌘↓ |
+| Previous, next message of yours | ⌥↑, ⌥↓ |
+| Copy the last reply | ⇧⌘C |
+| Attach files | ⇧⌘I |
+
+**Approvals**: Allow once ⌘↩, Allow for this session ⇧⌘↩, Deny ⇧⌘⌫.
+
+The message box, the approval card, the Review tab, the Agents tree, the tray of attached
+files, the sidebar, the palette and the switcher have keys of their own; they are the same
+as in `low-app` ([app.md](app.md#keyboard-shortcuts)). Inside the transcript (F6 to reach
+it), ↑ and ↓ move between entries, Enter or Space opens one, and ⌘C copies a focused
+code block.
+
+Settings › Keybindings changes these keys ([keys.md](keys.md)), with these limits in the
+Mac app for now: an action keeps only the first chord you give it; an action you set to no
+key keeps its default; Esc and ⇧Tab in the message box, ⌘1 to ⌘9, Fork and "Go to the
+attached files" cannot be rebound; and "Go to the composer" (⌘L) works only from the
+palette.
+
+## The command palette and the switcher
+
+The palette (⌘K or ⇧⌘P): "Search actions, sessions and commands", with Recent and
+Suggested before you type, `>` for actions only and `/` for commands only. Besides the
+shortcuts above it has Change model, Set effort, Set mode, Switch theme, Toggle compact
+density, Text size, Add a project…, Compact the conversation, Clear the conversation,
+Rewind the last turn…, Copy the resume command, Rename the session, Archive the session,
+Check for updates, Restart the engine, and the pages of Settings. ↑ ↓ Page Up Page Down
+move, ↩ runs, Esc closes, ⌫ in an empty field goes back a step.
+
+The switcher (⌃Tab) shows your 9 most recent sessions after Control is held a moment:
+Tab and ⇧Tab move, releasing Control opens one. A quick ⌃Tab goes straight back to the
+previous session.
+
+## Settings
+
+Settings (⌘,) opens in a window of its own, with **Search settings** and the pages of
+[app.md](app.md#settings): General, Appearance, Providers, Local models, Permissions, MCP
+servers, Keybindings, Context, Projects, Advanced and About, with the same rows. In the
+Mac app:
+
+- There is no Renderer row: the app draws with AppKit and SwiftUI.
+- Appearance › Reduce motion follows System Settings › Accessibility › Display.
+- The skills LOW found, each with a switch, are under Context.
+- General › Notifications says when macOS has notifications for LOW turned off, with
+  **Open System Settings**.
+- Advanced › Engine says Running or Stopped, and **Restart the engine** restarts the
+  helper.
+- General › The low command says where `low` is installed; the app cannot install it yet
+  ([install.md](install.md)).
+
+## Models, usage and sessions
+
+- **The model manager** (⇧⌘M, or **Models** in the sidebar) has Library, Discover and
+  Activity, as in [app.md](app.md#the-model-manager). Esc closes a model's details, then
+  leaves the page.
+- **Usage** (⇧⌘U) is [app.md's](app.md#usage): the range and **Export…** (CSV or JSON, by
+  the name you give the file) in the toolbar, the tiles, the chart with **Stack by**, the
+  insights and the table. Esc closes a session's requests, then undoes a narrowing, then
+  leaves.
+- **Sessions** are drafts until their first message, and can be renamed, forked (Fork,
+  or Fork from here on a message), archived (with **Undo**) and rewound, as in
+  [app.md](app.md#sessions). Archiving a session that works asks first: "1 session is
+  still working. It stops now and can be resumed later."
+- **Very broad folders** ask before LOW works in them, and a new session in one starts in
+  a scratch folder, as in [app.md](app.md#very-broad-folders-and-scratch-folders).
+
+## Notifications
+
+When a session that is not on screen needs approval, asks a question, fails or finishes,
+or a model download ends, LOW posts a notification: "Approval needed", "LOW has a
+question", "Session failed", "Finished" (with how long it took), "Model ready" or
+"Download failed", with the session's title and project. A click brings LOW to the front
+on that session. A newer notification about a session replaces the older one, and looking
+at the session takes it back. macOS asks for permission the first time.
+
+With **Only when LOW is in the background** on (the default), LOW in front shows a toast
+instead. The Dock icon's badge counts the sessions that need you. Which events notify, and
+the sound, are in Settings › General › Notifications.
+
+## Attached files
+
+The app attaches files through its helper, as [app.md](app.md#attached-files) describes:
+**Attach files…** (⇧⌘I) opens the file chooser ("Images, PDFs, documents, spreadsheets,
+text and code"), files dropped on the chat are attached (folders and the project's text
+files become `@` mentions), and ⌘V in the message box pastes whatever the pasteboard
+holds: files copied in the Finder, a screenshot or other picture with no text (PNG, JPEG
+or TIFF) as "Pasted image", a long text as "Pasted text", or text. Paste is enabled for
+each of them, not only for text. Preview opens Quick Look on LOW's copy under the file's
+own name; ← and → go through the message's files. A HEIC picture is converted to JPEG with
+macOS's own converter before it is read.
+
+The app hands the helper paths, never bytes ([bridge-protocol.md](bridge-protocol.md)),
+and the helper copies, reads and plans the files, so the readers run in a child of `low`,
+in the OS sandbox ([sandbox.md](sandbox.md#the-reader-child)), never in the app.
+
+## Sub-agents
+
+The app shows sub-agents as [app.md](app.md#sub-agents) describes: the toolbar's chip,
+the status line, the transcript's sub-agent steps, the sidebar's marker, and the
+inspector's Agents tab. View › Show agents and ⇧⌘G open the tab; again, they close the
+inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
+and open its log; **Open log**'s menu has Open log, Reveal in Finder and Copy path.
+
+## Checking for updates
+
+**Check now** beside "Check for updates" in Settings › General, **Check for updates** in
+Settings › About, or "Check for updates" in the palette asks the releases page once
+([updates.md](updates.md)). It says "LOW 0.1.1 is available." with **Open the release
+page**, "LOW 0.1.0 is the latest version." or "Could not check: …". Download the new disk
+image and drag the new LOW onto the old one in Applications. LOW › About LOW shows the
+version too.
+
+## `low app` and links
+
+`low app` and `/app` in a terminal reach the app that runs (the helper listens on the
+app's socket and passes each request on), or start it ([app.md](app.md#low-app)).
+`LOW.app` also opens `low://` links: `low://session/<id>` (with `#6.3` to scroll to a
+handle), `low://project/<path>` and `low://open?project=<path>&session=<id>`; any other
+link brings LOW to the front.
+
+## For contributors
+
+### What you need
 
 - Xcode, not only the Command Line Tools, which cannot build or test the app. The scripts
-  use `/Applications/Xcode.app` unless `DEVELOPER_DIR` points elsewhere; they never
-  change `xcode-select`.
+  use `DEVELOPER_DIR` when it is set, else `/Applications/Xcode.app`; `cargo xtask` then
+  falls back to the Xcode that `xcode-select` chose. They never change `xcode-select`.
 - The Rust toolchain from `rust-toolchain.toml`. A universal build also needs both
   targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
-## Working on the app
+### Working on the app
 
 ```sh
 scripts/swift.sh build
-scripts/swift.sh test
+scripts/swift.sh test --no-parallel
 scripts/swift.sh format lint --strict -r Sources Tests Package.swift
 scripts/swift.sh run LowApp --demo      # the app on a recorded conversation, no Rust
 ```
 
-`--demo` replays `tests/fixtures/bridge/chat_basic.jsonl` through FakeHost (`--fixture
-NAME|PATH` picks another, `--pace-ms N` sets the speed). The app finds the fixtures from
-the path it was compiled at; `LOW_FIXTURES` points elsewhere.
+`scripts/swift.sh` runs `swift` in `apps/macos` with the full Xcode. The package and its
+targets are described in [architecture.md](architecture.md#the-mac-apps-swift-package).
+`--no-parallel` is how CI runs the tests: the UI tests drive the main run loop, and in
+parallel they wait on each other.
 
-## Building LOW.app
+`--demo` replays `tests/fixtures/bridge/chat_basic.jsonl` through FakeHost (`--fixture
+NAME|PATH` picks another, `--pace-ms N` sets the speed, 30 by default). The app finds the
+fixtures from the path it was compiled at; `LOW_FIXTURES` points elsewhere. `--screens DIR`
+draws every screen of the design review (`mac-workspace-chat`, `mac-review-mode`,
+`mac-attach-composer`, `mac-menu-slash`, `mac-agents-tab` and the rest, with `mac-light-`
+variants) into `DIR` and exits. `--help` lists the options.
+
+To run the integration tests against a real helper:
+
+```sh
+cargo build -p low
+LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration
+```
+
+The app finds its helper in this order: `LOW_HOST_BIN` (which must be an executable
+file), `Contents/Helpers/low` in the bundle, then `low` on your `PATH`.
+
+### The bundle
+
+```text
+LOW.app/Contents/Info.plist        from apps/macos/Support/Info.plist.in
+LOW.app/Contents/PkgInfo
+LOW.app/Contents/MacOS/LOW         the SwiftUI app (SwiftPM product LowApp)
+LOW.app/Contents/Helpers/low       the CLI, built without the egui interface
+LOW.app/Contents/Resources/AppIcon.icns
+```
+
+The helper sits in `Contents/Helpers`, where Apple puts helper tools, rather than next to
+the app's executable: `LOW` and `low` are the same name on a case-insensitive disk.
+`Info.plist` sets the bundle identifier, the version (the workspace's, for both
+`CFBundleShortVersionString` and `CFBundleVersion`), `LSMinimumSystemVersion` 14.0, the
+`low` URL scheme, the developer-tools category, and the reasons macOS shows when LOW asks
+for the Desktop, Documents, Downloads, removable and network volumes.
+
+### Building LOW.app
 
 ```sh
 cargo xtask bundle-mac                      # dist/LOW.app for this Mac, signed ad hoc
@@ -56,6 +377,11 @@ cargo xtask bundle-mac --release --universal --sign "Developer ID Application: N
 `LOW_SIGN_IDENTITY` and `LOW_BUNDLE_ID` do the same as the flags; flags win and an empty
 variable counts as unset. `cargo xtask help` lists every command.
 
+The bundle identifier must not change from one release to the next: notification
+permission, saved window state, preferences and keychain access are tied to it, and a
+change resets them. A fork that ships its own build sets its own identifier with
+`--bundle-id` or the `LOW_BUNDLE_ID` repository variable.
+
 What `bundle-mac` does, in order:
 
 1. `cargo build -p low` for each architecture.
@@ -63,26 +389,23 @@ What `bundle-mac` does, in order:
    with its own scratch folder in `apps/macos/.build/xtask/`, and the binary's path from
    `--show-bin-path`.
 3. Puts the real SDK version back into the app's `LC_BUILD_VERSION` when SwiftPM left a
-   lower one. Its default build system links without `SDKROOT`, so the linker records
-   the deployment target (14.0) as the SDK, and AppKit and SwiftUI then behave as for an
-   app built against the macOS 14 SDK: on this Mac the demo self-test of the same binary
-   measured 34 MB with SDK 14.0 recorded and 38 MB with SDK 27.2, the SDK it was compiled
-   with. `vtool -show-build` shows both values.
+   lower one. Its default build system links without `SDKROOT`, so the linker records the
+   deployment target (14.0) as the SDK, and AppKit and SwiftUI then behave as for an app
+   built against the macOS 14 SDK. `vtool -show-build` shows both values.
 4. `lipo` for a universal build; `strip -x` the app for a release build.
 5. Writes `Info.plist` from the template (bundle id, the workspace version), checks it
    with its own reader and `plutil -lint`, and adds `PkgInfo` and the icon.
-6. Signs inside out, without `--deep`: the helper (identifier `<bundle id>.helper`),
-   then the bundle, which signs the main executable and seals the rest. A named identity
-   adds `--timestamp --options runtime` (the hardened runtime), which notarization
-   requires. No entitlements: the app is not sandboxed and loads no code but its own.
+6. Clears extended attributes (`xattr -cr`), then signs inside out, without `--deep`: the
+   helper (identifier `<bundle id>.helper`), then the bundle, which signs the main
+   executable and seals the rest. A named identity adds `--timestamp --options runtime`
+   (the hardened runtime), which notarization requires. No entitlements: the app is not
+   sandboxed and loads no code but its own.
 7. `codesign --verify --deep --strict`.
 
-Measured here (Apple M5, macOS 27, arm64 only): a release bundle is 7.5 MB (the app
-1.9 MB, the helper 5.6 MB) and its disk image 3.6 MB. A universal app binary is 4.0 MB
-stripped, so a universal bundle should come to about 16 MB and its image to about 8 MB;
-CI prints the real size.
+[app-perf.md](app-perf.md#figures-with-attached-files-30-november-2026) has the sizes of a
+release bundle; CI prints the disk image's size.
 
-## The icon
+### The icon
 
 `bundle-mac` writes `Contents/Resources/AppIcon.icns` with the ten sizes `iconutil` writes
 (16 to 512 points, at 1x and 2x). The icon is drawn from LOW's mark
@@ -94,31 +417,35 @@ drawing. `cargo xtask icon` makes every icon without bundling: the `.icns` (`--o
 (16 to 256 px) and the Linux sizes as `hicolor/<n>x<n>/apps/low.png` (16 to 512 px); it
 also takes `--png` or `LOW_ICON_PNG`.
 
-## Running it
+### Running it
 
 ```sh
 open dist/LOW.app
 dist/LOW.app/Contents/MacOS/LOW --demo     # in a terminal, with its output there
 ```
 
-The app starts its helper from `Contents/Helpers/low`.
-
-## The self-test
+### The self-test
 
 `LOW --self-test` opens the window, runs one turn, then watches two idle seconds, the
 terminal view and a jump from the top of a long transcript, runs the cases asked for with
-`--case` (those of [app-perf.md](app-perf.md#the-cases-of-ui-specmd-105-both-apps)), and
-prints one line of JSON. It exits 0 when nothing happened while idle, the answer arrived
-(at least two cells) and every case passed, 1 otherwise, with a `problem` field saying
-why.
+`--case` ([app-perf.md](app-perf.md#the-self-test-cases-both-apps)), and prints one line
+of JSON. It exits 0 when nothing happened while idle or in the terminal view, the answer
+arrived (at least two cells), the jump landed at the end without the pill, every case
+passed and the switches were within their limits; 1 otherwise, with a `problem` field
+saying why.
 
 ```sh
 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # on FakeHost: no Rust, no files
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # on the bundled host (see below)
 ```
 
+`--case` takes `workspace`, `terminal`, `models`, `settings`, `usage`, `background`,
+`settle`, `review`, `launch`, `attach`, `attach_drop`, `agents`, `switch` or `all`.
+`--demo --case all` leaves out `switch`, which needs the real host's saved sessions.
+
 The line holds the fields both apps report (`ui`, `ok`, `first_frame_ms`, `memory_mb`,
-`cases` and `problem`, described in app-perf.md), then the Mac app's own:
+`launch_ms`, `launch_live`, `switch_ms`, `switch_back_ms`, `cases` and `problem`,
+described in app-perf.md), then the Mac app's own:
 
 | Field | Meaning |
 |---|---|
@@ -135,6 +462,7 @@ The line holds the fields both apps report (`ui`, `ok`, `first_frame_ms`, `memor
 | `term_idle_updates_2s` | host event batches applied in two idle seconds with the session in the terminal view. Must be 0. |
 | `term_idle_events` | the kinds of those batches' events, if any |
 | `jump_distance`, `jump_pill` | "Jump to latest" from the top of 400 rows of mixed height: how far from the end the view landed (at most 1) and whether the pill stayed (it must not) |
+| `switch_reparsed` | with `switch`: sessions whose transcript was parsed again on a switch back. Must be 0. |
 
 The host's fields are `null` with `--demo`. Against the real host the test makes its own
 `LOW_HOME` in the temporary folder (a config whose default model is the mock, a project
@@ -144,72 +472,43 @@ session, sends one message and waits for the scripted answer. It stops before to
 anything if the helper reports any other `LOW_HOME`, and deletes its folder at the end
 (`LOW_SELF_TEST_KEEP=1` keeps it and prints where). This needs `main.swift` to call
 `SelfTest.prepareHost()` before starting the helper and to pass the arguments it returns.
+The self-test never posts notifications and keeps its preferences in memory.
 
-The arm64 release bundle with `--demo`, on an Apple M5 with macOS 27 that was busy
-building other things at the time:
-
-| | |
-|---|---|
-| First frame | 190 to 280 ms; the first launch of each new build takes 500 to 1100 ms |
-| Memory | 38 MB |
-| Idle | 0 updates, 1 wakeup (up to 7 on a first launch), 0.2 to 0.5 ms of CPU in 2 s |
+[app-perf.md](app-perf.md) has the figures, for both apps.
 
 `scripts/smoke-mac.sh` does what CI does: bundles (passing on flags such as `--release`),
 checks the plist and the signature, and runs the demo self-test; `--app PATH` and
 `--dmg PATH` test something already built, `--host` adds the self-test on the real host.
 It points `LOW_HOME` at an empty temporary folder for everything it starts.
 
-## Attached files
-
-The app attaches files through its helper: the picker, a drop or a paste hands the helper
-paths (never bytes, [bridge-protocol.md](bridge-protocol.md)), and the helper copies,
-reads and plans them, so the readers run in a child of `low`, in the OS sandbox
-([sandbox.md](sandbox.md#the-reader-child)), never in the app. Session › Attach Files…
-(⇧⌘I) opens the same chooser as the add menu's **Attach files…**. Preview opens Quick Look on
-the store's copy under the file's own name. A HEIC picture is converted to JPEG with the
-system's own converter before it is read. ⌘V in the composer pastes whatever the
-pasteboard holds: files, a screenshot or other image with no text (PNG or TIFF), or text;
-Paste is enabled for each of them, not only for text. The self-test's `attach` and
-`attach_drop` cases hold a tray of three files with a gallery, and a drag entering and
-leaving, still; `--screens` draws `attach-composer`, `attach-choice` and
-`attach-transcript`.
-
-The composer checks the command a message starts with against the same rules as the
-terminal and `low-app` (`tests/fixtures/ui/slash.json`): known in the accent colour,
-unknown in the warning colour with "No command /xyz · Tab to see them" said as an alert.
-Enter keeps an unknown command in the box rather than sending it to the helper, Tab lists
-every command, Esc closes the list, and a message that starts with `//` goes as text.
-`--screens` draws `mac-menu-slash`, `mac-menu-filter`, `mac-menu-unknown`,
-`mac-menu-unknown-enter` and `mac-menu-known`.
-
-## Sub-agents
-
-The app shows sub-agents as [app.md](app.md#sub-agents) describes: the header's chip, the
-status line, the transcript's sub-agent steps, the sidebar's marker, and the inspector's
-Agents tab. View › Show agents (after Review) and ⇧⌘G open the tab; again, they close
-the inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
-and open its log; **Open log**'s menu has Reveal in Finder and Copy path.
-
-The helper sends the session's sub-agents in `session.update` (`agents`, the nodes that
-changed, and `agent_steps`); the app computes the tree, the chip, the status line and the
-transcript's steps itself, against the same fixtures as `low-view`
-(`tests/fixtures/ui/agents.json` and `steps.json`). Opening a finished sub-agent whose
-steps are not in memory asks the helper with `session.agent`, which reads its log, so the
-app never parses a sub-agent's log itself ([bridge-protocol.md](bridge-protocol.md#910-sub-agents)).
-"Stop this sub-agent" sends the `stop_agent` op, and `/agents` comes back from
-`session.send` as the `agents` action, which opens the tab.
-
-The self-test's `agents` case opens the Agents tab on a finished batch with a sub-agent
-selected, and must draw nothing in two idle seconds:
+The self-test's `attach` and `attach_drop` cases hold a tray of three files with a
+gallery, and a drag entering and leaving, still. The `agents` case opens the Agents tab on
+a finished batch with a sub-agent selected:
 
 ```sh
 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case agents
 ```
 
-`--screens` draws the agents screen as `mac-agents-1280` and `mac-light-agents-1280`, and
-its Agents tab alone as `mac-agents-tab` and `mac-light-agents-tab`.
+### How the app uses the protocol
 
-## Disk image and notarization
+- The composer checks the command a message starts with against the same rules as the
+  terminal and `low-app` (`tests/fixtures/ui/slash.json`), and keeps an unknown command in
+  the box rather than sending it to the helper.
+- Attached files go to the helper as paths (`attach.stage`), and it answers with what
+  each costs (`attach.plan`).
+- The helper sends the session's sub-agents in `session.update` (`agents`, the nodes that
+  changed, and `agent_steps`); the app computes the tree, the chip, the status line and
+  the transcript's steps itself, against the same fixtures as `low-view`
+  (`tests/fixtures/ui/agents.json` and `steps.json`). Opening a finished sub-agent whose
+  steps are not in memory asks the helper with `session.agent`, which reads its log, so
+  the app never parses a sub-agent's log itself
+  ([bridge-protocol.md](bridge-protocol.md#910-sub-agents)). "Stop this sub-agent" sends
+  the `stop_agent` op, and `/agents` comes back from `session.send` as the `agents`
+  action, which opens the tab.
+- The keyboard map comes from the helper's `hello` (`keymap`), with your `[keys]` over the
+  defaults, and Settings › Keybindings writes it back with `keymap.set`.
+
+### Disk image and notarization
 
 ```sh
 cargo xtask dmg                       # dist/LOW.dmg: the app and an Applications link
@@ -217,10 +516,12 @@ cargo xtask dmg --out dist/LOW-x.dmg --sign "Developer ID Application: Name (TEA
 cargo xtask notarize dist/LOW.dmg --keychain-profile low
 ```
 
-`dmg` runs `hdiutil create -format UDZO`, verifies the image, and signs it when given a
-named identity. `notarize` submits with `xcrun notarytool submit --wait`, prints the
-service's log if the submission is not accepted, then staples the ticket (`xcrun stapler
-staple`) and validates it. It signs in with one of:
+`dmg` (`--app PATH`, default `dist/LOW.app`) runs `hdiutil create -format UDZO`, verifies
+the image, and signs it when given a named identity (`--sign`, or `LOW_SIGN_IDENTITY`).
+`notarize` takes a `.dmg`, `.app` or `.zip` (default `dist/LOW.dmg`), submits it with
+`xcrun notarytool submit --wait`, prints the service's log if the submission is not
+accepted, then staples the ticket (`xcrun stapler staple`) and validates it. It signs in
+with one of:
 
 | Credentials | Flags | Variables |
 |---|---|---|
@@ -230,51 +531,29 @@ staple`) and validates it. It signs in with one of:
 
 Without credentials `notarize` says so and does nothing; half of a set is an error.
 Passwords are shown as `***` in the commands it prints. Only an app signed with a
-Developer ID and the hardened runtime can be notarized.
+Developer ID and the hardened runtime can be notarized; a Developer ID needs a membership
+of the Apple Developer Program.
 
-## Signed, unsigned, and what users see
+### CI and releases
 
-Without an Apple Developer ID the app is signed ad hoc. It runs on the Mac that built it,
-and macOS blocks it anywhere else once it was downloaded: the first time, macOS says
-Apple could not verify that LOW is free of malware. On macOS 15 and later the
-Control-click, Open way around this is gone. Instead:
-
-1. Open LOW once and click Done in the warning.
-2. Open System Settings, Privacy & Security, scroll to Security, and click Open Anyway
-   next to the line about LOW. Confirm with your password.
-3. Open LOW again and click Open Anyway.
-
-From a terminal, `xattr -dr com.apple.quarantine /Applications/LOW.app` does the same.
-Two more effects of an ad-hoc signature, not yet checked on a clean account: the
-signature changes with every build, so macOS may ask again for keychain access after an
-update, and a privacy prompt for Desktop, Documents or Downloads may name the helper
-rather than LOW. A Developer ID signature with notarization removes the warning.
-
-## CI and releases
-
-- CI (`.github/workflows/ci.yml`, job `swift`, on the runner's default Xcode): `swift
-  build`, `swift test` and `swift format lint`; `cargo build -p low`; the Swift
-  integration tests against that `low` (`LOW_HOST_BIN=target/debug/low swift test
-  --filter Integration`); `cargo xtask bundle-mac --sign -`; then the demo self-test of
-  the bundle, whose JSON goes into the job summary. The xtask unit tests run with the
-  rest of the workspace.
-- Release (`.github/workflows/release.yml`, job `macos-app`): both Rust targets,
-  `bundle-mac --release --universal`, `dmg`, `notarize`, the smoke test on the mounted
-  image, and `LOW-<tag>-macos-universal.dmg` for the draft release. Job
-  `macos-app-intel` runs the same image's self-test on an Intel runner, so the x86_64
-  half runs too. Secrets switch on signing and notarization: `MACOS_CERTIFICATE_P12`
-  (the Developer ID Application certificate as a base64 `.p12`) and
-  `MACOS_CERTIFICATE_PASSWORD`; `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and `NOTARY_ISSUER` (an
-  App Store Connect API key). Without them the image is signed ad hoc. The repository
-  variable `LOW_BUNDLE_ID` sets the bundle identifier. The egui and terminal-only
-  archives are built as before.
-
-## Decisions for the owner
-
-- **Bundle identifier.** `io.github.mayankhansraj12.low`, from the project's GitHub
-  address. It must not change after the first release: notifications, saved window state
-  and keychain access are tied to it, and changing it resets them. A fork that ships its
-  own build sets its own with `--bundle-id` or the `LOW_BUNDLE_ID` repository variable.
-- **Signing.** A Developer ID needs the Apple Developer Program (99 USD a year). Until
-  then releases are ad hoc and users follow the steps above.
-- **Icon.** `apps/macos/Support/AppIcon.png`, 1024 x 1024.
+- **CI** (`.github/workflows/ci.yml`, job `swift`, on `macos-26` with the runner's default
+  Xcode): `scripts/swift.sh build`, `scripts/swift.sh test --no-parallel` and
+  `scripts/swift.sh format lint --strict -r Sources Tests Package.swift`; `cargo build -p
+  low`; the Swift integration tests against that `low`
+  (`LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration`);
+  `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist` and the demo
+  self-test of the bundle, whose JSON goes into the job summary. The xtask unit tests run
+  with the rest of the workspace.
+- **Release** (`.github/workflows/release.yml`, job `macos-app`, on `macos-26`): both Rust
+  targets; then, when the repository has the `MACOS_CERTIFICATE_P12` secret (the
+  Developer ID Application certificate as a base64 `.p12`) and
+  `MACOS_CERTIFICATE_PASSWORD`, imports it into a temporary keychain and sets
+  `LOW_SIGN_IDENTITY`; `bundle-mac --release --universal`; `dmg --out
+  dist/LOW-<tag>-macos-universal.dmg`, signed with the same identity; when signing was set
+  up, `notarize` with the App Store Connect key in `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and
+  `NOTARY_ISSUER` (without them it notarizes nothing); `scripts/smoke-mac.sh --dmg` on the
+  image; and the image for the draft release. Without the certificate the app and the
+  image are signed ad hoc and not notarized. Job `macos-app-intel` (on `macos-26-intel`)
+  runs `scripts/smoke-mac.sh --dmg` on the same image, so the x86_64 half runs too. The
+  repository variable `LOW_BUNDLE_ID` sets the bundle identifier. The egui and
+  terminal-only archives are built by the other jobs ([app.md](app.md#installing)).

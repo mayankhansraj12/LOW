@@ -48,7 +48,7 @@ pub const IMAGES: [(IconType, u32); 10] = [
     (IconType::RGBA32_512x512_2x, 1024),  // ic10
 ];
 
-/// Where the icon comes from: a PNG the owner chose, or the brand's drawing.
+/// Where the icon comes from: a PNG a maintainer chose, or the brand's drawing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     File(PathBuf),

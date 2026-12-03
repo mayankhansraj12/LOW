@@ -409,7 +409,7 @@ impl Instance {
         if key.key.is_none() && (def.expects_key() || key.elsewhere.is_some()) {
             let why = match &key.elsewhere {
                 Some(other) => format!("the saved key was for {other}"),
-                None => "it needs a key: use Set key, or `low mcp key`".into(),
+                None => format!("use Set key, or `low mcp key {}`", def.name),
             };
             return Err(Failure {
                 state: McpState::NeedsKey,

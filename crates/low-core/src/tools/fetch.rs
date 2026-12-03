@@ -6,10 +6,12 @@ use futures_util::StreamExt;
 use low_types::{ToolKind, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 const MAX_BYTES: usize = 5 * 1024 * 1024;
+/// The most redirects one fetch follows; each is checked as the first address was.
+const MAX_REDIRECTS: usize = 10;
 
 pub struct Fetch;
 
@@ -18,23 +20,111 @@ struct FetchIn {
     url: String,
 }
 
+/// Addresses `fetch` never reaches: loopback, private, link-local (and so cloud metadata
+/// at 169.254.169.254), shared, reserved and multicast ranges, and IPv6 forms that carry
+/// such an IPv4 address.
 fn is_private(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]) // CGNAT
-        }
+        IpAddr::V4(v4) => is_private_v4(v4),
         IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_v4(v4);
+            }
+            let s = v6.segments();
+            // NAT64 (64:ff9b::/96) carries an IPv4 address in its last 32 bits.
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                let [a, b] = s[6].to_be_bytes();
+                let [c, d] = s[7].to_be_bytes();
+                return is_private_v4(Ipv4Addr::new(a, b, c, d));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
         }
     }
+}
+
+fn is_private_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || a == 0
+        || a == 100 && (64..128).contains(&b) // CGNAT
+        || a == 192 && b == 0 && v4.octets()[2] == 0 // IETF protocol assignments
+        || a == 198 && (18..20).contains(&b) // benchmarking
+        || a >= 240 // reserved
+}
+
+/// A client for one request to `url`, after checking where it goes: an http(s) URL whose
+/// host is not local and whose every address is public. A name is resolved here once, and
+/// the client connects only to those addresses, so it cannot resolve to a private one a
+/// moment later (DNS rebinding). Redirects are not followed by the client: `run` follows
+/// them itself, through this check each time.
+async fn client_for(url: &reqwest::Url) -> Result<reqwest::Client, ToolError> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ToolError::Invalid(
+            "only http and https URLs can be fetched".into(),
+        ));
+    }
+    let blocked = |what: &str| ToolError::Invalid(format!("{what} is a private address; blocked"));
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(low_providers::http::USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none());
+    let host = url
+        .host_str()
+        .ok_or_else(|| ToolError::Invalid("URL has no host".into()))?;
+    // An IPv6 address comes in brackets.
+    let literal = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = literal.parse::<IpAddr>() {
+        if is_private(ip) {
+            return Err(blocked(literal));
+        }
+    } else {
+        let name = host.trim_end_matches('.').to_ascii_lowercase();
+        if name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local") {
+            return Err(ToolError::Invalid(
+                "local addresses cannot be fetched".into(),
+            ));
+        }
+        let port = url.port_or_known_default().unwrap_or(443);
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), port))
+            .await
+            .map_err(|e| ToolError::Failed(format!("cannot resolve {host}: {e}")))?
+            .collect();
+        if addrs.is_empty() {
+            return Err(ToolError::Failed(format!("cannot resolve {host}")));
+        }
+        if addrs.iter().any(|a| is_private(a.ip())) {
+            return Err(ToolError::Invalid(format!(
+                "{host} resolves to a private address; blocked"
+            )));
+        }
+        builder = builder.resolve_to_addrs(host, &addrs);
+    }
+    low_providers::http::install_crypto();
+    builder
+        .build()
+        .map_err(|e| ToolError::Failed(format!("request failed: {e}")))
+}
+
+/// Where a redirect from `from` leads, when the response is one.
+fn redirect_target(from: &reqwest::Url, resp: &reqwest::Response) -> Option<reqwest::Url> {
+    if !resp.status().is_redirection() {
+        return None;
+    }
+    let location = resp
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
+    from.join(location).ok()
 }
 
 /// Very small HTML-to-text conversion: drops scripts/styles/tags, keeps line structure.
@@ -129,41 +219,30 @@ impl Tool for Fetch {
     }
     async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let a: FetchIn = parse_input(&input, r#"{"url": "https://docs.rs/serde"}"#)?;
-        let url =
+        let mut url =
             reqwest::Url::parse(&a.url).map_err(|e| ToolError::Invalid(format!("bad URL: {e}")))?;
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(ToolError::Invalid(
-                "only http and https URLs can be fetched".into(),
-            ));
-        }
-        let host = url
-            .host_str()
-            .ok_or_else(|| ToolError::Invalid("URL has no host".into()))?
-            .to_string();
-        let port = url.port_or_known_default().unwrap_or(443);
-        if host == "localhost" || host.ends_with(".local") {
-            return Err(ToolError::Invalid(
-                "local addresses cannot be fetched".into(),
-            ));
-        }
-        let addrs = tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map_err(|e| ToolError::Failed(format!("cannot resolve {host}: {e}")))?;
-        for addr in addrs {
-            if is_private(addr.ip()) {
-                return Err(ToolError::Invalid(format!(
-                    "{host} resolves to a private address; blocked"
+        let mut redirects = 0;
+        let resp = loop {
+            let client = client_for(&url).await?;
+            let send = client
+                .get(url.clone())
+                .timeout(Duration::from_secs(20))
+                .send();
+            let resp = tokio::select! {
+                r = send => r.map_err(|e| ToolError::Failed(format!("request failed: {e}")))?,
+                _ = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
+            };
+            let Some(next) = redirect_target(&url, &resp) else {
+                break resp;
+            };
+            redirects += 1;
+            if redirects > MAX_REDIRECTS {
+                return Err(ToolError::Failed(format!(
+                    "more than {MAX_REDIRECTS} redirects from {}",
+                    a.url
                 )));
             }
-        }
-        let client = low_providers::http::client(Duration::from_secs(10));
-        let send = client
-            .get(url.clone())
-            .timeout(Duration::from_secs(20))
-            .send();
-        let resp = tokio::select! {
-            r = send => r.map_err(|e| ToolError::Failed(format!("request failed: {e}")))?,
-            _ = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
+            url = next;
         };
         let status = resp.status();
         let ctype = resp
@@ -219,6 +298,56 @@ mod tests {
         assert!(t.contains("Hello & welcome"));
         assert!(t.contains("- one"));
         assert!(!t.contains("alert"));
+    }
+
+    #[test]
+    fn mapped_and_reserved_addresses_are_private() {
+        for ip in [
+            "::ffff:127.0.0.1",
+            "::ffff:10.1.2.3",
+            "::ffff:169.254.169.254",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "169.254.169.254",
+            "0.1.2.3",
+            "198.18.0.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "ff02::1",
+        ] {
+            assert!(is_private(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "::ffff:1.1.1.1",
+            "64:ff9b::101:101",
+            "2606:4700::1111",
+            "8.8.8.8",
+        ] {
+            assert!(!is_private(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_and_private_hosts_are_refused_before_any_request() {
+        for url in [
+            "http://127.0.0.1/",
+            "http://[::1]:8080/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::ffff:192.168.1.1]/",
+            "http://localhost/",
+            "http://api.localhost./",
+            "http://printer.local/",
+            "file:///etc/passwd",
+        ] {
+            let url = reqwest::Url::parse(url).unwrap();
+            assert!(
+                matches!(client_for(&url).await, Err(ToolError::Invalid(_))),
+                "{url}"
+            );
+        }
+        // An address that is public needs no lookup and is allowed.
+        let public = reqwest::Url::parse("https://1.1.1.1/").unwrap();
+        assert!(client_for(&public).await.is_ok());
     }
 
     #[test]

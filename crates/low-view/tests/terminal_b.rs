@@ -216,17 +216,18 @@ fn each_provider_state_gives_its_state_line_and_letters() {
         )
     );
     assert_eq!(find(&items, "provider.openai").acts[0].label, "Add key");
+    // OpenRouter goes through Chat Completions, which has no web search: no switch for it.
     assert_eq!(
         block(&items, "provider.openrouter"),
         (
             "○ Never tested".into(),
             "Key from OPENROUTER_API_KEY in your environment".into(),
-            "tmw".into()
+            "tm".into()
         )
     );
     assert_eq!(
-        find(&items, "provider.openrouter").acts[2].label,
-        "Let OpenRouter models search the web"
+        find(&items, "provider.anthropic").acts[3].label,
+        "Let Anthropic models search the web"
     );
     assert_eq!(
         block(&items, "provider.ollama"),

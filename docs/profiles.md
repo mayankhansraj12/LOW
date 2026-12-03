@@ -12,7 +12,7 @@ LOW's one built-in profile, `low`, is that way of working:
 | | |
 |---|---|
 | Who the prompt says LOW is | "an AI agent that works in the user's folder through tools: on code, documents, data and research, and that finds, reads and cites sources when a question needs them" |
-| Tools | all of them: files, commands, `fetch`, the provider's web search where the model and `[tools] web_search` allow it, sub-agents (`task`), `todo`, `ask`, `recall`, and `skill` when there are skills ([skills.md](skills.md)) |
+| Tools | all of them: files, commands, `fetch`, the provider's web search where the model, `[tools] web_search` and `[providers.<id>] web_search` allow it ([web-search.md](web-search.md)), sub-agents (`task`, [agents.md](agents.md)), `todo`, `ask`, `recall`, and `skill` when there are skills ([skills.md](skills.md)) |
 | Starts in | your default mode (`[permissions] default_mode`) |
 
 The rules in its prompt are the same for every task: look before answering, edit in
@@ -37,7 +37,8 @@ If you want a session that works differently, for example one that only reads, o
 speaks as a writing assistant, you can write a profile of your own. There is no control
 for it in the apps; you use it from the terminal or `config.toml`.
 
-A file in `<config>/profiles/<id>.toml` adds a profile with that id. The id is lower-case
+A file in `<config>/profiles/<id>.toml` (`~/.config/low/profiles/` on macOS and Linux;
+[files.md](files.md)) adds a profile with that id. The id is lower-case
 letters, digits and `-`, and cannot be `low` or one of the earlier built-ins (`code`,
 `general`, `research`). Every key is optional; a file with an unknown key, or one that
 does not parse, is left out.
@@ -54,22 +55,26 @@ skills = ["release-notes"]
 
 - `name` and `about` say what it is (`profiles.list` on the wire lists them).
 - `prompt` is who LOW is: "LOW, a writing assistant…" becomes "You are LOW, a writing
-  assistant…". The rest of the prompt is LOW's own. Without it the profile speaks as
-  LOW does.
+  assistant…"; a prompt that starts with "You " stays as written. The rest of the prompt
+  is LOW's own. Without it the profile speaks as LOW does.
 - `default_mode` is the mode its sessions start in (`plan`, `ask`, `accept-edits`,
-  `auto`).
-- `tools` names the built-in tools it offers; leave it out for all of them. Add
-  `"web_search"` to keep the provider's web search and `"task"` to keep sub-agents.
-- `memory` names extra memory files, relative to the session's folder, read after
-  `LOW.md` and the others.
+  `auto`), unless `--mode` or the app asks for another. Without it, sessions start in
+  `[permissions] default_mode`. `auto` needs the OS sandbox ([sandbox.md](sandbox.md)).
+- `tools` names the built-in tools it offers; leave it out for all of them. The names are
+  `ask`, `bash`, `edit`, `exit_plan`, `fetch`, `glob`, `grep`, `read`, `todo` and
+  `write`; add `"web_search"` to keep the provider's web search and `"task"` to keep
+  sub-agents. `recall` always comes, and so does `skill` when there are skills. MCP
+  servers' tools are not affected by this list ([mcp.md](mcp.md)).
+- `memory` names extra memory files, relative to the session's folder and inside it, read
+  after `LOW.md` and the others ([context.md](context.md#keeping-things-in-view)).
 - `skills` names the skills it offers; leave it out for all of them.
 
 To use one:
 
-- `low --profile writer` starts a terminal session as it. An id no profile has is an
-  error that lists the ids there are.
+- `low --profile writer` starts a session as it, in the terminal or with `low -p`. An id
+  no profile has is an error that lists the ids there are ([cli.md](cli.md)).
 - `[profiles] default = "writer"` in `config.toml` makes new sessions start as it, in the
-  terminal and in the apps.
+  terminal and in the apps. A default that names no profile falls back to LOW.
 
 A session keeps the profile it started with, also when it is resumed. A profile file
 that is gone falls back to LOW.

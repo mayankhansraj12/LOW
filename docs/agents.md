@@ -15,15 +15,20 @@ The model gets the `task` tool when all of these hold:
 
 - `[agents] enabled` is on (the default);
 - the session's model is a cloud model, or `[agents] local` is on;
+- the session's profile offers `task` (LOW's own profile does; [profiles.md](profiles.md));
 - the session is not itself a sub-agent.
 
-Local models do not get it by default. A local server has one slot: a sub-agent's prompt
-would push your conversation out of the server's cache, and the conversation is read again
-after each task. With `local = true` the tool is offered anyway, and each task ends with a
-notice that says how long that re-read takes.
+Local models do not get it by default. Here a local model is one LOW runs itself
+([local-models.md](local-models.md)) or one served by Ollama. A local server has one slot:
+a sub-agent's prompt would push your conversation out of the server's cache, and the
+conversation is read again after each task. With `local = true` the tool is offered
+anyway, and each task ends with a notice that says how long that re-read takes.
 
 Switching a session's model changes this at once: a session moved from a local model to a
-cloud one is offered `task` from its next message.
+cloud one is offered `task` from its next message. Turning `enabled` or `local` on or off
+in Settings applies to an open session from its next context epoch (after a compaction,
+`/clear` or a model change; [context.md](context.md#append-only-epochs)), because the tool
+list is part of the cached prefix.
 
 ## Several at once
 
@@ -39,16 +44,16 @@ is no batch tool and no new parameter.
   ends.
 - **At most 16 start from one step.** Past that, each extra call's result is "This
   sub-agent was not started: one step starts at most 16." and one notice says how many
-  were left out.
+  were left out: "Only 16 sub-agents start from one step; 4 were not started."
 - **Results go back in call order**, whichever finished first, so the next request's
   bytes, and the provider's prompt cache, do not depend on timing. Each result is that
   sub-agent's own report.
 
 | The session's model | At once |
 |---|---|
-| A local model | 1, always |
+| A local model (LOW's own, or Ollama) | 1, always |
 | A provider with `[providers.<id>] parallel = n` | n (1 to 8) |
-| An OpenAI-compatible server on this computer or a private network (loopback, 10/8, 172.16/12, 192.168/16, `.local`) | 1 |
+| An OpenAI-compatible server on this computer or a private network (`localhost`, loopback, 10/8, 172.16/12, 192.168/16, link-local, IPv6 unique-local, a `.local` name) | 1 |
 | The ChatGPT plan | `[agents] parallel`, at most 4 |
 | Any other cloud model | `[agents] parallel` |
 
@@ -93,7 +98,9 @@ provider. A route that returns one call per answer runs its sub-agents one per s
 
 ## Config
 
-In `config.toml` only (a project's `.low/settings.toml` cannot change it):
+`[agents]` lives in `config.toml` only. A project's `.low/settings.toml` or
+`.low/settings.local.toml` that sets it is an error that names the file
+([config.md](config.md)):
 
 ```toml
 [agents]
@@ -114,10 +121,26 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 either.
 
 `parallel` is read as 1 to 8 whatever the file says. `turn_max_cost_usd` is dollars and may
-hold a fraction (`2.5`). Settings › Advanced › Sub-agents shows them as "Run at once",
-"Most input tokens per turn", "Time limit per turn" and "Most cost per turn"; each applies
-from the next batch, also in an open session. A provider of your own can set its own
-number at once with `[providers.<id>] parallel` ([config.md](config.md#providersid)).
+hold a fraction (`2.5`). A provider of your own can set its own number at once with
+`[providers.<id>] parallel` ([config.md](config.md#providersid)).
+
+Settings › Advanced › Sub-agents has a row for each key, in the apps and in the terminal
+(`/settings advanced` in a session, or `low settings advanced`):
+
+| Row | Key | Applies |
+|---|---|---|
+| Let the model start sub-agents | `enabled` | from a session's next context epoch |
+| Also for local models | `local` | from a session's next context epoch |
+| Run at once | `parallel` | from the next batch, also in an open session |
+| Most steps | `max_steps` | from the next sub-agent |
+| Time limit | `timeout_secs` | from the next sub-agent |
+| Most input tokens | `max_tokens` | from the next sub-agent |
+| Most input tokens per turn | `turn_max_tokens` | from your next message |
+| Time limit per turn | `turn_timeout_secs` | from your next message |
+| Most cost per turn | `turn_max_cost_usd` | from your next message |
+| Tools | `tools` | from the next sub-agent |
+
+A limit of 0 shows as "No limit".
 
 ## What a sub-agent is
 
@@ -131,7 +154,7 @@ number at once with `[providers.<id>] parallel` ([config.md](config.md#providers
   sandbox as the session's own commands.
 - **Its hooks** are the session's. A sub-agent's tool calls carry its task's description
   as `agent` in the hooks' input, and hooks may run at the same time for different
-  sub-agents (`hooks.md`); the stop hooks run once, when your turn ends.
+  sub-agents ([hooks.md](hooks.md)); the stop hooks run once, when your turn ends.
 - **One level deep.** A sub-agent never starts sub-agents of its own.
 
 ### Commands
@@ -238,7 +261,7 @@ A stop also ends a sub-agent's wait to retry at once.
 | The transcript | One sub-agent is a step "Sub-agent · Find where tokens are made" with its newest steps; adjacent ones are one step, "3 sub-agents", with a line each. Ended: "12 steps · 48K tok · 0:32", or "1 done · 1 failed · 1 stopped · 1:12"; opened, each one's report. |
 | The sidebar (apps) | The row's second line says "3 sub-agents working", with a marker and the live count at its end. |
 | The Agents tab (apps) | A tree of turns, sub-agents and their steps, with the selected one's task, report, limits and cost, and Stop this sub-agent, Show in chat and Open log. |
-| The terminal | The same lines in the activity line and the transcript, and the Agents screen on Ctrl+G or `/agents`. |
+| The terminal | The same lines in the activity line and the transcript, and the Agents screen on Ctrl+G or `/agents`: the same tree full screen, with the selected row's details beside or under it. ↑ ↓ (or `j` `k`) move, → and ← open and close, `s` stops the selected sub-agent, `c` goes back to the chat at its row, `l` copies its log's path, Esc or `q` closes ([tui.md](tui.md#the-agents-screen)). |
 
 **Show agents** (`view.agents`, ⇧⌘G on a Mac, Ctrl+Shift+G on Windows and Linux, "Show
 agents" in the palette, `/agents`) opens the Agents tab; again, it closes the inspector.
@@ -261,8 +284,8 @@ sub-agent's steps are not copied into your session: they are read from its own l
 you open it. When that log was removed, the tab says "Its steps are not shown: this
 sub-agent's log was removed. Its report is in the chat."
 
-A session from before parallel sub-agents shows its tasks as "Sub-agent · {task}" rows;
-the Agents tab does not list them.
+A session saved by a version of LOW from before parallel sub-agents shows its tasks as
+"Sub-agent · {task}" rows; the Agents tab does not list them.
 
 ## Usage and cost
 
@@ -281,6 +304,9 @@ Each sub-agent's session log is kept with its parent session's:
 <sessions>/<project>/<session id>/agents/<sub-agent id>/spill/
 ```
 
+`<sessions>` is `~/.local/state/low/sessions` on macOS and Linux
+([files.md](files.md) lists every folder LOW uses).
+
 Sub-agents' logs are not sessions of their own: the sidebar and `sessions.list` never list
 them. The last line of a task's result names its log, and the Agents tab's **Open log**
 opens it.
@@ -289,11 +315,14 @@ opens it.
 
 With `[agents] local = true`, a sub-agent on a local model uses its parent's turn of the
 model: it never waits in line behind the session that waits for it, and another session
-that wants the model still waits until your turn ends (`local-models.md`). Several `task`
+that wants the model still waits until your turn ends ([local-models.md](local-models.md)). Several `task`
 calls in one answer queue and run one at a time, in call order, and the notice that the
 conversation is read again comes once, after the batch. While a sub-agent's approval waits
 for you, the model may be lent to a session that waits for it, as for any approval; the
 sub-agent then waits its turn again.
+
+Ollama counts as a local model here too: `task` is offered on it only with
+`local = true`, and its sub-agents run one at a time.
 
 A server of your own on this computer or a private network runs one sub-agent at a time
 too, unless its `[providers.<id>] parallel` says otherwise. A hosted OpenAI-compatible

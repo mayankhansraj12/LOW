@@ -71,7 +71,7 @@ body:
     attributes:
       label: Logs
       description: |
-        Run with `LOW_LOG=debug`; the log is in the state folder's `logs/low.log` (`~/.local/state/low/logs/` on macOS and Linux, `%LOCALAPPDATA%\low\state\logs\` on Windows).
+        For the terminal (`low`), run it again with `LOW_LOG=debug` set; the log is in the state folder's `logs/low.log` (`~/.local/state/low/logs/` on macOS and Linux, `%LOCALAPPDATA%\low\state\logs\` on Windows). For the apps, which write no log file, the output of `low doctor` helps most.
         **Privacy:** logs and sessions can contain your prompts, file contents, folder paths and user name. Remove anything private before posting, and never post keys or tokens.
       render: text
   - type: checkboxes

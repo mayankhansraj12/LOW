@@ -190,7 +190,10 @@ pub async fn report_with(
             }
             None => "no key needed",
         };
+        // Only an OpenAI-style server is asked for its models: another kind's key would go
+        // to it in a header that kind does not use.
         let reach = match &pc.base_url {
+            Some(_) if pc.kind == ProviderType::Anthropic => "custom endpoint".into(),
             Some(url) => {
                 let p = OpenAiCompat::new(
                     id.clone(),
@@ -207,18 +210,25 @@ pub async fn report_with(
         };
         line(o, id, format!("{:?} · {key_state} · {reach}", pc.kind));
     }
-    for (var, name) in [
-        ("ANTHROPIC_API_KEY", "anthropic"),
-        ("OPENAI_API_KEY", "openai"),
-    ] {
-        if !cfg.providers.contains_key(name) {
-            let state = if std::env::var_os(var).is_some() {
-                "key set"
-            } else {
-                "no key"
-            };
-            line(o, name, format!("built-in · {state} ({var})"));
+    // The built-in providers not configured above: a key from the environment or saved
+    // with `low auth set`, as `low auth status` finds it.
+    for name in ["anthropic", "openai", "openrouter"] {
+        let Some(kind) = crate::secrets::builtin_kind(name) else {
+            continue;
+        };
+        if cfg.providers.contains_key(name) {
+            continue;
         }
+        let state = match crate::secrets::lookup(name, kind, None, paths) {
+            Some((_, crate::secrets::KeySource::Env(var))) => format!("key from ${var}"),
+            Some((_, crate::secrets::KeySource::Keychain(store))) => format!("key from {store}"),
+            Some((_, crate::secrets::KeySource::File)) => "key from credentials.toml".into(),
+            None => match crate::secrets::default_env_var(kind, name) {
+                Some(var) => format!("no key (set {var} or run `low auth set {name}`)"),
+                None => format!("no key (run `low auth set {name}`)"),
+            },
+        };
+        line(o, name, format!("built-in · {state}"));
     }
     // Sign in with ChatGPT: who is signed in, read from the saved record (no request).
     let keys = crate::secrets::Keys::new(paths);

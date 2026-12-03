@@ -1,5 +1,5 @@
 #!/bin/bash
-# T1 in a real terminal (plan 4.1): "scrolling up while a chat runs makes it vanish".
+# A manual check in a real terminal: scrolling up while a reply streams keeps it in place.
 #
 # Starts `low` on a paced scripted model (LOW_MOCK_SCRIPT: every message is answered with
 # a long markdown text, one line every 40 ms, about 20 seconds; no network, no setup), in

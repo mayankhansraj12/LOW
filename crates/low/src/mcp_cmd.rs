@@ -19,6 +19,7 @@ pub enum McpCmd {
     },
     /// Save a server's key, read from the terminal (or stdin), or remove it.
     Key {
+        /// The server's name in `[mcp.servers.<name>]`.
         name: String,
         /// Remove the saved key instead.
         #[arg(long)]

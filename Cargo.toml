@@ -9,7 +9,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 authors = ["The LOW contributors"]
-# TODO(release): add `homepage` and `repository` once the public repo exists.
+repository = "https://github.com/mayankhansraj12/LOW"
 keywords = ["ai", "agent", "llm", "llama-cpp", "terminal"]
 categories = ["command-line-utilities", "development-tools"]
 

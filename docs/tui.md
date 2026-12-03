@@ -1,11 +1,11 @@
 # The terminal interface
 
-`low` with no command runs the terminal interface (`crates/low-tui`). The same interface
-runs inside the apps' terminal view, which draws its cells itself. This page covers how it
-launches, how it scrolls and uses the mouse, what its header shows, how the agent's work
-is drawn as steps, the status line, Settings, the Model manager and Usage, and the checks
-for T1 ("scrolling up while a chat runs
-makes it vanish") in real terminals.
+`low` with no command (or `low tui`) runs the terminal interface. The same interface runs
+inside the apps' terminal view, which draws its cells itself. This page covers how it
+launches, its keys and commands, how it scrolls and uses the mouse, what the screen shows,
+how the agent's work is drawn as steps, and the full-screen pages: Agents, Settings, the
+Model manager and Usage. [cli.md](cli.md) lists the command-line options, and
+[keys.md](keys.md) how to change the keys.
 
 ## Before the interface starts
 
@@ -19,7 +19,8 @@ Two questions may come first, on the plain terminal:
 - In a folder with its own settings or commands, "Trust this folder?"
   ([trust.md](trust.md#trusting-a-folder)).
 
-`low -p` asks neither; in a very broad folder it says so in one line on stderr.
+`low -p` asks neither; in a very broad folder it says so in one line on stderr. The very
+first `low`, with no `config.toml` yet, offers to run `low setup`.
 
 ## The launch
 
@@ -49,22 +50,253 @@ With `NO_COLOR` it plays in the terminal's own colour, with dim, normal and bold
 
 When it plays:
 
-- `[ui] intro` in `config.toml`: `"always"` (the default) plays it on every start,
-  `"once"` once per minor version of LOW, `"never"` not at all. `ui.toml`'s `intro_seen` keeps
-  the minor version it last played; a launch that was skipped with a key counts as played.
+- `[ui] intro` in `config.toml` ([config.md](config.md#ui)), or Settings › General ›
+  Launch animation: `"always"` (the default, "Every launch") plays it on every start,
+  `"once"` once per minor version of LOW, `"never"` not at all. `ui.toml`'s `intro_seen`
+  keeps the minor version it last played; a launch that was skipped with a key counts as
+  played. A change takes effect the next time `low` starts.
 - It never plays with `LOW_INTRO=0`, with `TERM=dumb`, or with reduced motion
   (`[app] reduce_motion = true`, or `[app] motion = "reduced"`). A terminal has no system
   setting for reduced motion, so these are the only ones.
 - A resumed session plays it only with `"always"`.
+- It plays at most once a run: not again after `/app` comes back.
 - The apps' terminal view never plays it; the apps have their own launch.
+
+## The screen
+
+From the top: the header, the transcript, the to-do line, the files and queued messages
+waiting to go, the message box, and the status line.
+
+**The header** starts with LOW's mark, two bars drawn in Braille dots, and `low`. The
+light after them shows the session's state:
+
+| Light | Means |
+|---|---|
+| `◦` muted | idle |
+| `●` accent | a turn is running |
+| `●` warning | an approval or a question is waiting |
+| `●` error | the last turn failed (until the next one starts) |
+
+With `LOW_ASCII=1`, or a locale that does not name UTF-8 (`LC_ALL`, `LC_CTYPE` or `LANG`,
+the first one set), the mark is `=-o low`. With no locale set at all, LOW assumes UTF-8.
+
+The mode chip sits at the right: the mode's name on the surface colour with a dot in its
+state's colour (`●` accent for plan, muted for ask, warning for accept-edits, error for
+auto; `*` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reversed, in
+`warning`, and the message box's border turns `warning` too.
+
+**The to-do line** under the transcript shows the model's plan while it has one, and ends
+with `…` when its steps do not fit the width.
+
+**The message box** says `Ctrl+V pastes an image` where it fits while it is empty. It
+grows with what you type.
+
+**The status line** is described [below](#the-status-line).
+
+## Keys
+
+`F1`, or `?` in an empty message box, shows the keys and every command; any key closes it.
+The keys marked "rebindable" come from `[keys]` in `config.toml` ([keys.md](keys.md)), and
+the table gives their defaults. On a Mac, the defaults that use Cmd never reach a
+terminal, so those actions need a key your terminal sends (`"app.settings" = ["cmd+,", "f7"]`), or
+their command.
+
+### Writing a message
+
+| Key | Does |
+|---|---|
+| Enter | Send. With an empty box: send the files in the tray, or, while a turn runs, send the oldest waiting message now |
+| Alt+Enter, Ctrl+J | A new line |
+| ← →, Ctrl+← → or Alt+← → | Move by a character, or by a word |
+| Home, Ctrl+A / End, Ctrl+E | The start or end of the line |
+| Backspace, Delete | Delete a character before or under the cursor |
+| Ctrl+W, Alt+Backspace | Delete the word before the cursor |
+| Ctrl+U | Delete to the start of the line |
+| ↑ ↓ | The lines of a long message, then the messages you sent (below) |
+| Tab | Complete a path (`/attach`, `@`), a handle (`#6`) or a command |
+| Ctrl+V | Paste from the system clipboard: copied files, an image, or text ([Attached files](#attached-files)) |
+| 1 to 9 | While the model asks a question and nothing is typed: pick that option |
+
+### Reading the transcript
+
+| Key | Does |
+|---|---|
+| PgUp, PgDn | A page, less 2 lines of overlap |
+| Ctrl+↑, Ctrl+↓ | 3 lines |
+| ↑ ↓ in an empty box, while a turn runs or the view is held | 1 line |
+| End, Ctrl+End (in an empty box) | Back to the end, following it; with text in the box, End moves to the end of the line. Rebindable: `transcript.latest` (End and Cmd+↓ on a Mac) |
+| Ctrl+O | Open or close the last tool call, wherever it is. Rebindable: `tool.toggle_last` |
+| Ctrl+T | Show or hide the model's reasoning. Rebindable: `reasoning.toggle` |
+| Ctrl+L | Draw everything again |
+
+### The session
+
+| Key | Does |
+|---|---|
+| Esc | Stop the turn; with no turn running, clear the message box. Rebindable: `turn.stop` |
+| Ctrl+C | Stop the turn; with no turn, clear the box; with an empty box, quit |
+| Ctrl+D | Quit, when the box is empty; otherwise delete the character under the cursor |
+| Shift+Tab | The next permission mode: ask, accept-edits, plan, then auto when this session offers it, then ask again. Allow everything is never in the cycle, and Shift+Tab leaves it for ask. Rebindable: `mode.cycle` |
+| Ctrl+G | The [Agents screen](#the-agents-screen) |
+
+### Full-screen pages
+
+| Key (rebindable) | Opens | Default (Windows, Linux) | Default (Mac) |
+|---|---|---|---|
+| `app.settings` | Settings | Ctrl+, | Cmd+, |
+| `app.models` | the Model manager | Ctrl+Shift+M | Cmd+Shift+M |
+| `app.usage` | Usage | Ctrl+Shift+U | Cmd+Shift+U |
+| `app.shortcuts` | the help | Ctrl+/ | Cmd+/ |
+| `view.agents` | the Agents screen | Ctrl+Shift+G | Cmd+Shift+G |
+
+Most terminals pass on neither Ctrl+, nor Ctrl+Shift with a letter, so give these a key
+your terminal sends, or use `/settings`, `/models`, `/usage` and `/agents`. Ctrl+G is the
+terminal's own key for the Agents screen, not a `[keys]` action; it gives way when `[keys]`
+binds Ctrl+G to another action.
+
+Approvals, the command menu, and each full-screen page have keys of their own, listed in
+their sections below.
+
+## Commands
+
+A message that starts with `/` is a command. `/help` (or F1) lists them, with your own
+commands after LOW's.
+
+| Command | Does |
+|---|---|
+| `/help` (`/?`) | The keys and every command |
+| `/mode plan\|ask\|accept-edits\|auto\|allow-all` | Switch the permission mode ([permissions.md](permissions.md)). `/plan`, `/ask`, `/edits` and `/auto` are short forms; `bypass` and `yolo` also mean `allow-all`, which asks first ([below](#allow-everything)) |
+| `/model <provider/model>` | Switch this session's model, in place |
+| `/effort off\|low\|medium\|high\|xhigh\|max\|default` (`/reasoning`) | How hard the model thinks; `default` (or nothing) leaves it to the model |
+| `/context` (`/ctx`) | What is in the context window and what it costs |
+| `/compact` | Summarise the conversation to free context ([context.md](context.md#compaction)) |
+| `/clear` (`/new`) | Start fresh, keeping the session |
+| `/stats` | Tokens, speeds and time for this session |
+| `/agents` | The [Agents screen](#the-agents-screen) |
+| `/usage [day\|week\|month\|all\|session]` | The [Usage](#usage) page, on that range (`week` by default; `today` also means `day`); `session` shows this session's requests. In the apps' terminal view, a text report |
+| `/pin <text>` | Keep a note in mind for the rest of the session |
+| `/unpin <n>` | Drop pinned note `n` (`/context` numbers them) |
+| `/rewind [n]` (`/undo`) | Go back `n` turns (1 by default), restoring the files the agent changed. Your message comes back into the box |
+| `/memory reload` | Read `LOW.md` and `AGENTS.md` again |
+| `/skills` | Settings › Skills: the skills this session offers ([skills.md](skills.md)). In the apps' terminal view, a list of them |
+| `/settings [section or words]` (`/config`) | [Settings](#settings) |
+| `/models [discover\|activity]` | The [Model manager](#the-model-manager) |
+| `/attach <path>… [--text\|--original\|--pages a-b\|--lines a-b\|--tail n\|--edge px]` | Attach files to the next message ([Attached files](#attached-files)) |
+| `/detach <n>\|all` | Take back an attached file |
+| `/files` | The files in context and their tokens |
+| `/fork` | Copy this session, as saved so far, into a new one. This session goes on here; `low --resume ID` opens the copy |
+| `/theme [name]` | Switch the theme, and remember it in `ui.toml`; alone, Settings › Appearance (in the apps' terminal view, the list of themes) ([themes.md](themes.md)) |
+| `/thinking` | Show or hide the model's reasoning, as Ctrl+T |
+| `/mouse [on\|off]` | Who has the wheel: LOW, or the terminal ([The mouse](#the-mouse)) |
+| `/app` (`/gui`, `/tui`) | Hand this session to the LOW app. In the apps' terminal view, back to the app's own view |
+| `/quit` (`/exit`, `/q`) | Quit, as Ctrl+D |
+
+Three more forms are not slash commands:
+
+| Typed | Does |
+|---|---|
+| `# note` | Adds the line to `LOW.md` in the session's folder ([context.md](context.md)) |
+| `!command` | Runs a shell command, with the same permission checks and sandbox as the model's `bash`, and shows the model its output with your next message |
+| `!!command` | Runs it for you alone: the model does not see the output |
+| `//text` | Sends `/text` as a plain message: `//etc/hosts is empty?` sends `/etc/hosts is empty?` |
+
+Your own commands are Markdown files in `<config>/commands/` and a trusted project's
+`.low/commands/` ([keys.md](keys.md#your-own-slash-commands)). LOW's own names win over
+them.
+
+### The command menu
+
+`/` at the start of the message opens a menu above the message box: each command's name,
+arguments and description, the built-in commands first, then your own. The apps'
+composers have the same menu, words and order.
+
+| Key | Does |
+|---|---|
+| typing the name | filters the list: names that start with what is typed, then names that hold its letters in order |
+| ↑ / ↓ | move the selection, wrapping |
+| Tab | puts the chosen command in place of what is typed; the arguments are typed next |
+| Enter | the same, or runs the command when its name is typed in full and it needs no argument |
+| Esc | closes the menu until the name changes |
+
+At most eight rows show, then the list scrolls; it fits small terminals, and with the
+mouse on the wheel scrolls it and a click picks a row. An alias the menu does not list
+(`/ask`) opens no menu. The foot says `↑↓ move · Enter or Tab inserts · Esc closes`.
+
+The command a message starts with is checked as you type. A known one is drawn in the
+`accent` colour; a name no command has is drawn in `warning`, with
+`No command /xyz · Tab to see them` under the box. Tab then lists every command, and the
+one you pick keeps the arguments you typed. Enter on an unknown command sends nothing: the
+text stays and the note says `start with // to send it as text`.
+
+### The menu's second stage: choosing an argument
+
+Once a command that takes an argument is in the message, followed by a space, the same
+menu lists that argument's choices, filtered by what you type after the space (by start,
+then by what a choice holds, then by its letters in order). The value in effect now is
+marked `current`.
+
+| Key | Does |
+|---|---|
+| ↑ / ↓ | move the selection |
+| Enter | runs the command with the selected choice. With nothing typed and nothing moved, a command that also runs alone (`/usage`, `/theme`) runs as typed |
+| Tab | puts the choice in, followed by a space, and closes the list |
+| Esc | closes the list until the command changes |
+| a click | runs that choice |
+
+The foot says `↑↓ move · Enter runs · Tab inserts · Esc closes`. Enter on the value
+already in effect sends nothing and says so ("the mode is Ask already"). A command that
+needs its argument (`/model`, `/mode`, `/effort`, `/pin`, `/unpin`, `/detach`) lists its
+choices on Enter instead of running bare.
+
+| Command | Its choices |
+|---|---|
+| `/model` | the models to choose, below |
+| `/mode` | Plan, Ask, Accept edits, Auto (when the session offers it) and Allow everything, each with a line on what it does |
+| `/effort` | Default, Off and the levels the model accepts; "This model's effort cannot be set" when it has none |
+| `/theme` | the built-in themes and yours, each marked dark, light, high contrast, the terminal's own colours, or your theme |
+| `/usage` | day, week (the default), month, all, session |
+| `/mouse` | on (the wheel scrolls the chat) and off (the terminal selects text) |
+| `/settings` | every page of Settings, then Model manager and Usage |
+| `/models` | Library, Discover, Activity |
+| `/memory` | reload |
+| `/unpin` | the pinned notes ("No notes are pinned") |
+| `/rewind` | your messages, newest first: "1 turn back", "2 turns back", … |
+| `/detach` | the files in the tray, then all ("No files are attached") |
+| `/attach` | the files and folders whose names start with the word being typed; after `--`, the flags. A folder is put in and the list goes on inside it |
+| `/pin` and your own commands with an `argument-hint` | no list: the usage line, such as `/pin <text> · keep a note in mind for the rest of the session` |
+
+When nothing listed matches what you typed, the one row says `Nothing listed matches ·
+Enter runs it as typed`.
+
+### Choosing a model
+
+`/model ` lists the models you can switch to, the same list as the apps' model picker:
+
+- **Recent**: the three models this run used most recently, first.
+- Then a group for each source, under its heading: Local models, Anthropic, OpenAI,
+  OpenRouter, "ChatGPT plan · ada@example.com", a server of your own, … Models hidden
+  with `[providers.<id>] hide` are left out.
+- **Current**: the session's model, when it is in no group.
+
+Each row is the model's name and a short column: its price per million tokens
+("$5 / $25"), "reads images", its speed; and for a local model "Fits", its size on disk,
+and whether it is loaded ("Running", or "loads on send": choosing it loads it with your
+next message, not now). Typing filters on the name, the id, the group and that column.
+
+A signed-in ChatGPT plan whose list is still being read shows "Loading…" under its
+heading, for up to 20 seconds. With nothing signed in and no key saved, the one row says
+"Sign in to list models" and points at `/settings providers`. A view that cannot list
+models (the apps' terminal view) shows the current model and "Type another as
+provider/model". Enter switches the session in place; [providers.md](providers.md) covers
+setting up each source.
 
 ## Steps
 
-What the agent did recedes into titled steps (ui-spec.md 5.20), and its prose stays as it
-is. A step is a progress note, or a line of the answer that comes before tool calls, with
-the calls after it. Its title is the narration's first sentence, at most 80 characters.
-Calls with nothing said before them get a title made from the calls ("Explored 2 files,
-1 search", "Ran cargo test").
+What the agent did recedes into titled steps, and its prose stays as it is. A step is a
+progress note, or a line of the answer that comes before tool calls, with the calls after
+it. Its title is the narration's first sentence, at most 80 characters. Calls with nothing
+said before them get a title made from the calls ("Explored 2 files, 1 search", "Ran
+cargo test").
 
 ```
   ○ Checking how the lexer handles comments            3 actions · 0:08
@@ -90,6 +322,7 @@ the last call wherever it is.
 | `✓` `success_quiet` | done |
 | `✗` `error_quiet` | failed |
 | `–` muted | denied or stopped |
+| `⌕` | a web search the provider ran ("searched the web · rust 2027 edition · 5 results") |
 
 A command the model described (`bash`'s `description`) shows its description instead of
 the verb, with the command after it. While it waits, the approval asks in the same words:
@@ -111,8 +344,9 @@ activity line says `Not loaded · the model loads when you send a message`, and 
 loads, its stage and the time left (`Loading bonsai-2.5-27b · about 9 s left`). `low -p`
 loads it at once, since it sends straight away.
 
-After a turn, the status bar gives the share of that turn's prompt that was read from the
-prompt cache: `97 % cached` (rounded down; a local model's reused KV cache counts). Before
+The status bar shows the context in use (`18.2K/65.5K 28%`) and, after a turn, that turn's
+tokens and the share of its prompt that was read from the prompt cache: `input 8.1K ·
+output 412 · 97 % cached` (rounded down; a local model's reused KV cache counts). Before
 the first turn has finished it shows what the server holds instead, `cached 18K`.
 [caching.md](caching.md) explains what keeps that number high.
 
@@ -131,7 +365,7 @@ The transcript either follows its end or holds still:
 
 | Input | Scrolls |
 |---|---|
-| Wheel or trackpad (with mouse reporting on) | 3 lines a notch |
+| Wheel or trackpad (with the mouse on) | 3 lines a notch |
 | PgUp / PgDn | a page, less 2 lines of overlap |
 | Ctrl+↑ / Ctrl+↓ | 3 lines |
 | ↑ / ↓ in an empty box, while a turn runs or the view is held | 1 line |
@@ -141,83 +375,32 @@ The transcript either follows its end or holds still:
 **The message box is never lost to scrolling.** Up starts a walk through the messages you
 sent. It keeps what you had typed, and Down past the newest message brings it back. Typing
 into a message you recalled makes it your draft, and the walk ends there. This matters in
-terminals that turn the wheel into arrow keys (below): before this fix, Up replaced a
-typed draft and Down cleared it.
-
-Only the lines in view are copied each frame. Each cell is wrapped once per change, and
-the line counts are kept as prefix sums. While an answer streams, only the part after its
-last finished block is parsed again.
+terminals that turn the wheel into arrow keys ([below](#selecting-text-and-the-wheel-in-your-terminal)).
 
 Text from the model and from tools reaches the screen without escape sequences or control
 characters. Tabs are drawn as four spaces.
 
 ## The mouse
 
-LOW turns mouse reporting on when it starts. It writes `CSI ?1000h` (button presses and
-the wheel) and `CSI ?1006h` (SGR coordinates), and not crossterm's `EnableMouseCapture`.
-That call would also turn on any-motion tracking (1003) and wake the program on every
-pointer move. On exit, and in the panic hook, LOW writes the `l` forms, because
-`ratatui::restore()` does not. Alternate scroll (1007) is left alone.
+LOW turns mouse reporting on when it starts, so the wheel scrolls the chat:
 
 - The wheel scrolls the chat, 3 lines a notch. A click on the "lines below" label follows
-  the end again.
+  the end again, and a click picks a row of the command menu.
 - To select text while reporting is on, hold the terminal's bypass modifier. It is Shift
-  in most terminals and Option in iTerm2 (table below).
-- `/mouse` switches reporting off and on for the session; `/mouse off` and `/mouse on`
-  set it. `LOW_TUI_MOUSE=0` starts with it off. The first time reporting is on, the
-  welcome says so once (a marker file `tui-mouse-note` next to `ui.toml`).
-- `[ui] mouse = false` in `config.toml` starts with it off ([config.md](config.md)).
+  in most terminals and Option in iTerm2 ([table below](#selecting-text-and-the-wheel-in-your-terminal)).
+- `/mouse` switches reporting off and on for the run; `/mouse off` and `/mouse on` set it.
+  Off, the terminal selects text and PgUp and PgDn scroll the chat. The first time
+  reporting is on, the welcome says so once (a marker file `tui-mouse-note` next to
+  `ui.toml`).
+- `[ui] mouse = false` in `config.toml` (Settings › General › "The wheel scrolls the
+  chat") starts with it off, and `LOW_TUI_MOUSE=0` turns it off for a run
+  ([config.md](config.md#ui)).
 
-## The header
+LOW asks only for button presses and the wheel (`CSI ?1000h`) in SGR coordinates
+(`CSI ?1006h`), not for every pointer move, so an idle terminal stays idle. It turns them
+off again when it quits, and when it stops with an error.
 
-`⠭⠭⠭⠤⠤◦ low` replaces the old ` LOW ` block. The two bars are LOW's mark drawn as Braille
-dots, from the brand's geometry (`low_view::brand::MARK`). The light after them shows the
-session's state:
-
-| Light | Means |
-|---|---|
-| `◦` muted | idle |
-| `●` accent | a turn is running |
-| `●` warning | an approval or a question is waiting |
-| `●` error | the last turn failed (until the next one starts) |
-
-With `LOW_ASCII=1`, or a locale that does not name UTF-8 (`LC_ALL`, `LC_CTYPE` or `LANG`,
-the first one set), the mark is `=-o low`. With no locale set at all, LOW assumes UTF-8.
-
-The mode chip sits at the right: the mode's name on the surface colour with a dot in its
-state's colour (`●` accent for plan, muted for ask, warning for accept-edits, error for
-auto; `*` in ASCII). Only Allow everything is loud: it reads ` ALLOW ALL `, reversed, in
-`warning`, and the message box's border turns `warning` too.
-
-The to-do line under the transcript ends with `…` when its steps do not fit the width.
-
-## The command menu
-
-`/` at the start of the message opens a menu above the message box: each command's name,
-arguments and description, the built-in commands first, then your own
-(`<config>/commands/`). The apps' composers have the same menu, words and order
-(`low_view::slash`).
-
-| Key | Does |
-|---|---|
-| typing the name | filters the list: names that start with what is typed, then names that hold its letters in order |
-| ↑ / ↓ | move the selection, wrapping |
-| Tab | puts the chosen command in place of what is typed; the arguments are typed next |
-| Enter | the same, or runs the command when its name is typed in full |
-| Esc | closes the menu until the name changes |
-
-At most eight rows show, then the list scrolls; it fits small terminals, and with the
-mouse on (`/mouse on`) the wheel scrolls it and a click picks a row. An alias the menu does
-not list (`/ask`) opens no menu.
-
-The command a message starts with is checked as you type. A known one is drawn in the
-`accent` colour; a name no command has is drawn in `warning`, with
-`No command /xyz · Tab to see them` under the box. Tab then lists every command, and the
-one you pick keeps the arguments you typed. Enter on an unknown command sends nothing: the
-text stays and the note says `start with // to send it as text`. `//` at the start sends
-the message as text with one slash: `//etc/hosts is empty?` sends `/etc/hosts is empty?`.
-
-## Waiting messages, handles, skills and forks
+## Waiting messages, handles and forks
 
 - A message sent while a turn runs waits; the line above the message box shows the oldest
   (`queued keep it short +1  Enter: send now`). Enter in an empty box sends it now: it
@@ -226,9 +409,9 @@ the message as text with one slash: `//etc/hosts is empty?` sends `/etc/hosts is
 - `#` after a space, or `#6` or `#6.`, then Tab completes the handles of the conversation's
   turns, tool results and attached files (`#6.f1`); several matches are listed, newest
   first. `# ` at the start of a line still remembers a note.
-- `/skills` lists the skills the session offers ([skills.md](skills.md)).
-- `/fork` copies the session as saved so far into a new one; `low --resume ID` opens it.
-  `low sessions fork ID [--at ITEM]` does the same from the command line.
+- `/fork` copies the session as saved so far into a new one, and says its id; `low
+  --resume ID` opens it. `low sessions fork ID [--at ITEM]` does the same from the command
+  line ([cli.md](cli.md#low-sessions-fork)). While a turn runs, `/fork` asks you to wait for it, or press Esc.
 - `low --profile <id>` starts a session as a profile of your own, an advanced option
   ([profiles.md](profiles.md)); LOW's own works for every task.
 
@@ -247,7 +430,7 @@ Files go with the next message from a tray of lines above the message box
 | Command | Does |
 |---|---|
 | `/attach <path>…` | Attaches each path; Tab completes paths, `~` works and quotes hold spaces. Alone, it lists the tray |
-| `/attach <path> --text`, `--original`, `--pages 3-5`, `--lines 1-4000`, `--tail 4000`, `--edge 1024` | Chooses how the file goes: its text, the file itself, some pages, some lines, the last lines, or a picture's long edge. On a file in the tray, it changes that file |
+| `/attach <path> --text`, `--original`, `--pages 3-5`, `--lines 1-4000`, `--tail 4000`, `--edge 1024` | Chooses how the file goes: its text, the file itself, some pages, some lines, the last lines, or a picture's long edge in pixels. On a file in the tray, it changes that file |
 | `/detach <n>`, `/detach all` | Takes files back |
 | `/files` | The files in context with their tokens, then those of earlier epochs, which are no longer sent |
 
@@ -278,19 +461,27 @@ reason on stderr and exit code 2.
 
 ## Approvals
 
+When a call needs your approval, a box over the message box asks, and takes the keys:
+
 | Key | Grants |
 |---|---|
 | `y`, Enter | this call, once |
 | `a` | the request's rules for this session (when offered) |
 | `t` | the whole tool for this session (when offered): "every bash call", "every edit", "every github call" |
 | `n` | denies |
-| Tab | shows the next request without answering this one (when more wait) |
+| Tab or `]`, Shift+Tab or `[` | shows the next or previous request without answering this one (when more wait) |
 | Esc, Ctrl+C | stops the turn |
 
 The line under the prompt says what `a` grants, for example `[a] allows bash(cargo test*)
 for this session`. When only "once" is offered, the line says why instead ("Asked every
-time: runs as administrator"). Requests from an older engine carry no scopes. For those,
-`a` works as before and `t` is not offered.
+time: runs as administrator"). [permissions.md](permissions.md#what-an-approval-grants)
+has what each choice grants.
+
+A plan the model asks you to approve (in plan mode) has its own keys: `a` approves and
+allows edits, `y` approves and asks for each edit, `n` keeps planning, Esc stops.
+
+A question from the model (`ask`) waits in the message box: type an answer and press Enter,
+or press a number to pick an option.
 
 ## Sub-agents
 
@@ -384,24 +575,22 @@ or `q` goes back to the chat.
 | Key | Does |
 |---|---|
 | ↑ ↓, `k` `j` | move |
-| → or Enter | open a turn or a sub-agent; on an open one, go to its first row |
+| Home, End | the first and last row |
+| → or Enter | open a turn or a sub-agent; on an open one, go to its first row. With the tree alone, Enter shows the details as a page (Esc, `q`, ← or Enter close it) |
 | ← | close it; on a closed one, go to its parent |
 | PgUp, PgDn | scroll the details |
 | `s` | stop this sub-agent (only while it is live); the last line says "Stopped {task}." |
 | `c` | show in chat: back to the transcript at that sub-agent's row |
 | `l` | copy the log's path |
 | Esc, `q` | back to the chat |
+| Ctrl+C | stop the turn; with no turn running, quit |
 
 The last line lists the keys that work where the cursor is. A request that arrives while
-the screen is open is drawn over it and takes its keys first, so you answer it without
-leaving the tree. The wheel scrolls the part under the pointer, and a click selects a row
-in a real terminal. The screen redraws only when a sub-agent changes, and on the 100 ms
-tick while the turn runs; with nothing live it draws nothing. The apps' terminal view shows
-the same screen.
-
-Ctrl+G is the terminal's own key for the screen, not a `[keys]` action; it gives way when
-`[keys]` binds Ctrl+G to another action. Show agents (`view.agents`, Ctrl+Shift+G or what
-`[keys]` gives it) opens the screen too, and `?` lists Ctrl+G with the other keys.
+the screen is open is drawn over it and takes its keys first (all but Enter), so you answer
+it without leaving the tree. The wheel scrolls the part under the pointer, and a click
+selects a row. The screen redraws only when a sub-agent changes, and on the 100 ms tick
+while the turn runs; with nothing live it draws nothing. The apps' terminal view shows the
+same screen, and passes Ctrl+G on to it.
 
 ## Allow everything
 
@@ -414,14 +603,11 @@ project. It says what still stops or asks:
 - still blocked: keys and credentials, and your deny rules.
 
 Press `y` to confirm. Any other key cancels, Enter included. The confirmation is kept per
-project in `<state>/acks.toml`, and the engine's shared flag is set, so the mode applies
-at once. In `low` this is done by `crates/low/src/interactive.rs`. In the apps' terminal
-view it goes through the host (`Host::ack_allow_all`). Shift+Tab leaves the mode for Ask.
-It is not in the Shift+Tab cycle.
-
-An embedder supplies this through `low_tui::AllowAll` (`info`, `confirm`) and
-`TuiSession::set_allow_all`. Without one, the confirmation shows general wording, and
-`y` asks the engine, which refuses with a notice when the project is not confirmed.
+project in `acks.toml` in the state folder ([files.md](files.md)), so later sessions in the
+project switch at once; Settings › Permissions › "Forget confirmations" clears them. The
+mode lasts until you change it or the session closes, and Shift+Tab leaves it for ask. It
+is not in the Shift+Tab cycle. [permissions.md](permissions.md#allow-everything) has what
+it allows.
 
 ## Settings
 
@@ -432,21 +618,21 @@ changed here is the value the apps show, and it writes the same files.
 | How | Opens |
 |---|---|
 | `/settings` (or `/config`) | Settings, on the section last shown (General the first time) |
-| `/settings providers` (`mcp`, `keys`, `local`, …) | that section |
+| `/settings providers` (`mcp`, `keys`, `local`, `desktop`, …) | that section; the start of a section's name is enough |
 | `/settings context.warn_pct` | the row with that key, selected |
 | `/settings cache` (words that name no section) | Settings, searching for them |
 | `/models`, `/models discover`, `/models activity` | the Model manager |
 | `/usage`, `/usage day`, `/usage week`, … | Usage, on that range; `/usage session` on this session's requests |
-| `/theme` with no name | Settings › Appearance |
+| `/theme` with no name, `/skills` | Settings › Appearance, Settings › Skills |
 | `low settings [SECTION]` | the same screen with no session; Esc quits |
 
-The keymap's `app.settings`, `app.models` and `app.usage` open the same three. Their
-default chords use Ctrl+, and Ctrl+Shift, which most terminals do not pass on, so give them
-a key your terminal sends (`"app.settings" = "f2"` in `[keys]`, [keys.md](keys.md)).
+The keymap's `app.settings`, `app.models` and `app.usage` open the same three
+([Keys](#full-screen-pages)).
 
 The session goes on while Settings is open: its events are applied as they come, and the
 header's mark and light show its state. Settings never closes by itself, and nothing in the
-chat (the draft, the attached files, the scroll position) changes.
+chat (the draft, the attached files, the scroll position) changes. In the apps' terminal
+view, `/settings` opens the app's own Settings instead.
 
 ### The screen
 
@@ -456,7 +642,7 @@ chat (the draft, the attached files, the scroll position) changes.
  / Search settings  │ This terminal
 ▌ General           │   Plain low opens               The terminal interface ▾
   Appearance        │   The wheel scrolls the chat                      [x] on
-  Providers         │   Launch animation                                Once ▾
+  Providers         │   Launch animation                        Every launch ▾
   …                 │ …
  ────────────────── │
   Model manager     │
@@ -474,30 +660,31 @@ chat (the draft, the attached files, the scroll position) changes.
   MCP servers, Hooks, Skills, Keybindings, Context, Projects, Desktop app, Advanced and
   About, then the Model manager and Usage.
 - **The rows**: a group's heading, then its rows, each a label and its value in words:
-  `[x] on`, `[ ] off`, a choice and `▾`, a number with its unit. A provider, an MCP server,
-  a project or a skill is a block of lines selected as one. "↑ 6 above" and "↓ 8 more" say
-  what is scrolled away.
+  `[x] on`, `[ ] off`, a choice and `▾`, a number with its unit, a button in `( … )`, a
+  link to another page with `›`. A provider, an MCP server, a project or a skill is a
+  block of lines selected as one. "↑ 6 above" and "↓ 8 more" say what is scrolled away.
 - **At 100 columns and more** a third part at the right shows everything about the selected
   row: its help, its value and default, the file and key it is kept in, who set it, when a
   change applies, and its letters. Narrower, the foot holds the same in two lines, and `i`
   shows all of it. Under 72 columns each section is a page of its own. Under 40 × 10:
   "Make the terminal larger for Settings (40 × 10 at least)."
-- **The marks** after a value: `●` changed from the default, `~` being saved, `✗` not
-  saved. A value someone else set says who: "this project", "this project, only you",
-  `--model`, `NO_COLOR`. Every state has a word or a glyph as well as a colour, and
-  `LOW_ASCII=1` draws the glyphs in ASCII.
+- **The marks** after a value: `●` changed from the default, `·` cannot be changed here
+  (the foot says why), `~` being saved, `✗` not saved (the foot says why). A value someone
+  else set says who: "this project", "this project, only you", `--model`, `NO_COLOR`,
+  `LOW_TUI_MOUSE`, `LOW_INTRO`, `LOW_KEYCHAIN`. Every state has a word or a glyph as well
+  as a colour, and `LOW_ASCII=1` draws the glyphs in ASCII.
 
 ### Keys
 
-The last line names the keys that work where the cursor is; `?` lists them all.
+The last line names the keys that work where the cursor is; `?` or F1 lists them all.
 
 | Key | Does |
 |---|---|
-| ↑ ↓ | move |
+| ↑ ↓ (or Ctrl+P, Ctrl+N) | move |
 | PgUp PgDn, Home End | a page; the first and last row |
 | → or Enter, on a section | into its rows |
 | ← | back to the sections |
-| Tab | the other part |
+| Tab, Shift+Tab | the other part |
 | `[` `]` | the previous and next section |
 | Enter | the row's action: switch, choose, change a value, press a button |
 | Space | switch a toggle |
@@ -505,18 +692,51 @@ The last line names the keys that work where the cursor is; `?` lists them all.
 | `e` | open the file in the editor, at the row's key |
 | `s` | scope: your settings, or this project, only for you |
 | `i` | everything about the row |
-| `/` | search |
+| `/` | search (Ctrl+U clears it) |
 | F5 | read everything again |
 | Esc | back: a popup, then the rows, then the sections, then the chat |
-| `q` | close Settings |
+| `q`, Ctrl+C, Ctrl+D | close Settings |
 
 A selected block adds its own letters, and the hints list them (a provider's Test, Replace
 key, Models; an MCP server's Refresh tools, Set key…, Show log). `x` always removes or
-cancels, and anything that deletes asks first.
+cancels, and anything that deletes asks first: `y` confirms, any other key cancels. A
+choice opens a list (type to filter a long one); a number or a text opens a field on its
+row, where Enter saves and Esc cancels. A click selects a row, and a second click acts on
+it.
 
 Search (`/`) filters as you type, over every row's label, help, choices and
 `config.toml` key (`warn_pct` finds "Warn at"), the shortcuts, providers, servers, projects
 and skills. Enter goes to the row on its own page.
+
+### The sections
+
+Each row's `config.toml` key is in brackets; [config.md](config.md) describes every key.
+Rows without a key are actions or facts.
+
+| Section | Groups and rows |
+|---|---|
+| General | **This terminal**: Plain low opens [`ui.frontend`], The wheel scrolls the chat [`ui.mouse`], Launch animation [`ui.intro`]. **Tools**: Let cloud models search the web [`tools.web_search`]. **Attached files**: Image detail [`attachments.image_detail`], PDFs [`attachments.pdf`], Remove location and camera details from images [`attachments.strip_metadata`], Largest file [`attachments.max_file_mb`], Remove unused files after [`attachments.keep_days`], Storage (with Clean up…). **Usage history**: Keep the usage history [`usage.record`], Open Usage. **The low command**: where `low` is installed (`c` copies the path). **Updates**: Check now (`o` opens the release page) |
+| Appearance | **Theme**: the themes, one to choose; Open the themes folder. **Reasoning**: Show reasoning (kept in `ui.toml`), What reasoning shows [`ui.reasoning`]. **Motion**: Reduce motion [`app.reduce_motion`] |
+| Providers | A block for each provider: the ChatGPT plan, Anthropic, OpenAI, OpenRouter and your own, with their letters (Enter Add key; `t` Test, `k` Replace key, `m` Models, `u` Usage this month, `x` Remove…; on Anthropic, `w` lets its models search the web; for the ChatGPT plan, sign in or out, "Let ChatGPT search the web", and its usage page). Add a provider… (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, A server I run). **Defaults**: Default model [`default_model`], Default effort [`default_effort`]. **Where keys are kept**: Keep keys and sign-ins in [`secrets.store`]. A key is typed into a field that never shows it, and is saved to the keychain or `credentials.toml`, never to `config.toml` |
+| Local models | llama-server program [`local.server_binary`], Keep models loaded [`local.keep_alive`], Stop an idle model after [`local.idle_minutes`], Port [`local.port`], Memory kept free for the system [`local.gpu_headroom_mib`], Models folder (Open, Copy), Hugging Face token (whether `HF_TOKEN` or a saved token is set), Open the model manager |
+| Permissions | **This session**: its mode. **Default mode** [`permissions.default_mode`]: Plan, Ask, Accept edits. **Sandbox**: Run commands in the OS sandbox [`sandbox.enabled`], Let sandboxed commands use the network [`sandbox.network`], Sandbox status (`d` details of each check, Check again). **Rules**: Allow [`permissions.allow`], Ask first [`permissions.ask`], Deny [`permissions.deny`], each a list with Add a rule… and `x` to remove one. **Folders LOW may also write to** [`permissions.add_dirs`]. **Allow everything**: in how many projects it is confirmed, and Forget confirmations. **Always protected**: what no rule can open |
+| MCP servers | Whose servers are listed (the project of the session on screen, or yours only), then a block for each server: Space switches it on or off [`mcp.servers.<name>.enabled`], `f` Refresh tools, `t` its tools, `k` Set key…, `l` Show log. **Limits**: Most tools offered to cloud models [`mcp.max_tools_full`], Most tokens for their descriptions, cloud models [`mcp.max_tokens_full`], Most tools offered to local models [`mcp.max_tools_lean`], Most tokens for their descriptions, local models [`mcp.max_tokens_lean`], Stop an idle server after [`mcp.idle_minutes`]. Servers are added in `config.toml` ([mcp.md](mcp.md)) |
+| Hooks | Every hook, read-only, from `config.toml` and the project's files; with none, an example to copy (`c`). Open config.toml (`e`) ([hooks.md](hooks.md)) |
+| Skills | Every skill, each switched on or off with Space or Enter [`skills.disabled`]; `o` shows its folder. Open the skills folder ([skills.md](skills.md)) |
+| Keybindings | Search shortcuts; Show: This terminal (the nine actions the terminal reads) or All; the actions by group; Reset all… (below) |
+| Context | Compact automatically [`context.auto_compact`], Warn at [`context.warn_pct`], Compact at, local models [`context.compact_pct_local`], Compact at, cloud models [`context.compact_pct_cloud`], Longest tool result, local models [`context.max_read_secs_per_result`], Longest tool result, cloud models [`context.cloud_result_cap`], Largest window for cloud models [`context.cloud_max_tokens`]. **Memory files**: the file names [`memory.files`] with Add a file name…, Memory budget, local [`memory.budget_local`], Memory budget, cloud [`memory.budget_cloud`]. **Memory files in this folder**: the files LOW would read here. **Prompt cache**: Keep the instructions cached for [`cache.stable_ttl`], Keep the conversation cached for [`cache.tail_ttl`]. Remind the model to say what it is doing [`agent.narrate`] |
+| Projects | A block for each project LOW knows: `t` Trusted, `p` Pinned, `n` Rename, `o` Show in the file manager, `c` Copy the path, `l` Locate a moved folder, `x` Remove from LOW…. Add a project… ([trust.md](trust.md)) |
+| Desktop app | The LOW app's own settings, kept in the same `config.toml`. **Start**: Default view [`app.default_view`], When LOW starts [`app.on_start`], Send with [`app.send_key`]. **Notifications**: [`app.notify.finished`], [`needs_user`], [`failed`], [`downloads`], [`background_only`], [`sound`]. **Look**: Follow the system's light or dark setting [`ui.follow_system`], Light theme [`ui.theme_light`], Dark theme [`ui.theme_dark`], Density [`app.density`], Text size [`app.text_scale`], Wide transcript [`app.wide_transcript`], Tool steps [`app.tool_steps`], Wrap code [`app.wrap_code`], Motion [`app.motion`], Launch animation [`app.intro`], Low-memory mode [`app.low_memory`]. **Review**: Open files with [`app.editor`]. **Drawing**: Renderer [`app.renderer`] |
+| Advanced | **Files**: config.toml (`e` edit), the themes folder, Sessions, Logs (`o` show in the file manager, `c` copy), and where `credentials.toml` is. **Engine**: whether a session's engine runs here; Fall back to another Claude model after a refusal [`anthropic.fallbacks`]. **Sub-agents**: Let the model start sub-agents [`agents.enabled`], Also for local models [`agents.local`], Run at once [`agents.parallel`], Most steps [`agents.max_steps`], Time limit [`agents.timeout_secs`], Most input tokens [`agents.max_tokens`], Most input tokens per turn [`agents.turn_max_tokens`], Time limit per turn [`agents.turn_timeout_secs`], Most cost per turn [`agents.turn_max_cost_usd`], Tools [`agents.tools`]. **Diagnostics**: View (what `low doctor` prints), Copy diagnostics. **Setup**: Run setup again (`low setup`'s questions) |
+| About | The version (`c` copies it), Check for updates (`o` opens the release page), the licence (MIT or Apache-2.0), Documentation, Source, Report a problem, what LOW sends where ([privacy.md](privacy.md)), and the licences of bundled components |
+
+**Settings › Keybindings.** Enter on a shortcut waits for you to press the new chord, and
+`t` lets you type it instead (`ctrl+shift+p`, several separated by commas), for chords a
+terminal cannot send. A chord another action has says which one ("Used by …"): Enter
+replaces it, so the other action loses the chord, and Esc leaves both as they were. `r`
+gives the action its default again, and Reset all… gives every action its default. A
+chord that uses Cmd, or Ctrl with punctuation, notes that many terminals do not send it.
+[keys.md](keys.md) lists the actions.
 
 ### The editor
 
@@ -582,14 +802,19 @@ low settings unset KEY [--local]
 `/models` opens the apps' model manager full width, in three views: Library (`1`),
 Discover (`2`) and Activity (`3`). The top lines are this computer ("This computer · Apple
 M5 · 16 GB memory · 10.6 GB usable for models · llama.cpp b6123") and a memory bar of what
-the running models hold.
+the running models hold. [local-models.md](local-models.md) explains how LOW fits and runs
+a model.
 
 | View | What | Keys |
 |---|---|---|
-| Library | the local models, each with its state ("● Running · 7.7 GB · 64K", "○ Stopped · 6.0 GB · Fits"), and the cloud providers | Enter details, `s` Stop, `b` Benchmark, `d` Make default, `a` Add a model… |
-| A model's details | its file, its memory by part, whether it fits at each context size and KV cache, its speeds, the sessions that use it, its server log | ←→ try a size, Enter use it, `l` Server log |
-| Discover | the catalogue of models that suit this computer, and a search of Hugging Face | Enter open or download, Space pick a file, `f` filters, `/` search, `g` Add a .gguf file… |
-| Activity | downloads and benchmarks, with their progress | `p` Resume, `x` Cancel, `c` Clear finished |
+| Library | the local models, each with its state ("● Running · 7.7 GB · 64K", "○ Stopped · 6.0 GB · Fits"), and the cloud providers | Enter details, `r` Run, `s` Stop, `b` Benchmark, `d` Make default, `l` Server log, `x` Remove… |
+| A model's details | its file, its memory by part, whether it fits at each context size and KV cache, its speeds, the sessions that use it, its server log | ← → try a context size or KV cache, Enter use it (written to the model's `ctx` or `kv`), `l` Server log, `s` Stop, `b` Benchmark, Esc back |
+| Discover | the catalogue of models that suit this computer | Enter or Space open a model and its files, Space or Enter on a file picks it, `d` Download, `r` Run, `f` filters, `/` search the catalogue |
+| Activity | downloads, loads and benchmarks, with their progress | `p` Pause or Resume, `x` Cancel or Remove, `r` Retry; on a finished download, Enter or `n` uses it in this session and `c` copies `low -m <model>`; elsewhere `c` clears the finished ones |
+
+In every view but Activity, `a` adds a model from Hugging Face by its repository name or
+link (`low local pull` does the same), and `g` adds a `.gguf` file already on this
+computer. F5 reads the overview again; Esc closes a model's details, then the screen.
 
 At 110 columns and more a model's details sit beside the list; narrower, they are a page
 of their own. Downloads go on when you leave the screen.
@@ -599,8 +824,9 @@ of their own. Downloads go on when you leave the screen.
 `/usage` opens the apps' Usage page full width, in their words: the range (`1` to `5`:
 Today, 7 days, 30 days, Year, All), five tiles (Spend, Tokens, Cache, Speed, Work), what is
 not in the total (local models, a ChatGPT plan, requests with no price), the chart, where
-it went, when you work (Year and All), cache health, and the table. Its keys are on the
-foot (the `?` box lists only the keys every Settings page shares):
+it went, when you work (Year and All), cache health, and the table
+([usage.md](usage.md)). Its keys are on the foot (the `?` box lists only the keys every
+Settings page shares):
 
 | Key | What it does |
 |---|---|
@@ -613,71 +839,57 @@ foot (the `?` box lists only the keys every Settings page shares):
 | `f` | filters; `o` sorts the table |
 | Enter | on a table row: filter to it, narrow the range to a day, or open a session's requests |
 | `h` | on cache health: what it means |
-| `x` | export the rows (or a session's requests) as CSV or JSON to a path you type |
+| `x` | export the rows or the requests, as CSV or JSON, to a path you type |
 | `p` | the prices and where each comes from; there `u` checks for the latest prices ("Price updates are not set up in this build." while the build has no address) |
+| `O` | show the usage folder in the file manager |
 | Esc | undo the last narrowing, then back |
 
 A session's requests show its waterfall, with `c` Copy resume command, `e` Show earlier,
 `x` Export… and Esc ‹ Usage. The chart is drawn in block characters, and a stacked series
 is a fill (`█ ▓ ▒ ░`), not only a colour.
 
-## T1 in real terminals
+## Selecting text and the wheel in your terminal
 
-`scripts/repro-t1.sh` starts `low` in a temporary home and project, on a paced scripted
-model (`LOW_MOCK_SCRIPT=<file>`, hidden; `LOW_MOCK_PACE_MS`, 40 by default). It needs no
-network and no setup. Send any message, type half a message, scroll up while the answer
-streams, then scroll back down or press End. `--no-mouse` runs with `LOW_TUI_MOUSE=0`,
-which shows the "before" picture in terminals that keep the wheel.
+With the mouse on (the default), every terminal below sends the wheel to LOW, which
+scrolls the chat, and a modifier held while you drag selects text instead. With
+`/mouse off`, the terminal keeps the wheel: some turn it into arrow keys in a full-screen
+program, and LOW then scrolls while a turn runs or the view is held, and never loses a
+draft; others scroll their own history, which moves LOW's screen out of sight, so turn the
+mouse back on.
 
-The model layer runs in CI: `cargo test -p low-tui scroll` is a seeded fuzz over 2,000
-steps per seed. It checks that the body is never empty, that a held view does not move,
-that the label counts what arrived, and that scrolling never changes the draft.
-
-### What each terminal does with the wheel
-
-The facts come from research R4, from the terminals' documentation or source. Each cell
-says where its fact came from. **UNCONFIRMED** means no source was found, and the row
-must be checked by hand.
-
-| Terminal | Wheel in the alternate screen, reporting off | Bypass modifier to select, reporting on |
+| Terminal | Hold to select text, with the mouse on | The wheel, with `/mouse off` |
 |---|---|---|
-| Terminal.app | UNCONFIRMED | UNCONFIRMED |
-| iTerm2 | arrows with "alternate mouse scroll" (Profiles › Terminal); default UNCONFIRMED (docs) | Option (docs) |
-| Ghostty | arrows when `mouse_alternate_scroll` is on; default UNCONFIRMED (source) | Shift, `mouse-shift-capture = false` default (docs, source) |
-| WezTerm | 3 arrow presses a tick, `alternate_buffer_wheel_scroll_speed` (docs) | Shift, `bypass_mouse_reporting_modifiers` (docs) |
-| Alacritty | arrows, on by default (source) | Shift (docs) |
-| kitty | UNCONFIRMED | UNCONFIRMED (Shift in an example only) |
-| VS Code (xterm.js) | no conversion seen in the source; UNCONFIRMED | Alt on Windows and Linux (docs); macOS UNCONFIRMED |
-| tmux | UNCONFIRMED (depends on `mouse`) | UNCONFIRMED |
-| Windows Terminal | arrows in alternate-scroll mode; default UNCONFIRMED (source) | Shift for clicks (source); wheel UNCONFIRMED |
-| Warp | UNCONFIRMED | Shift (docs) |
-| GNOME Terminal (VTE), Konsole | UNCONFIRMED | UNCONFIRMED |
+| iTerm2 | Option | arrow keys, with "alternate mouse scroll" on (Profiles › Terminal) |
+| Ghostty | Shift | arrow keys, when its alternate scroll is on |
+| WezTerm | Shift (`bypass_mouse_reporting_modifiers`) | 3 arrow presses a notch (`alternate_buffer_wheel_scroll_speed`) |
+| Alacritty | Shift | arrow keys, by default |
+| VS Code's terminal | Alt on Windows and Linux | no arrow keys |
+| Windows Terminal | Shift | arrow keys, in alternate-scroll mode |
+| Warp | Shift | not documented |
+| Terminal.app, kitty, tmux, GNOME Terminal, Konsole | not documented: try Shift, then Option or Alt | not documented |
 
-Where the wheel becomes arrows and reporting is off, the old interface walked the history
-or cleared the draft (C3). Where the terminal scrolls its own history instead, LOW's
-screen scrolled out of sight (C1). Both are now handled. With reporting on, every terminal
-sends wheel reports, which LOW scrolls by itself. With reporting off (`/mouse off`), arrows
-in an empty box scroll while a turn runs, and arrows over a draft never lose it.
+Inside tmux, its own `mouse` setting decides whether the wheel reaches LOW. If you check a
+terminal that this table does not cover, a pull request with what you saw is welcome.
 
-### The matrix
+## For contributors
 
-What each terminal is expected to do, from the facts above (R4). "Before" is the old
-`low`, with no mouse reporting; "after, mouse on" is reporting on (`CSI ?1000h`,
-`CSI ?1006h`); "after, `--no-mouse`" is reporting off with today's arrow and draft
-handling. A cell names its source. **UNCONFIRMED** means R4 found no source for that
-terminal, and the cell waits for a check by hand with `scripts/repro-t1.sh`. No cell has
-been checked by hand yet; a hand check should replace the cell's words with what it saw.
+`scripts/repro-t1.sh` checks scrolling by hand in a real terminal. It starts `low` in a
+temporary home and project, on a paced scripted model, with no network and no setup
+(`--no-build`, `--no-mouse`, `--pace MS`, `--lines N`). Send any message, type half a
+message, scroll up while the answer streams, then scroll back down or press End: the lines
+being read should hold still, the "lines below" label should count up, and the draft should
+stay. `--no-mouse` runs with `LOW_TUI_MOUSE=0`, to see what the terminal does with the
+wheel itself.
 
-The goal for every "after" cell is "scrolls, chat stays, draft kept".
+In CI, `cargo test -p low-tui scroll` is a seeded fuzz over 2,000 steps per seed. It checks
+that the body is never empty, that a held view does not move, that the label counts what
+arrived, and that scrolling never changes the draft.
 
-| Terminal | Before (old `low`) | After, mouse on | After, `--no-mouse` |
-|---|---|---|---|
-| Terminal.app | UNCONFIRMED | UNCONFIRMED (reporting is not described in Apple's guide) | UNCONFIRMED |
-| iTerm2 | with "alternate mouse scroll" on, the wheel sent arrows: it walked the history and could clear the draft (C3); default UNCONFIRMED (docs) | scrolls, chat stays, draft kept: the wheel is reported; Option selects (docs) | with alternate scroll on, arrows scroll 1 line while a turn runs or the view is held, draft kept; otherwise UNCONFIRMED |
-| Ghostty | with `mouse_alternate_scroll` on, arrows: history walk, draft lost (C3); default UNCONFIRMED (source) | scrolls, chat stays, draft kept: the wheel is reported unless the app has none (source); Shift selects (docs) | with alternate scroll on, arrows scroll while a turn runs, draft kept (source); otherwise UNCONFIRMED |
-| kitty | UNCONFIRMED | scrolls, chat stays, draft kept: kitty sends events when the program asks for them (docs); bypass modifier UNCONFIRMED | UNCONFIRMED |
-| WezTerm | 3 arrow presses a tick: history walk, draft lost (C3) (docs) | scrolls, chat stays, draft kept: the wheel is reported; Shift selects (docs) | 3 arrows a tick scroll 3 lines while a turn runs or the view is held, draft kept (docs) |
-| Alacritty (not in the plan's list) | arrows, on by default: history walk, draft lost (C3) (source) | scrolls, chat stays, draft kept; Shift selects (docs, source) | arrows scroll while a turn runs or the view is held, draft kept (source) |
-| VS Code terminal | no arrow conversion seen in xterm.js (source); what showed: UNCONFIRMED | scrolls, chat stays, draft kept: xterm.js reports the wheel under 1000 and 1006 (source); Alt selects on Windows and Linux (docs), macOS UNCONFIRMED | UNCONFIRMED (no conversion seen, so likely no scrolling at all) |
-| tmux, `mouse on` | UNCONFIRMED | UNCONFIRMED (tmux captures the mouse; whether it passes the wheel to a program that asked for reports was not in the part of the man page read) | UNCONFIRMED |
-| tmux, `mouse off` | UNCONFIRMED (the outer terminal's behaviour, through tmux) | UNCONFIRMED | UNCONFIRMED |
+Only the lines in view are copied each frame. Each cell is wrapped once per change, and
+the line counts are kept as prefix sums. While an answer streams, only the part after its
+last finished block is parsed again.
+
+A program that embeds the interface supplies the Allow everything confirmation through
+`low_tui::AllowAll` (`info`, `confirm`) and `TuiSession::set_allow_all`. Without one, the
+confirmation shows general wording, and `y` asks the engine, which refuses with a notice
+when the project is not confirmed.

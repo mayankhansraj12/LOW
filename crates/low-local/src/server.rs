@@ -657,15 +657,10 @@ impl ServerManager {
             n_ctx,
         };
         let path = self.record_path(&spec.model_id);
-        std::fs::write(
+        write_private(
             &path,
-            serde_json::to_vec_pretty(&rec).map_err(|e| LocalError::Other(e.to_string()))?,
+            &serde_json::to_vec_pretty(&rec).map_err(|e| LocalError::Other(e.to_string()))?,
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
         on_event(ServerEvent::Ready {
             ctx: n_ctx.unwrap_or(0),
             port,
@@ -694,6 +689,26 @@ impl ServerManager {
         }
         Ok(true)
     }
+}
+
+/// Writes the record, which holds the server's key, readable only by this user from the
+/// moment it exists (on Unix); a record left by an earlier run is made private too.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)
 }
 
 #[cfg(test)]

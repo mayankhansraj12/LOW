@@ -388,8 +388,17 @@ mod terminal_a {
             Step::Say(why.into())
         );
         assert!(detail(&m, &t, &updates).notes.contains(&why.to_string()));
+        // The links open their pages, and copy their addresses.
         let docs = find(&about, "about.links#docs").clone();
-        assert_eq!(docs.disabled.as_deref(), Some(why));
+        assert_eq!(docs.disabled, None);
+        assert_eq!(
+            input(&m, &mut t, &docs, Input::Enter),
+            Step::Ask(Ask::Open(low_types::DOCS_URL.into()))
+        );
+        assert_eq!(
+            input(&m, &mut t, &docs, Input::Act('c')),
+            Step::Ask(Ask::Copy(low_types::DOCS_URL.into()))
+        );
         // The licences open under their row and close again.
         let lic = find(&about, "about.licences").clone();
         assert_eq!(input(&m, &mut t, &lic, Input::Enter), Step::Nothing);

@@ -253,6 +253,19 @@ pub(crate) fn web_search(s: &Settings, provider: &str, plan: bool) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether `provider`'s models can search the web with a key: Claude's can, through
+/// Anthropic's search tool. An OpenAI key, OpenRouter and other OpenAI-compatible servers
+/// go through Chat Completions, which has no search, so their row says nothing of it.
+fn searches(s: &Settings, provider: &str) -> bool {
+    match s
+        .value(&format!("providers.{provider}.type"))
+        .and_then(Value::as_str)
+    {
+        Some(kind) => kind == "anthropic",
+        None => provider == "anthropic",
+    }
+}
+
 fn search_label(provider: &str, plan: bool) -> String {
     if plan {
         settings::PLAN_SEARCH.into()
@@ -371,6 +384,9 @@ fn block(m: &AppModel, row: &ProviderRow) -> Item {
                     Act::new('x', words::REMOVE, Does::Remove),
                 ],
             };
+            if !searches(s, &id) {
+                item.acts.retain(|a| a.key != 'w');
+            }
         }
         ProviderRow::LocalServer { address, models } => {
             item.value = format!("{GOOD} Running");
@@ -550,7 +566,7 @@ pub(crate) fn detail(m: &AppModel, t: &TerminalState, item: &Item) -> Detail {
             d.notes
                 .push(words::fill(words::KEY_FROM_ENV, &[("VAR", var)]));
         }
-        if !matches!(k.from, KeyFrom::Missing) {
+        if !matches!(k.from, KeyFrom::Missing) && searches(s, provider) {
             d.facts.push((
                 search_label(provider, false),
                 on_off(web_search(s, provider, false)).into(),

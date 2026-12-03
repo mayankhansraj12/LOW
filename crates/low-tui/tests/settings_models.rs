@@ -308,7 +308,7 @@ fn ascii_draws_no_block_glyph() {
     }
 }
 
-/// The link the owner pasted: longer than any field the terminal has room for.
+/// A link a user pasted: longer than any field the terminal has room for.
 const LONG: &str = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf";
 
 /// The cell under the terminal's cursor in a frame (every glyph drawn here is one cell).

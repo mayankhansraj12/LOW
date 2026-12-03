@@ -268,7 +268,8 @@ public enum SettingsCatalog {
         // Web search for cloud models (plan-frontier 3.3).
         SettingRow(
             "tools.web_search", .general, label: "Let cloud models search the web",
-            detail: "Each search asks first unless you allow it. Local models never search.",
+            detail: "Claude, and a ChatGPT plan with its own search setting on, can search "
+                + "the web; searches do not ask first. Local models never search.",
             control: .bool, store: .config("tools.web_search"), defaultValue: true,
             applies: .nextContext),
         // macOS writes keys as symbols (9.2): Enter is ↩ and Mod+Enter ⌘↩.

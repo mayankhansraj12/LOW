@@ -12,9 +12,12 @@ use low_view::app::settings::{
     LICENSE, OPEN_RELEASE, PRIVACY, SettingsAction, updates_line, updates_reason,
 };
 
-/// The links, which have no address yet: Cargo.toml waits for the public repository.
-pub const LINKS: [&str; 3] = ["Documentation", "Source", "Report a problem"];
-pub const LINK_REASON: &str = "LOW has no public address yet.";
+/// The links, with the pages they open.
+pub const LINKS: [(&str, &str); 3] = [
+    ("Documentation", low_types::DOCS_URL),
+    ("Source", low_types::SOURCE_URL),
+    ("Report a problem", low_types::REPORT_URL),
+];
 /// What the disclosure holds.
 pub const LICENCES_NOTE: &str = "The licences of the components bundled with LOW are not \
      listed here yet; each crate's licence is in its own repository.";
@@ -62,13 +65,12 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     gap(ui);
     lit(ui, p.lit("about.links"), |ui| {
         ui.horizontal(|ui| {
-            for link in LINKS {
-                ui.add(
-                    Button::new(link)
-                        .ghost()
-                        .icon(Icon::External)
-                        .disabled(LINK_REASON),
-                );
+            for (link, url) in LINKS {
+                let open = ui.add(Button::new(link).ghost().icon(Icon::External));
+                if open.clicked() {
+                    p.send(SettingsAction::OpenLink(url.into()));
+                }
+                open.on_hover_text(url);
             }
         });
     });

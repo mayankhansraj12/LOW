@@ -248,6 +248,7 @@ pub enum LocalCmd {
     },
     /// Show the settings LOW would use to run a model on this machine.
     Plan {
+        /// Configured model id or path to a .gguf file.
         model: String,
         /// Context size to aim for (default: automatic).
         #[arg(long)]
@@ -258,12 +259,15 @@ pub enum LocalCmd {
     },
     /// Start a model in the background with llama-server.
     Run {
+        /// Configured model id or path to a .gguf file.
         model: String,
+        /// Context size to aim for (default: automatic).
         #[arg(long)]
         ctx: Option<u32>,
+        /// KV cache type: f16, q8_0 or q4_0.
         #[arg(long)]
         kv: Option<String>,
-        /// Fixed port (default: a free one).
+        /// Fixed port (default: `[local] port` when set, else a free one).
         #[arg(long)]
         port: Option<u16>,
     },

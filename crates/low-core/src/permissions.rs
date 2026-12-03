@@ -560,7 +560,7 @@ impl Permissions {
                 if let Some(p) = paths.iter().find(|p| !self.inside_roots(p)) {
                     return Verdict::Deny {
                         reason: format!(
-                            "{} is outside the workspace; writes must stay inside {} (or a directory added with --add-dir)",
+                            "{} is outside the workspace; writes must stay inside {} (or a folder listed in `[permissions] add_dirs`)",
                             p.display(),
                             self.workspace.display()
                         ),

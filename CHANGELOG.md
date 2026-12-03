@@ -6,6 +6,50 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
+The first public release.
+
+### Highlights
+
+- **Three ways to work.** `low`, a terminal program and command line; `low-app`, the
+  desktop app for Windows, Linux and macOS 11 and later; and LOW.app, the native app for
+  macOS 14 and later. All three share sessions, settings and projects.
+- **Local first.** GGUF models run on your computer through llama.cpp's `llama-server`,
+  loaded on the first message and sized to your hardware, with a built-in catalog,
+  downloads from Hugging Face and a low-memory mode
+  ([docs/local-models.md](docs/local-models.md)).
+- **Cloud when you want it.** Anthropic's Claude with an API key, the OpenAI API, your
+  ChatGPT plan through OpenAI's sign-in, OpenRouter and any OpenAI-compatible server
+  ([docs/providers.md](docs/providers.md)).
+- **An agent that does the work.** Reading, searching and editing files, running
+  commands, fetching pages, web search where the provider offers it
+  ([docs/web-search.md](docs/web-search.md)), a plan you can edit, questions back to you,
+  and parallel sub-agents with a live tree of who is doing what
+  ([docs/agents.md](docs/agents.md)).
+- **Attach anything readable.** Images, PDFs, Office documents, spreadsheets and text,
+  pasted, dropped or picked ([docs/attachments.md](docs/attachments.md)).
+- **Safe by default.** Every risky action asks first; an OS sandbox on macOS and Linux;
+  workspace trust for project settings; LOW asks before working in a folder as broad as
+  your home folder ([docs/permissions.md](docs/permissions.md),
+  [docs/sandbox.md](docs/sandbox.md), [docs/trust.md](docs/trust.md)).
+- **Review what changed.** Per-hunk keep or revert, line comments, and rewind to any
+  earlier point of a session.
+- **Context that lasts.** Compaction, recall, and prompt caching that keeps requests
+  byte-stable ([docs/context.md](docs/context.md), [docs/caching.md](docs/caching.md)).
+- **Know what it costs.** A usage history with tokens, cache health and what plan usage
+  would have cost on the API ([docs/usage.md](docs/usage.md)).
+- **Make it yours.** MCP servers, hooks, skills, your own commands and key bindings,
+  themes, and a full Settings area in every interface, including the terminal.
+- **Easy to install and update.** One-line installers, `low update`, a Mac disk image,
+  Debian packages, AppImages and a Windows installer
+  ([docs/install.md](docs/install.md)).
+- **No telemetry.** LOW connects only to the services you use, when you use them
+  ([docs/privacy.md](docs/privacy.md)).
+
+Because this is the first release, the sections below record how LOW changed while it
+was built; read them as a detailed description of how 0.1.0 behaves.
+
 ### Changed
 - **LOW can be installed with one line.** `curl -fsSL
   https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh` on macOS
@@ -699,3 +743,6 @@ All notable changes to LOW are documented here. The format follows
 - `headers` and per-model `context_window` in `[providers.<id>]` now take effect.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
+
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0

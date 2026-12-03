@@ -60,7 +60,7 @@ MAKENSIS (the NSIS compiler).
 DEVELOPER_DIR picks Xcode (default /Applications/Xcode.app/Contents/Developer).";
 
 /// LOW's bundle identifier, from the project's GitHub address (`mayankhansraj12.github.io`
-/// is the owner's). It must not change after a release: the app's saved window state, its
+/// is the maintainer's). It must not change after a release: the app's saved window state, its
 /// notification permission and its keychain access are tied to it.
 pub const DEFAULT_BUNDLE_ID: &str = "io.github.mayankhansraj12.low";
 

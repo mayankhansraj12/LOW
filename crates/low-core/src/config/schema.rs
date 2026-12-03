@@ -175,8 +175,9 @@ impl SkillsConfig {
 }
 
 /// `[tools]`: `web_search = true` offers the provider's own web search to cloud models
-/// whose profile allows it (never to local models; not on the ChatGPT plan route until
-/// its live test). Fixed for a context epoch.
+/// whose profile allows it: Claude, and the ChatGPT plan route when its provider's
+/// `web_search` is on too. Never to local models, nor through Chat Completions (an OpenAI
+/// key, OpenRouter). Fixed for a context epoch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolsConfig {

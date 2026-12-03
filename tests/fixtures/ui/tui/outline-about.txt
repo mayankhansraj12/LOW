@@ -7,7 +7,10 @@ text Version
 button Check for updates
 text Licence
 button Documentation
+  button Copy
 button Source
+  button Copy
 button Report a problem
+  button Copy
 text No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model.
 group Licences of bundled components

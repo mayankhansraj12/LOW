@@ -3,14 +3,22 @@
 Before a tool call runs, LOW checks it against the session's **mode** and your **rules**.
 The answer is one of three: it runs, it is refused with a reason the model reads, or LOW
 asks you. This page covers the order of the checks, what each approval choice grants, how
-shell commands are read, and the fifth mode, **Allow everything**. The rule syntax and
-where rules live (`config.toml`, a project's `.low/settings.toml`) are in
-[config.md](config.md#permissions).
+shell commands are read, and the fifth mode, **Allow everything**. Where rules live
+(`config.toml`, a project's `.low/settings.toml`) is in [config.md](config.md#permissions)
+and [trust.md](trust.md).
+
+You choose a session's mode with `--mode` on the command line, `/mode` and Shift+Tab in the
+terminal, or the mode picker in the apps. `[permissions] default_mode` sets the mode new
+sessions start in (`ask` unless you change it).
 
 ## The order
 
-1. **Credential stores** are never touched, in any mode: `~/.ssh`, `~/.aws`, `~/.gnupg`,
-   `~/.config/gcloud`, `~/.kube`, `~/.docker`, the keychain, `~/.netrc`.
+1. **Credential stores** are never read or written by LOW's own tools (`read`, `write`,
+   `edit`, `glob`, `grep`, and a command's `cwd`), in any mode: `~/.ssh`, `~/.aws`,
+   `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains`,
+   `~/.netrc`. A shell command that names one of them is a command that points outside
+   the project, which is flagged (below); the OS sandbox, when it is on, also keeps
+   commands from reading them, except under Landlock ([sandbox.md](sandbox.md)).
 2. **Your `deny` rules** refuse the call.
 3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks,
    every time.
@@ -34,10 +42,30 @@ mode. A flagged command (below) asks in every mode but Allow everything, and is 
 Plan.
 
 Every session follows the same table, whatever it works on: there is no folder of its
-own that a session writes in without asking (the Research profile of earlier versions
-had one, `notes/`; it is gone). `read`, `recall` and `skill` only read, and the
-provider's web search, which LOW does not run itself, is offered or not for the whole
-conversation ([context.md](context.md)): a `deny = ["web_search"]` rule turns it off.
+own that a session writes in without asking. `read`, `glob`, `grep`, `recall` and `skill`
+only read. `ask`, `exit_plan`, `todo` and `task` never ask; a sub-agent's own calls are
+checked like any other. The provider's web search, which LOW does not run itself, is
+offered or not for the whole conversation ([web-search.md](web-search.md)): a
+`deny = ["web_search"]` rule turns it off.
+
+## Rules
+
+A rule is a tool's name, alone or with a pattern in brackets. A bare name covers every call
+of the tool. `allow`, `ask` and `deny` in `[permissions]` hold rules, and `--allow` adds
+one for a run.
+
+| Rule | Matches |
+|---|---|
+| `*` | every tool |
+| `bash(cargo test*)` | a command, or a part of one, that matches the pattern. `*` matches any run of characters, `/` included. |
+| `read(src/**)`, `write(…)`, `edit(…)`, `glob(…)`, `grep(…)` | the paths the call touches, all of them. A relative pattern is matched against the path inside the project, written with `/` on every OS; a pattern that starts with `/` or `~/` against the full path. `*` stays inside one folder, `**` crosses folders. |
+| `fetch(domain:docs.rs)` | URLs whose host is `docs.rs` or ends in `.docs.rs` |
+| `fetch(https://docs.rs/*)` | URLs that match the pattern as written |
+| `mcp`, `mcp(tracker)`, `mcp(tracker:create_*)` | MCP tools ([mcp.md](mcp.md#permissions)) |
+| `web_search` | the provider's web search, in `deny` only, with no pattern |
+
+Tool names are not case-sensitive. A rule that does not read (`bash(git push`, with no
+closing bracket) is ignored. An `edit` rule also covers `write` (below).
 
 ## What an approval grants
 
@@ -61,7 +89,8 @@ Some requests are **asked every time** and offer only "once". The line under the
 header says why:
 
 - a flagged command: "Asked every time: runs as administrator";
-- a read outside the project, or of an `.env` file;
+- a read outside the project, unless an `allow` rule covers it, or of an `.env` file,
+  unless an `allow` rule names it;
 - leaving the sandbox: "Asked every time: runs outside the sandbox";
 - your own `ask` rule: "Your rule `bash(git push*)` asks every time".
 
@@ -83,8 +112,9 @@ A request asked every time is still asked for each sub-agent ([agents.md](agents
 An `edit` rule covers new files as well: `edit(src/a/**)` lets `write` create
 `src/a/new.rs`. A `write` rule covers only `write`.
 
-An `.env` file is read only with a rule whose pattern names it, such as `read(.env)` or
-`read(**/.env*)`. A bare `read` rule, or `read(**)`, is not enough.
+An `.env` file (`.env`, or a name that starts with `.env.`) is read without asking only
+with a rule whose pattern names it, such as `read(.env)` or `read(**/.env*)`. A bare `read`
+rule, or `read(**)`, is not enough. Allow everything reads it without asking.
 
 ## How a command is read
 
@@ -111,17 +141,19 @@ each part on its own.
 - **Read-only parts** (`ls`, `cat`, `grep`, `git status`, `git log` and the like, without
   a redirection that writes a file) need no rule either, so `ls && cargo test 2>&1 | tail`
   needs only `bash(cargo test*)`.
-- **Prefixes.** `RUST_LOG=debug cargo test` is matched as `cargo test`. `sudo`, `env`,
-  `nice`, `nohup`, `time`, `timeout` and `xargs` are looked through, so what they run is
-  read too.
+- **Prefixes.** `RUST_LOG=debug cargo test` is matched as `cargo test`. `sudo`, `doas`,
+  `pkexec`, `env`, `nice`, `nohup`, `time`, `timeout`, `xargs`, `stdbuf`, `exec`,
+  `command` and `builtin` are looked through, so what they run is read too.
 - **Comments** (`# …` at the start of a word) are skipped.
 
 ### Flagged commands
 
 These are flagged: running as administrator (`sudo`, `doas`, `su`, `pkexec`); piping a
 download into a shell; deleting broadly (`*`, `.`, `..`); deleting recursively outside the
-project; writing or pointing outside the project (`/tmp` is fine); searching the whole
-disk; `chmod -R`, `chown -R`; `git push --force`; `dd`; and a command LOW cannot parse.
+project; writing or pointing outside the project (`/tmp`, macOS's `/var/folders` and
+`/dev/null` are fine); searching the whole disk (`find /`, `grep -r ~`, `du /Users`, ...);
+`chmod -R`, `chown -R`; `git push --force` (or `-f`); `dd`; a command whose program is a
+substitution; and a command LOW cannot parse.
 
 A short set **cannot be undone**. It asks in every mode, Allow everything included, and
 Plan refuses it:
@@ -143,7 +175,7 @@ tools and reads outside the project without asking. What still stops or asks:
 
 | Guard | In Allow everything |
 |---|---|
-| Credential stores | Refused, as always |
+| Credential stores | Refused to LOW's own tools, as always. A shell command that names one is flagged, so it runs; the OS sandbox, when on, still keeps it out (not under Landlock). |
 | Your `deny` rules | Refused |
 | Your `ask` rules | Still ask |
 | Edits outside the project | Refused |
@@ -154,9 +186,10 @@ tools and reads outside the project without asking. What still stops or asks:
 
 **Choosing it.** It is the last item of the mode picker, in the palette and in
 `/mode allow-all`, never in the Shift+Tab cycle. The first time in a project, a dialog says
-what still stops or asks; your answer is kept per folder in `<state>/acks.toml`, and
-Settings › Permissions › "Forget confirmations" clears them. The engine changes the mode
-only for a confirmed project; the model has no tool that changes it.
+what still stops or asks; your answer is kept per folder in `acks.toml` in the state
+folder ([files.md](files.md)), and Settings › Permissions › "Forget confirmations" clears
+them. The engine changes the mode only for a confirmed project; the model has no tool
+that changes it.
 
 **How long.** The session, in this run of LOW. The mode is never written to the session's
 log, so a resumed session starts in the default mode; a session that hibernates and wakes
@@ -170,6 +203,19 @@ refused there, with the reason, and the run exits with status 2.
 **What you see.** Each call a lower mode would have asked about says "allowed by mode" on
 its row. The turn ends with one notice: "Allow everything: 14 actions ran without asking,
 2 of them flagged (runs as administrator; writes outside the workspace)".
+
+## How a command runs
+
+Each `bash` call is a new shell: `/bin/bash -c` (`/bin/sh -c` where there is no bash,
+`cmd /C` on Windows), in the project folder or the call's `cwd`, in a process group of its
+own. It has no stdin. Its time limit is 2 minutes unless the call sets another, at most
+10 minutes; when the limit passes or you interrupt the turn, the whole process group is
+killed. Your own `!` commands get the 10 minutes.
+
+The environment is LOW's own without the variables that look like secrets (`*_API_KEY`,
+`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN`, `AWS_SECRET*`), with `TERM=dumb`,
+`PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`, `GIT_OPTIONAL_LOCKS=0` and `LOW_AGENT=1`. With
+the OS sandbox on, it runs inside it ([sandbox.md](sandbox.md)).
 
 ## Output
 

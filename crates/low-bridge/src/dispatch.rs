@@ -474,7 +474,7 @@ impl Ctx {
                 cache: show(&paths.cache),
             },
             theme: wire_theme(&theme),
-            show_thinking: if prefs_file.exists() {
+            show_thinking: if low_view::UiPrefs::sets_thinking(&prefs_file) {
                 prefs.show_thinking
             } else {
                 cfg.ui.show_thinking

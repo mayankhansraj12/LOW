@@ -59,7 +59,8 @@
 //! ([`configuration_updates`]) an effort change inside the epoch is a
 //! `configuration_update` item, so the top-level `reasoning.effort` (part of the cache
 //! key) stays. Each of these is optional like `include`: refused once, it is left out
-//! from then on, with a notice and a warning in the log, since the bodies change.
+//! from then on, with a notice and a warning in the log, since the bodies change. The
+//! ChatGPT plan route sends none of the three ([`OpenAiResponses::plan_route`]).
 
 use crate::auth::TokenSource;
 use crate::http::{self, Secret};

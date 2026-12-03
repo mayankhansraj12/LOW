@@ -82,7 +82,7 @@ pub struct ToolState {
 
 pub struct ToolCx {
     pub cwd: PathBuf,
-    /// Writable roots: the workspace plus `--add-dir` directories.
+    /// Writable roots: the workspace plus the folders in `[permissions] add_dirs`.
     pub roots: Vec<PathBuf>,
     pub spill_dir: PathBuf,
     pub snapshot_dir: PathBuf,

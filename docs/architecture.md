@@ -10,7 +10,8 @@ low-local        low-types, low-providers
 low-view         low-types
 low-attach       low-types, low-view
 low-core         low-types, low-providers, low-local, low-view, low-attach
-low-tui          low-types, low-view, low-core
+low-fx           low-types, low-view, low-core, low-local
+low-tui          low-types, low-view, low-core, low-fx
 low-bridge       low-types, low-view, low-core, low-providers, low-local, low-tui
 low-app          low-types, low-view, low-core, low-providers, low-local, low-tui, low-attach
 low (binary)     every crate but low-app: it never links a window toolkit
@@ -24,22 +25,42 @@ Three programs come out of it:
 | Program | What it is | Sessions run in |
 |---|---|---|
 | `low` | the command line and the terminal interface; `low host --stdio` serves the Mac app | its own process |
-| `low-app` | the egui desktop app, for Windows, Linux and any macOS | its own process, through `low-core`'s host |
+| `low-app` | the egui desktop app, for Windows, Linux and macOS 11 and later | its own process, through `low-core`'s host |
 | `LOW.app` | the SwiftUI app for macOS 14 and later (`apps/macos`), with `low` inside it | the bundled `low`, as `low host --stdio` |
+
+## The crates
 
 | Crate | What lives there |
 |---|---|
-| `low-types` | Plain data shared by everything: messages and content blocks, stream events, usage and timings, and the engine contract (`Op`, `Event`, `Snapshot`). No I/O. |
-| `low-providers` | The `Provider` trait and its adapters: OpenAI-compatible chat (with llama-server, Ollama, OpenAI and OpenRouter dialects), the Anthropic Messages API, and a mock for tests. SSE parsing, token estimates, HTTP client setup. |
+| `low-types` | Plain data shared by everything: messages and content blocks, stream events, usage and timings, attached-file types, the app events, and the engine contract (`Op`, `Event`, `Snapshot`). No I/O. |
+| `low-providers` | The `Provider` trait and its adapters: OpenAI-compatible chat (with llama-server, Ollama, OpenAI and OpenRouter dialects), the Anthropic Messages API, the Responses API for the ChatGPT plan, and a mock for tests. SSE parsing, token estimates, bearer-token sources (`auth`), HTTP client setup. |
 | `low-local` | Everything about running models on this machine: hardware probe, llama-server discovery and capability probe, GGUF reader, model shape (attention layout, KV per token), the memory-fit planner, the llama-server manager, and Hugging Face downloads. |
-| `low-core` | The agent: config (paths, schema, in-place edits), secrets (environment, OS keychain, credentials file), the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. Also the host the app runs many sessions in, with its background jobs (downloads, key checks, model lists). |
-| `low-attach` | Reading attached files ([attachments.md](attachments.md)): what a file is from its first bytes, pictures, PDFs (text, and pages as pictures with `pdf-render`), Word, Excel and PowerPoint text, how a file would go to a route and what it costs (`plan`, `total`), and the label the model reads before it. Everything that parses a file runs in `worker`, a short-lived child that is `low` or `low-app` started again with `LOW_ATTACH_WORKER` set, so a reader that panics or loops stops that child, never the host. `low-core::attach` is the store (`<state>/files/`) and turns a message's files into request parts. |
-| `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. `app` holds the desktop app's model (projects, sessions, statuses, onboarding) and its reducer: actions in, effects out, no I/O. |
-| `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app is a shell around the host: a sidebar of projects and sessions, one session view per open session, onboarding on first run. Its drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
-| `low-bridge` | The host side of the Mac app's protocol, `low host --stdio`: JSON lines in JSON-RPC 2.0 shapes over the helper's stdin and stdout ([bridge-protocol.md](bridge-protocol.md)). `wire.rs` holds every message type; the other modules turn requests into `Host` calls and turn sessions into views: transcript cells as versioned patches (at most 30 updates a second), markdown as blocks, the terminal view as frames, jobs, settings, local models and changed files. `--mock` scripts a model for tests and demos. |
-| `low` | The terminal program: CLI parsing, the subcommands, the TUI, and `low host`. What the apps also need lives in `low-core` and is shared: turning a model request into a provider (`wiring.rs`), the checks and lists behind `low setup` (`setup.rs`), and planning and downloading models (`models.rs`). |
-| `apps/macos` | `LOW.app`, Swift only, no package dependencies. `LowProtocol` (the wire types, Codable), `LowClient` (the connection to the helper, and a fake host for tests), `LowModels` (observable models, no UI), `LowUI` (SwiftUI views), `LowApp` (scenes, menus, notifications, `--demo` and `--self-test`). See [mac-app.md](mac-app.md). |
-| `xtask` | `cargo xtask`: the Mac bundle, disk image and notarization; icons for every system; the Linux `.deb` and AppDir and the Windows installer. Std only, plus the `icns` crate. |
+| `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, syntax highlighting, themes and design tokens, slash commands, the keyboard map (`keymap`), the command palette's entries, words and number formats shared by every interface, and the self-test report both apps print (`selftest`). `app` holds the desktop app's model (projects, sessions, statuses, onboarding, Settings with every row as data, the model manager, Usage) and its reducer: actions in, effects out, no I/O. |
+| `low-attach` | Reading attached files ([attachments.md](attachments.md)): what a file is from its first bytes, pictures, PDFs (text, and pages as pictures with `pdf-render`), Word, Excel and PowerPoint text, how a file would go to a route and what it costs (`plan`, `total`), and the label the model reads before it. Everything that parses a file runs in `worker`, a short-lived child that is `low` or `low-app` started again with `LOW_ATTACH_WORKER` set, in the OS sandbox where there is one ([sandbox.md](sandbox.md)), so a reader that panics or loops stops that child, never the host. |
+| `low-core` | The agent: config (paths, schema, in-place edits), secrets (environment, OS keychain, credentials file), the model catalog and prices, tools, permissions, the OS sandbox (Seatbelt on macOS; Landlock, bubblewrap and seccomp on Linux), the context engine, memory files, skills, profiles, hooks, the MCP client, sub-agents, system prompts, sessions, the usage ledger, and the engine that ties them together. Also the host the apps run many sessions in, with its background jobs (downloads, key checks, model lists), the apps' IPC, trust and confirmations, scratch folders, the attached-file store (`attach`, `<state>/files/`), and the update check. |
+| `low-fx` | Runs the effects of `low-view`'s app model against a host, with no interface around it. The terminal's Settings area and `low settings` use it; its arms are those of `low-app`'s `effects.rs` with the window taken out, so both reach the same host calls. |
+| `low-tui` | The terminal (ratatui) frontend: the transcript, the composer, the command menu, approvals, the Agents screen, the Settings area, the model manager and Usage. |
+| `low-app` | The desktop app (egui), its own `low-app` program. A shell around the host: a sidebar of projects and sessions, one session view per open session, the inspector, the terminal view (`low-tui` drawn into the window), onboarding, Settings, the model manager and Usage. Its drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
+| `low-bridge` | The host side of the Mac app's protocol, `low host --stdio`: JSON lines in JSON-RPC 2.0 shapes over the helper's stdin and stdout ([bridge-protocol.md](bridge-protocol.md)). `wire.rs` holds every message type; the other modules turn requests into `Host` calls and turn sessions into views: transcript cells as versioned patches (at most 30 updates a second), markdown as blocks, the terminal view as frames, jobs, settings, local models, changed files, attached files, MCP servers, the sandbox and usage. `--mock` scripts a model for tests and demos. |
+| `low` | The terminal program: CLI parsing, the subcommands ([cli.md](cli.md)), the TUI, and `low host`. What the apps also need lives in `low-core` and is shared: turning a model request into a provider (`wiring.rs`), the checks and lists behind `low setup` (`setup.rs`), and planning and downloading models (`models.rs`). |
+| `xtask` | `cargo xtask`: the Mac bundle, disk image and notarization; icons for every system; the Linux `.deb` and AppDir and the Windows installer; a check of the price table's age. Std only, plus the `icns` crate. |
+
+## The Mac app's Swift package
+
+`apps/macos/Package.swift` (Swift tools 6.0, macOS 14) has no package dependencies and no
+resources: icons are SF Symbols, colours come from the host's theme. Its targets:
+
+| Target | Depends on | What lives there |
+|---|---|---|
+| `LowProtocol` | nothing | The wire types, Codable and Sendable, the envelope and JSON coding. Foundation only. |
+| `LowClient` | `LowProtocol` | The connection to the helper (`HostConnection`), finding it (`HostLocator`), restarting it when it stops (`Supervisor`), and a fake host that replays fixtures (`FakeHost`, `FixturePlayer`). |
+| `LowModels` | `LowProtocol`, `LowClient` | Observable models of every screen, with no SwiftUI: the sidebar, sessions, the transcript, the composer, approvals, the inspector, Settings, the model manager, Usage, notifications. |
+| `LowUI` | `LowModels`, `LowClient`, `LowProtocol` | SwiftUI views and AppKit wrappers, and the menu bar's table (`AppMenu`). |
+| `LowApp` | all four | The executable: scenes, menus, the notifier, `--demo`, `--self-test` and `--screens`. |
+| `LowFakeHost` | `LowClient`, `LowProtocol` | An executable that replays a fixture on stdin and stdout, for the transport tests. |
+
+The test targets are `LowProtocolTests`, `LowClientTests`, `LowModelsTests` and
+`LowUITests`. [mac-app.md](mac-app.md) says how to build, test and bundle it.
 
 ## The engine
 
@@ -47,18 +68,28 @@ Each session is one engine: a single task that owns the conversation, the contex
 the tools and the session log. Nothing else touches that state.
 
 - Frontends send `Op`s: a user message, an approval, interrupt, a mode or model change,
-  a command such as compact or rewind.
+  a command such as compact or rewind, stopping a sub-agent.
 - The engine broadcasts `Event`s: streamed text and reasoning, tool calls and results,
-  approval requests, context-meter updates, notices.
+  approval requests, sub-agents and their steps, context-meter updates, notices.
 - `attach()` returns a `Snapshot` of everything so far plus a live event stream. That is
   how the app's terminal view and rich view share one session, and how `low -p` runs the
   same engine headless.
-- `low` never draws a window; the desktop app is its own program, `low-app` (or `LOW.app`
-  on macOS). `low app [PATH] [--resume ID]` asks the running app over its local socket
-  (`low_core::ipc`) to open a folder or a session, or starts it. `/app` in the terminal
-  interface shuts the engine down so the session is saved and unlocked, hands the session
-  and any llama-server it started to the app, which resumes it and adopts the server
-  without reading the prompt again, and then exits.
+
+A turn: the user message enters the context, the engine builds a request (see
+[context.md](context.md)) and streams it from the provider. Tool calls are checked against
+the permissions ([permissions.md](permissions.md)), sent to the frontend for approval when
+needed, and run; `bash` runs in the OS sandbox when it is on. Their results are capped and
+appended. The loop continues until the model ends its turn, the step limit is hit, or the
+user interrupts. Retries, malformed tool-call repair and loop detection live here too. A
+`task` call starts a sub-agent: a second engine of its own, read-only, whose report is the
+call's result ([agents.md](agents.md)).
+
+`low` never draws a window; the desktop app is its own program, `low-app` (or `LOW.app`
+on macOS). `low app [PATH] [--resume ID]` asks the running app over its local socket
+(`low_core::ipc`) to open a folder or a session, or starts it. `/app` in the terminal
+interface shuts the engine down so the session is saved and unlocked, hands the session
+and any llama-server it started to the app, which resumes it and adopts the server
+without reading the prompt again, and then exits.
 
 ## The host
 
@@ -73,8 +104,9 @@ and `ModelsChanged`.
 
 - **Locks.** A session has one owner at a time (`session/lock.rs`); a second app or a
   terminal on the same session is refused and told which process holds it.
-- **Hibernation.** A session nobody views that stays idle long enough has its engine shut
-  down. Its handle stays valid; the next op, attach or view resumes it from its log.
+- **Hibernation.** A session nobody views that stays idle long enough (10 minutes, 3 in
+  low-memory mode) has its engine shut down. Its handle stays valid; the next op, attach
+  or view resumes it from its log.
 - **Models.** `Host::model_rows()` (`host_models.rs`) is the one list every model picker
   shows: local models from `config.toml`, the plan models of each signed-in ChatGPT
   account, the models of cloud providers with a key, and configured servers.
@@ -102,16 +134,12 @@ a question) and someone is queued, the lease moves on after a short delay.
 
 One app runs per user. `low_core::ipc` listens on `<state>/app.sock` (mode 0600; a stale
 socket is removed) or the named pipe `\\.\pipe\low-app-<user>` on Windows, and speaks one
-JSON line each way: `Hello { v }`, `Open { project, session, owned_server }` or `Focus`, and a reply.
-`low app`, `/app` in the terminal and a second `low-app` are its clients. In `LOW.app`
-the helper listens and passes each request to Swift as a `host.external` notification.
-
-A turn: the user message enters the context, the engine builds a request (see
-[context.md](context.md)) and streams it from the provider. Tool calls are checked against
-the permissions, sent to the frontend for approval when needed, and run. Their results are
-capped and appended. The loop continues until the model ends its turn, the step limit is
-hit, or the user interrupts. Retries, malformed tool-call repair and loop detection live
-here too.
+JSON line each way: `Hello { v }`, `Open { project, session, owned_server }` or `Focus`,
+and a reply. `low app`, `/app` in the terminal and a second `low-app` are its clients. In
+`LOW.app` the helper listens and passes each request to Swift as a `host.external`
+notification. A `low://` link starts `low-app` with the link as its argument, and that
+`low-app` passes it on in the same way when an app already runs; `LOW.app` gets its links
+from macOS.
 
 ## Local models
 
@@ -127,14 +155,17 @@ here too.
    `/health` until ready.
 
 Running servers are recorded in `<state>/servers/`, so later runs and other processes
-reuse them.
+reuse them. [local-models.md](local-models.md) is the user's side of this.
 
 ## Sessions
 
 A session is an append-only JSONL file in `<state>/sessions/<project>/`, next to a folder
-for spilled tool output and file snapshots. Records cover items, epochs, turns, todos,
-pins, file changes, checkpoints and rewinds. A torn last line (from a crash) is ignored on
-load. `/rewind` restores files from the snapshots taken before each change.
+for spilled tool output, file snapshots and its sub-agents' logs. Records cover items,
+epochs, turns, todos, pins, file changes, checkpoints, rewinds and usage. A torn last line
+(from a crash) is ignored on load. `/rewind` restores files from the snapshots taken
+before each change. A fork copies the log, whole or up to an item. Each request's usage is
+also appended to the month's ledger in `<state>/usage/` ([usage.md](usage.md)).
+[files.md](files.md) lists every file LOW keeps.
 
 ## Sign-in
 
@@ -149,33 +180,68 @@ adapter (`low-providers/src/responses.rs`), which sends only an allow-listed req
 LOW never switches account or billing path by itself: a slot is used only when the user
 picks a model under it. Tokens never appear in URLs, logs, `config.toml`, the bridge or
 job specs. Anthropic does not allow third-party apps to offer claude.ai sign-in, so Claude
-takes an API key only.
+takes an API key only ([providers.md](providers.md)).
 
 ## Rules worth keeping
 
 - **Append-only context.** Inside an epoch, never change bytes already sent. Caches on the
-  server and Anthropic's history checks both depend on it.
-- **No telemetry**, and nothing is sent anywhere the user did not configure.
+  server and Anthropic's history checks both depend on it ([caching.md](caching.md)).
+- **No telemetry**, and nothing is sent anywhere the user did not configure
+  ([privacy.md](privacy.md)).
 - **Keys stay out of config and logs**: environment variables, the OS keychain, or
   `credentials.toml` (mode 0600). `Secret` never prints itself, and tests use
   `MemoryKeyStore`, never the real keychain.
 - **Never spoof another client** or reuse another app's credentials.
-- **Small and frugal**: the terminal-only build must stay lean, and work must not wake the
-  CPU when nothing changes (the TUI redraws only when dirty).
+- **Small and frugal**: the terminal-only build must stay lean, `low` never links egui,
+  and work must not wake the CPU when nothing changes (the TUI redraws only when dirty;
+  the apps draw nothing while idle, [app-perf.md](app-perf.md)).
 
 ## Tests
 
-`cargo test --workspace` runs everything offline. The provider adapters and the Hugging
-Face downloader are tested against small hand-written HTTP servers, and ChatGPT sign-in
-against a fake OpenAI on `127.0.0.1`. The engine and the host are tested with
-`MockProvider`, the TUI renders into ratatui's `TestBackend`, and the egui app's UI is
-driven with `egui_kittest` without a window (`cargo test -p low-app
---no-default-features`). The bridge's message types are checked against recorded
-conversations (`tests/fixtures/bridge`) that the Swift tests replay too.
-`crates/low/tests/cli.rs` runs the built `low` against a temporary `LOW_HOME`.
+`cargo test --workspace` runs everything offline. Each crate keeps its integration tests
+in its own `tests/` folder:
 
-CI also runs clippy with `-D warnings`, rustfmt, the app build on all three systems, the
-Swift build, tests and lint, an MSRV (1.96) check, `cargo deny check` (licences,
-advisories, sources), the release binary sizes, and the Linux package from a debug build.
-The release workflow builds the archives, the Mac disk image and the installers;
-[app.md](app.md) lists them.
+- The provider adapters and the Hugging Face downloader are tested against small
+  hand-written HTTP servers, and ChatGPT sign-in against a fake OpenAI on `127.0.0.1`.
+- The engine and the host are tested with `MockProvider` (`crates/low-core/tests`).
+- The attached-file readers are tested against ordinary and hostile files, in their
+  sandboxed child (`crates/low-attach/tests`).
+- The TUI renders into ratatui's `TestBackend` (`crates/low-tui/tests`).
+- The egui app's UI is driven with `egui_kittest` without a window
+  (`cargo test -p low-app --no-default-features`); `crates/low-app/tests/perf.rs` times a
+  10,000-cell session.
+- The bridge's message types are checked against recorded conversations
+  (`tests/fixtures/bridge`, [bridge-protocol.md](bridge-protocol.md#14-fixtures)), which
+  the Swift tests replay too; a golden test runs a scripted session through the real host
+  and must reproduce them.
+- `tests/fixtures/ui` holds what every interface must agree on: the Settings rows, slash
+  commands, the keyboard chords, words, number formats, the self-test report. `low-view`
+  writes some of them (`LOW_BLESS=1` rewrites them), and the apps' tests read them.
+- `crates/low/tests/cli.rs` runs the built `low` against a temporary `LOW_HOME`.
+- The Swift package's own tests: `scripts/swift.sh test` ([mac-app.md](mac-app.md)).
+- `tests/install/run.sh` runs `install.sh` against a fake release on `127.0.0.1`, under
+  several shells (`run.ps1` does the same for `install.ps1`).
+
+Nothing in the tests reads your own config, sessions or keychain: they run with a
+temporary `LOW_HOME` and `MemoryKeyStore`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | Runs |
+|---|---|
+| `fmt` | `cargo fmt --all --check` |
+| `test` (Linux, macOS, Windows) | clippy with `-D warnings` and `cargo test` for the workspace, then for `low-app` without its window (`--no-default-features`) |
+| `app` (Linux, macOS, Windows) | `low-app` with its window under clippy; a check that `low` does not link egui; on Linux the desktop entry and the `.deb` and AppDir from a debug build; on Windows the installer's files |
+| `swift` (macOS) | the Swift build, tests and `swift format lint`; the Swift integration tests against a built `low`; `cargo xtask bundle-mac --sign -` and the bundle's demo self-test |
+| `sandbox-bwrap`, `sandbox-landlock` (Linux) | the OS sandbox's checks on each Linux mechanism |
+| `install-scripts` (Linux, macOS) | `tests/install/run.sh` |
+| `msrv` | `cargo check` with Rust 1.96 |
+| `deny` | `cargo deny check`: licences, advisories, sources |
+| `size` | the release sizes of `low` and `low-app` |
+
+`.github/workflows/release.yml` runs on a `v*` tag (or by hand): the archives for every
+target, the installers, the Mac disk image, and a draft release with `SHA256SUMS`.
+[app.md](app.md#installing) lists the downloads, and [mac-app.md](mac-app.md#ci-and-releases)
+how the Mac app is signed and notarized.

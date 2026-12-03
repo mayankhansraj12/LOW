@@ -128,6 +128,21 @@ impl Paths {
     }
 }
 
+/// `path` with a leading `~` (alone, or followed by a separator) read as the home folder;
+/// any other path, and `~name`, as it is.
+pub fn expand_home(path: &Path) -> PathBuf {
+    match (path.strip_prefix("~"), std::env::home_dir()) {
+        (Ok(rest), Some(home)) => {
+            if rest.as_os_str().is_empty() {
+                home
+            } else {
+                home.join(rest)
+            }
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +154,34 @@ mod tests {
             .map(|(k, v)| (k.to_string(), PathBuf::from(v)))
             .collect();
         Paths::from_env(|k| map.get(k).cloned(), Some(PathBuf::from("/home/u")))
+    }
+
+    #[test]
+    fn a_leading_tilde_is_the_home_folder() {
+        let home = std::env::home_dir().unwrap();
+        assert_eq!(expand_home(Path::new("~")), home);
+        assert_eq!(
+            expand_home(Path::new("~/models/m.gguf")),
+            home.join("models").join("m.gguf")
+        );
+        for kept in ["models/m.gguf", "~bob/m.gguf", "a/~/m.gguf"] {
+            assert_eq!(expand_home(Path::new(kept)), PathBuf::from(kept));
+        }
+        let cfg = crate::config::parse(
+            "[local]\nserver_binary = \"~/bin/llama-server\"\n\n[[local.models]]\nid = \"m\"\n\
+             path = \"~/models/m.gguf\"\nmmproj = \"~/models/p.gguf\"\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.local.server_binary,
+            Some(home.join("bin").join("llama-server"))
+        );
+        assert_eq!(cfg.local.models[0].path, home.join("models").join("m.gguf"));
+        assert_eq!(
+            cfg.local.models[0].mmproj,
+            Some(home.join("models").join("p.gguf"))
+        );
     }
 
     #[test]

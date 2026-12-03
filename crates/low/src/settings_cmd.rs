@@ -56,10 +56,15 @@ pub enum SettingsCmd {
         json: bool,
     },
     /// The value of one setting in effect here, by its key of config.toml.
-    Get { key: String },
+    Get {
+        /// The setting's key, as `low settings list` shows it (e.g. `context.warn_pct`).
+        key: String,
+    },
     /// Set one setting in config.toml, keeping its comments.
     Set {
+        /// The setting's key, as `low settings list` shows it (e.g. `context.warn_pct`).
         key: String,
+        /// The new value: read as JSON (`60`, `true`, `["a", "b"]`), otherwise as text.
         value: String,
         /// In this project's own file for this computer (`.low/settings.local.toml`).
         #[arg(long)]
@@ -70,6 +75,7 @@ pub enum SettingsCmd {
     },
     /// Take a setting out of config.toml, so its default applies again.
     Unset {
+        /// The setting's key, as `low settings list` shows it (e.g. `context.warn_pct`).
         key: String,
         /// In this project's own file for this computer.
         #[arg(long)]

@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Documentation
-    url: https://github.com/mayankhansraj12/LOW#documentation
-    about: Installing, configuration, local models, providers, permissions and the sandbox.
+  - name: Questions and ideas
+    url: https://github.com/mayankhansraj12/LOW/discussions
+    about: Ask how to do something, share a setup, or talk through an idea before filing it.
+  - name: Documentation and troubleshooting
+    url: https://github.com/mayankhansraj12/LOW/blob/main/docs/README.md
+    about: Installing, providers, local models, configuration, permissions, the sandbox, and fixes for common problems.
   - name: Security vulnerability
     url: https://github.com/mayankhansraj12/LOW/security/advisories/new
     about: Report it privately with "Report a vulnerability", not in a public issue.

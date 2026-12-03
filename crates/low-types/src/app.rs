@@ -152,7 +152,7 @@ impl MotionSetting {
 }
 
 /// When the launch animation plays (ui-spec.md 6.14): `[app] intro` (default `always`,
-/// every cold launch; decision D5) and `[ui] intro` (the terminal's, default `once`).
+/// every cold launch) and `[ui] intro` (the terminal's, also default `always`).
 /// `once` plays it once per LOW minor version, which `<state>/ui.toml` keeps as
 /// `intro_seen` (shared by the terminal and the apps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -425,6 +425,13 @@ pub struct PulledModel {
 
 /// Where usage of a ChatGPT plan is reviewed and managed.
 pub const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
+
+/// LOW's documentation, which Settings › About links to.
+pub const DOCS_URL: &str = "https://github.com/mayankhansraj12/LOW/blob/main/docs/README.md";
+/// LOW's source.
+pub const SOURCE_URL: &str = "https://github.com/mayankhansraj12/LOW";
+/// Where a problem is reported: the issue forms.
+pub const REPORT_URL: &str = "https://github.com/mayankhansraj12/LOW/issues/new/choose";
 
 /// Whether an account-based provider can be used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

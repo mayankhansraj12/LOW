@@ -1964,7 +1964,7 @@ fn the_model_manager_states_are_drawn_to_png() {
 // ---------------------------------------------------------------------------------------
 // "Add a model from Hugging Face" (`low_view::app::hf`)
 
-/// The long Hugging Face link the owner pasted.
+/// A long Hugging Face link, as a user pastes it.
 const LONG_HF_LINK: &str = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/blob/main/Qwen3VL-4B-Instruct-Q4_K_M.gguf";
 
 use low_app::ui::a11y::hf as hf_names;

@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn new_session_with_a_broad_last_project_starts_in_a_scratch_folder() {
-        // The home folder is the most recent project, as in the owner's case.
+        // The home folder is the most recent project, as when an earlier version added it.
         let mut m = model(vec![project("me", Some(Broad::Home)), project("api", None)]);
         let fx = ui(&mut m, UiAction::NewSession(None));
         assert_eq!(fx, [Effect::Scratch], "nothing asked, no session in ~");

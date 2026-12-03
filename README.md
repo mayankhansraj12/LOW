@@ -39,9 +39,9 @@ your ChatGPT plan and any OpenAI-compatible server. It comes as a terminal inter
 all on one engine.
 
 > [!NOTE]
-> **Status: pre-release.** There is no tagged release yet, so the one-line installers
-> and downloads below work from the first release. Until then, [build from
-> source](#build-from-source). Expect breaking changes before 1.0.
+> **Status: early release (0.1).** LOW is usable every day, and it is young: expect
+> breaking changes before 1.0. The [changelog](CHANGELOG.md) says what changed in each
+> release.
 
 ## Why LOW
 
@@ -76,8 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh
 irm https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.ps1 | iex
 ```
 
-Available from the first release. Both install the terminal command `low` for your user,
-with no administrator rights, check it against the release's `SHA256SUMS`, and stop on any
+Both install the terminal command `low` for your user, with no administrator rights, check it against the release's `SHA256SUMS`, and stop on any
 mismatch. Then run `low`. Later, `low update` installs a newer release in place.
 
 <details>
@@ -91,7 +90,7 @@ mismatch. Then run `low`. Later, `low update` installs a newer release in place.
 - The download is the release's terminal-only `low-lite-…` archive for your system,
   including a static build for Alpine and older Linux.
 - `low` is replaced atomically, so there is never a half-written one.
-- Options: `--version v0.2.0`, `--dir DIR`, `--app` (adds the `low-app` desktop app on
+- Options: `--version v0.1.0`, `--dir DIR`, `--app` (adds the `low-app` desktop app on
   macOS and Linux), `--uninstall`. Pass them after `sh -s --`:
 
   ```sh
@@ -104,13 +103,18 @@ Proxies, mirrors and every option: [docs/install.md](docs/install.md).
 
 </details>
 
+**The apps.** Download them from the [latest
+release](https://github.com/mayankhansraj12/LOW/releases/latest): `LOW-<tag>-macos-universal.dmg`
+for macOS 14 and later (open it and drag LOW to Applications), the Windows installer, a
+`.deb` or an AppImage. The table below lists every download.
+
 <details>
-<summary><b>Homebrew (coming soon)</b></summary>
+<summary><b>Homebrew (the tap is not published yet)</b></summary>
 
 <br>
 
-The formula and cask are ready in [`packaging/homebrew`](packaging/homebrew); the tap is
-not published yet. Once it is:
+The formula and cask are ready in [`packaging/homebrew`](packaging/homebrew), and a
+release fills them in; the tap repository is not published yet. Once it is:
 
 ```sh
 brew install mayankhansraj12/low/low                 # the terminal command
@@ -124,7 +128,7 @@ brew install --cask mayankhansraj12/low/low-app      # LOW.app
 
 <br>
 
-Each [release](https://github.com/mayankhansraj12/LOW/releases) will carry:
+Each [release](https://github.com/mayankhansraj12/LOW/releases) carries:
 
 | System | Download |
 |---|---|
@@ -143,13 +147,25 @@ Each [release](https://github.com/mayankhansraj12/LOW/releases) will carry:
 > [docs/mac-app.md](docs/mac-app.md#signed-unsigned-and-what-users-see),
 > [docs/app.md](docs/app.md#installing).
 
-Check a download before you open it:
+Every program in a release is built by the public [release
+workflow](.github/workflows/release.yml) from the tagged commit. Check a download before
+you open it:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing        # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
 </details>
+
+### System requirements
+
+| | Supported |
+|---|---|
+| LOW.app (native Mac app) | macOS 14 Sonoma or later, Apple silicon or Intel |
+| `low-app` (desktop app) | Windows 10 and 11 (x64); Linux x64 and arm64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 and newer); macOS 11 or later |
+| `low` (terminal) | the systems above, plus any x64 Linux through the static musl build |
+| Local models | llama.cpp's `llama-server`, installed separately; LOW sizes the model to your RAM and VRAM |
+| Cloud models | an API key, or a ChatGPT sign-in for the ChatGPT plan ([providers](docs/providers.md)) |
 
 ### Build from source
 
@@ -326,10 +342,16 @@ setting is in [docs/config.md](docs/config.md).
 
 ## Documentation
 
+Start at the [documentation index](docs/README.md), which lists every page.
+
 **Using LOW**
 
 - [Installing and updating](docs/install.md): the install scripts, `low update`, mirrors
   and proxies
+- [Command-line reference](docs/cli.md): every `low` and `low-app` command and option
+- [Providers](docs/providers.md): local models, Claude, OpenAI, the ChatGPT plan and
+  OpenAI-compatible servers
+- [Web search](docs/web-search.md)
 - [The LOW app](docs/app.md) and [the Mac app](docs/mac-app.md)
 - [The terminal interface](docs/tui.md)
 - [Local models](docs/local-models.md): downloading, sizing, running
@@ -342,8 +364,12 @@ setting is in [docs/config.md](docs/config.md).
 - [Key bindings and your own commands](docs/keys.md)
 - [Themes](docs/themes.md)
 - [Checking for updates](docs/updates.md)
+- [Where LOW keeps its files](docs/files.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
-**Safety**
+**Safety and privacy**
+
+- [Privacy](docs/privacy.md): every connection LOW makes, and when
 
 - [Permissions](docs/permissions.md)
 - [The OS sandbox](docs/sandbox.md)
@@ -356,6 +382,7 @@ setting is in [docs/config.md](docs/config.md).
 - [The host protocol](docs/bridge-protocol.md) between the Mac app and `low host`
 - [App performance](docs/app-perf.md)
 - [The UI design](docs/design/ui-spec.md)
+- [Making a release](RELEASING.md)
 
 ## Architecture
 
@@ -400,12 +427,20 @@ and the tests.
 
 ## Roadmap
 
-- The first tagged release, which turns on the one-line installers and `low update`.
 - The Homebrew tap.
 - A signed and notarized Mac app, and a signed Windows installer.
 - An OS sandbox on Windows, and the attachment readers' sandbox on Linux and Windows.
 
 The [changelog](CHANGELOG.md) lists what has landed so far.
+
+## Getting help
+
+- A question, or an idea to talk through: [Discussions](https://github.com/mayankhansraj12/LOW/discussions).
+- Something does not work: [troubleshooting](docs/troubleshooting.md), then
+  [open an issue](https://github.com/mayankhansraj12/LOW/issues/new/choose) with the
+  bug report form.
+- A security problem: please do not open a public issue; [SECURITY.md](SECURITY.md) says
+  how to report it privately.
 
 ## Contributing
 

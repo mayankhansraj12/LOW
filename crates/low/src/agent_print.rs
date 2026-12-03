@@ -358,6 +358,7 @@ pub async fn run(
     Ok(match reason {
         StopReason::Interrupted => ExitCode::from(130),
         StopReason::Other { .. } | StopReason::ContextOverflow => ExitCode::from(1),
+        StopReason::Refusal { .. } => ExitCode::from(3),
         _ if needs_permission > 0 => ExitCode::from(2),
         _ => ExitCode::SUCCESS,
     })

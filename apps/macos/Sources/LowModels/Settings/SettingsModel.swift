@@ -445,6 +445,11 @@ import Observation
         "Notifications are turned off for LOW in the system's settings"
     public static let openNotificationSettings = "Open System Settings"
 
+    /// One of About's links (Documentation, Source, Report a problem), in the browser.
+    public func openLink(_ url: URL) {
+        env.urls.open(url)
+    }
+
     /// The system's notification settings.
     public func openNotificationSettings() {
         guard

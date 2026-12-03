@@ -16,7 +16,6 @@ group OpenAI
 group OpenRouter
   button Test
   button Models
-  button Let OpenRouter models search the web
 button Add a provider…
   button ChatGPT plan
   button Anthropic key

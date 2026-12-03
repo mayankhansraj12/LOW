@@ -33,6 +33,12 @@ files = ["AGENTS.md"]
 fallbacks = "off"
 ```
 
+They may also add MCP servers (`[mcp.servers.<name>]`, never the `[mcp]` caps) and hooks
+(`[[hooks.pre_tool_use]]`, `[[hooks.post_tool_use]]`, `[[hooks.stop]]`). These are
+commands LOW runs, so trust covers them as they were when you gave it
+([below](#commands-a-project-runs)). [mcp.md](mcp.md#project-servers) and
+[hooks.md](hooks.md#where-hooks-come-from) have the details.
+
 A project file may also name the model its new sessions use:
 
 ```toml
@@ -43,10 +49,11 @@ In a trusted folder it wins over `config.toml`'s `default_model` for sessions st
 without a model (a model you choose, or `--model`, still wins over both). In any other
 folder it is ignored, like the rest of the file.
 
-Anything else (`[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, or a misspelt table)
-is an error that names the file and the table, and a trusted folder's sessions do not
-start until it is fixed. Those settings belong to you or to this computer, so they stay in
-`config.toml` ([config.md](config.md)).
+Anything else (`[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, `[sandbox]`,
+`[agents]`, `[secrets]` and the other tables, or a misspelt one) is an error that names the
+file and the table, and a trusted folder's sessions do not start until it is fixed. So is
+a value of the wrong type. Those settings belong to you or to this computer, so they stay
+in `config.toml` ([config.md](config.md)).
 
 ## Which setting wins
 
@@ -60,8 +67,12 @@ From lowest to highest:
 
 The rule lists in `[permissions]` (`allow`, `ask`, `deny` and `add_dirs`) add up across
 all five, and deny still wins over ask, and ask over allow, wherever each rule came from:
-a `deny` in your local file beats an `allow` on the command line. Any other value comes
-from the highest layer that sets it.
+a `deny` in your local file beats an `allow` on the command line. Hooks add up too, in the
+same order. Any other value comes from the highest layer that sets it; a list that is not
+a rule list (`[memory] files`) is replaced, not added to.
+
+A project's `add_dirs` let LOW's edit tools write there, but they never widen the OS
+sandbox: only `config.toml`'s do ([sandbox.md](sandbox.md)).
 
 "This pattern, for this project", when LOW asks for permission, adds the rule to
 `.low/settings.toml` and keeps the file's comments.
@@ -77,27 +88,50 @@ hold are dimmed there. `low settings set KEY VALUE --local` does the same from a
 
 Settings never writes `.low/settings.toml`, the file you share: its rows are shown, and
 `e` opens it in your editor. Neither file is read until you trust the folder, though
-Settings still writes your own.
+Settings still writes your own. [config.md](config.md#settings-and-low-settings) has more
+on `low settings`.
 
 ## Trusting a folder
 
 A folder is **undecided** until you answer. While it is undecided, or after you choose
-"Don't trust", LOW ignores its `.low/settings.toml`, `.low/settings.local.toml` and
-`.low/commands`.
+"Don't trust", LOW ignores its `.low/settings.toml`, `.low/settings.local.toml` (with the
+MCP servers and hooks in them) and `.low/commands`. Its memory files (`LOW.md`, `AGENTS.md`)
+are still read, but their `@path` lines import nothing ([context.md](context.md)).
 
 LOW asks "Trust this folder?" before the first session of an undecided folder that has
 something to trust: either settings file, a `.low/commands` folder, or a `LOW.md` or
-`AGENTS.md` that imports other files with `@path` lines.
+`AGENTS.md` that imports other files with `@path` lines. The question lists each of them,
+and each command the settings would run (`MCP server db: db-mcp --ro`, `stop hook:
+notify-send done`).
 
 - **The app** (both the Mac app and the one for Windows and Linux) shows a dialog before
   the session opens. "Don't trust" is the default and what Esc does. The session opens
   once the answer is saved.
-- **The terminal** asks before the interface starts: `Trust ~/code/website? [y/N]`.
+- **The terminal** asks before the interface starts: `Trust ~/code/website? [y/N]`. It
+  asks only when someone can answer (stdin and stderr are a terminal).
 - **`low -p`** never asks; an undecided folder is not trusted.
 
 Settings › Projects shows each folder's answer with its "Trusted" toggle, and "Not
 decided yet" for a folder that has not been answered. The toggle changes the answer;
 trusting asks first.
+
+## Commands a project runs
+
+MCP servers and hooks in a project's files are commands LOW runs on your computer, so
+trusting a folder approves them as they are at that moment. LOW keeps a digest of them
+with the answer. When they change (a `git pull` adds a server or edits a hook), the
+folder waits for trust again:
+
+- until you answer, the project's servers and hooks are left out; its other settings, and
+  your own servers and hooks, still apply;
+- the next session asks again and lists the commands; the terminal says "This folder's
+  commands for LOW changed since you trusted it", and Settings › MCP servers shows the
+  project's servers as waiting for trust;
+- `low -p` never asks, so changed commands stay unused there.
+
+Answering "Don't trust" (or `N`) then makes the folder untrusted as a whole. A project
+server named like one of yours in `config.toml` is never used; yours is.
+[mcp.md](mcp.md#project-servers) has more.
 
 ## Very broad folders
 
@@ -129,11 +163,10 @@ No chat works in one of these without asking:
   project it would use (the selected session's, or the most recent) is such a folder,
   starts in a new scratch folder under "No project" instead; the new-session view says
   where the chat works and offers "Choose a folder…". A new session in such a project by
-  name (its "New session here"), or such a folder added as a project (Open folder…, a
-  folder dropped on the window, `low app ~`), asks the same question in a dialog. A folder
+  name (its "New session here"), or such a folder added as a project (Add a project…,
+  `low app ~`), asks the same question in a dialog. A folder
   added only for this is removed again unless the answer is Work here. A project that is
-  already listed (an earlier version may have listed your home folder) is kept; the
-  first new chat in it asks.
+  already listed (your home folder, say) is kept; the first new chat in it asks.
 
 Work here is kept in `acks.toml` in the state folder, under `[work_here]`, by the folder's
 full path, and applies to the terminal and both apps:
@@ -153,14 +186,21 @@ point at it.
 ## Where answers are kept
 
 Answers are kept in `trust.toml` in the state folder (`~/.local/state/low/` on macOS and
-Linux, `%LOCALAPPDATA%\low\state\` on Windows), one line per folder, by its full path:
+Linux, `%LOCALAPPDATA%\low\state\` on Windows; [files.md](files.md)), one line per
+folder, by its full path:
 
 ```toml
 [folders]
 "/Users/you/code/website" = true
 "/Users/you/Downloads/someone-elses-repo" = false
+
+[commands]
+"/Users/you/code/website" = "3f1c…"   # a digest of its MCP servers and hooks
 ```
 
 You can edit it by hand; LOW changes only the line of the folder you answer for, and keeps
-your comments. Before this file existed, the "Trusted" toggle was kept in `projects.toml`;
-those folders are copied into `trust.toml` the first time LOW starts without one.
+your comments. A file that does not parse counts as no answers, and LOW never writes over
+it: saving an answer fails with an error until you fix or remove the file.
+
+When there is no `trust.toml` yet, folders that `projects.toml` marks `trusted = true` (an
+older layout) are copied into it.

@@ -345,23 +345,13 @@ pub fn parse(name: &str, text: &str) -> Result<Theme, String> {
     Ok(theme)
 }
 
-/// Load a theme by name: built-in, or `<themes_dir>/<name>.toml`. `NO_COLOR` forces mono.
+/// Load a theme by name: built-in, or `<themes_dir>/<name>.toml`, a plain file name only
+/// (as [`find`]). `NO_COLOR` forces mono.
 pub fn load(themes_dir: &Path, name: &str) -> Result<Theme, String> {
     if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
         return Ok(mono());
     }
-    if let Some(t) = builtin(name) {
-        return Ok(t);
-    }
-    let path = themes_dir.join(format!("{name}.toml"));
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        format!(
-            "unknown theme `{name}` (built-in: {}; custom themes go in {})",
-            BUILTIN.join(", "),
-            themes_dir.display()
-        )
-    })?;
-    parse(name, &text).map_err(|e| format!("{}: {e}", path.display()))
+    find(themes_dir, name)
 }
 
 /// Names of built-in and custom themes.
@@ -421,6 +411,18 @@ pub fn find(themes_dir: &Path, name: &str) -> Result<Theme, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_theme_name_never_leaves_the_themes_folder() {
+        let root = std::env::temp_dir().join(format!("low-theme-escape-{}", std::process::id()));
+        let themes = root.join("themes");
+        std::fs::create_dir_all(&themes).unwrap();
+        std::fs::write(root.join("outside.toml"), "name = \"outside\"\n").unwrap();
+        for name in ["../outside", "..\\outside", ".hidden", "a/b"] {
+            assert!(super::find(&themes, name).is_err(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
     use crate::tokens::Palette;
 
