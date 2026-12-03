@@ -120,6 +120,20 @@ pub trait AllowAll: Send {
     fn confirm(&self) -> Result<(), String>;
 }
 
+/// What the embedder found for a sub-agent whose transcript the user asked to see
+/// ([`TuiSession::take_agent_request`], [`TuiSession::agent_opened`]; ui-spec.md 6.18).
+#[derive(Clone, Debug)]
+pub enum AgentSource {
+    /// It runs: its state now. Its events follow by [`TuiSession::agent_event`].
+    Live(Box<Snapshot>),
+    /// It ended: its conversation, read from its own log.
+    Saved(Box<Snapshot>),
+    /// Queued, or never started: there is nothing to show yet.
+    NotStarted,
+    /// Its log is gone.
+    Missing,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuiExit {
     Quit,
@@ -269,6 +283,38 @@ impl TuiSession {
         } || models;
         self.app.sync_from_settings();
         redraw
+    }
+
+    /// The sub-agent whose transcript the user asked for since this was last called (`t`
+    /// on the Agents screen, Enter on its details), by its `task` call: the embedder finds
+    /// it (`low_core::subagent::watch`, or the host's) and answers with
+    /// [`agent_opened`](Self::agent_opened).
+    ///
+    /// Seam (B-S): nothing asks yet; B-TUI draws the page.
+    pub fn take_agent_request(&mut self) -> Option<String> {
+        None
+    }
+
+    /// What the embedder found for the sub-agent `call`: the page shows it.
+    ///
+    /// Seam (B-S): does nothing yet.
+    pub fn agent_opened(&mut self, call: &str, source: AgentSource) {
+        let _ = (call, source);
+    }
+
+    /// An event of the live sub-agent `call` whose page is open.
+    ///
+    /// Seam (B-S): does nothing yet.
+    pub fn agent_event(&mut self, call: &str, ev: &Event) {
+        let _ = (call, ev);
+    }
+
+    /// The sub-agent's page was closed since this was last called: the embedder stops
+    /// following its events.
+    ///
+    /// Seam (B-S): never yet.
+    pub fn take_agent_closed(&mut self) -> bool {
+        false
     }
 
     /// The oldest thing the settings area asked of the embedder.

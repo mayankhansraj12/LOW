@@ -320,6 +320,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Allow everything's confirmation and "Forget confirmations" (`AllowAll.swift`).
     public let allowAll: AllowAllModel
     public var palette: PaletteModel?
+    /// The sub-agent sheet that is open (ui-spec 6.18): one at a time, a modal like the
+    /// palette. Seam (B-S): nothing opens it yet; B-MACM opens and closes it.
+    public internal(set) var agentSheet: AgentSheetModel?
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting {
         didSet {

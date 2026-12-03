@@ -2,7 +2,8 @@ import Foundation
 
 // Sub-agents on the wire (bridge protocol 9.10; plan-parallel-agents 3.5): a session's
 // sub-agents as `SessionState.agents`, the nodes that changed and the steps of the running
-// turn's sub-agents in `SessionUpdate`, and one sub-agent in full from `session.agent`.
+// turn's sub-agents in `SessionUpdate`, one sub-agent in full from `session.agent`, and its
+// transcript as a view of its own from `session.agent_attach` (7.3).
 
 /// Where a sub-agent is in its life.
 public enum AgentStatus: String, WireEnum {
@@ -385,5 +386,59 @@ public struct AgentDetail: Codable, Hashable, Sendable {
         steps = try c.decode([AgentStep].self, forKey: .steps)
         earlier = try c.decodeIfPresent(Int.self, forKey: .earlier) ?? 0
         missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
+    }
+}
+
+/// A sub-agent's transcript (`session.agent_attach`): a view of its own, addressed by its
+/// own session id. `session.update`, `session.cells`, `session.cell_text` and
+/// `session.detach` work for that id as for a session; it is read-only.
+public struct AgentAttached: Codable, Hashable, Sendable {
+    public var call: String
+    /// The sub-agent's own session id; `nil` when it has not started.
+    public var session: SessionID?
+    /// Its engine runs: `session.update` notifications follow for `state.id`. A finished
+    /// one's view sends none.
+    public var live: Bool
+    /// Its log is gone.
+    public var missing: Bool
+    /// Its state with its last `window` cells, its task the first user cell; `nil` when it
+    /// has not started, or when `missing`.
+    public var state: SessionState?
+
+    public init(
+        call: String, session: SessionID? = nil, live: Bool = false, missing: Bool = false,
+        state: SessionState? = nil
+    ) {
+        self.call = call
+        self.session = session
+        self.live = live
+        self.missing = missing
+        self.state = state
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case call
+        case session
+        case live
+        case missing
+        case state
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        call = try c.decode(String.self, forKey: .call)
+        session = try c.decodeIfPresent(SessionID.self, forKey: .session)
+        live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
+        missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
+        state = try c.decodeIfPresent(SessionState.self, forKey: .state)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(call, forKey: .call)
+        try c.encodeIfPresent(session, forKey: .session)
+        try c.encode(live, forKey: .live)
+        if missing { try c.encode(true, forKey: .missing) }
+        try c.encodeIfPresent(state, forKey: .state)
     }
 }

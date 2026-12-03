@@ -2,7 +2,8 @@
 //! engine's [`low_types::Event::Agent`] and [`low_types::Event::AgentStep`] build, and the
 //! words every interface draws from it: the header's chip ([`chip`]), the status line
 //! ([`status_words`]), a sub-agent's row ([`node_words`]), the Agents tab's rows
-//! ([`tree`]) and its detail ([`detail`]).
+//! ([`tree`]), its detail ([`detail`]), and the sub-agent sheet's head, body and
+//! announcement ([`sheet`], [`sheet_notice`], [`sheet_ended`]; ui-spec.md 6.18).
 //!
 //! `tests/fixtures/ui/agents.json` is the contract between this module and the Mac's port
 //! (`AgentsWordsTests.swift`).
@@ -1034,6 +1035,218 @@ fn step_result(e: &AgentEntry, at: usize) -> Option<String> {
     })
 }
 
+// ---------------------------------------------------------------------------------------
+// The sub-agent sheet (ui-spec.md 6.18)
+
+/// The sheet's chip: where the sub-agent is, in words as well as colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetChip {
+    /// Running: `accent`, `ring_dot`.
+    Live,
+    /// `quiet`, `clock`.
+    Queued,
+    /// One of its requests waits for the user: `warn`, `diamond_filled`.
+    NeedsApproval,
+    /// `quiet`, `check`.
+    Done,
+    /// `quiet`, `cross`.
+    Failed,
+    /// `quiet`, `dash`.
+    Stopped,
+}
+
+impl SheetChip {
+    /// The chip of a sub-agent in `status`.
+    pub fn of(status: AgentStatus) -> SheetChip {
+        match status {
+            AgentStatus::Queued => SheetChip::Queued,
+            AgentStatus::Running => SheetChip::Live,
+            AgentStatus::Waiting => SheetChip::NeedsApproval,
+            AgentStatus::Done => SheetChip::Done,
+            AgentStatus::Failed => SheetChip::Failed,
+            AgentStatus::Stopped => SheetChip::Stopped,
+        }
+    }
+
+    /// Its word: "Live", "Needs approval".
+    pub fn label(self) -> &'static str {
+        match self {
+            SheetChip::Live => words::SHEET_LIVE,
+            SheetChip::Queued => words::SHEET_QUEUED,
+            SheetChip::NeedsApproval => words::SHEET_NEEDS_APPROVAL,
+            SheetChip::Done => words::SHEET_DONE,
+            SheetChip::Failed => words::SHEET_FAILED,
+            SheetChip::Stopped => words::SHEET_STOPPED,
+        }
+    }
+}
+
+/// What one part of the sheet head's second line says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fact {
+    /// "Sub-agent · Turn 6".
+    Turn,
+    /// Its model: "fable-5.2".
+    Model,
+    /// How long it ran: "0:42", once a second only while it is live.
+    Time,
+    /// "12 of 25 steps", "12 steps".
+    Steps,
+    /// "18.2K of 300K tok", "48K tok".
+    Tokens,
+    /// What stopped it, or kept it from starting: "step limit of 25".
+    Reason,
+}
+
+impl Fact {
+    /// Kept below 640 wide (`layout.breakpoint_compact`): the model and the time.
+    pub fn narrow(self) -> bool {
+        matches!(self, Fact::Model | Fact::Time)
+    }
+}
+
+/// The sub-agent sheet's head and its foot's words (ui-spec.md 6.18), as both apps draw
+/// them from the node the parent's updates bring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetHead {
+    /// The status glyph at 12, as the Agents tab draws it.
+    pub glyph: Glyph,
+    /// The task, on one line with an ellipsis; its tooltip is the whole of it.
+    pub title: String,
+    pub chip: SheetChip,
+    /// The second line's parts in order, in `small` `text_muted`, tabular
+    /// ([`SheetHead::line`] joins them).
+    pub facts: Vec<(Fact, String)>,
+    /// The foot's left: while it is live, [`NodeWords::doing`] beside the working
+    /// indicator; once it ended, [`NodeWords::row_details`] beside its glyph.
+    pub foot: String,
+    /// As spoken: the dialog's value, [`NodeWords::value`].
+    pub value: String,
+}
+
+impl SheetHead {
+    /// The second line, its parts joined by " · "; `narrow` (below 640 wide) keeps the
+    /// model and the time.
+    pub fn line(&self, narrow: bool) -> String {
+        self.facts
+            .iter()
+            .filter(|(f, _)| !narrow || f.narrow())
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+/// The sheet's head for `node` at `now_ms` (Unix ms). `model` is the sub-agent's model as
+/// the status line names it (its own session's once attached, else the parent's); `None`
+/// leaves it out.
+pub fn sheet(node: &AgentNode, model: Option<&str>, now_ms: u64) -> SheetHead {
+    let w = node_words(node, now_ms);
+    let mut facts = vec![(Fact::Turn, n_of(words::SHEET_TURN, node.turn))];
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
+        facts.push((Fact::Model, m.to_string()));
+    }
+    if node.started_ms.is_some() {
+        if !w.time.is_empty() {
+            facts.push((Fact::Time, w.time.clone()));
+        }
+        let steps = match (node.steps, node.max_steps.filter(|m| *m > 0)) {
+            (n, Some(m)) => words::fill(
+                words::SHEET_STEPS_OF,
+                &[("n", &n.to_string()), ("m", &m.to_string())],
+            ),
+            (1, None) => words::SHEET_STEP.to_string(),
+            (n, None) => n_of(words::SHEET_STEPS, n),
+        };
+        facts.push((Fact::Steps, steps));
+        let tokens = format::tokens(node.tokens_in);
+        let tokens = match node.max_tokens.filter(|m| *m > 0) {
+            Some(m) => words::fill(
+                words::SHEET_TOKENS_OF,
+                &[("tokens", &tokens), ("m", &format::token_limit(m))],
+            ),
+            None => words::fill(words::SHEET_TOKENS, &[("tokens", &tokens)]),
+        };
+        facts.push((Fact::Tokens, tokens));
+    }
+    if node.status == AgentStatus::Stopped
+        && let Some(why) = node.limit.and_then(limit_words)
+    {
+        facts.push((Fact::Reason, why));
+    }
+    SheetHead {
+        glyph: w.glyph,
+        title: w.title,
+        chip: SheetChip::of(node.status),
+        facts,
+        foot: if node.status.is_live() {
+            w.doing
+        } else {
+            w.row_details
+        },
+        value: w.value,
+    }
+}
+
+/// What the sheet's body says in place of a transcript (6.18's states).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetNotice {
+    /// The glyph above the words, at 20 in `text_disabled`: `clock` while queued.
+    pub glyph: Option<Glyph>,
+    pub title: String,
+    /// The sentence under it; empty when there is none.
+    pub line: String,
+}
+
+/// The sheet's body for `node` when it shows no transcript: queued, never started, or
+/// `missing` (its log is gone, as `session.agent_attach` answered). `None`: the transcript.
+pub fn sheet_notice(node: &AgentNode, missing: bool) -> Option<SheetNotice> {
+    if node.status == AgentStatus::Queued {
+        return Some(SheetNotice {
+            glyph: Some(Glyph::Queued),
+            title: words::SHEET_QUEUED.to_string(),
+            line: words::SHEET_QUEUED_LINE.to_string(),
+        });
+    }
+    if !node.status.is_live() && node.started_ms.is_none() && node.session.is_none() {
+        let why = match node.error.as_deref().map(first_line) {
+            Some(e) if !e.is_empty() => Some(e),
+            _ => node.limit.and_then(limit_words),
+        };
+        return Some(SheetNotice {
+            glyph: None,
+            title: words::SHEET_NOT_STARTED.to_string(),
+            line: why.map(|w| sentence(&w)).unwrap_or_default(),
+        });
+    }
+    missing.then(|| SheetNotice {
+        glyph: None,
+        title: words::SHEET_LOG_GONE.to_string(),
+        line: String::new(),
+    })
+}
+
+/// What is said once when the sub-agent of an open sheet ends: "Sub-agent finished",
+/// "Sub-agent failed", "Sub-agent stopped"; `None` while it is live.
+pub fn sheet_ended(status: AgentStatus) -> Option<&'static str> {
+    match status {
+        AgentStatus::Done => Some(words::SHEET_FINISHED_SAID),
+        AgentStatus::Failed => Some(words::SHEET_FAILED_SAID),
+        AgentStatus::Stopped => Some(words::SHEET_STOPPED_SAID),
+        AgentStatus::Queued | AgentStatus::Running | AgentStatus::Waiting => None,
+    }
+}
+
+/// Words as a sentence: "The turn's token limit of 1M."
+fn sentence(s: &str) -> String {
+    let s = s.trim().trim_end_matches('.');
+    let mut cs = s.chars();
+    match cs.next() {
+        Some(c) => format!("{}{}.", c.to_uppercase(), cs.as_str()),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1069,6 +1282,41 @@ mod tests {
             ChipTone::Failed => "failed",
             ChipTone::Stopped => "stopped",
         }
+    }
+
+    fn sheet_chip_name(c: SheetChip) -> &'static str {
+        match c {
+            SheetChip::Live => "live",
+            SheetChip::Queued => "queued",
+            SheetChip::NeedsApproval => "needs_approval",
+            SheetChip::Done => "done",
+            SheetChip::Failed => "failed",
+            SheetChip::Stopped => "stopped",
+        }
+    }
+
+    fn fact_name(f: Fact) -> &'static str {
+        match f {
+            Fact::Turn => "turn",
+            Fact::Model => "model",
+            Fact::Time => "time",
+            Fact::Steps => "steps",
+            Fact::Tokens => "tokens",
+            Fact::Reason => "reason",
+        }
+    }
+
+    /// A case of `sheets`, as `sheet`, `sheet_notice` and `sheet_ended` say it.
+    fn sheet_words(case: &Value, now: u64) -> Value {
+        let n: AgentNode = serde_json::from_value(case["node"].clone()).unwrap();
+        let h = sheet(&n, case["model"].as_str(), now);
+        let notice = sheet_notice(&n, case["missing"].as_bool().unwrap_or(false))
+            .map(|s| json!({"glyph": s.glyph.map(glyph_name), "title": s.title, "line": s.line}));
+        json!({"glyph": glyph_name(h.glyph), "title": h.title,
+               "chip": sheet_chip_name(h.chip), "chip_label": h.chip.label(),
+               "facts": h.facts.iter().map(|(f, t)| json!([fact_name(*f), t])).collect::<Vec<_>>(),
+               "line": h.line(false), "narrow": h.line(true), "foot": h.foot, "value": h.value,
+               "notice": notice, "ended": sheet_ended(n.status)})
     }
 
     fn kind_name(k: RowKind) -> &'static str {
@@ -1117,10 +1365,14 @@ mod tests {
             let (t, _) = case_tree(case);
             assert!(!t.is_empty());
         }
+        for case in v["sheets"].as_array().unwrap() {
+            let n: AgentNode = serde_json::from_value(case["node"].clone()).unwrap();
+            assert_eq!(case["words"]["title"], json!(n.title));
+        }
     }
 
     /// `tests/fixtures/ui/agents.json`: the chip, the status line, every row of 4.3's node
-    /// table and two trees.
+    /// table, two trees and the sub-agent sheet's states (ui-spec.md 6.18).
     #[test]
     fn agents_json() {
         let v = fixture();
@@ -1167,6 +1419,12 @@ mod tests {
                 .collect();
             if Value::Array(got.clone()) != case["rows"] {
                 wrong.push(format!("tree {}: got {}", case["name"], Value::Array(got)));
+            }
+        }
+        for case in v["sheets"].as_array().unwrap() {
+            let got = sheet_words(case, now);
+            if got != case["words"] {
+                wrong.push(format!("sheet {}: got {got}", case["name"]));
             }
         }
         assert!(

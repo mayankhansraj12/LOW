@@ -343,6 +343,12 @@ methods! {
     /// one its own log read; `missing` when that log is gone. `bad_params` for a call that
     /// is no sub-agent of the session.
     "session.agent" => SessionAgent(AgentQuery) -> AgentDetail;
+    /// A sub-agent's transcript, as a view of its own addressed by its own session id: its
+    /// state with the last `window` cells; `session.update`, `session.cells`,
+    /// `session.cell_text` and `session.detach` then work for that id as for a session,
+    /// read-only. Attaching again replaces the view. `bad_params` for a call that is no
+    /// sub-agent of the session.
+    "session.agent_attach" => SessionAgentAttach(AgentAttach) -> AgentAttached;
 
     /// Files and folders of the session's project for `@` completion.
     "complete.files" => CompleteFiles(FilesQuery) -> FileList;
@@ -956,6 +962,38 @@ pub struct OpParams {
 pub struct AgentQuery {
     pub id: SessionId,
     pub call: String,
+}
+
+/// `session.agent_attach`: a sub-agent of the session, by the parent's `task` call, and how
+/// many of its latest cells to return.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentAttach {
+    /// The parent session.
+    pub id: SessionId,
+    pub call: String,
+    /// As `session.attach`'s (200; 100 in low-memory mode).
+    pub window: u32,
+}
+
+/// A sub-agent's transcript (`session.agent_attach`): its own session's state, live or read
+/// from its log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentAttached {
+    pub call: String,
+    /// The sub-agent's own session id, which the view is addressed by; left out when it has
+    /// not started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+    /// Its engine runs: `session.update` notifications follow for `state.id`. A finished
+    /// one's view sends none.
+    pub live: bool,
+    /// Its log is gone; left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    /// Its state with its last `window` cells: its task is the first user cell, then its
+    /// reasoning, text and tool cells. Left out when it has not started, or when `missing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<SessionState>,
 }
 
 /// One sub-agent in full (`session.agent`). The client applies `agent_steps` on top.

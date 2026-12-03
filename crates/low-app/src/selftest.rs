@@ -1085,6 +1085,7 @@ impl Screens {
                 | Case::Attach
                 | Case::AttachDrop
                 | Case::Agents
+                | Case::AgentSheet
                 | Case::History,
                 0,
             ) => {
@@ -1187,7 +1188,9 @@ impl Screens {
             }
             // A finished batch of three in the first session, the Agents tab open on it
             // and its second sub-agent selected (plan-parallel-agents 6.5).
-            (Case::Agents, 1) => {
+            // Until the sheet lane opens the sub-agent sheet on it, the Agents tab stands in
+            // for its case.
+            (Case::Agents | Case::AgentSheet, 1) => {
                 (shows_first && first_view == ViewMode::Rich).then_some(())?;
                 let view = shell.view(&first)?;
                 if view.state.agents.is_empty() {
@@ -1203,7 +1206,7 @@ impl Screens {
                 shell.dispatch(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Agents)));
                 Some(false)
             }
-            (Case::Agents, _) => {
+            (Case::Agents | Case::AgentSheet, _) => {
                 if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
                     return None;
                 }

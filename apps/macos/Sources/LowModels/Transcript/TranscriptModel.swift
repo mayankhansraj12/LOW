@@ -136,6 +136,12 @@ import Observation
     @ObservationIgnored let session: SessionID
     @ObservationIgnored let client: any LowClient
     @ObservationIgnored let env: AppEnvironment
+    /// A sub-agent's transcript in the sub-agent sheet (ui-spec 6.18), read-only: its rows
+    /// offer no rewind, fork, quote or reference, it draws no approval card and never the
+    /// new-session state, and its pages are fetched by the sub-agent's own session id.
+    ///
+    /// Seam (B-S): the flag alone, set when the model is made; B-MACM gives it its effects.
+    public let isGuest: Bool
     @ObservationIgnored private var throttle = StreamThrottle()
     /// Cells whose growth waits for the next redraw.
     @ObservationIgnored private var waiting: Set<Int> = []
@@ -182,10 +188,16 @@ import Observation
     /// The wait before the next page preloaded (`preloadSoon`).
     @ObservationIgnored private var preloadWait: Task<Void, Never>?
 
-    public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
+    public convenience init(session: SessionID, client: any LowClient, env: AppEnvironment) {
+        self.init(session: session, client: client, env: env, isGuest: false)
+    }
+
+    /// A transcript; `isGuest` for a sub-agent's in the sub-agent sheet.
+    public init(session: SessionID, client: any LowClient, env: AppEnvironment, isGuest: Bool) {
         self.session = session
         self.client = client
         self.env = env
+        self.isGuest = isGuest
         throttle.fps = env.info.lowMemory ? 20 : 30
         link = SessionLink.of(session, env: env)
         link.transcript = self

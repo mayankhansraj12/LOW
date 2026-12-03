@@ -195,6 +195,7 @@ Timeouts are 10 s unless noted. A host that does not implement a method answers
 | `session.seen` | `{id}` | `{}` |
 | `session.diff` | `{id, path}` | `{path, lines}` |
 | `session.agent` | `{id, call}` | `{call, prompt?, steps, earlier, missing}` |
+| `session.agent_attach` | `{id, call, window}` | `{call, session?, live, missing?, state?}` |
 | `complete.files` | `{id, query, limit}` | `{items}` |
 | `complete.refs` | `{id, query, limit}` | `{refs}` |
 | `profiles.list` | `{}` | `{profiles, default}` |
@@ -547,6 +548,30 @@ them. `missing: true` with no steps when its log is gone. `prompt` is the task's
 from the parent's `task` call, left out when not known. `unknown_session`, `not_attached`,
 and `bad_params` for a call that is no sub-agent of the session. The client calls it when
 the user selects or opens a node, then applies `agent_steps` on top (`agents.jsonl`).
+
+**`session.agent_attach`** `{"id":…, "call":"toolu_02", "window":200}` →
+`{"call":"toolu_02","session":"20261202-1412-k3f9aq","live":true,"state":{SessionState}}`:
+a sub-agent's transcript (the sub-agent sheet, ui-spec 6.18), served as a view of its own,
+addressed by the sub-agent's own session id. A running one's view is the host attached to
+its engine; a finished one's is its own log read (`low_core::subagent::saved`).
+
+| Field | |
+|---|---|
+| `session` | The sub-agent's own session id; left out when it has not started. |
+| `live` | Its engine runs: `session.update` notifications follow for `state.id`. |
+| `state` | A `SessionState` of the sub-agent with its last `window` cells: its task is the first user cell, then its reasoning, text and tool cells. Left out when it has not started, or when `missing`. |
+| `missing` | Its log is gone; left out when false. |
+
+From then on the view is addressed by the sub-agent's session id: `session.update` (the
+same rules, at most one every 33 ms, none while the window is hidden), `session.cells`,
+`session.cell_text` and `session.detach` work for it as for a session. Every other session
+method answers `unknown_session` for it: it is read-only, and its requests are answered in
+the parent's chat. When the sub-agent ends, a last update says so (`status.busy` false) and
+the view stays for paging until it is detached; a finished sub-agent's view sends no
+update. Attaching again replaces the view: one sub-agent view of a session exists at a time.
+Detaching or closing the parent detaches it too. The node (status, phase, tokens, limits,
+time) keeps arriving on the parent's updates (section 9.10). Errors: `unknown_session`,
+`not_attached` (the parent), `bad_params` for a call that is no sub-agent of the session.
 
 **`/agents`.** `session.send` with `/agents` answers `{"action":"agents"}`: the app shows
 its Agents tab.
@@ -1527,7 +1552,11 @@ elapsed_ms?}`, `state` one of `running`, `waiting`, `done`, `failed`, `denied`, 
 How a client keeps them: `SessionState.agents` is the whole list; each update's `agents`
 puts the nodes that changed and `agent_steps` the steps; a `truncate` drops the nodes whose
 `cell` is at or past it. A finished sub-agent's steps are not kept in the parent's log:
-`session.agent` reads them from its own (section 7.3). Approvals from several sub-agents
+`session.agent` reads them from its own (section 7.3). A sub-agent's whole transcript is a
+view of its own, by its session id (`session.agent_attach`, section 7.3): the host attaches
+to the child's engine while it runs, one more subscriber of the child as the parent is, and
+reads the child's log once it ended; nothing is forwarded by the parent and nothing costs
+anything while no such view is attached. Approvals from several sub-agents
 queue in `pending` in the order asked, each with `agent` and `call`; an answer that allows
 for the session also answers the other sub-agents' matching requests, which leave
 `pending` in the same update. `session.op` `stop_agent` `{call}` stops one sub-agent; the
@@ -1965,7 +1994,7 @@ may come out of order (`errors.jsonl` shows it).
 | `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
 | `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
-| `agents.jsonl` | Sub-agents (section 9.10), written by hand: an attach reply during a batch of four, node puts through every status, `agent_steps`, approvals from two sub-agents with `agent` and `call` and the queue emptied by one "for this session", `session.op` `stop_agent` on a queued one, `session.agent` for a live, a finished and a missing log and a call that is none, `/agents` answering `agents`, `status` events with `agents`. Not replayed through the host: two sub-agents' events interleave by the clock (`crates/low-bridge/tests/agents.rs` checks what must hold) |
+| `agents.jsonl` | Sub-agents (section 9.10), written by hand: an attach reply during a batch of four, node puts through every status, `agent_steps`, approvals from two sub-agents with `agent` and `call` and the queue emptied by one "for this session", `session.op` `stop_agent` on a queued one, `session.agent` for a live, a finished and a missing log and a call that is none, `/agents` answering `agents`, `status` events with `agents`; `session.agent_attach` for a running sub-agent (`live`), a finished one from its log with `session.cells` and `session.detach` by its id, a missing log, one never started and a call that is none. Not replayed through the host: two sub-agents' events interleave by the clock (`crates/low-bridge/tests/agents.rs` checks what must hold) |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
@@ -2090,6 +2119,7 @@ The JSON is the contract; the type names differ a little per language.
 | the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
 | `{}` | `Empty` | `Empty` |
 | `session.visible`'s params | `SessionVisibleParams` (`ui.visible`'s are `VisibleParams`) | `SessionVisibleParams` |
+| `session.agent_attach` | `AgentAttach`, `AgentAttached` | `AgentAttachParams`, `AgentAttached` |
 | a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |
 | a memory plan | `MemoryPlan` (from `low_types::overview`) | `MemoryParts` |
 | a session's problem, a remedy | `SessionProblem`, `MemoryRemedy` (from `low_types`) | `SessionProblem`, `MemoryRemedy` |

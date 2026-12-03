@@ -474,6 +474,34 @@ impl Action {
     }
 }
 
+/// Keys that act only where focus is and have no action name in `[keys]` (7.1's
+/// sub-agent table), read without modifiers; the terminal's Agents screen takes them in
+/// lower case too. `tests/fixtures/ui/chords.json` holds their spellings, so the macOS app
+/// reads and prints them alike.
+pub mod local {
+    use super::{Chord, Key, Mods};
+
+    const fn key(c: char) -> Chord {
+        Chord::new(Mods::NONE, Key::Char(c))
+    }
+
+    /// The Agents tab with a sub-agent selected: open its transcript in the sub-agent
+    /// sheet (ui-spec.md 6.1.6, 6.18).
+    pub const AGENT_TRANSCRIPT: Chord = key('t');
+    /// The Agents tab with a sub-agent selected, and the sub-agent sheet: stop it.
+    pub const AGENT_STOP: Chord = key('s');
+    /// The same places: show it in the chat.
+    pub const AGENT_CHAT: Chord = key('c');
+    /// The same places: open its log.
+    pub const AGENT_LOG: Chord = key('l');
+    /// The sub-agent sheet: the previous sub-agent of the turn; on an approval card, the
+    /// request before (5.21).
+    pub const PREVIOUS: Chord = key('[');
+    /// The sub-agent sheet: the next sub-agent of the turn; on an approval card, the next
+    /// request.
+    pub const NEXT: Chord = key(']');
+}
+
 /// A chord bound to more than one action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
@@ -948,6 +976,28 @@ mod tests {
             let input = case["input"].as_str().unwrap();
             let got = Chord::parse(input).ok().map(|c| c.to_string());
             assert_eq!(got.as_deref(), case["canonical"].as_str(), "{input:?}");
+        }
+    }
+
+    /// The local keys of 7.1's sub-agent table print as chords do, and no action of the
+    /// keymap has one of them by default.
+    #[test]
+    fn the_local_keys_are_plain_chords_no_action_takes() {
+        use local::*;
+        let keys = [
+            AGENT_TRANSCRIPT,
+            AGENT_STOP,
+            AGENT_CHAT,
+            AGENT_LOG,
+            PREVIOUS,
+            NEXT,
+        ];
+        assert_eq!(wire(&keys), ["t", "s", "c", "l", "[", "]"]);
+        for k in keys {
+            assert_eq!(Chord::parse(&k.to_string().to_uppercase()), Ok(k));
+            for platform in [Platform::Mac, Platform::Other] {
+                assert!(Keymap::new(platform).actions(k).is_empty(), "{k}");
+            }
         }
     }
 

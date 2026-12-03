@@ -9,13 +9,21 @@
 //! order, a [`Throttle`] shared by the batch backs off when the provider limits requests,
 //! and a [`TurnBudget`] holds the turn's sub-agents to their shared limits. This module is
 //! pure logic, tested without an engine.
+//!
+//! A sub-agent's transcript (the plan for seamless history, 5.1) is watched by attaching
+//! to its own engine while it runs ([`Children`], `EngineHandle::attach_agent`) and read
+//! from its own log once it ended ([`saved`]); [`watch`] picks one.
 
 use crate::config::{AgentsConfig, Config};
+use crate::engine::EngineHandle;
 use crate::permissions::Rule;
-use low_types::{AgentLimit, AgentStepState, AgentTrace, ModelRef, ProviderKind};
+use low_types::{
+    AgentLimit, AgentNode, AgentStepState, AgentTrace, Event, ModelRef, ProviderKind, Snapshot,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -440,6 +448,58 @@ pub fn read_trace(log: &Path) -> std::io::Result<AgentTrace> {
         }
     }
     Ok(AgentTrace { steps, earlier: 0 })
+}
+
+// ---------------------------------------------------------------------------------------
+// Watching one sub-agent (the plan for seamless history, 5.1)
+
+/// The live children of one session's engine, by the parent's `task` call: what
+/// [`EngineHandle::attach_agent`] reaches. The engine's handle and the engine share it
+/// (`Extras::children`); the host's front before a session keeps the same one across a
+/// hibernation. A batch puts each child in when it starts and takes the batch's out once
+/// they closed, and a lookup drops a handle whose engine has stopped, so it never keeps a
+/// child alive.
+///
+/// Seam (B-S): nothing is put in yet; B-ENGINE fills it.
+#[derive(Default)]
+pub struct Children {
+    #[allow(dead_code)]
+    live: Mutex<std::collections::HashMap<String, EngineHandle>>,
+}
+
+/// What a sub-agent's transcript is made from ([`watch`]).
+#[derive(Debug)]
+pub enum Watch {
+    /// It runs: its state now (the text streaming included) and its events from then on,
+    /// one more subscriber of the child, as the parent is.
+    Live(Box<Snapshot>, mpsc::UnboundedReceiver<Event>),
+    /// It ended: its conversation, read from its own log ([`saved`]).
+    Saved(Box<Snapshot>),
+    /// Queued, or never started: it has no log yet.
+    NotStarted,
+    /// Its log is gone.
+    Missing,
+}
+
+/// A sub-agent's transcript: [`Watch::Live`] when the engine's child for `node.call`
+/// answers; else [`Watch::Saved`] from `node.log`, read on a blocking thread;
+/// [`Watch::Missing`] when that log is gone; [`Watch::NotStarted`] when the node has no log.
+///
+/// Seam (B-S): answers [`Watch::NotStarted`]; B-ENGINE gives it its body.
+pub async fn watch(engine: &EngineHandle, node: &AgentNode) -> Watch {
+    let _ = (engine, node);
+    Watch::NotStarted
+}
+
+/// A finished sub-agent's conversation from its own log (`session::load`), as a snapshot
+/// that is not busy: its session info, items, model and stats; everything else empty.
+///
+/// Seam (B-S): answers [`std::io::ErrorKind::Unsupported`]; B-ENGINE reads the log.
+pub fn saved(log: &Path) -> std::io::Result<Snapshot> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!("{}: a sub-agent's log is not read yet", log.display()),
+    ))
 }
 
 /// The notice when one step asked for more sub-agents than start from one step:

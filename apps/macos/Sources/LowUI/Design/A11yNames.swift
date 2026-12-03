@@ -363,6 +363,16 @@ public enum A11y {
     public static let openLog = "Open log"
     /// The approval card's queue badge.
     public static let nextRequest = "Next request"
+    /// What opens the sub-agent sheet (ui-spec 6.18): the Agents tab's foot, a sub-agent
+    /// line's menu, the report card's foot.
+    public static let openTranscript = "Open transcript"
+    /// The sub-agent sheet's transcript (a list); the sheet is a dialog named
+    /// `subAgentTemplate`.
+    public static let subAgentConversation = "Sub-agent conversation"
+    /// The sub-agent sheet's head: the turn's previous and next sub-agent, and its close.
+    public static let previousSubAgent = "Previous sub-agent"
+    public static let nextSubAgent = "Next sub-agent"
+    public static let closeSubAgentTranscript = "Close sub-agent transcript"
 
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
@@ -398,7 +408,8 @@ public enum A11y {
         moreImagesTemplate, moreFilesTemplate, needsAChoiceTemplate, previewOfTemplate, previous,
         next, openInTheDefaultApp, closePreview, filesInContext, fileRowTemplate,
         filePageTemplate, subAgents, agents, subAgentTemplate, nSubAgentsTemplate, turnTemplate,
-        stopThisSubAgent, showInChat, showInAgents, openLog, nextRequest,
+        stopThisSubAgent, showInChat, showInAgents, openLog, nextRequest, openTranscript,
+        subAgentConversation, previousSubAgent, nextSubAgent, closeSubAgentTranscript,
     ]
 
     /// A project row: "api-server, project".

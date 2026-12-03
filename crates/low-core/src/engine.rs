@@ -178,6 +178,10 @@ pub struct Extras {
     /// The host's attached-files store ([`crate::host::Host::files`]); `None`: the engine
     /// opens one under `EngineConfig.paths`.
     pub files: Option<Arc<crate::attach::Store>>,
+    /// The registry of this session's live sub-agents that its handle reaches
+    /// ([`EngineHandle::attach_agent`]); `None`: [`spawn_with`] makes one. The host passes
+    /// the session's own, so its front keeps reaching them across a hibernation.
+    pub children: Option<Arc<crate::subagent::Children>>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -196,6 +200,8 @@ pub(crate) type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver
 pub struct EngineHandle {
     ops: mpsc::UnboundedSender<Op>,
     attach: mpsc::UnboundedSender<AttachReply>,
+    /// The session's live sub-agents, shared with its engine (`Extras::children`).
+    children: Arc<crate::subagent::Children>,
 }
 
 impl EngineHandle {
@@ -210,13 +216,40 @@ impl EngineHandle {
         rx.await.ok()
     }
 
-    /// A handle whose ops and attaches go to these channels: the host puts one in front of
-    /// an engine it may stop and start again (hibernation).
+    /// The live sub-agent of this session's `task` call `call`: its own [`attach`], a
+    /// snapshot of the child (the text streaming now included) and its events from then
+    /// on. `None` when no child of that call runs: queued, never started, ended, or no such
+    /// call.
+    ///
+    /// Seam (B-S): answers `None`; B-ENGINE puts the children in the registry.
+    ///
+    /// [`attach`]: Self::attach
+    pub async fn attach_agent(
+        &self,
+        call: &str,
+    ) -> Option<(Snapshot, mpsc::UnboundedReceiver<Event>)> {
+        let _ = (&self.children, call);
+        None
+    }
+
+    /// A handle whose ops and attaches go to these channels, and whose sub-agents are
+    /// `children`: the host puts one in front of an engine it may stop and start again
+    /// (hibernation).
     pub(crate) fn from_channels(
         ops: mpsc::UnboundedSender<Op>,
         attach: mpsc::UnboundedSender<AttachReply>,
+        children: Arc<crate::subagent::Children>,
     ) -> EngineHandle {
-        EngineHandle { ops, attach }
+        EngineHandle {
+            ops,
+            attach,
+            children,
+        }
+    }
+
+    /// The registry of this session's live sub-agents, for the host's front.
+    pub(crate) fn children(&self) -> Arc<crate::subagent::Children> {
+        self.children.clone()
     }
 
     /// Wait until the engine has stopped (and so released its session's lock).
@@ -833,15 +866,18 @@ pub fn spawn(cfg: EngineConfig) -> EngineHandle {
     spawn_with(cfg, Extras::default())
 }
 
-/// [`spawn`], with what a host gives beyond the config.
-pub fn spawn_with(cfg: EngineConfig, extras: Extras) -> EngineHandle {
+/// [`spawn`], with what a host gives beyond the config. The handle and the engine share
+/// `extras.children`, or a new registry when it is `None`.
+pub fn spawn_with(cfg: EngineConfig, mut extras: Extras) -> EngineHandle {
     let (ops_tx, ops_rx) = mpsc::unbounded_channel();
     let (att_tx, att_rx) = mpsc::unbounded_channel();
+    let children = extras.children.get_or_insert_with(Default::default).clone();
     let engine = Engine::new(cfg, extras, ops_rx, att_rx);
     tokio::spawn(engine.run());
     EngineHandle {
         ops: ops_tx,
         attach: att_tx,
+        children,
     }
 }
 
@@ -5839,6 +5875,8 @@ impl Engine {
             }),
             // Its records go where this session's go.
             usage: Some(self.usage.clone()),
+            // A sub-agent starts none of its own (one level deep).
+            children: None,
         };
         let child = spawn_with(self.child_config(), extras);
         let Some((snap, mut events)) = child.attach().await else {

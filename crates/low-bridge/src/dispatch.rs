@@ -995,6 +995,8 @@ fn lane_of(req: &Request) -> Option<SessionId> {
         R::SessionCellText(p) => &p.id,
         R::SessionSend(p) => &p.id,
         R::SessionOp(p) => &p.id,
+        // In the parent's lane, so it keeps its order with the parent's detach and close.
+        R::SessionAgentAttach(p) => &p.id,
         R::TermOpen(p) | R::TermResize(p) => &p.id,
         R::TermInput(p) => &p.id,
         _ => return None,
@@ -1042,6 +1044,9 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionOp(p) => ctx.op(p),
         R::SessionSeen(p) => ctx.seen(&p.id),
         R::SessionAgent(q) => ctx.agent(q).await,
+        // Seam (B-S): the host serves sub-agent views in B-HOST (the plan for the sub-agent
+        // sheet, 5.2).
+        R::SessionAgentAttach(_) => Reply::err(RpcError::unsupported(req.method())),
         R::CompleteFiles(q) => ctx.complete(q).await,
 
         R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {
@@ -1252,6 +1257,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lane_of(&visible), Some(SessionId("s".into())));
+        // A sub-agent's view is attached in its parent's lane.
+        let agent = Request::parse(
+            "session.agent_attach",
+            Some(serde_json::json!({"id": "s", "call": "toolu_02", "window": 200})),
+        )
+        .unwrap();
+        assert_eq!(lane_of(&agent), Some(SessionId("s".into())));
         let diff = Request::parse(
             "session.diff",
             Some(serde_json::json!({"id": "s", "path": "a"})),

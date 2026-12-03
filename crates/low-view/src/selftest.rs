@@ -96,6 +96,11 @@ pub enum Case {
     /// (the plan for parallel sub-agents, 6.5): two idle seconds draw no frame. Until the
     /// Agents tab is drawn (PA-EGUI2, PA-MACU), the workspace stands in.
     Agents,
+    /// The sub-agent sheet (ui-spec.md 6.18) open on a finished sub-agent of the Agents
+    /// tab's batch, its transcript read from its log: two idle seconds draw nothing (the
+    /// plan for seamless history, 7). Until the sheet is drawn (B-EGUI, B-MACU), the Agents
+    /// tab stands in.
+    AgentSheet,
     /// A long session (at least 5,000 cells) shown at its end and scrolled to its first
     /// cell by input, then back to the latest (the plan for seamless history, 7). It
     /// reports the `history_` fields of [`Report`]. Until the history lanes land, the
@@ -105,7 +110,7 @@ pub enum Case {
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 13] = [
+    pub const ALL: [Case; 14] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
@@ -118,6 +123,7 @@ impl Case {
         Case::Attach,
         Case::AttachDrop,
         Case::Agents,
+        Case::AgentSheet,
         Case::History,
     ];
 
@@ -136,6 +142,7 @@ impl Case {
             Case::Attach => "attach",
             Case::AttachDrop => "attach_drop",
             Case::Agents => "agents",
+            Case::AgentSheet => "agent_sheet",
             Case::History => "history",
         }
     }
@@ -159,6 +166,7 @@ impl Case {
             Case::Attach => "a tray of three files and a sent message's gallery",
             Case::AttachDrop => "the chat area after a drag of files entered and left",
             Case::Agents => "the Agents tab on a finished batch, a sub-agent selected",
+            Case::AgentSheet => "the sub-agent sheet on a finished sub-agent's transcript",
             Case::History => "a long session scrolled from its end to its first cell and back",
         }
     }

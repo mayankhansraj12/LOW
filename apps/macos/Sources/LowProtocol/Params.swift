@@ -122,6 +122,22 @@ public struct AttachParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `session.agent_attach`: a sub-agent of the session `id`, by its `task` call, and how
+/// many of its latest cells to return.
+public struct AgentAttachParams: Codable, Hashable, Sendable {
+    /// The parent session.
+    public var id: SessionID
+    public var call: String
+    /// As `session.attach`'s (200; 100 in low-memory mode).
+    public var window: Int
+
+    public init(id: SessionID, call: String, window: Int) {
+        self.id = id
+        self.call = call
+        self.window = window
+    }
+}
+
 /// `session.visible`: whether an attached session is shown or parked.
 public struct SessionVisibleParams: Codable, Hashable, Sendable {
     public var id: SessionID

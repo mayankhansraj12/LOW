@@ -2288,6 +2288,9 @@ impl Host {
         let (ctl_tx, ctl) = mpsc::unbounded_channel();
         let (tx, rx) = mpsc::unbounded_channel();
         pipe(first, tx.clone());
+        // Its sub-agents are the engine's. Seam (B-S): B-ENGINE keeps one registry for the
+        // session across hibernations (`Slot`, `Extras::children`).
+        let children = real.children();
         let front = Front {
             host: Arc::downgrade(&self.inner),
             id,
@@ -2297,7 +2300,11 @@ impl Host {
             problem: None,
         };
         tokio::spawn(front.run(ops, attaches, ctl));
-        (EngineHandle::from_channels(ops_tx, att_tx), ctl_tx, rx)
+        (
+            EngineHandle::from_channels(ops_tx, att_tx, children),
+            ctl_tx,
+            rx,
+        )
     }
 
     /// The log of an open session, when it can be started again from it: it exists and no
