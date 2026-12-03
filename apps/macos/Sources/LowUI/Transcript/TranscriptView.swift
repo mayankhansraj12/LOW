@@ -116,9 +116,9 @@ public struct TranscriptView: View {
     var rebaseLongest = ScrollTracker.rebaseLongestTime
     /// Counts the rebase's still periods, so a timer finds out whether it is the last one.
     var quietSerial = 0
-    /// Scrolls a row (or the end, `TranscriptScroll.endID`) into view by the scroll view's
-    /// own means, so that a row the layout lost is laid out again.
-    var reveal: (@MainActor (_ id: Int, _ anchor: UnitPoint) -> Void)?
+    /// Where the view was when its screen was hidden (a kept session left), until it is
+    /// shown again.
+    var hiddenAt: Place?
     /// The top sentinel is laid out: while it stays, each page is followed by another.
     var sentinelShown = false
     /// Puts the view's top at an offset where no scroll view was found: macOS 15's
@@ -400,6 +400,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     @FocusState private var focused: Bool
     @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.transcriptProbe) private var probe
+    /// False while the screen is a kept one, hidden (`KeptScreens`).
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -444,6 +446,15 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             .onChange(of: model.staged) {
                 tracker.stageWaits = true
                 commitStaged()
+            }
+            // A kept screen is hidden by disabling it (L-04): shown again, it is where it
+            // was left, whatever laid it out meanwhile (7.8).
+            .onChange(of: enabled) { _, shown in
+                if shown {
+                    tracker.screenShown(following: model.follow.following)
+                } else {
+                    tracker.screenHidden()
+                }
             }
             // The user scrolled up: a follow glide in flight stops where the view is.
             .onChange(of: model.follow.following) { _, following in
@@ -497,14 +508,12 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 tracker.placer = place
                 tracker.probe = probe
                 tracker.rebaseEnded = { measured(proxy) }
-                tracker.reveal = { id, anchor in proxy.scrollTo(id, anchor: anchor) }
                 // Pages wait for this view to put them in (plan 3.3).
                 model.commitsThroughView = true
                 if !model.follow.following { model.jumpToLatest() }
             }
             .onDisappear {
                 tracker.rebaseEnded = nil
-                tracker.reveal = nil
                 tracker.cancelRebase()
                 tracker.stageWaits = false
                 // With no view, pages go in at once, and one that waits goes in now.
