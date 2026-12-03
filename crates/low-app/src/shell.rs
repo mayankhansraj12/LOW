@@ -890,6 +890,8 @@ impl Shell {
         self.update_visibility();
     }
 
+    /// A session finished opening: its view, on the state built off this thread
+    /// (`Executor::open`); nothing here replays the snapshot.
     fn opened(&mut self, v: OpenedView, ctx: &egui::Context) {
         let OpenedView {
             request,
@@ -897,7 +899,7 @@ impl Shell {
             project,
             model,
             engine,
-            snapshot,
+            state,
             events,
         } = v;
         let plan = self.on_plan(&model);
@@ -916,8 +918,9 @@ impl Shell {
             return;
         }
         let o = &self.options;
-        let mut ui = SessionUi::new(
-            &snapshot,
+        let cwd = std::path::PathBuf::from(&state.session.cwd);
+        let mut ui = SessionUi::with_state(
+            state,
             Box::new(engine.clone()),
             GuiOptions {
                 theme: self.theme.clone(),
@@ -935,10 +938,9 @@ impl Shell {
         // Tool steps, wide transcript and wrap code, as Settings › Appearance has them.
         ui.set_transcript_settings(transcript_settings(&self.exec.host().config().app));
         // The user's own commands, and the folder's when it is trusted.
-        let cwd = std::path::Path::new(&snapshot.session.cwd);
         ui.set_commands(low_core::commands::for_folder(
             self.exec.host().paths(),
-            cwd,
+            &cwd,
         ));
         // The palette lists them too, after the built-in ones.
         let commands = ui
@@ -1064,6 +1066,12 @@ impl Shell {
                 Effect::Close(id) => {
                     self.views.remove(&id);
                     self.exec.run(Effect::Close(id), ctx)
+                }
+                // The view's state is built with the user's reasoning setting, off this
+                // thread.
+                Effect::Open(request) => {
+                    self.exec.open(request, self.options.prefs.show_thinking);
+                    None
                 }
                 Effect::Request(r) => {
                     self.request(r, ctx);

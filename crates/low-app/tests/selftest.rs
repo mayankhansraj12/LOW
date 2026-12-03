@@ -3,13 +3,16 @@
 //! sessions talk to the self-test's scripted model on 127.0.0.1. Once settled, none of
 //! them asks for a frame within the idle window; the background case's only wake-ups are
 //! the inbox's (the background session's state changes). In low-memory mode the palette
-//! and a toast cast no shadow. Run with `cargo test -p low-app --no-default-features`.
+//! and a toast cast no shadow. The history case scrolls a long session to its first cell
+//! and back. A session opens with its view's state built off the UI thread. Run with
+//! `cargo test -p low-app --no-default-features`.
 //!
 //! The window itself, its frames and timings are the self-test's; only the lead runs it.
 
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use low_app::bus::{Inbound, OpenedView};
 use low_app::selftest::{self, Pace, Screens};
 use low_app::setup::Setup;
 use low_app::ui::theme;
@@ -19,10 +22,10 @@ use low_core::host::{Host, HostConfig};
 use low_core::models::Machine;
 use low_core::secrets::Keys;
 use low_core::wiring::{ModelRequest, Target};
-use low_types::{AppEvent, Level, ProjectId};
+use low_types::{AppEvent, Level, OpenSession, ProjectId};
 use low_view::app::{AppAction, AppModel, PaletteAction, SavedState, UiAction};
-use low_view::selftest::{Case, IDLE_WINDOW_SECS};
-use low_view::{CellKind, Phase};
+use low_view::selftest::{Case, HISTORY_DRIFT_MAX_PT, IDLE_WINDOW_SECS, Report};
+use low_view::{AppState, CellKind, Phase};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -456,4 +459,116 @@ fn motion_frames_lay_out_streamed_text_and_reading_no_more_often() {
         "frames between layouts reuse the text: {stream_frames} frames, {} layouts",
         layouts.len()
     );
+}
+
+/// The history case (the plan for seamless history, 6.1): a session of its own holds the
+/// long session, scrolled up a step a frame to its first cell, then back to the latest.
+/// The row at the top moves with each step and no more as rows above are first laid out,
+/// no frame shows a gap (every cell is in the scroll range), and the screen then asks for
+/// nothing.
+#[test]
+fn the_history_case_scrolls_a_long_session_to_its_first_cell_and_back() {
+    let (env, mut h) = start("history");
+    let mut screens = first_turn(&env, &mut h);
+    screens.history = Some(Arc::new(low_view::fixtures::long_session(60)));
+    put_up(&mut h, &mut screens, Case::History);
+    let run = screens.history_run.clone();
+    assert_eq!(run.problem, None);
+    assert_eq!(run.cells, 420);
+    assert!(run.reached_top, "the first cell was reached");
+    assert!(
+        run.frame_ms.len() > 10,
+        "{} frames scrolled",
+        run.frame_ms.len()
+    );
+    assert!(
+        run.drift_pt <= HISTORY_DRIFT_MAX_PT,
+        "the row at the top moved {} pt beyond the scroll",
+        run.drift_pt
+    );
+    let id = run.session.clone().unwrap();
+    assert_ne!(Some(&id), screens.first.as_ref());
+    assert_eq!(h.state().shell.model().active, Some(id.clone()));
+    let view = h.state_mut().shell.view(&id).unwrap();
+    assert!(view.transcript().follow().following(), "back at the latest");
+    assert!(view.transcript().stats().rows > 0);
+    let asked = causes(&mut h, |_| false);
+    assert!(asked.is_empty(), "history: frames asked for by {asked:?}");
+    // The report's fields.
+    let mut r = Report::default();
+    run.report(&mut r);
+    assert_eq!(r.history_cells, Some(420));
+    assert_eq!(r.history_gap_frames, Some(0));
+    assert!(
+        r.history_drift_pt
+            .is_some_and(|d| d <= HISTORY_DRIFT_MAX_PT)
+    );
+    assert!(r.history_hitch_ms.is_some() && r.history_page_ms_p95.is_some());
+    assert_eq!(r.history_cuts_main, None);
+    // A case after it is put up on the first session again.
+    put_up(&mut h, &mut screens, Case::Workspace);
+    assert_eq!(h.state().shell.model().active, screens.first);
+}
+
+/// Without a long session to scroll, the history case says so.
+#[test]
+fn the_history_case_without_a_long_session_says_so() {
+    let (env, mut h) = start("history-none");
+    let mut screens = first_turn(&env, &mut h);
+    put_up(&mut h, &mut screens, Case::History);
+    assert!(screens.history_run.problem.is_some());
+    let mut r = Report::default();
+    screens.history_run.report(&mut r);
+    assert_eq!(r.history_cells, None);
+}
+
+/// A session's view is made from the state the open built off the UI thread
+/// (`Executor::open`, `OpenedView`): the shell does not replay the snapshot again.
+#[test]
+fn an_opened_session_arrives_with_its_state_built() {
+    let (env, mut h) = start("opened");
+    h.run_ok();
+    // A session opened as `Executor::open` opens one, its state built here with a mark
+    // the engine's snapshot does not have.
+    let request = OpenSession::New {
+        profile: None,
+        project: env.project.clone(),
+        model: None,
+    };
+    let handle = env.rt.block_on(env.host.open(request.clone())).unwrap();
+    let (snapshot, events) = env.rt.block_on(handle.engine.attach()).unwrap();
+    let mut state = AppState::new(&snapshot, false);
+    state.note(Level::Info, "built off the UI thread");
+    let id = handle.id.clone();
+    // The user starts a session; the one opened above answers first (the shell's own
+    // open, still on its way, is closed when it arrives).
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(
+            env.project.clone(),
+        ))));
+    h.state()
+        .shell
+        .bus()
+        .send(Inbound::Opened(Box::new(OpenedView {
+            request,
+            id: id.clone(),
+            project: handle.project,
+            model: handle.model,
+            engine: handle.engine,
+            state,
+            events,
+        })));
+    until(&mut h, "the view", Duration::from_secs(20), |s| {
+        s.view(&id).is_some()
+    });
+    let view = h.state_mut().shell.view(&id).unwrap();
+    assert!(
+        view.state
+            .cells
+            .iter()
+            .any(|c| c.text == "built off the UI thread"),
+        "the view is the state that arrived"
+    );
+    assert_eq!(h.state().shell.model().active, Some(id));
 }
