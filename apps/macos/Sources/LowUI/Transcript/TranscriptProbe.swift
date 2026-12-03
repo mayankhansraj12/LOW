@@ -35,6 +35,9 @@ import SwiftUI
     public private(set) var madeBy: [ObjectIdentifier: Set<Int>] = [:]
     /// The tops of the rows laid out, in the column, by transcript and row id.
     public private(set) var topsBy: [ObjectIdentifier: [Int: CGFloat]] = [:]
+    /// The last top each row reported, laid out or not: a row laid out again where it was
+    /// reports none.
+    private var lastTopBy: [ObjectIdentifier: [Int: CGFloat]] = [:]
     /// Pages and trims the view put in keeping the place read, since `restart`.
     public private(set) var rebases = 0
 
@@ -93,6 +96,14 @@ import SwiftUI
 
     func top(_ row: Int, _ top: CGFloat, in transcript: ObjectIdentifier) {
         topsBy[transcript, default: [:]][row] = top
+        lastTopBy[transcript, default: [:]][row] = top
+    }
+
+    func topShown(_ row: Int, in transcript: ObjectIdentifier) {
+        guard topsBy[transcript]?[row] == nil, let top = lastTopBy[transcript]?[row] else {
+            return
+        }
+        topsBy[transcript, default: [:]][row] = top
     }
 
     func topGone(_ row: Int, in transcript: ObjectIdentifier) {
@@ -100,13 +111,25 @@ import SwiftUI
         if topsBy[transcript]?.isEmpty == true { topsBy[transcript] = nil }
     }
 
-    func rebaseBegan(rows: Int, offset: Double) {
+    func rebaseBegan() {
         rebases += 1
-        note("rebase: \(rows) rows remembered, the view's top at \(offset)")
     }
 
     func rebaseNote(_ text: String) {
-        note("rebase: " + text)
+        note(text)
+    }
+
+    /// The rows laid out in the transcript measured last, by id, with where each is in the
+    /// view, top first: what a test prints when a row is not where it should be.
+    public func laidOut() -> String {
+        guard let sampled, let sample else { return "nothing measured" }
+        let rows = (topsBy[sampled] ?? [:]).keys.sorted()
+            .compactMap { id in viewTop(of: id).map { (id, $0) } }
+            .sorted { $0.1 < $1.1 }
+        let shown = rows.map { "\($0.0)@\(Int($0.1.rounded()))" }
+        return "the view's top at \(sample.offset), \(sample.distanceFromEnd) from the end, "
+            + "content \(sample.contentHeight); \(rows.count) rows: "
+            + shown.joined(separator: " ")
     }
 
     private func note(_ line: String) {

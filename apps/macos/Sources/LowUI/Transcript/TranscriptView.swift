@@ -96,11 +96,13 @@ public struct TranscriptView: View {
     /// 14's way places the view at the end through it, and a page's rebase places it
     /// through it on both ways.
     weak var scrollView: NSScrollView?
-    /// The tops of the rows laid out, by row id, in the column (`TranscriptColumn.space`):
-    /// they change when something above a row changes height, never as the view scrolls.
+    /// The last top each row reported, by row id, in the column (`TranscriptColumn.space`):
+    /// it changes when something above a row changes height, never as the view scrolls.
     var tops: [Int: CGFloat] = [:]
-    /// A page or trim is going in (`TranscriptAnchor.swift`): samples are stored and do
-    /// nothing else until it is over.
+    /// The rows laid out now.
+    var shown: Set<Int> = []
+    /// A page or trim is going in (`TranscriptAnchor.swift`): the place read is held, and
+    /// samples reach the follow machine only as `rebased`, until it is over.
     var rebase: Rebase?
     /// The sample after a rebase goes to the model as `rebased`.
     var rebasedNext = false
@@ -108,9 +110,15 @@ public struct TranscriptView: View {
     var stageWaits = false
     /// Counts rebases, so a fallback finds out whether its rebase is still the one running.
     var rebaseSerial = 0
-    /// How long a rebase waits for a remembered row before it ends anyway:
-    /// `rebaseTimeout`, longer in a test that needs it to.
-    var rebaseWait = ScrollTracker.rebaseTimeout
+    /// How long the layout must be still before a rebase ends, and how long one may last:
+    /// `rebaseQuietTime` and `rebaseLongestTime`, other in a test that needs them to be.
+    var rebaseQuiet = ScrollTracker.rebaseQuietTime
+    var rebaseLongest = ScrollTracker.rebaseLongestTime
+    /// Counts the rebase's still periods, so a timer finds out whether it is the last one.
+    var quietSerial = 0
+    /// Scrolls a row (or the end, `TranscriptScroll.endID`) into view by the scroll view's
+    /// own means, so that a row the layout lost is laid out again.
+    var reveal: (@MainActor (_ id: Int, _ anchor: UnitPoint) -> Void)?
     /// The top sentinel is laid out: while it stays, each page is followed by another.
     var sentinelShown = false
     /// Puts the view's top at an offset where no scroll view was found: macOS 15's
@@ -485,12 +493,14 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 tracker.placer = place
                 tracker.probe = probe
                 tracker.rebaseEnded = { measured(proxy) }
+                tracker.reveal = { id, anchor in proxy.scrollTo(id, anchor: anchor) }
                 // Pages wait for this view to put them in (plan 3.3).
                 model.commitsThroughView = true
                 if !model.follow.following { model.jumpToLatest() }
             }
             .onDisappear {
                 tracker.rebaseEnded = nil
+                tracker.reveal = nil
                 tracker.cancelRebase()
                 tracker.stageWaits = false
                 // With no view, pages go in at once, and one that waits goes in now.
@@ -518,13 +528,14 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
 
     /// A page or trim waits: in it goes now, unless a jump or a follow glide is in flight
     /// (the sample that lands it comes back here) or another is going in. The tracker
-    /// remembers the place read first (`beginRebase`).
+    /// remembers the place read first (`beginRebase`): the rows where they are, or the end
+    /// while the view follows it.
     private func commitStaged() {
         guard tracker.stageWaits, tracker.rebase == nil, !tracker.jumping,
             tracker.followTarget == nil
         else { return }
         tracker.stageWaits = false
-        tracker.beginRebase()
+        tracker.beginRebase(following: model.follow.following)
         if model.commitStaged() == 0 { tracker.cancelRebase() }
     }
 
@@ -537,28 +548,47 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
 
     /// A new sample: the model tells the user's scrolling from the scroll view's own, and
     /// while it follows, the end is kept in view: by the follow glide where there is one,
-    /// else at once. A jump's glide ends at the end, or when the passes run out. Around a
-    /// page or trim the samples wait for the rebase, and the first after it is `rebased`.
+    /// else at once. A jump's glide ends at the end, or when the passes run out. While a
+    /// page or trim goes in, and once after, samples are `rebased`.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
         probe?.measured(sample, in: ObjectIdentifier(model))
-        // While a page or trim goes in, samples are stored and nothing else happens: no
-        // event to the follow machine, no glide, no pass.
-        if tracker.rebase != nil, !tracker.rebaseSampled(sample) { return }
-        if tracker.rebasedNext {
-            // The view kept the place read across it: the geometry is replaced, and it is
-            // neither a scroll nor growth (a page never stops or resumes following).
-            tracker.rebasedNext = false
+        if tracker.rebase != nil {
+            // The tracker holds the place read (the end, while following); the follow
+            // machine takes the geometry and nothing else: no scroll, no growth, no glide.
+            tracker.rebaseSampled(sample)
             tracker.sampledViewport = sample.viewHeight
-            _ = tracker.byApp(sample)
             model.sampled(sample, rebased: true)
             probe?.traced(sample, placed: false, following: model.follow.following, rebased: true)
-            // The sentinel still laid out: the next page now.
-            if tracker.sentinelShown, model.hasEarlier { model.topReached() }
-            commitStaged()
+            return
+        }
+        if tracker.rebasedNext {
+            rebased(sample, proxy)
             return
         }
         measuredOrdinary(sample, proxy)
+        commitStaged()
+    }
+
+    /// The first sample after a page or trim went in: the geometry is replaced, and it is
+    /// neither a scroll nor growth (a page never stops or resumes following). The scroll
+    /// view settles on whole points, so a sample a fraction of a point from this one is
+    /// still the app's. A view that follows and is off the end goes onto it.
+    private func rebased(_ sample: ScrollSample, _ proxy: ScrollViewProxy) {
+        tracker.rebasedNext = false
+        tracker.sampledViewport = sample.viewHeight
+        tracker.placements = []
+        tracker.placing(sample.offset)
+        model.sampled(sample, rebased: true)
+        probe?.traced(sample, placed: false, following: model.follow.following, rebased: true)
+        if model.follow.following, abs(sample.distanceFromEnd) > ScrollSample.epsilon,
+            !tracker.userScrolling, morePasses
+        {
+            tracker.passes += 1
+            pass(proxy)
+        }
+        // The sentinel still laid out: the next page now.
+        if tracker.sentinelShown, model.hasEarlier { model.topReached() }
         commitStaged()
     }
 
@@ -690,6 +720,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     private func jump(_ proxy: ScrollViewProxy) {
         tracker.passes = 0
         tracker.followTarget = nil
+        // The place held for a page gives way: the view goes to the end.
+        tracker.cancelRebase()
         guard let glider, let sample = tracker.sample else {
             if !(placesByScrollView && tracker.placeAtEnd()) { toEnd(proxy, true) }
             // Already at the end: nothing will move, so the glide is over.
