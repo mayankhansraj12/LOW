@@ -8,10 +8,13 @@ All notable changes to LOW are documented here. The format follows
 
 ### Changed
 - **Long chats scroll seamlessly.** There is no "Show 100 earlier messages" any more.
-  In the Mac app earlier messages load by themselves while you scroll up, long before you
-  reach them, and what you are reading stays where it is as they arrive; at the very top
-  a placeholder shows only if you outrun them. In the LOW app the whole session is one
-  scroll. The terminal already scrolled the whole history; it now has tests that prove it.
+  In the Mac app a chat you are reading at its end loads its earlier messages in the
+  background (up to 10,000; not in low-memory mode), so scrolling up later finds every
+  message already there. Scroll up before that is done and they load by themselves well
+  before you reach them, and what you are reading stays where it is as they arrive; at the
+  very top a placeholder shows only if you outrun them. In the LOW app the whole session is
+  one scroll. The terminal already scrolled the whole history; it now has tests that prove
+  it.
 - **Opening a long chat is faster everywhere.** Rebuilding a session of 5,000 messages for
   the screen takes about 10 ms instead of 27: tool output is no longer copied a character
   at a time, and an answer's markdown is read only when it is first drawn. The host reads

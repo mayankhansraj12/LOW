@@ -2013,6 +2013,13 @@ skeleton blocks at the top of the column (the word "Loading" in low-memory mode)
 load pages of `transcript_page_max` (500) for as long as they are in view, and go when the
 session's first message is in.
 
+**Preloading.** A session on screen that follows its end with no turn running loads its
+earlier history in the background, `transcript_page_max` (500) at a time with a short pause
+between pages, until all of it is in or `transcript_preload_max` cells are (10,000; off in
+low-memory mode). So scrolling up a session that was read for a moment puts nothing in above
+the reader: every row is already there. Scrolling away from the end, a turn starting, or the
+session leaving the screen pauses it; the runway above takes over meanwhile.
+
 ### 5.20 Steps and trace
 
 The conversation reads as prose; what the agent did to get there recedes into a quiet trace
