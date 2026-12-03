@@ -127,22 +127,26 @@ struct TranscriptPreloadTests {
         #expect(t.cells.count == 1_300)
     }
 
-    @Test("left at its end it is cut back; a page that lands after the cut goes nowhere")
-    func cut() async throws {
+    @Test("left at its end it keeps what was preloaded, and fetches nothing while off screen")
+    func left() async throws {
         let host = PagingHost(total: 1_300)
         let session = try await session(host, window: 300)
         let t = session.transcript
         try await until { !t.hasEarlier }
         #expect(t.cells.count == 1_300)
-        // Left following: cut back to the window. Shown again: it preloads again.
+        // Left following: the cut keeps up to `preloadMax`, so nothing preloaded is
+        // dropped, and shown again nothing is fetched again.
+        let pages = host.pages.count
         t.cutAfter = .zero
         await session.park()
-        try await until { t.cells.count == 200 }
-        try await session.unpark()
-        try await until { !t.hasEarlier }
+        try await idle()
         #expect(t.cells.count == 1_300)
+        try await session.unpark()
+        try await idle()
+        #expect(t.cells.count == 1_300 && host.pages.count == pages)
 
-        // A page on its way while the session is left and cut: it no longer fits.
+        // A page on its way while the session leaves: it lands and is kept, and no other
+        // is asked for while the session is off screen.
         let other = PagingHost(total: 1_300)
         other.held = true
         let second = try await self.session(other, window: 300)
@@ -150,10 +154,13 @@ struct TranscriptPreloadTests {
         try await until { other.pages.count == 1 }
         s.cutAfter = .zero
         await second.park()
-        try await until { s.cells.count == 200 }
         other.held = false
-        try await idle()
-        #expect(s.cells.count == 200 && s.firstIndex == 1_100)
+        try await until { s.cells.count > 200 }
+        let landed = s.cells.count
+        try await idle(300)
+        #expect(landed > 200 && s.cells.count == landed)
+        #expect(s.firstIndex == 1_300 - landed)
+        #expect(other.pages.count == 1)
     }
 
     @Test("off in low-memory mode")

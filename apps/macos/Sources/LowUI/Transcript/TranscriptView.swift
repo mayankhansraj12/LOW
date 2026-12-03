@@ -161,6 +161,12 @@ public struct TranscriptView: View {
         if placements.count > ScrollTracker.maxPlacements { placements.removeFirst() }
     }
 
+    /// Whether the app placed the view where `sample` has it, without using the placement
+    /// up (`byApp` does).
+    func placedHere(_ sample: ScrollSample) -> Bool {
+        placements.contains { abs($0 - sample.offset) <= ScrollTracker.placeSlack }
+    }
+
     /// Whether `sample` finds the view where the app put it; that placement and the ones
     /// before it are then done.
     func byApp(_ sample: ScrollSample) -> Bool {
@@ -622,10 +628,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             return
         }
         if let rebase = tracker.rebase, rebase.end, let held = tracker.heldSample,
-            sample.scroll(since: held) == .up
+            sample.scroll(since: held) == .up, !tracker.placedHere(sample)
         {
             // The user scrolled up while the end was held for a page: the hold gives way at
-            // once, and the scroll stops following.
+            // once, and the scroll stops following. A move the app made (a nudge of a blank
+            // view) is not theirs.
             tracker.cancelRebase()
             tracker.heldSample = nil
             probe?.rebaseNote(tracker.tag + " rebase: the user scrolled up: the end is let go")
@@ -810,8 +817,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     private func jump(_ proxy: ScrollViewProxy) {
         tracker.passes = 0
         tracker.followTarget = nil
-        // The place held for a page gives way: the view goes to the end.
+        // The place held for a page gives way: the view goes to the end. A hand the scroll
+        // view never said was let go is let go: the jump is the user's.
         tracker.cancelRebase()
+        _ = tracker.hand(false)
         guard let glider, let sample = tracker.sample else {
             if !(placesByScrollView && tracker.placeAtEnd()) { toEnd(proxy, true) }
             // Already at the end: nothing will move, so the glide is over.
@@ -863,6 +872,18 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard tracker.jumping else { return }
         tracker.jumping = false
         measured(proxy)
+        // However the samples went (one taken while faded, or none after the content
+        // shrank under the view), a view that follows is not left off its end.
+        let serial = tracker.jumpSerial
+        after(Glider.settleSeconds) {
+            guard tracker.jumpSerial == serial, !tracker.jumping, !tracker.userScrolling,
+                tracker.rebase == nil, model.follow.following, let sample = tracker.sample,
+                abs(sample.distanceFromEnd) > ScrollSample.epsilon
+            else { return }
+            probe?.rebaseNote(
+                tracker.tag + " landed \(sample.distanceFromEnd) from the end: onto it")
+            pass(proxy)
+        }
     }
 }
 

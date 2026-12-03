@@ -727,20 +727,23 @@ import Observation
     // MARK: On and off screen
 
     /// The session left the screen (parked or detached). Left at its end, following, its
-    /// cells are cut back to the attach window `cutAfter` later, so the switch's own frame
-    /// does not pay for it and a quick return keeps them; the host is not told, and
-    /// fetching them again holds them again. Left scrolled up, it keeps all it holds, so it
-    /// comes back where it was read. Nothing is dropped while it is on screen.
+    /// cells are cut back to the attach window (or, preloading, to `preloadMax`: what the
+    /// preload fetched stays, else every return would fetch it again and show a view whose
+    /// content shrank under it) `cutAfter` later, so the switch's own frame does not pay
+    /// for it and a quick return keeps them; the host is not told, and fetching them again
+    /// holds them again. Left scrolled up, it keeps all it holds, so it comes back where it
+    /// was read. Nothing is dropped while it is on screen.
     func left(window: Int) {
         offScreen()
-        guard machine.following, cells.count > window else { return }
+        let keep = max(window, preloadMax)
+        guard machine.following, cells.count > keep else { return }
         let after = cutAfter
         cutting = Task { [weak self] in
             try? await Task.sleep(for: after)
             guard let self, !Task.isCancelled else { return }
             self.cutting = nil
             guard !self.isShown, self.machine.following else { return }
-            self.cut(keeping: window)
+            self.cut(keeping: keep)
         }
     }
 

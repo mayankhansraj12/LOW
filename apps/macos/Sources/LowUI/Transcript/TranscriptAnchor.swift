@@ -87,6 +87,8 @@ extension Place {
 struct ReadRow: Equatable {
     let id: Int
     let top: CGFloat
+    /// The view's top (the clip's) when `top` was taken.
+    let live: Double
 }
 
 /// Where a hidden screen's view was last held, and the column's height then.
@@ -596,24 +598,27 @@ extension ScrollTracker {
             read = nil
             return
         }
-        read = ReadRow(id: id, top: top)
+        read = ReadRow(id: id, top: top, live: live)
     }
 
-    /// The top visible block moved in the column while nothing else holds the view: blocks
+    /// The top visible block moved in the view while nothing else holds the view: blocks
     /// above it changed height (the stack measured rows it had estimated, as they first come
-    /// near the view). The view moves with it, as the app's own placement, so what is read
-    /// stays where it is (ui-spec 7.6) and the user's scrolling stands. Not while the view
-    /// follows (the end is held) or a page, a trim or a hidden screen is held.
+    /// near the view) and the scroll view did not move the view with it. The view moves
+    /// with it, as the app's own placement, so what is read stays where it is (ui-spec 7.6)
+    /// and the user's scrolling stands. Not while the view follows (the end is held) or a
+    /// page, a trim or a hidden screen is held.
     private func keepRead(_ id: Int, top: CGFloat) {
         guard keepsRead, rebase == nil, hiddenAt == nil, let read, read.id == id,
             let live = liveOffset
         else { return }
-        let delta = Double(top - read.top)
-        self.read = ReadRow(id: id, top: top)
+        // How far the row moved in the view: the scroll view may have moved the view with
+        // it already, and then nothing is left to do.
+        let delta = Double(top - read.top) - (live - read.live)
+        self.read = ReadRow(id: id, top: top, live: live)
         guard abs(delta) > ScrollSample.epsilon else { return }
         let inset = live - (sample?.offset ?? live)
         note(
-            "kept read: row \(id) moved \(delta) in the column; the view's top \(live) → \(live + delta)"
+            "kept read: row \(id) moved \(delta) in the view; the view's top \(live) → \(live + delta)"
         )
         placing(live + delta - inset)
         place(at: live + delta)
