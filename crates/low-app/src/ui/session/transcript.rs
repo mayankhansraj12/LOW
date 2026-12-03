@@ -2620,7 +2620,19 @@ impl Transcript {
                         }
                         Trace::Report(rl) => {
                             let log = log_of(state, *i);
-                            match tool::report_paint(&mut ui, tr, rl, log.is_some(), tid) {
+                            let watched = entry_of(state, *i).map(|e| e.node.call.clone());
+                            let transcript = watched.is_some();
+                            match tool::report_paint(
+                                &mut ui,
+                                tr,
+                                rl,
+                                transcript,
+                                log.is_some(),
+                                tid,
+                            ) {
+                                Some(tool::ReportOutcome::OpenTranscript) => {
+                                    out.extend(watched.map(Action::OpenAgent));
+                                }
                                 Some(tool::ReportOutcome::ShowInAgents) => {
                                     if let Some(call) = state.cells[*i].call.clone() {
                                         out.push(Action::ShowAgent(call));

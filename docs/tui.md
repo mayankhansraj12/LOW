@@ -539,7 +539,10 @@ Tab shows it without answering this one.
 
 Ctrl+G or `/agents` opens the session's sub-agents full screen: every turn that had any,
 each sub-agent with what it does now, its time and tokens, and its steps when opened. Esc
-or `q` goes back to the chat.
+or `q` goes back to the chat. `t` on a sub-agent's row (or Enter on its details page in a
+narrow terminal) opens its whole conversation as a page: live while it runs, from its log
+after, scrolled with the usual keys; `[` and `]` show the turn's other sub-agents, `s`, `c`
+and `l` act as on the tree, and Esc, `q` or ← go back to the tree on the same row.
 
 ```
  Agents · Fix flaky parser test                                     2 working · 1 waiting · 1 queued

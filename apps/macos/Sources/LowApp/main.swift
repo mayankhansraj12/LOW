@@ -36,7 +36,8 @@ struct LaunchOptions: Sendable {
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
     static let selfTestCaseNames = [
         "workspace", "terminal", "models", "settings", "usage", "background", "settle",
-        "review", "launch", "attach", "attach_drop", "agents", "switch", "history",
+        "review", "launch", "attach", "attach_drop", "agents", "agent_sheet", "switch",
+        "history",
     ]
     /// The cases that save sessions for the real host to list: `--demo --case all` leaves
     /// them out, and only naming them runs them there.
@@ -110,8 +111,8 @@ struct LaunchOptions: Sendable {
                         at full size, DIR scaled to 900 px) and exit
           --case        with --self-test: also hold a screen still and count host updates
                         (workspace, terminal, models, settings, usage, background, settle,
-                        review, launch, attach, attach_drop, agents, switch, history, or all;
-                        repeatable)
+                        review, launch, attach, attach_drop, agents, agent_sheet, switch,
+                        history, or all; repeatable)
         """
 }
 

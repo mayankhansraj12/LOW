@@ -284,6 +284,9 @@ the status line, the transcript's sub-agent steps, the sidebar's marker, and the
 inspector's Agents tab. View › Show agents and ⇧⌘G open the tab; again, they close the
 inspector. In the tree `S`, `C` and `L` stop the selected sub-agent, show it in the chat
 and open its log; **Open log**'s menu has Open log, Reveal in Finder and Copy path.
+A click on a sub-agent's line in the chat, **Open transcript** in the tab, `T` or a
+double-click on its row opens the sub-agent's whole conversation in a sheet over the window,
+live while it runs ([app.md](app.md#a-sub-agents-conversation)).
 
 ## Checking for updates
 

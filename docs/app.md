@@ -517,6 +517,20 @@ apps show them in the same places and words:
   next and `[` the one before. "Allow … for this session" also answers the other
   sub-agents' matching requests already waiting.
 
+### A sub-agent's conversation
+
+A click on a sub-agent's line in the chat, **Open transcript**, `T` or a double-click in the
+Agents tab opens that sub-agent's whole conversation in a sheet over the window: its
+messages, reasoning, tool calls and their results, drawn as a chat. While it runs, it
+streams live and follows its end as the chat does; once it ended it is read from its log.
+The sheet's head names the task, its status ("Running", "Done", "Stopped · step limit of
+25"…), which of the turn's sub-agents it is ("2 of 4", with `[` and `]` for the others),
+its model, time, steps and tokens; its foot has **Stop** while it runs, **Show in chat** and
+**Open log**. It is read-only: when the sub-agent asks for approval, a strip says so with
+**Review in chat**, where the request is answered. Esc, a click outside it or the close
+button closes it, and so does switching to another chat. The line's chevron still opens the
+sub-agent's report in place, and its menu has "Show report" and "Open transcript".
+
 ### The Agents tab
 
 The inspector's fifth tab, after Model, in a session that has had a sub-agent. A dot
@@ -534,8 +548,10 @@ closes the inspector.
   cargo test lexer" with **Review in chat**, which brings that request to the card; its
   task; its report once it ended; and "So far" or "In all": Status, Stopped by, Steps ("2
   of 25"), Input tokens ("12.4K of 300K"), Output tokens and Cost.
-- **The foot**: **Stop this sub-agent** while it is live (no confirmation; the turn goes
-  on), **Show in chat**, which scrolls the transcript to its row, and **Open log**, which
+- **The foot**: **Open transcript**, which opens the sub-agent's conversation (below; `T`
+  or a double-click on its row does too), **Stop this sub-agent** while it is live (no
+  confirmation; the turn goes on), **Show in chat**, which scrolls the transcript to its
+  row, and **Open log**, which
   opens its log file; that button's menu has "Reveal in Finder" ("Show in File Explorer"
   on Windows, "Show in file manager" on Linux) and "Copy path".
 

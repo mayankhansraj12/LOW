@@ -1077,6 +1077,8 @@ pub fn report_layout(ctx: &Context, look: &Look, text: &str, width: f32) -> Repo
 /// What the user did on a report card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportOutcome {
+    /// "Open transcript": the sub-agent's conversation in its sheet.
+    OpenTranscript,
     /// "Show in Agents".
     ShowInAgents,
     /// "Open log".
@@ -1084,12 +1086,13 @@ pub enum ReportOutcome {
 }
 
 /// Draw a report card in `rect`: the text (selectable, scrolling past its limit), then a
-/// foot 28 high, "Report · 2 lines", with "Show in Agents" and "Open log" (when its log
-/// is known) at its right.
+/// foot 28 high, "Report · 2 lines", with "Open transcript" (when there is a sub-agent to
+/// watch), "Show in Agents" and "Open log" (when its log is known) at its right.
 pub fn report_paint(
     ui: &mut Ui,
     rect: Rect,
     l: &ReportLayout,
+    transcript: bool,
     log: bool,
     id: Id,
 ) -> Option<ReportOutcome> {
@@ -1141,8 +1144,16 @@ pub fn report_paint(
         g,
         c.text_muted,
     );
-    // The links, in reading order at the foot's right: "Show in Agents", "Open log".
-    let mut links = vec![(low_view::words::SHOW_IN_AGENTS, ReportOutcome::ShowInAgents)];
+    // The links, in reading order at the foot's right: "Open transcript", "Show in
+    // Agents", "Open log".
+    let mut links = Vec::new();
+    if transcript {
+        links.push((
+            low_view::words::OPEN_TRANSCRIPT,
+            ReportOutcome::OpenTranscript,
+        ));
+    }
+    links.push((low_view::words::SHOW_IN_AGENTS, ReportOutcome::ShowInAgents));
     if log {
         links.push((low_view::words::OPEN_LOG, ReportOutcome::OpenLog));
     }
