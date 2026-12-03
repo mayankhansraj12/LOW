@@ -35,9 +35,11 @@ struct TranscriptPreloadTests {
         return session
     }
 
-    /// Turns the main actor until `condition` holds, at most three seconds.
+    /// Turns the main actor until `condition` holds, at most twenty seconds: it returns as
+    /// soon as it holds, and a loaded machine (other builds, CI) needs more than the ~1 s of
+    /// an idle one for the 10,000-cell preload.
     func until(_ condition: () -> Bool) async throws {
-        let end = Date().addingTimeInterval(3)
+        let end = Date().addingTimeInterval(20)
         while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(2)) }
     }
 
