@@ -15,6 +15,12 @@
 //! `/quit`, Ctrl+D, Ctrl+C on an empty prompt) the host closes the view and sends
 //! `term.exit`, so the app shows the rich view (proposed in `docs/bridge-protocol.md`).
 //!
+//! The Agents screen's page of one sub-agent (`t` on its row, ui-spec.md 6.18) is fed here,
+//! as `low` in a terminal feeds it: when the interface asks for a sub-agent, the view finds
+//! it with the session's engine (`low_core::subagent::watch`: the running child's own
+//! engine, else its log), hands it over, and while it runs passes its events on, until the
+//! page closes. Nothing is watched while no page is open.
+//!
 //! A frame row is a list of runs: cells with one style, left to right. Blank cells that
 //! paint nothing are left out, or join the words on either side of them; a wide glyph, or
 //! a grapheme of more than one character, is a run of its own, so columns cannot drift.
@@ -29,7 +35,10 @@ use crate::wire::{
     TermInput, TermInputParams, TermKey, TermLine, TermRun, TermSize, attr,
 };
 use low_core::engine::EngineHandle;
-use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession, UiPrefs};
+use low_core::subagent::Watch;
+use low_tui::{
+    AgentSource, KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession, UiPrefs,
+};
 use low_types::{Decision, Event, Op, SessionId, Snapshot};
 use low_view::{Phase, Theme};
 use ratatui::Terminal;
@@ -37,6 +46,8 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, Cell, CellWidth};
 use ratatui::style::{Color, Modifier};
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -515,7 +526,14 @@ struct TermView {
     staged: Arc<tokio::sync::Notify>,
     /// When the launch animation started, while it plays.
     intro_start: Option<Instant>,
+    /// The sub-agent whose page is open, while it is being found.
+    finding: Option<(String, Finding)>,
+    /// The sub-agent whose page is open, while it runs: its events.
+    watched: Option<(String, mpsc::UnboundedReceiver<Event>)>,
 }
+
+/// A sub-agent being found for its page.
+type Finding = Pin<Box<dyn Future<Output = Watch> + Send>>;
 
 impl TermView {
     fn new(ctx: &Ctx, snap: &Snapshot, engine: EngineHandle, cols: u16, rows: u16) -> Self {
@@ -553,6 +571,83 @@ impl TermView {
             deferred: None,
             staged,
             intro_start: None,
+            finding: None,
+            watched: None,
+        }
+    }
+
+    /// Follow the interface's sub-agent page: a page closed stops following its sub-agent
+    /// (before a request, as `[` and `]` close one page and ask for the next at once); one
+    /// asked for is looked up, or answered missing when the session has no such node. True
+    /// when there is something new to draw.
+    fn pump_agents(&mut self) -> bool {
+        let mut changed = false;
+        if self.tui.take_agent_closed() {
+            self.finding = None;
+            self.watched = None;
+            changed = true;
+        }
+        if let Some(call) = self.tui.take_agent_request() {
+            self.finding = None;
+            self.watched = None;
+            match self.tui.state().agents.get(&call).map(|e| e.node.clone()) {
+                Some(node) => {
+                    let engine = self.engine.clone();
+                    let find: Finding =
+                        Box::pin(async move { low_core::subagent::watch(&engine, &node).await });
+                    self.finding = Some((call, find));
+                }
+                None => self.tui.agent_opened(&call, AgentSource::Missing),
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// What was found for the page's sub-agent: the page shows it, and a running one's
+    /// events are followed.
+    fn agent_found(&mut self, call: String, found: Watch) {
+        let source = match found {
+            Watch::Live(snap, events) => {
+                self.watched = Some((call.clone(), events));
+                AgentSource::Live(snap)
+            }
+            Watch::Saved(snap) => AgentSource::Saved(snap),
+            Watch::NotStarted => AgentSource::NotStarted,
+            Watch::Missing => AgentSource::Missing,
+        };
+        self.tui.agent_opened(&call, source);
+    }
+
+    /// The page's sub-agent's event `first` and those queued after it, up to [`DRAIN`], a
+    /// run of deltas joined into one. `None` closed its stream: what the page shows stays.
+    fn agent_events(&mut self, first: Option<Event>) {
+        let Some((call, events)) = self.watched.as_mut() else {
+            return;
+        };
+        let Some(first) = first else {
+            self.watched = None;
+            return;
+        };
+        let mut run: Vec<Event> = vec![first];
+        for _ in 0..DRAIN {
+            match events.try_recv() {
+                Ok(e) => match (run.last_mut(), &e) {
+                    (
+                        Some(Event::TextDelta { index: i, text: t }),
+                        Event::TextDelta { index, text },
+                    )
+                    | (
+                        Some(Event::ThinkingDelta { index: i, text: t }),
+                        Event::ThinkingDelta { index, text },
+                    ) if i == index => t.push_str(text),
+                    _ => run.push(e),
+                },
+                Err(_) => break,
+            }
+        }
+        for e in &run {
+            self.tui.agent_event(call, e);
         }
     }
 
@@ -1079,6 +1174,9 @@ impl ViewTask {
         let mut engine_open = true;
         let staged = self.view.staged.clone();
         loop {
+            // The input or the session's events may have opened or closed a sub-agent's
+            // page.
+            dirty |= self.view.pump_agents();
             let shown = started && hold.is_none() && *self.visible.borrow();
             if !shown {
                 reserving = None;
@@ -1158,6 +1256,15 @@ impl ViewTask {
                 () = staged.notified() => {
                     dirty |= self.view.poll_files();
                 }
+                (call, found) = next_found(&mut self.view.finding) => {
+                    self.view.finding = None;
+                    self.view.agent_found(call, found);
+                    dirty = true;
+                }
+                ev = next_watched(&mut self.view.watched) => {
+                    self.view.agent_events(ev);
+                    dirty = true;
+                }
                 _ = tokio::time::sleep_until(wake.unwrap_or(now)), if wake.is_some() => {
                     let now = Instant::now();
                     if next_tick.is_some_and(|t| t <= now) {
@@ -1167,6 +1274,25 @@ impl ViewTask {
                 }
             }
         }
+    }
+}
+
+/// What was found for the page's sub-agent; never, while nothing is being found.
+async fn next_found(finding: &mut Option<(String, Finding)>) -> (String, Watch) {
+    match finding {
+        Some((call, find)) => (call.clone(), find.await),
+        None => std::future::pending().await,
+    }
+}
+
+/// The next event of the page's running sub-agent; `None` once its engine stopped; never,
+/// while none is followed.
+async fn next_watched(
+    watched: &mut Option<(String, mpsc::UnboundedReceiver<Event>)>,
+) -> Option<Event> {
+    match watched {
+        Some((_, events)) => events.recv().await,
+        None => std::future::pending().await,
     }
 }
 

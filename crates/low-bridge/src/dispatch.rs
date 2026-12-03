@@ -46,13 +46,13 @@
 //! anything that arrives later, before the host stops its sessions and answers `shutdown`.
 
 use crate::mock::Mock;
-use crate::session_view::Views;
+use crate::session_view::{Feed, Views};
 use crate::stdio::{self, Events, Out};
 use crate::wire::{
-    self, AgentDetail, AgentQuery, AttachParams, CellList, CellRef, CellText, CellsQuery,
-    CommandInfo, Empty, Envelope, ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams,
-    HostPaths, KeyBinding, Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError,
-    SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow,
+    self, AgentAttach, AgentAttached, AgentDetail, AgentQuery, AttachParams, CellList, CellRef,
+    CellText, CellsQuery, CommandInfo, Empty, Envelope, ErrorKind, FileItem, FileList, FilesQuery,
+    Hello, HelloParams, HostPaths, KeyBinding, Notification, OpParams, PROTOCOL, ProjectList,
+    Request, RpcError, SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow,
     SessionVisibleParams, SessionsQuery,
 };
 use crate::{
@@ -650,7 +650,18 @@ impl Ctx {
         }
     }
 
+    /// `unknown_session` for a sub-agent's view: of the session methods only
+    /// `session.update`, `session.cells`, `session.cell_text` and `session.detach` are for
+    /// it.
+    fn guest(&self, id: &SessionId) -> Option<Reply> {
+        self.views.is_guest(id).then(|| unknown_session(id))
+    }
+
     fn close(&self, id: &SessionId) -> Reply {
+        if let Some(r) = self.guest(id) {
+            return r;
+        }
+        // Its sub-agent's view goes with it.
         self.views.detach(id);
         self.host.close(id);
         self.opened.lock().unwrap().remove(id);
@@ -700,6 +711,9 @@ impl Ctx {
 
     /// `session.visible`: park a session the app keeps, or show it again.
     async fn set_visible(&self, p: &SessionVisibleParams) -> Reply {
+        if let Some(r) = self.guest(&p.id) {
+            return r;
+        }
         let Some(queued) = self.views.set_shown(&p.id, p.visible).await else {
             return not_attached(&p.id);
         };
@@ -883,7 +897,73 @@ impl Ctx {
         Reply::ok(&detail)
     }
 
+    /// `session.agent_attach`: a sub-agent's transcript, served as a view of its own by its
+    /// own session id, from its engine while it runs (one more subscriber of the child, as
+    /// the parent is) and from its log once it ended. It replaces the parent's earlier
+    /// sub-agent view. A hibernating parent is not woken: its sub-agents ended.
+    async fn agent_attach(&self, p: &AgentAttach) -> Reply {
+        let Some(engine) = self.host.engine(&p.id) else {
+            return unknown_session(&p.id);
+        };
+        let node = match self.views.agent(&p.id, &p.call).await {
+            None => return not_attached(&p.id),
+            Some(None) => {
+                return Reply::err(RpcError::bad_params(format!(
+                    "session.agent_attach: {} is no sub-agent of this session",
+                    p.call
+                )));
+            }
+            Some(Some(found)) => found.node,
+        };
+        // One sheet is open at a time: the view of the sub-agent it showed goes.
+        self.views.detach_guests(&p.id);
+        let mut reply = AgentAttached {
+            call: p.call.clone(),
+            session: node.session.clone(),
+            live: false,
+            missing: false,
+            state: None,
+        };
+        use low_core::subagent::Watch;
+        let (snap, feed) = match low_core::subagent::watch(&engine, &node).await {
+            Watch::Live(snap, events) => (snap, Feed::Agent(events)),
+            Watch::Saved(snap) => (snap, Feed::Saved),
+            Watch::NotStarted => {
+                reply.session = None;
+                return Reply::ok(&reply);
+            }
+            Watch::Missing => {
+                reply.missing = true;
+                return Reply::ok(&reply);
+            }
+        };
+        reply.live = matches!(feed, Feed::Agent(_));
+        let attached = self
+            .views
+            .attach_agent(
+                &p.id,
+                *snap,
+                feed,
+                p.window,
+                self.out.clone(),
+                self.visible.subscribe(),
+                self.host.files(),
+            )
+            .await;
+        match attached {
+            Some((state, start)) => {
+                reply.session = Some(state.id.clone());
+                reply.state = Some(state);
+                Reply::ok(&reply).then(start)
+            }
+            None => unknown_session(&p.id),
+        }
+    }
+
     fn seen(&self, id: &SessionId) -> Reply {
+        if let Some(r) = self.guest(id) {
+            return r;
+        }
         // A `finished` session goes back to `idle`; the host sends the status. Seen also
         // means on screen: a ready local model may pre-warm it (the Mac returns to a kept
         // session without `session.attach`).
@@ -1033,6 +1113,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionClose(p) => ctx.close(&p.id),
         R::SessionAttach(p) => ctx.attach(p).await,
         R::SessionDetach(p) => {
+            // A session's sub-agent view goes with it; a sub-agent's view goes alone.
             ctx.views.detach(&p.id);
             ctx.host.set_viewed(&p.id, false);
             Reply::empty()
@@ -1044,9 +1125,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionOp(p) => ctx.op(p),
         R::SessionSeen(p) => ctx.seen(&p.id),
         R::SessionAgent(q) => ctx.agent(q).await,
-        // Seam (B-S): the host serves sub-agent views in B-HOST (the plan for the sub-agent
-        // sheet, 5.2).
-        R::SessionAgentAttach(_) => Reply::err(RpcError::unsupported(req.method())),
+        R::SessionAgentAttach(p) => ctx.agent_attach(p).await,
         R::CompleteFiles(q) => ctx.complete(q).await,
 
         R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {

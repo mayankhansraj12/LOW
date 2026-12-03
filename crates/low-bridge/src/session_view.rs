@@ -29,6 +29,14 @@
 //! - the sub-agents (plan-parallel-agents 3.5): each node with its `task` cell, sent when it
 //!   changed (`agents`), the steps that started or changed (`agent_steps`), the `task` call
 //!   an approval comes from (`call`), and one sub-agent in full for `session.agent`.
+//!
+//! A sub-agent's transcript (`session.agent_attach`) is a view of its own, addressed by the
+//! sub-agent's session id: a guest of its parent's view. It is read-only: its requests are
+//! answered in the parent's chat, so it never shows them as pending. A running one's folds
+//! in the child engine's events and, when that engine stops, says once that nothing runs
+//! any more and stays for paging; a finished one's is its log read, and sends no update.
+//! Either stays until it is detached, or its parent is, or another sub-agent's view of the
+//! same parent replaces it.
 
 use crate::md;
 use crate::patch::{self, Sent, len32};
@@ -497,6 +505,8 @@ pub(crate) struct SessionView {
     sent_steps: HashMap<String, Vec<AgentStep>>,
     /// The `task` calls' prompts, from the answers that made them.
     prompts: HashMap<String, String>,
+    /// A sub-agent's view (`session.agent_attach`): its requests are never pending here.
+    guest: bool,
 }
 
 /// One sub-agent as the view holds it, for `session.agent`.
@@ -527,16 +537,23 @@ impl SessionView {
     /// last `window` cells.
     #[cfg(test)]
     pub fn new(snap: &Snapshot, window: u32) -> (Self, SessionState) {
-        Self::with_files(snap, window, None)
+        Self::build(snap, window, None, false)
     }
 
-    /// [`Self::new`], with the store the cards are filled from.
-    pub fn with_files(
+    /// [`Self::new`], with the store the cards are filled from; a sub-agent's view when
+    /// `guest` (`session.agent_attach`, from its own engine's snapshot or its log), which
+    /// leaves out the requests it waits on, now and later: the parent's chat answers them,
+    /// under the parent's ids.
+    fn build(
         snap: &Snapshot,
         window: u32,
         files: Option<Arc<Store>>,
+        guest: bool,
     ) -> (Self, SessionState) {
         let mut state = AppState::new(snap, false);
+        if guest {
+            state.pending.clear();
+        }
         restore_items(&mut state, snap);
         let n = state.cells.len();
         let live = (0..n)
@@ -573,6 +590,7 @@ impl SessionView {
                 .filter(|i| i.origin == Origin::Assistant)
                 .flat_map(task_prompts)
                 .collect(),
+            guest,
             state,
         };
         view.sync_overlay();
@@ -715,6 +733,10 @@ impl SessionView {
             _ => None,
         };
         self.state.apply(ev);
+        if self.guest {
+            // Answered in the parent's chat, not here.
+            self.state.pending.clear();
+        }
         if let Some(i) = cut_at {
             self.truncate = Some(self.truncate.map_or(i, |t| t.min(i)));
             self.overlay.truncate(i);
@@ -759,6 +781,26 @@ impl SessionView {
             }),
         }
         before != (self.state.pending.len(), self.state.phase.clone())
+    }
+
+    /// The engine behind a sub-agent's view stopped: nothing runs any more, as its turn's
+    /// end would say (without counting a turn). False when it said so already.
+    pub fn ended(&mut self) -> bool {
+        self.flush();
+        if !self.state.busy && !self.state.cells.iter().any(|c| c.streaming) {
+            return false;
+        }
+        let (stats, last_turn) = (self.state.stats.clone(), self.state.last_turn.clone());
+        self.state.apply(&Event::TurnFinished {
+            reason: low_types::StopReason::EndTurn,
+            stats: Default::default(),
+        });
+        (self.state.stats, self.state.last_turn) = (stats, last_turn);
+        self.state.pending.clear();
+        self.asks.clear();
+        self.loading = None;
+        self.sync_overlay();
+        true
     }
 
     /// Give the reasoning cells of the answer `item` the engine's times: those that
@@ -1285,18 +1327,74 @@ enum Cmd {
 struct Entry {
     generation: u64,
     tx: mpsc::UnboundedSender<Cmd>,
+    /// A sub-agent's view: the session it is a sub-agent of.
+    parent: Option<SessionId>,
 }
 
-/// The attached sessions.
+/// What a view folds in.
+pub(crate) enum Feed {
+    /// A session's engine: the view ends when its events do.
+    Engine(mpsc::UnboundedReceiver<Event>),
+    /// A running sub-agent's own engine: when its events end, the view says that nothing
+    /// runs any more and stays for paging.
+    Agent(mpsc::UnboundedReceiver<Event>),
+    /// Nothing: a finished sub-agent, read from its log. The view stays for paging.
+    Saved,
+}
+
+/// The attached sessions, and the sub-agents' views (by the sub-agent's own session id).
 #[derive(Default)]
 pub(crate) struct Views {
     map: Arc<Mutex<HashMap<SessionId, Entry>>>,
     generation: AtomicU64,
 }
 
+/// How long a sub-agent's view would stay parked: it is never parked.
+const NEVER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// Build a view of `snap` (a sub-agent's, `guest`) on a blocking thread: the replay of a
+/// long session takes milliseconds, not to be spent on the reactor's threads. `None` when
+/// the runtime shuts down.
+async fn build(
+    snap: Snapshot,
+    window: u32,
+    files: Arc<Store>,
+    guest: bool,
+) -> Option<(SessionView, SessionState)> {
+    let built =
+        tokio::task::spawn_blocking(move || SessionView::build(&snap, window, Some(files), guest))
+            .await;
+    match built {
+        Ok(built) => Some(built),
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        // The runtime shuts down.
+        Err(_) => None,
+    }
+}
+
+/// Stop the sub-agents' views of `parent`.
+fn drop_guests(map: &mut HashMap<SessionId, Entry>, parent: &SessionId) {
+    map.retain(|_, e| {
+        let guest = e.parent.as_ref() == Some(parent);
+        if guest {
+            let _ = e.tx.send(Cmd::Stop);
+        }
+        !guest
+    });
+}
+
 impl Views {
     pub fn is_attached(&self, id: &SessionId) -> bool {
         self.map.lock().unwrap().contains_key(id)
+    }
+
+    /// `id` is a sub-agent's view: read-only, and no session of the host.
+    pub fn is_guest(&self, id: &SessionId) -> bool {
+        self.map
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.parent.is_some())
     }
 
     fn sender(&self, id: &SessionId) -> Option<mpsc::UnboundedSender<Cmd>> {
@@ -1316,48 +1414,77 @@ impl Views {
         park_after: Duration,
     ) -> Option<(SessionState, impl FnOnce() + Send + 'static)> {
         let (snap, events) = engine.attach().await?;
-        // The replay of a long session takes milliseconds: not on the reactor's threads.
-        let built = tokio::task::spawn_blocking(move || {
-            SessionView::with_files(&snap, window, Some(files))
-        })
-        .await;
-        let (view, state) = match built {
-            Ok(built) => built,
-            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-            // The runtime shuts down.
-            Err(_) => return None,
-        };
-        let start = self.spawn(view, events, out, visible, park_after);
+        let (view, state) = build(snap, window, files, false).await?;
+        let start = self.spawn(view, Feed::Engine(events), out, visible, park_after, None);
+        Some((state, start))
+    }
+
+    /// Serve a sub-agent of `parent` as a view of its own, addressed by its own session id
+    /// (`snap.session.id`), from its engine's snapshot and events (`Feed::Agent`) or its
+    /// log (`Feed::Saved`): the state for the reply, and the call that lets updates follow
+    /// once it is queued. It replaces the parent's earlier sub-agent view. `None` when the
+    /// runtime shuts down.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn attach_agent(
+        &self,
+        parent: &SessionId,
+        snap: Snapshot,
+        feed: Feed,
+        window: u32,
+        out: Out,
+        visible: watch::Receiver<bool>,
+        files: Arc<Store>,
+    ) -> Option<(SessionState, impl FnOnce() + Send + 'static)> {
+        let (view, state) = build(snap, window, files, true).await?;
+        self.detach_guests(parent);
+        // Never parked: `session.visible` is not for it.
+        let start = self.spawn(view, feed, out, visible, NEVER, Some(parent.clone()));
         Some((state, start))
     }
 
     /// Run `view` as its session's attached view, in place of an earlier one: the call that
-    /// lets updates follow once the attach reply is queued.
+    /// lets updates follow once the attach reply is queued. `parent`: a sub-agent's view,
+    /// of that session.
     fn spawn(
         &self,
         view: SessionView,
-        events: mpsc::UnboundedReceiver<Event>,
+        feed: Feed,
         out: Out,
         visible: watch::Receiver<bool>,
         park_after: Duration,
+        parent: Option<SessionId>,
     ) -> impl FnOnce() + Send + 'static {
         let id = view.id.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let guest = parent.is_some();
         let old = self.map.lock().unwrap().insert(
             id.clone(),
             Entry {
                 generation,
                 tx: tx.clone(),
+                parent,
             },
         );
         if let Some(old) = old {
             let _ = old.tx.send(Cmd::Stop);
         }
         let map = self.map.clone();
+        let (events, linger, keep) = match feed {
+            Feed::Engine(events) => (events, false, None),
+            Feed::Agent(events) => (events, true, None),
+            // Its own sender, so its stream never ends.
+            Feed::Saved => {
+                let (keep, events) = mpsc::unbounded_channel();
+                (events, true, Some(keep))
+            }
+        };
         let task = ViewTask {
             view,
             events,
+            _keep: keep,
+            linger,
+            said_ended: false,
             cmds: rx,
             out,
             visible,
@@ -1368,6 +1495,10 @@ impl Views {
             let mut m = map.lock().unwrap();
             if m.get(&id).is_some_and(|e| e.generation == generation) {
                 m.remove(&id);
+                // A session's view that ended by itself takes its sub-agent's with it.
+                if !guest {
+                    drop_guests(&mut m, &id);
+                }
             }
         });
         move || {
@@ -1375,9 +1506,12 @@ impl Views {
         }
     }
 
-    /// Stop the view; the engine keeps running. False when it was not attached.
+    /// Stop the view, and the sub-agents' views of the session; the engine keeps running.
+    /// False when it was not attached.
     pub fn detach(&self, id: &SessionId) -> bool {
-        match self.map.lock().unwrap().remove(id) {
+        let mut map = self.map.lock().unwrap();
+        drop_guests(&mut map, id);
+        match map.remove(id) {
             Some(e) => {
                 let _ = e.tx.send(Cmd::Stop);
                 true
@@ -1386,12 +1520,20 @@ impl Views {
         }
     }
 
+    /// Stop the sub-agents' views of `parent` (one at most: attaching another replaces it).
+    pub fn detach_guests(&self, parent: &SessionId) {
+        drop_guests(&mut self.map.lock().unwrap(), parent);
+    }
+
     /// Park the session's view, or show it again (`session.visible`). `None` when it is not
     /// attached (a parked view stops itself in time); else the handle to drop once the
     /// reply is queued. Parked, the view sends nothing from the moment this returns; shown
     /// again, one update with what changed while it was parked follows the reply, when
     /// anything did. Parking a parked view keeps the time it stops at.
     pub async fn set_shown(&self, id: &SessionId, shown: bool) -> Option<oneshot::Sender<()>> {
+        if self.is_guest(id) {
+            return None;
+        }
         let tx = self.sender(id)?;
         let (done, taken) = oneshot::channel();
         let (queued, hold) = oneshot::channel();
@@ -1489,6 +1631,12 @@ impl Views {
 struct ViewTask {
     view: SessionView,
     events: mpsc::UnboundedReceiver<Event>,
+    /// The sender of `events`, kept so they never end (a saved sub-agent's view).
+    _keep: Option<mpsc::UnboundedSender<Event>>,
+    /// The view stays when `events` end (a sub-agent's view), until it is detached.
+    linger: bool,
+    /// A lingering view said its engine stopped.
+    said_ended: bool,
     cmds: mpsc::UnboundedReceiver<Cmd>,
     out: Out,
     visible: watch::Receiver<bool>,
@@ -1497,6 +1645,16 @@ struct ViewTask {
 }
 
 impl ViewTask {
+    /// The events ended: a lingering view says, once, that nothing runs any more.
+    fn feed_ended(&mut self, dirty: &mut Option<Urgency>) {
+        if self.linger && !self.said_ended {
+            self.said_ended = true;
+            if self.view.ended() {
+                mark(dirty, Some(Urgency::Major));
+            }
+        }
+    }
+
     /// Fold in what is queued, up to [`DRAIN`] events. False once the engine is gone.
     fn drain(&mut self, dirty: &mut Option<Urgency>) -> bool {
         for _ in 0..DRAIN {
@@ -1522,6 +1680,9 @@ impl ViewTask {
         let mut in_flight: Option<oneshot::Receiver<()>> = None;
         let mut engine_open = true;
         loop {
+            if !engine_open {
+                self.feed_ended(&mut dirty);
+            }
             let shown = started && hold.is_none() && parked.is_none() && *self.visible.borrow();
             if !shown {
                 reserving = None;
@@ -1537,7 +1698,7 @@ impl ViewTask {
                 reserving = Some(self.out.reserve());
             }
             let wake = due.filter(|d| *d > now);
-            if !engine_open && in_flight.is_none() && !(shown && dirty.is_some()) {
+            if !engine_open && !self.linger && in_flight.is_none() && !(shown && dirty.is_some()) {
                 break;
             }
             tokio::select! {
@@ -1594,6 +1755,9 @@ impl ViewTask {
                     reserving = None;
                     let Some(permit) = permit else { break };
                     engine_open &= self.drain(&mut dirty);
+                    if !engine_open {
+                        self.feed_ended(&mut dirty);
+                    }
                     dirty = None;
                     if let Some(u) = self.view.update() {
                         in_flight = Some(permit.send(Notification::SessionUpdate(u).to_line()));
@@ -2277,7 +2441,14 @@ mod tests {
         let (events, rx) = mpsc::unbounded_channel();
         let (out, lines) = mpsc::channel(64);
         let (window, visible) = watch::channel(true);
-        let start = views.spawn(view, rx, Out::Plain(out), visible, park_after);
+        let start = views.spawn(
+            view,
+            Feed::Engine(rx),
+            Out::Plain(out),
+            visible,
+            park_after,
+            None,
+        );
         start();
         Task {
             views,
@@ -2419,5 +2590,257 @@ mod tests {
             "stopped {stopped:?} after it was parked"
         );
         assert!(views.set_shown(id, true).await.is_none(), "not attached");
+    }
+
+    /// A sub-agent of the parent `s`: its own session `child`, busy, its task the first
+    /// user cell.
+    fn child(busy: bool) -> Snapshot {
+        let mut snap = snapshot(vec![TranscriptItem {
+            id: ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: Origin::User,
+            message: Message::user_text("Read the notes, then report."),
+            tokens: TokenCount::default(),
+            shown: Shown::default(),
+        }]);
+        snap.session.id = SessionId("child".into());
+        snap.busy = busy;
+        snap
+    }
+
+    /// A parent `s` and the views registry, the lines both write held by the test.
+    struct Parent {
+        views: Views,
+        id: SessionId,
+        events: mpsc::UnboundedSender<Event>,
+        out: Out,
+        lines: mpsc::Receiver<String>,
+        visible: watch::Receiver<bool>,
+        window: watch::Sender<bool>,
+    }
+
+    fn parent() -> Parent {
+        let views = Views::default();
+        let (view, _) = SessionView::new(&snapshot(Vec::new()), 100);
+        let id = view.id.clone();
+        let (events, rx) = mpsc::unbounded_channel();
+        let (out, lines) = mpsc::channel(64);
+        let (window, visible) = watch::channel(true);
+        let out = Out::Plain(out);
+        let start = views.spawn(
+            view,
+            Feed::Engine(rx),
+            out.clone(),
+            visible.clone(),
+            Duration::from_secs(600),
+            None,
+        );
+        start();
+        Parent {
+            views,
+            id,
+            events,
+            out,
+            lines,
+            visible,
+            window,
+        }
+    }
+
+    impl Parent {
+        /// Attach the sub-agent of `snap` (its id the snapshot's), fed as `feed`.
+        fn guest(&self, snap: &Snapshot, feed: Feed) -> SessionState {
+            let (view, state) = SessionView::build(snap, 200, None, true);
+            let start = self.views.spawn(
+                view,
+                feed,
+                self.out.clone(),
+                self.visible.clone(),
+                NEVER,
+                Some(self.id.clone()),
+            );
+            start();
+            state
+        }
+    }
+
+    /// Wait until the registry no longer has `id`.
+    async fn gone(views: &Views, id: &SessionId) {
+        let t = Instant::now();
+        while views.is_attached(id) {
+            assert!(t.elapsed() < Duration::from_secs(5), "{id} stays attached");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sub_agents_view_says_once_that_it_ended_and_stays_for_paging() {
+        let mut p = parent();
+        let child_id = SessionId("child".into());
+        let (events, rx) = mpsc::unbounded_channel();
+        let state = p.guest(&child(true), Feed::Agent(rx));
+        assert_eq!(state.id, child_id);
+        assert!(state.status.busy);
+        assert!(p.views.is_guest(&child_id) && !p.views.is_guest(&p.id));
+
+        // Its engine stops: one last update says nothing runs, and the view stays.
+        drop(events);
+        let u = next_update(&mut p.lines, Duration::from_secs(5))
+            .await
+            .expect("the last update");
+        assert_eq!(u.id, child_id);
+        assert_eq!(u.seq, 1);
+        assert!(!u.status.expect("its status").busy);
+        assert!(
+            next_update(&mut p.lines, Duration::from_millis(200))
+                .await
+                .is_none(),
+            "said once"
+        );
+        assert!(p.views.is_attached(&child_id), "it stays for paging");
+        let cells = p.views.cells(&child_id, 1, 10).await.expect("attached").0;
+        assert_eq!(cells.len(), 1);
+        assert_eq!(cells[0].kind, CellKind::User);
+        assert_eq!(
+            p.views.cell_text(&child_id, 0).await,
+            Some(Some("Read the notes, then report.".into()))
+        );
+        // It is not parked or shown by `session.visible`.
+        assert!(p.views.set_shown(&child_id, false).await.is_none());
+        // Detached alone, the parent stays.
+        assert!(p.views.detach(&child_id));
+        gone(&p.views, &child_id).await;
+        assert!(p.views.is_attached(&p.id));
+        drop(p.window);
+    }
+
+    #[test]
+    fn a_sub_agents_view_never_has_a_request_to_answer() {
+        let ask = |id: u64| {
+            Pending::Ask(low_types::AskRequest {
+                id: RequestId(id),
+                question: "Which file?".into(),
+                options: Vec::new(),
+            })
+        };
+        let mut snap = child(true);
+        snap.pending = vec![ask(1)];
+        let (_, state) = SessionView::new(&snap, 100);
+        assert_eq!(state.pending.len(), 1, "a session's view shows it");
+        let (mut v, state) = SessionView::build(&snap, 100, None, true);
+        assert!(state.pending.is_empty());
+        let started = Event::ToolStarted {
+            call: "c1".into(),
+            name: "ask".into(),
+            title: "ask Which file?".into(),
+            label: None,
+        };
+        v.apply(&started);
+        v.apply(&Event::AskRequested(match ask(2) {
+            Pending::Ask(a) => a,
+            _ => unreachable!(),
+        }));
+        let u = v.update().expect("the call runs");
+        assert!(u.pending.is_none(), "{u:?}");
+        assert!(v.state.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_saved_sub_agents_view_sends_nothing_and_stays() {
+        let mut p = parent();
+        let child_id = SessionId("child".into());
+        let state = p.guest(&child(false), Feed::Saved);
+        assert!(!state.status.busy);
+        assert!(
+            next_update(&mut p.lines, Duration::from_millis(300))
+                .await
+                .is_none()
+        );
+        assert!(p.views.is_attached(&child_id));
+        // A file the store removed is no change to it either.
+        p.views.files_changed(&BlobId("b".into()));
+        assert!(
+            next_update(&mut p.lines, Duration::from_millis(200))
+                .await
+                .is_none()
+        );
+    }
+
+    /// Without a sub-agent's view, nothing in the host holds the child's events: its view
+    /// was its one more subscriber, and it lets go when the parent is detached, when the
+    /// parent's view ends by itself, and when another sub-agent's view replaces it.
+    #[tokio::test]
+    async fn a_sub_agents_view_goes_with_its_parent_or_another_and_lets_go_of_its_events() {
+        let p = parent();
+        let child_id = SessionId("child".into());
+
+        // The parent detached.
+        let (events, rx) = mpsc::unbounded_channel::<Event>();
+        p.guest(&child(true), Feed::Agent(rx));
+        assert!(!events.is_closed(), "it listens while attached");
+        assert!(p.views.detach(&p.id));
+        gone(&p.views, &child_id).await;
+        events.closed().await;
+
+        // Another sub-agent's view of the same parent replaces it.
+        let p = parent();
+        let (events, rx) = mpsc::unbounded_channel::<Event>();
+        p.guest(&child(true), Feed::Agent(rx));
+        let mut other = child(true);
+        other.session.id = SessionId("other".into());
+        let (_more, rx) = mpsc::unbounded_channel::<Event>();
+        p.views.detach_guests(&p.id);
+        p.guest(&other, Feed::Agent(rx));
+        gone(&p.views, &child_id).await;
+        events.closed().await;
+        assert!(p.views.is_attached(&SessionId("other".into())));
+
+        // The parent's view ends by itself (its engine stopped).
+        let Parent {
+            views,
+            id,
+            events: parent_events,
+            window: _window,
+            lines: _lines,
+            ..
+        } = p;
+        drop(parent_events);
+        gone(&views, &id).await;
+        gone(&views, &SessionId("other".into())).await;
+    }
+
+    #[tokio::test]
+    async fn a_hidden_window_holds_a_sub_agents_updates_until_shown() {
+        let mut p = parent();
+        let (events, rx) = mpsc::unbounded_channel();
+        p.guest(&child(true), Feed::Agent(rx));
+        p.window.send_replace(false);
+        events.send(Event::TurnStarted { turn: 2 }).unwrap();
+        events
+            .send(Event::BlockStart {
+                index: 0,
+                kind: low_types::BlockKind::Text,
+                note: false,
+            })
+            .unwrap();
+        events
+            .send(Event::TextDelta {
+                index: 0,
+                text: "Report.".into(),
+            })
+            .unwrap();
+        assert!(
+            next_update(&mut p.lines, Duration::from_millis(300))
+                .await
+                .is_none(),
+            "nothing while hidden"
+        );
+        p.window.send_replace(true);
+        let u = next_update(&mut p.lines, Duration::from_secs(5))
+            .await
+            .expect("the catch-up");
+        assert_eq!(u.id, SessionId("child".into()));
+        assert_eq!(text_len(&u, 1), Some(7), "{:?}", u.cells);
     }
 }

@@ -903,3 +903,100 @@ async fn the_launch_plays_once_when_the_app_offers_it() {
         c.shutdown().await;
     }
 }
+
+/// A row of the Agents screen's page head: "Agents › {task}" ("Agents > " in ASCII).
+fn page_of(g: &Grid, task: &str) -> bool {
+    g.text().iter().any(|row| {
+        row.contains(&format!("Agents › {task}")) || row.contains(&format!("Agents > {task}"))
+    })
+}
+
+/// The Agents screen's page of a sub-agent in the terminal view (ui-spec.md 6.18): `t` on
+/// its row opens it, a running one's answer streams in from its own engine, Esc goes back
+/// to the tree, and once it ended its page comes from its log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_terminal_view_shows_a_sub_agents_page_for_t_and_goes_back_on_esc() {
+    const PROMPT: &str = "Read the notes, then report.";
+    const TASK: &str = "Read the notes";
+    let home = Home::new("term-agent-page");
+    let mut report = MockReply::text("Report: the notes hold one word, quokka.").for_prompt(PROMPT);
+    // Long enough to open its page while it waits for the model.
+    report.wait_ms = 2500;
+    let script = MockScript::replies([
+        report,
+        MockReply {
+            tools: vec![low_bridge::mock::MockTool {
+                name: "task".into(),
+                input: json!({"description": TASK, "prompt": PROMPT}),
+                id: Some("toolu_01".into()),
+            }],
+            ..Default::default()
+        },
+        MockReply::text("The sub-agent reported."),
+    ]);
+    let mut c = Client::start(&home, script);
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("proj")).await;
+    // The rich view says when the sub-agent ends (its nodes go on while the terminal is
+    // open).
+    let mut m = c.attach(&id, 200).await;
+    let open = c
+        .ok("term.open", json!({"id": id, "cols": 120, "rows": 40}))
+        .await;
+    let mut g = Grid::new(open);
+    c.ok("session.send", json!({"id": id, "text": "Read the notes"}))
+        .await;
+    let ctrl_g = json!({"code": "char", "ch": "g", "mods": ["ctrl"]});
+    let t = json!({"code": "char", "ch": "t", "mods": []});
+    let esc = json!({"code": "esc", "mods": []});
+
+    // It runs: its row on the Agents screen, then its page, its task first.
+    follow(&mut c, &mut g, |g| g.shows(TASK)).await;
+    key(&mut c, &id, ctrl_g).await;
+    follow(&mut c, &mut g, |g| g.shows("t transcript")).await;
+    key(&mut c, &id, t.clone()).await;
+    follow(&mut c, &mut g, |g| page_of(g, TASK) && g.shows(PROMPT)).await;
+    assert!(
+        !g.shows("quokka"),
+        "it has not answered yet: {:#?}",
+        g.text()
+    );
+    // Its answer arrives through its own engine.
+    follow(&mut c, &mut g, |g| g.shows("quokka")).await;
+    assert!(page_of(&g, TASK), "{:#?}", g.text());
+
+    // Esc: back to the tree.
+    key(&mut c, &id, esc.clone()).await;
+    follow(&mut c, &mut g, |g| {
+        !page_of(g, TASK) && g.shows("t transcript")
+    })
+    .await;
+
+    // Ended: its page from its log.
+    loop {
+        let got = c
+            .wait_for(PATIENCE, |g| {
+                g.method() == Some("session.update") && g.msg["params"]["id"] == id.as_str()
+            })
+            .await
+            .expect("an update for the session");
+        let u: low_bridge::wire::SessionUpdate =
+            serde_json::from_value(got.msg["params"].clone()).unwrap();
+        m.apply(&u);
+        let done =
+            u.agents.iter().flatten().any(|n| {
+                n.node.call == "toolu_01" && n.node.status == low_types::AgentStatus::Done
+            });
+        if done {
+            break;
+        }
+    }
+    key(&mut c, &id, t).await;
+    follow(&mut c, &mut g, |g| page_of(g, TASK) && g.shows("quokka")).await;
+    key(&mut c, &id, esc).await;
+    follow(&mut c, &mut g, |g| {
+        !page_of(g, TASK) && g.shows("t transcript")
+    })
+    .await;
+    c.shutdown().await;
+}
