@@ -40,6 +40,8 @@ struct AppModelTests {
         #expect(model.title == "What does this project do?")
         #expect(model.transcript.cells.map(\.kind) == [.user, .assistant])
         #expect(host.params(of: "session.open").first?["resume"]?["id"] == "20261127-0915-k3f9aq")
+        // Marked seen without waiting.
+        await eventually { host.calls.last?.method == "session.seen" }
         #expect(
             host.calls.map(\.method).suffix(3) == [
                 "session.open", "session.attach", "session.seen",
@@ -241,42 +243,151 @@ struct AppModelShellTests {
             ])
     }
 
-    @Test("selecting sends open, attach and seen; leaving detaches; a kept one is not reopened")
+    /// The methods called, once `session.seen` (sent without waiting) went out.
+    private func methods(_ host: ScriptedHost) async -> [String] {
+        await eventually { host.methods().contains("session.seen") }
+        return host.methods()
+    }
+
+    @Test("selecting opens, attaches and marks seen; leaving parks; a kept one is shown again")
     func selecting() async throws {
         let host = twoSessions()
         let app = await app(host)
         host.fake.clearCalls()
         await app.select("s1")
-        #expect(host.methods() == ["session.open", "session.attach", "session.seen"])
+        #expect(await methods(host) == ["session.open", "session.attach", "session.seen"])
         #expect(app.chatArea == .session("s1"))
         host.fake.clearCalls()
         await app.select("s2")
+        // s1 is parked, not detached (`parksFirst`: before s2's attach returns).
+        let switched = await methods(host)
         #expect(
-            host.methods() == ["session.open", "session.attach", "session.seen", "session.detach"])
-        #expect(host.fake.params(of: "session.detach").first?["id"] == "s1")
+            Set(switched) == ["session.visible", "session.open", "session.attach", "session.seen"])
+        #expect(host.fake.params(of: "session.visible") == [["id": "s1", "visible": false]])
+        let s1 = try #require(app.sessions.model(for: "s1"))
+        #expect(s1.isParked && s1.attachState == .attached)
         host.fake.clearCalls()
         await app.select("s1")
-        #expect(host.methods() == ["session.attach", "session.seen", "session.detach"])
+        // Back to a kept session: told it is visible again, nothing reopened or attached.
+        #expect(Set(await methods(host)) == ["session.visible", "session.seen"])
+        let shown = host.fake.params(of: "session.visible")
+        #expect(shown.count == 2)
+        #expect(shown.contains(["id": "s2", "visible": false]))
+        #expect(shown.contains(["id": "s1", "visible": true]))
+        #expect(!s1.isParked && s1.attachState == .attached)
         // A session the host said was open is attached without opening it.
         app.apply([.app(.sessionOpened(id: "n1", project: notes, model: "local/granite-4.2-3b"))])
         host.fake.clearCalls()
         await app.select("n1")
-        #expect(host.methods().prefix(2) == ["session.attach", "session.seen"])
+        #expect(!(await methods(host)).contains("session.open"))
+        #expect(host.methods().contains("session.attach"))
         #expect(app.header?.projectName == "notes" && app.header?.title == "Draft the changelog")
     }
 
-    @Test("three session models are kept, one in low-memory mode")
-    func keepsThree() async throws {
+    @Test("five session models are kept, parked; one in low-memory mode, detached")
+    func keepsFive() async throws {
         let host = ScriptedHost(
             projects: [project(api, "api")],
-            sessions: [api: (1...5).map { session(SessionID("s\($0)"), "S\($0)") }])
+            sessions: [api: (1...7).map { session(SessionID("s\($0)"), "S\($0)") }])
         let app = await app(host)
-        for n in 1...5 { await app.select(SessionID("s\(n)")) }
-        #expect(app.sessions.recent == ["s3", "s4", "s5"])
+        #expect(app.sessions.keep == SessionStore.keptSessions && app.sessions.keep == 5)
+        for n in 1...7 { await app.select(SessionID("s\(n)")) }
+        #expect(app.sessions.recent == ["s3", "s4", "s5", "s6", "s7"])
         #expect(app.sessions.model(for: "s1") == nil)
+        // The two let go of are detached; the kept ones parked.
+        #expect(host.fake.params(of: "session.detach").map { $0["id"] } == ["s1", "s2"])
+        let parked = app.sessions.recentModels.dropLast().allSatisfy { $0.isParked }
+        #expect(parked)
         app.sessions.keep = 1
+        host.fake.clearCalls()
         await app.select("s1")
         #expect(app.sessions.recent == ["s1"])
+        // With one kept, the session left is detached, not parked.
+        #expect(host.fake.params(of: "session.detach").map { $0["id"] }.first == "s7")
+        #expect(!host.fake.params(of: "session.visible").contains { $0["id"] == "s7" })
+
+        var hello = Hello.shellTest()
+        hello.lowMemory = true
+        let lean = await self.app(ScriptedHost(projects: [project(api, "api")], hello: hello))
+        #expect(lean.sessions.keep == SessionStore.keptSessionsLowMemory && lean.sessions.keep == 1)
+    }
+
+    @Test("a parked session whose view is gone attaches again with the cells it holds")
+    func fallback() async throws {
+        let host = PagingHost(total: 2_000)
+        host.fake.on(RPC.SessionOpen.self) { _ in
+            SessionOpened(id: "s1", project: "p", model: "m")
+        }
+        host.fake.on(RPC.SessionAttach.self) { p in host.state(window: p.window) }
+        let store = SessionStore(client: host.fake, env: .testing())
+        let model = try await store.show("s1", project: "p")
+        #expect(host.fake.params(of: "session.attach").last?["window"] == 200)
+        let t = model.transcript
+        try await t.loadEarlier()
+        t.userScrolled(.up, distanceFromEnd: 3_000)
+        await store.leave("s1")
+        #expect(model.isParked && t.cells.count == 400)
+        let held = t.cells
+
+        // Its parked view stopped itself: `not_attached`, then an attach for what it holds.
+        host.fake.on("session.visible") { params in
+            if params["visible"] == true { throw RPCError(.notAttached, "s1 is not attached") }
+            return [:]
+        }
+        host.fake.clearCalls()
+        _ = try await store.show("s1", project: "p")
+        #expect(host.fake.calls.map(\.method) == ["session.visible", "session.attach"])
+        #expect(host.fake.params(of: "session.attach").first?["window"] == 400)
+        #expect(model.attachState == .attached && !model.isParked)
+        #expect(zip(t.cells, held).allSatisfy { $0 === $1 }, "the cells it held keep their models")
+
+        // The host restarted: `unknown_session`, so it is opened again first; at most 1,000.
+        try await t.loadEarlier(limit: 500)
+        try await t.loadEarlier(limit: 500)
+        t.userScrolled(.up, distanceFromEnd: 9_000)
+        await store.leave("s1")
+        #expect(t.cells.count == 1_400)
+        host.fake.on("session.visible") { params in
+            if params["visible"] == true { throw RPCError(.unknownSession, "no such session") }
+            return [:]
+        }
+        host.fake.clearCalls()
+        _ = try await store.show("s1", project: "p")
+        #expect(
+            host.fake.calls.map(\.method) == ["session.visible", "session.open", "session.attach"])
+        #expect(host.fake.params(of: "session.attach").first?["window"] == 1_000)
+        #expect(model.attachState == .attached)
+    }
+
+    @Test("select parks the session it leaves before the new one's attach returns")
+    func parksFirst() async throws {
+        let host = twoSessions()
+        let gate = Gate()
+        host.fake.on(RPC.SessionAttach.self) { p in
+            if p.id == "s2" { await gate.wait() }
+            return SessionState(
+                id: p.id, cwd: "/home/demo/code", totalCells: 0, cells: [],
+                status: Status(model: "local/granite-4.2-3b"))
+        }
+        let app = await app(host)
+        await app.select("s1")
+        let s1 = try #require(app.sessions.model(for: "s1"))
+        host.fake.clearCalls()
+        let switching = Task { await app.select("s2") }
+        // s1's park goes out while s2's attach is held.
+        await eventually {
+            host.methods().contains("session.attach")
+                && !host.fake.params(of: "session.visible").isEmpty
+        }
+        #expect(app.selection == "s2")
+        #expect(s1.isParked)
+        #expect(host.fake.params(of: "session.visible") == [["id": "s1", "visible": false]])
+        // s2's own screen shows (skeletons) while it attaches.
+        #expect(app.chatArea == .session("s2"))
+        #expect(app.sessions.model(for: "s2")?.transcript.isLoaded == false)
+        await gate.open()
+        await switching.value
+        #expect(app.sessions.model(for: "s2")?.attachState == .attached)
     }
 
     @Test("a restart restores the selection, the route and each session's view and draft")
@@ -290,12 +401,15 @@ struct AppModelShellTests {
         first.setView(.terminal, for: "s2")
         await first.select("n1")
         first.openModels()
+        // Both were marked seen (without waiting) before the calls are cleared.
+        await eventually { host.fake.params(of: "session.seen").count == 2 }
 
         host.fake.clearCalls()
         let second = await app(host, defaults: defaults)
         #expect(second.selection == "n1")
         #expect(second.route == .models)
-        #expect(host.methods().suffix(3) == ["session.open", "session.attach", "session.seen"])
+        #expect(
+            (await methods(host)).suffix(3) == ["session.open", "session.attach", "session.seen"])
         await second.select("s2")
         #expect(second.route == .workspace)
         let restored = try #require(second.sessions.model(for: "s2"))
@@ -356,6 +470,7 @@ struct AppModelShellTests {
         let host = twoSessions()
         let app = await app(host)
         await app.select("s1")
+        await eventually { !host.fake.params(of: "session.seen").isEmpty }
         host.fake.clearCalls()
         app.apply([.app(.status(id: "s1", status: .finished))])
         try await Task.sleep(for: .milliseconds(30))
@@ -381,9 +496,10 @@ struct AppModelShellTests {
         #expect(app.sidebar.project(of: "new-1") == notes)
         #expect(app.sidebar.placeholders.isEmpty)
         #expect(
-            host.methods() == [
-                "session.detach", "session.open", "session.attach", "session.seen",
+            Set(await methods(host)) == [
+                "session.visible", "session.open", "session.attach", "session.seen",
             ])
+        #expect(host.fake.params(of: "session.visible") == [["id": "n1", "visible": false]])
         #expect(host.fake.params(of: "session.open").first?["new"]?["project"] == "notes")
         #expect(app.header?.title == "")
         // With nothing selected: the most recently used project.

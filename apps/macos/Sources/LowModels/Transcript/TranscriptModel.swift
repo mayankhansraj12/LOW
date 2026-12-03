@@ -18,7 +18,11 @@ import Observation
     public private(set) var rows: [TranscriptRow] = []
     /// Settings › Appearance › "Tool steps".
     public var toolSteps: ToolStepsMode = .grouped {
-        didSet { if oldValue != toolSteps { regroup() } }
+        didSet {
+            guard oldValue != toolSteps else { return }
+            segments.markAll()
+            regroup()
+        }
     }
     /// Approvals and questions waiting, oldest first.
     public private(set) var pending: [PendingView] = []
@@ -31,7 +35,7 @@ import Observation
     public private(set) var follow = FollowState()
     /// The session's state has arrived; until then the transcript shows skeletons.
     public private(set) var isLoaded = false
-    /// "Show earlier" is on its way.
+    /// A page of earlier cells is on its way.
     public private(set) var isLoadingEarlier = false
     /// The project folder; relative paths are in it.
     public private(set) var cwd = ""
@@ -101,18 +105,28 @@ import Observation
     }
 
     /// Cells a page asks for (`[limits] transcript_page`, 100 in low-memory mode).
-    public var pageSize: Int { env.info.lowMemory ? 100 : 200 }
+    public var pageSize: Int {
+        env.info.lowMemory ? TranscriptLimits.pageLowMemory : TranscriptLimits.page
+    }
+
+    /// Cells a page asks for while the top of the transcript is in view
+    /// (`[limits] transcript_page_max`, the host's most).
+    public var pageMax: Int { TranscriptLimits.pageMax }
 
     /// Earlier cells are fetched while the reader is this close to the first cell held
     /// (`[limits] transcript_runway`, 75 in low-memory mode).
-    public var runway: Int { env.info.lowMemory ? 75 : 150 }
+    public var runway: Int {
+        env.info.lowMemory ? TranscriptLimits.runwayLowMemory : TranscriptLimits.runway
+    }
 
-    /// Bumped when a page or a trim waits for the view to commit it (`commitStaged`). A
-    /// page is committed as soon as it arrives today, so nothing waits.
+    /// Bumped when a page waits for the view to commit it (`commitStaged`), so the view can
+    /// keep the place read as it goes in.
     public private(set) var staged = 0
     /// The mounted view commits staged pages itself, keeping the place read; without a
-    /// view they are committed at once.
-    @ObservationIgnored public var commitsThroughView = false
+    /// view they are committed at once. Set back to false, it commits what waits.
+    @ObservationIgnored public var commitsThroughView = false {
+        didSet { if !commitsThroughView { commitStaged() } }
+    }
     /// Cuts the assistant cells of a page into what they draw, off the main thread, before
     /// the page is put in: the results by cell index go to `CellModel.drawn`. Installed by
     /// the transcript view; without it the step is skipped.
@@ -137,8 +151,28 @@ import Observation
     /// while it is not laid out, which counts as below.
     @ObservationIgnored private var cardBelow: Bool?
     @ObservationIgnored private let link: SessionLink
-    /// The page `topReached` asked for, while it is on its way.
-    @ObservationIgnored private var topFetch: Task<Void, Never>?
+    /// The rows a turn at a time, grouped again only where something changed.
+    @ObservationIgnored private var segments = TranscriptSegments()
+    /// The sub-agents' nodes by their `task` cell (the last one for a cell, as the steps
+    /// read them), by call, and the first one for a cell (`agent(at:)`).
+    @ObservationIgnored private var nodesByCell: [Int: AgentView] = [:]
+    @ObservationIgnored private var nodesByCall: [String: AgentView] = [:]
+    @ObservationIgnored private var firstNodeByCell: [Int: AgentView] = [:]
+    /// The page on its way, whoever asked for it: one at a time.
+    @ObservationIgnored private var fetch: Task<Void, Never>?
+    /// The page that waits for the view (`staged`).
+    @ObservationIgnored private var page: [CellModel]?
+    /// The top of the transcript came into view: the next page is `pageMax` and goes now.
+    @ObservationIgnored private var topWanted = false
+    /// Pages ⌥↑ or `reveal` asked for are on their way: the runway waits for them.
+    @ObservationIgnored private var asked = 0
+    /// The session is on screen: attached and not parked. Earlier cells are fetched by
+    /// themselves only then.
+    @ObservationIgnored private(set) var isShown = false
+    /// The cut a session left at its end waits for (`left(window:)`).
+    @ObservationIgnored private var cutting: Task<Void, Never>?
+    /// How long after leaving the screen the cells are cut back.
+    @ObservationIgnored var cutAfter: Duration = .milliseconds(500)
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -151,7 +185,7 @@ import Observation
 
     /// The sub-agent of a `task` cell, once the host has a node for it.
     public func agent(at index: Int) -> AgentView? {
-        agentNodes.all.first { $0.cell == index }
+        firstNodeByCell[index]
     }
 
     /// A sub-agent row's "Show in Agents": that sub-agent in the Agents tab.
@@ -187,6 +221,9 @@ import Observation
     public func reset(_ state: SessionState) {
         let now = env.clock.now()
         cancelWaiting()
+        page = nil
+        topWanted = false
+        isShown = true
         totalCells = state.totalCells
         adopt(state.cells, now: now)
         cwd = state.cwd
@@ -195,7 +232,9 @@ import Observation
         set(\.changedPaths, state.changes.map(\.path))
         status(state.status)
         set(\.agentNodes, AgentNodes(state.agents ?? []))
+        nodesChanged()
         if !isLoaded { isLoaded = true }
+        segments.reset()
         regroup()
     }
 
@@ -214,12 +253,17 @@ import Observation
             switch patch {
             case .put(let cell):
                 if let model = self.cell(at: cell.index) {
+                    let wasUser = model.kind == .user
                     model.put(cell, now: now)
+                    segments.mark(cell: cell.index)
+                    // A user message starts a segment: one that comes or goes moves them.
+                    if wasUser != (cell.kind == .user) { segments.restructure() }
                     changed.append(model)
                     structure = true
                 } else if cell.index == firstIndex + cells.count {
                     let model = CellModel(cell, now: now)
                     cells.append(model)
+                    segments.appended(cell.index, kind: cell.kind)
                     changed.append(model)
                     structure = true
                     content = true
@@ -235,20 +279,31 @@ import Observation
                 grown.append(model)
                 content = true
                 // A progress note titles its step as it streams.
-                if model.kind == .note { structure = true }
+                if model.kind == .note {
+                    segments.mark(cell: index)
+                    structure = true
+                }
             case .blocks(let index, let version, let from, let blocks, let textLen, let streaming):
                 guard let model = self.cell(at: index) else { continue }
                 let wasStreaming = model.streaming
                 model.replaceBlocks(
                     from: from, with: blocks, textLen: textLen, streaming: streaming,
                     version: version)
-                if wasStreaming == streaming { grown.append(model) } else { changed.append(model) }
+                if wasStreaming == streaming {
+                    grown.append(model)
+                } else {
+                    // A narration that stops streaming ends its step's live state.
+                    changed.append(model)
+                    segments.mark(cell: index)
+                    structure = true
+                }
                 content = true
             case .meta(let index, let version, let streaming, let summary, let elapsedMs, let lines):
                 guard let model = self.cell(at: index) else { continue }
                 model.meta(
                     streaming: streaming, summary: summary, elapsedMs: elapsedMs, lines: lines,
                     version: version)
+                segments.mark(cell: index)
                 changed.append(model)
                 structure = true
             case .unknown:
@@ -257,6 +312,8 @@ import Observation
         }
         if let pending = update.pending, pending != self.pending {
             self.pending = pending
+            // The requests that wait decide only the states of tools that still run.
+            segments.markStreaming()
             structure = true
             updateWaiting()
         }
@@ -264,12 +321,17 @@ import Observation
         var nodes = agentNodes
         if nodes.apply(update) {
             agentNodes = nodes
+            nodesChanged()
             structure = true
         }
         if let status = update.status {
             let wasBusy = busy
             self.status(status)
-            if wasBusy != busy { structure = true }
+            if wasBusy != busy {
+                // Only the last turn reads `busy`.
+                segments.markLast()
+                structure = true
+            }
         }
         if sent { messageSent() }
         if content {
@@ -311,6 +373,23 @@ import Observation
         waiting = waiting.filter { $0 < n }
         openGroups = openGroups.filter { $0 < n }
         stepsOpened = stepsOpened.filter { $0.key < n }
+        segments.truncated(to: n)
+    }
+
+    /// The sub-agents' nodes changed: the segments of the cells whose node changed are
+    /// grouped again.
+    private func nodesChanged() {
+        let byCell = agentNodes.byCell
+        for (cell, node) in byCell where nodesByCell[cell] != node { segments.mark(cell: cell) }
+        for cell in nodesByCell.keys where byCell[cell] == nil { segments.mark(cell: cell) }
+        nodesByCell = byCell
+        nodesByCall = Dictionary(
+            agentNodes.all.map { ($0.call, $0) }, uniquingKeysWith: { _, b in b })
+        var first: [Int: AgentView] = [:]
+        for node in agentNodes.all {
+            if let cell = node.cell, first[cell] == nil { first[cell] = node }
+        }
+        firstNodeByCell = first
     }
 
     private func status(_ status: Status) {
@@ -375,56 +454,64 @@ import Observation
 
     // MARK: Rows
 
+    /// Group the marked segments again (`TranscriptSegments`), and put in the rows, the
+    /// rails and the reply ends only where a segment changed: a streamed change regroups
+    /// its own turn, and the rows before it are not compared or copied.
     private func regroup() {
-        let rows = currentRows()
-        set(\.rows, rows)
-        var above: Set<Int> = []
-        var below: Set<Int> = []
-        for (a, b) in zip(rows, rows.dropFirst()) where a.isStep && b.isStep {
-            below.insert(a.id)
-            above.insert(b.id)
-        }
-        set(\.railFromAbove, above)
-        set(\.railToBelow, below)
-        let kinds = cells.map(\.kind)
-        let ends = Self.replyEnds(kinds, first: firstIndex, finishedLast: !busy)
-        set(\.replyEnds, ends.all)
-        set(\.latestReplyEnd, ends.latest)
-        set(\.lastUserIndex, kinds.lastIndex(of: .user).map { firstIndex + $0 })
-    }
-
-    /// The rows of the cells held: titled steps (Tool steps › Steps, the default), else one
-    /// row a cell.
-    private func currentRows() -> [TranscriptRow] {
-        let first = firstIndex
-        guard toolSteps == .grouped else {
-            return TranscriptGrouping.rows(
-                cells.map(\.step), first: first, pending: pending, mode: toolSteps)
-        }
-        let byCell = agentNodes.byCell
-        let stepCells = cells.map { cell -> StepCell in
-            var step = cell.stepCell
-            step.call = byCell[cell.index]?.call
-            return step
-        }
-        let agents = Dictionary(
-            agentNodes.all.map { ($0.call, $0) }, uniquingKeysWith: { _, b in b })
-        return TranscriptSteps.steps(
-            stepCells, pending: pending, agents: agents, busy: busy
-        ).map { row in
-            switch row {
-            case .cell(let i):
-                return .cell(first + i)
-            case .step(var step):
-                step.cells = step.cells.map { first + $0 }
-                switch step.narration {
-                case .note(let i): step.narration = .note(first + i)
-                case .text(let i): step.narration = .text(first + i)
-                case nil: break
-                }
-                return .step(step)
+        let changes = segments.regroup(cells, first: firstIndex, context: groupingContext)
+        let held = segments.segments
+        if let (from, row) = changes.rowsFrom {
+            let tail = held[from...].flatMap(\.rows)
+            if row == 0 {
+                // A full state or a page: a full state that changed nothing assigns nothing.
+                if rows != tail { rows = tail }
+            } else if row <= rows.count {
+                rows.replaceSubrange(row..., with: tail)
+            } else {
+                rows = held.flatMap(\.rows)
             }
         }
+        if !changes.railsOut.above.isEmpty || !changes.railsIn.above.isEmpty {
+            var above = railFromAbove
+            above.subtract(changes.railsOut.above)
+            above.formUnion(changes.railsIn.above)
+            set(\.railFromAbove, above)
+        }
+        if !changes.railsOut.below.isEmpty || !changes.railsIn.below.isEmpty {
+            var below = railToBelow
+            below.subtract(changes.railsOut.below)
+            below.formUnion(changes.railsIn.below)
+            set(\.railToBelow, below)
+        }
+        if changes.ends {
+            // A turn's reply ends at its last assistant cell once a user message follows,
+            // and the newest turn's once the session is not busy.
+            var ends: Set<Int> = []
+            for (k, segment) in held.enumerated() {
+                if let end = segment.lastAssistant, k < held.count - 1 || !busy {
+                    ends.insert(end)
+                }
+            }
+            set(\.replyEnds, ends)
+            set(\.latestReplyEnd, busy ? nil : held.last?.lastAssistant)
+        }
+        let lastUser = held.last.flatMap { cell(at: $0.start)?.kind == .user ? $0.start : nil }
+        set(\.lastUserIndex, lastUser)
+    }
+
+    private var groupingContext: TranscriptSegments.Context {
+        TranscriptSegments.Context(
+            calls: nodesByCell.mapValues(\.call), agents: nodesByCall, pending: pending,
+            busy: busy, mode: toolSteps)
+    }
+
+    /// Segments grouped since the transcript was made (tests count them).
+    var segmentsGrouped: Int { segments.grouped }
+
+    /// The rows, rails and reply ends of every cell held grouped at once, which the
+    /// segments always equal (tests compare them).
+    var wholeGrouping: TranscriptSegments.Whole {
+        TranscriptSegments.whole(cells, first: firstIndex, context: groupingContext)
     }
 
     /// The last assistant cell of each finished turn. A turn runs from a user message to
@@ -455,41 +542,166 @@ import Observation
 
     // MARK: Paging and full text
 
-    /// "Show earlier": fetch up to `limit` cells before the first one held.
+    // Earlier cells come by themselves (3.3): while a row within `runway` cells of the first
+    // one held is laid out and the session is on screen, a page is fetched, one at a time,
+    // and the runway is checked again after each. The page's pipeline: `session.cells`,
+    // `prepare` (the markdown cut off the main thread), then staged for the view, which
+    // commits it keeping the place read; with no view it goes in at once.
+
+    /// ⌥↑ and `reveal(cell:)`: put in the page before the first cell held. A page on its
+    /// way, or one waiting for the view, is that page; else up to `limit` cells are fetched
+    /// through the page's pipeline and put in at once (the view goes to a cell, so there is
+    /// no place to keep).
     public func loadEarlier(limit: Int? = nil) async throws {
-        guard hasEarlier, !isLoadingEarlier else { return }
+        asked += 1
+        defer {
+            asked -= 1
+            fetchIfNeeded()
+        }
+        let first = firstIndex
+        if let fetch { await fetch.value }
+        commitStaged()
+        guard firstIndex == first, hasEarlier, fetch == nil else { return }
+        let request = Task { try await self.fetchPage(limit: limit ?? pageSize) }
+        fetch = Task { _ = try? await request.value }
+        defer { fetch = nil }
+        if let fetched = try await request.value { insert(fetched) }
+    }
+
+    /// Puts in the page that waits for the view, and returns how many cells went in.
+    @discardableResult public func commitStaged() -> Int {
+        guard let waiting = page else { return 0 }
+        page = nil
+        let count = insert(waiting)
+        fetchIfNeeded()
+        return count
+    }
+
+    /// The top of the transcript came into view while earlier cells exist: a page of
+    /// `pageMax` cells goes now, or as soon as the one on its way is in.
+    public func topReached() {
+        guard isShown, hasEarlier else { return }
+        topWanted = true
+        fetchIfNeeded()
+    }
+
+    /// Wait until no page is on its way, and a cut on leaving is made. For tests.
+    public func settle() async {
+        while fetch != nil || cutting != nil {
+            await fetch?.value
+            await cutting?.value
+        }
+    }
+
+    /// Fetch a page when the reader is within the runway, or the top was reached; nothing
+    /// while the session is off screen, a page is on its way or waits for the view, or ⌥↑
+    /// is fetching its own.
+    private func fetchIfNeeded() {
+        guard isShown, hasEarlier, fetch == nil, page == nil, asked == 0 else { return }
+        let near = laidOut.min().map { $0 - firstIndex < runway } ?? false
+        guard topWanted || near else { return }
+        let limit = topWanted ? pageMax : pageSize
+        topWanted = false
+        fetch = Task { [weak self] in
+            guard let self else { return }
+            let fetched = try? await self.fetchPage(limit: limit)
+            self.fetch = nil
+            if let fetched { self.stage(fetched) }
+        }
+    }
+
+    /// `session.cells` before the first cell held, then `prepare`: the page's models, or nil
+    /// when none came or the cells held changed meanwhile.
+    private func fetchPage(limit: Int) async throws -> [CellModel]? {
         isLoadingEarlier = true
         defer { isLoadingEarlier = false }
         let first = firstIndex
-        let now = env.clock.now()
-        let older = try await client.cells(session, before: first, limit: limit ?? pageSize)
+        let older = try await client.cells(session, before: first, limit: limit)
             .filter { $0.index < first }
             .sorted { $0.index < $1.index }
+        guard first == firstIndex, !older.isEmpty else { return nil }
         let drawn = await prepare?(older) ?? [:]
-        guard first == firstIndex, !older.isEmpty else { return }
-        let models = older.map { cell in
+        guard first == firstIndex else { return nil }
+        let now = env.clock.now()
+        return older.map { cell in
             let model = CellModel(cell, now: now)
             model.drawn = drawn[cell.index]
             return model
         }
-        cells.insert(contentsOf: models, at: 0)
+    }
+
+    /// A page the runway fetched: it waits for the view, or goes in at once without one.
+    /// One that comes back after the session left the screen is dropped.
+    private func stage(_ waiting: [CellModel]) {
+        guard isShown else { return }
+        if commitsThroughView {
+            page = waiting
+            staged &+= 1
+        } else {
+            insert(waiting)
+            fetchIfNeeded()
+        }
+    }
+
+    /// Put a page in before the first cell held; how many went in. A page that no longer
+    /// ends just before it (a rewind or a full state came meanwhile) goes nowhere.
+    @discardableResult private func insert(_ waiting: [CellModel]) -> Int {
+        let first = firstIndex
+        let fits = waiting.filter { $0.index < first }
+        guard let head = fits.first, let tail = fits.last, tail.index + 1 == first,
+            tail.index - head.index + 1 == fits.count
+        else { return 0 }
+        cells.insert(contentsOf: fits, at: 0)
+        segments.restructure()
+        regroup()
+        return fits.count
+    }
+
+    // MARK: On and off screen
+
+    /// The session left the screen (parked or detached). Left at its end, following, its
+    /// cells are cut back to the attach window `cutAfter` later, so the switch's own frame
+    /// does not pay for it and a quick return keeps them; the host is not told, and
+    /// fetching them again holds them again. Left scrolled up, it keeps all it holds, so it
+    /// comes back where it was read. Nothing is dropped while it is on screen.
+    func left(window: Int) {
+        offScreen()
+        guard machine.following, cells.count > window else { return }
+        let after = cutAfter
+        cutting = Task { [weak self] in
+            try? await Task.sleep(for: after)
+            guard let self, !Task.isCancelled else { return }
+            self.cutting = nil
+            guard !self.isShown, self.machine.following else { return }
+            self.cut(keeping: window)
+        }
+    }
+
+    /// Drop the cells before the last `window`.
+    func cut(keeping window: Int) {
+        guard cells.count > window else { return }
+        cells.removeFirst(cells.count - window)
+        let first = firstIndex
+        laidOut = laidOut.filter { $0 >= first }
+        waiting = waiting.filter { $0 >= first }
+        if let cursor = userCursor, cursor < first { userCursor = nil }
+        segments.cut(before: first)
         regroup()
     }
 
-    /// Puts in the page or trim that waits for the view, and returns how many cells went in
-    /// or out. Pages are committed as they arrive today, so there is never one: 0.
-    @discardableResult public func commitStaged() -> Int {
-        0
+    /// Off screen: no page is fetched for it, and a page that waits is dropped.
+    func offScreen() {
+        isShown = false
+        topWanted = false
+        page = nil
     }
 
-    /// The top of the transcript came into view while earlier cells exist: fetch a page
-    /// now.
-    public func topReached() {
-        guard hasEarlier, !isLoadingEarlier, topFetch == nil else { return }
-        topFetch = Task { [weak self] in
-            try? await self?.loadEarlier()
-            self?.topFetch = nil
-        }
+    /// On screen again (shown after being parked): a cut not made yet is not made.
+    func onScreen() {
+        cutting?.cancel()
+        cutting = nil
+        isShown = true
+        fetchIfNeeded()
     }
 
     /// The full text of a cell (tool output, an assistant's markdown).
@@ -691,8 +903,13 @@ import Observation
 
     // MARK: Moving between the user's messages
 
-    /// The view laid out a row (`firstIndex`: its first cell) or let it go.
-    public func rowAppeared(_ firstIndex: Int) { laidOut.insert(firstIndex) }
+    /// The view laid out a row (`firstIndex`: its first cell) or let it go. A row within
+    /// `runway` cells of the first one held fetches the page before it.
+    public func rowAppeared(_ firstIndex: Int) {
+        laidOut.insert(firstIndex)
+        if firstIndex - self.firstIndex < runway { fetchIfNeeded() }
+    }
+
     public func rowDisappeared(_ firstIndex: Int) { laidOut.remove(firstIndex) }
 
     /// Where ⌥↑ and ⌥↓ count from: the message they went to last while it is still in
@@ -759,17 +976,10 @@ import Observation
         cellRequest = CellRequest(index: index, row: row.id, serial: cellSerial)
     }
 
-    /// The row that draws cell `index`: its own, its group's or its step's.
+    /// The row that draws cell `index`: its own, its group's or its step's. Its turn is
+    /// found first, by binary search.
     func row(holding index: Int) -> TranscriptRow? {
-        rows.first { row in
-            switch row {
-            case .cell(let i): i == index
-            case .group(let group): group.cells.contains(index)
-            case .step(let step):
-                step.cells.contains(index) || step.narration?.cell == index
-                    || step.key == index
-            }
-        }
+        segments.row(holding: index)
     }
 
     private func handle(_ event: FollowState.Event) {
@@ -941,6 +1151,20 @@ import Observation
     {
         if self[keyPath: key] != value { self[keyPath: key] = value }
     }
+}
+
+/// The token file's `[limits]` and `[low_memory]` that paging reads (LowUI's
+/// `Tokens.Limits`, which this package cannot see; `TranscriptPagingTests` keeps them equal
+/// to docs/design/tokens.toml).
+public enum TranscriptLimits {
+    /// `transcript_page`: earlier cells fetched at a time.
+    public static let page = 200
+    public static let pageLowMemory = 100
+    /// `transcript_page_max`: a page while the top of the transcript is in view.
+    public static let pageMax = 500
+    /// `transcript_runway`: fetch while the reader is this near the first cell held.
+    public static let runway = 150
+    public static let runwayLowMemory = 75
 }
 
 /// A cell the transcript view scrolls to; `serial` tells two asks for the same cell apart.

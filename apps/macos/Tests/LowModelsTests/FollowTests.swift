@@ -73,12 +73,109 @@ struct FollowTests {
         }
     }
 
+    /// `rebased` beside the shared vectors, in their shape: a page put in above the view, or
+    /// a trim taken out, with the place read kept (`rebase` points), is neither a scroll nor
+    /// growth (3.3).
+    static var rebasedCases: [[String: Any]] {
+        [
+            [
+                "name": "page_while_following", "view": 600, "content": 2_000,
+                "start": ["following": true, "pill": false, "from_end": 0],
+                "steps": [
+                    ["event": ["rebase": 9_000], "following": true, "pill": false, "from_end": 0],
+                    ["event": ["grow": 200], "following": true, "pill": false, "from_end": 0],
+                    ["event": ["rebase": -4_000], "following": true, "pill": false, "from_end": 0],
+                ],
+            ],
+            [
+                "name": "page_while_scrolled_up", "view": 600, "content": 2_000,
+                "start": ["following": true, "pill": false, "from_end": 0],
+                "steps": [
+                    [
+                        "event": ["scroll": -100], "following": false, "pill": false,
+                        "from_end": 100,
+                    ],
+                    [
+                        "event": ["rebase": 9_000], "following": false, "pill": false,
+                        "from_end": 100,
+                    ],
+                    ["event": ["scroll": -400], "following": false, "pill": true, "from_end": 500],
+                    [
+                        "event": ["rebase": 9_000], "following": false, "pill": true,
+                        "from_end": 500,
+                    ],
+                    ["event": ["scroll": 480], "following": true, "pill": false, "from_end": 20],
+                ],
+            ],
+            [
+                "name": "page_is_not_new_content", "view": 600, "content": 2_000,
+                "start": ["following": true, "pill": false, "from_end": 0],
+                "steps": [
+                    [
+                        "event": ["scroll": -100], "following": false, "pill": false,
+                        "from_end": 100,
+                    ],
+                    ["event": ["grow": 100], "following": false, "pill": false, "from_end": 200],
+                    // As growth, 9,000 points would be more than a view of new content.
+                    [
+                        "event": ["rebase": 9_000], "following": false, "pill": false,
+                        "from_end": 200,
+                    ],
+                    [
+                        "event": ["rebase": -3_000], "following": false, "pill": false,
+                        "from_end": 200,
+                    ],
+                ],
+            ],
+            [
+                "name": "page_during_a_glide", "view": 600, "content": 2_000,
+                "start": ["following": true, "pill": false, "from_end": 0],
+                "steps": [
+                    ["event": ["scroll": -900], "following": false, "pill": true, "from_end": 900],
+                    ["event": ["jump": true], "following": true, "pill": false, "from_end": 900],
+                    [
+                        "event": ["rebase": 9_000], "following": true, "pill": false,
+                        "from_end": 900,
+                    ],
+                    [
+                        "event": ["glide_end": true], "following": true, "pill": false,
+                        "from_end": 0,
+                    ],
+                ],
+            ],
+        ]
+    }
+
+    @Test("rebased vectors beside follow.json's: a page never stops, resumes or counts")
+    func rebasedVectors() throws {
+        for c in Self.rebasedCases {
+            let name = c["name"] as? String ?? "?"
+            let view = Self.number(c["view"])
+            let content = Self.number(c["content"])
+            var g = Geometry(view: view, content: content, offset: max(0, content - view))
+            var f = FollowState()
+            f.handle(.sampled(g.sample()))
+            try check(f, g, c["start"], "\(name) start")
+            let steps = try #require(c["steps"] as? [[String: Any]])
+            for (i, step) in steps.enumerated() {
+                let event = try #require(step["event"] as? [String: Any])
+                try apply(event, &f, &g)
+                try check(f, g, step, "\(name) step \(i)")
+            }
+        }
+    }
+
     private func apply(_ event: [String: Any], _ f: inout FollowState, _ g: inout Geometry)
         throws
     {
         let (kind, value) = try #require(event.first)
         let n = Self.number(value)
         switch kind {
+        case "rebase":
+            // Cells put in above (or taken out), the place read kept where it was.
+            g.content += n
+            g.offset = min(max(g.offset + n, 0), g.maxOffset)
+            f.handle(.rebased(g.sample()))
         case "grow":
             f.handle(.contentArrived)
             g.content += n

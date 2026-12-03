@@ -79,6 +79,23 @@ struct SessionKeysTests {
         #expect(model.cellRequest?.index == 2)
     }
 
+    @Test("⌥↑ while a page waits for the view puts it in, then goes to the message")
+    func previousWithPageWaiting() async {
+        let host = PagingHost(total: 1_000)
+        let model = TranscriptModel(session: host.id, client: host.fake, env: .testing())
+        model.reset(host.state())
+        model.commitsThroughView = true
+        // The first message held (805) is laid out: the runway's page waits for the view.
+        model.rowAppeared(805)
+        await model.settle()
+        #expect(model.staged == 1 && model.firstIndex == 800)
+        model.userScrolled(.up, distanceFromEnd: 5_000)
+        await model.previousUserMessage()
+        #expect(model.cellRequest?.index == 798)
+        #expect(model.firstIndex == 600)
+        #expect(host.pages.count == 1)
+    }
+
     @Test("a session key reaches the app; without it the session does what it can")
     func sessionRequests() async throws {
         let session = SessionModel(id: id, client: FakeHost(), env: .testing())
