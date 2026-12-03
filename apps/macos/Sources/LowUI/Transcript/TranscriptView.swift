@@ -119,6 +119,9 @@ public struct TranscriptView: View {
     /// Where the view was when its screen was hidden (a kept session left), until it is
     /// shown again.
     var hiddenAt: Place?
+    /// Scrolls a row into view by the scroll view's own means, so that the row read first
+    /// is laid out where the stack has it (`RowReveal`).
+    var reveal: (@MainActor (_ id: Int, _ anchor: UnitPoint) -> Void)?
     /// The top sentinel is laid out: while it stays, each page is followed by another.
     var sentinelShown = false
     /// Puts the view's top at an offset where no scroll view was found: macOS 15's
@@ -509,12 +512,14 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 tracker.placer = place
                 tracker.probe = probe
                 tracker.rebaseEnded = { measured(proxy) }
+                tracker.reveal = { id, anchor in proxy.scrollTo(id, anchor: anchor) }
                 // Pages wait for this view to put them in (plan 3.3).
                 model.commitsThroughView = true
                 if !model.follow.following { model.jumpToLatest() }
             }
             .onDisappear {
                 tracker.rebaseEnded = nil
+                tracker.reveal = nil
                 tracker.cancelRebase()
                 tracker.stageWaits = false
                 // With no view, pages go in at once, and one that waits goes in now.

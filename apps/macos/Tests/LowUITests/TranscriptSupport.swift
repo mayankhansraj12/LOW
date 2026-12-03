@@ -50,7 +50,8 @@ final class HostedView {
     let window: NSWindow
     let host: NSView
 
-    /// - Parameter onScreen: order the window in, so it draws and runs animations.
+    /// - Parameter onScreen: order the window in, so it draws and runs animations; with
+    ///   `LOW_TEST_NO_DRAW` set it stays out, as a headless runner's windows never draw.
     init(_ view: some View, width: CGFloat = 800, height: CGFloat = 600, onScreen: Bool = false) {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
@@ -58,9 +59,12 @@ final class HostedView {
         window.isReleasedWhenClosed = false
         host = NSHostingView(rootView: view)
         window.contentView = host
-        if onScreen { window.orderFrontRegardless() }
+        if onScreen && !HostedView.noDraw { window.orderFrontRegardless() }
         host.layoutSubtreeIfNeeded()
     }
+
+    /// Windows stay out of the screen and never draw, as on a headless runner.
+    static let noDraw = ProcessInfo.processInfo.environment["LOW_TEST_NO_DRAW"] != nil
 
     /// The window is on screen and drawing.
     var isDrawing: Bool { window.occlusionState.contains(.visible) }
