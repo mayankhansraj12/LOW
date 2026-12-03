@@ -570,12 +570,27 @@ import Observation
 
     /// Puts in the page that waits for the view, and returns how many cells went in.
     @discardableResult public func commitStaged() -> Int {
+        commitStaged(atMost: .max)
+    }
+
+    /// Puts in at most `limit` cells of the page that waits for the view, those next to the
+    /// cells held, and returns how many went in; the rest wait. The view puts a page in
+    /// piece by piece, so that each piece moves what is read little enough for the rows
+    /// read to stay laid out and say exactly how far they went.
+    @discardableResult public func commitStaged(atMost limit: Int) -> Int {
         guard let waiting = page else { return 0 }
-        page = nil
-        let count = insert(waiting)
-        fetchIfNeeded()
+        let take = min(max(1, limit), waiting.count)
+        let rest = waiting.dropLast(take)
+        page = rest.isEmpty ? nil : Array(rest)
+        let count = insert(Array(waiting.suffix(take)))
+        // A page that no longer ends next to the cells held goes nowhere, nor does its rest.
+        if count == 0 { page = nil }
+        if page == nil { fetchIfNeeded() }
         return count
     }
+
+    /// Cells of the page that waits for the view, not put in yet.
+    public var stagedCells: Int { page?.count ?? 0 }
 
     /// The top of the transcript came into view while earlier cells exist: a page of
     /// `pageMax` cells goes now, or as soon as the one on its way is in.

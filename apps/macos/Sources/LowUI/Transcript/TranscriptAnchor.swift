@@ -13,22 +13,25 @@ import SwiftUI
 // The lazy stack places a page's rows more than once: in the page's own layout the rows
 // near the view stay close to where they were while the column takes the page's whole
 // height, and the layout after it puts every row where the stack's estimates say. So the
-// first look waits for the page's layout to be over. Where a remembered row is laid out
-// and its move agrees with the column's growth to within a view, the view moves by it.
-// Otherwise the stack has placed them where nothing measured says (rows above and below
-// the view estimated anew), and only the row itself can tell: the row read first is
-// scrolled to, once, and when it reports, put where it was in the view, less what the user
-// scrolled meanwhile. After the first look the view only follows the rows' later reports,
-// so the user's wheel is never fought; a remembered row that leaves later says nothing.
-// The hold ends once the layout has been still for `rebaseQuiet`, at most `rebaseLongest`
-// or `rebaseMostMoves` moves. Where SwiftUI kept the place itself, nothing moves. A view
-// that follows the end holds the end instead. A trim and the top sentinel leaving are the
-// same.
+// first look waits for the page's layout to be over. A page goes in piece by piece, each
+// moving what is read by well under a view (`pieceLimit`), so that the rows read stay laid
+// out through its layout and say exactly how far they went: put in at once, a page of
+// hundreds of cells pushes them out of the layout, and finding them again costs the stack
+// a long walk over rows it must measure. Where a remembered row's move agrees with the
+// column's growth to within a view, the view moves by it; else, or with none laid out, by
+// the column's growth. After the first look the view only follows the rows' later
+// reports, so the user's wheel is never fought; a remembered row that leaves later says
+// nothing, and nothing is ever scrolled to. While pieces remain, the next goes in as soon
+// as the first look is done; after the last, the hold ends once the layout has been still
+// for `rebaseQuiet`, at most `rebaseLongest` or `rebaseMostMoves` moves. Where SwiftUI kept
+// the place itself, nothing moves. A view that follows the end holds the end instead, and
+// takes a page whole. A trim and the top sentinel leaving are the same.
 //
 // A kept screen hidden (another session shown) cannot be scrolled; whatever lays it out
 // meanwhile, it is shown again where it was: the place is remembered when it is hidden,
 // the rows read are held there while hidden, and the first look after it is shown puts
-// them back where they were (scrolling to the row read first if none is laid out).
+// them back where they were (with none laid out, the view goes where it was last held,
+// moved by what the column grew since).
 
 /// Where a transcript's view was: the rows laid out, each one's top in the column and in
 /// the view, and the view's top.
@@ -57,10 +60,10 @@ extension Place {
     }
 }
 
-/// A row scrolled to by the first look, and where it goes in the view once it reports.
-struct RowReveal: Equatable {
-    let row: Int
-    let at: Double
+/// Where a hidden screen's view was last held, and the column's height then.
+struct HiddenSync: Equatable {
+    let offset: Double
+    let height: CGFloat?
 }
 
 /// The place read held while cells go in or out above it, or a hidden screen comes back.
@@ -84,9 +87,11 @@ struct Rebase: Equatable {
     var shift = 0.0
     /// The first look, once the page's own layout is over, is still to come.
     var first = true
-    /// The row read first was scrolled to, and goes this far below the view's top edge
-    /// once it reports.
-    var reveal: RowReveal?
+    /// For `back`: where the view was last held while hidden, and the column's height then.
+    var sync: HiddenSync?
+    /// For `page`: the cells this piece put in, and whether more of the page waits.
+    var pieceCells = 0
+    var morePieces = false
     /// The tracker's moves so far.
     var moves = 0
 }
@@ -120,17 +125,14 @@ extension ScrollTracker {
     }
 
     /// The move a page's first look makes: how far the rows read moved in the content.
-    /// `row` is how far the remembered row laid out moved, nil with none laid out; `grew`
-    /// how much the column grew, nil unknown. Where they disagree by more than `view`, or
-    /// no row is laid out, the column's growth is taken: in the page's own layout the rows
-    /// near the view can stay near where they were while the column takes the whole page.
-    static func firstShift(row: Double?, grew: Double?, view: Double) -> Double? {
-        if let grew, abs(grew) > ScrollSample.epsilon,
-            row.map({ abs($0 - grew) > max(view, 1) }) ?? true
-        {
-            return grew
-        }
-        return row
+    /// `row` is how far the remembered row laid out moved, which is exact; with none laid
+    /// out, `grew`, how much the column grew, stands in. The column is no measure of the
+    /// rows read while one is laid out: the stack estimates rows it has not laid out anew
+    /// as it measures others, above the view and below it.
+    static func firstShift(row: Double?, grew: Double?) -> Double? {
+        if let row { return row }
+        guard let grew, abs(grew) > ScrollSample.epsilon else { return nil }
+        return grew
     }
 
     /// Whether the scroll view already moved the view by `shift` (it `moved` that much
@@ -180,6 +182,7 @@ extension ScrollTracker {
         cancelRebase()
         let place = currentPlace()
         hiddenAt = place
+        hiddenSync = HiddenSync(offset: place.offset, height: place.height)
         note("hidden: " + words(place))
     }
 
@@ -189,7 +192,10 @@ extension ScrollTracker {
         guard let place = hiddenAt else { return }
         hiddenAt = nil
         begin(.back, following: following, from: place)
+        rebase?.sync = hiddenSync
+        hiddenSync = nil
         if !following { holdLater() }
+        nudgeIfBlank(rowsExist: rowsExist?() ?? false)
     }
 
     private func begin(_ kind: Rebase.Kind, following: Bool, from place: Place) {
@@ -245,8 +251,7 @@ extension ScrollTracker {
     /// may report no new top: it is looked at once this layout is over.
     func rowShown(_ id: Int) {
         shown.insert(id)
-        guard let rebase, !rebase.end, rebase.place.tops[id] != nil,
-            rebase.kind == .back || rebase.reveal != nil
+        guard let rebase, !rebase.end, rebase.place.tops[id] != nil, rebase.kind == .back
         else { return }
         holdLater()
     }
@@ -290,6 +295,7 @@ extension ScrollTracker {
             return
         }
         let target = hidden.offsetToShow(row, top: top)
+        hiddenSync = HiddenSync(offset: target, height: content?.height)
         guard abs(target - live) > ScrollSample.epsilon else { return }
         note("hidden: row \(row)'s top at \(top) in the column: the view's top \(live) → \(target)")
         place(at: target)
@@ -308,19 +314,6 @@ extension ScrollTracker {
         let row = heldRow(place)
         // How far that row moved in the content since the place was taken.
         let moved = row.map { Double(tops[$0]! - place.tops[$0]!) }
-        if let reveal = rebase.reveal {
-            // Scrolled to: the row read goes where it belongs, once it is laid out.
-            guard shown.contains(reveal.row), let top = tops[reveal.row],
-                let then = place.tops[reveal.row]
-            else {
-                self.rebase = rebase
-                return false
-            }
-            rebase.reveal = nil
-            rebase.shift = Double(top - then)
-            let target = ScrollTracker.offset(top: top, at: reveal.at, inset: place.inset)
-            return move(&rebase, to: target, from: live, "row \(reveal.row), scrolled to")
-        }
         if rebase.kind == .back {
             // Shown again: nobody scrolled it while hidden, so the rows read go back exactly
             // where they were in the view, however the stack laid them out meanwhile.
@@ -335,7 +328,15 @@ extension ScrollTracker {
                 return false
             }
             rebase.first = false
-            return revealAnchor(&rebase, userMoved: 0, "shown again with none laid out")
+            // None of them laid out: from where the view held them last, the column's
+            // growth since stands in.
+            let sync = rebase.sync ?? HiddenSync(offset: place.offset, height: place.height)
+            let grew = zip2(sync.height, content?.height) ?? 0
+            let target = sync.offset + (abs(grew) > ScrollSample.epsilon ? grew : 0)
+            note(
+                "rebase: shown again with no row it remembers laid out; held last at "
+                    + "\(sync.offset), the column grew \(grew) since")
+            return move(&rebase, to: target, from: live, "the place it was held at")
         }
         guard rebase.first else {
             guard let row, let moved else {
@@ -348,42 +349,64 @@ extension ScrollTracker {
         }
         rebase.first = false
         let grew = zip2(place.height, content?.height)
-        let view = viewport.map(Double.init) ?? 0
+        // How far a cell of a page moves what is read, for the size of the next piece.
+        if let moved, moved > ScrollSample.epsilon, rebase.pieceCells > 0 {
+            let height = moved / Double(rebase.pieceCells)
+            cellHeight = cellHeight.map { ($0 + height) / 2 } ?? height
+        }
         note(
             "rebase: first look: row \(row.map(String.init) ?? "none") moved "
                 + "\(moved.map { "\($0)" } ?? "-"), the column grew "
                 + "\(grew.map { "\($0)" } ?? "-")")
-        guard let shift = ScrollTracker.firstShift(row: moved, grew: grew, view: view) else {
+        defer { if rebase.morePieces { endPieceLater() } }
+        guard let shift = ScrollTracker.firstShift(row: moved, grew: grew) else {
             self.rebase = rebase
             return false
         }
-        if let moved, shift == moved {
-            rebase.shift = shift
-            if ScrollTracker.kept(shift, moved: live - place.offset) {
-                note("rebase: the scroll view kept the place")
-                self.rebase = rebase
-                return false
-            }
-            return move(&rebase, to: live + shift, from: live, "the first look")
+        rebase.shift = shift
+        if ScrollTracker.kept(shift, moved: live - place.offset) {
+            note("rebase: the scroll view kept the place")
+            self.rebase = rebase
+            return false
         }
-        // The rows read are not where any measure says: the row read first tells.
-        return revealAnchor(&rebase, userMoved: live - place.offset, "the rows read lost")
+        return move(&rebase, to: live + shift, from: live, "the first look")
     }
 
-    /// Scrolls to the row read first, once; when it reports, it goes where it was in the
-    /// view less `userMoved`, what the user scrolled since the place was taken.
-    private func revealAnchor(_ rebase: inout Rebase, userMoved: Double, _ why: String) -> Bool {
-        guard let anchor = rebase.place.anchor, let at = rebase.place.views[anchor] else {
-            self.rebase = rebase
-            return false
+    /// More of the page waits: this piece's hold ends on the main queue's next turn, once
+    /// its first look has moved the view, and the view puts the next piece in.
+    private func endPieceLater() {
+        let serial = rebaseSerial
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.rebase?.serial == serial else { return }
+            self.finishRebase()
         }
-        rebase.reveal = RowReveal(row: anchor, at: at - userMoved)
-        rebase.moves += 1
-        self.rebase = rebase
-        note("rebase: \(why): row \(anchor) scrolled to, to go \(at - userMoved) into the view")
-        let reveal = self.reveal
-        DispatchQueue.main.async { reveal?(anchor, .top) }
-        restartQuiet()
+    }
+
+    /// How many cells the next piece of a page may hold: as many as move what is read by
+    /// at most `pieceShare` of the view, by how far a cell put in has moved it so far, else
+    /// the content's height per cell held; at most `pieceMost`.
+    func pieceLimit(cellsHeld: Int) -> Int {
+        let view = Double(viewport ?? 600)
+        let perCell =
+            cellHeight ?? content.map { Double($0.height) / Double(max(1, cellsHeld)) } ?? 200
+        let cells = Int(ScrollTracker.pieceShare * view / max(perCell, 1))
+        return min(ScrollTracker.pieceMost, max(1, cells))
+    }
+
+    /// The share of the view a piece of a page may move what is read by: the rows read stay
+    /// laid out through it (the topmost of them may start a little above the view).
+    static let pieceShare = 0.9
+    /// The most cells a piece holds.
+    static let pieceMost = 100
+
+    /// A page or piece waits: a hold whose first look is done gives way to it at once (what
+    /// it holds is taken as the new one's place); one still waiting for its first look, or
+    /// a screen shown again, does not. True when nothing holds any more.
+    func yieldToPage() -> Bool {
+        guard let rebase else { return true }
+        guard rebase.kind == .page, rebase.end || !rebase.first else { return false }
+        note("rebase: gives way to the next piece after \(rebase.moves) moves")
+        self.rebase = nil
         return true
     }
 
@@ -446,7 +469,7 @@ extension ScrollTracker {
     }
 
     private func note(_ text: String) {
-        probe?.rebaseNote(text)
+        probe?.rebaseNote(tag.isEmpty ? text : tag + " " + text)
     }
 
     /// Puts the view's top at `y` in the content at once: through the clip view, else by
@@ -476,6 +499,35 @@ extension ScrollTracker {
         let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// The lazy stack can lay out nothing for the view after the scroll view moved it by
+    /// itself within a layout (the content came out shorter than estimated and the offset
+    /// was put back in range): a blank view, until something scrolls. With rows to show and
+    /// none laid out, the scroll view is moved a point and back, on the main queue's next
+    /// turns, as the app's own placements: the stack then lays out the rows in view.
+    func nudgeIfBlank(rowsExist: Bool) {
+        guard rowsExist, shown.isEmpty, !nudging, scrollView != nil else { return }
+        nudging = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.shown.isEmpty, let scrollView = self.scrollView else {
+                self?.nudging = false
+                return
+            }
+            let clip = scrollView.contentView
+            let y = clip.bounds.origin.y
+            let inset = (self.liveOffset ?? 0) - (self.sample?.offset ?? self.liveOffset ?? 0)
+            let by: CGFloat = y >= 1 ? -1 : 1
+            self.note("blank: no row laid out; the scroll view nudged at \(y)")
+            self.placing(Double(y + by) - inset)
+            self.placing(Double(y) - inset)
+            self.scrollClip(to: y + by)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scrollClip(to: y)
+                self.nudging = false
+            }
+        }
     }
 
     /// The user's hand went onto the scroll view or off it; true when it was let go.

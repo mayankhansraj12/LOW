@@ -19,13 +19,11 @@ import Testing
 @MainActor
 @Suite("The place read is held across a page")
 struct ScrollTrackerRebaseTests {
-    /// The scroll views the trackers hold weakly, as SwiftUI holds the real one, and the
-    /// rows the trackers scrolled to.
+    /// The scroll views the trackers hold weakly, as SwiftUI holds the real one.
     let held = Held()
 
     final class Held {
         var views: [NSScrollView] = []
-        var revealed: [Int] = []
     }
 
     final class Flipped: NSView {
@@ -54,7 +52,6 @@ struct ScrollTrackerRebaseTests {
         tracker.scrollView = scrollView
         tracker.viewport = 600
         column(tracker, 100_000)
-        tracker.reveal = { [held] id, _ in held.revealed.append(id) }
         tracker.rowMoved(4, top: top(-84))
         tracker.rowMoved(5, top: top(6))
         tracker.rowMoved(6, top: top(216))
@@ -93,14 +90,14 @@ struct ScrollTrackerRebaseTests {
         #expect(ScrollTracker.anchor([3: -40, 4: 10, 5: 300]) == 4)
         #expect(ScrollTracker.anchor([3: -40, 7: -300]) == 3)
         #expect(ScrollTracker.anchor([:]) == nil)
-        // The first look: the row's move where it agrees with the column's growth to
-        // within a view; else, or with no row laid out, the column's.
-        #expect(ScrollTracker.firstShift(row: 4010, grew: 4000, view: 600) == 4010)
-        #expect(ScrollTracker.firstShift(row: 1074.5, grew: 47_042, view: 600) == 47_042)
-        #expect(ScrollTracker.firstShift(row: nil, grew: 47_042, view: 600) == 47_042)
-        #expect(ScrollTracker.firstShift(row: nil, grew: 0, view: 600) == nil)
-        #expect(ScrollTracker.firstShift(row: 4000, grew: nil, view: 600) == 4000)
-        #expect(ScrollTracker.firstShift(row: -120, grew: -120, view: 600) == -120)
+        // The first look: a row laid out says how far the rows read moved, whatever the
+        // column did; with none laid out, the column's growth stands in.
+        #expect(ScrollTracker.firstShift(row: 4010, grew: 4000) == 4010)
+        #expect(ScrollTracker.firstShift(row: 40, grew: -24_641) == 40)
+        #expect(ScrollTracker.firstShift(row: nil, grew: 47_042) == 47_042)
+        #expect(ScrollTracker.firstShift(row: nil, grew: 0) == nil)
+        #expect(ScrollTracker.firstShift(row: 4000, grew: nil) == 4000)
+        #expect(ScrollTracker.firstShift(row: -120, grew: -120) == -120)
         // Kept by the scroll view: it moved by the shift, to within a point or 1 %.
         #expect(ScrollTracker.kept(4000, moved: 4000))
         #expect(ScrollTracker.kept(4000, moved: 3970))
@@ -149,25 +146,20 @@ struct ScrollTrackerRebaseTests {
         #expect(t.rebase?.moves == 0)
     }
 
-    @Test("rows the stack places twice, near first and then by its estimates: the row tells")
+    @Test("rows the stack places twice: the view follows the row each time, not the column")
     func placedTwice() async throws {
         let t = tracker()
         t.beginRebase(following: false)
-        // In the page's own layout the rows near the view stay close to where they were
-        // while the column takes the page's whole height: neither says where they will
-        // be, so the row read first is scrolled to.
+        // The column grew by thousands as the stack estimated other rows anew; the row read
+        // moved 1,074.5: the view moves by the row's move.
         column(t, 147_042)
         t.rowMoved(5, top: top(6) + 1074.5)
         try await later()
-        #expect(held.revealed == [5])
-        #expect(offset(t) == 3000)
-        // Laid out where the stack's estimates put it: it goes 6 below the view's top.
-        t.rowMoved(5, top: top(6) + 47_046)
-        #expect(offset(t) == 50_046)
-        // Then it is followed by its moves.
-        t.rowMoved(5, top: top(6) + 47_050)
-        #expect(offset(t) == 50_050)
-        #expect(held.revealed == [5])
+        #expect(offset(t) == 4074.5)
+        // In the next layout it goes 4 lower: the view follows by those 4.
+        t.rowMoved(5, top: top(6) + 1078.5)
+        #expect(offset(t) == 4078.5)
+        #expect(t.rebase?.moves == 2)
     }
 
     @Test("the wheel's steps while a page goes in stand: the view moves by the rows' shift only")
@@ -204,42 +196,64 @@ struct ScrollTrackerRebaseTests {
         #expect(t.rebase?.moves == 1)
     }
 
-    @Test("rows that left in the page's own layout: the row read first is scrolled to")
+    @Test("rows that left in the page's own layout: the column's growth, then a row back")
     func lostInLayout() async throws {
         let t = tracker()
         t.beginRebase(following: false)
         // The scroll view kept its offset, so the rows went below the view and out of the
-        // layout; the column's growth says nothing exact (rows below are estimated anew).
+        // layout; the column grew by the piece as the stack estimated it.
         column(t, 104_000)
         t.rowLeft(4)
         t.rowLeft(5)
         t.rowLeft(6)
         try await later()
-        #expect(held.revealed == [5])
-        #expect(offset(t) == 3000)
-        // Laid out where it is now, 4,004 lower: back 6 below the view's top.
+        #expect(offset(t) == 7000)
+        // The row read first is laid out again, 4 lower than the estimate: followed.
         t.rowShown(5)
         t.rowMoved(5, top: top(6) + 4004)
         #expect(offset(t) == 7004)
-        #expect(held.revealed == [5])
     }
 
-    @Test("the user's scrolling since the page began stands when the row read is scrolled to")
-    func revealKeepsWheel() async throws {
+    @Test("the wheel's steps stand when the rows read left the layout")
+    func lostKeepsWheel() async throws {
         let t = tracker()
         t.beginRebase(following: false)
-        // The wheel took the view up 600 as the page went in, and the rows read left.
+        // The wheel took the view up 600 as the piece went in, and the rows read left.
         scroll(t, to: 2400)
         column(t, 104_000)
         t.rowLeft(4)
         t.rowLeft(5)
         t.rowLeft(6)
         try await later()
-        #expect(held.revealed == [5])
-        // The row goes 600 lower in the view than it was: where the wheel took it.
+        #expect(offset(t) == 6400)
+        // Laid out again where the column said: nothing more moves.
         t.rowShown(5)
         t.rowMoved(5, top: top(6) + 4000)
         #expect(offset(t) == 6400)
+    }
+
+    @Test("a page goes in by pieces sized to the view; each ends after its first look")
+    func pieces() async throws {
+        let t = tracker()
+        // Before any piece: the content's height per cell held, 100,000 over 500; at most
+        // 100.
+        #expect(t.pieceLimit(cellsHeld: 500) == 2)
+        #expect(t.pieceLimit(cellsHeld: 5000) == 27)
+        #expect(t.pieceLimit(cellsHeld: 500_000) == 100)
+        t.beginRebase(following: false)
+        t.rebase?.pieceCells = 3
+        t.rebase?.morePieces = true
+        // The piece moved the rows read 270 (the column grew by other than that).
+        column(t, 100_900)
+        t.rowMoved(5, top: top(6) + 270)
+        try await later()
+        #expect(offset(t) == 3270)
+        // 90 a cell: the next piece holds 600 × 0.9 / 90 = 6 cells.
+        #expect(t.cellHeight == 90)
+        #expect(t.pieceLimit(cellsHeld: 500) == 6)
+        // More of the page waits: this piece's hold is over at once, not after the quiet
+        // time, and the next sample is rebased.
+        #expect(t.rebase == nil && t.rebasedNext)
     }
 
     @Test("what leaves above, a trim or the sentinel, moves the view up by its height")
@@ -321,7 +335,7 @@ struct ScrollTrackerRebaseTests {
         #expect(ScrollTracker.view(top: t.tops[5]!, live: offset(t), inset: 0) == 6)
     }
 
-    @Test("shown again with the rows read gone from the layout: the row read first scrolled to")
+    @Test("shown again with the rows read gone from the layout: by the column from the last hold")
     func shownAgainLost() async throws {
         let t = tracker()
         t.screenHidden()
@@ -337,9 +351,8 @@ struct ScrollTrackerRebaseTests {
         t.rowLeft(6)
         t.screenShown(following: false)
         try await later()
-        #expect(held.revealed == [5])
-        #expect(offset(t) == 1816)
-        // Scrolled to, it is laid out where it is now: back 6 below the view's top.
+        #expect(offset(t) == 1816 + 4428)
+        // Laid out again there, where they were in the view: nothing more moves.
         t.rowShown(5)
         t.rowMoved(5, top: top(6) - 1184 + 4428)
         try await later()
@@ -361,7 +374,7 @@ struct ScrollTrackerRebaseTests {
         #expect(offset(t) == 3000)
     }
 
-    @Test("shown again with no row it remembers laid out: the row read first scrolled to")
+    @Test("shown again with no row it remembers laid out: the view's top where it was held")
     func shownAgainNoRow() async throws {
         let t = tracker()
         t.screenHidden()
@@ -371,8 +384,8 @@ struct ScrollTrackerRebaseTests {
         scroll(t, to: 5000)
         t.screenShown(following: false)
         try await later()
-        #expect(held.revealed == [5])
-        // Scrolled to, it comes back where it was in the column: the view where it was.
+        #expect(offset(t) == 3000)
+        // A row laid out again where it was in the column: nothing more moves.
         t.rowShown(5)
         try await later()
         #expect(offset(t) == 3000)
@@ -385,6 +398,23 @@ struct ScrollTrackerRebaseTests {
         t.cancelRebase()
         t.screenShown(following: false)
         #expect(t.rebase == nil)
+    }
+
+    @Test("a hold past its first look gives way to the next piece; one before it does not")
+    func yields() async throws {
+        let t = tracker()
+        t.beginRebase(following: false)
+        #expect(!t.yieldToPage())
+        t.rowMoved(5, top: top(6) + 40)
+        try await later()
+        #expect(t.yieldToPage() && t.rebase == nil)
+        // Holding the end, it gives way at once; a screen shown again does not.
+        t.beginRebase(following: true)
+        #expect(t.yieldToPage())
+        t.screenHidden()
+        t.screenShown(following: false)
+        #expect(!t.yieldToPage())
+        t.cancelRebase()
     }
 
     @Test("a rebase ends once the layout is still, at the latest after its longest time")
@@ -447,6 +477,57 @@ struct ScrollTrackerRebaseTests {
         #expect(!t.hand(true))
         #expect(t.hand(false))
         #expect(!t.userScrolling)
+    }
+}
+
+/// The model puts a staged page in piece by piece, the cells next to those held first.
+@MainActor
+@Suite("A page put in by pieces")
+struct TranscriptPiecesTests {
+    @Test("a staged page goes in a piece at a time; the last piece fetches the next page")
+    func pieces() async throws {
+        let (host, session) = TranscriptHistoryTests.paged(total: 1200, held: 400)
+        let t = session.transcript
+        t.commitsThroughView = true
+        t.topReached()
+        try await waitFor { t.stagedCells > 0 }
+        #expect(t.stagedCells == t.pageMax)
+        #expect(t.firstIndex == 800)
+        // The cells next to the first held go first.
+        #expect(t.commitStaged(atMost: 3) == 3)
+        #expect(t.firstIndex == 797 && t.stagedCells == t.pageMax - 3)
+        #expect(t.cells.first?.index == 797)
+        // No next page is asked for while a piece waits.
+        #expect(host.params(of: "session.cells").count == 1)
+        // The rest at once (what a view that follows takes).
+        #expect(t.commitStaged() == t.pageMax - 3)
+        #expect(t.stagedCells == 0 && t.firstIndex == 800 - t.pageMax)
+    }
+
+    @Test("pieces of a page that no longer fits go nowhere")
+    func stale() async throws {
+        let (_, session) = TranscriptHistoryTests.paged(total: 1200, held: 400)
+        let t = session.transcript
+        t.commitsThroughView = true
+        t.topReached()
+        try await waitFor { t.stagedCells > 0 }
+        _ = t.commitStaged(atMost: 2)
+        // A rewind: the cells held are replaced, and the page no longer ends next to them.
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 50,
+                cells: (0..<50).map {
+                    Cell(index: $0, version: 1, kind: .notice, level: .info, text: "n \($0)")
+                }, status: Status(model: "m")))
+        #expect(t.commitStaged(atMost: 2) == 0)
+        #expect(t.stagedCells == 0)
+    }
+
+    /// Turns the main queue until `condition` holds, at most two seconds.
+    func waitFor(_ condition: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(2)
+        while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(condition())
     }
 }
 

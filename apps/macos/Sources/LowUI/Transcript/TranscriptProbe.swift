@@ -48,7 +48,50 @@ import SwiftUI
         weak var view: NSScrollView?
     }
 
-    public init() {}
+    public init() {
+        if TranscriptProbe.logs { watchMainThread() }
+    }
+
+    /// `LOW_TRANSCRIPT_LOG` set: every note also goes to standard error with the time since
+    /// the probe was made, and so does each turn of the main run loop that held it longer
+    /// than `busyMs`: what a profile of a self-test run is read against.
+    public static let logs = ProcessInfo.processInfo.environment["LOW_TRANSCRIPT_LOG"] != nil
+    static let busyMs = 30.0
+    private let born = DispatchTime.now().uptimeNanoseconds
+    private var woke: UInt64?
+
+    private func ms(_ t: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Double {
+        Double(t - born) / 1e6
+    }
+
+    /// Logs each turn of the main run loop from waking to waiting again longer than
+    /// `busyMs`.
+    private func watchMainThread() {
+        let activities =
+            CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) {
+            [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = DispatchTime.now().uptimeNanoseconds
+                if activity == .afterWaiting {
+                    self.woke = now
+                } else if let woke = self.woke {
+                    let busy = Double(now - woke) / 1e6
+                    if busy > TranscriptProbe.busyMs {
+                        self.log("main thread busy \(Int(busy)) ms")
+                    }
+                    self.woke = nil
+                }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    private func log(_ line: String) {
+        let text = String(format: "[transcript %9.1f] ", ms()) + line + "\n"
+        FileHandle.standardError.write(Data(text.utf8))
+    }
 
     /// Start counting afresh: what was built and drawn so far is forgotten; what is laid
     /// out stays.
@@ -104,11 +147,20 @@ import SwiftUI
         sampleBy[transcript] = sample
     }
 
-    func traced(_ sample: ScrollSample, placed: Bool, following: Bool, rebased: Bool = false) {
+    func traced(
+        _ sample: ScrollSample, placed: Bool, following: Bool, rebased: Bool = false,
+        in transcript: ObjectIdentifier? = nil
+    ) {
         let kind = rebased ? "rebased" : placed ? "placed" : "sample"
         note(
-            "\(kind) at \(sample.offset), \(sample.distanceFromEnd) from the end: "
+            (transcript.map { TranscriptProbe.tag($0) + " " } ?? "")
+                + "\(kind) at \(sample.offset), \(sample.distanceFromEnd) from the end: "
                 + "\(following ? "following" : "not following")")
+    }
+
+    /// A short name for a transcript in the notes, the same for as long as it lives.
+    static func tag(_ transcript: ObjectIdentifier) -> String {
+        "#" + String(UInt(bitPattern: transcript.hashValue) % 0xFFFF, radix: 16)
     }
 
     func top(_ row: Int, _ top: CGFloat, in transcript: ObjectIdentifier) {
@@ -150,6 +202,7 @@ import SwiftUI
     }
 
     private func note(_ line: String) {
+        if TranscriptProbe.logs { log(line) }
         trace.append(line)
         if trace.count > 80 { trace.removeFirst(trace.count - 80) }
     }
