@@ -9,10 +9,12 @@ import LowProtocol
 ///
 /// - It follows from the start, and while it follows new content keeps the end in view.
 /// - Any upward scroll by the user stops following at once: what is read must not move.
-/// - Following resumes when the view is back within `threshold` of the end, whether the
-///   user scrolled there or the content shrank under it; when the user jumps (the pill,
-///   End, ⌘↓); or when a message is sent. A jump starts a glide the app runs, which ends
-///   with `glideEnded`.
+/// - Following resumes when the user scrolls back to within `threshold` of the end; when
+///   the whole transcript fits in the view; when the user jumps (the pill, End, ⌘↓); or
+///   when a message is sent. Content that shrinks under a view scrolled up does not resume
+///   it: the lazy stack re-estimates the rows below after a small scroll up, which would
+///   pull the reader back to the end. A jump starts a glide the app runs, which ends with
+///   `glideEnded`.
 /// - The pill shows only while following is paused and one of these holds: the end is
 ///   more than `max(pillDistance, pillViewFraction × view)` below the view; a request waits
 ///   below with its card not fully in view; more than one view of new content arrived
@@ -120,7 +122,9 @@ public struct FollowState: Hashable, Sendable {
             if distance <= FollowState.threshold { resume() }
         case .settled(let distance):
             distanceFromEnd = distance
-            if !following && distance <= FollowState.threshold { resume() }
+            // Only a transcript that fits in the view follows again by itself.
+            let fits = (last?.clampedOffset ?? 0) <= ScrollSample.epsilon
+            if !following && distance <= FollowState.threshold && fits { resume() }
         case .grew(let points):
             if !following && growthDue && points > 0 {
                 arrived += points

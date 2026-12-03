@@ -264,22 +264,35 @@ struct FollowTests {
         #expect(f.pill(firstPending: nil) == .scrolledUp)
     }
 
-    @Test("near the end it follows again without a downward scroll; farther it does not")
+    @Test("content that shrinks under a view scrolled up does not follow again; one that fits does")
     func settled() {
         var f = FollowState()
-        f.handle(.scrolled(.up, distanceFromEnd: 300))
-        f.handle(.contentArrived)
-        f.handle(.settled(distanceFromEnd: 25))
+        f.handle(.sampled(ScrollSample(offset: 1000, distanceFromEnd: 0, viewHeight: 600)))
+        f.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: 300, viewHeight: 600)))
         #expect(!f.following)
-        // Shown at 300, it stays until the end is within 24.
+        f.handle(.contentArrived)
+        // Shown at 300, the pill stays until the end is within 24.
         #expect(f.pill(firstPending: nil) == .newContent)
-        // The content shrank under the view (an approval answered, reasoning folded).
-        f.handle(.settled(distanceFromEnd: 0))
-        #expect(f.following)
+        // The rows below came out shorter (the lazy stack's estimate after a small scroll
+        // up, or reasoning folded): the end is in view, but the reader's place is theirs.
+        f.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: 0, viewHeight: 600)))
+        #expect(!f.following)
         #expect(f.pill(firstPending: nil) == nil)
+        // The user scrolls back down to the end: following again.
+        f.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: 20, viewHeight: 600)))
+        f.handle(.sampled(ScrollSample(offset: 720, distanceFromEnd: 0, viewHeight: 600)))
+        #expect(f.following)
         // While it follows, a sample changes nothing.
         f.handle(.settled(distanceFromEnd: 900))
         #expect(f.following)
+
+        // A transcript that now fits in the view follows again by itself.
+        var g = FollowState()
+        g.handle(.sampled(ScrollSample(offset: 400, distanceFromEnd: 0, viewHeight: 600)))
+        g.handle(.sampled(ScrollSample(offset: 100, distanceFromEnd: 300, viewHeight: 600)))
+        #expect(!g.following)
+        g.handle(.sampled(ScrollSample(offset: 0, distanceFromEnd: 0, viewHeight: 600)))
+        #expect(g.following)
     }
 
     @Test("new content marks the pill only while not following")
@@ -414,7 +427,7 @@ struct FollowTests {
         #expect(!f.following && f.showsPill)
     }
 
-    @Test("a rebased sample at the end does not resume following; the next sample there does")
+    @Test("a rebased sample at the end does not resume following, nor a shrink; a scroll down does")
     func rebasedNeverResumes() {
         let at = { (offset: Double, distance: Double) in
             ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
@@ -427,7 +440,11 @@ struct FollowTests {
         f.handle(.rebased(at(4_600, 10)))
         #expect(!f.following)
         #expect(f.distanceFromEnd == 10)
+        // Still there: the content shrank under the view; the reader did not scroll.
         f.handle(.sampled(at(4_600, 10)))
+        #expect(!f.following)
+        // The reader scrolls the last points down: following again.
+        f.handle(.sampled(at(4_610, 0)))
         #expect(f.following)
     }
 
