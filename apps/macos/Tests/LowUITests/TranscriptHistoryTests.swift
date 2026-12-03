@@ -120,6 +120,24 @@ struct ScrollTrackerRebaseTests {
         #expect(placed == 2)
     }
 
+    @Test("nothing in view: no row alive lies in the view's range, by its last top and height")
+    func nothingInView() {
+        let tracker = tracker()
+        // Rows 4, 5 and 6 are in the view.
+        #expect(!tracker.nothingInView)
+        for id in [4, 5, 6] { tracker.rowLeft(id) }
+        // A row kept alive 30,000 above the view, 200 high: nothing in view.
+        tracker.rowMoved(9, top: top(-30_000))
+        tracker.heights[9] = 200
+        #expect(tracker.nothingInView)
+        // As tall as that, it reaches into the view.
+        tracker.heights[9] = 30_100
+        #expect(!tracker.nothingInView)
+        // Its height unknown: taken as reaching it.
+        tracker.heights[9] = nil
+        #expect(!tracker.nothingInView)
+    }
+
     @Test("the arithmetic: a row's place, the first look's choice, the place kept")
     func arithmetic() {
         let edge = Double(TranscriptColumn.edge)

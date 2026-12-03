@@ -99,6 +99,8 @@ public struct TranscriptView: View {
     /// The last top each row reported, by row id, in the column (`TranscriptColumn.space`):
     /// it changes when something above a row changes height, never as the view scrolls.
     var tops: [Int: CGFloat] = [:]
+    /// The last height each row reported, by row id.
+    var heights: [Int: CGFloat] = [:]
     /// The layout each row's last report was made in (`RowLayout`), and the latest one any
     /// row reported in: a row's top is trusted only when it was reported in the latest.
     var seen: [Int: RowLayout] = [:]
@@ -140,6 +142,8 @@ public struct TranscriptView: View {
     var placedByRow = 0
     /// The most times it is, before rows are laid out again.
     static let maxPlacedByRow = 2
+    /// How many times a landed jump is looked at again (`afterLanding`).
+    static let landingLooks = 4
     /// How long a nudged view may stay blank before it is placed by a row: a few frames.
     static let blankWait = 0.05
     /// The view is being placed by a row: its samples are not scrolls (`settleByRow`).
@@ -729,6 +733,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             guard sample.distanceFromEnd <= ScrollSample.epsilon, !faded else { return }
             tracker.jumping = false
             tracker.jumpSerial &+= 1
+            afterLanding(proxy, serial: tracker.jumpSerial, tries: ScrollTracker.landingLooks)
         }
         if sample.distanceFromEnd <= ScrollSample.epsilon {
             tracker.followTarget = nil
@@ -939,17 +944,35 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard tracker.jumping else { return }
         tracker.jumping = false
         measured(proxy)
-        // However the samples went (one taken while faded, or none after the content
-        // shrank under the view), a view that follows is not left off its end.
-        let serial = tracker.jumpSerial
+        afterLanding(proxy, serial: tracker.jumpSerial, tries: ScrollTracker.landingLooks)
+    }
+
+    /// However a jump's samples went (one taken while faded, or none after the content
+    /// shrank under the view), a view that follows is not left off its end. At its end
+    /// with no row in its range (`ScrollTracker.nothingInView`: the stack's column runs on
+    /// past the rows it lays out, and a row it keeps alive far above counts as shown), it
+    /// is placed by its last row. Looked at again after each, `tries` times at most.
+    private func afterLanding(_ proxy: ScrollViewProxy, serial: Int, tries: Int) {
         after(Glider.settleSeconds) {
-            guard tracker.jumpSerial == serial, !tracker.jumping, !tracker.userScrolling,
-                tracker.rebase == nil, model.follow.following, let sample = tracker.sample,
-                abs(sample.distanceFromEnd) > ScrollSample.epsilon
+            guard tries > 0, tracker.jumpSerial == serial, !tracker.jumping,
+                !tracker.userScrolling, tracker.rebase == nil, model.follow.following,
+                let sample = tracker.sample
             else { return }
-            probe?.rebaseNote(
-                tracker.tag + " landed \(sample.distanceFromEnd) from the end: onto it")
-            pass(proxy)
+            if tracker.settlingByRow {
+                afterLanding(proxy, serial: serial, tries: tries)
+                return
+            }
+            if abs(sample.distanceFromEnd) > ScrollSample.epsilon {
+                probe?.rebaseNote(
+                    tracker.tag + " landed \(sample.distanceFromEnd) from the end: onto it")
+                pass(proxy)
+            } else if !model.rows.isEmpty, tracker.nothingInView {
+                probe?.rebaseNote(tracker.tag + " landed on the end with no row in view")
+                placeByRow(proxy)
+            } else {
+                return
+            }
+            afterLanding(proxy, serial: serial, tries: tries - 1)
         }
     }
 }

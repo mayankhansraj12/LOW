@@ -54,6 +54,8 @@ struct RowPlace: Equatable, Sendable {
     let top: CGFloat
     /// The layout it was placed in.
     let layout: RowLayout
+    /// Its height.
+    var height: CGFloat = 0
 }
 
 /// Where a transcript's view was: the rows laid out, each one's top in the column and in
@@ -262,9 +264,10 @@ extension ScrollTracker {
         settlingByRow = false
     }
 
-    /// The view is being placed by a row (`TranscriptScroller.placeByRow`): for
-    /// `byRowSettle` its samples are the stack placing its rows anew, not scrolls; then the
-    /// next is taken as a page's first is, and a view that follows goes onto the end.
+    /// The view is being moved by the app (a blank view nudged, or placed by a row:
+    /// `TranscriptScroller.placeByRow`): for `byRowSettle` its samples are the stack placing
+    /// its rows anew, not scrolls; then the next is taken as a page's first is, and a view
+    /// that follows goes onto the end.
     func settleByRow() {
         settlingByRow = true
         byRowSerial &+= 1
@@ -273,7 +276,7 @@ extension ScrollTracker {
             try? await Task.sleep(for: ScrollTracker.byRowSettle)
             guard let self, self.byRowSerial == serial, self.settlingByRow else { return }
             self.settlingByRow = false
-            self.note("placed by a row: settled")
+            self.note("the app's move settled")
             self.finishRebase()
         }
     }
@@ -330,6 +333,22 @@ extension ScrollTracker {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.rebase?.serial == serial else { return }
             self.hold()
+        }
+    }
+
+    /// No row alive lies in the view's range, by where each was last laid out in the column
+    /// and its height. The stack can keep a row alive that it no longer places (far from
+    /// the view, after its column changed under it), so being alive is not enough. Where a
+    /// row was last laid out holds without drawing too, though there it can be out of date
+    /// (rows are not laid out again as the view moves), so this is looked at only once a
+    /// jump has landed (`TranscriptScroller.afterLanding`).
+    var nothingInView: Bool {
+        guard let sample, sample.viewHeight > 0 else { return false }
+        return !shown.contains { id in
+            guard let top = tops[id] else { return true }
+            let y = Double(TranscriptColumn.edge + top) - sample.offset
+            let height = heights[id].map(Double.init) ?? .infinity
+            return y < sample.viewHeight && y + max(height, 1) > 0
         }
     }
 
@@ -679,8 +698,10 @@ struct RowTop: ViewModifier {
                     let top = geometry.frame(in: .named(TranscriptColumn.space)).minY
                     let inView = geometry.frame(in: .scrollView).minY
                     return RowPlace(
-                        top: top, layout: RowLayout(offset: TranscriptColumn.edge + top - inView))
+                        top: top, layout: RowLayout(offset: TranscriptColumn.edge + top - inView),
+                        height: geometry.size.height)
                 } action: { place in
+                    anchor?.heights[id] = place.height
                     anchor?.rowMoved(id, top: place.top, in: place.layout)
                     probe?.top(id, place.top, layout: place.layout, in: ObjectIdentifier(model))
                 }
