@@ -431,21 +431,41 @@ terminal view and a jump from the top of a long transcript, runs the cases asked
 `--case` ([app-perf.md](app-perf.md#the-self-test-cases-both-apps)), and prints one line
 of JSON. It exits 0 when nothing happened while idle or in the terminal view, the answer
 arrived (at least two cells), the jump landed at the end without the pill, every case
-passed and the switches were within their limits; 1 otherwise, with a `problem` field
-saying why.
+passed, and the switches and the history's counts were within their limits; 1 otherwise,
+with a `problem` field saying why. Times are held to their limits in a release build only:
+a build for debugging, or a bundle whose helper is one (`LOW_SELF_TEST_DEBUG=1`, as CI sets),
+reports `"debug":true` and is held to the counts.
 
 ```sh
 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # on FakeHost: no Rust, no files
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # on the bundled host (see below)
+dist/LOW.app/Contents/MacOS/LOW --self-test --case switch --case history   # switching, history
 ```
 
 `--case` takes `workspace`, `terminal`, `models`, `settings`, `usage`, `background`,
-`settle`, `review`, `launch`, `attach`, `attach_drop`, `agents`, `switch` or `all`.
-`--demo --case all` leaves out `switch`, which needs the real host's saved sessions.
+`settle`, `review`, `launch`, `attach`, `attach_drop`, `agents`, `switch`, `history` or
+`all`. `--demo --case all` leaves out `switch` and `history`, which need the real host's
+saved sessions.
 
-The line holds the fields both apps report (`ui`, `ok`, `first_frame_ms`, `memory_mb`,
-`launch_ms`, `launch_live`, `switch_ms`, `switch_back_ms`, `cases` and `problem`,
-described in app-perf.md), then the Mac app's own:
+- `switch` saves four sessions in the test's project, the biggest shaped like R5K (715
+  turns, 5,005 cells), and shows each in turn three times round, as a click in the sidebar
+  does; from the second round each is kept (five are kept, parked while another is on
+  screen). Then it scrolls the long one up by the wheel, leaves it, and shows it again:
+  the row read at its top must come back within 1 point. `LOW_SELF_TEST_SESSIONS` may name
+  a folder of session logs to measure too (the five biggest, copied in), and with
+  `LOW_SELF_TEST_SWITCH_LOG=1` each switch's numbers go to standard error.
+- `history` saves another session of 5,005 cells, shows it at its end, and turns the wheel
+  600 points towards the top on every frame of the display until its first cell is at the
+  top; the transcript fetches earlier pages by itself on the way. Then "Jump to latest", and
+  the screen is held still.
+
+CI runs both on its bundle (`cargo xtask bundle-mac --sign -`) after the demo self-test,
+with `LOW_SELF_TEST_DEBUG=1` ([app-perf.md](app-perf.md#the-self-test-cases-both-apps)).
+
+The line holds the fields both apps report (`ui`, `ok`, `debug`, `first_frame_ms`,
+`memory_mb`, `launch_ms`, `launch_live`, `switch_ms`, `switch_back_ms`, `switch_cold_ms`,
+`switch_kept_ms`, the `history_` fields, `cases` and `problem`, described in app-perf.md),
+then the Mac app's own:
 
 | Field | Meaning |
 |---|---|
@@ -462,7 +482,9 @@ described in app-perf.md), then the Mac app's own:
 | `term_idle_updates_2s` | host event batches applied in two idle seconds with the session in the terminal view. Must be 0. |
 | `term_idle_events` | the kinds of those batches' events, if any |
 | `jump_distance`, `jump_pill` | "Jump to latest" from the top of 400 rows of mixed height: how far from the end the view landed (at most 1) and whether the pill stayed (it must not) |
-| `switch_reparsed` | with `switch`: sessions whose transcript was parsed again on a switch back. Must be 0. |
+| `switch_reparsed` | with `switch`: messages whose markdown a switch back to a kept session cut into segments again. Must be 0. |
+| `switch_kept_moved_pt` | with `switch`: how far the row read at the top of the long session, left scrolled up, moved when it was shown again (the probe's row tops and the scroll view's offset, the larger). At most 1. |
+| `history_frames`, `history_pages` | with `history`: the frames the wheel turned on, and the pages of earlier cells that went in |
 
 The host's fields are `null` with `--demo`. Against the real host the test makes its own
 `LOW_HOME` in the temporary folder (a config whose default model is the mock, a project
