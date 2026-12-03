@@ -259,6 +259,23 @@ extension ScrollTracker {
     /// Nothing went in or out after all, or a jump takes the view: no more holding.
     func cancelRebase() {
         rebase = nil
+        settlingByRow = false
+    }
+
+    /// The view is being placed by a row (`TranscriptScroller.placeByRow`): for
+    /// `byRowSettle` its samples are the stack placing its rows anew, not scrolls; then the
+    /// next is taken as a page's first is, and a view that follows goes onto the end.
+    func settleByRow() {
+        settlingByRow = true
+        byRowSerial &+= 1
+        let serial = byRowSerial
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: ScrollTracker.byRowSettle)
+            guard let self, self.byRowSerial == serial, self.settlingByRow else { return }
+            self.settlingByRow = false
+            self.note("placed by a row: settled")
+            self.finishRebase()
+        }
     }
 
     /// A row reported its top in the column. While a rebase holds the rows, the view moves
@@ -578,6 +595,15 @@ extension ScrollTracker {
                 guard let self else { return }
                 self.scrollClip(to: y)
                 self.nudging = false
+                // Still blank a few frames on: the view places itself by a row.
+                DispatchQueue.main.asyncAfter(deadline: .now() + ScrollTracker.blankWait) {
+                    [weak self] in
+                    guard let self, self.shown.isEmpty, self.hiddenAt == nil,
+                        self.placedByRow < ScrollTracker.maxPlacedByRow
+                    else { return }
+                    self.placedByRow += 1
+                    self.stillBlank?()
+                }
             }
         }
     }

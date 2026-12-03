@@ -88,6 +88,38 @@ struct ScrollTrackerRebaseTests {
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
     }
 
+    @Test("a view still blank after its nudge places itself by a row, twice at most")
+    func stillBlank() async throws {
+        let tracker = ScrollTracker()
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        held.views.append(scrollView)
+        scrollView.documentView = Flipped(
+            frame: NSRect(x: 0, y: 0, width: 800, height: 40_000))
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 39_400))
+        tracker.scrollView = scrollView
+        tracker.viewport = 600
+        column(tracker, 40_000)
+        var placed = 0
+        tracker.stillBlank = { placed += 1 }
+        // No row laid out in the view: nudged, then placed by a row.
+        tracker.nudgeIfBlank(rowsExist: true)
+        try await eventually { placed == 1 }
+        #expect(placed == 1)
+        #expect(offset(tracker) == 39_400, "the nudge puts the view back")
+        tracker.nudgeIfBlank(rowsExist: true)
+        try await eventually { placed == 2 }
+        // Twice at most until rows are laid out again.
+        tracker.nudgeIfBlank(rowsExist: true)
+        try await later()
+        #expect(placed == ScrollTracker.maxPlacedByRow)
+        // A row laid out: not blank, nothing is done.
+        tracker.placedByRow = 0
+        tracker.rowMoved(7, top: top(10))
+        tracker.nudgeIfBlank(rowsExist: true)
+        try await later()
+        #expect(placed == 2)
+    }
+
     @Test("the arithmetic: a row's place, the first look's choice, the place kept")
     func arithmetic() {
         let edge = Double(TranscriptColumn.edge)
@@ -787,6 +819,11 @@ struct TranscriptHistoryTests {
                 stopped = stopped || !t.follow.following
             }
             await settle(hosted, t)
+            await hosted.turn(20)
+            // Not blank: the stack estimated the rows put in from the tall ones it had
+            // measured, and its column ran on past the rows it lays out.
+            let laidOut = probe.liveBy[ObjectIdentifier(t)]?.count ?? 0
+            #expect(laidOut > 0, "\(what): no row laid out")
             #expect(abs(hosted.distanceFromEnd) <= 1, "\(what): \(hosted.distanceFromEnd)")
             #expect(t.follow.following && !stopped, "\(what)")
             #expect(!pill && t.pill == nil, "\(what)")
@@ -877,9 +914,6 @@ struct TranscriptHistoryTests {
 
     @Test("small wheel steps up from the end stop following, after a preload and during one")
     func wheelUpFromEnd() async throws {
-        // (A step that rows below the view then undo, by coming out shorter than their
-        // estimates as they leave the layout, puts the view past the end, where the follow
-        // rules resume following: 7.6's rule, left as it is.)
         for (step, during) in [(10, false), (50, false), (50, true)] {
             let probe = TranscriptProbe()
             let (_, session) = Self.paged(total: 3000, held: 200, preloads: true)
@@ -910,10 +944,23 @@ struct TranscriptHistoryTests {
             }
             await hosted.turn(20)
             #expect(!t.follow.following, "\(what): still following")
-            // Off the end (pages going in above move the offset, not that).
-            #expect(
-                hosted.distanceFromEnd > 1,
-                "\(what): \(hosted.distanceFromEnd) from the end")
+            if during {
+                // Off the end (pages going in above move the offset, not that).
+                #expect(
+                    hosted.distanceFromEnd > 1,
+                    "\(what): \(hosted.distanceFromEnd) from the end")
+            } else {
+                // Rows above and below come out of their estimates as they are laid out:
+                // the offset moves with the row read, and content that came out shorter
+                // under the view puts it onto the new end, never past it, still not
+                // following, rows in view.
+                #expect(
+                    hosted.distanceFromEnd > -1,
+                    "\(what): \(hosted.distanceFromEnd) from the end")
+                #expect(
+                    !(probe.liveBy[ObjectIdentifier(t)] ?? []).isEmpty,
+                    "\(what): no row laid out")
+            }
             print(
                 "[history] wheel \(what): \(end) → \(hosted.offset), following \(t.follow.following)"
             )

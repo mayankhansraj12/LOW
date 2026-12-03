@@ -133,6 +133,20 @@ public struct TranscriptView: View {
     var hiddenSync: HiddenSync?
     /// A nudge of a blank view is on its way (`nudgeIfBlank`).
     var nudging = false
+    /// Runs when a nudge left the view blank (`nudgeIfBlank`): the view places itself by a
+    /// row.
+    var stillBlank: (@MainActor () -> Void)?
+    /// Times the view was placed by a row since rows were last laid out in it.
+    var placedByRow = 0
+    /// The most times it is, before rows are laid out again.
+    static let maxPlacedByRow = 2
+    /// How long a nudged view may stay blank before it is placed by a row: a few frames.
+    static let blankWait = 0.05
+    /// The view is being placed by a row: its samples are not scrolls (`settleByRow`).
+    var settlingByRow = false
+    var byRowSerial = 0
+    /// How long a placing by a row settles.
+    static let byRowSettle = Duration.milliseconds(250)
     /// Whether the transcript has rows to lay out.
     var rowsExist: (@MainActor () -> Bool)?
     /// The height a cell of a page put in has taken, as the column grew by it: how many
@@ -613,6 +627,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard let sample = tracker.sample else { return }
         probe?.measured(sample, in: ObjectIdentifier(model))
         if sample.viewHeight > 0, tracker.hiddenAt == nil {
+            if tracker.shown.isEmpty {
+                tracker.stillBlank = { placeByRow(proxy) }
+            } else {
+                tracker.placedByRow = 0
+            }
             tracker.nudgeIfBlank(rowsExist: !model.rows.isEmpty)
         }
         if tracker.hiddenAt != nil {
@@ -620,6 +639,15 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             // out anew meanwhile and the content change under the view. That is no scroll
             // and no growth: it neither stops nor resumes following, and nothing moves the
             // view; shown again, it goes back where it was left.
+            tracker.sampledViewport = sample.viewHeight
+            model.sampled(sample, rebased: true)
+            probe?.traced(
+                sample, placed: false, following: model.follow.following, rebased: true,
+                in: ObjectIdentifier(model))
+            return
+        }
+        if tracker.settlingByRow {
+            // Placed by a row: the stack places its rows anew; geometry, not a scroll.
             tracker.sampledViewport = sample.viewHeight
             model.sampled(sample, rebased: true)
             probe?.traced(
@@ -706,10 +734,21 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             tracker.followTarget = nil
             tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
-            if ScrollTracker.pastEnd(sample) > ScrollSample.epsilon, model.follow.following,
-                !tracker.userScrolling, !resized
-            {
+            let past = ScrollTracker.pastEnd(sample) > ScrollSample.epsilon
+            if past, model.follow.following, !tracker.userScrolling, !resized {
                 backOntoEnd(proxy)
+            } else if past, !tracker.userScrolling, !resized, tracker.rebase == nil {
+                // Not following, and the content came out shorter under the view (rows
+                // below it measured anew): the view goes back onto the end, as the app's
+                // own placement, so it neither shows empty space nor resumes following.
+                tracker.passes = 0
+                let y = max(0, sample.contentHeight - sample.viewHeight)
+                let inset = (tracker.liveOffset ?? sample.offset) - sample.offset
+                probe?.rebaseNote(
+                    tracker.tag + " past the end by \(ScrollTracker.pastEnd(sample)), not "
+                        + "following: back onto it")
+                tracker.placing(y)
+                tracker.place(at: y + inset)
             } else {
                 tracker.passes = 0
             }
@@ -762,6 +801,29 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard morePasses else { return }
         tracker.passes += 1
         pass(proxy)
+    }
+
+    /// The view is blank (rows exist, none laid out) and a nudge did not mend it: the stack's
+    /// places for its rows are stale. A page went in above them and the stack estimated the
+    /// rows put in from the tall ones it had measured, so its column runs on far past the
+    /// rows it lays out, and the end of the column, where a view that follows is held, is
+    /// empty. A scroll to a row makes the stack place its rows from that row: the last, at
+    /// the bottom, for a view that follows; else the row read. Its samples while the stack
+    /// settles are geometry, not scrolls; then a view that follows goes onto the end as
+    /// measured.
+    private func placeByRow(_ proxy: ScrollViewProxy) {
+        guard let last = model.rows.last?.id else { return }
+        let following = model.follow.following
+        let read = tracker.read.map(\.id).flatMap { id in
+            model.rows.contains { $0.id == id } ? id : nil
+        }
+        let id = following ? last : (read ?? last)
+        probe?.rebaseNote(
+            tracker.tag + " blank after a nudge: placed by row \(id)"
+                + (following ? ", following" : ""))
+        tracker.cancelRebase()
+        tracker.settleByRow()
+        proxy.scrollTo(id, anchor: following || read == nil ? .bottom : .top)
     }
 
     /// A pass that places the view moves it only to where the end was measured, so each
