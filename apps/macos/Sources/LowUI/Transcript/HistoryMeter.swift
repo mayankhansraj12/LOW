@@ -1,4 +1,5 @@
 import Foundation
+import LowModels
 
 /// The arithmetic of the self-test's `history` case (the plan for seamless history, G2): a
 /// long transcript is scrolled up by the wheel a step a frame, from its end to its first
@@ -164,6 +165,14 @@ public struct HistoryMeter: Sendable {
         else { return false }
         let end = frame.firstRows.dropFirst().first.flatMap { frame.tops[$0] } ?? .infinity
         return top < frame.viewHeight && end > 0
+    }
+
+    /// A jump to the latest landed: the view follows the end and is within a point of it
+    /// (past it by a bounce, or short of it). Whether the stack has laid out the last row
+    /// yet is the stack's matter, not the jump's.
+    public static func landed(following: Bool, _ sample: ScrollSample?) -> Bool {
+        guard following, let sample, sample.viewHeight > 0 else { return false }
+        return abs(sample.distanceFromEnd) <= 1
     }
 
     /// How far a view came back from where it was left: by the rows laid out both times,

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LowModels
 import Testing
 
 @testable import LowUI
@@ -194,6 +195,25 @@ struct HistoryMeterTests {
         // Closing twice changes nothing.
         s.close(at: 900)
         #expect(s.longest == 220)
+    }
+
+    @Test("a jump landed: following, within a point of the end, rows laid out or not")
+    func landed() {
+        let at = { (d: Double) in ScrollSample(offset: 841_490, distanceFromEnd: d, viewHeight: 632)
+        }
+        // The run on the laptop: at the end, following, no row laid out yet.
+        #expect(HistoryMeter.landed(following: true, at(0)))
+        #expect(HistoryMeter.landed(following: true, at(-0.0)))
+        #expect(HistoryMeter.landed(following: true, at(0.6)))
+        #expect(HistoryMeter.landed(following: true, at(-1)))
+        // Short of the end, past it, not following, never measured, no view.
+        #expect(!HistoryMeter.landed(following: true, at(675)))
+        #expect(!HistoryMeter.landed(following: true, at(-112)))
+        #expect(!HistoryMeter.landed(following: false, at(0)))
+        #expect(!HistoryMeter.landed(following: true, nil))
+        #expect(
+            !HistoryMeter.landed(
+                following: true, ScrollSample(offset: 0, distanceFromEnd: 0, viewHeight: 0)))
     }
 
     @Test("p95 is the value at 95 % of the sorted list, as the egui self-test takes it")

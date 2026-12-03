@@ -177,19 +177,29 @@ extension SelfTest {
             return SelfTestCase(name: "history", problem: problem)
         }
 
-        // "Jump to latest" from the first cell.
+        // "Jump to latest" from the first cell. It has landed when the view follows the end
+        // and is at it; the wait goes on for the last row to be laid out too, so the screen
+        // held still is the settled one, but whether the stack lays it out is not the jump's.
         t.jumpToLatest()
-        let landed = Date().addingTimeInterval(8)
-        while !(t.follow.following && atEnd(t, probe: probe)) && Date() < landed {
+        let wait = Date().addingTimeInterval(8)
+        func landed() -> Bool {
+            HistoryMeter.landed(following: t.follow.following, probe.sampleBy[target])
+        }
+        while !(landed() && atEnd(t, probe: probe)) && Date() < wait {
             Self.layOut(scroll)
             try? await Task.sleep(for: .milliseconds(20))
         }
-        guard t.follow.following, atEnd(t, probe: probe) else {
+        if !landed() || !atEnd(t, probe: probe) {
             Self.note("history: the jump to the latest", probe: probe)
-            let away = probe.sampleBy[target].map { "\(Int($0.distanceFromEnd)) pt" } ?? "far"
+        }
+        guard landed() else {
+            let s = probe.sampleBy[target]
+            let place = s.map { String(format: "%.1f pt from the end", $0.distanceFromEnd) }
             return SelfTestCase(
                 name: "history",
-                problem: "the jump from the first cell to the latest ended \(away) from the end")
+                problem: "the jump from the first cell to the latest did not land: "
+                    + (t.follow.following ? "following" : "not following") + ", "
+                    + (place ?? "never measured"))
         }
         await settled(t)
         let result = await hold()
