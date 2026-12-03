@@ -7,6 +7,8 @@
 //!   window draws for its own motion in between leave that text waiting. A session
 //!   in the background keeps running and its events wait, with consecutive text merged,
 //!   until it is shown or the window draws for another reason.
+//! - A sub-agent sheet's live sub-agent has an [`AgentFeed`] of its own, on screen while the
+//!   sheet is open.
 
 use low_core::engine::EngineHandle;
 use low_types::{AppEvent, Event, OpenSession, ProjectId, SessionId};
@@ -63,10 +65,82 @@ pub struct OpenedView {
     pub events: UnboundedReceiver<Event>,
 }
 
+/// The answer to a sub-agent sheet's watch (`low_core::subagent::watch`), its state built
+/// off the UI thread: for the view of `session`, whose sheet asked with `ticket`.
+pub struct AgentOpened {
+    pub session: SessionId,
+    pub call: String,
+    pub ticket: u64,
+    pub source: crate::ui::session::agent_sheet::AgentSource,
+}
+
 pub enum Inbound {
     Action(AppAction),
     /// Reduced as `Outcome::Opened`, and the view is kept if the session is still wanted.
     Opened(Box<OpenedView>),
+    /// A sub-agent sheet's transcript arrived (ui-spec.md 6.18).
+    Agent(Box<AgentOpened>),
+}
+
+/// A live sub-agent's events for the sub-agent sheet: a [`Feed`] (on screen, so text is
+/// drawn at most `stream_fps` times a second) that a task of its own fills from the
+/// sub-agent's engine. Dropping it (the sheet closed, or moved to another sub-agent) ends
+/// that task, and with it the subscription: the engine has one subscriber fewer.
+pub struct AgentFeed {
+    feed: Arc<Feed>,
+    _stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl AgentFeed {
+    /// Forward `rx` into a feed on screen, waking the window as [`Feed::push`] says.
+    pub fn start(
+        rt: &tokio::runtime::Handle,
+        waker: Waker,
+        mut rx: UnboundedReceiver<Event>,
+        stream_fps: u32,
+    ) -> AgentFeed {
+        use std::future::Future;
+        use std::task::Poll;
+        let feed = Arc::new(Feed::default());
+        feed.set_stream_fps(stream_fps);
+        feed.set_visible(true);
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        let f = feed.clone();
+        rt.spawn(async move {
+            loop {
+                // The next event, or nothing once the sheet let go (its sender dropped) or
+                // the sub-agent's engine ended.
+                let next = std::future::poll_fn(|cx| {
+                    if std::pin::Pin::new(&mut stopped).poll(cx).is_ready() {
+                        return Poll::Ready(None);
+                    }
+                    rx.poll_recv(cx)
+                })
+                .await;
+                let Some(ev) = next else { break };
+                if let Some(delay) = f.push(ev) {
+                    if delay.is_zero() {
+                        waker.now();
+                    } else {
+                        waker.after(delay);
+                    }
+                }
+            }
+        });
+        AgentFeed {
+            feed,
+            _stop: Some(stop),
+        }
+    }
+
+    /// A feed filled by hand: a test's fake watch.
+    pub fn detached(feed: Arc<Feed>) -> AgentFeed {
+        AgentFeed { feed, _stop: None }
+    }
+
+    pub fn feed(&self) -> &Feed {
+        &self.feed
+    }
 }
 
 /// The sending side of the UI thread's inbox.

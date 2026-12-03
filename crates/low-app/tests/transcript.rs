@@ -2764,3 +2764,148 @@ fn a_batch_of_sub_agents_is_one_step_and_a_line_stops_its_own() {
         "{rows:#?}"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// A guest: the sub-agent sheet's transcript (ui-spec.md 6.18)
+
+/// A transcript drawn on its own over a state, as the sub-agent sheet draws its guest.
+struct Drawn {
+    transcript: low_app::ui::session::transcript::Transcript,
+    state: low_view::AppState,
+    out: Vec<low_app::ui::session::transcript::Action>,
+}
+
+fn drawn(guest: bool) -> Harness<'static, Drawn> {
+    use low_app::ui::session::transcript::Transcript;
+    let transcript = if guest {
+        Transcript::guest()
+    } else {
+        Transcript::new()
+    };
+    let state = low_view::AppState::new(&snapshot(false), false);
+    Harness::builder()
+        .with_size(vec2(900.0, 700.0))
+        .with_max_steps(40)
+        .with_context_setup(|ctx| {
+            low_app::ui::theme::apply(ctx, Look::new(&low_view::theme::low_dark()))
+        })
+        .build_ui_state(
+            |ui, d: &mut Drawn| {
+                let settings = low_app::ui::session::transcript::Settings::default();
+                let out = d.transcript.show(ui, &d.state, settings, None);
+                d.out.extend(out);
+            },
+            Drawn {
+                transcript,
+                state,
+                out: Vec::new(),
+            },
+        )
+}
+
+/// The middle of the text `text` on screen: the label that holds it.
+fn text_at(h: &Harness<'static, Drawn>, text: &str) -> egui::Pos2 {
+    h.root()
+        .children_recursive()
+        .find(|n| {
+            let a = n.accesskit_node();
+            a.raw_bounds().is_some()
+                && (a.value().is_some_and(|v| v.contains(text))
+                    || a.label().is_some_and(|l| l.contains(text)))
+                && matches!(a.role(), Role::Label | Role::Paragraph | Role::ListItem)
+        })
+        .unwrap_or_else(|| panic!("{text} on screen"))
+        .rect()
+        .center()
+}
+
+/// The items of the menu a right click on the block whose text is `text` opens.
+fn menu_of(h: &mut Harness<'static, Drawn>, text: &str) -> Vec<String> {
+    let at = text_at(h, text);
+    h.hover_at(at);
+    h.run_ok();
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_ok();
+    let items = h
+        .query_all_by_role(Role::MenuItem)
+        .map(|n| n.accesskit_node().label().unwrap_or_default())
+        .collect();
+    h.key_press(Key::Escape);
+    h.run_ok();
+    items
+}
+
+/// A guest transcript is read only: never the new-session state; its list is "Sub-agent
+/// conversation"; no gutter handles; a message's menu has Copy alone and an answer's "Copy
+/// reply" alone (no Rewind, Fork, Quote or reference); its reply line says no cost. The
+/// chat's own transcript, drawn the same way, has them all.
+#[test]
+fn a_guest_transcript_is_read_only() {
+    let mut h = drawn(true);
+    h.run_ok();
+    assert!(
+        h.query_by_role(Role::List).is_none(),
+        "no new-session state: nothing until its task arrives"
+    );
+    assert!(h.state().out.is_empty());
+    let fill = |h: &mut Harness<'static, Drawn>| {
+        let s = &mut h.state_mut().state;
+        s.apply(&user(1, "Run the lexer's tests."));
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&answer(2, "All fourteen pass."));
+        s.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats {
+                wall_ms: 3_000,
+                requests: 1,
+                ..Default::default()
+            },
+        });
+        h.run_ok();
+    };
+    fill(&mut h);
+    assert!(
+        h.query_by_role_and_label(Role::List, "Sub-agent conversation")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::List, "Conversation")
+            .is_none()
+    );
+    let answer_items = menu_of(&mut h, "All fourteen pass.");
+    assert_eq!(answer_items, ["Copy reply"]);
+    let user_items = menu_of(&mut h, "Run the lexer's tests.");
+    assert_eq!(user_items, ["Copy"]);
+    // Hovered, a block shows no handle in the gutter, and its message no Rewind.
+    let at = text_at(&h, "All fourteen pass.");
+    h.hover_at(at);
+    h.run_ok();
+    assert!(h.query_by_label_contains("Copy reference").is_none());
+    assert!(h.query_by_label_contains("Rewind").is_none());
+    assert!(h.state().out.is_empty(), "{:?}", h.state().out);
+
+    // The chat's transcript offers what the guest does not.
+    let mut h = drawn(false);
+    fill(&mut h);
+    assert!(
+        h.query_by_role_and_label(Role::List, "Conversation")
+            .is_some()
+    );
+    let items = menu_of(&mut h, "All fourteen pass.");
+    assert!(items.contains(&"Copy reference".to_string()), "{items:?}");
+    assert!(items.contains(&"Quote in reply".to_string()), "{items:?}");
+    let items = menu_of(&mut h, "Run the lexer's tests.");
+    assert!(items.contains(&"Fork from here".to_string()), "{items:?}");
+    assert!(items.contains(&"Rewind to here…".to_string()), "{items:?}");
+}

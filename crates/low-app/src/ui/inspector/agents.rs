@@ -14,13 +14,15 @@
 //! | [Needs approval · bash cargo test lexer        Review in chat]    |
 //! | Task …  So far …                                                  |
 //! |-----------------------------------------------------------------|
-//! | [Stop this sub-agent]                    Show in chat  Open log |  the foot
+//! | [Stop this sub-agent]   Open transcript  Show in chat  Open log |  the foot
 //! ```
 //!
 //! Rows and words are `low_view::agents::tree` and `detail`'s; this module draws them and
 //! keeps what the user chose (the selection, what is open). The tree is one Tab stop: the
-//! arrows move and open, Enter or Space opens and closes, and S, C and L stop the selected
-//! sub-agent, show it in the chat and open its log. Nothing here asks for a frame: the
+//! arrows move and open, Enter or Space opens and closes, and T, S, C and L open the
+//! selected sub-agent's transcript in the sub-agent sheet (6.18), stop it, show it in the
+//! chat and open its log; a double-click on its row opens its transcript too, as "Open
+//! transcript" in the foot does. Nothing here asks for a frame: the
 //! glyphs are still pictures and the times move when the status line's tick draws anyway
 //! (4.11).
 
@@ -460,6 +462,11 @@ fn keys(
             i.consume_key(none, Key::L),
         )
     });
+    // T opens the selected sub-agent's transcript (keymap::local, 6.18).
+    let t = crate::ui::session::agent_sheet::take_local(
+        ui.ctx(),
+        low_view::keymap::local::AGENT_TRANSCRIPT,
+    );
     let at = st
         .selected
         .as_deref()
@@ -534,9 +541,18 @@ fn keys(
         if l && let Some(log) = e.node.log.clone().filter(|_| e.trace != Trace::Missing) {
             out.push(InspectorAction::OpenLog(log));
         }
-        changed |= s || c || l;
+        if t && key.starts_with("agent/") {
+            open_transcript(ui, state, &e.node.call);
+        }
+        changed |= s || c || l || t;
     }
     changed
+}
+
+/// "Open transcript" (its button, `T`, a double-click on its row): the sub-agent sheet on
+/// it (6.18), which the session's view draws.
+fn open_transcript(ui: &Ui, state: &AppState, call: &str) {
+    crate::ui::session::agent_sheet::ask_open(ui.ctx(), &state.session.id, call);
 }
 
 /// "Stop this sub-agent": the op, and "Stopped" said (4.12). No confirmation: the turn
@@ -672,9 +688,14 @@ fn tree(ui: &mut Ui, input: &InspectorInput<'_>, st: &mut AgentsUi, lines: &[Lin
             match (row.kind, row.open) {
                 (RowKind::Earlier, _) => st.open.set(row.key.clone(), true),
                 (RowKind::Turn, Some(o)) => st.open.set(row.key.clone(), !o),
-                (_, Some(o)) if on_chevron || resp.double_clicked() => {
-                    st.open.set(row.key.clone(), !o)
+                (_, Some(o)) if on_chevron => st.open.set(row.key.clone(), !o),
+                // A double-click on a sub-agent opens its transcript (6.1.6, 6.18).
+                (RowKind::Agent, _) if resp.double_clicked() => {
+                    if let Some(call) = row.call.as_deref() {
+                        open_transcript(ui, state, call);
+                    }
                 }
+                (_, Some(o)) if resp.double_clicked() => st.open.set(row.key.clone(), !o),
                 _ => {}
             }
             ui.ctx().request_repaint();
@@ -1024,7 +1045,8 @@ fn detail_part(
             .id_salt("agents-foot")
             .layout(Layout::left_to_right(Align::Center)),
     );
-    foot_buttons(&mut foot, state, call.as_deref(), d, out);
+    let sub_agent = key.starts_with("agent/");
+    foot_buttons(&mut foot, state, call.as_deref(), sub_agent, d, out);
 }
 
 /// A section's head: "Task", "Report", "So far" in `micro` `text_muted`, 12 above it.
@@ -1260,12 +1282,14 @@ fn needs(
     }
 }
 
-/// The foot (4.3): "Stop this sub-agent" at the left while it is live; "Show in chat" and
-/// "Open log" at the right, the log's menu with "Reveal in Finder" and "Copy path".
+/// The foot (4.3): "Stop this sub-agent" at the left while it is live; "Open transcript"
+/// (a sub-agent's row), "Show in chat" and "Open log" at the right, the log's menu with
+/// "Reveal in Finder" and "Copy path".
 fn foot_buttons(
     ui: &mut Ui,
     state: &AppState,
     call: Option<&str>,
+    sub_agent: bool,
     d: &Detail,
     out: &mut Vec<InspectorAction>,
 ) {
@@ -1278,7 +1302,21 @@ fn foot_buttons(
         stop(ui, call, out);
     }
     let cell = call.and_then(|c| cell_of(state, c));
+    // A sub-agent's own row (not one of its steps') opens its transcript.
+    let sub_agent = call.filter(|_| sub_agent);
     trailing(ui, "agents-foot", |ui| {
+        if let Some(call) = sub_agent
+            && ui
+                .add(
+                    Button::new(words::OPEN_TRANSCRIPT)
+                        .small()
+                        .ghost()
+                        .tooltip("T"),
+                )
+                .clicked()
+        {
+            open_transcript(ui, state, call);
+        }
         let show = ui.add(
             Button::new(words::SHOW_IN_CHAT)
                 .small()

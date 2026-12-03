@@ -274,8 +274,26 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Launch,
         Case::AttachDrop,
         Case::Agents,
+        Case::AgentSheet,
     ] {
         put_up(&mut h, &mut screens, case);
+        if case == Case::AgentSheet {
+            // The sheet on the selected sub-agent, its watch answered through the shell
+            // (its log read, or what stands in for it while the engine's watch is a seam).
+            let first = screens.first.clone().unwrap();
+            let view = h.state_mut().shell.view(&first).unwrap();
+            let sheet = view.agent_sheet().expect("the sub-agent sheet is open");
+            assert_eq!(sheet.call(), low_app::selftest::AGENTS_SELECTED);
+            assert!(sheet.answered());
+            if let Some(guest) = sheet.guest() {
+                assert!(
+                    guest.cells.iter().any(|c| c.text.contains("All 14")),
+                    "its conversation is its log's"
+                );
+            }
+            assert_eq!(screens.agent_problem, None);
+            assert!(h.query_by_role(egui::accesskit::Role::Dialog).is_some());
+        }
         if case == Case::Agents {
             // The finished batch, its second sub-agent selected, the tab on screen.
             let first = screens.first.clone().unwrap();
@@ -341,6 +359,93 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         "the background turn is still running"
     );
     assert_eq!(h.state().shell.model().active, screens.first);
+}
+
+/// The sub-agent sheet is the session's on screen: the palette (one modal), another
+/// session and a page close it, and it does not reopen on return. An answer for a sheet
+/// that closed is left aside.
+#[test]
+fn the_palette_a_session_switch_and_a_page_close_the_sub_agent_sheet() {
+    use low_app::bus::AgentOpened;
+    use low_app::ui::session::agent_sheet::AgentSource;
+    let (env, mut h) = start("sheet");
+    let mut screens = first_turn(&env, &mut h);
+    put_up(&mut h, &mut screens, Case::AgentSheet);
+    let first = screens.first.clone().unwrap();
+    let call = low_app::selftest::AGENTS_SELECTED;
+    let open = |h: &mut Harness<'static, App>| {
+        h.state_mut()
+            .shell
+            .view(&first)
+            .unwrap()
+            .agent_sheet()
+            .is_some()
+    };
+    assert!(open(&mut h));
+    // The palette.
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Open(None))));
+    h.run_ok();
+    assert!(!open(&mut h), "the palette is the one modal");
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Close)));
+    h.run_ok();
+    // Another session.
+    let ctx = h.ctx.clone();
+    h.state_mut()
+        .shell
+        .view(&first)
+        .unwrap()
+        .open_agent(&ctx, call);
+    h.run_ok();
+    assert!(open(&mut h));
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(
+            env.project.clone(),
+        ))));
+    until(&mut h, "the new session", Duration::from_secs(20), |s| {
+        s.model().active.as_ref().is_some_and(|a| *a != first)
+    });
+    assert!(!open(&mut h), "a session switch closes it");
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::SelectSession {
+            project: env.project.clone(),
+            id: first.clone(),
+        }));
+    h.run_ok();
+    assert_eq!(h.state().shell.model().active, Some(first.clone()));
+    assert!(!open(&mut h), "it does not reopen on return");
+    // A page.
+    h.state_mut()
+        .shell
+        .view(&first)
+        .unwrap()
+        .open_agent(&ctx, call);
+    h.run_ok();
+    assert!(open(&mut h));
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::OpenSettings(
+            low_view::app::SettingsSection::General,
+        )));
+    h.run_ok();
+    assert!(!open(&mut h), "Settings closes it");
+    // An answer that comes late finds no sheet: it is dropped.
+    h.state()
+        .shell
+        .bus()
+        .send(Inbound::Agent(Box::new(AgentOpened {
+            session: first.clone(),
+            call: call.into(),
+            ticket: u64::MAX,
+            source: AgentSource::Missing,
+        })));
+    h.run_ok();
+    assert!(!open(&mut h));
 }
 
 /// The palette and a toast cast shadows, and none in low-memory mode.
