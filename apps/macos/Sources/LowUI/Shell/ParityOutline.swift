@@ -244,14 +244,6 @@ public enum ParityOutline {
     @MainActor static func transcript(_ session: SessionModel, now: Date) -> [Line] {
         let model = session.transcript
         var out = [Line(depth: 0, role: "list", name: TranscriptA11y.conversation.name)]
-        if model.hasEarlier {
-            out.append(
-                Line(
-                    depth: 1, role: "button",
-                    name: TranscriptA11y.earlier(
-                        count: EarlierButton.count(model), total: model.totalCells
-                    ).name))
-        }
         for row in model.rows {
             switch row {
             case .cell(let index):

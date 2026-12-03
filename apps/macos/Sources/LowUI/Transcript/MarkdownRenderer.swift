@@ -10,7 +10,7 @@ import SwiftUI
 /// paragraph spacing. List items and quotes are segments of their own: `Text` has no
 /// hanging indent and no rule beside its lines, so a list item that wraps would start its
 /// next line under the marker, and a quote would lose its line.
-public enum MarkdownSegment: Hashable {
+public enum MarkdownSegment: Hashable, Sendable {
     case prose(MarkdownProse)
     /// List items in a row, 20 of indent a level, 4 apart.
     case list([MarkdownListItem])
@@ -22,7 +22,7 @@ public enum MarkdownSegment: Hashable {
     case rule
 }
 
-public struct MarkdownProse: Hashable {
+public struct MarkdownProse: Hashable, Sendable {
     public var text: AttributedString
     /// It starts with a heading, which has 16 above it.
     public var startsWithHeading: Bool
@@ -30,7 +30,7 @@ public struct MarkdownProse: Hashable {
     public var endsWithHeading: Bool
 }
 
-public struct MarkdownListItem: Hashable {
+public struct MarkdownListItem: Hashable, Sendable {
     /// 0 at the top.
     public var depth: Int
     /// `•` or `3.`, drawn in `text_muted`.
@@ -38,7 +38,7 @@ public struct MarkdownListItem: Hashable {
     public var text: AttributedString
 }
 
-public struct MarkdownCode: Hashable {
+public struct MarkdownCode: Hashable, Sendable {
     /// The block's index in the message: the "Show all" state is kept by it.
     public var block: Int
     /// The fence's language, or empty.
@@ -53,17 +53,18 @@ public struct MarkdownCode: Hashable {
     public var colored: Bool
 }
 
-public struct MarkdownTable: Hashable {
+public struct MarkdownTable: Hashable, Sendable {
     public var rows: [MarkdownTableRow]
 }
 
-public struct MarkdownTableRow: Hashable {
+public struct MarkdownTableRow: Hashable, Sendable {
     public var header: Bool
     public var cells: [AttributedString]
 }
 
-/// Turns blocks into segments in a look. Pure: the tests read its output.
-public struct MarkdownRenderer {
+/// Turns blocks into segments in a look. Pure, and on any thread: the tests read its
+/// output, and a fetched page is cut off the main thread (`DrawnMarkdown.prepare`).
+public struct MarkdownRenderer: Sendable {
     public let look: Look
 
     public init(look: Look) {

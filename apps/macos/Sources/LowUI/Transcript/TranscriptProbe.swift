@@ -26,13 +26,17 @@ import SwiftUI
     /// one, its rows and scroll being as it left them.
     public private(set) var sampleBy: [ObjectIdentifier: ScrollSample] = [:]
     /// The latest samples, oldest first, each with whether the app had put the view there
-    /// and whether the view followed after it: what a test prints when the view ends up
-    /// where it should not.
+    /// (or kept the place read across a page) and whether the view followed after it, and
+    /// what each rebase did: what a test prints when the view ends up where it should not.
     public private(set) var trace: [String] = []
     /// The rows laid out now, by transcript.
     public private(set) var liveBy: [ObjectIdentifier: Set<Int>] = [:]
     /// The rows whose views were made since `restart`, by transcript.
     public private(set) var madeBy: [ObjectIdentifier: Set<Int>] = [:]
+    /// The tops of the rows laid out, in the column, by transcript and row id.
+    public private(set) var topsBy: [ObjectIdentifier: [Int: CGFloat]] = [:]
+    /// Pages and trims the view put in keeping the place read, since `restart`.
+    public private(set) var rebases = 0
 
     public init() {}
 
@@ -44,7 +48,25 @@ import SwiftUI
         renders = 0
         reparsed = 0
         madeBy = [:]
+        rebases = 0
         peak = live.count
+    }
+
+    /// Where a row's top is in the view of the transcript measured last: 0 at the view's
+    /// top edge, growing downwards; nil while the row is not laid out.
+    public func viewTop(of row: Int) -> Double? {
+        guard let sampled, let sample, let top = topsBy[sampled]?[row] else { return nil }
+        return Double(TranscriptColumn.edge + top) - sample.offset
+    }
+
+    /// The row whose top is the first at or below the view's top edge, in the transcript
+    /// measured last: what a reader reads first.
+    public func rowAtTop() -> Int? {
+        guard let sampled else { return nil }
+        return (topsBy[sampled] ?? [:]).keys
+            .compactMap { id in viewTop(of: id).map { (id, $0) } }
+            .filter { $0.1 >= 0 }
+            .min { $0.1 < $1.1 }?.0
     }
 
     func made(_ id: Int, in transcript: ObjectIdentifier) {
@@ -62,10 +84,33 @@ import SwiftUI
         sampleBy[transcript] = sample
     }
 
-    func traced(_ sample: ScrollSample, placed: Bool, following: Bool) {
-        trace.append(
-            "\(placed ? "placed" : "sample") at \(sample.offset), \(sample.distanceFromEnd) "
-                + "from the end: \(following ? "following" : "not following")")
+    func traced(_ sample: ScrollSample, placed: Bool, following: Bool, rebased: Bool = false) {
+        let kind = rebased ? "rebased" : placed ? "placed" : "sample"
+        note(
+            "\(kind) at \(sample.offset), \(sample.distanceFromEnd) from the end: "
+                + "\(following ? "following" : "not following")")
+    }
+
+    func top(_ row: Int, _ top: CGFloat, in transcript: ObjectIdentifier) {
+        topsBy[transcript, default: [:]][row] = top
+    }
+
+    func topGone(_ row: Int, in transcript: ObjectIdentifier) {
+        topsBy[transcript]?[row] = nil
+        if topsBy[transcript]?.isEmpty == true { topsBy[transcript] = nil }
+    }
+
+    func rebaseBegan(rows: Int, offset: Double) {
+        rebases += 1
+        note("rebase: \(rows) rows remembered, the view's top at \(offset)")
+    }
+
+    func rebaseNote(_ text: String) {
+        note("rebase: " + text)
+    }
+
+    private func note(_ line: String) {
+        trace.append(line)
         if trace.count > 80 { trace.removeFirst(trace.count - 80) }
     }
 

@@ -112,27 +112,20 @@ public enum TranscriptA11y {
         A11yDescriptor(.button, title, state: isOpen ? .expanded : .collapsed)
     }
 
-    /// "Show 100 earlier messages", its value "1,240 in all".
-    public static func earlier(count: Int, total: Int) -> A11yDescriptor {
-        A11yDescriptor(.button, EarlierButton.title(count), value: EarlierButton.total(total))
-    }
-
     /// The "Jump to latest" pill.
     public static func pill(_ pill: JumpPill) -> A11yDescriptor {
         A11yDescriptor(.button, pill.label)
     }
 
     /// The transcript as assistive technology finds it: the list, then one line per block,
-    /// indented, with the steps of an open group under it. Values keep their line breaks
-    /// as `\n`. `now` is when a running tool's time is read.
+    /// indented, with the steps of an open group under it. Earlier history has no control
+    /// (5.19): the top sentinel is a status, as skeletons are, and not listed. Values keep
+    /// their line breaks as `\n`. `now` is when a running tool's time is read.
     @MainActor public static func outline(_ model: TranscriptModel, now: Date) -> [String] {
         var lines = [conversation.description]
         func add(_ d: A11yDescriptor, depth: Int) {
             let text = d.description.replacingOccurrences(of: "\n", with: "\\n")
             lines.append(String(repeating: "  ", count: depth) + text)
-        }
-        if model.hasEarlier {
-            add(earlier(count: EarlierButton.count(model), total: model.totalCells), depth: 1)
         }
         for row in model.rows {
             switch row {
