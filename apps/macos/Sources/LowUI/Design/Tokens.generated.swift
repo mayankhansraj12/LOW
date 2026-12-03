@@ -131,8 +131,11 @@ public enum Tokens {
     /// `[limits]`: how much of long content is shown before the user asks for more.
     public enum Limits {
         public static let transcriptWindow: Int = 200
-        public static let transcriptPage: Int = 100
-        public static let keptSessions: Int = 3
+        public static let transcriptPage: Int = 200
+        public static let transcriptPageMax: Int = 500
+        public static let transcriptRunway: Int = 150
+        public static let layoutCacheRows: Int = 256
+        public static let keptSessions: Int = 5
         public static let userMessageLines: Int = 12
         public static let userMessageHead: Int = 10
         public static let codeBlockLines: Int = 40
@@ -256,7 +259,9 @@ public enum Tokens {
     /// `[low_memory]`: what low-memory mode changes.
     public enum LowMemory {
         public static let transcriptWindow: Int = 100
-        public static let transcriptPage: Int = 50
+        public static let transcriptPage: Int = 100
+        public static let transcriptRunway: Int = 75
+        public static let layoutCacheRows: Int = 64
         public static let keptSessions: Int = 1
         public static let streamFps: Int = 20
         public static let spinnerFps: Int = 4

@@ -32,6 +32,18 @@ struct FakeHostTests {
         #expect(try await !host.allowAllInfo(project: "5c1e0a9f3b7d").acked)
     }
 
+    @Test("session.visible answers {} until a test scripts it")
+    func visible() async throws {
+        let host = FakeHost()
+        try await host.visible("s1", false)
+        #expect(
+            host.calls == [
+                FakeHost.Call(method: "session.visible", params: ["id": "s1", "visible": false])
+            ])
+        host.fail("session.visible", .notAttached, "s1 is not attached")
+        await #expect(throws: LowError.self) { try await host.visible("s1", true) }
+    }
+
     @Test("a missing handler answers unsupported; a thrown RPCError is the host's error")
     func errors() async throws {
         let host = FakeHost()

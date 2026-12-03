@@ -656,8 +656,11 @@ agents_indent = 20              # a level of the Agents tab's tree (ui-spec.md, 
 # How much of long content is shown before the user asks for more (ui-spec.md, 7.7).
 [limits]
 transcript_window = 200
-transcript_page = 100
-kept_sessions = 3
+transcript_page = 200           # earlier cells fetched at a time (ui-spec.md, 5.19)
+transcript_page_max = 500       # a page at the top sentinel: the host's most
+transcript_runway = 150         # fetch while the view is this near the first cell held
+layout_cache_rows = 256         # egui: layouts kept for the rows used last (ui-spec.md, 10.2)
+kept_sessions = 5
 user_message_lines = 12
 user_message_head = 10
 code_block_lines = 40
@@ -785,7 +788,9 @@ gentle = [0.55, 0.85]   # the launch's dock, sheets
 
 [low_memory]            # what low-memory mode changes (ui-spec.md, section 10)
 transcript_window = 100
-transcript_page = 50
+transcript_page = 100
+transcript_runway = 75
+layout_cache_rows = 64
 kept_sessions = 1
 stream_fps = 20
 spinner_fps = 4

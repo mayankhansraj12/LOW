@@ -122,6 +122,17 @@ public struct AttachParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `session.visible`: whether an attached session is shown or parked.
+public struct SessionVisibleParams: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var visible: Bool
+
+    public init(id: SessionID, visible: Bool) {
+        self.id = id
+        self.visible = visible
+    }
+}
+
 /// `session.cells`: the cells below `before`, at most `limit`, ascending.
 public struct CellsQuery: Codable, Hashable, Sendable {
     public var id: SessionID

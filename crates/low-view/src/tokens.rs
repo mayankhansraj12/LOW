@@ -1171,7 +1171,14 @@ table! {
     /// `[limits]`: counts of lines, cells, rows and bytes (ui-spec.md, 7.7).
     pub struct Limits {
         transcript_window: usize,
+        /// Earlier cells fetched at a time (ui-spec.md 5.19).
         transcript_page: usize,
+        /// A page while the reader is at the top sentinel: the host's most.
+        transcript_page_max: usize,
+        /// A page is fetched while the view is this many cells from the first one held.
+        transcript_runway: usize,
+        /// egui: the rows used last whose layouts are kept (ui-spec.md 10.2).
+        layout_cache_rows: usize,
         kept_sessions: usize,
         user_message_lines: usize,
         user_message_head: usize,
@@ -1364,6 +1371,8 @@ table! {
     pub struct LowMemory {
         transcript_window: usize,
         transcript_page: usize,
+        transcript_runway: usize,
+        layout_cache_rows: usize,
         kept_sessions: usize,
         stream_fps: u32,
         spinner_fps: u32,

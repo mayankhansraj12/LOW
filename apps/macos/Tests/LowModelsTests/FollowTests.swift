@@ -264,6 +264,94 @@ struct FollowTests {
         #expect(!f.following)
     }
 
+    @Test("a page kept in place above a view that follows: it still follows, no pill")
+    func rebasedWhileFollowing() {
+        let at = { (offset: Double, distance: Double) in
+            ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
+        }
+        var f = FollowState()
+        f.handle(.sampled(at(1_400, 0)))
+        let before = f.outward
+        // 9,000 points of earlier cells went in above; the view stayed on the end.
+        f.handle(.rebased(at(10_400, 0)))
+        #expect(f.outward == before)
+        #expect(f.following && !f.gliding && !f.showsPill && f.arrived == 0)
+        // A trim above, the same.
+        f.handle(.rebased(at(400, 0)))
+        #expect(f.outward == before)
+        // During a glide the app started, it stays a glide and the pill stays away.
+        f.handle(.scrolled(.up, distanceFromEnd: 900))
+        f.handle(.jumped)
+        let gliding = f.outward
+        f.handle(.rebased(at(9_400, 900)))
+        #expect(f.outward == gliding)
+        #expect(f.gliding && f.following)
+    }
+
+    @Test("a page kept in place above a view scrolled up is no scroll and no new content")
+    func rebasedWhileScrolledUp() {
+        let at = { (offset: Double, distance: Double) in
+            ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
+        }
+        var f = FollowState()
+        f.handle(.sampled(at(5_000, 0)))
+        f.handle(.sampled(at(4_900, 100)))
+        #expect(!f.following && !f.showsPill)
+        // A reply streams below: its growth is due.
+        f.handle(.contentArrived)
+        let before = f.outward
+        // A page of 9,000 points goes in above and the view keeps what is read in place.
+        // As an ordinary sample, the content's growth would count as new content.
+        var bySamples = f
+        bySamples.handle(.sampled(at(13_900, 100)))
+        #expect(bySamples.arrived == 9_000 && bySamples.showsPill)
+        f.handle(.rebased(at(13_900, 100)))
+        #expect(f.outward == before)
+        #expect(f.arrived == 0 && f.unseen && !f.showsPill)
+        #expect(f.distanceFromEnd == 100 && f.viewHeight == 600)
+        // The next sample is measured against the rebased one: the reply's 100 points.
+        f.handle(.sampled(at(13_900, 200)))
+        #expect(f.arrived == 100 && !f.following && !f.showsPill)
+        // A user's scroll up from there is still a scroll up.
+        f.handle(.sampled(at(13_400, 700)))
+        #expect(!f.following && f.showsPill)
+    }
+
+    @Test("a rebased sample at the end does not resume following; the next sample there does")
+    func rebasedNeverResumes() {
+        let at = { (offset: Double, distance: Double) in
+            ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
+        }
+        var f = FollowState()
+        f.handle(.sampled(at(5_000, 0)))
+        f.handle(.sampled(at(4_600, 400)))
+        #expect(!f.following)
+        // The content below shrank in the same layout as a page went in above.
+        f.handle(.rebased(at(4_600, 10)))
+        #expect(!f.following)
+        #expect(f.distanceFromEnd == 10)
+        f.handle(.sampled(at(4_600, 10)))
+        #expect(f.following)
+    }
+
+    @MainActor @Test("the transcript passes a rebased sample to the machine as rebased")
+    func transcriptRebased() {
+        let model = TranscriptModel(session: "s1", client: FakeHost(), env: .testing())
+        let at = { (offset: Double, distance: Double) in
+            ScrollSample(offset: offset, distanceFromEnd: distance, viewHeight: 600)
+        }
+        model.sampled(at(5_000, 0))
+        model.sampled(at(4_900, 100))
+        model.apply(
+            SessionUpdate(
+                id: "s1", seq: 1, cells: [.put(Cell(index: 0, version: 1, kind: .assistant))]))
+        model.sampled(at(13_900, 100), rebased: true)
+        #expect(!model.follow.following)
+        #expect(model.pill == nil)
+        model.sampled(at(13_900, 200))
+        #expect(model.pill == nil)
+    }
+
     @Test("the user's scrolling is told apart from the scroll view's own adjustments")
     func samples() {
         let at = { (offset: Double, distance: Double) in

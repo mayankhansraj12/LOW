@@ -322,6 +322,11 @@ methods! {
     "session.attach" => SessionAttach(AttachParams) -> SessionState;
     /// Stop the updates. The session keeps running.
     "session.detach" => SessionDetach(SessionRef) -> Empty;
+    /// Park a session the app keeps while another is on screen (`visible: false`), or show
+    /// it again: parked, it stays attached and the host sends it no `session.update`;
+    /// shown, one update with what changed while it was parked follows. `not_attached`
+    /// when it is not attached.
+    "session.visible" => SessionVisible(SessionVisibleParams) -> Empty;
     /// Older cells: those with an index below `before`, at most `limit`, ascending.
     "session.cells" => SessionCells(CellsQuery) -> CellList;
     /// The full text of one cell (tool output up to the 64 KB cap, assistant markdown).
@@ -838,6 +843,13 @@ pub struct SessionOpened {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionRef {
     pub id: SessionId,
+}
+
+/// `session.visible`: the session, and whether it is on screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionVisibleParams {
+    pub id: SessionId,
+    pub visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

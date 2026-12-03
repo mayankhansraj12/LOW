@@ -100,8 +100,24 @@ import Observation
         set { throttle.fps = newValue }
     }
 
-    /// Cells "Show earlier" asks for (`[limits] transcript_page`, 50 in low-memory mode).
-    public var pageSize: Int { env.info.lowMemory ? 50 : 100 }
+    /// Cells a page asks for (`[limits] transcript_page`, 100 in low-memory mode).
+    public var pageSize: Int { env.info.lowMemory ? 100 : 200 }
+
+    /// Earlier cells are fetched while the reader is this close to the first cell held
+    /// (`[limits] transcript_runway`, 75 in low-memory mode).
+    public var runway: Int { env.info.lowMemory ? 75 : 150 }
+
+    /// Bumped when a page or a trim waits for the view to commit it (`commitStaged`). A
+    /// page is committed as soon as it arrives today, so nothing waits.
+    public private(set) var staged = 0
+    /// The mounted view commits staged pages itself, keeping the place read; without a
+    /// view they are committed at once.
+    @ObservationIgnored public var commitsThroughView = false
+    /// Cuts the assistant cells of a page into what they draw, off the main thread, before
+    /// the page is put in: the results by cell index go to `CellModel.drawn`. Installed by
+    /// the transcript view; without it the step is skipped.
+    @ObservationIgnored public var prepare:
+        (@Sendable ([Cell]) async -> [Int: any AnyObject & Sendable])?
 
     @ObservationIgnored let session: SessionID
     @ObservationIgnored let client: any LowClient
@@ -121,6 +137,8 @@ import Observation
     /// while it is not laid out, which counts as below.
     @ObservationIgnored private var cardBelow: Bool?
     @ObservationIgnored private let link: SessionLink
+    /// The page `topReached` asked for, while it is on its way.
+    @ObservationIgnored private var topFetch: Task<Void, Never>?
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -447,9 +465,31 @@ import Observation
         let older = try await client.cells(session, before: first, limit: limit ?? pageSize)
             .filter { $0.index < first }
             .sorted { $0.index < $1.index }
+        let drawn = await prepare?(older) ?? [:]
         guard first == firstIndex, !older.isEmpty else { return }
-        cells.insert(contentsOf: older.map { CellModel($0, now: now) }, at: 0)
+        let models = older.map { cell in
+            let model = CellModel(cell, now: now)
+            model.drawn = drawn[cell.index]
+            return model
+        }
+        cells.insert(contentsOf: models, at: 0)
         regroup()
+    }
+
+    /// Puts in the page or trim that waits for the view, and returns how many cells went in
+    /// or out. Pages are committed as they arrive today, so there is never one: 0.
+    @discardableResult public func commitStaged() -> Int {
+        0
+    }
+
+    /// The top of the transcript came into view while earlier cells exist: fetch a page
+    /// now.
+    public func topReached() {
+        guard hasEarlier, !isLoadingEarlier, topFetch == nil else { return }
+        topFetch = Task { [weak self] in
+            try? await self?.loadEarlier()
+            self?.topFetch = nil
+        }
     }
 
     /// The full text of a cell (tool output, an assistant's markdown).
@@ -609,8 +649,14 @@ import Observation
     /// The view measured where the content is: the machine tells the user's scrolling from
     /// the scroll view's own adjustments and counts new content (4.2). `placed`: the view
     /// is where the app had just put it, so nothing in it is the user's scrolling.
-    public func sampled(_ sample: ScrollSample, placed: Bool = false) {
-        handle(placed ? .placed(sample) : .sampled(sample))
+    /// `rebased`: the view kept the place read across cells put in or taken out above it;
+    /// the sample replaces the geometry and is neither a scroll nor growth.
+    public func sampled(_ sample: ScrollSample, placed: Bool = false, rebased: Bool = false) {
+        if rebased {
+            handle(.rebased(sample))
+        } else {
+            handle(placed ? .placed(sample) : .sampled(sample))
+        }
     }
 
     /// The glide to the end that a jump started landed, or was given up.

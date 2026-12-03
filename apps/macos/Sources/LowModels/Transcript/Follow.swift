@@ -57,6 +57,12 @@ public struct FollowState: Hashable, Sendable {
         /// not scroll. A move worked out from one sample can land after the lazy stack
         /// re-estimated its rows, and then looks just like a scroll up.
         case placed(ScrollSample)
+        /// The view was measured after the app kept the place read across cells put in or
+        /// taken out above it (a page, a trim): the sample and the geometry are replaced,
+        /// and nothing else changes. It is neither a scroll nor growth, so it never stops
+        /// or resumes following, never counts as new content and never moves the pill; the
+        /// next sample is measured against it.
+        case rebased(ScrollSample)
         /// The user scrolled; `distanceFromEnd` is where the view's bottom edge is now.
         case scrolled(Scroll, distanceFromEnd: Double)
         /// The view was measured where it is, with no upward scroll since the last time;
@@ -98,6 +104,11 @@ public struct FollowState: Hashable, Sendable {
                 handle(.settled(distanceFromEnd: sample.distanceFromEnd))
             }
             if growth > ScrollSample.epsilon { handle(.grew(growth)) }
+            return
+        case .rebased(let sample):
+            viewHeight = sample.viewHeight
+            distanceFromEnd = sample.distanceFromEnd
+            last = sample
             return
         case .scrolled(.up, let distance):
             distanceFromEnd = distance

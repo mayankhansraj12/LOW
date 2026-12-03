@@ -1433,7 +1433,7 @@ impl Transcript {
                         let mut l = md::layout(
                             ctx,
                             look,
-                            &c.md,
+                            c.md(),
                             md::MdParams {
                                 width: w,
                                 streaming: c.streaming,

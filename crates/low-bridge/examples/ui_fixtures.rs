@@ -184,7 +184,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         },
         text_len: c.text.len() as u32,
         blocks: if assistant {
-            c.md.iter().map(block).collect()
+            c.md().iter().map(block).collect()
         } else {
             Vec::new()
         },

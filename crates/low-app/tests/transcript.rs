@@ -1001,7 +1001,7 @@ fn big(cells: usize, rec: &Recorder) -> Harness<'static, SessionUi> {
 }
 
 /// The window of cells (ui-spec.md 6.1.3, 10.3): the last 200, or 100 in low-memory mode,
-/// then a page more (100, or 50) for each click on "Show earlier", the view staying on
+/// then a page more (200, or 100) for each click on "Show earlier", the view staying on
 /// what it showed.
 #[test]
 fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
@@ -1022,7 +1022,7 @@ fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
         "the view stays where it was"
     );
 
-    // Low-memory mode: 100 cells, 50 more a page.
+    // Low-memory mode: 100 cells, 100 more a page.
     let dir = tmp("low-memory");
     let mut ui = SessionUi::new(&snapshot(false), Box::new(rec.clone()), options(&dir));
     ui.set_embedded(true);
@@ -1038,7 +1038,7 @@ fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
     }
     h.run_ok();
     assert_eq!(h.state().transcript().hidden(), 160);
-    assert!(h.query_by_label("Show 50 earlier messages").is_some());
+    assert!(h.query_by_label("Show 100 earlier messages").is_some());
     assert!(h.query_by_label("260 in all").is_some());
 }
 
@@ -1096,7 +1096,7 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
     // The window holds the last 200 cells (ui-spec.md 6.1.3), the rest a click away.
     assert_eq!(h.state().transcript().stats().rows, 200);
     assert_eq!(h.state().transcript().hidden(), 9_800);
-    assert!(h.query_by_label("Show 100 earlier messages").is_some());
+    assert!(h.query_by_label("Show 200 earlier messages").is_some());
     assert!(h.query_by_label("10,000 in all").is_some());
     // Every page loaded: the rows near the view only are laid out.
     h.state_mut().show_earlier(10_000);

@@ -153,7 +153,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) ->
         text,
         text_len: len32(&c.text),
         blocks: if kind == CellKind::Assistant {
-            md::blocks(&c.md)
+            md::blocks(c.md())
         } else {
             Vec::new()
         },
@@ -1344,6 +1344,14 @@ impl Views {
             }
             None => false,
         }
+    }
+
+    /// Park the session's view, or show it again (`session.visible`): whether it is
+    /// attached. Parking itself is still to come: until then a parked view sends as a
+    /// shown one does.
+    pub fn set_shown(&self, id: &SessionId, shown: bool) -> bool {
+        let _ = shown;
+        self.is_attached(id)
     }
 
     pub fn detach_all(&self) {

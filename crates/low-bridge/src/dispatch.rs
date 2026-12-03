@@ -974,6 +974,7 @@ fn lane_of(req: &Request) -> Option<SessionId> {
         R::SessionOpen(OpenSession::Resume { id, .. }) => id,
         R::SessionClose(p) | R::SessionDetach(p) | R::SessionSeen(p) | R::TermClose(p) => &p.id,
         R::SessionAttach(p) => &p.id,
+        R::SessionVisible(p) => &p.id,
         R::SessionCells(p) => &p.id,
         R::SessionCellText(p) => &p.id,
         R::SessionSend(p) => &p.id,
@@ -1018,6 +1019,10 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
             ctx.host.set_viewed(&p.id, false);
             Reply::empty()
         }
+        R::SessionVisible(p) => match ctx.views.set_shown(&p.id, p.visible) {
+            true => Reply::empty(),
+            false => not_attached(&p.id),
+        },
         R::SessionCells(q) => ctx.cells(q).await,
         R::SessionCellText(r) => ctx.cell_text(r).await,
         R::SessionSend(p) => ctx.send(p),
@@ -1227,6 +1232,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lane_of(&attach), Some(SessionId("s".into())));
+        // Parking and showing a session keep their order with its other requests.
+        let visible = Request::parse(
+            "session.visible",
+            Some(serde_json::json!({"id": "s", "visible": false})),
+        )
+        .unwrap();
+        assert_eq!(lane_of(&visible), Some(SessionId("s".into())));
         let diff = Request::parse(
             "session.diff",
             Some(serde_json::json!({"id": "s", "path": "a"})),

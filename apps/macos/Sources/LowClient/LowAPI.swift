@@ -81,6 +81,12 @@ extension LowClient {
         _ = try await call(RPC.SessionDetach.self, SessionRef(id: id))
     }
 
+    /// Parks an attached session (`false`) or shows it again (`true`). A parked session
+    /// stays attached and gets no update until it is shown; `not_attached` when it is not.
+    public func visible(_ id: SessionID, _ visible: Bool) async throws {
+        _ = try await call(RPC.SessionVisible.self, SessionVisibleParams(id: id, visible: visible))
+    }
+
     /// Cells with an index below `before`, at most `limit`, ascending.
     public func cells(_ id: SessionID, before: Int, limit: Int) async throws -> [Cell] {
         try await call(RPC.SessionCells.self, CellsQuery(id: id, before: before, limit: limit))

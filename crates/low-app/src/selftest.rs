@@ -832,6 +832,8 @@ impl Driver {
         let mut r = Report {
             ui: "egui".into(),
             ok: false,
+            // Times are held to their limits in release builds only.
+            debug: cfg!(debug_assertions),
             first_frame_ms: self.first_frame_ms.map(round1),
             memory_mb: self.memory_mb.map(round1),
             stream_redraws_per_s: self.stream.per_second().map(round1),
@@ -846,6 +848,16 @@ impl Driver {
             switch_ms: None,
             // The Mac keeps the last three session screens (L-04); egui keeps its own.
             switch_back_ms: None,
+            // Measured on the Mac; egui keeps the views of its open sessions.
+            switch_cold_ms: None,
+            switch_kept_ms: None,
+            // The `history` case reports these once it scrolls a long session.
+            history_cells: None,
+            history_drift_pt: None,
+            history_gap_frames: None,
+            history_page_ms_p95: None,
+            history_hitch_ms: None,
+            history_cuts_main: None,
             thumb_textures: self.screens.thumb_textures,
             cases: self.reports.clone(),
             problem: self.problem.clone(),
@@ -968,7 +980,8 @@ impl Screens {
                 | Case::Launch
                 | Case::Attach
                 | Case::AttachDrop
-                | Case::Agents,
+                | Case::Agents
+                | Case::History,
                 0,
             ) => {
                 if !on_workspace {
@@ -1085,7 +1098,9 @@ impl Screens {
                 }
                 (shows_first && first_view == ViewMode::Rich && agents_shown).then_some(true)
             }
-            (Case::Workspace, _) => {
+            // Until the history lane seeds a long session and scrolls it, the workspace
+            // stands in.
+            (Case::Workspace | Case::History, _) => {
                 shell.view(&first)?.focus_composer(ctx);
                 (shows_first && first_view == ViewMode::Rich).then_some(true)
             }

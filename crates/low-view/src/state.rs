@@ -9,6 +9,7 @@ use low_types::{
 };
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 const MAX_TOOL_OUTPUT: usize = 64 * 1024;
@@ -38,8 +39,9 @@ pub struct Cell {
     pub summary: Option<ToolSummary>,
     pub streaming: bool,
     pub expanded: bool,
-    /// Parsed markdown (assistant cells).
-    pub md: Vec<MdBlock>,
+    /// Parsed markdown (assistant cells), made on first read ([`Cell::md`]): a replayed
+    /// session parses only the answers someone looks at.
+    md: OnceLock<Vec<MdBlock>>,
     /// Bumped on every change; renderers cache by it.
     pub version: u64,
     /// Transcript item behind a user cell (used by rewind).
@@ -76,7 +78,8 @@ pub struct Cell {
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
     /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
-    /// parses only the tail again ([`markdown::parse_tail`]).
+    /// parses only the tail again ([`markdown::parse_tail`]). Default when `md` was
+    /// parsed whole, or not yet.
     md_tail: markdown::Tail,
 }
 
@@ -85,12 +88,14 @@ pub struct Cell {
 /// before a newline goes; one alone becomes a newline. Tabs stay, for the apps' tab stops
 /// and the views' own copies; the terminal interface draws them as four spaces.
 pub fn clean(text: &str) -> Cow<'_, str> {
-    if !text
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
+    if !needs_cleaning(text) {
         return Cow::Borrowed(text);
     }
+    Cow::Owned(strip_controls(text))
+}
+
+/// [`clean`]'s work on a text that needs it.
+fn strip_controls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -124,7 +129,57 @@ pub fn clean(text: &str) -> Cow<'_, str> {
             c => out.push(c),
         }
     }
-    Cow::Owned(out)
+    out
+}
+
+/// Whether `text` holds a control character other than the newline and the tab, decided
+/// by its bytes: one below 0x20, a DEL (0x7F), or a C1 control (U+0080 to U+009F, which
+/// UTF-8 writes as 0xC2 then 0x80 to 0x9F). The same answer as asking each `char`
+/// [`char::is_control`], without decoding: a long tool output is scanned at memory speed,
+/// in blocks the compiler can vectorise, and only a text with a suspect byte (a control,
+/// or the 0xC2 that `µ` and `°` also start with) is looked at again byte by byte.
+fn needs_cleaning(text: &str) -> bool {
+    let suspect = |b: u8| (b < 0x20 && b != b'\n' && b != b'\t') || b == 0x7f || b == 0xc2;
+    let bytes = text.as_bytes();
+    if !bytes
+        .chunks(64)
+        .any(|block| block.iter().fold(false, |seen, &b| seen | suspect(b)))
+    {
+        return false;
+    }
+    bytes.iter().enumerate().any(|(i, &b)| match b {
+        b'\n' | b'\t' => false,
+        0x00..=0x1f | 0x7f => true,
+        0xc2 => bytes.get(i + 1).is_some_and(|n| (0x80..=0x9f).contains(n)),
+        _ => false,
+    })
+}
+
+/// A replayed tool result's text parts, joined by newlines as [`result_text`] joins them:
+/// borrowed from the result when it has one, which is nearly always.
+fn result_parts(parts: &[low_types::ResultPart]) -> Cow<'_, str> {
+    let mut texts = parts.iter().filter_map(|p| match p {
+        low_types::ResultPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    match (texts.next(), texts.next()) {
+        (None, _) => Cow::Borrowed(""),
+        (Some(one), None) => Cow::Borrowed(one),
+        _ => Cow::Owned(result_text(parts)),
+    }
+}
+
+/// What a tool cell keeps of an output: its first [`MAX_TOOL_OUTPUT`] characters. A text of
+/// at most that many bytes has at most that many characters and is kept whole.
+fn kept_output(text: &str) -> String {
+    if text.len() <= MAX_TOOL_OUTPUT {
+        return text.to_owned();
+    }
+    let end = text
+        .char_indices()
+        .nth(MAX_TOOL_OUTPUT)
+        .map_or(text.len(), |(at, _)| at);
+    text[..end].to_owned()
 }
 
 impl Cell {
@@ -146,7 +201,7 @@ impl Cell {
             summary: None,
             streaming: false,
             expanded: false,
-            md: Vec::new(),
+            md: OnceLock::new(),
             version: 0,
             item: None,
             attachments: Vec::new(),
@@ -162,6 +217,16 @@ impl Cell {
             open_line: false,
             md_tail: markdown::Tail::default(),
         }
+    }
+
+    /// The answer's markdown (assistant cells; empty for other kinds), parsed on the first
+    /// read and kept until the text changes. While the answer streams it is kept up to
+    /// date a delta at a time.
+    pub fn md(&self) -> &[MdBlock] {
+        if self.kind != CellKind::Assistant {
+            return &[];
+        }
+        self.md.get_or_init(|| markdown::parse(&self.text))
     }
 
     /// Count the lines of `chunk`, the next part of a tool's output.
@@ -831,33 +896,29 @@ impl AppState {
                 content,
                 is_error,
             } = b
-            {
-                let text = clean(&result_text(content)).into_owned();
-                // The model reads the result's handle on its first line; the cell shows
-                // the result without it.
-                let text = match Handle::strip(&text) {
-                    (Some(_), rest) => rest.to_string(),
-                    (None, _) => text,
-                };
-                if let Some(i) = self
+                && let Some(i) = self
                     .cells
                     .iter()
                     .rposition(|c| c.call.as_deref() == Some(tool_use_id))
-                {
-                    let cell = &mut self.cells[i];
-                    if cell.text.is_empty() {
-                        cell.text = text.chars().take(MAX_TOOL_OUTPUT).collect();
-                        cell.count_lines(&text);
-                    }
-                    if cell.summary.is_none() {
-                        cell.summary = Some(ToolSummary {
-                            ok: !is_error,
-                            title: cell.title.clone(),
-                            ..Default::default()
-                        });
-                    }
-                    self.bump(i);
+            {
+                let cell = &mut self.cells[i];
+                if cell.text.is_empty() {
+                    let parts = result_parts(content);
+                    let cleaned = clean(&parts);
+                    // The model reads the result's handle on its first line; the cell
+                    // shows the result without it.
+                    let shown = Handle::strip(&cleaned).1;
+                    cell.count_lines(shown);
+                    cell.text = kept_output(shown);
                 }
+                if cell.summary.is_none() {
+                    cell.summary = Some(ToolSummary {
+                        ok: !is_error,
+                        title: cell.title.clone(),
+                        ..Default::default()
+                    });
+                }
+                self.bump(i);
             }
         }
     }
@@ -868,9 +929,6 @@ impl AppState {
     }
 
     fn insert(&mut self, at: usize, mut c: Cell) {
-        if c.kind == CellKind::Assistant {
-            c.md = markdown::parse(&c.text);
-        }
         c.version = self.next_version;
         self.next_version += 1;
         self.cells.insert(at, c);
@@ -882,9 +940,12 @@ impl AppState {
         if c.kind == CellKind::Assistant {
             if c.streaming {
                 // The text only grows while it streams: parse the tail again.
-                markdown::parse_tail(&c.text, &mut c.md, &mut c.md_tail);
+                let mut blocks = c.md.take().unwrap_or_default();
+                markdown::parse_tail(&c.text, &mut blocks, &mut c.md_tail);
+                c.md = OnceLock::from(blocks);
             } else {
-                c.md = markdown::parse(&c.text);
+                // Parsed whole by the next reader.
+                c.md = OnceLock::new();
                 c.md_tail = markdown::Tail::default();
             }
         }
@@ -1849,7 +1910,7 @@ mod tests {
             ]
         );
         assert!(s.cells.iter().all(|c| !c.streaming));
-        assert!(s.cells[2].md[0].spans[0].style.bold);
+        assert!(s.cells[2].md()[0].spans[0].style.bold);
         assert!(!s.busy);
         assert_eq!(s.phase, Phase::Idle);
     }
@@ -2736,7 +2797,7 @@ mod tests {
                 text: line,
             });
             let c = s.cells.last().unwrap();
-            assert_eq!(c.md, markdown::parse(&text), "after {i} deltas");
+            assert_eq!(c.md(), markdown::parse(&text), "after {i} deltas");
         }
     }
 
@@ -3451,5 +3512,236 @@ mod tests {
             allowed: true,
         });
         assert_eq!(id(s.current_pending()), 7);
+    }
+
+    /// The tool cell's text and line count as replay made them before its fast path: every
+    /// result joined, checked and cleaned a `char` at a time, copied, and cut by characters.
+    fn before_fast_path(content: &[low_types::ResultPart]) -> (String, u32, bool) {
+        let joined = result_text(content);
+        let text = if joined
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            strip_controls(&joined)
+        } else {
+            joined
+        };
+        let text = match Handle::strip(&text) {
+            (Some(_), rest) => rest.to_string(),
+            (None, _) => text,
+        };
+        let mut c = Cell::new(CellKind::Tool, "");
+        c.text = text.chars().take(MAX_TOOL_OUTPUT).collect();
+        c.count_lines(&text);
+        (c.text, c.lines, c.open_line)
+    }
+
+    /// The replayed tool cell of one call whose result is `content`.
+    fn replayed_tool(content: Vec<low_types::ResultPart>) -> (String, u32, bool) {
+        let mut results = item(
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "c1".into(),
+                    content,
+                    is_error: false,
+                }],
+            ),
+        );
+        results.turn = 3;
+        let mut snapshot = snap();
+        snapshot.items = vec![answer(3, &["c1"]), results];
+        let s = AppState::new(&snapshot, false);
+        let c = s.cells.iter().find(|c| c.kind == CellKind::Tool).unwrap();
+        assert!(c.summary.as_ref().is_some_and(|s| s.ok));
+        (c.text.clone(), c.lines, c.open_line)
+    }
+
+    /// Replay takes a tool result's text without copying it a `char` at a time, and the
+    /// cells are the ones it made before.
+    #[test]
+    fn replayed_tool_results_are_the_cells_they_were() {
+        use low_types::ResultPart;
+        let text = |t: &str| ResultPart::text(t);
+        let image = ResultPart::Image {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        // A two-byte character across the 64 K cut, and four-byte ones after it.
+        let mut at_cut = "x".repeat(MAX_TOOL_OUTPUT - 1);
+        at_cut.push_str("é🦀🦀 and more\n");
+        let cases: Vec<(&str, Vec<ResultPart>)> = vec![
+            ("plain", vec![text("one\ntwo\n")]),
+            ("no newline at the end", vec![text("one\ntwo")]),
+            ("empty", vec![text("")]),
+            ("no parts", vec![]),
+            ("CR alone", vec![text("10%\r20%\r30%\ndone")]),
+            ("CRLF", vec![text("line one\r\nline two\r\n")]),
+            (
+                "ESC sequences",
+                vec![text(
+                    "\u{1b}[31mred\u{1b}[0m and \u{1b}]0;title\u{7} and \u{1b}]8;;x\u{1b}\\link\n",
+                )],
+            ),
+            ("C1 controls", vec![text("before\u{85}after\u{9b}31m x\n")]),
+            ("DEL and a bell", vec![text("a\u{7f}b\u{7}c\n")]),
+            ("0xC2 that is no control", vec![text("2.07 µs ± 3 °C ©\n")]),
+            ("tabs", vec![text("a\tb\n\tc\n")]),
+            ("a handle line", vec![text("[#3.1]\nthe result\n")]),
+            (
+                "a handle line with CRLF",
+                vec![text("[#3.1]\r\nthe result\r\n")],
+            ),
+            ("only a handle", vec![text("[#3.1]")]),
+            ("no handle", vec![text("[#nope]\nkept\n")]),
+            (
+                "two text parts",
+                vec![text("[#3.1]\nfirst"), text("second\n")],
+            ),
+            (
+                "text, image, text",
+                vec![text("a"), image.clone(), text("b\u{1b}[0m")],
+            ),
+            ("an image only", vec![image]),
+            ("a multibyte character at the cut", vec![text(&at_cut)]),
+            (
+                "long, in characters",
+                vec![text(&"é".repeat(MAX_TOOL_OUTPUT + 5))],
+            ),
+            (
+                "long, in bytes only",
+                vec![text(&"é".repeat(MAX_TOOL_OUTPUT / 2 + 9))],
+            ),
+            (
+                "many lines",
+                vec![text(&"line\n".repeat(MAX_TOOL_OUTPUT / 2))],
+            ),
+            (
+                "long with a control",
+                vec![text(&format!(
+                    "{}\u{1b}[2K\r{}",
+                    "ab\n".repeat(30_000),
+                    "z".repeat(9)
+                ))],
+            ),
+        ];
+        for (name, content) in cases {
+            assert_eq!(
+                replayed_tool(content.clone()),
+                before_fast_path(&content),
+                "{name}"
+            );
+        }
+    }
+
+    /// The byte test of [`clean`] answers as asking each `char` does.
+    #[test]
+    fn control_characters_are_found_by_their_bytes() {
+        let by_char = |t: &str| t.chars().any(|c| c.is_control() && c != '\n' && c != '\t');
+        for c in (0..=0x2ffu32).chain([0x2028, 0x2029, 0xfeff, 0x1f980]) {
+            let Some(c) = char::from_u32(c) else { continue };
+            for t in [
+                format!("{c}"),
+                format!("ab{c}"),
+                format!("{c}cd"),
+                format!("a{c}b"),
+            ] {
+                assert_eq!(needs_cleaning(&t), by_char(&t), "{:?}", c as u32);
+            }
+        }
+        // Past a 64-byte block.
+        let t = format!("{}\u{9b}", "a".repeat(200));
+        assert!(needs_cleaning(&t));
+        assert!(!needs_cleaning(&format!("{}µ", "a".repeat(200))));
+    }
+
+    /// A replayed answer's markdown is parsed when it is first read, not before; other
+    /// cells have none.
+    #[test]
+    fn markdown_is_parsed_on_first_read() {
+        let text = "Some **bold** text.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let mut snapshot = snap();
+        snapshot.items = vec![
+            item(Origin::User, Message::user_text("Hello **there**")),
+            item(
+                Origin::Assistant,
+                Message::new(
+                    Role::Assistant,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            ),
+        ];
+        let s = AppState::new(&snapshot, false);
+        let c = &s.cells[1];
+        assert_eq!(c.kind, CellKind::Assistant);
+        assert!(c.md.get().is_none(), "not parsed by the replay");
+        assert_eq!(c.md(), markdown::parse(text));
+        assert!(c.md.get().is_some());
+        assert!(s.cells[0].md().is_empty(), "a user cell has no markdown");
+        // A clone keeps what was parsed.
+        assert_eq!(c.clone().md(), c.md());
+    }
+
+    /// An answer that stops streaming is parsed whole again by its next reader, also when
+    /// the engine's committed text differs from what streamed.
+    #[test]
+    fn an_answer_that_ends_is_parsed_whole() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+            note: false,
+        });
+        for d in ["# Title\n\nSome ", "text with `code`", "\n\n- one\n- two"] {
+            s.apply(&Event::TextDelta {
+                index: 0,
+                text: d.into(),
+            });
+        }
+        let i = s.cells.len() - 1;
+        assert!(s.cells[i].streaming);
+        assert!(
+            s.cells[i].md.get().is_some(),
+            "kept up to date while it streams"
+        );
+        assert_eq!(s.cells[i].md(), markdown::parse(&s.cells[i].text));
+        s.cells[i].text.push_str("\n\n(interrupted)");
+        s.cells[i].streaming = false;
+        s.bump(i);
+        assert!(s.cells[i].md.get().is_none());
+        assert_eq!(
+            s.cells[i].md(),
+            markdown::parse("# Title\n\nSome text with `code`\n\n- one\n- two\n\n(interrupted)")
+        );
+    }
+
+    /// R5K, the long session of the plan for seamless history, replays within 15 ms in a
+    /// release build (50 to 57 ms before its fast path and markdown on first read). A
+    /// measurement: `cargo test -p low-view --profile perf -- --ignored replay`.
+    #[test]
+    #[ignore = "a measurement, for the perf profile"]
+    fn replay_r5k_within_15_ms() {
+        let snapshot = crate::fixtures::long_session(715);
+        let mut times: Vec<std::time::Duration> = (0..9)
+            .map(|_| {
+                let t = Instant::now();
+                let s = AppState::new(&snapshot, false);
+                let took = t.elapsed();
+                assert_eq!(s.cells.len(), 5_005);
+                took
+            })
+            .collect();
+        times.sort();
+        let median = times[times.len() / 2];
+        eprintln!(
+            "replay of R5K: median {median:?}, fastest {:?}, slowest {:?}",
+            times[0],
+            times[times.len() - 1]
+        );
+        if !cfg!(debug_assertions) {
+            assert!(median.as_millis() <= 15, "replay of R5K took {median:?}");
+        }
     }
 }

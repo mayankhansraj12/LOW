@@ -54,6 +54,9 @@ public enum AttachState: Equatable, Sendable {
     public internal(set) var title: String?
     public private(set) var cwd = ""
     public private(set) var attachState: AttachState = .detached
+    /// Attached but parked (`session.visible` false): the host sends no update until it is
+    /// shown again. Never set today, since `park` detaches.
+    public private(set) var isParked = false
 
     /// The `seq` of the last update applied.
     @ObservationIgnored public private(set) var seq = 0
@@ -119,6 +122,7 @@ public enum AttachState: Equatable, Sendable {
     public func attach(window: Int? = nil) async throws {
         self.window = window ?? env.info.window
         attachState = .attaching
+        isParked = false
         early = []
         do {
             reset(try await client.attach(id, window: self.window))
@@ -131,8 +135,23 @@ public enum AttachState: Equatable, Sendable {
     /// `session.detach`: updates stop, the session keeps running in the host.
     public func detach() async {
         attachState = .detached
+        isParked = false
         early = []
         try? await client.detach(id)
+    }
+
+    /// The session left the screen and the app keeps it. Today it is detached, as leaving
+    /// always did.
+    public func park() async {
+        await detach()
+    }
+
+    /// The parked session is shown again: `session.visible` true, and one update with what
+    /// changed while it was parked follows. A session that is not parked is left as it is.
+    public func unpark() async throws {
+        guard isParked else { return }
+        try await client.visible(id, true)
+        isParked = false
     }
 
     public func reset(_ state: SessionState) {

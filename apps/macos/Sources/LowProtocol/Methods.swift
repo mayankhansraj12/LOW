@@ -141,6 +141,14 @@ public enum RPC {
         public static let name = "session.detach"
     }
 
+    /// Parks an attached session (`visible` false): it stays attached and the host sends it
+    /// no update until it is shown again, then one with what changed meanwhile.
+    public enum SessionVisible: RPCMethod {
+        public typealias Params = SessionVisibleParams
+        public typealias Result = Empty
+        public static let name = "session.visible"
+    }
+
     public enum SessionCells: RPCMethod {
         public typealias Params = CellsQuery
         public typealias Result = CellList
@@ -561,8 +569,8 @@ public enum RPC {
         ProjectsScratch.self,
         SessionsList.self, SessionsRename.self, SessionsArchive.self, SessionsFork.self,
         SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
-        SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
-        SessionSeen.self, SessionDiff.self, SessionAgent.self, CompleteFiles.self,
+        SessionVisible.self, SessionCells.self, SessionCellText.self, SessionSend.self,
+        SessionOp.self, SessionSeen.self, SessionDiff.self, SessionAgent.self, CompleteFiles.self,
         CompleteRefs.self,
         ProfilesList.self, SkillsList.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,

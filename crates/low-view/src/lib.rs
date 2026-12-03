@@ -6,7 +6,8 @@ pub mod agents;
 pub mod app;
 pub mod attach;
 pub mod brand;
-#[cfg(feature = "fixtures")]
+// Also in this crate's own tests, for the measurements of `state` (`long_session`).
+#[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod format;
 pub mod fuzzy;
