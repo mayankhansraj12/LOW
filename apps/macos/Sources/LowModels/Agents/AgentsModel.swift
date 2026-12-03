@@ -85,6 +85,13 @@ public struct AgentNodes: Hashable, Sendable {
     public private(set) var stops = 0
     public private(set) var lastError: String?
 
+    /// Set by the app: "Open transcript", a double-click on a sub-agent's row and `T` open
+    /// that sub-agent in the sub-agent sheet (ui-spec 6.18).
+    @ObservationIgnored public var onOpenTranscript: (@MainActor (String) -> Void)?
+    /// The sub-agent sheet open on one of this session's sub-agents: told when the nodes
+    /// change, after the other parts have the update.
+    @ObservationIgnored weak var sheet: AgentSheetModel?
+
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
@@ -256,6 +263,15 @@ public struct AgentNodes: Hashable, Sendable {
         }
     }
 
+    /// "Open transcript", a double-click on a sub-agent's row, or `T` with one selected:
+    /// that sub-agent in the sub-agent sheet. Without a call, the selected row's (a
+    /// sub-agent's or one of its steps'); nothing when no sub-agent is selected.
+    public func openTranscript(_ call: String? = nil) {
+        guard let call = call ?? selected.flatMap(AgentTreeRows.call(of:)), entry(call) != nil
+        else { return }
+        onOpenTranscript?(call)
+    }
+
     /// "Show in chat": the transcript scrolls to the sub-agent's `task` row.
     public func showInChat(_ call: String) {
         guard let cell = entry(call)?.node.cell, let transcript = link.transcript else { return }
@@ -343,6 +359,7 @@ public struct AgentNodes: Hashable, Sendable {
         if let key = selected, let call = AgentTreeRows.call(of: key), entry(call) == nil {
             selected = nil
         }
+        sheet?.parentChanged()
     }
 
     public func apply(_ update: SessionUpdate) {
@@ -388,6 +405,7 @@ public struct AgentNodes: Hashable, Sendable {
                 }
             }
         }
+        if update.truncate != nil || update.agents != nil { sheet?.parentChanged() }
     }
 
     // MARK: Work

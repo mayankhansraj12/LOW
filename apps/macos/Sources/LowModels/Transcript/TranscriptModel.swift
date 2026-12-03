@@ -75,8 +75,12 @@ import Observation
     public internal(set) var request: TranscriptRequest? {
         didSet { if request != nil { onRequest?() } }
     }
-    /// Told each time a request is made; `SessionModel` takes it at once.
+    /// Told each time a request is made; `SessionModel` takes it at once. A guest serves its
+    /// own (`serveAsGuest`).
     @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
+    /// Set by the app: a click, Enter or Space on a sub-agent's line opens it in the
+    /// sub-agent sheet (ui-spec 5.27, 6.18).
+    @ObservationIgnored public var onOpenAgent: (@MainActor (String) -> Void)?
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
     /// Counts the updates that brought new content (a cell, or text of one). Not observed:
@@ -137,10 +141,11 @@ import Observation
     @ObservationIgnored let client: any LowClient
     @ObservationIgnored let env: AppEnvironment
     /// A sub-agent's transcript in the sub-agent sheet (ui-spec 6.18), read-only: its rows
-    /// offer no rewind, fork, quote or reference, it draws no approval card and never the
-    /// new-session state, and its pages are fetched by the sub-agent's own session id.
-    ///
-    /// Seam (B-S): the flag alone, set when the model is made; B-MACM gives it its effects.
+    /// offer no rewind, fork, quote or reference (those calls do nothing), it draws no
+    /// approval card and never the new-session state (`showsNewSession`), its requests wait
+    /// for nobody (`firstPending` is nil), and its pages are fetched by the sub-agent's own
+    /// session id. Of what its rows ask, it carries out a reference's link (to a block it
+    /// holds) and a file chip (the file opens); the rest is the chat's.
     public let isGuest: Bool
     @ObservationIgnored private var throttle = StreamThrottle()
     /// Cells whose growth waits for the next redraw.
@@ -199,8 +204,10 @@ import Observation
         self.env = env
         self.isGuest = isGuest
         throttle.fps = env.info.lowMemory ? 20 : 30
-        link = SessionLink.of(session, env: env)
+        // A guest is no part of a session model: it takes no session's link.
+        link = isGuest ? SessionLink() : SessionLink.of(session, env: env)
         link.transcript = self
+        if isGuest { onRequest = { [weak self] in self?.serveAsGuest() } }
     }
 
     /// The sub-agent of a `task` cell, once the host has a node for it.
@@ -218,11 +225,21 @@ import Observation
         link.agents?.stop(call)
     }
 
+    /// A click, Enter or Space on a sub-agent's line: its transcript in the sub-agent sheet.
+    public func openAgent(_ call: String) {
+        guard !isGuest else { return }
+        onOpenAgent?(call)
+    }
+
     /// The index of the first cell held (`totalCells` when none are).
     public var firstIndex: Int { cells.first?.index ?? totalCells }
     public var hasEarlier: Bool { firstIndex > 0 }
-    /// The first approval or question waiting.
-    public var firstPending: PendingView? { pending.first }
+    /// The first approval or question waiting; none in a guest, whose requests are the
+    /// chat's to answer.
+    public var firstPending: PendingView? { isGuest ? nil : pending.first }
+    /// The new-session block shows in place of the transcript: a session with no message
+    /// held or before them. Never in a guest.
+    public var showsNewSession: Bool { !isGuest && cells.isEmpty && !hasEarlier }
     /// What the "Jump to latest" pill says; nil while the view follows.
     public var pill: JumpPill? { follow.pill(firstPending: firstPending) }
 
@@ -969,7 +986,7 @@ import Observation
     }
 
     private func updateWaiting() {
-        let waiting = !pending.isEmpty && (cardBelow ?? true)
+        let waiting = !isGuest && !pending.isEmpty && (cardBelow ?? true)
         if waiting != machine.waiting { handle(.waiting(waiting)) }
     }
 
@@ -1140,22 +1157,26 @@ import Observation
 
     /// "Copy reference", or a click on a block's handle: `#6.3` on the clipboard.
     public func copyReference(_ handle: String) {
+        guard !isGuest else { return }
         request = .copyReference(handle)
     }
 
     /// "Copy link": `low://session/{id}#6.3`, which opens the window on the block.
     public func copyLink(_ handle: String) {
+        guard !isGuest else { return }
         copy(TranscriptRef.link(session: session, handle: handle))
     }
 
     /// "Quote in reply": the handle and the block's first line as a quote in the composer.
     public func quote(_ cell: CellModel) {
+        guard !isGuest else { return }
         request = .quote(text: TranscriptRef.quote(handle: cell.handle, line: firstLine(of: cell)))
     }
 
     /// "Fork from here": a new session from this one's log up to and including the block's
     /// item (all of it when the block has none yet).
     public func fork(at cell: CellModel) {
+        guard !isGuest else { return }
         request = .fork(item: cell.item ?? self.cells.last(where: { $0.item != nil })?.item)
     }
 
@@ -1177,7 +1198,7 @@ import Observation
         guard let handle = Handle(text)?.description else { return }
         let held = cells.first { $0.handle == handle }
         var index = held?.index
-        if index == nil {
+        if index == nil, !isGuest {
             let found = try? await client.completeRefs(session, query: handle, limit: 1)
             index = found?.first { $0.handle == handle }?.cell
         }
@@ -1212,18 +1233,20 @@ import Observation
 
     /// "Mention in the composer".
     public func mention(_ path: String) {
+        guard !isGuest else { return }
         request = .mention(path: path)
     }
 
     /// "Rewind to here": the rewind dialog for a user message (6.10).
     public func rewind(to cell: CellModel) {
-        guard cell.kind == .user, let item = cell.item else { return }
+        guard !isGuest, cell.kind == .user, let item = cell.item else { return }
         let first = cell.userText.lines.first.map(String.init) ?? ""
         request = .rewind(item: item, firstLine: first)
     }
 
     /// A new session's suggestion: into the composer, not sent (6.12).
     public func suggest(_ text: String, plan: Bool = false) {
+        guard !isGuest else { return }
         request = .compose(text: text, plan: plan)
     }
 
@@ -1232,6 +1255,21 @@ import Observation
     public func takeRequest() -> TranscriptRequest? {
         defer { request = nil }
         return request
+    }
+
+    /// A guest's request, carried out here: a reference's link goes to its block, a file
+    /// chip opens the file (there is no Review tab of its own); the composer's, the
+    /// inspector's, a rewind's and a fork's are the chat's, and are dropped.
+    private func serveAsGuest() {
+        guard let request = takeRequest() else { return }
+        switch request {
+        case .reveal(let handle):
+            Task { await reveal(handle: handle) }
+        case .showDiff(let path):
+            env.urls.open(url(of: path))
+        case .rewind, .mention, .compose, .fork, .quote, .copyReference, .attachAgain:
+            break
+        }
     }
 
     /// Sets an observed property only when its value changes.

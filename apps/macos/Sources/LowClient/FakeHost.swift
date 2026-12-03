@@ -261,6 +261,101 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         }
     }
 
+    /// Answer `session.agent_attach` for `nodes` (the demo's batch) as the host answers for
+    /// finished sub-agents read from their logs: each one's conversation of a dozen cells
+    /// (`agentConversation`) under its own session id, the node's or one made from its call,
+    /// not live, its last `window` cells. A call that is none of them is `bad_params`.
+    /// `session.detach` of those ids answers `{}`; any other goes to the handler there was.
+    public func replyAgentAttach(_ nodes: [AgentView]) {
+        on(RPC.SessionAgentAttach.self) { params in
+            guard let node = nodes.first(where: { $0.call == params.call }) else {
+                throw RPCError(
+                    .badParams,
+                    "session.agent_attach: \(params.call) is no sub-agent of this session")
+            }
+            var state = FakeHost.agentConversation(node)
+            state.cells = Array(state.cells.suffix(max(0, params.window)))
+            return AgentAttached(call: node.call, session: state.id, live: false, state: state)
+        }
+        let views = Set(nodes.map(FakeHost.agentSession).map(\.rawValue))
+        let before = lock.withLock { handlers[RPC.SessionDetach.name] }
+        on(RPC.SessionDetach.name) { params in
+            if let id = params["id"]?.stringValue, views.contains(id) { return [:] }
+            guard let before else {
+                throw RPCError(.unsupported, "FakeHost has no reply for `session.detach`")
+            }
+            return try await before(params)
+        }
+    }
+
+    /// A sub-agent's own session id: its node's, or one made from its call.
+    public static func agentSession(_ node: AgentView) -> SessionID {
+        node.session ?? SessionID("agent-\(node.call)")
+    }
+
+    /// A finished sub-agent's conversation of a dozen cells, as its log reads back: its task
+    /// as the first user cell, then its reasoning, its words and its tools, and its report.
+    public static func agentConversation(
+        _ node: AgentView, cwd: String = "/Users/demo/code/parsekit"
+    )
+        -> SessionState
+    {
+        func text(_ i: Int, _ kind: CellKind, _ text: String) -> Cell {
+            Cell(index: i, version: i + 1, kind: kind, text: text, textLen: text.count)
+        }
+        func said(_ i: Int, _ words: String) -> Cell {
+            Cell(
+                index: i, version: i + 1, kind: .assistant, textLen: words.count,
+                blocks: [Block(.paragraph, [Span(words)])])
+        }
+        func tool(_ i: Int, _ title: String, _ output: String, _ detail: String, ms: Int) -> Cell {
+            Cell(
+                index: i, version: i + 1, kind: .tool, title: title, text: output,
+                textLen: output.count,
+                summary: ToolSummary(
+                    ok: true, title: title, detail: detail, tokens: output.count / 4,
+                    elapsedMs: ms))
+        }
+        let task =
+            (node.title.hasSuffix(".") ? node.title : node.title + ".")
+            + " Name each file and line."
+        let cells = [
+            Cell(index: 0, version: 1, kind: .user, text: task, textLen: task.count, item: 1),
+            said(1, "I'll search the lexer first, then read what the tests expect."),
+            tool(
+                2, "grep Token:: src",
+                "src/lexer.rs:88:        Token::Number(n)\nsrc/lexer.rs:112:       Token::Ident(s)\n",
+                "12 matches", ms: 30),
+            tool(
+                3, "read src/lexer.rs:80-120",
+                "    80\tpub fn next_token(&mut self) -> Option<Token> {\n    81\t        self.skip_space();\n",
+                "41 lines", ms: 20),
+            text(4, .thinking, "Two places build tokens. The tests will say which path they take."),
+            tool(5, "glob tests/**/*.rs", "tests/lexer.rs\ntests/number.rs\n", "2 files", ms: 10),
+            tool(
+                6, "read tests/lexer.rs:1-60",
+                "     1\tuse parsekit::lexer::{Lexer, Token};\n     3\t#[test]\n", "60 lines",
+                ms: 20),
+            said(
+                7, "The tests build numbers through `Lexer::next_token`. Running them to be sure."),
+            tool(
+                8, "bash cargo test lexer",
+                "running 14 tests\ntest numbers_lex_as_one_token ... ok\ntest result: ok. 14 passed\n",
+                "exit 0", ms: 4_200),
+            text(9, .thinking, "All pass, so the number path is the one the parser uses."),
+            tool(
+                10, "grep leading_zero src", "src/lexer.rs:96:    if leading_zero(&digits) {\n",
+                "1 match", ms: 20),
+            said(
+                11,
+                "Tokens are made in two places: `Lexer::next_token` (src/lexer.rs:88) for numbers "
+                    + "and `Lexer::ident` (src/lexer.rs:112) for names."),
+        ]
+        return SessionState(
+            id: agentSession(node), cwd: cwd, totalCells: cells.count, cells: cells,
+            status: Status(model: "anthropic/claude-sonnet"))
+    }
+
     /// Always answer `method` with an error.
     public func fail(
         _ method: String, _ kind: ErrorKind, _ message: String, data: ErrorData? = nil

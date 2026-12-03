@@ -26,6 +26,9 @@ import Observation
     @ObservationIgnored public var didMake: (@MainActor (SessionModel) -> Void)?
     /// Called with a model that leaves the screen or memory: the shell keeps its draft.
     @ObservationIgnored public var willLeave: (@MainActor (SessionModel) -> Void)?
+    /// The sub-agent sheet that is open (`AppModel.agentSheet`): the updates for its
+    /// sub-agent's own session id go to it, and to no session model.
+    @ObservationIgnored weak var agentSheet: AgentSheetModel?
     @ObservationIgnored private var keepOverride: Int?
     /// The park or detach of each session left, while it is on its way: showing the session
     /// again waits for it, so the host sees them in order.
@@ -195,7 +198,11 @@ import Observation
     public func apply(_ event: HostEvent) {
         switch event {
         case .session(let update):
-            models[update.id]?.apply(update)
+            if let sheet = agentSheet, sheet.takes(update.id, known: models[update.id] != nil) {
+                sheet.apply(update)
+            } else {
+                models[update.id]?.apply(update)
+            }
         case .term(let frame):
             models[frame.id]?.apply(frame)
         case .termExit(let exit):

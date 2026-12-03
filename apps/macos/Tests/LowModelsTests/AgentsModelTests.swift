@@ -57,7 +57,7 @@ struct AgentsModelTests {
         }
     }
 
-    static func parts(_ script: Script) -> Parts {
+    static func parts(_ script: Script, env: AppEnvironment = .testing(now: now)) -> Parts {
         let host = FakeHost()
         host.reply(RPC.SessionOp.self, with: Empty())
         let details = script.details
@@ -67,7 +67,6 @@ struct AgentsModelTests {
             }
             return d
         }
-        let env = AppEnvironment.testing(now: now)
         let parts = Parts(
             host: host,
             agents: AgentsModel(session: id, client: host, env: env),
@@ -315,5 +314,45 @@ struct AgentsModelTests {
         #expect(d.needs?.request == 7 && d.canStop && d.log != nil)
         #expect(agents.chip?.label == "4 sub-agents · 1 waiting")
         #expect(agents.headSummary == "2 working · 1 waiting · 1 queued")
+    }
+
+    @Test("Open transcript, a double-click and T open the selected sub-agent's transcript")
+    func openTranscript() throws {
+        let p = Self.parts(try Self.script())
+        var opened: [String] = []
+        p.agents.onOpenTranscript = { opened.append($0) }
+        p.agents.openTranscript()
+        #expect(opened.isEmpty, "nothing is selected")
+        p.agents.select(AgentTreeRows.turnKey(6))
+        p.agents.openTranscript()
+        #expect(opened.isEmpty, "a turn is no sub-agent")
+        p.agents.select(AgentTreeRows.agentKey("toolu_02"))
+        p.agents.openTranscript()
+        // A step's row opens its sub-agent's.
+        p.agents.select("step/toolu_03/toolu_c1")
+        p.agents.openTranscript()
+        // "Open transcript" names its sub-agent; a call that is none opens nothing.
+        p.agents.openTranscript("toolu_01")
+        p.agents.openTranscript("toolu_99")
+        #expect(opened == ["toolu_02", "toolu_03", "toolu_01"])
+    }
+
+    @Test("the sheet hears of the nodes after the update: a rewind that drops its sub-agent")
+    func tellsTheSheet() throws {
+        let s = try Self.script()
+        let env = AppEnvironment.testing(now: Self.now)
+        let p = Self.parts(s, env: env)
+        let sheet = AgentSheetModel(parent: Self.id, call: "toolu_03", client: p.host, env: env)
+        sheet.open()
+        #expect(sheet.call == "toolu_03")
+        #expect(sheet.calls == ["toolu_01", "toolu_02", "toolu_03", "toolu_04"])
+        var closed = 0
+        sheet.onClose = { closed += 1 }
+        p.apply(SessionUpdate(id: Self.id, seq: 41, truncate: 4))
+        #expect(sheet.isOpen && sheet.calls == ["toolu_01", "toolu_02", "toolu_03"])
+        p.apply(SessionUpdate(id: Self.id, seq: 42, truncate: 3))
+        #expect(!sheet.isOpen && closed == 1)
+        p.apply(SessionUpdate(id: Self.id, seq: 43, truncate: 1))
+        #expect(closed == 1)
     }
 }
