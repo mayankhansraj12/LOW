@@ -627,7 +627,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard let sample = tracker.sample else { return }
         probe?.measured(sample, in: ObjectIdentifier(model))
         if sample.viewHeight > 0, tracker.hiddenAt == nil {
-            if tracker.shown.isEmpty {
+            if tracker.blank {
                 tracker.stillBlank = { placeByRow(proxy) }
             } else {
                 tracker.placedByRow = 0
