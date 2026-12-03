@@ -226,8 +226,9 @@ same project shows the same draft.
 ### The transcript
 
 Your messages, the model's answers, its reasoning, its tool calls and LOW's notices, in
-order. Long sessions load their last 200 entries (100 in low-memory mode); **Show 100
-earlier messages** at the top loads more.
+order. The whole session is one scroll, however long: scroll up as far back as you like,
+and every message is there. What you are reading stays in place while the rows above it
+are laid out.
 
 - **Your messages.** Pointing at one shows Copy and Rewind. Its menu: Copy, Copy reference,
   Quote in reply, Fork from here, Copy link, Rewind to here…. A long message folds after
