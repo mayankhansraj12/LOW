@@ -537,11 +537,17 @@ impl Driver {
         project: ProjectId,
         memory: Box<dyn Fn() -> Option<f64>>,
     ) -> Driver {
+        let mut screens = Screens::new(project);
+        // The long session is built only for the history case: 10,000 cells would weigh on
+        // every other case's memory.
+        if cases.contains(&Case::History) {
+            screens.history = Some(Arc::new(low_view::sample::long_session(HISTORY_TURNS)));
+        }
         Driver {
             process_start,
             renderer: renderer.to_string(),
             cases,
-            screens: Screens::new(project),
+            screens,
             memory,
             first_frame_ms: None,
             frames: 0,
