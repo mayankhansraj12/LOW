@@ -16,6 +16,7 @@
   "switch_kept_ms": 29.0,
   "history_cells": 5005,
   "history_drift_pt": 0.0,
+  "history_estimate_drift_pt": 0.0,
   "history_gap_frames": 0,
   "history_page_ms_p95": 22.5,
   "history_hitch_ms": 19.0,

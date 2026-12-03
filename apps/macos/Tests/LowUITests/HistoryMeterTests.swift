@@ -15,11 +15,11 @@ struct HistoryMeterTests {
     /// `tops` in a view 600 high, whose first row held is 0 and second 1.
     func frame(
         _ at: Double, _ tops: [Int: Double], offset: Double = 10_000, earlier: Bool = true,
-        first: [Int] = [0, 1]
+        first: [Int] = [0, 1], paging: Bool = true
     ) -> HistoryMeter.Frame {
         HistoryMeter.Frame(
             at: at, tops: tops, offset: offset, viewHeight: 600, firstRows: first,
-            hasEarlier: earlier)
+            hasEarlier: earlier, paging: paging)
     }
 
     @Test("rows that move down by the wheel's step drift by nothing")
@@ -54,6 +54,54 @@ struct HistoryMeterTests {
         #expect(abs(m.drift - 4000) < 1e-9)
         #expect(m.worst?.frame == 2)
         #expect(m.worst?.words.contains("drift 4000.0") == true)
+    }
+
+    @Test("with no page going in, a shift is the stack's estimate: reported apart")
+    func estimates() throws {
+        var m = HistoryMeter()
+        m.add(frame(0, [6: 20, 7: 500], offset: 700, paging: false), wheel: 600)
+        // Rows above measured for the first time put row 6 360 pt lower, and nothing took
+        // it back: no page was in flight.
+        m.add(frame(16, [6: 980, 7: 1460], offset: 100, paging: false), wheel: 0)
+        #expect(m.drift == 0 && m.worst == nil)
+        #expect(abs(m.estimateDrift - 360) < 1e-9)
+        let worst = try #require(m.estimateWorst)
+        #expect(worst.frame == 1 && worst.row == 6 && !worst.paging)
+        #expect(worst.words.hasSuffix("no page going in"))
+        // A page in either frame makes it the transcript's.
+        var p = HistoryMeter()
+        p.add(frame(0, [6: 20], offset: 10_000, paging: true), wheel: 600)
+        p.add(frame(16, [6: 980], offset: 9_760, paging: false), wheel: 0)
+        #expect(abs(p.drift - 360) < 1e-9 && p.estimateWorst == nil)
+        var q = HistoryMeter()
+        q.add(frame(0, [6: 20], offset: 10_000, paging: false), wheel: 600)
+        q.add(frame(16, [6: 980], offset: 9_400, paging: true), wheel: 0)
+        #expect(abs(q.drift - 360) < 1e-9 && q.estimateWorst == nil)
+        #expect(q.worst?.words.hasSuffix("a page going in") == true)
+    }
+
+    @Test("a page or a piece began or went in within the hold, or cells wait: paging")
+    @MainActor func paging() {
+        var p = HistoryMeter.Paging(hold: 1000)
+        let frames: [(at: Double, rebases: Int, first: Int, staged: Int, paging: Bool)] = [
+            // The first frame sets what is known; nothing waits.
+            (0, 3, 4805, 0, false),
+            (16, 3, 4805, 0, false),
+            // A rebase began.
+            (33, 4, 4805, 0, true),
+            // Its piece went in with more staged, and for the hold after the last of it.
+            (50, 4, 4705, 400, true),
+            (900, 4, 4705, 0, true),
+            (1050, 4, 4705, 0, true),
+            (1051, 4, 4705, 0, false),
+            // Cells waiting to go in count without a change.
+            (5000, 4, 4705, 100, true),
+        ]
+        for f in frames {
+            let paging = p.frame(at: f.at, rebases: f.rebases, first: f.first, staged: f.staged)
+            #expect(paging == f.paging, "at \(f.at)")
+        }
+        #expect(HistoryMeter.pageHoldMs == 1000)
     }
 
     @Test("a view that did not move reports no drift, however its rows moved")

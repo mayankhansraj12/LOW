@@ -179,6 +179,7 @@ import LowUI
             shared += [
                 ("history_cells", "\(history.cells)"),
                 ("history_drift_pt", number(history.drift, digits: 1)),
+                ("history_estimate_drift_pt", number(history.estimateDrift, digits: 1)),
                 ("history_gap_frames", "\(history.gapFrames)"),
             ]
             if let p95 = history.pageMsP95 {
@@ -220,6 +221,9 @@ import LowUI
                 ("history_sentinel_ms_max", number(history.sentinelMsMax, digits: 1)),
             ]
             if let at = history.driftAt { own.append(("history_drift_at", quoted(at))) }
+            if let at = history.estimateDriftAt {
+                own.append(("history_estimate_drift_at", quoted(at)))
+            }
         }
         if !options.demo { own.append(("low_memory", model.env.info.lowMemory ? "true" : "false")) }
         // Times are held to their limits in a release build only; counts always.

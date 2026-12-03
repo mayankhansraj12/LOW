@@ -14,9 +14,12 @@ import LowModels
 ///   other than the wheel's step: `irregular`, the wheel's own doing, no drift.
 /// - Something above it changed and the row stayed exactly where it was in the view: `held`,
 ///   the wheel's step taken back while the place read was held, no drift.
-/// - Something above it changed (a page, a trim, rows measured for the first time): how far
-///   the row moved beyond the wheel's step is drift. The most is `drift`, at most
-///   `low_view::selftest::HISTORY_DRIFT_MAX_PT`, and the frame it came in is `worst`.
+/// - Something above it changed: how far the row moved beyond the wheel's step is drift.
+///   Where a page or a piece of one was going in, or its hold could still be running
+///   (`Frame.paging`, `Paging`), it is the transcript's own doing: the most is `drift`, at
+///   most `low_view::selftest::HISTORY_DRIFT_MAX_PT`, in `worst`. Elsewhere it is the lazy
+///   stack re-estimating rows above as they are first laid out, which the plan leaves alone
+///   this round (8.1, U4): the most is `estimateDrift`, reported, in `estimateWorst`.
 ///
 /// Frames in which the wheel's step may have been cut short by the top are not counted.
 /// `gapFrames` are frames in which any part of the row holding the first cell held was in
@@ -39,10 +42,12 @@ public struct HistoryMeter: Sendable {
         public var firstRows: [Int]
         /// Earlier cells exist than those held.
         public var hasEarlier: Bool
+        /// A page or a piece of one was going in, or its hold could still be running.
+        public var paging: Bool
 
         public init(
             at: Double, tops: [Int: Double], offset: Double, viewHeight: Double,
-            firstRows: [Int], hasEarlier: Bool
+            firstRows: [Int], hasEarlier: Bool, paging: Bool = false
         ) {
             self.at = at
             self.tops = tops
@@ -50,6 +55,7 @@ public struct HistoryMeter: Sendable {
             self.viewHeight = viewHeight
             self.firstRows = firstRows
             self.hasEarlier = hasEarlier
+            self.paging = paging
         }
     }
 
@@ -66,6 +72,8 @@ public struct HistoryMeter: Sendable {
         public var offsetAfter: Double
         /// What the wheel moved the view towards the top.
         public var wheel: Double
+        /// A page or a piece was going in, or its hold could be running, in either frame.
+        public var paging: Bool
 
         /// How far the row moved beyond the wheel's step.
         public var drift: Double { abs(after - before - wheel) }
@@ -77,7 +85,8 @@ public struct HistoryMeter: Sendable {
             let f = { (v: Double) in String(format: "%.1f", v) }
             return "frame \(frame): row \(row) \(f(before)) → \(f(after)) in the view, the "
                 + "view's top \(f(offsetBefore)) → \(f(offsetAfter)), the wheel \(f(wheel)), "
-                + "the row's top moved \(f(shifted)) in the content, drift \(f(drift))"
+                + "the row's top moved \(f(shifted)) in the content, drift \(f(drift)), "
+                + (paging ? "a page going in" : "no page going in")
         }
     }
 
@@ -86,6 +95,9 @@ public struct HistoryMeter: Sendable {
     public var drift: Double { worst?.drift ?? 0 }
     /// The move `drift` was found in.
     public private(set) var worst: Move?
+    /// The same where no page was going in: the lazy stack's own estimates.
+    public var estimateDrift: Double { estimateWorst?.drift ?? 0 }
+    public private(set) var estimateWorst: Move?
     /// Frames that showed the first cell held while earlier cells existed.
     public private(set) var gapFrames = 0
     /// Moves from one frame to the next in which the view moved, and in which the wheel
@@ -130,13 +142,15 @@ public struct HistoryMeter: Sendable {
         else { return }
         let move = Move(
             frame: frames, row: row, before: from, after: to, offsetBefore: before.offset,
-            offsetAfter: after.offset, wheel: wheel)
+            offsetAfter: after.offset, wheel: wheel, paging: before.paging || after.paging)
         if abs(move.shifted) < 0.5 {
             if move.drift > 0.5 { irregular += 1 }
         } else if abs(move.after - move.before) < 0.5 {
             held += 1
-        } else if move.drift > drift || worst == nil {
-            worst = move
+        } else if move.paging {
+            if move.drift > drift || worst == nil { worst = move }
+        } else if move.drift > estimateDrift || estimateWorst == nil {
+            estimateWorst = move
         }
     }
 
@@ -192,6 +206,39 @@ public struct HistoryMeter: Sendable {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()
         return sorted[min(Int(Double(sorted.count) * 0.95), sorted.count - 1)]
+    }
+
+    /// How long after a page or a piece began or went in its hold may still be running: the
+    /// tracker's longest (`ScrollTracker.rebaseLongestTime`), in milliseconds.
+    @MainActor public static var pageHoldMs: Double {
+        let c = ScrollTracker.rebaseLongestTime.components
+        return Double(c.seconds) * 1000 + Double(c.attoseconds) / 1e15
+    }
+
+    /// Tells the frames in which a page or a piece of one was going in, or its hold could
+    /// still be running: one began (the probe's `rebases` changed) or went in (the first
+    /// cell held changed) within `hold` milliseconds, or cells wait to go in.
+    public struct Paging: Sendable, Equatable {
+        public let hold: Double
+        private var rebases: Int?
+        private var first: Int?
+        private var last: Double?
+
+        public init(hold: Double) {
+            self.hold = hold
+        }
+
+        /// The frame at `time`, with the probe's `rebases`, the first cell held and the cells
+        /// staged then: whether it is one.
+        public mutating func frame(at time: Double, rebases: Int, first: Int, staged: Int) -> Bool {
+            if let was = self.rebases, let held = self.first, was != rebases || held != first {
+                last = time
+            }
+            self.rebases = rebases
+            self.first = first
+            if staged > 0 { last = time }
+            return last.map { time - $0 <= hold } ?? false
+        }
     }
 
     /// The wheel turned at a speed (G2: 3,000 points a second), whatever the frame rate:

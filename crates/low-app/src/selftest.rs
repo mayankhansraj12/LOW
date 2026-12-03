@@ -880,6 +880,8 @@ impl Driver {
             switch_kept_ms: None,
             history_cells: None,
             history_drift_pt: None,
+            // egui holds every cell: a row's shift as rows above are laid out is its drift.
+            history_estimate_drift_pt: None,
             history_gap_frames: None,
             history_page_ms_p95: None,
             history_hitch_ms: None,

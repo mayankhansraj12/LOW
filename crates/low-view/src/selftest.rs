@@ -298,9 +298,15 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_cells: Option<u32>,
     /// [`Case::History`]: the most the row at the top of the view moved across a page, in
-    /// points; at most [`HISTORY_DRIFT_MAX_PT`].
+    /// points; at most [`HISTORY_DRIFT_MAX_PT`]. macOS: in frames where a page or a piece of
+    /// one went in or its hold could still be running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_drift_pt: Option<f64>,
+    /// [`Case::History`] (macOS): the same in frames with no page going in, where it is the
+    /// lazy stack re-estimating the rows above as they are first laid out, which the plan
+    /// for seamless history leaves alone this round (8.1, U4). Reported, with no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_estimate_drift_pt: Option<f64>,
     /// [`Case::History`]: frames with the first cell held in view while earlier cells
     /// existed (the reader outran what was loaded); 0 to pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]

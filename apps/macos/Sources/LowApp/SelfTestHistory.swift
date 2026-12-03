@@ -23,9 +23,14 @@ import Observation
 //
 // - `history_cells`: the session's cells.
 // - `history_drift_pt`: the most the row read at the top of the view moved from one frame to
-//   the next beyond the wheel's step, in a frame where the view moved and something above
-//   the row changed height (a page, rows measured for the first time): `HistoryMeter`. At
-//   most `low_view::selftest::HISTORY_DRIFT_MAX_PT`.
+//   the next beyond the wheel's step, in a frame where the view moved, something above the
+//   row changed height, and a page or a piece of one was going in or its hold could still be
+//   running (the probe's `rebases`, the first cell held, the cells staged: within
+//   `HistoryMeter.pageHoldMs`): `HistoryMeter`. At most `HISTORY_DRIFT_MAX_PT`.
+// - `history_estimate_drift_pt`: the same in frames with no page going in, where it is the
+//   lazy stack re-estimating rows above as they are first laid out, which the plan leaves
+//   alone this round (8.1, U4); reported, with no limit. `history_estimate_drift_at` (this
+//   app's own) says where.
 // - `history_gap_frames`: frames at G2's speed in which the row of the first cell held was in
 //   view while earlier cells existed (the reader outran the pages); 0 to pass. After it,
 //   where the reader outruns the pages by design, such frames are G3's: this app's own
@@ -69,6 +74,9 @@ struct HistoryResult {
     var held: Int
     /// The frame the drift came in, in words.
     var driftAt: String?
+    /// The most the row read moved with no page going in (the stack's estimates), and where.
+    var estimateDrift: Double
+    var estimateDriftAt: String?
     /// Frames at G2's speed, and pages that went in meanwhile (`gapFrames` are theirs).
     var paceFrames: Int
     var pacePages: Int
@@ -186,6 +194,7 @@ extension SelfTest {
             frames: meter.frames,
             pages: drive.pages.ms.count, moving: meter.moving, stalled: meter.stalled,
             irregular: meter.irregular, held: meter.held, driftAt: meter.worst?.words,
+            estimateDrift: meter.estimateDrift, estimateDriftAt: meter.estimateWorst?.words,
             paceFrames: drive.paceFrames, pacePages: drive.pacePages,
             fastGapFrames: drive.fastGaps.frames, sentinels: drive.fastGaps.count,
             sentinelMsMax: drive.fastGaps.longest)
@@ -196,8 +205,9 @@ extension SelfTest {
                 + "\(drive.pacePages) pages, \(drive.paceGaps.frames) gap frames; then "
                 + "\(drive.fastGaps.frames) frames with the sentinel in view in "
                 + "\(drive.fastGaps.count) runs, the longest "
-                + "\(Int(drive.fastGaps.longest)) ms; drift \(meter.worst?.words ?? "none")",
-            lines: drive.notesAtWorst)
+                + "\(Int(drive.fastGaps.longest)) ms; drift \(meter.worst?.words ?? "none"); "
+                + "the stack's estimates \(meter.estimateWorst?.words ?? "none")",
+            lines: drive.notesAtWorst + drive.notesAtEstimate)
         if let problem = drive.problem {
             Self.note("history: stopped", probe: probe)
             return SelfTestCase(name: "history", problem: problem)
@@ -348,6 +358,7 @@ extension SelfTest {
     private(set) var problem: String?
     /// The probe's latest notes when the drift was found.
     private(set) var notesAtWorst: [String] = []
+    private(set) var notesAtEstimate: [String] = []
 
     /// No more than one step in this many milliseconds: 60 a second on a faster display.
     static let minFrameMs = 12.0
@@ -361,6 +372,8 @@ extension SelfTest {
 
     /// The wheel at G2's speed, while `pacing`.
     private var paced = HistoryMeter.Pace(pointsPerSecond: HistoryDrive.pace, most: 600)
+    /// Which frames a page or a piece was going in.
+    private var paging = HistoryMeter.Paging(hold: HistoryMeter.pageHoldMs)
     private var pacing = true
     private let target: ObjectIdentifier
     private let limitMs: Double
@@ -441,7 +454,9 @@ extension SelfTest {
         let tops = probe.viewTops(of: target, offset: offset)
         let drawn = HistoryMeter.Frame(
             at: at, tops: tops, offset: offset, viewHeight: viewHeight,
-            firstRows: t.rows.prefix(2).map(\.id), hasEarlier: t.hasEarlier)
+            firstRows: t.rows.prefix(2).map(\.id), hasEarlier: t.hasEarlier,
+            paging: paging.frame(
+                at: at, rebases: probe.rebases, first: t.firstIndex, staged: t.stagedCells))
         let gap = HistoryMeter.showsFirst(drawn)
         if pacing {
             paceGaps.add(gap, at: at)
@@ -480,10 +495,14 @@ extension SelfTest {
             SelfTest.wheel(scroll, up: wheel)
             SelfTest.layOut(scroll)
         }
-        let worst = meter.worst
+        let (worst, estimate) = (meter.worst, meter.estimateWorst)
         meter.add(drawn, wheel: wheel)
         if meter.worst != worst {
             notesAtWorst = [meter.worst?.words ?? "", probe.laidOut()] + probe.trace.suffix(12)
+        }
+        if meter.estimateWorst != estimate {
+            notesAtEstimate =
+                [meter.estimateWorst?.words ?? "", probe.laidOut()] + probe.trace.suffix(12)
         }
     }
 

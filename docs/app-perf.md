@@ -110,7 +110,8 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 | `switch_cold_ms` | macOS, case `switch`: from a click in the sessions list to content at the end of the long session (5,005 cells) when the host did not have it open; at most 250, target 150 |
 | `switch_kept_ms` | macOS, case `switch`: from a click in the sessions list to the first frame that shows the long session as it was left, while it was kept (the median, the return after it was left scrolled up among them); at most 50, target 33 |
 | `history_cells` | case `history`: the cells of the session it scrolled through |
-| `history_drift_pt` | case `history`: the most the row read at the top of the view moved from one frame to the next beyond what the wheel moved it, in a frame where the view moved and something above the row changed height (a page of earlier cells, rows measured for the first time); at most 1. macOS: a frame in which the view did not move, the view moved by other than the step with nothing changed above, or the row stayed put while the page went in, is counted apart (below) and is no drift |
+| `history_drift_pt` | case `history`: the most the row read at the top of the view moved from one frame to the next beyond what the wheel moved it, in a frame where the view moved and something above the row changed height; at most 1. macOS: only where a page or a piece of one went in or its hold could still be running (one began or went in within the tracker's longest hold, 1 s, or cells waited to go in); a frame in which the view did not move, the view moved by other than the step with nothing changed above, or the row stayed put while the page went in, is counted apart (below) and is no drift |
+| `history_estimate_drift_pt` | case `history`, macOS: the same in frames with no page going in, where it is the lazy stack re-estimating the rows above as they are first laid out (rows near the top of the session meeting the view, say). The plan for seamless history leaves those estimates alone this round (8.1, U4): reported, no limit |
 | `history_gap_frames` | case `history`: frames in which the first cell held was in view while earlier cells existed, so the reader had outrun what was loaded; must be 0. macOS: counted while the wheel turns at G2's 3,000 points a second; the faster part's are reported apart (`history_fast_gap_frames`, `history_sentinel_ms_max`). egui holds every cell, so 0 |
 | `history_page_ms_p95` | case `history`: the 95th percentile of a page's time. macOS: from its request to its rows in the model (the mounted view puts it in); egui, which has no pages: a frame's time while scrolling. Reported, no limit (macOS target: 40) |
 | `history_hitch_ms` | case `history`: the longest frame while the wheel turned (macOS: from one display frame to the next; egui: the frame's build time); at most 50 |
@@ -139,7 +140,8 @@ The macOS app adds `switch_reparsed`, `switch_kept_moved_pt`, `switch_kept_at`,
 `history_stalled_frames`, `history_irregular_frames`, `history_held_frames`,
 `history_pace_frames`, `history_pace_pages`, `history_fast_gap_frames`,
 `history_sentinels`, `history_sentinel_ms_max` (at most 250 in a release build: G3, each
-page in at most 250 ms once the reader outran them), `history_drift_at` and `low_memory`
+page in at most 250 ms once the reader outran them), `history_drift_at`,
+`history_estimate_drift_at` and `low_memory`
 after these ([mac-app.md](mac-app.md#the-self-test)). A switch no frame showed in time
 makes the median it belongs to null; `switch_not_shown` says which and why.
 
@@ -168,6 +170,7 @@ debug runs give the counts only.
 | `switch_kept_moved_pt` (R5K left scrolled up) | 1 pt | n/a | at the close | n/a |
 | `history_cells` | at least 5,000 | n/a | at the close | at the close |
 | `history_drift_pt` | 1 pt | n/a | at the close | at the close |
+| `history_estimate_drift_pt` (macOS) | none | n/a | at the close | n/a |
 | `history_gap_frames` (macOS: at 3,000 pt/s) | 0 | n/a | at the close | at the close |
 | `history_sentinel_ms_max` (macOS: 600 pt a frame) | 250 ms | n/a | at the close | n/a |
 | `history_page_ms_p95` | none (macOS target 40 ms) | n/a | at the close | at the close |
