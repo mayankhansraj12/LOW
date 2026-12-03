@@ -39,6 +39,9 @@ import SwiftUI
     /// The last top each row reported, laid out or not: a row laid out again where it was
     /// reports none.
     private var lastTopBy: [ObjectIdentifier: [Int: CGFloat]] = [:]
+    /// The layout each row's top was reported in, and the latest any row reported in.
+    private var seenBy: [ObjectIdentifier: [Int: RowLayout]] = [:]
+    private var latestBy: [ObjectIdentifier: RowLayout] = [:]
     /// Pages and trims the view put in keeping the place read, since `restart`.
     public private(set) var rebases = 0
     /// The AppKit scroll view each transcript is drawn in, as its view found it.
@@ -108,7 +111,7 @@ import SwiftUI
     /// Where a row's top is in the view of the transcript measured last: 0 at the view's
     /// top edge, growing downwards; nil while the row is not laid out.
     public func viewTop(of row: Int) -> Double? {
-        guard let sampled, let sample, let top = topsBy[sampled]?[row] else { return nil }
+        guard let sampled, let sample, let top = placedTops(of: sampled)[row] else { return nil }
         return Double(TranscriptColumn.edge + top) - sample.offset
     }
 
@@ -116,7 +119,7 @@ import SwiftUI
     /// measured last: what a reader reads first.
     public func rowAtTop() -> Int? {
         guard let sampled else { return nil }
-        return (topsBy[sampled] ?? [:]).keys
+        return placedTops(of: sampled).keys
             .compactMap { id in viewTop(of: id).map { (id, $0) } }
             .filter { $0.1 >= 0 }
             .min { $0.1 < $1.1 }?.0
@@ -166,6 +169,26 @@ import SwiftUI
     func top(_ row: Int, _ top: CGFloat, in transcript: ObjectIdentifier) {
         topsBy[transcript, default: [:]][row] = top
         lastTopBy[transcript, default: [:]][row] = top
+        seenBy[transcript, default: [:]][row] = latestBy[transcript]
+    }
+
+    /// A row's top and the layout it was placed in (`RowLayout`).
+    func top(_ row: Int, _ top: CGFloat, layout: RowLayout, in transcript: ObjectIdentifier) {
+        topsBy[transcript, default: [:]][row] = top
+        lastTopBy[transcript, default: [:]][row] = top
+        seenBy[transcript, default: [:]][row] = layout
+        latestBy[transcript] = layout
+    }
+
+    /// The tops of a transcript's rows placed in its latest layout: the rows a reader sees
+    /// or is about to. A row the lazy stack keeps without placing it again keeps its last
+    /// top, from an older layout, and is left out.
+    public func placedTops(of transcript: ObjectIdentifier) -> [Int: CGFloat] {
+        let latest = latestBy[transcript]
+        let seen = seenBy[transcript] ?? [:]
+        return (topsBy[transcript] ?? [:]).filter { row, _ in
+            seen[row].map { $0.same(latest) } ?? true
+        }
     }
 
     func topShown(_ row: Int, in transcript: ObjectIdentifier) {
@@ -192,7 +215,7 @@ import SwiftUI
     /// view, top first: what a test prints when a row is not where it should be.
     public func laidOut() -> String {
         guard let sampled, let sample else { return "nothing measured" }
-        let rows = (topsBy[sampled] ?? [:]).keys.sorted()
+        let rows = placedTops(of: sampled).keys.sorted()
             .compactMap { id in viewTop(of: id).map { (id, $0) } }
             .sorted { $0.1 < $1.1 }
         let shown = rows.map { "\($0.0)@\(Int($0.1.rounded()))" }

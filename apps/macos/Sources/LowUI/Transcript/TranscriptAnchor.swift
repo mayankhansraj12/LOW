@@ -33,6 +33,29 @@ import SwiftUI
 // them back where they were (with none laid out, the view goes where it was last held,
 // moved by what the column grew since).
 
+/// The layout a row's top was reported in: the view's top in the content as the row saw
+/// it. The lazy stack keeps some rows it no longer places (thousands of points from the
+/// view) and reports nothing more of them, so their last tops are stale; every row it
+/// places reports as the view scrolls. A row whose last report was made at another offset
+/// than the latest one is not where it says. (The column's height would tell too, but
+/// reading it in every row ties each row to the stack's size, which costs a layout pass.)
+struct RowLayout: Equatable, Sendable {
+    let offset: CGFloat
+
+    func same(_ other: RowLayout?) -> Bool {
+        guard let other else { return true }
+        return abs(offset - other.offset) <= 0.5
+    }
+}
+
+/// What a row reports of itself each layout it is placed in.
+struct RowPlace: Equatable, Sendable {
+    /// Its top in the column.
+    let top: CGFloat
+    /// The layout it was placed in.
+    let layout: RowLayout
+}
+
 /// Where a transcript's view was: the rows laid out, each one's top in the column and in
 /// the view, and the view's top.
 struct Place: Equatable {
@@ -159,7 +182,7 @@ extension ScrollTracker {
         let inset = live - (sample?.offset ?? live)
         var views: [Int: Double] = [:]
         var placeTops: [Int: CGFloat] = [:]
-        for id in shown {
+        for id in shown where placed(id) {
             guard let top = tops[id] else { continue }
             views[id] = ScrollTracker.view(top: top, live: live, inset: inset)
             placeTops[id] = top
@@ -232,9 +255,18 @@ extension ScrollTracker {
 
     /// A row reported its top in the column. While a rebase holds the rows, the view moves
     /// with it; the first time, once the page's own layout is over.
-    func rowMoved(_ id: Int, top: CGFloat) {
+    func rowMoved(_ id: Int, top: CGFloat, in layout: RowLayout? = nil) {
+        let moved = tops[id] != top
         tops[id] = top
         shown.insert(id)
+        if let layout {
+            seen[id] = layout
+            latest = layout
+        } else {
+            seen[id] = latest
+        }
+        // Reported again only because the view scrolled: nothing moved.
+        guard moved else { return }
         if let hidden = hiddenAt, hidden.tops[id] != nil {
             holdHidden(hidden)
             return
@@ -275,10 +307,15 @@ extension ScrollTracker {
         }
     }
 
+    /// The row is laid out and its top was reported in the latest layout: where it says.
+    func placed(_ id: Int) -> Bool {
+        shown.contains(id) && (seen[id].map { $0.same(latest) } ?? true)
+    }
+
     /// The row `place` is held by now: its anchor while laid out, else the row it remembers
     /// laid out nearest it; nil with none laid out.
     func heldRow(_ place: Place) -> Int? {
-        let laidOut = place.tops.keys.filter { shown.contains($0) && tops[$0] != nil }
+        let laidOut = place.tops.keys.filter { placed($0) && tops[$0] != nil }
         if let anchor = place.anchor, laidOut.contains(anchor) { return anchor }
         guard let at = place.anchor.flatMap({ place.views[$0] }) else { return nil }
         return laidOut.min { a, b in
@@ -314,6 +351,9 @@ extension ScrollTracker {
         let row = heldRow(place)
         // How far that row moved in the content since the place was taken.
         let moved = row.map { Double(tops[$0]! - place.tops[$0]!) }
+        // With none placed, how far the piece moved the rows read, by how far a cell has moved
+        // them so far: the column's growth counts rows estimated anew above and below.
+        let pieceShift = cellHeight.map { $0 * Double(rebase.pieceCells) }
         if rebase.kind == .back {
             // Shown again: nobody scrolled it while hidden, so the rows read go back exactly
             // where they were in the view, however the stack laid them out meanwhile.
@@ -359,7 +399,10 @@ extension ScrollTracker {
                 + "\(moved.map { "\($0)" } ?? "-"), the column grew "
                 + "\(grew.map { "\($0)" } ?? "-")")
         defer { if rebase.morePieces { endPieceLater() } }
-        guard let shift = ScrollTracker.firstShift(row: moved, grew: grew) else {
+        guard
+            let shift = ScrollTracker.firstShift(
+                row: moved, grew: rebase.pieceCells > 0 ? pieceShift ?? grew : grew)
+        else {
             self.rebase = rebase
             return false
         }
@@ -552,11 +595,17 @@ struct RowTop: ViewModifier {
     func body(content: Content) -> some View {
         if anchor != nil || probe != nil {
             content
-                .onGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.frame(in: .named(TranscriptColumn.space)).minY
-                } action: { top in
-                    anchor?.rowMoved(id, top: top)
-                    probe?.top(id, top, in: ObjectIdentifier(model))
+                .onGeometryChange(for: RowPlace.self) { geometry in
+                    // Its top in the column, and the layout it was placed in: the view's top
+                    // in the content as this row saw it. Every row placed reports as the view
+                    // scrolls.
+                    let top = geometry.frame(in: .named(TranscriptColumn.space)).minY
+                    let inView = geometry.frame(in: .scrollView).minY
+                    return RowPlace(
+                        top: top, layout: RowLayout(offset: TranscriptColumn.edge + top - inView))
+                } action: { place in
+                    anchor?.rowMoved(id, top: place.top, in: place.layout)
+                    probe?.top(id, place.top, layout: place.layout, in: ObjectIdentifier(model))
                 }
                 .onAppear {
                     anchor?.rowShown(id)

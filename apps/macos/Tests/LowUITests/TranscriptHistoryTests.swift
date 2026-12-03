@@ -75,9 +75,10 @@ struct ScrollTrackerRebaseTests {
     }
 
     /// The main queue's next turns: the first look waits for the page's own layout to be
-    /// over.
+    /// over. Long enough for a few turns when window tests hold the main actor alongside
+    /// (the fixture's timers are long, so nothing ends meanwhile).
     func later() async throws {
-        try await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     @Test("the arithmetic: a row's place, the first look's choice, the place kept")
@@ -230,6 +231,35 @@ struct ScrollTrackerRebaseTests {
         t.rowShown(5)
         t.rowMoved(5, top: top(6) + 4000)
         #expect(offset(t) == 6400)
+    }
+
+    @Test("rows read gone before a piece's first look: the view moves by what a cell has moved")
+    func lostPiece() async throws {
+        let t = tracker()
+        t.cellHeight = 87
+        t.beginRebase(following: false)
+        t.rebase?.pieceCells = 10
+        // The column grew by more than the piece (rows estimated anew); the wheel carried
+        // the rows read out of the view before the first look.
+        column(t, 101_214)
+        scroll(t, to: 2400)
+        t.rowLeft(4)
+        t.rowLeft(5)
+        t.rowLeft(6)
+        try await later()
+        #expect(offset(t) == 2400 + 870)
+    }
+
+    @Test("a row not placed in the latest layout is not where it says")
+    func stale() {
+        let t = tracker()
+        t.rowMoved(4, top: top(-84), in: RowLayout(offset: 3000))
+        t.rowMoved(5, top: top(6), in: RowLayout(offset: 3000))
+        // The view scrolled: row 5 is placed again, row 4 is kept but not placed again.
+        t.rowMoved(5, top: top(6), in: RowLayout(offset: 2900))
+        #expect(t.placed(5) && !t.placed(4))
+        #expect(t.currentPlace().views.keys.contains(5))
+        #expect(!t.currentPlace().views.keys.contains(4))
     }
 
     @Test("a page goes in by pieces sized to the view; each ends after its first look")

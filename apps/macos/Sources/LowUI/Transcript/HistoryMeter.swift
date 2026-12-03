@@ -269,7 +269,10 @@ extension TranscriptProbe {
     /// The tops of a transcript's rows laid out, by row id, in its view: 0 at the view's top
     /// edge, growing downwards, with the view's top `offset` below the content's top (as
     /// its samples measure it). `viewTop(of:)` for any transcript and offset.
+    /// Only rows placed in the transcript's latest layout count (`placedTops`): the lazy
+    /// stack keeps some rows it no longer places, at tops from older layouts, and what is
+    /// measured must be what a reader sees.
     public func viewTops(of transcript: ObjectIdentifier, offset: Double) -> [Int: Double] {
-        (topsBy[transcript] ?? [:]).mapValues { Double(TranscriptColumn.edge + $0) - offset }
+        placedTops(of: transcript).mapValues { Double(TranscriptColumn.edge + $0) - offset }
     }
 }

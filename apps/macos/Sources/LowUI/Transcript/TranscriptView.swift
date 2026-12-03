@@ -99,6 +99,10 @@ public struct TranscriptView: View {
     /// The last top each row reported, by row id, in the column (`TranscriptColumn.space`):
     /// it changes when something above a row changes height, never as the view scrolls.
     var tops: [Int: CGFloat] = [:]
+    /// The layout each row's last report was made in (`RowLayout`), and the latest one any
+    /// row reported in: a row's top is trusted only when it was reported in the latest.
+    var seen: [Int: RowLayout] = [:]
+    var latest: RowLayout?
     /// The rows laid out now.
     var shown: Set<Int> = []
     /// A page or trim is going in (`TranscriptAnchor.swift`): the place read is held, and
@@ -942,7 +946,7 @@ struct TranscriptColumn: View {
     @Environment(\.look) private var look
 
     /// The space above the first block and below the last (6.1.3).
-    static let edge: CGFloat = Tokens.Space.sp16
+    nonisolated static let edge: CGFloat = Tokens.Space.sp16
     /// The coordinate space of the stack, which the rows report their tops in: a row's top
     /// moves in it only when something above the row changes height.
     nonisolated static let space = "transcript.column"
