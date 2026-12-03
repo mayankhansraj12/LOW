@@ -10,11 +10,12 @@ import LowProtocol
 /// - It follows from the start, and while it follows new content keeps the end in view.
 /// - Any upward scroll by the user stops following at once: what is read must not move.
 /// - Following resumes when the user scrolls back to within `threshold` of the end; when
-///   the whole transcript fits in the view; when the user jumps (the pill, End, ⌘↓); or
-///   when a message is sent. Content that shrinks under a view scrolled up does not resume
-///   it: the lazy stack re-estimates the rows below after a small scroll up, which would
-///   pull the reader back to the end. A jump starts a glide the app runs, which ends with
-///   `glideEnded`.
+///   the whole transcript fits in the view; when the view comes back to the end by itself
+///   `settleAfterUp` samples or more after the last scroll up; when the user jumps (the
+///   pill, End, ⌘↓); or when a message is sent. Content that shrinks under the view right
+///   after a scroll up does not resume it: the lazy stack re-estimates the rows below after
+///   a small scroll up, which would pull the reader back to the end. A jump starts a glide
+///   the app runs, which ends with `glideEnded`.
 /// - The pill shows only while following is paused and one of these holds: the end is
 ///   more than `max(pillDistance, pillViewFraction × view)` below the view; a request waits
 ///   below with its card not fully in view; more than one view of new content arrived
@@ -23,6 +24,8 @@ import LowProtocol
 public struct FollowState: Hashable, Sendable {
     /// `[limits] follow_threshold`: the end counts as reached within this many points.
     public static let threshold = 24.0
+    /// Samples after a scroll up before a view back at the end by itself follows again.
+    public static let settleAfterUp = 8
     /// `[limits] pill_distance`: the pill shows when the end is farther below than this...
     public static let pillDistance = 240.0
     /// ...or than `[limits] pill_view_frac` of the view's height, whichever is larger.
@@ -48,6 +51,9 @@ public struct FollowState: Hashable, Sendable {
     private var growthDue = false
     /// The last sample, to tell the user's scrolling from the scroll view's adjustments.
     private var last: ScrollSample?
+    /// Samples taken since the last upward scroll: content that shrinks under the view
+    /// within `settleAfterUp` of the user's scroll up does not bring following back.
+    private var samplesSinceUp = Int.max
 
     public init() {}
 
@@ -94,6 +100,7 @@ public struct FollowState: Hashable, Sendable {
     public mutating func handle(_ event: Event) {
         switch event {
         case .sampled(let sample), .placed(let sample):
+            if samplesSinceUp < Int.max { samplesSinceUp += 1 }
             viewHeight = sample.viewHeight
             let byApp = if case .placed = event { true } else { false }
             let scroll = byApp ? nil : last.flatMap { sample.scroll(since: $0) }
@@ -117,14 +124,21 @@ public struct FollowState: Hashable, Sendable {
             if following { arrived = 0 }
             following = false
             gliding = false
+            samplesSinceUp = 0
         case .scrolled(.down, let distance):
             distanceFromEnd = distance
             if distance <= FollowState.threshold { resume() }
         case .settled(let distance):
             distanceFromEnd = distance
-            // Only a transcript that fits in the view follows again by itself.
+            // Back at the end by itself: a transcript that fits follows again; so does a view
+            // that moved on for a while after the last scroll up (the app's own moves, a
+            // layout that settled). Right after a scroll up it does not: the lazy stack
+            // re-estimates the rows below, and the reader would be pulled back to the end.
             let fits = (last?.clampedOffset ?? 0) <= ScrollSample.epsilon
-            if !following && distance <= FollowState.threshold && fits { resume() }
+            let settledSinceUp = samplesSinceUp >= FollowState.settleAfterUp
+            if !following && distance <= FollowState.threshold && (fits || settledSinceUp) {
+                resume()
+            }
         case .grew(let points):
             if !following && growthDue && points > 0 {
                 arrived += points

@@ -4779,8 +4779,10 @@ because they ask before acting.
   move. The "Jump to latest" pill shows only by the rules of 5.25, not on every upward
   scroll.
 - Following resumes when the user scrolls back to within 24 of the end, uses the pill,
-  presses End, or sends a message, or when the whole transcript fits in the view. Content
-  that shrinks under a view scrolled up does not resume it.
+  presses End, or sends a message, or when the whole transcript fits in the view, or when
+  the view comes back to the end by itself a few frames after the last scroll up (the
+  app's own moves). Content that shrinks under the view right after a scroll up does not
+  resume it.
 - While not following, what the user is reading does not move: the top visible block
   stays where it is when blocks above or below change height, and new blocks are added
   out of sight. An approval or question that arrives does not scroll the view; the pill

@@ -286,6 +286,20 @@ struct FollowTests {
         f.handle(.settled(distanceFromEnd: 900))
         #expect(f.following)
 
+        // Back at the end by itself a while after the scroll up (the app's own moves, a
+        // layout that settled): following again.
+        var h = FollowState()
+        h.handle(.sampled(ScrollSample(offset: 1000, distanceFromEnd: 0, viewHeight: 600)))
+        h.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: 300, viewHeight: 600)))
+        #expect(!h.following)
+        for k in 1..<FollowState.settleAfterUp {
+            let away = 300 - Double(k)
+            h.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: away, viewHeight: 600)))
+        }
+        #expect(!h.following)
+        h.handle(.sampled(ScrollSample(offset: 700, distanceFromEnd: 0, viewHeight: 600)))
+        #expect(h.following)
+
         // A transcript that now fits in the view follows again by itself.
         var g = FollowState()
         g.handle(.sampled(ScrollSample(offset: 400, distanceFromEnd: 0, viewHeight: 600)))
