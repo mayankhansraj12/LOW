@@ -104,6 +104,11 @@ extension SelfTest {
         if let problem = await listed(saved.map { (id: $0.id, name: $0.name) }, in: place.project) {
             return SelfTestCase(name: "switch", problem: problem)
         }
+        // Five kept, also on a machine with 8 GB or less (CI's), which keeps one: the case
+        // measures going back to kept sessions.
+        let keep = model.sessions.keep
+        model.sessions.keep = max(keep, SessionStore.keptSessions)
+        defer { model.sessions.keep = keep }
         let log = ProcessInfo.processInfo.environment["LOW_SELF_TEST_SWITCH_LOG"] != nil
         var samples: [SwitchSample] = []
         for _ in 0..<Self.switchRounds {
@@ -151,7 +156,8 @@ extension SelfTest {
         if let moved = switchKeptMovedPt, moved > Self.keptMovedMaxPt {
             return SelfTestCase(
                 name: "switch",
-                problem: "the long session, left scrolled up, came back \(moved) pt away")
+                problem: "the long session, left scrolled up, came back \(moved) pt away ("
+                    + (switchKeptDetail ?? "") + ")")
         }
         if let failed = samples.first(where: { $0.frameMs == nil }) {
             let how = failed.warm ? "kept" : "not kept"
@@ -198,10 +204,10 @@ extension SelfTest {
 
     /// Select `id` and watch the frames: when the transcript first shows the session, and
     /// when the last frame that laid out, drew or moved something came. Shown means its
-    /// last row made and its view at the end; with `asLeft`, that row's top in the view
-    /// within a point of where it was when the session was left.
+    /// last row made and its view at the end; with `asLeft`, its view within a point of
+    /// where it was left (`KeptPlace.moved`).
     private func measureSwitch(
-        to id: SessionID, probe: TranscriptProbe, asLeft: (row: Int, top: Double)? = nil
+        to id: SessionID, probe: TranscriptProbe, asLeft: KeptPlace? = nil
     ) async -> SwitchSample {
         var sample = SwitchSample()
         // Let the previous switch's work finish first.
@@ -231,8 +237,8 @@ extension SelfTest {
                 }
                 guard shown == nil, let target, let s = probe.sampleBy[target] else { return }
                 if let asLeft {
-                    guard let top = probe.viewTops(of: target, offset: s.offset)[asLeft.row],
-                        abs(top - asLeft.top) <= Self.keptMovedMaxPt
+                    guard let back = self.keptPlace(target, probe: probe),
+                        asLeft.moved(to: back).moved <= Self.keptMovedMaxPt
                     else { return }
                 } else {
                     guard let lastRow,
@@ -269,11 +275,38 @@ extension SelfTest {
         return sample
     }
 
+    /// Where a transcript's view is: the scroll view's offset, and the rows laid out with
+    /// their tops in the view at that offset.
+    struct KeptPlace {
+        var offset: Double
+        var tops: [Int: Double]
+
+        /// How far `back` is from here (`HistoryMeter.placeMoved`), and by how many rows.
+        func moved(to back: KeptPlace) -> (moved: Double, rows: Int) {
+            HistoryMeter.placeMoved(
+                left: tops, offset: offset, back: back.tops, offsetBack: back.offset)
+        }
+
+        var words: String {
+            let rows = tops.sorted { $0.value < $1.value }.prefix(4)
+                .map { "\($0.key)@\(String(format: "%.1f", $0.value))" }
+            return "top at \(String(format: "%.1f", offset)), \(tops.count) rows laid out "
+                + "(\(rows.joined(separator: " ")))"
+        }
+    }
+
+    /// Where a transcript's view is now, by the scroll view its own view found; nil
+    /// without one.
+    func keptPlace(_ target: ObjectIdentifier, probe: TranscriptProbe) -> KeptPlace? {
+        guard let scroll = probe.scrollView(of: target) else { return nil }
+        let offset = Self.liveOffset(scroll)
+        return KeptPlace(offset: offset, tops: probe.viewTops(of: target, offset: offset))
+    }
+
     /// The long session is shown, scrolled up by the wheel, left for `other` for longer
     /// than a session left at its end waits to be cut back, and shown again. The return is
-    /// measured as a switch to it as it was left; `moved` is how far it came back from where
-    /// it was: the row read at the top by the probe's row tops, and the scroll view's own
-    /// offset, the larger.
+    /// measured as a switch to it as it was left; `moved` is how far it came back from
+    /// where it was: by the rows laid out both times, else by the scroll view's offset.
     private func keptScrolledUp(
         _ id: SessionID, leaving other: SessionID, probe: TranscriptProbe
     ) async -> (sample: SwitchSample?, moved: Double?, problem: String?) {
@@ -284,40 +317,56 @@ extension SelfTest {
         }
         let target = ObjectIdentifier(t)
         guard let scroll = transcriptScrollView(of: target) else {
-            return (nil, nil, "no scroll view under the long session's transcript")
+            return (
+                nil, nil,
+                "the long session's transcript has no scroll view in a window ("
+                    + Self.found(probe.scrollView(of: target), target, probe: probe) + ")"
+            )
         }
-        // Up three turns of the wheel: off the end, and nowhere near the first cell held.
-        // Where the window does not draw, rows below can come out shorter than estimated
-        // and undo a turn (`TranscriptFollowTests`), so more while it still follows.
+        // Up three turns of the wheel, as the window tests turn it, the window laid out
+        // after each: off the end, and nowhere near the first cell held. Where the window
+        // does not draw, rows below can come out shorter than estimated and undo a turn
+        // (`TranscriptFollowTests`), so more while it still follows.
+        let start = Self.liveOffset(scroll)
         for turn in 0..<12 where turn < 3 || t.follow.following {
             Self.wheel(scroll, up: Self.historyStep)
+            Self.layOut(scroll)
             try? await Task.sleep(for: .milliseconds(50))
+            Self.layOut(scroll)
         }
         await settled(t)
+        Self.layOut(scroll)
         guard !t.follow.following else {
-            return (nil, nil, "the wheel did not take the long session off its end")
+            Self.note("switch: the long session scrolled up", probe: probe)
+            return (
+                nil, nil,
+                "the wheel did not take the long session off its end (its top "
+                    + "\(String(format: "%.1f", start)) → "
+                    + Self.found(scroll, target, probe: probe) + ")"
+            )
         }
-        guard let left = probe.sampleBy[target],
-            let row = HistoryMeter.rowAtTop(probe.viewTops(of: target, offset: left.offset)),
-            let top = probe.viewTops(of: target, offset: left.offset)[row]
-        else { return (nil, nil, "no row is read at the top of the long session") }
-        let offset = Self.liveOffset(scroll)
+        guard let left = keptPlace(target, probe: probe) else {
+            return (nil, nil, "the long session's scroll view left its window")
+        }
 
         await model.select(other)
         try? await Task.sleep(for: .milliseconds(900))
-        let back = await measureSwitch(to: id, probe: probe, asLeft: (row, top))
-        guard let now = probe.sampleBy[target],
-            let after = probe.viewTops(of: target, offset: now.offset)[row]
-        else {
-            return (back, nil, "row \(row) of the long session was not laid out on its return")
+        let back = await measureSwitch(to: id, probe: probe, asLeft: left)
+        guard let now = keptPlace(target, probe: probe) else {
+            return (back, nil, "the long session's scroll view did not come back")
         }
-        let scrolled = scroll.window == nil ? transcriptScrollView(of: target) : scroll
-        let clip = scrolled.map { abs(Self.liveOffset($0) - offset) } ?? 0
-        return (back, max(abs(after - top), clip), nil)
+        let (moved, rows) = left.moved(to: now)
+        switchKeptDetail =
+            "left: \(left.words); back: \(now.words); \(rows) rows laid out both times"
+        if moved > Self.keptMovedMaxPt {
+            Self.note("switch: the long session came back \(moved) pt away", probe: probe)
+        }
+        return (back, moved, nil)
     }
 
-    /// Until no page of earlier cells is on its way and the view stood still: at most a few
-    /// seconds.
+    /// Until no page of earlier cells is on its way and the view stood still (a page's
+    /// rebase holds the place read for up to a second): at most a few seconds. The window
+    /// is laid out meanwhile, as a window that draws would be.
     func settled(_ t: TranscriptModel) async {
         try? await Task.sleep(for: Self.settle)
         let end = Date().addingTimeInterval(5)
@@ -325,6 +374,17 @@ extension SelfTest {
             try? await Task.sleep(for: .milliseconds(20))
         }
         try? await Task.sleep(for: .milliseconds(300))
+        guard let scroll = probe?.scrollView(of: ObjectIdentifier(t)) else { return }
+        var last = Self.liveOffset(scroll)
+        var still = 0
+        let quiet = Date().addingTimeInterval(3)
+        while still < 6 && Date() < quiet {
+            Self.layOut(scroll)
+            try? await Task.sleep(for: .milliseconds(50))
+            let now = Self.liveOffset(scroll)
+            still = abs(now - last) < 0.5 ? still + 1 : 0
+            last = now
+        }
     }
 
     /// User and system time of the calling thread (the main thread), in milliseconds.

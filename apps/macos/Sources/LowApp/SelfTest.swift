@@ -44,8 +44,11 @@ import LowUI
 /// - `switch_ms`, `switch_back_ms`, `switch_cold_ms`, `switch_kept_ms`, `switch_reparsed`,
 ///   `switch_kept_moved_pt`: what the `switch` case measured (`SelfTestSwitch.swift`); left
 ///   out when it did not run.
-/// - `history_cells` to `history_cuts_main`, `history_frames`, `history_pages`: what the
-///   `history` case measured (`SelfTestHistory.swift`); left out when it did not run.
+/// - `history_cells` to `history_cuts_main`, `history_frames` to `history_drift_at`: what
+///   the `history` case measured (`SelfTestHistory.swift`); left out when it did not run.
+/// - `switch_kept_at`: where the `switch` case left the long session and where it came
+///   back, in words.
+/// - `low_memory`: the host's low-memory mode (8 GB or less), on the real host.
 /// - `debug`: true in a debug build (`debugBuild`), whose times are reported and not held
 ///   to their limits; the counts still are. Left out otherwise.
 @MainActor final class SelfTest {
@@ -72,6 +75,9 @@ import LowUI
     var switchColdMs: Double?
     var switchKeptMs: Double?
     var switchKeptMovedPt: Double?
+    /// Where the long session was left and where it came back, in words
+    /// (`switch_kept_at`).
+    var switchKeptDetail: String?
     /// What the `history` case measured.
     var history: HistoryResult?
     /// The window's transcripts report to it, for the `switch` and `history` cases.
@@ -189,9 +195,18 @@ import LowUI
         if let switchKeptMovedPt {
             own.append(("switch_kept_moved_pt", number(switchKeptMovedPt, digits: 1)))
         }
+        if let switchKeptDetail { own.append(("switch_kept_at", quoted(switchKeptDetail))) }
         if let history {
-            own += [("history_frames", "\(history.frames)"), ("history_pages", "\(history.pages)")]
+            own += [
+                ("history_frames", "\(history.frames)"), ("history_pages", "\(history.pages)"),
+                ("history_moving_frames", "\(history.moving)"),
+                ("history_stalled_frames", "\(history.stalled)"),
+                ("history_irregular_frames", "\(history.irregular)"),
+                ("history_held_frames", "\(history.held)"),
+            ]
+            if let at = history.driftAt { own.append(("history_drift_at", quoted(at))) }
         }
+        if !options.demo { own.append(("low_memory", model.env.info.lowMemory ? "true" : "false")) }
         // Times are held to their limits in a release build only; counts always.
         let times =
             Self.debugBuild

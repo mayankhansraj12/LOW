@@ -1,58 +1,99 @@
+import AppKit
 import Foundation
 import Testing
 
 @testable import LowUI
 
 // The self-test's `history` case measures each frame of a scroll through a long transcript
-// with `HistoryMeter`: the arithmetic, with made-up frames. Opens no window.
+// with `HistoryMeter`, and the `switch` case where a kept session comes back: the
+// arithmetic, with made-up frames. Opens no window.
 
 @Suite("The history case's measurements")
 struct HistoryMeterTests {
-    /// A frame at `at` ms with rows laid out at `tops`, in a view 600 high, whose first row
-    /// held is 0 and second 1.
+    /// A frame at `at` ms with the view's top `offset` in the content and rows laid out at
+    /// `tops` in a view 600 high, whose first row held is 0 and second 1.
     func frame(
-        _ at: Double, _ tops: [Int: Double], earlier: Bool = true, first: [Int] = [0, 1]
+        _ at: Double, _ tops: [Int: Double], offset: Double = 10_000, earlier: Bool = true,
+        first: [Int] = [0, 1]
     ) -> HistoryMeter.Frame {
         HistoryMeter.Frame(
-            at: at, tops: tops, viewHeight: 600, firstRows: first, hasEarlier: earlier)
+            at: at, tops: tops, offset: offset, viewHeight: 600, firstRows: first,
+            hasEarlier: earlier)
     }
 
-    @Test("rows that move down by the wheel's move drift by nothing")
+    @Test("rows that move down by the wheel's step drift by nothing")
     func steady() {
         var m = HistoryMeter()
         // Rows 40 and 41 laid out; the wheel moves the view up 600 a frame.
-        m.add(frame(0, [40: 20, 41: 500]), scrolled: 600)
-        m.add(frame(16, [39: -200, 40: 620, 41: 1100]), scrolled: 600)
-        m.add(frame(33, [38: -100, 39: 400, 40: 1220]), scrolled: 0)
+        m.add(frame(0, [40: 20, 41: 500], offset: 10_000), wheel: 600)
+        m.add(frame(16, [39: -200, 40: 620, 41: 1100], offset: 9400), wheel: 600)
+        m.add(frame(33, [38: -100, 39: 400, 40: 1220], offset: 8800), wheel: 0)
         #expect(m.drift == 0)
-        #expect(m.driftFrame == nil)
+        #expect(m.worst == nil)
+        #expect(m.moving == 2 && m.stalled == 0 && m.irregular == 0)
         #expect(m.frames == 3)
         #expect(m.intervals == [16, 17])
         #expect(m.hitch == 17)
         #expect(m.gapFrames == 0)
     }
 
-    @Test("a page that shifts what is read is drift, whatever the content offset did")
-    func page() {
+    @Test("a page that shifts what is read is drift; the frame it came in is told")
+    func page() throws {
         var m = HistoryMeter()
-        m.add(frame(0, [40: 20, 41: 500]), scrolled: 600)
-        // A page went in above; the view kept the place but for 3 pt.
-        m.add(frame(16, [40: 623, 41: 1103]), scrolled: 600)
+        m.add(frame(0, [40: 20, 41: 500], offset: 10_000), wheel: 600)
+        // 4,000 went in above; the view kept the place but for 3 pt.
+        m.add(frame(16, [40: 623, 41: 1103], offset: 13_400), wheel: 600)
         #expect(abs(m.drift - 3) < 1e-9)
-        #expect(m.driftFrame == 1)
-        // A frame in which the page's height was not taken back at all.
-        m.add(frame(33, [40: 1223 + 4000]), scrolled: 0)
+        let first = try #require(m.worst)
+        #expect(first.frame == 1 && first.row == 40)
+        #expect(abs(first.shifted - 4003) < 1e-9)
+        // The stack put the page's rows 4,000 lower in its next layout, and nothing took it
+        // back: what is read went down the view by that much more than the wheel's step.
+        m.add(frame(33, [40: 5223], offset: 12_800), wheel: 0)
         #expect(abs(m.drift - 4000) < 1e-9)
-        #expect(m.driftFrame == 2)
+        #expect(m.worst?.frame == 2)
+        #expect(m.worst?.words.contains("drift 4000.0") == true)
     }
 
-    @Test("the wheel cut short at the top: only the move it made is expected")
+    @Test("a view that did not move reports no drift, however its rows moved")
+    func stalled() {
+        var m = HistoryMeter()
+        m.add(frame(0, [40: 20, 41: 500], offset: 10_000), wheel: 600)
+        // The wheel turned and the view stayed; the rows were placed 617 lower.
+        m.add(frame(16, [40: 637, 41: 1117], offset: 10_000), wheel: 600)
+        m.add(frame(33, [40: 637, 41: 1117], offset: 10_000), wheel: 600)
+        #expect(m.drift == 0 && m.worst == nil)
+        #expect(m.stalled == 2 && m.moving == 0)
+    }
+
+    @Test("the view moved by other than the step with nothing changed above: irregular")
+    func irregular() {
+        var m = HistoryMeter()
+        m.add(frame(0, [40: 20, 41: 500], offset: 10_000), wheel: 600)
+        // Only 300 of the step came in, the rows where the content had them.
+        m.add(frame(16, [40: 320, 41: 800], offset: 9700), wheel: 600)
+        #expect(m.irregular == 1 && m.moving == 1)
+        #expect(m.drift == 0 && m.worst == nil)
+    }
+
+    @Test("a page while the place read is held, the row not moving at all: held, not drift")
+    func held() {
+        var m = HistoryMeter()
+        m.add(frame(0, [40: 20, 41: 500], offset: 10_000), wheel: 600)
+        // 4,000 went in above and the view went down with it: the wheel's step was taken
+        // back with the rest, and the row stayed.
+        m.add(frame(16, [40: 20, 41: 500], offset: 14_000), wheel: 600)
+        #expect(m.held == 1 && m.moving == 1)
+        #expect(m.drift == 0 && m.worst == nil)
+    }
+
+    @Test("near the top, where the step may be cut short, nothing is counted")
     func clamped() {
         var m = HistoryMeter()
         // 250 pt from the top: the wheel moved the view 250, not 600.
-        m.add(frame(0, [0: -234, 1: 166]), scrolled: 250)
-        m.add(frame(16, [0: 16, 1: 416]), scrolled: 0)
-        #expect(m.drift == 0)
+        m.add(frame(0, [0: -234, 1: 166], offset: 250), wheel: 600)
+        m.add(frame(16, [0: 16, 1: 416], offset: 0), wheel: 0)
+        #expect(m.drift == 0 && m.irregular == 0)
     }
 
     @Test("the row followed is the one read first, else the one nearest the top edge")
@@ -64,12 +105,14 @@ struct HistoryMeterTests {
         #expect(HistoryMeter.anchor([3: -40, 4: 10], [3: 560, 4: 610]) == 4)
         // It left the layout: the row nearest the earlier frame's top edge.
         #expect(HistoryMeter.anchor([2: -900, 3: -40, 4: 10], [2: -300, 3: 560]) == 3)
+        // One tall row over the view's top edge alone: it is followed.
+        #expect(HistoryMeter.anchor([7: -120], [7: 480]) == 7)
         // Nothing in common: no drift can be told.
         #expect(HistoryMeter.anchor([4: 10], [9: 10]) == nil)
         var m = HistoryMeter()
-        m.add(frame(0, [4: 10]), scrolled: 600)
-        m.add(frame(16, [9: 10]), scrolled: 600)
-        #expect(m.drift == 0)
+        m.add(frame(0, [4: 10], offset: 10_000), wheel: 600)
+        m.add(frame(16, [9: 10], offset: 13_000), wheel: 600)
+        #expect(m.drift == 0 && m.worst == nil)
     }
 
     @Test("the first row held in view while earlier cells exist is a gap frame")
@@ -90,11 +133,31 @@ struct HistoryMeterTests {
         #expect(!HistoryMeter.showsFirst(frame(0, [0: 100, 1: 700], earlier: false)))
 
         var m = HistoryMeter()
-        m.add(frame(0, [0: -900, 1: -10, 2: 300]), scrolled: 600)
-        m.add(frame(16, [0: -300, 1: 590, 2: 900]), scrolled: 600)
-        m.add(frame(33, [0: 300, 1: 1190]), scrolled: 0)
-        m.add(frame(50, [0: 300, 1: 1190], earlier: false), scrolled: 0)
+        m.add(frame(0, [0: -900, 1: -10, 2: 300]), wheel: 600)
+        m.add(frame(16, [0: -300, 1: 590, 2: 900]), wheel: 600)
+        m.add(frame(33, [0: 300, 1: 1190]), wheel: 0)
+        m.add(frame(50, [0: 300, 1: 1190], earlier: false), wheel: 0)
         #expect(m.gapFrames == 2)
+    }
+
+    @Test("a kept view's return: by the rows laid out both times, else by the offset")
+    func placeMoved() {
+        let left: [Int: Double] = [7: -120, 8: 480]
+        // The same rows where they were.
+        #expect(
+            HistoryMeter.placeMoved(left: left, offset: 900, back: left, offsetBack: 900) == (0, 2))
+        // One of them 2 pt off; a row laid out only now does not count.
+        let back: [Int: Double] = [7: -118, 8: 480, 9: 900]
+        #expect(
+            HistoryMeter.placeMoved(left: left, offset: 900, back: back, offsetBack: 902) == (2, 2))
+        // None laid out both times (the view went to the end): the offset tells.
+        #expect(
+            HistoryMeter.placeMoved(left: left, offset: 900, back: [40: 10], offsetBack: 2700)
+                == (1800, 0))
+        #expect(
+            HistoryMeter.placeMoved(left: [:], offset: 900, back: [:], offsetBack: 900.5) == (
+                0.5, 0
+            ))
     }
 
     @Test("p95 is the value at 95 % of the sorted list, as the egui self-test takes it")
@@ -128,5 +191,19 @@ struct HistoryMeterTests {
         let edge = Double(TranscriptColumn.edge)
         #expect(tops == [3: edge - 200, 4: edge + 100])
         #expect(probe.viewTops(of: ObjectIdentifier(TranscriptProbe()), offset: 0).isEmpty)
+    }
+
+    @Test("the probe keeps the scroll view each transcript found, until it leaves its window")
+    @MainActor func scrollViews() {
+        let probe = TranscriptProbe()
+        let a = ObjectIdentifier(probe)
+        let b = ObjectIdentifier(TranscriptProbe.self)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+        probe.found(scroll, in: a)
+        #expect(probe.scrollView(of: a) === scroll)
+        #expect(probe.scrollView(of: b) == nil)
+        // Out of its window: forgotten.
+        probe.found(nil, in: a)
+        #expect(probe.scrollView(of: a) == nil)
     }
 }

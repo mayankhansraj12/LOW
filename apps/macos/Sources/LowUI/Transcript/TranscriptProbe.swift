@@ -1,3 +1,4 @@
+import AppKit
 import LowModels
 import SwiftUI
 
@@ -40,6 +41,12 @@ import SwiftUI
     private var lastTopBy: [ObjectIdentifier: [Int: CGFloat]] = [:]
     /// Pages and trims the view put in keeping the place read, since `restart`.
     public private(set) var rebases = 0
+    /// The AppKit scroll view each transcript is drawn in, as its view found it.
+    private var scrollViews: [ObjectIdentifier: WeakScrollView] = [:]
+
+    private struct WeakScrollView {
+        weak var view: NSScrollView?
+    }
 
     public init() {}
 
@@ -70,6 +77,16 @@ import SwiftUI
             .compactMap { id in viewTop(of: id).map { (id, $0) } }
             .filter { $0.1 >= 0 }
             .min { $0.1 < $1.1 }?.0
+    }
+
+    /// The AppKit scroll view a transcript is drawn in, the one its tracker reads and
+    /// places through: what the self-test turns the wheel on. Nil until the view found it.
+    public func scrollView(of transcript: ObjectIdentifier) -> NSScrollView? {
+        scrollViews[transcript]?.view
+    }
+
+    func found(_ scrollView: NSScrollView?, in transcript: ObjectIdentifier) {
+        scrollViews[transcript] = scrollView.map { WeakScrollView(view: $0) }
     }
 
     func made(_ id: Int, in transcript: ObjectIdentifier) {

@@ -5,13 +5,22 @@ import Foundation
 /// cell, and each frame is measured as it was drawn. Pure, so the tests feed it frames of
 /// their own; the self-test feeds it what `TranscriptProbe` and the scroll view say.
 ///
-/// - `drift`: the most the row read at the top of the view moved, from one frame to the
-///   next, beyond what the wheel moved the view. A page put in above, a trim, or rows above
-///   measured for the first time must move nothing that is read (ui-spec 7.6); at most
-///   `low_view::selftest::HISTORY_DRIFT_MAX_PT`.
-/// - `gapFrames`: frames in which any part of the row holding the first cell held was in
-///   view while earlier cells existed: the reader outran the pages fetched ahead. 0 to pass.
-/// - `intervals`: the time from each frame to the next, whose longest is the worst frame.
+/// From one frame to the next, the row read at the top (laid out in both) should move down
+/// the view by exactly what the wheel moved the view. Only moves of the view count:
+///
+/// - The view did not move although the wheel turned: `stalled`, no drift.
+/// - Nothing above the row changed (its top in the content stayed) and the view moved by
+///   other than the wheel's step: `irregular`, the wheel's own doing, no drift.
+/// - Something above it changed and the row stayed exactly where it was in the view: `held`,
+///   the wheel's step taken back while the place read was held, no drift.
+/// - Something above it changed (a page, a trim, rows measured for the first time): how far
+///   the row moved beyond the wheel's step is drift. The most is `drift`, at most
+///   `low_view::selftest::HISTORY_DRIFT_MAX_PT`, and the frame it came in is `worst`.
+///
+/// Frames in which the wheel's step may have been cut short by the top are not counted.
+/// `gapFrames` are frames in which any part of the row holding the first cell held was in
+/// view while earlier cells existed (the reader outran the pages fetched ahead); 0 to pass.
+/// `intervals` are the times from each frame to the next, whose longest is the worst frame.
 public struct HistoryMeter: Sendable {
     /// One frame as it was drawn.
     public struct Frame: Sendable, Equatable {
@@ -20,6 +29,8 @@ public struct HistoryMeter: Sendable {
         /// The tops of the rows laid out, by row id, in the view: 0 at its top edge,
         /// growing downwards.
         public var tops: [Int: Double]
+        /// How far the view's top is below the content's top.
+        public var offset: Double
         /// The view's height.
         public var viewHeight: Double
         /// The first two rows the transcript holds, by id: the first holds the first cell
@@ -29,51 +40,103 @@ public struct HistoryMeter: Sendable {
         public var hasEarlier: Bool
 
         public init(
-            at: Double, tops: [Int: Double], viewHeight: Double, firstRows: [Int],
-            hasEarlier: Bool
+            at: Double, tops: [Int: Double], offset: Double, viewHeight: Double,
+            firstRows: [Int], hasEarlier: Bool
         ) {
             self.at = at
             self.tops = tops
+            self.offset = offset
             self.viewHeight = viewHeight
             self.firstRows = firstRows
             self.hasEarlier = hasEarlier
         }
     }
 
-    /// The most the row read moved beyond the wheel's move, in points.
-    public private(set) var drift = 0.0
-    /// The frame in which `drift` was found, counted from 0.
-    public private(set) var driftFrame: Int?
+    /// The row read, from one frame to the next, against the wheel's step.
+    public struct Move: Sendable, Equatable {
+        /// The later frame, counted from 0.
+        public var frame: Int
+        public var row: Int
+        /// Where the row's top was in the view, before and after.
+        public var before: Double
+        public var after: Double
+        /// Where the view's top was in the content, before and after.
+        public var offsetBefore: Double
+        public var offsetAfter: Double
+        /// What the wheel moved the view towards the top.
+        public var wheel: Double
+
+        /// How far the row moved beyond the wheel's step.
+        public var drift: Double { abs(after - before - wheel) }
+        /// How far the row's top moved in the content: something above it changed height.
+        public var shifted: Double { (after - before) + (offsetAfter - offsetBefore) }
+
+        /// The move in words, for a report.
+        public var words: String {
+            let f = { (v: Double) in String(format: "%.1f", v) }
+            return "frame \(frame): row \(row) \(f(before)) → \(f(after)) in the view, the "
+                + "view's top \(f(offsetBefore)) → \(f(offsetAfter)), the wheel \(f(wheel)), "
+                + "the row's top moved \(f(shifted)) in the content, drift \(f(drift))"
+        }
+    }
+
+    /// The most the row read moved beyond the wheel's step, where something above it
+    /// changed, in points.
+    public var drift: Double { worst?.drift ?? 0 }
+    /// The move `drift` was found in.
+    public private(set) var worst: Move?
     /// Frames that showed the first cell held while earlier cells existed.
     public private(set) var gapFrames = 0
+    /// Moves from one frame to the next in which the view moved, and in which the wheel
+    /// turned and it did not.
+    public private(set) var moving = 0
+    public private(set) var stalled = 0
+    /// Moves in which nothing above the row read changed and the view moved by other than
+    /// the wheel's step.
+    public private(set) var irregular = 0
+    /// Moves in which something above the row read changed and it stayed where it was.
+    public private(set) var held = 0
     /// From each frame to the next, in milliseconds.
     public private(set) var intervals: [Double] = []
     /// Frames measured.
     public private(set) var frames = 0
-    /// The previous frame, and how far the wheel moved the view up after it.
-    private var last: (frame: Frame, scrolled: Double)?
+    /// The previous frame, and what the wheel moved the view up after it.
+    private var last: (frame: Frame, wheel: Double)?
 
     public init() {}
 
-    /// A frame as drawn, and how far the wheel moved the view towards the top after it was
-    /// measured (0 when no wheel event was sent, or the view was already at the top).
-    public mutating func add(_ frame: Frame, scrolled: Double) {
-        if let last {
-            intervals.append(frame.at - last.frame.at)
-            if let row = Self.anchor(last.frame.tops, frame.tops),
-                let before = last.frame.tops[row], let after = frame.tops[row]
-            {
-                // Scrolling up moves what is read down by as much.
-                let moved = abs(after - before - last.scrolled)
-                if moved > drift {
-                    drift = moved
-                    driftFrame = frames
-                }
-            }
-        }
+    /// A frame as drawn, and the step the wheel was turned by towards the top after it was
+    /// measured (0 when it was not turned).
+    public mutating func add(_ frame: Frame, wheel: Double) {
+        if let last { compare(last.frame, frame, wheel: last.wheel) }
         if Self.showsFirst(frame) { gapFrames += 1 }
         frames += 1
-        last = (frame, scrolled)
+        last = (frame, wheel)
+    }
+
+    private mutating func compare(_ before: Frame, _ after: Frame, wheel: Double) {
+        intervals.append(after.at - before.at)
+        let moved = abs(after.offset - before.offset) >= 0.5
+        if moved { moving += 1 }
+        guard wheel > 0 else { return }
+        guard moved else {
+            stalled += 1
+            return
+        }
+        // Near the top the wheel may have been cut short.
+        guard before.offset >= wheel + 1, let row = Self.anchor(before.tops, after.tops),
+            let from = before.tops[row], let to = after.tops[row]
+        else { return }
+        let move = Move(
+            frame: frames, row: row, before: from, after: to, offsetBefore: before.offset,
+            offsetAfter: after.offset, wheel: wheel)
+        if abs(move.shifted) < 0.5 {
+            if move.drift > 0.5 { irregular += 1 }
+        } else if abs(move.after - move.before) < 0.5 {
+            held += 1
+        } else if move.drift > drift || worst == nil {
+            worst = move
+        }
     }
 
     /// The longest frame, in milliseconds; nil before the second frame.
@@ -100,6 +163,17 @@ public struct HistoryMeter: Sendable {
         else { return false }
         let end = frame.firstRows.dropFirst().first.flatMap { frame.tops[$0] } ?? .infinity
         return top < frame.viewHeight && end > 0
+    }
+
+    /// How far a view came back from where it was left: by the rows laid out both times,
+    /// the most any moved in the view (`rows` of them); with none in both, by the view's
+    /// top in the content (`rows` 0). Tops are in the view, offsets in the content.
+    public static func placeMoved(
+        left: [Int: Double], offset: Double, back: [Int: Double], offsetBack: Double
+    ) -> (moved: Double, rows: Int) {
+        let both = left.keys.filter { back[$0] != nil }
+        guard !both.isEmpty else { return (abs(offsetBack - offset), 0) }
+        return (both.map { abs(back[$0]! - left[$0]!) }.max() ?? 0, both.count)
     }
 
     /// The 95th percentile, as the egui self-test takes it: the value at 95 % of the sorted

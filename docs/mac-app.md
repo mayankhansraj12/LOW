@@ -450,13 +450,17 @@ saved sessions.
 - `switch` saves four sessions in the test's project, the biggest shaped like R5K (715
   turns, 5,005 cells), and shows each in turn three times round, as a click in the sidebar
   does; from the second round each is kept (five are kept, parked while another is on
-  screen). Then it scrolls the long one up by the wheel, leaves it, and shows it again:
-  the row read at its top must come back within 1 point. `LOW_SELF_TEST_SESSIONS` may name
+  screen; the case keeps five also where the app would keep one, with 8 GB or less). Then it
+  scrolls the long one up by the wheel, leaves it, and shows it again: it must come back
+  within 1 point, by the rows laid out both times, else by the scroll view's offset. `LOW_SELF_TEST_SESSIONS` may name
   a folder of session logs to measure too (the five biggest, copied in), and with
   `LOW_SELF_TEST_SWITCH_LOG=1` each switch's numbers go to standard error.
 - `history` saves another session of 5,005 cells, shows it at its end, and turns the wheel
   600 points towards the top on every frame of the display until its first cell is at the
-  top; the transcript fetches earlier pages by itself on the way. Then "Jump to latest", and
+  top; the transcript fetches earlier pages by itself on the way. The wheel turns on the
+  scroll view the transcript's own view found (`TranscriptProbe.scrollView(of:)`), and the
+  window is laid out after each turn and before each measurement, so a window that does not
+  draw (CI's) scrolls as one that does. Then "Jump to latest", and
   the screen is held still.
 
 CI runs both on its bundle (`cargo xtask bundle-mac --sign -`) after the demo self-test,
@@ -483,8 +487,12 @@ then the Mac app's own:
 | `term_idle_events` | the kinds of those batches' events, if any |
 | `jump_distance`, `jump_pill` | "Jump to latest" from the top of 400 rows of mixed height: how far from the end the view landed (at most 1) and whether the pill stayed (it must not) |
 | `switch_reparsed` | with `switch`: messages whose markdown a switch back to a kept session cut into segments again. Must be 0. |
-| `switch_kept_moved_pt` | with `switch`: how far the row read at the top of the long session, left scrolled up, moved when it was shown again (the probe's row tops and the scroll view's offset, the larger). At most 1. |
+| `switch_kept_moved_pt` | with `switch`: how far the long session, left scrolled up, moved when it was shown again: the most any row laid out both times moved in the view, else how far the scroll view's offset moved. At most 1. |
+| `switch_kept_at` | with `switch`: where the long session was left and where it came back, in words (the offset and the rows laid out) |
 | `history_frames`, `history_pages` | with `history`: the frames the wheel turned on, and the pages of earlier cells that went in |
+| `history_moving_frames`, `history_stalled_frames`, `history_irregular_frames`, `history_held_frames` | with `history`: frames in which the view moved; in which the wheel turned and it did not; in which it moved by other than the step with nothing changed above the row read; in which something above changed and the row stayed put (the step taken back while the place was held). Reported, no limit: they tell the wheel's doing from the transcript's, and none counts as drift |
+| `history_drift_at` | with `history`: the frame the drift came in, in words: the row, where it was in the view before and after, the view's top, the wheel's step, how far the row moved in the content. The probe's notes at that frame go to standard error |
+| `low_memory` | on the real host: whether it runs in low-memory mode (8 GB or less, as CI's runner) |
 
 The host's fields are `null` with `--demo`. Against the real host the test makes its own
 `LOW_HOME` in the temporary folder (a config whose default model is the mock, a project

@@ -9,27 +9,36 @@ import Observation
 // The self-test's `history` case (the plan for seamless history, G2 and 7): a session of
 // 5,005 cells shaped like R5K (`SwitchLog.Shape.long`) is saved in the test's project and
 // shown as a click in the sidebar shows it, at its end, holding the attach window. The wheel
-// then turns `historyStep` towards the top on every frame of the display until the first
-// cell is at the top, the transcript fetching earlier pages by itself as it goes; then
-// "Jump to latest" takes it back to the end, and it is held still for two seconds.
+// then turns `historyStep` towards the top on every frame until the first cell is at the
+// top, the transcript fetching earlier pages by itself as it goes; then "Jump to latest"
+// takes it back to the end, and it is held still for two seconds.
+//
+// The wheel is turned on the AppKit scroll view the transcript's own view found
+// (`TranscriptProbe.scrollView(of:)`), as the window tests turn it
+// (`HostedView.wheel`), and the window is laid out after each turn and before each
+// measurement, so a window that does not draw (CI's) moves and lays out as one that does.
+// Frames come from a display link; where the display gives none, a timer stands in.
 //
 // - `history_cells`: the session's cells.
 // - `history_drift_pt`: the most the row read at the top of the view moved from one frame to
-//   the next beyond what the wheel moved the view, whatever went in above it (a page, rows
-//   measured for the first time); at most `low_view::selftest::HISTORY_DRIFT_MAX_PT`.
+//   the next beyond the wheel's step, in a frame where the view moved and something above
+//   the row changed height (a page, rows measured for the first time): `HistoryMeter`. At
+//   most `low_view::selftest::HISTORY_DRIFT_MAX_PT`.
 // - `history_gap_frames`: frames in which the row of the first cell held was in view while
 //   earlier cells existed (the reader outran the pages); 0 to pass.
 // - `history_page_ms_p95`: a page's time from its request (`isLoadingEarlier` set) to its
 //   rows in the model (the mounted view commits it); reported, with no limit.
-// - `history_hitch_ms`: the longest frame, from one display frame to the next while the
-//   wheel turned; at most `HISTORY_HITCH_MAX_MS` in a release build.
+// - `history_hitch_ms`: the longest frame, from one frame to the next while the wheel
+//   turned; at most `HISTORY_HITCH_MAX_MS` in a release build.
 // - `history_cuts_main`: fetched messages whose markdown was cut into segments on the main
 //   thread, not by the transcript's `prepare` off it; 0 to pass.
-// - `history_frames`, `history_pages` (this app's own): frames the wheel turned on, pages
-//   that went in.
-//
-// Frames come from a display link on the transcript's scroll view; where the display gives
-// none (a runner whose windows do not draw), a timer stands in at the same rate.
+// - This app's own: `history_frames`, `history_pages`; `history_moving_frames`,
+//   `history_stalled_frames` (the wheel turned and the view did not move) and
+//   `history_irregular_frames` (it moved by other than the step with nothing changed above
+//   the row read) and `history_held_frames` (something above changed and the row read stayed
+//   put, the step taken back), which tell the wheel's doing from the transcript's; and
+//   `history_drift_at`, the frame the drift came in, in words. The probe's latest notes at
+//   that frame go to standard error.
 
 /// What the history case measured.
 struct HistoryResult {
@@ -41,6 +50,12 @@ struct HistoryResult {
     var cutsMain: Int
     var frames: Int
     var pages: Int
+    var moving: Int
+    var stalled: Int
+    var irregular: Int
+    var held: Int
+    /// The frame the drift came in, in words.
+    var driftAt: String?
 
     /// Its counts are within their limits (the hitch is a time: `SelfTest.run` holds it).
     var countsOK: Bool {
@@ -96,6 +111,7 @@ extension SelfTest {
             try? await Task.sleep(for: .milliseconds(20))
         }
         guard atEnd(t, probe: probe) else {
+            Self.note("history: the long session's end", probe: probe)
             return SelfTestCase(
                 name: "history",
                 problem: "the long session did not show its end (\(t.cells.count) cells held)")
@@ -108,7 +124,9 @@ extension SelfTest {
         await settled(t)
         guard let scroll = transcriptScrollView(of: target) else {
             return SelfTestCase(
-                name: "history", problem: "no scroll view under the long session's transcript")
+                name: "history",
+                problem: "the long session's transcript has no scroll view in a window ("
+                    + Self.found(probe.scrollView(of: target), target, probe: probe) + ")")
         }
 
         let cuts = PreparedCuts()
@@ -118,12 +136,21 @@ extension SelfTest {
             transcript: t, probe: probe, scroll: scroll, step: Self.historyStep,
             limit: Self.historyLimit)
         await drive.run()
+        let meter = drive.meter
         history = HistoryResult(
-            cells: t.totalCells, drift: drive.meter.drift, gapFrames: drive.meter.gapFrames,
-            pageMsP95: HistoryMeter.p95(drive.pages.ms), hitchMs: drive.meter.hitch,
-            cutsMain: cuts.cutOnMain(t, before: first), frames: drive.meter.frames,
-            pages: drive.pages.ms.count)
+            cells: t.totalCells, drift: meter.drift, gapFrames: meter.gapFrames,
+            pageMsP95: HistoryMeter.p95(drive.pages.ms), hitchMs: meter.hitch,
+            cutsMain: cuts.cutOnMain(t, before: first), frames: meter.frames,
+            pages: drive.pages.ms.count, moving: meter.moving, stalled: meter.stalled,
+            irregular: meter.irregular, held: meter.held, driftAt: meter.worst?.words)
+        Self.note(
+            "history: \(meter.frames) frames, \(meter.moving) moving, \(meter.stalled) "
+                + "stalled, \(meter.irregular) irregular, \(meter.held) held, "
+                + "\(drive.pages.ms.count) pages, "
+                + "\(meter.gapFrames) gap frames; drift \(meter.worst?.words ?? "none")",
+            lines: drive.notesAtWorst)
         if let problem = drive.problem {
+            Self.note("history: stopped", probe: probe)
             return SelfTestCase(name: "history", problem: problem)
         }
 
@@ -131,9 +158,11 @@ extension SelfTest {
         t.jumpToLatest()
         let landed = Date().addingTimeInterval(8)
         while !(t.follow.following && atEnd(t, probe: probe)) && Date() < landed {
+            Self.layOut(scroll)
             try? await Task.sleep(for: .milliseconds(20))
         }
         guard t.follow.following, atEnd(t, probe: probe) else {
+            Self.note("history: the jump to the latest", probe: probe)
             let away = probe.sampleBy[target].map { "\(Int($0.distanceFromEnd)) pt" } ?? "far"
             return SelfTestCase(
                 name: "history",
@@ -156,52 +185,50 @@ extension SelfTest {
         return s.distanceFromEnd <= 1 && s.viewHeight > 0
     }
 
-    /// The AppKit scroll view a transcript on screen is drawn in, the one the wheel reaches
-    /// over it: of the windows' scroll views as high as the transcript's view, the one under
-    /// the middle of that view; else, of them (or of all, when none is that high), the one
-    /// whose height, content and offset are nearest the transcript's last sample's. Nil
-    /// until the transcript has measured its view.
+    /// The AppKit scroll view a transcript is drawn in, as its own view found it (the one its
+    /// tracker reads and places through), while it is in a window. Nil before.
     func transcriptScrollView(of target: ObjectIdentifier) -> NSScrollView? {
-        guard let probe, let sample = probe.sampleBy[target], sample.viewHeight > 0 else {
-            return nil
-        }
-        let all = NSApp.windows.filter(\.isVisible).flatMap { Self.scrollViews(in: $0.contentView) }
-        let tall = all.filter { abs(Double($0.contentView.bounds.height) - sample.viewHeight) <= 2 }
-        for scroll in tall {
-            guard let content = scroll.window?.contentView else { continue }
-            let middle = scroll.convert(
-                NSPoint(x: scroll.bounds.midX, y: scroll.bounds.midY), to: nil)
-            var view = content.hitTest(content.superview?.convert(middle, from: nil) ?? middle)
-            while let v = view {
-                if let s = v as? NSScrollView, tall.contains(where: { $0 === s }) { return s }
-                view = v.superview
-            }
-        }
-        func distance(_ s: NSScrollView) -> Double {
-            let height = Double(s.contentView.bounds.height)
-            let content = Double(s.documentView?.frame.height ?? 0)
-            return abs(height - sample.viewHeight) + abs(content - sample.contentHeight)
-                + abs(Self.liveOffset(s) - sample.offset)
-        }
-        return (tall.isEmpty ? all : tall).min { distance($0) < distance($1) }
+        guard let scroll = probe?.scrollView(of: target), scroll.window != nil else { return nil }
+        return scroll
     }
 
-    /// Every scroll view with a document under `view`.
-    static func scrollViews(in view: NSView?) -> [NSScrollView] {
-        guard let view else { return [] }
-        var out: [NSScrollView] = []
-        if let s = view as? NSScrollView, s.documentView != nil { out.append(s) }
-        for sub in view.subviews { out += scrollViews(in: sub) }
-        return out
+    /// The scroll view and the transcript's last sample in words: what a problem says it
+    /// found.
+    static func found(
+        _ scroll: NSScrollView?, _ target: ObjectIdentifier, probe: TranscriptProbe?
+    ) -> String {
+        let f = { (v: Double) in String(format: "%.1f", v) }
+        var out = "scroll view "
+        if let scroll {
+            let document = Double(scroll.documentView?.frame.height ?? 0)
+            out +=
+                "\(type(of: scroll)) \(scroll.window == nil ? "in no window" : "in a window"), "
+                + "content \(f(document)), view \(f(Double(scroll.contentView.bounds.height))), "
+                + "top at \(f(liveOffset(scroll)))"
+        } else {
+            out += "none"
+        }
+        if let s = probe?.sampleBy[target] {
+            out +=
+                "; the transcript's sample: content \(f(s.contentHeight)), view "
+                + "\(f(s.viewHeight)), top at \(f(s.offset))"
+        }
+        return out + "; \(probe?.topsBy[target]?.count ?? 0) rows laid out"
     }
 
-    /// The wheel turned `dy` points towards the top, as a trackpad's continuous scroll
-    /// sends it.
+    /// The wheel turned `dy` points towards the top, as the window tests turn it
+    /// (`HostedView.wheel`): a pixel scroll-wheel event to the scroll view.
     static func wheel(_ scroll: NSScrollView, up dy: Double) {
         let event = CGEvent(
             scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy),
             wheel2: 0, wheel3: 0)
         if let event, let ns = NSEvent(cgEvent: event) { scroll.scrollWheel(with: ns) }
+    }
+
+    /// Lay out the scroll view's window now, as a window that draws would before its next
+    /// frame (`HostedView.pump`): one that does not, as on CI, otherwise lays out late.
+    static func layOut(_ scroll: NSScrollView) {
+        scroll.window?.contentView?.layoutSubtreeIfNeeded()
     }
 
     /// How far the view's top is below the content's top, as the scroll view has it now.
@@ -212,12 +239,25 @@ extension SelfTest {
             document.isFlipped
                 ? clip.origin.y : document.frame.height - clip.height - clip.origin.y)
     }
+
+    /// `what`, then `lines` or the probe's rows laid out and latest notes, to standard
+    /// error: what CI's log keeps beside the report.
+    static func note(_ what: String, probe: TranscriptProbe? = nil, lines: [String] = []) {
+        var all = ["[self-test] " + what]
+        if let probe {
+            all.append("  laid out: " + probe.laidOut())
+            all += probe.trace.suffix(16).map { "  " + $0 }
+        }
+        all += lines.map { "  " + $0 }
+        FileHandle.standardError.write(Data((all.joined(separator: "\n") + "\n").utf8))
+    }
 }
 
-/// Turns the wheel `step` points towards the top on every frame of the display until the
-/// transcript's first cell is at the top, and measures each frame as it was drawn
-/// (`HistoryMeter`): the row tops the probe has for the transcript, in the view the scroll
-/// view has now. Each page is timed from its request to its rows in the model.
+/// Turns the wheel `step` points towards the top on every frame until the transcript's first
+/// cell is at the top, and measures each frame (`HistoryMeter`): the row tops the probe has
+/// for the transcript, in the view the scroll view has now. The window is laid out before
+/// each measurement and after each turn. Each page is timed from its request to its rows in
+/// the model.
 @MainActor final class HistoryDrive: NSObject {
     let transcript: TranscriptModel
     let probe: TranscriptProbe
@@ -227,12 +267,14 @@ extension SelfTest {
     private(set) var pages = HistoryMeter.Pages()
     /// Why it stopped before the first cell was at the top.
     private(set) var problem: String?
+    /// The probe's latest notes when the drift was found.
+    private(set) var notesAtWorst: [String] = []
 
     /// No more than one step in this many milliseconds: 60 a second on a faster display.
     static let minFrameMs = 12.0
     /// With no frame from the display link for this long, the timer steps instead.
     static let linkLostMs = 100.0
-    /// The frame after which the wheel must have moved the transcript.
+    /// The frame by which the wheel must have moved the transcript.
     static let checkAfter = 30
 
     private let target: ObjectIdentifier
@@ -240,12 +282,9 @@ extension SelfTest {
     private let clock = DispatchTime.now()
     /// The scroll view's offset less the samples' (a constant inset).
     private var inset = 0.0
-    /// The transcript's sample when it started.
+    /// The transcript's sample, and the scroll view's offset, when it started.
     private var startSample: ScrollSample?
-    /// What the wheel moved the view in all, and in how many frames running it moved
-    /// nothing with every cell held.
-    private var wheeled = 0.0
-    private var stuck = 0
+    private var startOffset = 0.0
     private var lastStep: Double?
     private var lastLink: Double?
     /// The first cell held, to tell a page's rows.
@@ -270,9 +309,10 @@ extension SelfTest {
 
     /// Until the first cell is at the top, or the limit.
     func run() async {
+        SelfTest.layOut(scroll)
         startSample = probe.sampleBy[target]
-        let live = SelfTest.liveOffset(scroll)
-        inset = live - (startSample?.offset ?? live)
+        startOffset = SelfTest.liveOffset(scroll)
+        inset = startOffset - (startSample?.offset ?? startOffset)
         running = true
         watchLoading()
         watchRows()
@@ -301,50 +341,65 @@ extension SelfTest {
         if at - (lastLink ?? 0) > Self.linkLostMs { onFrame() }
     }
 
-    /// One frame: measure what the last one put on screen, then turn the wheel.
+    /// One frame: measure what is on screen, then turn the wheel.
     private func onFrame() {
         guard running else { return }
         let at = now()
         if let lastStep, at - lastStep < Self.minFrameMs { return }
         lastStep = at
+        SelfTest.layOut(scroll)
         let t = transcript
-        let offset = SelfTest.liveOffset(scroll)
+        let offset = SelfTest.liveOffset(scroll) - inset
         let viewHeight =
             probe.sampleBy[target]?.viewHeight ?? Double(scroll.contentView.bounds.height)
+        let tops = probe.viewTops(of: target, offset: offset)
         let drawn = HistoryMeter.Frame(
-            at: at, tops: probe.viewTops(of: target, offset: offset - inset),
-            viewHeight: viewHeight, firstRows: t.rows.prefix(2).map(\.id),
-            hasEarlier: t.hasEarlier)
-        // Every cell held and the wheel moving the view no further: the first is at the top.
-        if !t.hasEarlier && (stuck >= 2 || offset - inset <= 0.5) {
-            meter.add(drawn, scrolled: 0)
+            at: at, tops: tops, offset: offset, viewHeight: viewHeight,
+            firstRows: t.rows.prefix(2).map(\.id), hasEarlier: t.hasEarlier)
+        // Every cell held, and the first one's row at or below the view's top edge (or the
+        // view at the content's top): done.
+        let firstTop = t.rows.first.flatMap { tops[$0.id] }
+        if !t.hasEarlier && ((firstTop ?? -1) >= 0 || offset <= 0.5) {
+            meter.add(drawn, wheel: 0)
             return finish()
         }
         if at > limitMs {
-            meter.add(drawn, scrolled: 0)
+            meter.add(drawn, wheel: 0)
             problem =
-                "the first cell was not reached in \(Int(limitMs / 1000)) s "
-                + "(the first held is \(t.firstIndex) of \(t.totalCells))"
+                "the first cell was not reached in \(Int(limitMs / 1000)) s (the first held "
+                + "is \(t.firstIndex) of \(t.totalCells), \(meter.moving) of \(meter.frames) "
+                + "frames moved; \(SelfTest.found(scroll, target, probe: probe)))"
             return finish()
         }
-        if meter.frames == Self.checkAfter {
-            if wheeled < step {
-                problem = "the wheel did not move the long session's transcript"
-                return finish()
-            }
-            if let start = startSample, let s = probe.sampleBy[target],
-                abs(s.offset - start.offset) < 1, abs(s.contentHeight - start.contentHeight) < 1
-            {
-                problem = "the wheel moved a view other than the long session's transcript"
-                return finish()
-            }
+        if meter.frames == Self.checkAfter, let why = notMoving() {
+            meter.add(drawn, wheel: 0)
+            problem = why
+            return finish()
         }
         SelfTest.wheel(scroll, up: step)
-        let moved = offset - SelfTest.liveOffset(scroll)
-        wheeled += moved
-        // At the top with every cell held; not at the sentinel, waiting for a page.
-        stuck = moved < 0.5 && !t.hasEarlier ? stuck + 1 : 0
-        meter.add(drawn, scrolled: moved)
+        SelfTest.layOut(scroll)
+        let worst = meter.worst
+        meter.add(drawn, wheel: step)
+        if meter.worst != worst {
+            notesAtWorst = [meter.worst?.words ?? "", probe.laidOut()] + probe.trace.suffix(12)
+        }
+    }
+
+    /// After `checkAfter` frames, why the wheel has not moved the transcript, or nil.
+    private func notMoving() -> String? {
+        let now = SelfTest.liveOffset(scroll)
+        let f = { (v: Double) in String(format: "%.1f", v) }
+        if meter.moving == 0 {
+            return "the wheel moved nothing in \(meter.frames) frames (the scroll view's top "
+                + "\(f(startOffset)) → \(f(now)); \(SelfTest.found(scroll, target, probe: probe)))"
+        }
+        if let start = startSample, let s = probe.sampleBy[target],
+            abs(s.offset - start.offset) < 1, abs(s.contentHeight - start.contentHeight) < 1
+        {
+            return "the wheel moved the scroll view (its top \(f(startOffset)) → \(f(now))) "
+                + "and the transcript measured no move: \(SelfTest.found(scroll, target, probe: probe))"
+        }
+        return nil
     }
 
     private func finish() {

@@ -408,7 +408,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                     .environment(\.transcriptAnchor, tracker)
                     .background(alignment: .top) {
                         ScrollViewProbe(
-                            found: { tracker.scrollView = $0 }, live: liveScroll(proxy)
+                            found: { scrollView in
+                                tracker.scrollView = scrollView
+                                probe?.found(scrollView, in: ObjectIdentifier(model))
+                            },
+                            live: liveScroll(proxy)
                         )
                         .frame(width: 0, height: 0)
                     }
