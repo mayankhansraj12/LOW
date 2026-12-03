@@ -63,6 +63,8 @@ struct SwitchSample {
     var draws = 0
     /// Its model was kept from an earlier switch.
     var warm = false
+    /// Why no frame showed it within the watch, in words.
+    var why: String?
 }
 
 /// Where a self-test case saves sessions for the host to list: the test's project, and the
@@ -120,6 +122,10 @@ extension SelfTest {
                 sample.warm = warm
                 samples.append(sample)
                 if log { Self.log(sample) }
+                if let why = sample.why {
+                    Self.note(
+                        "switch: \(s.name) (\(warm ? "kept" : "not kept")): \(why)", probe: probe)
+                }
             }
         }
         // The long session left scrolled up, and shown again.
@@ -150,26 +156,42 @@ extension SelfTest {
         switchColdMs = huge.first { !$0.warm }.map { $0.frameMs ?? .infinity }
         switchKeptMs = Self.median(huge.filter(\.warm).map { $0.frameMs ?? .infinity })
         switchReparsed = samples.filter(\.warm).map(\.reparsed).reduce(0, +)
-        if let keptProblem {
-            return SelfTestCase(name: "switch", problem: keptProblem)
-        }
+        // Every problem, none hiding another.
+        var problems: [String] = []
+        if let keptProblem { problems.append(keptProblem) }
         if let moved = switchKeptMovedPt, moved > Self.keptMovedMaxPt {
-            return SelfTestCase(
-                name: "switch",
-                problem: "the long session, left scrolled up, came back \(moved) pt away ("
+            problems.append(
+                "the long session, left scrolled up, came back \(moved) pt away ("
                     + (switchKeptDetail ?? "") + ")")
         }
-        if let failed = samples.first(where: { $0.frameMs == nil }) {
-            let how = failed.warm ? "kept" : "not kept"
-            return SelfTestCase(
-                name: "switch", problem: "\(failed.name) (\(how)) did not show in time")
+        switchNotShown = Self.notShown(samples)
+        if !switchNotShown.isEmpty {
+            problems.append("not shown in time: " + switchNotShown.joined(separator: "; "))
         }
         if let short = huge.first(where: { $0.total < Self.longMinCells }) {
-            return SelfTestCase(
-                name: "switch",
-                problem: "the long session has \(short.total) cells, not \(Self.longMinCells)")
+            problems.append("the long session has \(short.total) cells, not \(Self.longMinCells)")
+        }
+        if !problems.isEmpty {
+            return SelfTestCase(name: "switch", problem: problems.joined(separator: "; "))
         }
         return await hold()
+    }
+
+    /// The switches no frame showed within the watch, by session and whether it was kept,
+    /// with how many and why the first was not: `switch_not_shown`. A median over them is
+    /// not finite and is reported as null.
+    static func notShown(_ samples: [SwitchSample]) -> [String] {
+        var order: [String] = []
+        var seen: [String: (count: Int, why: String?)] = [:]
+        for s in samples where s.frameMs == nil {
+            let key = "\(s.name) \(s.warm ? "kept" : "not kept")"
+            if seen[key] == nil { order.append(key) }
+            seen[key] = ((seen[key]?.count ?? 0) + 1, seen[key]?.why ?? s.why)
+        }
+        return order.map { key in
+            let (count, why) = seen[key] ?? (0, nil)
+            return key + (count > 1 ? " ×\(count)" : "") + (why.map { ": " + $0 } ?? "")
+        }
     }
 
     /// The median, or nil for none.
@@ -251,6 +273,12 @@ extension SelfTest {
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // A window that does not draw (CI's) is laid out at the display's rate, as one that
+        // draws is: else a kept screen shown again lays out no row in view.
+        let pump = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+            MainActor.assumeIsolated { for window in NSApp.windows { Self.layOut(window) } }
+        }
+        RunLoop.main.add(pump, forMode: .common)
         await model.select(id)
         sample.selectMs = ms()
         if let transcript = model.sessions.model(for: id)?.transcript {
@@ -265,6 +293,10 @@ extension SelfTest {
         let most = Double(Self.switchWatchMost.components.seconds) * 1000
         while shown == nil && ms() < most { try? await Task.sleep(for: .milliseconds(50)) }
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        pump.invalidate()
+        if shown == nil, let target {
+            sample.why = notShown(target, lastRow: lastRow, asLeft: asLeft, probe: probe)
+        }
         sample.cpuMs = Self.mainThreadCPUMs() - cpu0
         sample.frameMs = shown
         sample.settleMs = lastChange
@@ -273,6 +305,29 @@ extension SelfTest {
         sample.reparsed = probe.reparsed
         sample.draws = probe.draws.values.reduce(0, +)
         return sample
+    }
+
+    /// Why a switch was not seen showing its session: how far from where it was left, or
+    /// whether its last row was laid out, how many rows were, and where the view was.
+    private func notShown(
+        _ target: ObjectIdentifier, lastRow: Int?, asLeft: KeptPlace?, probe: TranscriptProbe
+    ) -> String {
+        let f = { (v: Double) in String(format: "%.1f", v) }
+        if let asLeft {
+            guard let back = keptPlace(target, probe: probe) else { return "no scroll view" }
+            let (moved, rows) = asLeft.moved(to: back)
+            return "\(f(moved)) pt from where it was left, by \(rows) rows laid out both times"
+        }
+        let live = probe.liveBy[target] ?? []
+        var out = "no rows"
+        if let lastRow {
+            out = "its last row \(lastRow) \(live.contains(lastRow) ? "laid out" : "not laid out")"
+        }
+        out += ", \(live.count) rows laid out"
+        guard let s = probe.sampleBy[target] else { return out + ", never measured" }
+        return out
+            + ", the view's top at \(f(s.offset)), \(f(s.distanceFromEnd)) from the end of "
+            + "\(f(s.contentHeight))"
     }
 
     /// Where a transcript's view is: the scroll view's offset, and the rows laid out with

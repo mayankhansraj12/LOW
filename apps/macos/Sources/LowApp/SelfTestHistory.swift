@@ -9,9 +9,11 @@ import Observation
 // The self-test's `history` case (the plan for seamless history, G2 and 7): a session of
 // 5,005 cells shaped like R5K (`SwitchLog.Shape.long`) is saved in the test's project and
 // shown as a click in the sidebar shows it, at its end, holding the attach window. The wheel
-// then turns `historyStep` towards the top on every frame until the first cell is at the
-// top, the transcript fetching earlier pages by itself as it goes; then "Jump to latest"
-// takes it back to the end, and it is held still for two seconds.
+// then turns towards the top on every frame until the first cell is at the top, the
+// transcript fetching earlier pages by itself as it goes: for `HistoryDrive.paceTime` seconds
+// at G2's 3,000 points a second, then `historyStep` a frame, far faster than the pages are
+// fetched ahead for (G3's reader who outruns them). Then "Jump to latest" takes it back to
+// the end, and it is held still for two seconds.
 //
 // The wheel is turned on the AppKit scroll view the transcript's own view found
 // (`TranscriptProbe.scrollView(of:)`), as the window tests turn it
@@ -24,8 +26,12 @@ import Observation
 //   the next beyond the wheel's step, in a frame where the view moved and something above
 //   the row changed height (a page, rows measured for the first time): `HistoryMeter`. At
 //   most `low_view::selftest::HISTORY_DRIFT_MAX_PT`.
-// - `history_gap_frames`: frames in which the row of the first cell held was in view while
-//   earlier cells existed (the reader outran the pages); 0 to pass.
+// - `history_gap_frames`: frames at G2's speed in which the row of the first cell held was in
+//   view while earlier cells existed (the reader outran the pages); 0 to pass. After it,
+//   where the reader outruns the pages by design, such frames are G3's: this app's own
+//   `history_fast_gap_frames` and `history_sentinels` count them and their runs, and
+//   `history_sentinel_ms_max` is the longest run, at most `historySentinelMaxMs` (250) in a
+//   release build. `history_pace_frames` and `history_pace_pages` are the G2 segment's.
 // - `history_page_ms_p95`: a page's time from its request (`isLoadingEarlier` set) to its
 //   rows in the model (the mounted view commits it); reported, with no limit.
 // - `history_hitch_ms`: the longest frame, from one frame to the next while the wheel
@@ -56,6 +62,14 @@ struct HistoryResult {
     var held: Int
     /// The frame the drift came in, in words.
     var driftAt: String?
+    /// Frames at G2's speed, and pages that went in meanwhile (`gapFrames` are theirs).
+    var paceFrames: Int
+    var pacePages: Int
+    /// After it, a step a frame: frames with the top sentinel in view, the runs of them, and
+    /// the longest run, in milliseconds (G3: each page in at most 250 ms).
+    var fastGapFrames: Int
+    var sentinels: Int
+    var sentinelMsMax: Double
 
     /// Its counts are within their limits (the hitch is a time: `SelfTest.run` holds it).
     var countsOK: Bool {
@@ -69,11 +83,14 @@ extension SelfTest {
     /// The long session the case saves (the switch case's is another).
     static let historyID = "20260101-0009-history"
     /// The longest the scroll to the first cell may take before the case gives up.
-    static let historyLimit: Duration = .seconds(150)
+    static let historyLimit: Duration = .seconds(180)
     /// The most `history_drift_pt` may be (`low_view::selftest::HISTORY_DRIFT_MAX_PT`).
     nonisolated static let historyDriftMaxPt = 1.0
     /// The most `history_hitch_ms` may be (`low_view::selftest::HISTORY_HITCH_MAX_MS`).
     nonisolated static let historyHitchMaxMs = 50.0
+    /// The longest the top sentinel may stay in view once the reader outran the pages
+    /// (the plan for seamless history, G3: each page in at most 250 ms).
+    nonisolated static let historySentinelMaxMs = 250.0
 
     /// The history case: the long session saved, shown, scrolled to its first cell by the
     /// wheel a frame at a time, taken back to the latest, and held still.
@@ -138,16 +155,22 @@ extension SelfTest {
         await drive.run()
         let meter = drive.meter
         history = HistoryResult(
-            cells: t.totalCells, drift: meter.drift, gapFrames: meter.gapFrames,
+            cells: t.totalCells, drift: meter.drift, gapFrames: drive.paceGaps.frames,
             pageMsP95: HistoryMeter.p95(drive.pages.ms), hitchMs: meter.hitch,
             cutsMain: cuts.cutOnMain(t, before: first), frames: meter.frames,
             pages: drive.pages.ms.count, moving: meter.moving, stalled: meter.stalled,
-            irregular: meter.irregular, held: meter.held, driftAt: meter.worst?.words)
+            irregular: meter.irregular, held: meter.held, driftAt: meter.worst?.words,
+            paceFrames: drive.paceFrames, pacePages: drive.pacePages,
+            fastGapFrames: drive.fastGaps.frames, sentinels: drive.fastGaps.count,
+            sentinelMsMax: drive.fastGaps.longest)
         Self.note(
             "history: \(meter.frames) frames, \(meter.moving) moving, \(meter.stalled) "
                 + "stalled, \(meter.irregular) irregular, \(meter.held) held, "
-                + "\(drive.pages.ms.count) pages, "
-                + "\(meter.gapFrames) gap frames; drift \(meter.worst?.words ?? "none")",
+                + "\(drive.pages.ms.count) pages; at 3,000 pt/s \(drive.paceFrames) frames, "
+                + "\(drive.pacePages) pages, \(drive.paceGaps.frames) gap frames; then "
+                + "\(drive.fastGaps.frames) frames with the sentinel in view in "
+                + "\(drive.fastGaps.count) runs, the longest "
+                + "\(Int(drive.fastGaps.longest)) ms; drift \(meter.worst?.words ?? "none")",
             lines: drive.notesAtWorst)
         if let problem = drive.problem {
             Self.note("history: stopped", probe: probe)
@@ -225,10 +248,19 @@ extension SelfTest {
         if let event, let ns = NSEvent(cgEvent: event) { scroll.scrollWheel(with: ns) }
     }
 
-    /// Lay out the scroll view's window now, as a window that draws would before its next
-    /// frame (`HostedView.pump`): one that does not, as on CI, otherwise lays out late.
+    /// Lay out the scroll view's window now if it does not draw (CI's runner), as a window
+    /// that draws is before each frame (`HostedView.pump`); one that does not otherwise lays
+    /// out late, or not at all where nothing else asks. A window that draws is left to its
+    /// own display cycle, so what is measured there is the app's own timing.
     static func layOut(_ scroll: NSScrollView) {
-        scroll.window?.contentView?.layoutSubtreeIfNeeded()
+        guard let window = scroll.window else { return }
+        layOut(window)
+    }
+
+    /// `layOut` for a window.
+    static func layOut(_ window: NSWindow) {
+        guard window.isVisible, !window.occlusionState.contains(.visible) else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
     }
 
     /// How far the view's top is below the content's top, as the scroll view has it now.
@@ -253,11 +285,15 @@ extension SelfTest {
     }
 }
 
-/// Turns the wheel `step` points towards the top on every frame until the transcript's first
-/// cell is at the top, and measures each frame (`HistoryMeter`): the row tops the probe has
-/// for the transcript, in the view the scroll view has now. The window is laid out before
-/// each measurement and after each turn. Each page is timed from its request to its rows in
-/// the model.
+/// Turns the wheel towards the top on every frame until the transcript's first cell is at the
+/// top, and measures each frame (`HistoryMeter`): the row tops the probe has for the
+/// transcript, in the view the scroll view has now. First for `paceTime` at G2's speed
+/// (`pace` points a second, whatever the frame rate), where the reader must never outrun the
+/// pages (`paceGaps` held to 0); then `step` points a frame, tens of thousands a second, far
+/// faster than the runway is made for, where the top sentinel may show and each time it does
+/// is measured against G3 (`fastGaps`). A window that does not draw is laid out before each
+/// measurement and after each turn. Each page is timed from its request to its rows in the
+/// model.
 @MainActor final class HistoryDrive: NSObject {
     let transcript: TranscriptModel
     let probe: TranscriptProbe
@@ -265,6 +301,13 @@ extension SelfTest {
     let step: Double
     private(set) var meter = HistoryMeter()
     private(set) var pages = HistoryMeter.Pages()
+    /// Frames with the first cell held in view while earlier cells existed: at G2's speed,
+    /// and after it.
+    private(set) var paceGaps = HistoryMeter.Stretches()
+    private(set) var fastGaps = HistoryMeter.Stretches()
+    /// Frames at G2's speed, and pages that went in meanwhile.
+    private(set) var paceFrames = 0
+    private(set) var pacePages = 0
     /// Why it stopped before the first cell was at the top.
     private(set) var problem: String?
     /// The probe's latest notes when the drift was found.
@@ -276,7 +319,13 @@ extension SelfTest {
     static let linkLostMs = 100.0
     /// The frame by which the wheel must have moved the transcript.
     static let checkAfter = 30
+    /// G2's speed, and how long the wheel turns at it before it turns a step a frame.
+    static let pace = 3000.0
+    static let paceTime = 15.0
 
+    /// The wheel at G2's speed, while `pacing`.
+    private var paced = HistoryMeter.Pace(pointsPerSecond: HistoryDrive.pace, most: 600)
+    private var pacing = true
     private let target: ObjectIdentifier
     private let limitMs: Double
     private let clock = DispatchTime.now()
@@ -346,6 +395,7 @@ extension SelfTest {
         guard running else { return }
         let at = now()
         if let lastStep, at - lastStep < Self.minFrameMs { return }
+        let since = lastStep.map { at - $0 } ?? 0
         lastStep = at
         SelfTest.layOut(scroll)
         let t = transcript
@@ -356,12 +406,25 @@ extension SelfTest {
         let drawn = HistoryMeter.Frame(
             at: at, tops: tops, offset: offset, viewHeight: viewHeight,
             firstRows: t.rows.prefix(2).map(\.id), hasEarlier: t.hasEarlier)
+        let gap = HistoryMeter.showsFirst(drawn)
+        if pacing {
+            paceGaps.add(gap, at: at)
+            paceFrames += 1
+            if at >= Self.paceTime * 1000 {
+                // G2's speed for long enough: a step a frame from here.
+                paceGaps.close(at: at)
+                pacing = false
+                pacePages = pages.ms.count
+            }
+        } else {
+            fastGaps.add(gap, at: at)
+        }
         // Every cell held, and the first one's row at or below the view's top edge (or the
         // view at the content's top): done.
         let firstTop = t.rows.first.flatMap { tops[$0.id] }
         if !t.hasEarlier && ((firstTop ?? -1) >= 0 || offset <= 0.5) {
             meter.add(drawn, wheel: 0)
-            return finish()
+            return finish(at: at)
         }
         if at > limitMs {
             meter.add(drawn, wheel: 0)
@@ -369,17 +432,20 @@ extension SelfTest {
                 "the first cell was not reached in \(Int(limitMs / 1000)) s (the first held "
                 + "is \(t.firstIndex) of \(t.totalCells), \(meter.moving) of \(meter.frames) "
                 + "frames moved; \(SelfTest.found(scroll, target, probe: probe)))"
-            return finish()
+            return finish(at: at)
         }
         if meter.frames == Self.checkAfter, let why = notMoving() {
             meter.add(drawn, wheel: 0)
             problem = why
-            return finish()
+            return finish(at: at)
         }
-        SelfTest.wheel(scroll, up: step)
-        SelfTest.layOut(scroll)
+        let wheel = pacing ? paced.step(after: since) : step
+        if wheel > 0 {
+            SelfTest.wheel(scroll, up: wheel)
+            SelfTest.layOut(scroll)
+        }
         let worst = meter.worst
-        meter.add(drawn, wheel: step)
+        meter.add(drawn, wheel: wheel)
         if meter.worst != worst {
             notesAtWorst = [meter.worst?.words ?? "", probe.laidOut()] + probe.trace.suffix(12)
         }
@@ -402,7 +468,10 @@ extension SelfTest {
         return nil
     }
 
-    private func finish() {
+    private func finish(at time: Double) {
+        paceGaps.close(at: time)
+        fastGaps.close(at: time)
+        if pacing { pacePages = pages.ms.count }
         running = false
         link?.invalidate()
         link = nil

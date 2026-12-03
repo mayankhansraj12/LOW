@@ -160,6 +160,42 @@ struct HistoryMeterTests {
             ))
     }
 
+    @Test("the wheel at a speed: whole points a frame, the rest carried, at most a step")
+    func pace() {
+        var p = HistoryMeter.Pace(pointsPerSecond: 3000, most: 600)
+        #expect(p.step(after: 0) == 0)
+        // 60 frames a second: 50 points each.
+        #expect(p.step(after: 1000 / 60) == 50)
+        // Thirds of a frame: 16.67 points each, whole points now and the rest carried.
+        let thirds = (0..<3).map { _ in p.step(after: 1000 / 180) }
+        #expect(thirds.allSatisfy { $0 == $0.rounded() && (16...17).contains($0) })
+        #expect(abs(thirds.reduce(0, +) - 50) <= 1)
+        // A second's stall turns the wheel by a step at most, not 3,000 points.
+        #expect(p.step(after: 1000) == 600)
+        // Over many frames of any length the speed is kept.
+        var q = HistoryMeter.Pace(pointsPerSecond: 3000, most: 600)
+        let total = [7.0, 23, 16.7, 41, 3, 33.3, 12, 64].map { q.step(after: $0) }.reduce(0, +)
+        #expect(abs(total - 3000 * 0.2) <= 1)
+    }
+
+    @Test("runs of frames with the sentinel in view: frames, runs, the longest")
+    func stretches() {
+        var s = HistoryMeter.Stretches()
+        s.add(false, at: 0)
+        s.add(true, at: 16)
+        s.add(true, at: 33)
+        s.add(false, at: 50)
+        s.add(true, at: 300)
+        s.add(true, at: 316)
+        s.add(true, at: 400)
+        s.close(at: 520)
+        #expect(s.frames == 5 && s.count == 2)
+        #expect(s.longest == 220)
+        // Closing twice changes nothing.
+        s.close(at: 900)
+        #expect(s.longest == 220)
+    }
+
     @Test("p95 is the value at 95 % of the sorted list, as the egui self-test takes it")
     func p95() {
         #expect(HistoryMeter.p95([]) == nil)

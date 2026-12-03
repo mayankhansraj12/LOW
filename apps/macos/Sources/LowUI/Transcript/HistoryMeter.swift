@@ -157,8 +157,9 @@ public struct HistoryMeter: Sendable {
     }
 
     /// Any part of the row holding the first cell held is in view while earlier cells
-    /// exist. Its end is the next row's top; a next row not laid out is below the view.
-    static func showsFirst(_ frame: Frame) -> Bool {
+    /// exist (the top sentinel is above it). Its end is the next row's top; a next row not
+    /// laid out is below the view.
+    public static func showsFirst(_ frame: Frame) -> Bool {
         guard frame.hasEarlier, let first = frame.firstRows.first, let top = frame.tops[first]
         else { return false }
         let end = frame.firstRows.dropFirst().first.flatMap { frame.tops[$0] } ?? .infinity
@@ -182,6 +183,55 @@ public struct HistoryMeter: Sendable {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()
         return sorted[min(Int(Double(sorted.count) * 0.95), sorted.count - 1)]
+    }
+
+    /// The wheel turned at a speed (G2: 3,000 points a second), whatever the frame rate:
+    /// whole points a frame, what is left over carried to the next, at most `most` at once
+    /// (after a long frame).
+    public struct Pace: Sendable, Equatable {
+        public let pointsPerSecond: Double
+        public let most: Double
+        private var owed = 0.0
+
+        public init(pointsPerSecond: Double, most: Double) {
+            self.pointsPerSecond = pointsPerSecond
+            self.most = most
+        }
+
+        /// The whole points to turn the wheel by, `ms` milliseconds after the last turn.
+        public mutating func step(after ms: Double) -> Double {
+            owed = min(owed + pointsPerSecond * max(0, ms) / 1000, most)
+            let whole = owed.rounded(.down)
+            owed -= whole
+            return whole
+        }
+    }
+
+    /// Runs of frames in which something held (the top sentinel in view): how many frames,
+    /// how many runs, and the longest from its first frame to the first frame without.
+    public struct Stretches: Sendable, Equatable {
+        public private(set) var frames = 0
+        public private(set) var count = 0
+        public private(set) var longest = 0.0
+        private var since: Double?
+
+        public init() {}
+
+        /// A frame at `time`, `on` or not.
+        public mutating func add(_ on: Bool, at time: Double) {
+            guard on else { return close(at: time) }
+            frames += 1
+            if since == nil {
+                since = time
+                count += 1
+            }
+        }
+
+        /// The run under way, if any, ends at `time`.
+        public mutating func close(at time: Double) {
+            if let since { longest = max(longest, time - since) }
+            since = nil
+        }
     }
 
     /// Pages of earlier cells, each from its request to its rows in the model.

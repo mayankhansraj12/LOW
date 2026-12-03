@@ -75,7 +75,7 @@ against the case.
 | `attach_drop` | the chat area after a drag of files entered and left it |
 | `agents` | the Agents tab on a finished batch of sub-agents, one of them selected |
 | `switch` | macOS only, on the bundled host: four saved sessions, the biggest a long one of 5,005 cells, each shown in turn three times round, as a click in the sidebar shows it (from the second round each is kept, parked; the case keeps five even where the app would keep one, as on a machine with 8 GB or less such as CI's runner). Timed as `switch_ms` and `switch_back_ms` (the 40-turn session, cold and kept), `switch_cold_ms` (the long session, not open in the host, to content at its end) and `switch_kept_ms` (back to the long session while kept, to the first frame that shows it as it was left). Last, the long session is scrolled up by the wheel, left for another and shown again: it must come back within 1 point, by the rows laid out both times (else by the scroll view's offset). Then the self-test's own session, held still. `--demo --case all` leaves it out, since FakeHost saves no sessions |
-| `history` | a long session scrolled from its end to its first cell by the wheel, 600 points a frame, then "Jump to latest", then held still on it (the plan for seamless history). macOS: a session shaped like R5K (715 turns, 5,005 cells) saved on the bundled host and opened as a click opens it, holding the attach window and fetching earlier pages by itself as it is scrolled; `--demo --case all` leaves it out. egui: R10K (`low_view::sample::long_session(1430)`, 10,010 cells) in a session of its own, every cell in the one scroll range. It reports the `history_` fields below |
+| `history` | a long session scrolled from its end to its first cell by the wheel, then "Jump to latest", then held still on it (the plan for seamless history). egui: 600 points a frame. macOS: first for 15 seconds at G2's 3,000 points a second, where the reader must never outrun the pages fetched ahead, then 600 points a frame (tens of thousands a second), where it does by design and the top sentinel shows: G3's reader, whose wait for each page is measured. macOS: a session shaped like R5K (715 turns, 5,005 cells) saved on the bundled host and opened as a click opens it, holding the attach window and fetching earlier pages by itself as it is scrolled; `--demo --case all` leaves it out. egui: R10K (`low_view::sample::long_session(1430)`, 10,010 cells) in a session of its own, every cell in the one scroll range. It reports the `history_` fields below |
 
 Each turn of the long session is a question; an answer with reasoning, one sentence and
 three tool calls (`read`, `grep`, `bash`); their three results of 60 lines each; and a final
@@ -111,7 +111,7 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 | `switch_kept_ms` | macOS, case `switch`: from a click in the sessions list to the first frame that shows the long session as it was left, while it was kept (the median, the return after it was left scrolled up among them); at most 50, target 33 |
 | `history_cells` | case `history`: the cells of the session it scrolled through |
 | `history_drift_pt` | case `history`: the most the row read at the top of the view moved from one frame to the next beyond what the wheel moved it, in a frame where the view moved and something above the row changed height (a page of earlier cells, rows measured for the first time); at most 1. macOS: a frame in which the view did not move, the view moved by other than the step with nothing changed above, or the row stayed put while the page went in, is counted apart (below) and is no drift |
-| `history_gap_frames` | case `history`: frames in which the first cell held was in view while earlier cells existed, so the reader had outrun what was loaded; must be 0. egui holds every cell, so 0 |
+| `history_gap_frames` | case `history`: frames in which the first cell held was in view while earlier cells existed, so the reader had outrun what was loaded; must be 0. macOS: counted while the wheel turns at G2's 3,000 points a second; the faster part's are reported apart (`history_fast_gap_frames`, `history_sentinel_ms_max`). egui holds every cell, so 0 |
 | `history_page_ms_p95` | case `history`: the 95th percentile of a page's time. macOS: from its request to its rows in the model (the mounted view puts it in); egui, which has no pages: a frame's time while scrolling. Reported, no limit (macOS target: 40) |
 | `history_hitch_ms` | case `history`: the longest frame while the wheel turned (macOS: from one display frame to the next; egui: the frame's build time); at most 50 |
 | `history_cuts_main` | case `history`, macOS: fetched messages whose markdown was cut into segments on the main thread rather than off it as the page was fetched; must be 0 |
@@ -135,9 +135,13 @@ A case asked for and not built yet is reported with `"problem":"not measured yet
 the run fails.
 
 The macOS app adds `switch_reparsed`, `switch_kept_moved_pt`, `switch_kept_at`,
-`history_frames`, `history_pages`, `history_moving_frames`, `history_stalled_frames`,
-`history_irregular_frames`, `history_held_frames`, `history_drift_at` and `low_memory`
-after these ([mac-app.md](mac-app.md#the-self-test)).
+`switch_not_shown`, `history_frames`, `history_pages`, `history_moving_frames`,
+`history_stalled_frames`, `history_irregular_frames`, `history_held_frames`,
+`history_pace_frames`, `history_pace_pages`, `history_fast_gap_frames`,
+`history_sentinels`, `history_sentinel_ms_max` (at most 250 in a release build: G3, each
+page in at most 250 ms once the reader outran them), `history_drift_at` and `low_memory`
+after these ([mac-app.md](mac-app.md#the-self-test)). A switch no frame showed in time
+makes the median it belongs to null; `switch_not_shown` says which and why.
 
 **On CI.** The macOS job bundles LOW.app (`cargo xtask bundle-mac --sign -`: the app for
 release, `low` for debugging) and runs `--self-test --demo`, then `--self-test --case switch
@@ -164,7 +168,8 @@ debug runs give the counts only.
 | `switch_kept_moved_pt` (R5K left scrolled up) | 1 pt | n/a | at the close | n/a |
 | `history_cells` | at least 5,000 | n/a | at the close | at the close |
 | `history_drift_pt` | 1 pt | n/a | at the close | at the close |
-| `history_gap_frames` | 0 | n/a | at the close | at the close |
+| `history_gap_frames` (macOS: at 3,000 pt/s) | 0 | n/a | at the close | at the close |
+| `history_sentinel_ms_max` (macOS: 600 pt a frame) | 250 ms | n/a | at the close | n/a |
 | `history_page_ms_p95` | none (macOS target 40 ms) | n/a | at the close | at the close |
 | `history_hitch_ms` | 50 ms | n/a | at the close | at the close |
 | `history_cuts_main` | 0 | n/a | at the close | n/a |

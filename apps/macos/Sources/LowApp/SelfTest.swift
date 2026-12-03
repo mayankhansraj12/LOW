@@ -47,7 +47,8 @@ import LowUI
 /// - `history_cells` to `history_cuts_main`, `history_frames` to `history_drift_at`: what
 ///   the `history` case measured (`SelfTestHistory.swift`); left out when it did not run.
 /// - `switch_kept_at`: where the `switch` case left the long session and where it came
-///   back, in words.
+///   back, in words; `switch_not_shown`: the switches no frame showed in time, and why (a
+///   median over them is null).
 /// - `low_memory`: the host's low-memory mode (8 GB or less), on the real host.
 /// - `debug`: true in a debug build (`debugBuild`), whose times are reported and not held
 ///   to their limits; the counts still are. Left out otherwise.
@@ -78,6 +79,8 @@ import LowUI
     /// Where the long session was left and where it came back, in words
     /// (`switch_kept_at`).
     var switchKeptDetail: String?
+    /// The switches no frame showed in time, and why (`switch_not_shown`).
+    var switchNotShown: [String] = []
     /// What the `history` case measured.
     var history: HistoryResult?
     /// The window's transcripts report to it, for the `switch` and `history` cases.
@@ -196,6 +199,10 @@ import LowUI
             own.append(("switch_kept_moved_pt", number(switchKeptMovedPt, digits: 1)))
         }
         if let switchKeptDetail { own.append(("switch_kept_at", quoted(switchKeptDetail))) }
+        if !switchNotShown.isEmpty {
+            own.append(
+                ("switch_not_shown", "[" + switchNotShown.map(quoted).joined(separator: ",") + "]"))
+        }
         if let history {
             own += [
                 ("history_frames", "\(history.frames)"), ("history_pages", "\(history.pages)"),
@@ -203,6 +210,11 @@ import LowUI
                 ("history_stalled_frames", "\(history.stalled)"),
                 ("history_irregular_frames", "\(history.irregular)"),
                 ("history_held_frames", "\(history.held)"),
+                ("history_pace_frames", "\(history.paceFrames)"),
+                ("history_pace_pages", "\(history.pacePages)"),
+                ("history_fast_gap_frames", "\(history.fastGapFrames)"),
+                ("history_sentinels", "\(history.sentinels)"),
+                ("history_sentinel_ms_max", number(history.sentinelMsMax, digits: 1)),
             ]
             if let at = history.driftAt { own.append(("history_drift_at", quoted(at))) }
         }
@@ -214,6 +226,7 @@ import LowUI
                 (switchMs, Self.switchMaxMs), (switchBackMs, Self.switchBackMaxMs),
                 (switchColdMs, Self.switchColdMaxMs), (switchKeptMs, Self.switchKeptMaxMs),
                 (history?.hitchMs, Self.historyHitchMaxMs),
+                (history?.sentinelMsMax, Self.historySentinelMaxMs),
             ].allSatisfy { ($0.0 ?? 0) <= $0.1 }
         report(
             shared + [

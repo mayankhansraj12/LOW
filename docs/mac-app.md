@@ -456,8 +456,11 @@ saved sessions.
   a folder of session logs to measure too (the five biggest, copied in), and with
   `LOW_SELF_TEST_SWITCH_LOG=1` each switch's numbers go to standard error.
 - `history` saves another session of 5,005 cells, shows it at its end, and turns the wheel
-  600 points towards the top on every frame of the display until its first cell is at the
-  top; the transcript fetches earlier pages by itself on the way. The wheel turns on the
+  towards the top on every frame until its first cell is at the top: for 15 seconds at
+  G2's 3,000 points a second (no frame may show the first cell held while earlier ones
+  exist), then 600 points a frame, faster than the pages are fetched ahead for, where the
+  top sentinel shows and each wait for a page is measured (G3). The transcript fetches
+  earlier pages by itself on the way. The wheel turns on the
   scroll view the transcript's own view found (`TranscriptProbe.scrollView(of:)`), and the
   window is laid out after each turn and before each measurement, so a window that does not
   draw (CI's) scrolls as one that does. Then "Jump to latest", and
@@ -489,8 +492,11 @@ then the Mac app's own:
 | `switch_reparsed` | with `switch`: messages whose markdown a switch back to a kept session cut into segments again. Must be 0. |
 | `switch_kept_moved_pt` | with `switch`: how far the long session, left scrolled up, moved when it was shown again: the most any row laid out both times moved in the view, else how far the scroll view's offset moved. At most 1. |
 | `switch_kept_at` | with `switch`: where the long session was left and where it came back, in words (the offset and the rows laid out) |
+| `switch_not_shown` | with `switch`: the switches no frame showed within the watch (up to 8 seconds), by session and whether it was kept, with why the first was not (its last row not laid out, the view away from the end, or how far from where it was left). The median such a switch belongs to is null |
 | `history_frames`, `history_pages` | with `history`: the frames the wheel turned on, and the pages of earlier cells that went in |
 | `history_moving_frames`, `history_stalled_frames`, `history_irregular_frames`, `history_held_frames` | with `history`: frames in which the view moved; in which the wheel turned and it did not; in which it moved by other than the step with nothing changed above the row read; in which something above changed and the row stayed put (the step taken back while the place was held). Reported, no limit: they tell the wheel's doing from the transcript's, and none counts as drift |
+| `history_pace_frames`, `history_pace_pages` | with `history`: the frames at 3,000 points a second, and the pages that went in meanwhile; `history_gap_frames` counts theirs |
+| `history_fast_gap_frames`, `history_sentinels`, `history_sentinel_ms_max` | with `history`, after that, at 600 points a frame: the frames with the top sentinel in view, the runs of them, and the longest run in ms, from its first frame to the first without (G3: at most 250 in a release build) |
 | `history_drift_at` | with `history`: the frame the drift came in, in words: the row, where it was in the view before and after, the view's top, the wheel's step, how far the row moved in the content. The probe's notes at that frame go to standard error |
 | `low_memory` | on the real host: whether it runs in low-memory mode (8 GB or less, as CI's runner) |
 
