@@ -448,7 +448,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 commitStaged()
             }
             // A kept screen is hidden by disabling it (L-04): shown again, it is where it
-            // was left, whatever laid it out meanwhile (7.8).
+            // was left, whatever laid it out meanwhile (7.8), following or not as it was:
+            // while hidden its samples change neither.
             .onChange(of: enabled) { _, shown in
                 if shown {
                     tracker.screenShown(following: model.follow.following)
@@ -544,8 +545,8 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     /// remembers the place read first (`beginRebase`): the rows where they are, or the end
     /// while the view follows it.
     private func commitStaged() {
-        guard tracker.stageWaits, tracker.rebase == nil, !tracker.jumping,
-            tracker.followTarget == nil
+        guard tracker.stageWaits, tracker.rebase == nil, tracker.hiddenAt == nil,
+            !tracker.jumping, tracker.followTarget == nil
         else { return }
         tracker.stageWaits = false
         tracker.beginRebase(following: model.follow.following)
@@ -566,6 +567,16 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
         probe?.measured(sample, in: ObjectIdentifier(model))
+        if tracker.hiddenAt != nil {
+            // A kept screen, hidden: nobody reads or scrolls it, yet the stack may lay it
+            // out anew meanwhile and the content change under the view. That is no scroll
+            // and no growth: it neither stops nor resumes following, and nothing moves the
+            // view; shown again, it goes back where it was left.
+            tracker.sampledViewport = sample.viewHeight
+            model.sampled(sample, rebased: true)
+            probe?.traced(sample, placed: false, following: model.follow.following, rebased: true)
+            return
+        }
         if tracker.rebase != nil {
             // The tracker holds the place read (the end, while following); the follow
             // machine takes the geometry and nothing else: no scroll, no growth, no glide.

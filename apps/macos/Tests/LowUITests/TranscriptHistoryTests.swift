@@ -38,9 +38,12 @@ struct ScrollTrackerRebaseTests {
 
     /// A tracker with an AppKit scroll view in no window over a document 200,000 high, its
     /// view's top at 3,000, a column 100,000 high, and rows 4, 5 and 6 laid out 84 above
-    /// the view's top edge, 6 below it and 216 below it.
+    /// the view's top edge, 6 below it and 216 below it. Its rebases last until a test ends
+    /// them: a loaded runner's sleeps outlast the quiet time (`ends` tests the timers).
     func tracker() -> ScrollTracker {
         let tracker = ScrollTracker()
+        tracker.rebaseQuiet = .seconds(60)
+        tracker.rebaseLongest = .seconds(60)
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         held.views.append(scrollView)
         scrollView.documentView = Flipped(
@@ -271,6 +274,26 @@ struct ScrollTrackerRebaseTests {
         #expect(offset(t) == 3260.5)
     }
 
+    @Test("hidden, the rows read are kept where they were in the view as the stack moves them")
+    func heldWhileHidden() async throws {
+        let t = tracker()
+        t.screenHidden()
+        // Rows above them estimated again: the rows read move 1,485 up the column.
+        t.rowMoved(5, top: top(6) - 1485)
+        #expect(offset(t) == 1515)
+        t.rowMoved(4, top: top(-84) - 1485)
+        t.rowMoved(6, top: top(216) - 1485)
+        #expect(offset(t) == 1515)
+        // A row it does not remember moves nothing.
+        t.rowMoved(9, top: 40)
+        #expect(offset(t) == 1515)
+        // Shown again: already where it was left; nothing moves.
+        t.screenShown(following: false)
+        try await later()
+        #expect(offset(t) == 1515)
+        #expect(ScrollTracker.view(top: t.tops[5]!, live: offset(t), inset: 0) == 6)
+    }
+
     @Test("shown again with no row it remembers laid out: the view's top where it was")
     func shownAgainNoRow() async throws {
         let t = tracker()
@@ -297,6 +320,8 @@ struct ScrollTrackerRebaseTests {
     func ends() async throws {
         #expect(ScrollTracker.rebaseQuietTime == .milliseconds(120))
         let t = tracker()
+        t.rebaseQuiet = ScrollTracker.rebaseQuietTime
+        t.rebaseLongest = ScrollTracker.rebaseLongestTime
         // Nothing moves: it ends after the quiet time, and the next sample is rebased.
         t.beginRebase(following: false)
         #expect(t.rebase != nil && !t.rebasedNext)
@@ -306,12 +331,12 @@ struct ScrollTrackerRebaseTests {
 
         // Each move starts the quiet time again.
         t.rebasedNext = false
-        t.rebaseQuiet = .seconds(1)
+        t.rebaseQuiet = .seconds(3)
         t.beginRebase(following: false)
         t.rowMoved(5, top: top(6) + 4000)
         try await Task.sleep(for: .milliseconds(100))
         #expect(t.rebase?.moves == 1)
-        try await Task.sleep(for: .milliseconds(1500))
+        try await Task.sleep(for: .seconds(4))
         #expect(t.rebase == nil && t.rebasedNext)
 
         // One that keeps moving ends at its longest; its timers end no later one.

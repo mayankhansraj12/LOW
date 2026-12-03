@@ -161,7 +161,8 @@ extension ScrollTracker {
     }
 
     /// The screen was hidden (another session shown): where it is now is where it comes
-    /// back to. A rebase under way stops.
+    /// back to. A rebase under way stops; until it is shown, its samples move nothing and
+    /// change no following (`TranscriptScroller.measured`).
     func screenHidden() {
         cancelRebase()
         hiddenAt = currentPlace()
@@ -214,6 +215,10 @@ extension ScrollTracker {
     func rowMoved(_ id: Int, top: CGFloat) {
         tops[id] = top
         shown.insert(id)
+        if let hidden = hiddenAt, hidden.tops[id] != nil {
+            holdHidden(hidden)
+            return
+        }
         guard let rebase, !rebase.end, rebase.place.tops[id] != nil else { return }
         if rebase.first {
             holdLater()
@@ -246,6 +251,31 @@ extension ScrollTracker {
         }
     }
 
+    /// The row `place` is held by now: its anchor while laid out, else the row it remembers
+    /// laid out nearest it; nil with none laid out.
+    func heldRow(_ place: Place) -> Int? {
+        let laidOut = place.tops.keys.filter { shown.contains($0) && tops[$0] != nil }
+        if let anchor = place.anchor, laidOut.contains(anchor) { return anchor }
+        guard let at = place.anchor.flatMap({ place.views[$0] }) else { return nil }
+        return laidOut.min { a, b in
+            (abs(place.views[a]! - at), a) < (abs(place.views[b]! - at), b)
+        }
+    }
+
+    /// While the screen is hidden, the stack may lay it out anew and move the rows read
+    /// (rows above them estimated again): they are kept where they were in the view, so
+    /// they stay laid out and nothing seen has moved when it is shown. Nobody scrolls a
+    /// hidden screen, so where they were is where they go.
+    private func holdHidden(_ hidden: Place) {
+        guard let live = liveOffset, let row = heldRow(hidden), let top = tops[row] else {
+            return
+        }
+        let target = hidden.offsetToShow(row, top: top)
+        guard abs(target - live) > ScrollSample.epsilon else { return }
+        note("hidden: row \(row)'s top at \(top) in the column: the view's top \(live) → \(target)")
+        place(at: target)
+    }
+
     /// Moves the view with the rows read: by the anchor while it is laid out, else by the
     /// remembered row laid out nearest it. True when it moved the view.
     @discardableResult func hold() -> Bool {
@@ -256,17 +286,7 @@ extension ScrollTracker {
             finishRebase()
             return false
         }
-        let laidOut = place.tops.keys.filter { shown.contains($0) && tops[$0] != nil }
-        let row: Int? =
-            if let anchor = place.anchor, laidOut.contains(anchor) {
-                anchor
-            } else if let at = place.anchor.flatMap({ place.views[$0] }) {
-                laidOut.min { a, b in
-                    (abs(place.views[a]! - at), a) < (abs(place.views[b]! - at), b)
-                }
-            } else {
-                nil
-            }
+        let row = heldRow(place)
         // How far that row moved in the content since the place was taken.
         let moved = row.map { Double(tops[$0]! - place.tops[$0]!) }
         if rebase.first {
