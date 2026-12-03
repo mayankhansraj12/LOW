@@ -37,3 +37,5 @@ image.workspace = true
 [dev-dependencies]
 # The settings area's tests build Settings' load as JSON, as the host sends it.
 serde_json.workspace = true
+# `low_view::fixtures::long_session` for the long-history scroll tests (tests/scroll.rs).
+low-view = { workspace = true, features = ["fixtures"] }
