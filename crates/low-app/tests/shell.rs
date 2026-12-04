@@ -220,8 +220,10 @@ fn harness(shell: Shell) -> Harness<'static, Shell> {
 }
 
 /// Draw frames until `ready` holds (the host and the sessions answer on other threads).
+/// It returns as soon as `ready` holds; the bound is for a loaded CI runner, where the
+/// host's answer took longer than ten seconds once (a rewind's toasts on macOS).
 fn wait(h: &mut Harness<'_, Shell>, what: &str, ready: impl Fn(&Harness<'_, Shell>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         h.run();
         if ready(h) {
@@ -916,7 +918,7 @@ fn a_theme_change_cross_fades_the_window() {
         SettingsSection::Appearance,
     )));
     let mut h = sixty(shell);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !h.state().model().settings.loaded {
         h.step();
         assert!(Instant::now() < deadline, "Settings never loaded");
