@@ -714,9 +714,13 @@ async fn one_batch(name: &str, watched: bool) -> Vec<Vec<String>> {
     handle.send(Op::Shutdown);
     handle.closed().await;
 
+    // The folder as JSON writes it too: on Windows its backslashes are doubled there.
+    let folder = dir.display().to_string();
+    let in_json = serde_json::Value::String(folder.clone()).to_string();
     let mut names: Vec<(String, String)> = vec![
         (snap.session.id.0.clone(), "<parent>".into()),
-        (dir.display().to_string(), "<dir>".into()),
+        (in_json.trim_matches('"').to_string(), "<dir>".into()),
+        (folder, "<dir>".into()),
     ];
     for call in ["t1", "t2"] {
         let id = node(&seen, call).session.expect("it started").0;
