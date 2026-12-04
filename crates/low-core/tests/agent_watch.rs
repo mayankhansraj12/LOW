@@ -540,7 +540,15 @@ async fn a_queued_child_is_not_started_and_none_is_live_once_the_batch_ends() {
     let (_snap, mut rx) = handle.attach().await.unwrap();
     handle.send(Op::user("Ask both"));
     let mut seen = Vec::new();
-    until(&handle, &mut rx, &mut seen, false, |_| one.paused()).await;
+    // The first streams; the nodes may be announced a moment after.
+    let announced = |seen: &[Event], call: &str| {
+        seen.iter()
+            .any(|e| matches!(e, Event::Agent(n) if n.call == call))
+    };
+    until(&handle, &mut rx, &mut seen, false, |s| {
+        one.paused() && announced(s, "t1") && announced(s, "t2")
+    })
+    .await;
 
     // The second waits for the first's slot: no engine, no log.
     let queued = node(&seen, "t2");
