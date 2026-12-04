@@ -9,7 +9,8 @@
 //!   until it is shown or the window draws for another reason.
 
 use low_core::engine::EngineHandle;
-use low_types::{AppEvent, Event, OpenSession, ProjectId, SessionId, Snapshot};
+use low_types::{AppEvent, Event, OpenSession, ProjectId, SessionId};
+use low_view::AppState;
 use low_view::app::AppAction;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -50,14 +51,15 @@ impl Waker {
     }
 }
 
-/// A session that finished opening, with what its view needs.
+/// A session that finished opening, with what its view needs: its state already built
+/// from the snapshot, off the UI thread.
 pub struct OpenedView {
     pub request: OpenSession,
     pub id: SessionId,
     pub project: ProjectId,
     pub model: String,
     pub engine: EngineHandle,
-    pub snapshot: Snapshot,
+    pub state: AppState,
     pub events: UnboundedReceiver<Event>,
 }
 

@@ -158,8 +158,8 @@ struct WorkspaceDetail: View {
     }
 }
 
-/// The screens of the sessions shown last (L-04, ui-spec 10.2): the store keeps three
-/// session models (one in low-memory mode), and their screens stay in the tree, so going
+/// The screens of the sessions shown last (L-04, ui-spec 10.2): the store keeps five
+/// session models (one in low-memory mode), parked while another is shown, and their screens stay in the tree, so going
 /// back to one shows it as it was left, its rows made and its scroll where it was. Only
 /// the shown one is drawn, hit-tested, enabled and read by assistive technology; the
 /// others are hidden, disabled (no focus, no key equivalents) and left out of the

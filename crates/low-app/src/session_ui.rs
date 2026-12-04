@@ -183,10 +183,21 @@ pub enum SessionRequest {
 }
 
 impl SessionUi {
+    /// The view of a session from its snapshot, replayed here. The app's shell builds the
+    /// state off the UI thread instead ([`SessionUi::with_state`]).
     pub fn new(snapshot: &Snapshot, sink: Box<dyn OpSink>, opts: GuiOptions) -> Self {
+        let state = AppState::new(snapshot, opts.prefs.show_thinking);
+        Self::with_state(state, sink, opts)
+    }
+
+    /// The view of a session whose state is already built: the shell replays a long
+    /// session's snapshot on the runtime, so opening it does not stall the window
+    /// (`effects.rs`, `OpenedView`).
+    pub fn with_state(state: AppState, sink: Box<dyn OpSink>, opts: GuiOptions) -> Self {
         let said = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let files = ProjectFiles::new(&state.session.cwd);
         Self {
-            state: AppState::new(snapshot, opts.prefs.show_thinking),
+            state,
             sink: Box::new(Noting {
                 inner: sink,
                 said: said.clone(),
@@ -200,7 +211,7 @@ impl SessionUi {
             prefs: opts.prefs,
             prefs_file: opts.prefs_file,
             auto_allowed: opts.auto_allowed,
-            files: ProjectFiles::new(&snapshot.session.cwd),
+            files,
             want_files: false,
             embedded: false,
             transcript: Transcript::new(),
@@ -1031,10 +1042,9 @@ impl SessionUi {
         &self.transcript
     }
 
-    /// Show `cells` more of the session's earlier cells than the transcript's window
-    /// holds (a page is what "Show 100 earlier messages" adds).
-    pub fn show_earlier(&mut self, cells: usize) {
-        self.transcript.show_earlier(cells);
+    /// The transcript, to scroll it as the self-test's `history` case does.
+    pub fn transcript_mut(&mut self) -> &mut Transcript {
+        &mut self.transcript
     }
 
     /// The composer's draft.

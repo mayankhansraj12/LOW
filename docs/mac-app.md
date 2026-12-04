@@ -431,21 +431,48 @@ terminal view and a jump from the top of a long transcript, runs the cases asked
 `--case` ([app-perf.md](app-perf.md#the-self-test-cases-both-apps)), and prints one line
 of JSON. It exits 0 when nothing happened while idle or in the terminal view, the answer
 arrived (at least two cells), the jump landed at the end without the pill, every case
-passed and the switches were within their limits; 1 otherwise, with a `problem` field
-saying why.
+passed, and the switches and the history's counts were within their limits; 1 otherwise,
+with a `problem` field saying why. Times are held to their limits in a release build only:
+a build for debugging, or a bundle whose helper is one (`LOW_SELF_TEST_DEBUG=1`, as CI sets),
+reports `"debug":true` and is held to the counts.
 
 ```sh
 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # on FakeHost: no Rust, no files
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # on the bundled host (see below)
+dist/LOW.app/Contents/MacOS/LOW --self-test --case switch --case history   # switching, history
 ```
 
 `--case` takes `workspace`, `terminal`, `models`, `settings`, `usage`, `background`,
-`settle`, `review`, `launch`, `attach`, `attach_drop`, `agents`, `switch` or `all`.
-`--demo --case all` leaves out `switch`, which needs the real host's saved sessions.
+`settle`, `review`, `launch`, `attach`, `attach_drop`, `agents`, `switch`, `history` or
+`all`. `--demo --case all` leaves out `switch` and `history`, which need the real host's
+saved sessions.
 
-The line holds the fields both apps report (`ui`, `ok`, `first_frame_ms`, `memory_mb`,
-`launch_ms`, `launch_live`, `switch_ms`, `switch_back_ms`, `cases` and `problem`,
-described in app-perf.md), then the Mac app's own:
+- `switch` saves four sessions in the test's project, the biggest shaped like R5K (715
+  turns, 5,005 cells), and shows each in turn three times round, as a click in the sidebar
+  does; from the second round each is kept (five are kept, parked while another is on
+  screen; the case keeps five also where the app would keep one, with 8 GB or less). Then it
+  scrolls the long one up by the wheel, leaves it, and shows it again: it must come back
+  within 1 point, by the rows laid out both times, else by the scroll view's offset. `LOW_SELF_TEST_SESSIONS` may name
+  a folder of session logs to measure too (the five biggest, copied in), and with
+  `LOW_SELF_TEST_SWITCH_LOG=1` each switch's numbers go to standard error.
+- `history` saves another session of 5,005 cells, shows it at its end, and turns the wheel
+  towards the top on every frame until its first cell is at the top: for 15 seconds at
+  G2's 3,000 points a second (no frame may show the first cell held while earlier ones
+  exist), then 600 points a frame, faster than the pages are fetched ahead for, where the
+  top sentinel shows and each wait for a page is measured (G3). The transcript fetches
+  earlier pages by itself on the way. The wheel turns on the
+  scroll view the transcript's own view found (`TranscriptProbe.scrollView(of:)`), and the
+  window is laid out after each turn and before each measurement, so a window that does not
+  draw (CI's) scrolls as one that does. Then "Jump to latest", and
+  the screen is held still.
+
+CI runs both on its bundle (`cargo xtask bundle-mac --sign -`) after the demo self-test,
+with `LOW_SELF_TEST_DEBUG=1` ([app-perf.md](app-perf.md#the-self-test-cases-both-apps)).
+
+The line holds the fields both apps report (`ui`, `ok`, `debug`, `first_frame_ms`,
+`memory_mb`, `launch_ms`, `launch_live`, `switch_ms`, `switch_back_ms`, `switch_cold_ms`,
+`switch_kept_ms`, the `history_` fields, `cases` and `problem`, described in app-perf.md),
+then the Mac app's own:
 
 | Field | Meaning |
 |---|---|
@@ -462,7 +489,16 @@ described in app-perf.md), then the Mac app's own:
 | `term_idle_updates_2s` | host event batches applied in two idle seconds with the session in the terminal view. Must be 0. |
 | `term_idle_events` | the kinds of those batches' events, if any |
 | `jump_distance`, `jump_pill` | "Jump to latest" from the top of 400 rows of mixed height: how far from the end the view landed (at most 1) and whether the pill stayed (it must not) |
-| `switch_reparsed` | with `switch`: sessions whose transcript was parsed again on a switch back. Must be 0. |
+| `switch_reparsed` | with `switch`: messages whose markdown a switch back to a kept session cut into segments again. Must be 0. |
+| `switch_kept_moved_pt` | with `switch`: how far the long session, left scrolled up, moved when it was shown again: the most any row laid out both times moved in the view, else how far the scroll view's offset moved. At most 1. |
+| `switch_kept_at` | with `switch`: where the long session was left and where it came back, in words (the offset and the rows laid out) |
+| `switch_not_shown` | with `switch`: the switches no frame showed within the watch (up to 8 seconds), by session and whether it was kept, with why the first was not (its last row not laid out, the view away from the end, or how far from where it was left). The median such a switch belongs to is null |
+| `history_frames`, `history_pages` | with `history`: the frames the wheel turned on, and the pages of earlier cells that went in |
+| `history_moving_frames`, `history_stalled_frames`, `history_irregular_frames`, `history_held_frames` | with `history`: frames in which the view moved; in which the wheel turned and it did not; in which it moved by other than the step with nothing changed above the row read; in which something above changed and the row stayed put (the step taken back while the place was held). Reported, no limit: they tell the wheel's doing from the transcript's, and none counts as drift |
+| `history_pace_frames`, `history_pace_pages` | with `history`: the frames at 3,000 points a second, and the pages that went in meanwhile; `history_gap_frames` counts theirs |
+| `history_fast_gap_frames`, `history_sentinels`, `history_sentinel_ms_max` | with `history`, after that, at 600 points a frame: the frames with the top sentinel in view, the runs of them, and the longest run in ms, from its first frame to the first without (G3: at most 250 in a release build) |
+| `history_drift_at`, `history_estimate_drift_at` | with `history`: the frame the drift came in, in words: the row, where it was in the view before and after, the view's top, the wheel's step, how far the row moved in the content, and whether a page was going in. The first is for `history_drift_pt` (a page or a piece going in, or its hold running), the second for `history_estimate_drift_pt` (no page going in: the lazy stack's own estimates). The probe's notes at those frames go to standard error |
+| `low_memory` | on the real host: whether it runs in low-memory mode (8 GB or less, as CI's runner) |
 
 The host's fields are `null` with `--demo`. Against the real host the test makes its own
 `LOW_HOME` in the temporary folder (a config whose default model is the mock, a project
@@ -541,9 +577,10 @@ of the Apple Developer Program.
   `scripts/swift.sh format lint --strict -r Sources Tests Package.swift`; `cargo build -p
   low`; the Swift integration tests against that `low`
   (`LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration`);
-  `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist` and the demo
-  self-test of the bundle, whose JSON goes into the job summary. The xtask unit tests run
-  with the rest of the workspace.
+  `cargo xtask bundle-mac --sign -`; then `plutil -lint` on its `Info.plist`, the demo
+  self-test of the bundle, and the `switch` and `history` cases on the bundled host with
+  `LOW_SELF_TEST_DEBUG=1` (counts held, times reported), whose JSON goes into the job
+  summary. The xtask unit tests run with the rest of the workspace.
 - **Release** (`.github/workflows/release.yml`, job `macos-app`, on `macos-26`): both Rust
   targets; then, when the repository has the `MACOS_CERTIFICATE_P12` secret (the
   Developer ID Application certificate as a base64 `.p12`) and

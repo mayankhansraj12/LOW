@@ -36,12 +36,15 @@ struct LaunchOptions: Sendable {
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
     static let selfTestCaseNames = [
         "workspace", "terminal", "models", "settings", "usage", "background", "settle",
-        "review", "launch", "attach", "attach_drop", "agents", "switch",
+        "review", "launch", "attach", "attach_drop", "agents", "switch", "history",
     ]
+    /// The cases that save sessions for the real host to list: `--demo --case all` leaves
+    /// them out, and only naming them runs them there.
+    static let savingCases = ["switch", "history"]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
         var o = LaunchOptions()
-        var switchNamed = false
+        var named: Set<String> = []
         var args = arguments.dropFirst().makeIterator()
         while let arg = args.next() {
             switch arg {
@@ -67,7 +70,7 @@ struct LaunchOptions: Sendable {
                     o.problem = "--case needs one of \(names)"
                     break
                 }
-                if value == "switch" { switchNamed = true }
+                named.insert(value)
                 let wanted = value == "all" ? selfTestCaseNames : [value]
                 o.selfTestCases = selfTestCaseNames.filter {
                     o.selfTestCases.contains($0) || wanted.contains($0)
@@ -85,9 +88,11 @@ struct LaunchOptions: Sendable {
             default: o.problem = "unknown argument \(arg)"
             }
         }
-        // `switch` saves sessions for the real host to list: `all` on FakeHost leaves it
-        // out, and only naming it runs it there.
-        if o.demo && !switchNamed { o.selfTestCases.removeAll { $0 == "switch" } }
+        // `switch` and `history` save sessions for the real host to list: `all` on FakeHost
+        // leaves them out, and only naming one runs it there.
+        if o.demo {
+            o.selfTestCases.removeAll { savingCases.contains($0) && !named.contains($0) }
+        }
         return o
     }
 
@@ -105,7 +110,7 @@ struct LaunchOptions: Sendable {
                         at full size, DIR scaled to 900 px) and exit
           --case        with --self-test: also hold a screen still and count host updates
                         (workspace, terminal, models, settings, usage, background, settle,
-                        review, launch, attach, attach_drop, agents, switch, or all;
+                        review, launch, attach, attach_drop, agents, switch, history, or all;
                         repeatable)
         """
 }

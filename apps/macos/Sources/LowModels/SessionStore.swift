@@ -3,12 +3,14 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The session models the app keeps (ui-spec 7.8, 10.2): the one on screen, attached, and
-/// the most recent others, detached but kept with their cells so going back is instant (it
-/// attaches again for the latest state). Three are kept, one in low-memory mode.
+/// The session models the app keeps (ui-spec 7.8, 10.2): the one on screen, and the most
+/// recent others, attached but parked (`session.visible` false) with their cells, so going
+/// back to one shows it as it was left and resets nothing: the host sends one update with
+/// what changed meanwhile. Five are kept, one in low-memory mode, where a session left is
+/// detached.
 ///
-/// Showing a session is `session.open` (resume) unless the host already has it open, then
-/// `session.attach`; leaving it is `session.detach`, and its engine keeps running.
+/// Showing a session that is not kept is `session.open` (resume) unless the host already has
+/// it open, then `session.attach`. Its engine keeps running when it is left.
 @MainActor @Observable public final class SessionStore: AppPart {
     public private(set) var models: [SessionID: SessionModel] = [:]
     /// Most recently shown last.
@@ -25,6 +27,9 @@ import Observation
     /// Called with a model that leaves the screen or memory: the shell keeps its draft.
     @ObservationIgnored public var willLeave: (@MainActor (SessionModel) -> Void)?
     @ObservationIgnored private var keepOverride: Int?
+    /// The park or detach of each session left, while it is on its way: showing the session
+    /// again waits for it, so the host sees them in order.
+    @ObservationIgnored private var leaves: [SessionID: Task<Void, Never>] = [:]
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
 
@@ -33,9 +38,20 @@ import Observation
         self.env = env
     }
 
-    /// How many session models to keep: 3, or 1 in low-memory mode (10.3).
+    /// `[limits] kept_sessions` and `[low_memory] kept_sessions` of the token file (LowUI's
+    /// tokens, which this package cannot see; a test keeps them equal to tokens.toml).
+    public static let keptSessions = 5
+    public static let keptSessionsLowMemory = 1
+    /// The most cells an attach asks for to keep what a model held (the host's page limit
+    /// is 500; an attach takes more).
+    public static let attachMost = 1000
+
+    /// How many session models to keep: five, or one in low-memory mode (10.3).
     public var keep: Int {
-        get { keepOverride ?? (env.info.lowMemory ? 1 : 3) }
+        get {
+            keepOverride
+                ?? (env.info.lowMemory ? Self.keptSessionsLowMemory : Self.keptSessions)
+        }
         set { keepOverride = max(1, newValue) }
     }
 
@@ -48,30 +64,48 @@ import Observation
         opened.insert(id)
     }
 
-    /// Open (resume) the session if the host does not have it open, and attach to it.
+    /// Show a session. Its model is made first, so a session not kept shows its own screen
+    /// (skeletons) at once. A kept one that is parked is shown again with
+    /// `session.visible` true and nothing else; when the host no longer has its view
+    /// (`not_attached`, `unknown_session`), and for any session not attached, the session is
+    /// opened (resumed) if the host does not have it open, and attached with enough cells
+    /// to keep what the model holds (`min(max(window, held), 1000)`).
     public func show(_ id: SessionID, project: ProjectID) async throws -> SessionModel {
-        try await open(id, project: project)
-        let model: SessionModel
-        if let existing = models[id] {
-            model = existing
-        } else {
-            model = SessionModel(id: id, client: client, env: env)
-            models[id] = model
-            didMake?(model)
-        }
+        let model = models[id] ?? make(id)
         recent.removeAll { $0 == id }
         recent.append(id)
-        if model.attachState != .attached {
+        if let leaving = leaves.removeValue(forKey: id) { await leaving.value }
+        if model.isParked, model.attachState == .attached {
             do {
-                try await model.attach()
+                try await model.unpark()
+            } catch let error as LowError where error.kind == .unknownSession {
+                opened.remove(id)
+            } catch {
+                // `not_attached`: its parked view stopped itself. Attached again below.
+            }
+        }
+        if model.attachState != .attached {
+            model.showing()
+            let window = min(
+                max(env.info.window, model.transcript.cells.count), Self.attachMost)
+            try await open(id, project: project)
+            do {
+                try await model.attach(window: window)
             } catch let error as LowError where error.kind == .unknownSession {
                 // The host no longer has it open (it restarted, or closed it): resume it.
                 opened.remove(id)
                 try await open(id, project: project)
-                try await model.attach()
+                try await model.attach(window: window)
             }
         }
         await evict(keeping: id)
+        return model
+    }
+
+    private func make(_ id: SessionID) -> SessionModel {
+        let model = SessionModel(id: id, client: client, env: env)
+        models[id] = model
+        didMake?(model)
         return model
     }
 
@@ -87,21 +121,39 @@ import Observation
             recent.removeAll { $0 == old }
             if let model = models.removeValue(forKey: old) {
                 willLeave?(model)
+                await leaves.removeValue(forKey: old)?.value
                 await model.detach()
             }
         }
     }
 
-    /// The session left the screen: stop its updates, keep its model.
+    /// The session left the screen, and its model is kept: parked, or detached when only
+    /// one is kept (low-memory mode). Left at its end, its transcript is cut back to the
+    /// attach window.
     public func leave(_ id: SessionID) async {
-        guard let model = models[id] else { return }
+        await leaving(id)?.value
+    }
+
+    /// `leave` starts: the model is parked (or detached) at once, and the task sends the
+    /// request, so the caller need not wait for the host.
+    @discardableResult public func leaving(_ id: SessionID) -> Task<Void, Never>? {
+        guard let model = models[id] else { return nil }
         willLeave?(model)
-        await model.detach()
+        let task: Task<Void, Never>?
+        if keep > 1 {
+            task = model.parking()
+        } else {
+            model.transcript.left(window: env.info.window)
+            task = model.detaching()
+        }
+        if let task { leaves[id] = task }
+        return task
     }
 
     /// Close the session in the host and forget its model: a draft left behind (a new
     /// session with nothing said in it).
     public func close(_ id: SessionID) async {
+        await leaves.removeValue(forKey: id)?.value
         if let model = models.removeValue(forKey: id) {
             willLeave?(model)
             await model.detach()
@@ -155,6 +207,7 @@ import Observation
         case .app(.sessionClosed(let id)):
             opened.remove(id)
             openModels[id] = nil
+            leaves[id] = nil
             if let model = models.removeValue(forKey: id) { willLeave?(model) }
             recent.removeAll { $0 == id }
         default:

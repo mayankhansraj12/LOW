@@ -137,9 +137,13 @@ whole message. The host answers anything it does not know with `bad_params` or
 2. **Projects and sessions.** `projects.list`, then `sessions.list` per project, fill the
    sidebar. `app.event` keeps it current: status dots, titles, "re-list this project".
 3. **Showing a session.** `session.open` (resume a saved one, or start a new one), then
-   `session.attach`, then `session.seen`. Leaving it: `session.detach`; its engine keeps
-   running and its status keeps arriving as `app.event`. The app keeps the three most recent
-   session models so going back is instant (it attaches again for the latest state).
+   `session.attach`, then `session.seen`. Leaving it: the app parks a session it keeps
+   (`session.visible {visible:false}`) and detaches one it does not (`session.detach`);
+   either way its engine keeps running and its status keeps arriving as `app.event`. The
+   app keeps the five most recent sessions (one in low-memory mode), so going back is
+   instant: `session.visible {visible:true}` shows it again as it was left, and one update
+   brings what changed meanwhile, when anything did. A session that was detached is
+   attached again.
    A new session is a draft: the host writes and lists nothing of it until its first
    message, `!command` or turn, so `sessions.list` leaves it out until then (the app keeps
    its own transient row). An app that leaves a draft closes it (`session.close`), and
@@ -183,6 +187,7 @@ Timeouts are 10 s unless noted. A host that does not implement a method answers
 | `session.close` | `{id}` | `{}` |
 | `session.attach` | `{id, window}` | `SessionState` |
 | `session.detach` | `{id}` | `{}` |
+| `session.visible` | `{id, visible}` | `{}` |
 | `session.cells` | `{id, before, limit}` | `{cells}` |
 | `session.cell_text` | `{id, index}` | `{text}` |
 | `session.send` | `{id, text, images?, files?}` | `{action, arg?}` |
@@ -417,6 +422,21 @@ not open is not an error. Sends `session_closed` and `sessions_changed`.
 
 **`session.detach`** `{"id":…}` → `{}`. Updates stop; the engine keeps running. Detaching a
 session that is not attached is not an error.
+
+**`session.visible`** `{"id":…, "visible":false}` → `{}`. Parks an attached session that the
+app keeps while another is on screen, or shows it again (`true`). A parked session stays
+attached and keeps its view: the host folds its events in as it does while the window is
+hidden (section 5, item 5) and sends it no `session.update`; `session.cells` and
+`session.cell_text` still answer, and the cells fetched before or during a park stay held.
+No update for the session follows the reply to a park. Shown again, one update with what
+changed while it was parked follows the reply, with the next `seq`, when anything changed:
+no update means nothing did. A park sets the session as not viewed, so its engine may
+hibernate; showing it wakes it. Parking again does not push back when a parked view stops: a
+view parked for longer than the host keeps an idle engine (10 minutes; 3 in low-memory mode)
+is dropped, and `session.visible` and `session.cells` then answer `not_attached`: the app
+attaches again. `session.attach` replaces a parked view with a shown one. A session's
+requests are answered in the order sent, so a park and a show never cross. Errors:
+`not_attached`.
 
 **`session.cells`** `{"id":…, "before":7, "limit":100}` → `{"cells":[Cell]}`: the cells
 with an index below `before`, at most `limit`, ascending. Fewer than `limit` (and the first
@@ -1442,9 +1462,15 @@ the one place outside the engine's types where the protocol writes `null`.
 ### 9.8 Windows and paging
 
 The client attaches with a window (200 cells; 100 in low-memory mode) and holds a
-contiguous run of cells ending at the newest. "Show earlier" calls `session.cells` with
-`before` set to the first index held. A `truncate` below the first index held empties the
-client's cells; the next cells arrive as `put`s.
+contiguous run of cells ending at the newest. It fetches earlier cells by itself, with
+`session.cells` and `before` set to the first index held, while the reader is still some
+way from the first cell held (150 cells; 75 in low-memory mode): pages of 200 (100), and of
+500 while the reader waits at the top. There is no "Show earlier" control. The client may
+drop cells from the front of its run at any time, for instance when a session is left at
+its end: the host is not told, the patches of cells no longer held are ignored, and fetching
+them again makes them held. A `truncate` below the first index held empties the client's
+cells; the next cells arrive as `put`s. A session the client keeps but does not show is
+parked (`session.visible`), not detached, so the cells it holds and the place read survive.
 
 ### 9.9 How often the host sends
 
@@ -1455,6 +1481,8 @@ client's cells; the next cells arrive as `put`s.
   the latest state once rather than a backlog.
 - Sessions that are not attached cost the client nothing: only their status, as
   `app.event`, at most 4 changes a second.
+- A parked session (`session.visible {visible:false}`) is sent no update, as every session
+  is while the window is hidden; shown again, it gets one update with the net change.
 - Nothing is sent per second; the app counts elapsed time from `phase_since_ms`.
 
 ### 9.10 Sub-agents
@@ -1925,7 +1953,7 @@ may come out of order (`errors.jsonl` shows it).
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention (the message as typed with its file in `attachments`, then the notice), tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
-| `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log with their summaries, a table, `/rewind` and a rewind that truncates and restores files |
+| `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log with their summaries, a table, `/rewind` and a rewind that truncates and restores files, then the session parked and shown again (`session.visible`) |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
@@ -2061,6 +2089,7 @@ The JSON is the contract; the type names differ a little per language.
 | `models.add_file`'s result | `ModelAdded` | `ModelAdded` |
 | the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
 | `{}` | `Empty` | `Empty` |
+| `session.visible`'s params | `SessionVisibleParams` (`ui.visible`'s are `VisibleParams`) | `SessionVisibleParams` |
 | a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |
 | a memory plan | `MemoryPlan` (from `low_types::overview`) | `MemoryParts` |
 | a session's problem, a remedy | `SessionProblem`, `MemoryRemedy` (from `low_types`) | `SessionProblem`, `MemoryRemedy` |

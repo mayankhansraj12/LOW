@@ -6,7 +6,8 @@
 //!   repaint once it is.
 //! - At most `limits.thumb_textures` (24) textures live at once, each at most
 //!   `limits.thumb_px` (512) on its long side; the least recently drawn goes first, and
-//!   [`Thumbs::retain`] drops those whose cells left the kept window.
+//!   [`Thumbs::retain`] drops those of messages whose rows' layouts left the transcript's
+//!   cache (`limits.layout_cache_rows`).
 //! - In low-memory mode there are none: [`Thumbs::texture`] answers `None` and decodes
 //!   nothing.
 //!
@@ -87,7 +88,8 @@ impl Thumbs {
         self.len() == 0
     }
 
-    /// Keep only the textures `keep` says are still on screen or in the kept window.
+    /// Keep only the textures `keep` says are still wanted: the transcript drops those of
+    /// messages whose layouts it no longer keeps.
     pub fn retain(&self, keep: impl Fn(&Path) -> bool) {
         let mut inner = self.inner.lock().unwrap();
         inner.textures.retain(|p, _| keep(p));

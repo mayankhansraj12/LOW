@@ -545,16 +545,16 @@ struct ShellViewTests {
         #expect(app.selection == "s1-fork")
     }
 
-    @Test("the last three sessions' screens stay in the tree; low-memory mode keeps one")
+    @Test("the last five sessions' screens stay in the tree; low-memory mode keeps one")
     func keptScreens() async throws {
         let api: ProjectID = "api"
-        let rows = (1...4).map { row(SessionID("s\($0)"), "Session \($0)", .idle) }
+        let rows = (1...6).map { row(SessionID("s\($0)"), "Session \($0)", .idle) }
         let app = await app(host([project(api, "api-server")], [api: rows]), now: Date())
-        for n in 1...4 { await app.select(SessionID("s\(n)")) }
-        #expect(KeptScreens.kept(app.sessions, shown: "s4") == ["s2", "s3", "s4"])
-        // Going back to a kept one keeps the three.
+        for n in 1...6 { await app.select(SessionID("s\(n)")) }
+        #expect(KeptScreens.kept(app.sessions, shown: "s6") == ["s2", "s3", "s4", "s5", "s6"])
+        // Going back to a kept one keeps the five.
         await app.select("s2")
-        #expect(KeptScreens.kept(app.sessions, shown: "s2") == ["s3", "s4", "s2"])
+        #expect(KeptScreens.kept(app.sessions, shown: "s2") == ["s3", "s4", "s5", "s6", "s2"])
         // Only the shown one is read by assistive technology: the outline has one screen.
         #expect(
             WorkspaceOutline.lines(app, keymap: keymap).filter { $0 == "session screen" }.count == 1

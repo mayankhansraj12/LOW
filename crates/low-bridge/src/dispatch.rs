@@ -52,7 +52,8 @@ use crate::wire::{
     self, AgentDetail, AgentQuery, AttachParams, CellList, CellRef, CellText, CellsQuery,
     CommandInfo, Empty, Envelope, ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams,
     HostPaths, KeyBinding, Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError,
-    SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
+    SendAction, SendParams, SendResult, SessionList, SessionOpened, SessionRow,
+    SessionVisibleParams, SessionsQuery,
 };
 use crate::{
     BridgeConfig, attach, changes, diagnostics, harness, jobs, local_ops, mcp, permissions,
@@ -669,6 +670,7 @@ impl Ctx {
                 self.out.clone(),
                 visible,
                 self.host.files(),
+                self.host.hibernate_after(),
             )
             .await
         {
@@ -694,6 +696,20 @@ impl Ctx {
             }
             None => unknown_session(&p.id),
         }
+    }
+
+    /// `session.visible`: park a session the app keeps, or show it again.
+    async fn set_visible(&self, p: &SessionVisibleParams) -> Reply {
+        let Some(queued) = self.views.set_shown(&p.id, p.visible).await else {
+            return not_attached(&p.id);
+        };
+        // Parked, nobody looks at it: it may hibernate once idle. Shown, someone does, and
+        // its model may pre-warm.
+        self.host.set_viewed(&p.id, p.visible);
+        if p.visible {
+            self.host.focus(&p.id);
+        }
+        Reply::empty().then(move || drop(queued))
     }
 
     async fn cells(&self, q: &CellsQuery) -> Reply {
@@ -974,6 +990,7 @@ fn lane_of(req: &Request) -> Option<SessionId> {
         R::SessionOpen(OpenSession::Resume { id, .. }) => id,
         R::SessionClose(p) | R::SessionDetach(p) | R::SessionSeen(p) | R::TermClose(p) => &p.id,
         R::SessionAttach(p) => &p.id,
+        R::SessionVisible(p) => &p.id,
         R::SessionCells(p) => &p.id,
         R::SessionCellText(p) => &p.id,
         R::SessionSend(p) => &p.id,
@@ -1018,6 +1035,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
             ctx.host.set_viewed(&p.id, false);
             Reply::empty()
         }
+        R::SessionVisible(p) => ctx.set_visible(p).await,
         R::SessionCells(q) => ctx.cells(q).await,
         R::SessionCellText(r) => ctx.cell_text(r).await,
         R::SessionSend(p) => ctx.send(p),
@@ -1227,6 +1245,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lane_of(&attach), Some(SessionId("s".into())));
+        // Parking and showing a session keep their order with its other requests.
+        let visible = Request::parse(
+            "session.visible",
+            Some(serde_json::json!({"id": "s", "visible": false})),
+        )
+        .unwrap();
+        assert_eq!(lane_of(&visible), Some(SessionId("s".into())));
         let diff = Request::parse(
             "session.diff",
             Some(serde_json::json!({"id": "s", "path": "a"})),

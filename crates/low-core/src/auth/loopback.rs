@@ -319,6 +319,27 @@ mod tests {
         format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")
     }
 
+    /// Whether this sign-in's page still answers on `port`: its start link redirects to
+    /// `authorize`. A refused connection does not; nor does a server of another test that
+    /// was given the same port number after this one closed, which knows nothing of the
+    /// start link (checking only that the port refuses was flaky when tests run at once).
+    async fn still_served(port: u16, start: &str, authorize: &str) -> bool {
+        let wait = Duration::from_millis(500);
+        let Ok(Ok(mut s)) =
+            tokio::time::timeout(wait, TcpStream::connect(("127.0.0.1", port))).await
+        else {
+            return false;
+        };
+        let path = start.trim_start_matches(&format!("http://127.0.0.1:{port}"));
+        if s.write_all(get(port, path).as_bytes()).await.is_err() {
+            return false;
+        }
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(wait, s.read_to_end(&mut out)).await;
+        let out = String::from_utf8_lossy(&out);
+        out.starts_with("HTTP/1.1 302") && out.contains(&format!("Location: {authorize}\r\n"))
+    }
+
     #[tokio::test]
     async fn it_listens_on_127_0_0_1_only_at_a_fixed_path() {
         let lb = Loopback::bind(None).await.unwrap();
@@ -397,13 +418,14 @@ mod tests {
         assert_eq!(cb.error, None);
         assert!(!format!("{cb:?}").contains("c-1"), "Debug hides the code");
         // One callback is consumed: the port is closed now.
-        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        assert!(!still_served(port, &start, "https://auth.example/authorize?x=1").await);
     }
 
     #[tokio::test]
     async fn cancel_and_timeout_close_the_port() {
         let lb = Loopback::bind(None).await.unwrap();
         let port = lb.port();
+        let start = lb.start_url();
         let cancel = CancellationToken::new();
         let c = cancel.clone();
         let waiting =
@@ -411,12 +433,17 @@ mod tests {
                 async move { lb.wait("x".into(), "s", &c, Duration::from_secs(30)).await },
             );
         tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            still_served(port, &start, "x").await,
+            "served while it waits"
+        );
         cancel.cancel();
         assert!(matches!(waiting.await.unwrap(), Err(LoginError::Cancelled)));
-        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        assert!(!still_served(port, &start, "x").await);
 
         let lb = Loopback::bind(None).await.unwrap();
         let port = lb.port();
+        let start = lb.start_url();
         let r = lb
             .wait(
                 "x".into(),
@@ -426,7 +453,7 @@ mod tests {
             )
             .await;
         assert!(matches!(r, Err(LoginError::Timeout)));
-        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        assert!(!still_served(port, &start, "x").await);
     }
 
     #[tokio::test]

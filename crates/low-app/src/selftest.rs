@@ -24,12 +24,19 @@
 //!   frames the follow glide and the working indicator draw between them
 //!   (`stream_redraws_per_s`, reported with no limit); `read_updates_per_s` counts the
 //!   frames that showed a new reading value, apart from the indicator's.
+//! - `history` opens a session of its own, puts the long session in its view
+//!   ([`Screens::history`]), scrolls it up [`HISTORY_STEP`] a frame as the wheel would
+//!   until its first cell is at the top, then jumps to the latest: the `history_` fields
+//!   (every cell is in the one scroll range, so no frame shows a gap; the drift is how far
+//!   the row at the top moved beyond the scroll asked for as rows above were first laid
+//!   out; the frames' times while scrolling).
 
 use crate::shell::Shell;
+use crate::ui::session::transcript::FrameStats;
 use crate::ui::theme;
 use egui::Context;
 use low_core::wiring::Target;
-use low_types::{AppEvent, JobId, JobSpec, Level, ProjectId, SessionId, UnfinishedJob};
+use low_types::{AppEvent, JobId, JobSpec, Level, ProjectId, SessionId, Snapshot, UnfinishedJob};
 use low_view::app::review::ReviewAction;
 use low_view::app::usage::UsageAction;
 use low_view::app::{
@@ -37,7 +44,7 @@ use low_view::app::{
     ViewMode,
 };
 use low_view::selftest::{Case, CaseReport, IDLE_WINDOW_SECS, REVIEW_MOVE, Report};
-use low_view::{CellKind, Phase};
+use low_view::{AppState, CellKind, Phase};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,6 +68,13 @@ pub const STALL_AFTER: Duration = Duration::from_secs(30);
 
 /// What the first session is asked.
 pub const MESSAGE: &str = "Show me what LOW can draw.";
+
+/// [`Case::History`]: the turns of the long session it scrolls, R10K
+/// (`low_view::fixtures::long_session(1430)`, 10,010 cells: the plan for seamless
+/// history, G4).
+pub const HISTORY_TURNS: usize = 1430;
+/// [`Case::History`]: how far each frame scrolls up, in points.
+pub const HISTORY_STEP: f32 = 600.0;
 
 /// What the scripted model answers, word by word.
 pub const REPLY: &str = "## What LOW draws\n\nA reply with **bold**, *italic*, `code` and a list:\n\n- one\n- two\n  - nested\n\n```rust\nfn main() {\n    println!(\"hello from the self-test\");\n}\n```\n\n> A quote, to finish.";
@@ -523,11 +537,17 @@ impl Driver {
         project: ProjectId,
         memory: Box<dyn Fn() -> Option<f64>>,
     ) -> Driver {
+        let mut screens = Screens::new(project);
+        // The long session is built only for the history case: 10,000 cells would weigh on
+        // every other case's memory.
+        if cases.contains(&Case::History) {
+            screens.history = Some(Arc::new(low_view::sample::long_session(HISTORY_TURNS)));
+        }
         Driver {
             process_start,
             renderer: renderer.to_string(),
             cases,
-            screens: Screens::new(project),
+            screens,
             memory,
             first_frame_ms: None,
             frames: 0,
@@ -589,6 +609,7 @@ impl Driver {
     ) {
         self.frames += 1;
         self.frame_ms.push(took.as_secs_f64() * 1000.0);
+        self.screens.frame_ms = took.as_secs_f64() * 1000.0;
         if self.first_frame_ms.is_none() {
             self.first_frame_ms = Some((now - self.process_start).as_secs_f64() * 1000.0);
         }
@@ -673,6 +694,9 @@ impl Driver {
                             let live = crate::ui::motion::Motion::last_live(ctx).count();
                             self.screens.launch_live = Some(live as u32);
                         }
+                        if case == Case::History {
+                            problem = self.screens.history_run.problem.clone();
+                        }
                         let mut report = CaseReport {
                             case: case.name().into(),
                             idle_2s: window.idle,
@@ -701,10 +725,12 @@ impl Driver {
                         ctx.request_repaint_after(SETTLE);
                     }
                     Some(false) => {
+                        // The history case scrolls a step a frame, for as many frames as
+                        // its session is long.
                         self.stage = Stage::Prepare {
                             case,
                             since,
-                            step: step + 1,
+                            step: step.saturating_add(1),
                         };
                         ctx.request_repaint();
                     }
@@ -832,6 +858,8 @@ impl Driver {
         let mut r = Report {
             ui: "egui".into(),
             ok: false,
+            // Times are held to their limits in release builds only.
+            debug: cfg!(debug_assertions),
             first_frame_ms: self.first_frame_ms.map(round1),
             memory_mb: self.memory_mb.map(round1),
             stream_redraws_per_s: self.stream.per_second().map(round1),
@@ -844,12 +872,28 @@ impl Driver {
             launch_live: Some(self.screens.launch_live.unwrap_or(0)),
             // Measured by `tests/switch.rs`, not by the self-test's window.
             switch_ms: None,
-            // The Mac keeps the last three session screens (L-04); egui keeps its own.
+            // The Mac keeps the last five session screens (L-04); egui keeps the views of
+            // its open sessions.
             switch_back_ms: None,
+            // Measured on the Mac; egui keeps the views of its open sessions.
+            switch_cold_ms: None,
+            switch_kept_ms: None,
+            history_cells: None,
+            history_drift_pt: None,
+            // egui holds every cell: a row's shift as rows above are laid out is its drift.
+            history_estimate_drift_pt: None,
+            history_gap_frames: None,
+            history_page_ms_p95: None,
+            history_hitch_ms: None,
+            // Markdown is laid out on the UI thread, a row at a time, near the view.
+            history_cuts_main: None,
+            // egui holds every cell from the start.
+            history_preload_ms: None,
             thumb_textures: self.screens.thumb_textures,
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };
+        self.screens.history_run.report(&mut r);
         if self.problem.is_none() {
             if r.stream_redraws_per_s.is_none() {
                 r.problem = Some("no frame was drawn while the reply streamed".into());
@@ -876,6 +920,7 @@ impl Driver {
             "layout_frames": self.layouts.frames,
             "read_frames": self.read.frames,
             "idle_causes": w.causes(),
+            "history_first_frame_ms": self.screens.history_run.first_frame_ms.map(round2),
         });
         if let (Some(map), serde_json::Value::Object(more)) = (v.as_object_mut(), extra) {
             map.extend(more);
@@ -905,6 +950,74 @@ pub struct Screens {
     /// took it.
     pub review_from: Option<f32>,
     pub review_moved: Option<f32>,
+    /// [`Case::History`]: the long session it puts in a view of its own. Without one the
+    /// case says so; the tests give a shorter one.
+    pub history: Option<Arc<Snapshot>>,
+    /// What [`Case::History`] did and measured.
+    pub history_run: HistoryRun,
+    /// How long the frame just drawn took to build, in milliseconds (the driver's).
+    pub frame_ms: f64,
+}
+
+/// What [`Case::History`] did and measured.
+#[derive(Clone, Debug, Default)]
+pub struct HistoryRun {
+    /// The session whose view holds the long session.
+    pub session: Option<SessionId>,
+    pub cells: usize,
+    /// The first frame that drew it, at its end.
+    pub first_frame_ms: Option<f64>,
+    /// The frames that scrolled, in milliseconds.
+    pub frame_ms: Vec<f64>,
+    /// The most the row at the top of the view moved beyond the scroll, in points.
+    pub drift_pt: f64,
+    /// The row at the top before the last scroll: its first cell, its top below the
+    /// view's.
+    pub top: Option<(usize, f32)>,
+    /// The first cell was at the top of the view, and the latest was asked for.
+    pub reached_top: bool,
+    pub problem: Option<String>,
+}
+
+impl HistoryRun {
+    /// The report's `history_` fields, once the case ran.
+    pub fn report(&self, r: &mut Report) {
+        if self.session.is_none() || self.problem.is_some() {
+            return;
+        }
+        r.history_cells = Some(self.cells as u32);
+        r.history_drift_pt = Some(round1(self.drift_pt));
+        // Every cell is in the one scroll range: the first one held is the session's
+        // first, and no frame shows a gap above it.
+        r.history_gap_frames = Some(0);
+        // A frame scrolls and lays out the rows it brings near the view: a page's time.
+        r.history_page_ms_p95 = (!self.frame_ms.is_empty()).then(|| round2(p95(&self.frame_ms)));
+        r.history_hitch_ms = self.frame_ms.iter().copied().reduce(f64::max).map(round1);
+    }
+
+    /// The row at the top of the view: its first cell, its top below the view's.
+    fn top_row(stats: &FrameStats) -> Option<(usize, f32)> {
+        stats
+            .laid_out
+            .iter()
+            .find(|l| l.2 > stats.offset)
+            .map(|l| (l.0, l.1 - stats.offset))
+    }
+
+    /// After a frame that drew the view, scrolled by [`HISTORY_STEP`] or not: how far the
+    /// row at the top moved beyond the scroll. `true` once the first cell is at the top.
+    fn measure(&mut self, stats: &FrameStats) -> bool {
+        // Not at the top, where the step is cut short: the row moved by the step.
+        if let Some((cell, y)) = self.top
+            && stats.offset > 0.5
+            && let Some(l) = stats.laid_out.iter().find(|l| l.0 == cell)
+        {
+            let moved = (l.1 - stats.offset) - y;
+            self.drift_pt = self.drift_pt.max((moved - HISTORY_STEP).abs() as f64);
+        }
+        self.top = Self::top_row(stats);
+        stats.offset <= 0.5 && stats.laid_out.first().is_some_and(|l| l.0 == 0)
+    }
 }
 
 impl Screens {
@@ -919,6 +1032,9 @@ impl Screens {
             launch_live: None,
             review_from: None,
             review_moved: None,
+            history: None,
+            history_run: HistoryRun::default(),
+            frame_ms: 0.0,
         }
     }
 
@@ -968,11 +1084,19 @@ impl Screens {
                 | Case::Launch
                 | Case::Attach
                 | Case::AttachDrop
-                | Case::Agents,
+                | Case::Agents
+                | Case::History,
                 0,
             ) => {
                 if !on_workspace {
                     shell.dispatch(AppAction::Ui(UiAction::LeaveRoute));
+                }
+                // The history case leaves its own session on screen.
+                if active.as_ref() != Some(&first) {
+                    shell.dispatch(AppAction::Ui(UiAction::SelectSession {
+                        project: self.project.clone(),
+                        id: first.clone(),
+                    }));
                 }
                 let view = if case == Case::Terminal {
                     ViewMode::Terminal
@@ -1084,6 +1208,64 @@ impl Screens {
                     return None;
                 }
                 (shows_first && first_view == ViewMode::Rich && agents_shown).then_some(true)
+            }
+            // A session of its own, the long session in its view (the first session's
+            // stays as the other cases need it).
+            (Case::History, 1) => {
+                (shows_first && first_view == ViewMode::Rich).then_some(())?;
+                if self.history.is_none() {
+                    self.history_run.problem = Some("no long session was given to scroll".into());
+                    return Some(true);
+                }
+                shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(
+                    self.project.clone(),
+                ))));
+                Some(false)
+            }
+            (Case::History, 2) => {
+                let id = active.filter(|id| *id != first)?;
+                let mut long = (*self.history.clone()?).clone();
+                let view = shell.view(&id)?;
+                long.session = view.state.session.clone();
+                view.state = AppState::new(&long, view.state.show_thinking);
+                self.history_run = HistoryRun {
+                    session: Some(id),
+                    cells: view.state.cells.len(),
+                    ..Default::default()
+                };
+                Some(false)
+            }
+            // A step a frame: up by HISTORY_STEP until the first cell is at the top, then
+            // to the latest, until the view follows the end again.
+            (Case::History, _) => {
+                let frame_ms = self.frame_ms;
+                let run = &mut self.history_run;
+                let view = shell.view(run.session.as_ref()?)?;
+                if run.first_frame_ms.is_none() {
+                    // The frame that first drew it, at its end.
+                    run.first_frame_ms = Some(frame_ms);
+                    return Some(false);
+                }
+                if run.top.is_none() {
+                    // The scroll starts once the view has glided to the end.
+                    if view.transcript().gliding() {
+                        return Some(false);
+                    }
+                    run.measure(view.transcript().stats());
+                } else {
+                    run.frame_ms.push(frame_ms);
+                    if run.reached_top {
+                        let t = view.transcript();
+                        return Some(t.follow().following() && !t.gliding());
+                    }
+                    if run.measure(view.transcript().stats()) {
+                        run.reached_top = true;
+                        view.transcript_mut().jump();
+                        return Some(false);
+                    }
+                }
+                view.transcript_mut().scroll_by(-HISTORY_STEP);
+                Some(false)
             }
             (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);

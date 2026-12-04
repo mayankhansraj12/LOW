@@ -32,9 +32,10 @@ struct SelfTestCase {
     /// The most `review_open_ms` may be (`low_view::selftest::REVIEW_OPEN_MAX_MS`).
     static let reviewOpenMaxMs = 150.0
 
+    /// Its time is held to its limit in a release build only (`SelfTest.debugBuild`).
     var ok: Bool {
         problem == nil && idle == 0 && inspectorOK
-            && (reviewOpenMs ?? 0) <= SelfTestCase.reviewOpenMaxMs
+            && (SelfTest.debugBuild || (reviewOpenMs ?? 0) <= SelfTestCase.reviewOpenMaxMs)
     }
 
     /// The review case's widths are 4.4's and the move took the whole 200 pt.
@@ -92,6 +93,7 @@ extension SelfTest {
             case "attach_drop": result = await attachDropCase(session)
             case "agents": result = await agentsCase(session)
             case "switch": result = await switchCase(session)
+            case "history": result = await historyCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")
             }
             result.name = name

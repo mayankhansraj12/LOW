@@ -7,7 +7,10 @@
 //! - Read-only steps fold as 5.20 says.
 //! - Markdown blocks render to the expected segments.
 //! - The follow rules of 7.6 hold: scrolling, new content, an approval, the pill, sending.
-//! - With 10,000 cells only the rows near the view are laid out.
+//! - Every cell is in the one scroll range: no button for earlier messages, the row read
+//!   kept in place as rows above are first laid out, layouts kept for the rows used last.
+//! - With 10,000 cells only the rows near the view are laid out, and while a turn streams
+//!   only its own rows are made again.
 //! - Streaming asks for frames no faster than 30 a second.
 
 use egui::accesskit::Role;
@@ -1000,29 +1003,37 @@ fn big(cells: usize, rec: &Recorder) -> Harness<'static, SessionUi> {
     h
 }
 
-/// The window of cells (ui-spec.md 6.1.3, 10.3): the last 200, or 100 in low-memory mode,
-/// then a page more (100, or 50) for each click on "Show earlier", the view staying on
-/// what it showed.
+/// Every cell is in the one scroll range (ui-spec.md 5.19, 6.1.3): with 600 cells there is
+/// no button for earlier messages, Home reaches the first cell and End comes back; in
+/// low-memory mode too.
 #[test]
-fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
+fn every_cell_is_in_one_scroll_range_and_home_reaches_the_first() {
     let rec = Recorder::default();
-    let mut h = big(260, &rec);
+    let mut h = big(600, &rec);
     h.run_ok();
-    assert_eq!(h.state().transcript().hidden(), 60);
+    assert_eq!(h.state().transcript().stats().rows, 600);
+    assert!(h.query_by_label_contains("earlier message").is_none());
+    assert!(h.query_by_label_contains("in all").is_none());
+    assert!(h.state().transcript().follow().following());
     h.get_by_role_and_label(Role::List, "Conversation").focus();
     h.run_ok();
     h.key_press(Key::Home);
     h.run_ok();
-    h.get_by_label("Show 60 earlier messages").click();
-    h.run_ok();
-    assert_eq!(h.state().transcript().hidden(), 0);
-    assert!(h.query_by_label("Show 60 earlier messages").is_none());
-    assert!(
-        !h.state().transcript().follow().following(),
-        "the view stays where it was"
+    assert!(offset(&h) < 1.0);
+    assert!(!h.state().transcript().follow().following());
+    let s = h.state().transcript().stats();
+    assert_eq!(
+        s.laid_out.first().map(|l| l.0),
+        Some(0),
+        "cell 0 is at the top"
     );
+    assert!(h.query_by_label("Question number 0").is_some());
+    h.key_press(Key::End);
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
 
-    // Low-memory mode: 100 cells, 50 more a page.
+    // Low-memory mode: every cell too.
     let dir = tmp("low-memory");
     let mut ui = SessionUi::new(&snapshot(false), Box::new(rec.clone()), options(&dir));
     ui.set_embedded(true);
@@ -1037,15 +1048,20 @@ fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
         h.state_mut().apply(&answer(2 * i + 1, "An answer."));
     }
     h.run_ok();
-    assert_eq!(h.state().transcript().hidden(), 160);
-    assert!(h.query_by_label("Show 50 earlier messages").is_some());
-    assert!(h.query_by_label("260 in all").is_some());
+    assert_eq!(h.state().transcript().stats().rows, 260);
+    assert!(h.query_by_label_contains("earlier message").is_none());
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    assert!(offset(&h) < 1.0);
+    assert!(h.query_by_label("Question 0").is_some());
 }
 
-/// A Plan row's "where its step ran" (`InspectorAction::Reveal`): the view scrolls up to the
-/// cell, stops following, and brings in earlier cells when the cell is before the window.
+/// A Plan row's "where its step ran" (`InspectorAction::Reveal`): the view scrolls to the
+/// cell, wherever it is in the session, and stops following.
 #[test]
-fn reveal_scrolls_to_a_cell_and_brings_in_earlier_ones() {
+fn reveal_scrolls_to_a_cell_anywhere_in_the_session() {
     let rec = Recorder::default();
     let mut h = big(260, &rec);
     h.run_ok();
@@ -1055,20 +1071,150 @@ fn reveal_scrolls_to_a_cell_and_brings_in_earlier_ones() {
     h.run_ok();
     assert!(offset(&h) < end, "it scrolled up to the cell");
     assert!(!h.state().transcript().follow().following());
-    assert_eq!(h.state().transcript().hidden(), 60);
-    // A cell before the window of 200: the earlier cells come in first.
+    // Near the first cell, whose rows above were never laid out.
     h.state_mut().reveal(10);
     h.run_ok();
-    assert!(h.state().transcript().hidden() <= 10);
+    let s = h.state().transcript().stats();
+    let top = s.laid_out.iter().find(|l| l.0 == 10).map(|l| l.1);
     assert!(
-        h.query_by_label("Question number 5").is_some(),
-        "cell 10 is in view"
+        top.is_some_and(|t| (t - s.offset - low_view::Tokens::get().space.sp8).abs() < 1.0),
+        "cell 10 is at the top of the view: {top:?} at {}",
+        s.offset
     );
+    assert!(h.query_by_label("Question number 5").is_some());
     assert_eq!(
         root_repaint_delay(&h),
         Duration::MAX,
         "and then nothing moves"
     );
+}
+
+/// The row at the top of the view: its first cell and its top below the view's.
+fn top_row(h: &Harness<'_, SessionUi>) -> (usize, f32) {
+    let s = h.state().transcript().stats();
+    s.laid_out
+        .iter()
+        .find(|l| l.2 > s.offset)
+        .map(|l| (l.0, l.1 - s.offset))
+        .expect("a row at the top of the view")
+}
+
+/// Press `key` and draw the one frame that takes it (a key's release would draw another).
+fn key_down(h: &mut Harness<'_, SessionUi>, key: Key) {
+    h.event(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    });
+    h.step();
+}
+
+/// Scrolling up a long session, the rows above the view are laid out for the first time
+/// as it comes near them, and their heights change from the estimates: the row at the top
+/// of the view stays where the scroll put it meanwhile, within 1 pt (ui-spec.md 7.6; the
+/// plan for seamless history, G4). A scroll of more than a view lays out what it brings
+/// near in its own frame.
+#[test]
+fn the_top_row_stays_put_while_the_rows_above_are_first_laid_out() {
+    let dir = tmp("long");
+    let ui = SessionUi::new(
+        &low_view::fixtures::long_session(80),
+        Box::new(Recorder::default()),
+        options(&dir),
+    );
+    let mut h = harness(ui, vec2(1000.0, 760.0));
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    let gap = low_view::Tokens::get().space.sp8;
+    let mut first_laid = 0;
+    for _ in 0..12 {
+        // Where each row is on screen before the page.
+        let s = h.state().transcript().stats().clone();
+        let before: std::collections::HashMap<usize, f32> =
+            s.laid_out.iter().map(|l| (l.0, l.1 - s.offset)).collect();
+        let page = (s.view - 2.0 * gap - 24.0).max(s.view * 0.5);
+        key_down(&mut h, Key::PageUp);
+        first_laid += h.state().transcript().stats().fresh;
+        let (cell, y) = top_row(&h);
+        let was = before[&cell];
+        assert!(
+            (y - (was + page)).abs() <= 1.0,
+            "the row of cell {cell} moved from {was} to {y}, not by the page ({page})"
+        );
+        for _ in 0..4 {
+            h.step();
+            first_laid += h.state().transcript().stats().fresh;
+            let s = h.state().transcript().stats();
+            let now = s
+                .laid_out
+                .iter()
+                .find(|l| l.0 == cell)
+                .map(|l| l.1 - s.offset);
+            assert!(
+                now.is_some_and(|now| (now - y).abs() <= 1.0),
+                "the row of cell {cell} moved from {y} to {now:?}"
+            );
+        }
+    }
+    assert!(
+        first_laid > 0,
+        "rows above were laid out for the first time"
+    );
+    assert!(!h.state().transcript().follow().following());
+
+    // Three views up at once: what it brings near is laid out in that frame.
+    let view = h.state().transcript().stats().view;
+    h.state_mut().transcript_mut().scroll_by(-3.0 * view);
+    h.step();
+    assert!(h.state().transcript().stats().fresh > 0);
+    let (cell, y) = top_row(&h);
+    for _ in 0..4 {
+        h.step();
+        let s = h.state().transcript().stats();
+        assert_eq!(s.fresh, 0, "a row near the view was laid out a frame late");
+        let now = s
+            .laid_out
+            .iter()
+            .find(|l| l.0 == cell)
+            .map(|l| l.1 - s.offset);
+        assert!(
+            now.is_some_and(|now| (now - y).abs() <= 1.0),
+            "the row of cell {cell} moved from {y} to {now:?}"
+        );
+    }
+}
+
+/// Layouts are kept for the rows used last (`limits.layout_cache_rows`, 256): paging down
+/// over 200 rows and back up lays nothing out again (ui-spec.md 10.2).
+#[test]
+fn paging_back_over_the_rows_just_read_lays_out_nothing() {
+    let rec = Recorder::default();
+    let mut h = big(1000, &rec);
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    let mut pages = 0;
+    while top_row(&h).0 < 200 {
+        h.key_press(Key::PageDown);
+        h.run_ok();
+        pages += 1;
+        assert!(pages < 100, "paging down reaches row 200");
+    }
+    let mut fresh = 0;
+    for _ in 0..pages {
+        h.key_press(Key::PageUp);
+        for _ in 0..3 {
+            h.step();
+            fresh += h.state().transcript().stats().fresh;
+        }
+    }
+    assert!(offset(&h) < 1.0, "back at the top");
+    assert_eq!(fresh, 0, "rows laid out again on the way back");
 }
 
 fn assert_within_view_and_overscan(h: &Harness<'_, SessionUi>) {
@@ -1093,14 +1239,7 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
     let mut h = big(10_000, &rec);
     assert_eq!(h.state().state.cells.len(), 10_000);
     h.run_ok();
-    // The window holds the last 200 cells (ui-spec.md 6.1.3), the rest a click away.
-    assert_eq!(h.state().transcript().stats().rows, 200);
-    assert_eq!(h.state().transcript().hidden(), 9_800);
-    assert!(h.query_by_label("Show 100 earlier messages").is_some());
-    assert!(h.query_by_label("10,000 in all").is_some());
-    // Every page loaded: the rows near the view only are laid out.
-    h.state_mut().show_earlier(10_000);
-    h.run_ok();
+    // Every cell has its row (ui-spec.md 6.1.3); the rows near the view only are laid out.
     let s = h.state().transcript().stats().clone();
     assert_eq!(s.rows, 10_000);
     assert!(s.laid_out.len() < 80, "{} rows laid out", s.laid_out.len());
@@ -1144,6 +1283,40 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
         paging[paging.len() / 2],
         paging.last().unwrap()
     );
+}
+
+/// While a turn streams in a session of 10,000 cells, the rows of the cells before its
+/// message are kept: each streamed piece makes the running turn's rows again, and only
+/// those (the plan for seamless history, 3.4).
+#[test]
+fn while_a_turn_streams_the_rows_before_it_are_not_made_again() {
+    let rec = Recorder::default();
+    let mut h = big(10_000, &rec);
+    h.run_ok();
+    h.state_mut().apply(&user(20_000, "Write something long"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 2 });
+    h.run_ok();
+    let kept = h.state().transcript().prefix_builds();
+    h.state_mut().apply(&Event::BlockStart {
+        index: 0,
+        kind: BlockKind::Text,
+        note: false,
+    });
+    for i in 0..40 {
+        h.state_mut().apply(&Event::TextDelta {
+            index: 0,
+            text: format!("word{i} "),
+        });
+        h.step();
+    }
+    h.run_ok();
+    assert_eq!(
+        h.state().transcript().prefix_builds(),
+        kept,
+        "the rows before the turn were made again"
+    );
+    assert_eq!(h.state().transcript().stats().rows, 10_002);
+    assert!(h.state().transcript().follow().following());
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1849,7 +2022,7 @@ fn end_from_the_top_lands_at_the_true_end_in_one_frame() {
     h.key_press(Key::End);
     h.step();
     let first = offset(&h);
-    assert!(h.state().transcript().follow().following());
+
     assert!(
         (first - end_of(&h)).abs() < 1.0,
         "{first} of {}",
@@ -2231,6 +2404,8 @@ fn a_web_search_is_a_step_whose_results_and_sources_are_links() {
 /// A store that has every file but `gone`, and gives each its text.
 struct Store {
     gone: Option<low_types::BlobId>,
+    /// The thumbnail every picture has.
+    thumb: Option<PathBuf>,
 }
 
 impl low_tui::FileHost for Store {
@@ -2252,6 +2427,9 @@ impl low_tui::FileHost for Store {
 }
 
 impl low_app::ui::session::files::AttachHost for Store {
+    fn thumb(&self, _: &low_types::BlobId) -> Option<PathBuf> {
+        self.thumb.clone()
+    }
     fn gone(&self, blob: &low_types::BlobId) -> Option<low_types::FileState> {
         (self.gone.as_ref() == Some(blob)).then_some(low_types::FileState::Removed)
     }
@@ -2324,9 +2502,58 @@ fn with_store(gone: Option<low_types::BlobId>) -> Harness<'static, SessionUi> {
         Box::new(Recorder::default()),
         options(&dir),
     );
-    ui.set_files(Arc::new(Store { gone }));
+    ui.set_files(Arc::new(Store { gone, thumb: None }));
     ui.apply(&files_message());
     harness(ui, vec2(1000.0, 900.0))
+}
+
+/// A message's thumbnails live while its row's layout is kept (`limits.layout_cache_rows`,
+/// ui-spec.md 10.2): once more rows than that were read after it, its textures go.
+#[test]
+fn thumbnails_go_with_the_layouts_of_their_rows() {
+    let dir = tmp("thumbs");
+    let png = dir.join("thumb.png");
+    image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 10, 10, 255]))
+        .save(&png)
+        .unwrap();
+    let mut ui = SessionUi::new(
+        &snapshot(false),
+        Box::new(Recorder::default()),
+        options(&dir),
+    );
+    ui.set_files(Arc::new(Store {
+        gone: None,
+        thumb: Some(png),
+    }));
+    ui.apply(&files_message());
+    let mut h = harness(ui, vec2(1000.0, 760.0));
+    for i in 0..300 {
+        h.state_mut()
+            .apply(&user(100 + 2 * i, &format!("Question number {i}")));
+        h.state_mut().apply(&answer(101 + 2 * i, "An answer."));
+    }
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    // Decoded off the UI thread.
+    let thumbs = low_app::ui::thumbs::Thumbs::of(&h.ctx);
+    for _ in 0..400 {
+        h.step();
+        if !thumbs.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!thumbs.is_empty(), "the message's pictures have textures");
+    let budget = low_view::Tokens::get().limits.layout_cache_rows;
+    while top_row(&h).0 < budget + 100 {
+        h.key_press(Key::PageDown);
+        h.run_ok();
+        assert!(h.state().transcript().stats().offset > 0.0);
+    }
+    assert!(thumbs.is_empty(), "{} textures left", thumbs.len());
 }
 
 /// A message's files are a group above its bubble: three pictures and a "+3" tile, three

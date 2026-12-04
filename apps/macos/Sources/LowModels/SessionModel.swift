@@ -54,12 +54,18 @@ public enum AttachState: Equatable, Sendable {
     public internal(set) var title: String?
     public private(set) var cwd = ""
     public private(set) var attachState: AttachState = .detached
+    /// Attached but parked (`session.visible` false): the host sends no update until it is
+    /// shown again, then one with what changed meanwhile. Kept sessions are parked when they
+    /// leave the screen, so going back to one resets nothing.
+    public private(set) var isParked = false
 
     /// The `seq` of the last update applied.
     @ObservationIgnored public private(set) var seq = 0
     @ObservationIgnored private var window: Int
     /// Updates that arrived while an attach was in flight.
     @ObservationIgnored private var early: [SessionUpdate] = []
+    /// The last `session.visible` sent, which the next one waits for.
+    @ObservationIgnored private var visibility: Task<(any Error)?, Never>?
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
     /// Work started by one part for another (the rewind dialog's preview).
@@ -115,7 +121,9 @@ public enum AttachState: Equatable, Sendable {
     }
 
     /// `session.attach`, then reset every part from the state it returns. The window
-    /// defaults to what `hello` says (200 cells, 100 in low-memory mode).
+    /// defaults to what `hello` says (200 cells, 100 in low-memory mode). An attach makes
+    /// the host's view shown: a session parked meanwhile (it left the screen while its
+    /// state was on its way, or a gap attached it again off screen) is parked again.
     public func attach(window: Int? = nil) async throws {
         self.window = window ?? env.info.window
         attachState = .attaching
@@ -124,15 +132,87 @@ public enum AttachState: Equatable, Sendable {
             reset(try await client.attach(id, window: self.window))
         } catch {
             attachState = .failed("\(error)")
+            isParked = false
             throw error
         }
+        if isParked { sendVisible(false) }
+    }
+
+    /// The session is about to be shown by attaching it: it is no longer parked.
+    func showing() {
+        isParked = false
     }
 
     /// `session.detach`: updates stop, the session keeps running in the host.
     public func detach() async {
+        await detaching().value
+    }
+
+    /// `session.detach` starts: the model is detached at once, and the task sends it.
+    @discardableResult func detaching() -> Task<Void, Never> {
+        attachState = .detached
+        isParked = false
+        early = []
+        transcript.offScreen()
+        return Task { [client, id] in try? await client.detach(id) }
+    }
+
+    /// The session left the screen and the app keeps it: `session.visible` false. It stays
+    /// attached, and the host sends nothing until it is shown again. Left at its end, its
+    /// transcript is cut back to the attach window (3.3).
+    public func park() async {
+        await parking()?.value
+    }
+
+    /// `park` starts: the model is parked at once, and the task sends `session.visible`
+    /// false, so a caller need not wait for the host. Nil when it is not attached. When the
+    /// host has no view for it any more, it counts as detached and showing it attaches.
+    @discardableResult func parking() -> Task<Void, Never>? {
+        transcript.left(window: env.info.window)
+        guard !isParked, attachState == .attached || attachState == .attaching else {
+            return nil
+        }
+        isParked = true
+        let sent = sendVisible(false)
+        return Task { _ = await sent.value }
+    }
+
+    /// The parked session is shown again: `session.visible` true, and one update with what
+    /// changed while it was parked follows. A session that is not parked is left as it is.
+    /// `not_attached` (its view stopped itself after the hibernation time) or any other
+    /// error leaves it detached, and the caller attaches again.
+    public func unpark() async throws {
+        guard isParked else { return }
+        isParked = false
+        if let error = await sendVisible(true).value { throw error }
+        if !isParked, attachState == .attached { transcript.onScreen() }
+    }
+
+    /// `session.visible`, after the ones before it, so the host sees them in the order they
+    /// were made. The error, if it failed; the model then counts as detached.
+    @discardableResult private func sendVisible(_ visible: Bool) -> Task<(any Error)?, Never> {
+        let before = visibility
+        let task = Task { [weak self, client, id] () -> (any Error)? in
+            _ = await before?.value
+            do {
+                try await client.visible(id, visible)
+                return nil
+            } catch {
+                self?.lostView(parked: !visible)
+                return error
+            }
+        }
+        visibility = task
+        return task
+    }
+
+    /// `session.visible` failed: as far as the app knows the host has no view for it.
+    private func lostView(parked: Bool) {
+        guard isParked == parked, attachState == .attached else { return }
+        isParked = false
         attachState = .detached
         early = []
-        try? await client.detach(id)
+        transcript.offScreen()
     }
 
     public func reset(_ state: SessionState) {
@@ -140,6 +220,8 @@ public enum AttachState: Equatable, Sendable {
         title = state.title
         cwd = state.cwd
         for part in parts { part.reset(state) }
+        // Parked while its state was on its way: it is not on screen.
+        if isParked { transcript.offScreen() }
         attachState = .attached
         let waiting = early.filter { $0.seq > state.seq }.sorted { $0.seq < $1.seq }
         early = []

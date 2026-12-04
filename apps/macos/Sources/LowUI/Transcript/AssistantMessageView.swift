@@ -94,8 +94,9 @@ extension MarkdownView {
     }
 }
 
-/// A message's segments and what they were made from (`CellModel.drawn`).
-final class DrawnMarkdown {
+/// A message's segments and what they were made from (`CellModel.drawn`). Made on the main
+/// thread when a message is drawn, or off it for a fetched page (`prepare`).
+final class DrawnMarkdown: Sendable {
     let version: Int
     let streaming: Bool
     let blocks: Int
@@ -108,6 +109,33 @@ final class DrawnMarkdown {
         self.blocks = blocks
         self.look = look
         self.segments = segments
+    }
+
+    /// What `MarkdownView` makes of a cell in `look`, with the same check it reads it by.
+    convenience init(_ cell: Cell, look: Look, renderer: MarkdownRenderer) {
+        self.init(
+            version: cell.version, streaming: cell.streaming, blocks: cell.blocks.count,
+            look: look, segments: renderer.segments(cell.blocks, streaming: cell.streaming))
+    }
+
+    /// The transcript model's `prepare` (plan 3.3): a fetched page's messages cut into
+    /// segments on a detached task, so none is cut on the main thread when it is drawn. A
+    /// look that changes before then fails `MarkdownView`'s check and is cut again.
+    static func prepare(_ look: Look) -> @Sendable ([Cell]) async -> [Int: any AnyObject & Sendable]
+    {
+        { cells in
+            await Task.detached(priority: .userInitiated) { cut(cells, look: look) }.value
+        }
+    }
+
+    /// The assistant messages among `cells`, cut, by cell index.
+    nonisolated static func cut(_ cells: [Cell], look: Look) -> [Int: any AnyObject & Sendable] {
+        let renderer = MarkdownRenderer(look: look)
+        var out: [Int: any AnyObject & Sendable] = [:]
+        for cell in cells where cell.kind == .assistant {
+            out[cell.index] = DrawnMarkdown(cell, look: look, renderer: renderer)
+        }
+        return out
     }
 }
 

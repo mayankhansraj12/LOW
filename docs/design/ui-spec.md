@@ -2004,9 +2004,23 @@ changed · context restarted", "earlier conversation compacted".
 text in `code_small`, padded 10 x 12, scrolling sideways. It starts open and closes when
 the next user message is sent.
 
-**Earlier messages.** When the session has more cells than are loaded, the transcript
-starts with a centred ghost button: "Show 100 earlier messages", and "1,240 in all" in
-`small` `text_muted`.
+**Earlier history.** Earlier messages load by themselves as the reader scrolls toward
+them; there is no control for it. While the view is within `transcript_runway` cells (150;
+75 in low-memory mode) of the first one loaded, the next `transcript_page` (200; 100) come
+in above it, and what is being read does not move (7.6). Only a reader who outruns the
+loading, by dragging the scroller to the top or pressing Home, meets the top sentinel: three
+skeleton blocks at the top of the column (the word "Loading" in low-memory mode), which
+load pages of `transcript_page_max` (500) for as long as they are in view, and go when the
+session's first message is in.
+
+**Preloading.** A session on screen that follows its end with no turn running loads its
+earlier history in the background, starting a second after it was shown (or after a turn
+ended, or following resumed), `transcript_page` (200) at a time with a short pause between
+pages, until all of it is in or `transcript_preload_max` cells are (10,000; off in low-memory
+mode). So scrolling up a session that was read for a moment puts nothing in above the
+reader: every row is already there. Scrolling away from the end, a turn starting, or the
+session leaving the screen pauses it; the runway above takes over meanwhile. A kept session
+keeps what was preloaded when it is left, up to the same limit.
 
 ### 5.20 Steps and trace
 
@@ -2788,8 +2802,10 @@ With no session selected the header holds only the sidebar toggle and the word L
 The scrolling part of the chat area. The column has 16 above its first block and 16 below
 its last. Blocks are those of 5.19 to 5.21, in the order of the session's cells.
 
-- The apps hold a window of the session: the last 200 cells (100 in low-memory mode) and
-  any earlier pages the user loaded (5.19, "Earlier messages").
+- The whole session is one scroll range, from its first message to its last. The macOS
+  app opens with the last 200 cells (100 in low-memory mode) and loads the earlier ones
+  as they are scrolled to (5.19, "Earlier history"); the egui app and the terminal hold
+  every cell.
 - While a session attaches, after 150 ms: three skeleton blocks.
 - Following and "Jump to latest": 7.6.
 - A session with no messages shows the new-session state (6.12).
@@ -4763,11 +4779,17 @@ because they ask before acting.
   move. The "Jump to latest" pill shows only by the rules of 5.25, not on every upward
   scroll.
 - Following resumes when the user scrolls back to within 24 of the end, uses the pill,
-  presses End, or sends a message.
+  presses End, or sends a message, or when the whole transcript fits in the view, or when
+  the view comes back to the end by itself a few frames after the last scroll up (the
+  app's own moves). Content that shrinks under the view right after a scroll up does not
+  resume it.
 - While not following, what the user is reading does not move: the top visible block
   stays where it is when blocks above or below change height, and new blocks are added
   out of sight. An approval or question that arrives does not scroll the view; the pill
   says so.
+- A page of earlier messages never moves what is read: the top visible block stays within
+  a point of where it was, whether the view follows or not. A page is no new content and
+  no scroll: it neither stops nor resumes following, and it brings no pill.
 - Streamed text is laid out at most 30 times a second, and only for the session on screen;
   the ink edge moves between layouts (3.8 #6).
 - Each session keeps its scroll position and whether it was following for as long as it
@@ -4787,7 +4809,7 @@ The numbers are in `[limits]` of the token file.
 | A diff in an approval card | 18 lines visible | Scrolls inside the card. |
 | A plan in a plan card | Half the transcript's height | Scrolls inside the card. |
 | Reasoning, while it streams | 8 lines | Earlier lines scroll away; all of it afterwards. |
-| The transcript | 200 cells in memory (100 in low-memory mode) | "Show 100 earlier messages". |
+| The transcript | 200 cells when it opens (100 in low-memory mode) | Loaded as it is scrolled to: 200 at a time (100), from 150 cells ahead (75) (5.19). |
 | A line in code, tool output | The width | Sideways scrolling; never wrapped unless "Wrap code" is on. |
 | A line in a diff | The width | Wrapped with a hanging indent, at most 6 rows (5.23); with wrapping off, sideways scrolling under a veil. |
 | A title, a path, a label | Its box | An ellipsis (paths in the middle) and a tooltip. |
@@ -4815,6 +4837,11 @@ The numbers are in `[limits]` of the token file.
   The user sees no difference except three skeleton blocks for a moment on return.
 - Each session keeps its own draft, view and scroll position. The inspector's tab belongs
   to the window (4.6), so it stays when another session is chosen.
+- The five sessions shown last (one in low-memory mode) are kept ready. A kept session that
+  is not on screen is parked: nothing is sent to it or drawn for it. Going back to it shows
+  it on the next frame exactly as it was left (the place read, whether it followed, what
+  was opened), then one update brings what changed meanwhile. A session that is not kept
+  opens again at its end, with three skeleton blocks until its cells arrive.
 - Quitting with sessions at work asks first: "2 sessions are still working. They stop now
   and can be resumed later." with "Cancel" and "Quit". Archiving or deleting a working
   session asks in the same way.
@@ -5160,10 +5187,12 @@ Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden
 | Background sessions | 4 state changes a second, all together; no animation | `motion.status_fps_background` |
 | Redraws for a download | when the bar gains a point or the text changes; at most 2 a second | n/a |
 | Cells laid out in the transcript | those in view plus one screen above and below | n/a |
-| Cells kept per session on screen | 200, plus pages the user asked for | n/a |
-| Sessions kept ready for instant return | 3 | n/a |
+| Cells kept per session (macOS; egui and the terminal hold every cell) | the last 200, then every cell scrolled through while the session is on screen; a session left at its end is cut back to 200 | `limits.transcript_window` |
+| Earlier cells, fetched by themselves | 200 a page, from 150 cells ahead; 500 a page at the top | `limits.transcript_page`, `transcript_runway`, `transcript_page_max` |
+| Row layouts kept in the egui transcript | the 256 rows used last, and any used in the last two frames | `limits.layout_cache_rows` |
+| Sessions kept ready for instant return | 5, parked while not on screen | `limits.kept_sessions` |
 | Frame build time, 95th percentile, 10,000-cell session | 4 ms; a frame that only animates (nothing laid out) 2 ms | n/a |
-| Thumbnail textures alive in the egui app | 24, each at most 512 px on its long side, decoded off the UI thread from the host's own JPEG, dropped when their cell leaves the kept window | `limits.thumb_textures`, `limits.thumb_px` |
+| Thumbnail textures alive in the egui app | 24, each at most 512 px on its long side, decoded off the UI thread from the host's own JPEG, dropped when their row's layout leaves the kept layouts | `limits.thumb_textures`, `limits.thumb_px` |
 | The preview's texture | one, at most 2,576 px, while the sheet is open | `limits.preview_px` |
 | Thumbnails in low-memory mode | none | `low_memory.thumbnails` |
 | Frames while a tray and a gallery are on screen and nothing changes | 0 | n/a |
@@ -5187,8 +5216,9 @@ is a set of switches (`[low_memory]`), and the user is told once, by a neutral t
 | Streamed text is laid out 30 times a second | 20 times a second, no ink edge |
 | macOS system materials | Opaque fills |
 | The launch animation | A 200 ms fade of the still mark (`launch_fade_ms`); no particles |
-| 200 cells per session, 100 more per page | 100 cells, 50 per page |
-| 3 sessions kept ready | 1 |
+| 200 cells when a session opens, 200 more a page, fetched 150 cells ahead | 100 cells, 100 a page, 75 cells ahead |
+| 256 row layouts kept (egui) | 64 |
+| 5 sessions kept ready, parked | 1 |
 | Skeletons while loading | The word "Loading" |
 | Idle sessions sleep after 10 minutes | After 3 minutes |
 | Theme previews in Settings drawn for every theme | Drawn for the visible rows only |

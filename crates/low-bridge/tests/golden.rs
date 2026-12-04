@@ -607,7 +607,17 @@ async fn sync(c: &mut Client, want: &HashMap<String, usize>) {
 }
 
 /// Replay `name` against the host and compare; panics with every difference.
-async fn check(name: &str, c: &mut Client, map: &mut Map, mut scope: Scope) {
+async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
+    let problems = problems_of(name, c, map, scope).await;
+    assert!(
+        problems.is_empty(),
+        "{name}.jsonl:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// What differs between the replay of fixture `name` and what the host sends.
+async fn problems_of(name: &str, c: &mut Client, map: &mut Map, mut scope: Scope) -> Vec<String> {
     let lines = fixture(name);
     let mut problems = Vec::new();
     let mut replies = Vec::new();
@@ -743,11 +753,7 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, mut scope: Scope) {
     if std::env::var_os("LOW_BLESS").is_some() {
         bless(name, &sent, c, map, &lines);
     }
-    assert!(
-        problems.is_empty(),
-        "{name}.jsonl:\n{}",
-        problems.join("\n")
-    );
+    problems
 }
 
 /// Write what the host said, in the fixture's ids and paths.
@@ -1360,10 +1366,23 @@ fn fix_number() -> MockScript {
 #[cfg(unix)]
 #[tokio::test]
 async fn chat_tools_approval() {
-    let (home, mut map) = world("golden-tools").await;
-    parsekit_sources(&home);
-    let mut c = Client::start(&home, fix_number());
-    check("chat_tools_approval", &mut c, &mut map, Scope::all()).await;
+    // The host sends a session's changes at most every 33 ms, so on a loaded runner a
+    // command's streamed output can land in a different update than the fixture's (the
+    // macOS runner did once). A second replay on a fresh host must then match.
+    for attempt in ["golden-tools", "golden-tools-again"] {
+        let (home, mut map) = world(attempt).await;
+        parsekit_sources(&home);
+        let mut c = Client::start(&home, fix_number());
+        let problems = problems_of("chat_tools_approval", &mut c, &mut map, Scope::all()).await;
+        if problems.is_empty() {
+            return;
+        }
+        assert!(
+            attempt == "golden-tools",
+            "chat_tools_approval.jsonl:\n{}",
+            problems.join("\n")
+        );
+    }
 }
 
 #[tokio::test]

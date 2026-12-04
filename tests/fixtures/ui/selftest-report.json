@@ -12,6 +12,16 @@
   "launch_live": 0,
   "switch_ms": 104.0,
   "switch_back_ms": 48.0,
+  "switch_cold_ms": 141.0,
+  "switch_kept_ms": 29.0,
+  "history_cells": 5005,
+  "history_drift_pt": 0.0,
+  "history_estimate_drift_pt": 0.0,
+  "history_gap_frames": 0,
+  "history_page_ms_p95": 22.5,
+  "history_hitch_ms": 19.0,
+  "history_cuts_main": 0,
+  "history_preload_ms": 640.0,
   "thumb_textures": 3,
   "cases": [
     {"case": "workspace", "idle_2s": 0, "input_2s": 0},
@@ -25,6 +35,7 @@
     {"case": "launch", "idle_2s": 0, "input_2s": 0},
     {"case": "attach", "idle_2s": 0, "input_2s": 0},
     {"case": "attach_drop", "idle_2s": 0, "input_2s": 0},
-    {"case": "agents", "idle_2s": 0, "input_2s": 0}
+    {"case": "agents", "idle_2s": 0, "input_2s": 0},
+    {"case": "history", "idle_2s": 0, "input_2s": 0}
   ]
 }

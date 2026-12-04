@@ -169,6 +169,17 @@ fn held_by(h: &crate::session::lock::LockInfo) -> HostError {
     })
 }
 
+/// Read a session's log on a blocking thread: a long one takes tens of milliseconds to
+/// parse, which would hold up every other task on the reactor's thread.
+async fn load_log(log: PathBuf) -> Result<crate::session::LoadedSession, HostError> {
+    match tokio::task::spawn_blocking(move || crate::session::load(&log)).await {
+        Ok(loaded) => Ok(loaded?),
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        // The runtime shuts down.
+        Err(e) => Err(HostError::Io(std::io::Error::other(e))),
+    }
+}
+
 /// The default model a trusted project's own settings name, when they name one other than
 /// config.toml's.
 fn project_default_model(cfg: &Config, project: &Project) -> Option<String> {
@@ -2124,7 +2135,7 @@ impl Host {
                 if let Some(h) = crate::session::lock::holder(&log) {
                     return Err(held_by(&h));
                 }
-                let loaded = crate::session::load(&log)?;
+                let loaded = load_log(log).await?;
                 let model = loaded.model.contains('/').then(|| loaded.model.clone());
                 (model, Some(loaded))
             }
@@ -2314,7 +2325,7 @@ impl Host {
         if let Some(h) = crate::session::lock::holder(&log) {
             return Err(held_by(&h));
         }
-        let loaded = crate::session::load(&log)?;
+        let loaded = load_log(log).await?;
         let model = loaded.model.contains('/').then(|| loaded.model.clone());
         let cfg = self.config();
         let (engine, _, _) = self
@@ -5117,6 +5128,104 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(host.projects()[0].missing);
         assert!(host.project(&p.id).unwrap().missing);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A saved session's log is read on a blocking thread: on a runtime of one thread, the
+    /// other tasks keep running while a long log opens. Not on Windows: there the engine's
+    /// own opening of the 64 MB log for appending can be held by the virus scanner for longer
+    /// than the read takes (CI's runner stood still 225 ms against a 160 ms read).
+    #[tokio::test]
+    #[cfg_attr(
+        windows,
+        ignore = "Windows' scanner can hold the engine's open of a large log for appending"
+    )]
+    async fn a_saved_session_opens_without_stopping_the_reactor() {
+        use std::io::Write;
+        let (home, host, _rx) = host("open-blocking");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let id = SessionId("20261203-1000-block0".into());
+        let log = host.log_path(&p, &id);
+        let mut w = crate::session::SessionLog::open(&log).unwrap();
+        w.write(&crate::session::Record::Session {
+            forked_from: None,
+            profile: None,
+            v: 1,
+            id: id.clone(),
+            cwd: p.path.display().to_string(),
+            created: "2026-12-03 10:00".into(),
+            model: "mock/m".into(),
+            low: "0.1.0".into(),
+        });
+        w.write(&crate::session::Record::Item {
+            item: low_types::TranscriptItem {
+                id: low_types::ItemId(1),
+                epoch: 0,
+                turn: 1,
+                origin: low_types::Origin::User,
+                message: low_types::Message::user_text("hello"),
+                tokens: Default::default(),
+                shown: Default::default(),
+            },
+        });
+        drop(w);
+        // Records of no kind the reader knows: parsed whole and dropped, so the log reads as
+        // slowly as a long session's while the engine has nothing more to take in.
+        let pad = format!("{{\"pad\":[{}0]}}\n", "0,".repeat(1 << 19));
+        let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        let mut read_in = Duration::ZERO;
+        for _ in 0..32 {
+            for _ in 0..4 {
+                f.write_all(pad.as_bytes()).unwrap();
+            }
+            let t = std::time::Instant::now();
+            let loaded = crate::session::load(&log).unwrap();
+            read_in = t.elapsed();
+            assert_eq!(loaded.items.len(), 1);
+            if read_in >= Duration::from_millis(150) {
+                break;
+            }
+        }
+        drop(f);
+
+        // The longest the reactor's one thread went without running the ticker.
+        let longest = Arc::new(Mutex::new(Duration::ZERO));
+        let ticker = tokio::spawn({
+            let longest = longest.clone();
+            async move {
+                let mut last = std::time::Instant::now();
+                loop {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    let now = std::time::Instant::now();
+                    let mut l = longest.lock().unwrap();
+                    *l = (*l).max(now - last);
+                    last = now;
+                }
+            }
+        });
+        tokio::task::yield_now().await;
+        let s = host
+            .open(OpenSession::Resume {
+                project: p.id.clone(),
+                id: id.clone(),
+            })
+            .await
+            .unwrap();
+        // One more tick, which measures the wait up to now.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        ticker.abort();
+        let longest = *longest.lock().unwrap();
+        eprintln!("the log reads in {read_in:?}; the reactor stood still for at most {longest:?}");
+        assert!(
+            longest < read_in / 2,
+            "the reactor stood still for {longest:?} while a log that reads in {read_in:?} opened"
+        );
+        let (snap, _) = s.engine.attach().await.unwrap();
+        assert_eq!(snap.items.len(), 1, "the session as saved");
+        host.close(&s.id);
+        host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
 

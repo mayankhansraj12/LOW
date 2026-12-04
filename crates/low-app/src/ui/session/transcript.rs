@@ -1,15 +1,20 @@
 //! The transcript (ui-spec.md 6.1.3): the virtual list of a session's cells, following new
 //! content (7.6).
 //!
-//! Rows are the cells, with every tool call in a titled step ([`low_view::group::steps`],
-//! ui-spec.md 5.20): a step line on the trace rail, folded once done, the live one showing
-//! its last trace rows. A row is laid out before it is drawn ([`Laid`]), so its
-//! height is known first. Layouts are cached by the row's key (its cells' versions, what
-//! the user opened, the width, the look and the reasoning setting) and kept only for rows
-//! near the view. Each frame lays out the rows from a pivot to one screen above and below
-//! the view: from the end while following, else from the top visible row (the anchor),
-//! whose place on screen stays put while rows above or below it change height. Rows not
-//! laid out count with an estimate from their text.
+//! Every cell of the session is in the one scroll range, from the first (5.19: earlier
+//! history needs no button). Rows are the cells, with every tool call in a titled step
+//! ([`low_view::group::steps`], ui-spec.md 5.20): a step line on the trace rail, folded
+//! once done, the live one showing its last trace rows. While a turn runs, only the rows
+//! of the cells from the last message of the user's on are made again; the rows before it
+//! are kept. A row is laid out before it is drawn ([`Laid`]), so its height is known
+//! first. Layouts are cached by the row's key (its cells' versions, what the user opened,
+//! the width, the look and the reasoning setting), and kept while used in the last two
+//! frames or among the `limits.layout_cache_rows` rows used last (10.2), so scrolling
+//! back over rows just read lays nothing out. Each frame lays out the rows from a pivot to
+//! one screen above and below the view: from the end while following, else from the top
+//! visible row (the anchor), whose place on screen stays put while rows above or below it
+//! change height, as rows above are laid out for the first time. Rows not laid out count
+//! with an estimate from their text.
 //!
 //! The scroll offset is egui's (`ScrollArea::show_viewport`). The transcript moves it only
 //! to follow the end or to keep the anchor in place, so the wheel, dragging, kinetic
@@ -292,14 +297,14 @@ pub fn scrolled_by(base: f32, now: f32, max_off: f32) -> f32 {
 // Rows
 
 /// What a row of the transcript shows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum RowKind {
     Cell(usize),
     Step(Step),
 }
 
 /// A row of the transcript: a cell, or a step.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct RowInfo {
     row: RowKind,
     /// Its first cell and the cell after its last.
@@ -408,7 +413,21 @@ struct Height {
 struct Cached {
     key: u64,
     laid: Laid,
+    /// The frame it was last used in, and its place among every use ([`Transcript::uses`]).
     frame: u64,
+    used: u64,
+}
+
+/// The rows of the cells before the last message of the user's: kept while a turn runs,
+/// under the key of the cells they were made from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PrefixKey {
+    /// The index of the last message of the user's: the prefix is the cells before it.
+    split: usize,
+    /// The newest version among those cells: any change to one of them gives a newer one.
+    newest: u64,
+    pending: Option<u64>,
+    steps: ToolSteps,
 }
 
 /// The top visible row (by its first cell) and how far into it the view starts.
@@ -416,6 +435,17 @@ struct Cached {
 struct Anchor {
     cell: usize,
     offset: f32,
+}
+
+/// Where a key (or [`Transcript::scroll_by`]) moves the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Move {
+    /// To the end, following.
+    End,
+    /// By this many points from what is on screen (Page Up and Page Down, a scroll).
+    By(f32),
+    /// Row `k` with its top this far below the view's (Home, a block, a message).
+    Row(usize, f32),
 }
 
 /// What a frame did, for tests and measurements.
@@ -538,10 +568,19 @@ struct Cx<'a> {
 /// The transcript of one session, with what it keeps between frames.
 pub struct Transcript {
     follow: Follow,
+    /// The rows: first those of the prefix (`prefix_len` of them), then the running turn's.
     rows: Vec<RowInfo>,
-    rows_key: Option<(u64, Option<u64>, ToolSteps, bool, usize, usize)>,
+    rows_key: Option<(u64, Option<u64>, ToolSteps, bool, usize)>,
+    prefix_key: Option<PrefixKey>,
+    prefix_len: usize,
+    /// How many times the prefix's rows were made ([`Self::prefix_builds`]).
+    prefix_builds: u64,
     heights: Vec<Option<Height>>,
     cache: HashMap<usize, Cached>,
+    /// Layouts taken or made so far: each use's place in the order of use.
+    uses: u64,
+    /// The rows (by their first cell) laid out this frame, from the cache or afresh.
+    laid_now: Vec<usize>,
     blocks: Blocks,
     anchor: Anchor,
     /// The rows were rebuilt: keep the anchor's offset within its row when next laid out.
@@ -579,13 +618,8 @@ pub struct Transcript {
     to_user: Option<bool>,
     /// A cell to scroll to on the next frame ([`Self::reveal`]).
     reveal: Option<usize>,
-    /// The first cell shown: the window holds the last 200 cells (100 in low-memory mode)
-    /// and the pages loaded with "Show 100 earlier messages" (ui-spec.md 6.1.3, 10.3).
-    shown_from: usize,
-    /// Cells loaded beyond the window with "Show earlier".
-    extra: usize,
-    /// "Show earlier" adds this many.
-    page: usize,
+    /// A scroll asked for by [`Self::scroll_by`], made on the next frame.
+    scroll: Option<f32>,
     /// The cells there were when the transcript was first drawn: a message sent after
     /// that rises in (1.7 #5).
     seen: Option<usize>,
@@ -632,8 +666,6 @@ enum Glide {
 
 /// A waiting card's height before it is first measured.
 const PENDING_ESTIMATE: f32 = 160.0;
-/// The row of "Show 100 earlier messages".
-const EARLIER_H: f32 = 32.0;
 
 impl Transcript {
     pub fn new() -> Transcript {
@@ -641,8 +673,13 @@ impl Transcript {
             follow: Follow::new(),
             rows: Vec::new(),
             rows_key: None,
+            prefix_key: None,
+            prefix_len: 0,
+            prefix_builds: 0,
             heights: Vec::new(),
             cache: HashMap::new(),
+            uses: 0,
+            laid_now: Vec::new(),
             blocks: Blocks::default(),
             anchor: Anchor::default(),
             refit_anchor: false,
@@ -665,9 +702,7 @@ impl Transcript {
             frame: 0,
             to_user: None,
             reveal: None,
-            shown_from: 0,
-            extra: 0,
-            page: 0,
+            scroll: None,
             seen: None,
             card: None,
             fold: None,
@@ -699,14 +734,17 @@ impl Transcript {
         self.list_id
     }
 
-    /// How many cells come before the first one shown.
-    pub fn hidden(&self) -> usize {
-        self.rows.first().map_or(0, |r| r.first)
+    /// How many times the rows of the cells before the last message of the user's were
+    /// made: once for each change among those cells, never for a streamed update of the
+    /// turn after it (tests and measurements).
+    pub fn prefix_builds(&self) -> u64 {
+        self.prefix_builds
     }
 
-    /// Show `cells` more of the earlier cells, as "Show 100 earlier messages" shows a page.
-    pub fn show_earlier(&mut self, cells: usize) {
-        self.extra += cells;
+    /// Scroll by `dy` points on the next frame (negative: up), as the user's wheel would:
+    /// following stops when it goes up. The self-test's `history` case scrolls with it.
+    pub fn scroll_by(&mut self, dy: f32) {
+        *self.scroll.get_or_insert(0.0) += dy;
     }
 
     pub fn follow(&self) -> &Follow {
@@ -751,6 +789,7 @@ impl Transcript {
         let t = look.tokens();
         self.frame += 1;
         self.stats = FrameStats::default();
+        self.laid_now.clear();
         let now = ui.input(|i| i.time);
         self.sync_look(
             &look,
@@ -815,20 +854,6 @@ impl Transcript {
             compact,
             env: env.finish(),
         };
-        // The window of cells shown: it moves on with new cells while the view follows them,
-        // and never hides what is being read.
-        let (window, page) = if look.low_memory {
-            (t.low_memory.transcript_window, t.low_memory.transcript_page)
-        } else {
-            (t.limits.transcript_window, t.limits.transcript_page)
-        };
-        self.page = page;
-        let want = state.cells.len().saturating_sub(window + self.extra);
-        self.shown_from = if self.follow.following() {
-            want
-        } else {
-            self.shown_from.min(want)
-        };
         self.sync_rows(state, settings.tool_steps);
         self.detect_content(state);
         self.seen.get_or_insert(state.cells.len());
@@ -848,8 +873,7 @@ impl Transcript {
         };
         let top_pad = t.space.sp16;
 
-        // Lay out from the pivot to one screen beyond the view on both sides.
-        let over = view_h;
+        // Rows not laid out yet count with an estimate.
         for k in 0..n {
             let first = self.rows[k].first;
             if self.heights[first].is_none() {
@@ -864,47 +888,9 @@ impl Transcript {
             self.jump();
             ctx.request_repaint();
         }
-        let anchor_row = self.row_of(self.anchor.cell);
-        if self.follow.following() {
-            let mut covered = top_pad + pending_part;
-            let mut k = n;
-            while k > 0 {
-                k -= 1;
-                covered += self.lay(k, &cx) + self.gap(k, &look);
-                if covered >= view_h + over {
-                    break;
-                }
-            }
-        } else if n > 0 {
-            let a = anchor_row;
-            // After the rows were rebuilt, the anchor stays on its row, whatever the row's
-            // height is now: a row that folded keeps at least its last line in view. (The
-            // last row's may reach into the waiting card below it.)
-            if std::mem::take(&mut self.refit_anchor) && a + 1 < n {
-                let h = self.lay(a, &cx);
-                let keep = (h - look.size.tool_row).max(0.0);
-                self.anchor.offset = self.anchor.offset.min(keep);
-            }
-            let mut y = -self.anchor.offset;
-            let mut k = a;
-            while k < n && y < view_h + over {
-                y += self.lay(k, &cx)
-                    + if k + 1 < n {
-                        self.gap(k + 1, &look)
-                    } else {
-                        0.0
-                    };
-                k += 1;
-            }
-            let mut y = -self.anchor.offset;
-            let mut k = a;
-            while k > 0 && y > -over {
-                k -= 1;
-                y -= self.lay(k, &cx) + self.gap(k + 1, &look);
-            }
-        }
-        let (pos, total, pending_y) = self.positions(&look, has_pending, pending_h);
-        let max_off = (total - view_h).max(0.0);
+        self.lay_view(&cx, &look, view_h, top_pad + pending_part);
+        let (mut pos, mut total, mut pending_y) = self.positions(&look, has_pending, pending_h);
+        let mut max_off = (total - view_h).max(0.0);
         if std::mem::take(&mut self.grew) {
             self.follow.apply(FollowEvent::Grew {
                 by: total - self.last_total,
@@ -917,7 +903,7 @@ impl Transcript {
         let mut target = if self.follow.following() || n == 0 {
             max_off
         } else {
-            (pos[anchor_row] + self.anchor.offset).clamp(0.0, max_off)
+            (pos[self.row_of(self.anchor.cell)] + self.anchor.offset).clamp(0.0, max_off)
         };
         // Keys: moving between blocks, and scrolling.
         let mut want = self.focus_keys(&ctx, focused, state, &pos, target, view_h);
@@ -925,19 +911,30 @@ impl Transcript {
             want = self.scroll_keys(&ctx, focused, &pos, target, max_off, view_h);
         }
         if let Some(want) = want {
-            match want {
+            match self.moved(want, &pos, target, max_off) {
                 None => {
                     self.jump();
                     target = max_off;
                 }
-                Some(y) => {
-                    let y = y.clamp(0.0, max_off);
+                Some((anchor, y)) => {
                     self.follow.apply(FollowEvent::Scrolled {
                         by: y - target,
                         from_end: max_off - y,
                     });
                     target = y;
-                    self.anchor = anchor_at(&self.rows, &pos, y);
+                    self.anchor = anchor;
+                    // The rows the move brings into view and near it are laid out in this
+                    // frame, however far it went, and the view is placed by its anchor
+                    // after that: nothing on screen changes height in the next frame, and
+                    // rows above that were estimates move nothing.
+                    if !self.follow.following() && n > 0 {
+                        self.lay_view(&cx, &look, view_h, top_pad + pending_part);
+                        (pos, total, pending_y) = self.positions(&look, has_pending, pending_h);
+                        max_off = (total - view_h).max(0.0);
+                        let k = self.row_of(self.anchor.cell);
+                        target = (pos[k] + self.anchor.offset).clamp(0.0, max_off);
+                        self.last_total = total;
+                    }
                 }
             }
             ctx.request_repaint();
@@ -1041,24 +1038,25 @@ impl Transcript {
         self.stats.view = view_h;
         self.stats.total = total;
         self.stats.rows = n;
-        let laid_this_frame: Vec<(usize, f32, f32)> = self
-            .rows
+        let mut laid = std::mem::take(&mut self.laid_now);
+        laid.sort_unstable();
+        laid.dedup();
+        self.stats.laid_out = laid
             .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                self.cache
-                    .get(&r.first)
-                    .is_some_and(|c| c.frame == self.frame)
-            })
-            .map(|(k, r)| {
-                let h = self.heights[r.first].map_or(0.0, |h| h.h);
-                (r.first, pos[k], pos[k] + h)
+            .map(|&first| {
+                let k = self.row_of(first);
+                let h = self.heights[first].map_or(0.0, |h| h.h);
+                (first, pos[k], pos[k] + h)
             })
             .collect();
-        self.stats.laid_out = laid_this_frame;
-        // Layouts of rows far from the view go.
-        let frame = self.frame;
-        self.cache.retain(|_, c| c.frame + 1 >= frame);
+        self.laid_now = laid;
+        // Layouts kept: those used in the last two frames, and the rows used last.
+        let keep = if look.low_memory {
+            t.low_memory.layout_cache_rows
+        } else {
+            t.limits.layout_cache_rows
+        };
+        self.trim_cache(keep, &ctx, state);
         // The pill: a waiting card below the view and not wholly in it, then the rule.
         let waiting = has_pending
             && !state.pending.is_empty()
@@ -1107,14 +1105,17 @@ impl Transcript {
     }
 
     /// Rebuild the rows when the cells, the first pending request or the setting changed.
+    /// The rows of the cells before the last message of the user's (the prefix) are made
+    /// again only when one of those cells, the pending request or the setting changed, so
+    /// a streamed update regroups the running turn alone.
     fn sync_rows(&mut self, state: &AppState, steps: ToolSteps) {
+        let pending = pending_id(state);
         let key = (
             state.generation,
-            pending_id(state),
+            pending,
             steps,
             state.busy,
             state.cells.len(),
-            self.shown_from,
         );
         if self.rows_key == Some(key) {
             return;
@@ -1126,88 +1127,27 @@ impl Transcript {
             (r.first, r.end)
         });
         let cells = &state.cells;
-        let grouped: Vec<RowKind> = match steps {
-            // A sub-agent's work is a step: "Sub-agent · task", or "3 sub-agents" for the
-            // `task` calls of one answer, with a line each (the plan for parallel
-            // sub-agents, 4.4).
-            ToolSteps::Grouped => group::steps(cells, &state.agents, &state.pending, state.busy)
-                .into_iter()
-                .map(|r| match r {
-                    StepRow::Cell(i) => RowKind::Cell(i),
-                    StepRow::Step(s) => RowKind::Step(s),
-                })
-                .collect(),
-            _ => (0..cells.len()).map(RowKind::Cell).collect(),
-        };
-        let from = self.shown_from;
-        let mut rows: Vec<RowInfo> = grouped
-            .into_iter()
-            .map(|row| {
-                let (first, end) = match &row {
-                    RowKind::Cell(i) => (*i, *i + 1),
-                    RowKind::Step(s) => step_span(s),
-                };
-                (row, first, end)
-            })
-            // The rows of the window: a step that reaches into it is shown whole. The first
-            // retries of a request are the status line's, not the transcript's.
-            .filter(|(row, _, end)| match row {
-                RowKind::Cell(i) => *i >= from && !silent_retry(&cells[*i]),
-                RowKind::Step(_) => *end > from,
-            })
-            .map(|(row, first, end)| RowInfo {
-                user: cells[first].kind == CellKind::User,
-                row,
-                first,
-                end,
-                foot: None,
-                user_after: false,
-                rail_above: false,
-                rail_below: false,
-            })
-            .collect();
-        // The rail joins steps that follow one another.
-        for k in 1..rows.len() {
-            if matches!(rows[k - 1].row, RowKind::Step(_))
-                && matches!(rows[k].row, RowKind::Step(_))
-            {
-                rows[k - 1].rail_below = true;
-                rows[k].rail_above = true;
-            }
-        }
-        // Which rows a user message follows.
-        let mut seen_user = false;
-        for r in rows.iter_mut().rev() {
-            r.user_after = seen_user;
-            seen_user |= r.user;
-        }
-        // The line after each finished turn.
-        let latest_done = !state.busy && state.pending.is_empty();
-        let users: Vec<usize> = rows
+        let split = cells
             .iter()
-            .enumerate()
-            .filter(|(_, r)| r.user)
-            .map(|(k, _)| k)
-            .collect();
-        for (n, &u) in users.iter().enumerate() {
-            let next = users.get(n + 1).copied();
-            let last = next.unwrap_or(rows.len()) - 1;
-            let latest = next.is_none();
-            if last <= u || (latest && !latest_done) {
-                continue;
-            }
-            let span = (rows[u].end, rows[last].end);
-            let replied = cells[span.0..span.1]
-                .iter()
-                .any(|c| c.kind == CellKind::Assistant);
-            if replied || (latest && state.last_turn.is_some()) {
-                rows[last].foot = Some(Foot {
-                    cells: span,
-                    latest,
-                });
-            }
+            .rposition(|c| c.kind == CellKind::User)
+            .unwrap_or(0);
+        let prefix = PrefixKey {
+            split,
+            newest: cells[..split].iter().map(|c| c.version).max().unwrap_or(0),
+            pending,
+            steps,
+        };
+        if self.prefix_key == Some(prefix) {
+            self.rows.truncate(self.prefix_len);
+        } else {
+            self.prefix_key = Some(prefix);
+            self.rows = prefix_rows(state, steps, split);
+            self.prefix_len = self.rows.len();
+            self.prefix_builds += 1;
         }
-        self.rows = rows;
+        let mut turn = rows_between(state, steps, split, cells.len(), state.busy);
+        finish_rows(&mut turn, state, false);
+        self.rows.extend(turn);
         self.heights.resize(cells.len(), None);
         // When the row that holds the anchor changed (steps folded into a group, or a
         // group came apart), the anchor names the first cell of the row that holds it now,
@@ -1302,6 +1242,52 @@ impl Transcript {
         }
     }
 
+    /// Lay out the rows from the pivot to one view beyond the view on both sides: from the
+    /// end while following (`below` is what comes after the last row: the bottom pad and
+    /// the waiting card), else from the anchor.
+    fn lay_view(&mut self, cx: &Cx<'_>, look: &Look, view_h: f32, below: f32) {
+        let n = self.rows.len();
+        let over = view_h;
+        if self.follow.following() {
+            let mut covered = below;
+            let mut k = n;
+            while k > 0 {
+                k -= 1;
+                covered += self.lay(k, cx) + self.gap(k, look);
+                if covered >= view_h + over {
+                    break;
+                }
+            }
+        } else if n > 0 {
+            let a = self.row_of(self.anchor.cell);
+            // After the rows were rebuilt, the anchor stays on its row, whatever the row's
+            // height is now: a row that folded keeps at least its last line in view. (The
+            // last row's may reach into the waiting card below it.)
+            if std::mem::take(&mut self.refit_anchor) && a + 1 < n {
+                let h = self.lay(a, cx);
+                let keep = (h - look.size.tool_row).max(0.0);
+                self.anchor.offset = self.anchor.offset.min(keep);
+            }
+            let mut y = -self.anchor.offset;
+            let mut k = a;
+            while k < n && y < view_h + over {
+                y += self.lay(k, cx)
+                    + if k + 1 < n {
+                        self.gap(k + 1, look)
+                    } else {
+                        0.0
+                    };
+                k += 1;
+            }
+            let mut y = -self.anchor.offset;
+            let mut k = a;
+            while k > 0 && y > -over {
+                k -= 1;
+                y -= self.lay(k, cx) + self.gap(k + 1, look);
+            }
+        }
+    }
+
     /// Each row's top, the content's height, and where the waiting card goes.
     fn positions(
         &self,
@@ -1311,9 +1297,6 @@ impl Transcript {
     ) -> (Vec<f32>, f32, Option<f32>) {
         let pad = look.tokens().space.sp16;
         let mut y = pad;
-        if self.hidden() > 0 {
-            y += EARLIER_H + look.size.block_gap;
-        }
         let mut pos = Vec::with_capacity(self.rows.len());
         for (k, r) in self.rows.iter().enumerate() {
             y += self.gap(k, look);
@@ -1379,10 +1362,16 @@ impl Transcript {
         let key = self.key(k, cx);
         let first = self.rows[k].first;
         let frame = self.frame;
+        self.uses += 1;
+        let used = self.uses;
+        if self.cache.get(&first).is_none_or(|c| c.frame != frame) {
+            self.laid_now.push(first);
+        }
         if let Some(c) = self.cache.get_mut(&first)
             && c.key == key
         {
             c.frame = frame;
+            c.used = used;
             return self.heights[first].map_or(0.0, |h| h.h);
         }
         let laid = self.make(k, cx);
@@ -1394,8 +1383,52 @@ impl Transcript {
         };
         let h = laid.height() + foot;
         self.heights[first] = Some(Height { h });
-        self.cache.insert(first, Cached { key, laid, frame });
+        self.cache.insert(
+            first,
+            Cached {
+                key,
+                laid,
+                frame,
+                used,
+            },
+        );
         h
+    }
+
+    /// Keep the layouts used in the last two frames and the `keep` used last; the rest go,
+    /// and with them the thumbnails of the messages whose rows they were (ui-spec.md 10.2).
+    fn trim_cache(&mut self, keep: usize, ctx: &Context, state: &AppState) {
+        if self.cache.len() <= keep {
+            return;
+        }
+        // Each use has its own place in the order, so exactly `keep` are at or after this.
+        let cut = if keep == 0 {
+            u64::MAX
+        } else {
+            let mut used: Vec<u64> = self.cache.values().map(|c| c.used).collect();
+            let at = used.len() - keep;
+            *used.select_nth_unstable(at).1
+        };
+        let frame = self.frame;
+        let mut gone = Vec::new();
+        self.cache.retain(|first, c| {
+            let kept = c.used >= cut || c.frame + 1 >= frame;
+            if !kept {
+                gone.push(*first);
+            }
+            kept
+        });
+        // A message's files are on its own row: its first cell's.
+        let thumbs: HashSet<&str> = gone
+            .iter()
+            .filter_map(|&i| state.cells.get(i))
+            .filter(|c| c.kind == CellKind::User)
+            .flat_map(|c| c.files.iter().filter_map(|f| f.thumb.as_deref()))
+            .collect();
+        if !thumbs.is_empty() {
+            crate::ui::thumbs::Thumbs::of(ctx)
+                .retain(|p| p.to_str().is_none_or(|p| !thumbs.contains(p)));
+        }
     }
 
     fn make(&self, k: usize, cx: &Cx<'_>) -> Laid {
@@ -1433,7 +1466,7 @@ impl Transcript {
                         let mut l = md::layout(
                             ctx,
                             look,
-                            &c.md,
+                            c.md(),
                             md::MdParams {
                                 width: w,
                                 streaming: c.streaming,
@@ -1711,7 +1744,7 @@ impl Transcript {
 
     /// Scroll to cell `cell` on the next frame, its row at the top of the view: a Plan
     /// row's "where its step ran" (`InspectorAction::Reveal`). A step that holds the cell
-    /// opens; a cell before the ones shown brings them in first. Following stops.
+    /// opens. Following stops.
     pub fn reveal(&mut self, cell: usize) {
         self.reveal = Some(cell);
     }
@@ -1727,7 +1760,7 @@ impl Transcript {
         pos: &[f32],
         offset: f32,
         view_h: f32,
-    ) -> Option<Option<f32>> {
+    ) -> Option<Move> {
         let list = self.list_id?;
         if !focused {
             self.focus = None;
@@ -1774,9 +1807,10 @@ impl Transcript {
         let top = pos[k];
         let h = self.heights[self.rows[k].first].map_or(0.0, |h| h.h);
         if top < offset {
-            Some(Some(top - look_gap()))
+            Some(Move::Row(k, look_gap()))
         } else if top + h > offset + view_h {
-            Some(Some((top + h + look_gap() - view_h).min(top - look_gap())))
+            // Its bottom in view, or its top when it is taller than the view.
+            Some(Move::Row(k, (view_h - h - look_gap()).max(look_gap())))
         } else {
             None
         }
@@ -1837,13 +1871,22 @@ impl Transcript {
             self.fade = None;
         }
         let y = match prev {
+            // A long jump fades through: under the veil the view is at the end at once.
+            // (With every cell in the scroll range the end can be a long way down.)
+            Some(from)
+                if jumped
+                    && self.follow.following()
+                    && motion::tier(ctx).transitions()
+                    && (target - from).abs() > m.jump_views as f32 * view_h =>
+            {
+                self.fade = Some(now);
+                self.glide = Glide::None;
+                target
+            }
             Some(from) if self.follow.following() && motion::tier(ctx).transitions() => {
                 if jumped {
                     let d = (target - from).abs();
-                    if d > m.jump_views as f32 * view_h {
-                        self.fade = Some(now);
-                        self.glide = Glide::None;
-                    } else if d > 0.5 {
+                    if d > 0.5 {
                         let secs = (d / m.follow_max_speed)
                             .clamp(m.fast_ms as f32 / 1000.0, m.page_ms as f32 / 1000.0);
                         self.glide = Glide::Jump {
@@ -1943,55 +1986,55 @@ impl Transcript {
         offset: f32,
         max_off: f32,
         view_h: f32,
-    ) -> Option<Option<f32>> {
+    ) -> Option<Move> {
+        // A scroll asked for by the self-test, as the wheel would make it.
+        if let Some(dy) = self.scroll.take() {
+            return Some(Move::By(dy));
+        }
         let free = focused || ctx.memory(|m| m.focused()).is_none();
         let page = (view_h - 2.0 * look_gap() - 24.0).max(view_h * 0.5);
         ctx.input_mut(|i| {
             if free {
                 if i.consume_key(Modifiers::NONE, Key::Home) {
-                    return Some(Some(0.0));
+                    return Some(Move::Row(0, pos.first().copied().unwrap_or(0.0)));
                 }
                 if i.consume_key(Modifiers::NONE, Key::PageUp) {
-                    return Some(Some(offset - page));
+                    return Some(Move::By(-page));
                 }
                 if i.consume_key(Modifiers::NONE, Key::PageDown) {
-                    let y = offset + page;
-                    return Some(if y >= max_off { None } else { Some(y) });
+                    return Some(if offset + page >= max_off {
+                        Move::End
+                    } else {
+                        Move::By(page)
+                    });
                 }
             }
             None
         })
-        .or_else(|| self.revealed(ctx, pos))
+        .or_else(|| self.revealed())
         .or_else(|| {
             // The previous or next message of the user's, asked for by its key.
             let next = self.to_user.take()?;
-            let mut users = self
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.user)
-                .map(|(k, _)| pos[k] - look_gap());
+            let mut users = (0..self.rows.len()).filter(|&k| self.rows[k].user);
+            let at = |k: usize| pos[k] - look_gap();
             if next {
-                let y = users.find(|y| *y > offset + 1.0);
-                Some(y.filter(|y| *y < max_off))
+                Some(match users.find(|&k| at(k) > offset + 1.0) {
+                    Some(k) if at(k) < max_off => Move::Row(k, look_gap()),
+                    _ => Move::End,
+                })
             } else {
-                users.rev().find(|y| *y < offset - 1.0).map(Some)
+                users
+                    .rev()
+                    .find(|&k| at(k) < offset - 1.0)
+                    .map(|k| Move::Row(k, look_gap()))
             }
         })
     }
 
-    /// The offset that shows the cell [`Self::reveal`] asked for: its row's top. A cell
-    /// before the rows shown brings the earlier cells in and waits a frame for them.
-    fn revealed(&mut self, ctx: &Context, pos: &[f32]) -> Option<Option<f32>> {
+    /// The move that shows the cell [`Self::reveal`] asked for: its row at the top.
+    fn revealed(&mut self) -> Option<Move> {
         let cell = self.reveal.take()?;
         if self.rows.is_empty() {
-            return None;
-        }
-        let hidden = self.hidden();
-        if cell < hidden {
-            self.show_earlier(hidden - cell);
-            self.reveal = Some(cell);
-            ctx.request_repaint();
             return None;
         }
         let k = self.row_of(cell);
@@ -2005,7 +2048,36 @@ impl Transcript {
             }
             self.blocks.set_step_open(first, true);
         }
-        Some(Some(pos[k] - look_gap()))
+        Some(Move::Row(k, look_gap()))
+    }
+
+    /// The anchor and offset a move puts the view at, by the rows as they are now; `None`:
+    /// to the end. A move by some points keeps to the row on screen now, so the rows it
+    /// brings near, laid out once it is made, move nothing that was read.
+    fn moved(&self, m: Move, pos: &[f32], target: f32, max_off: f32) -> Option<(Anchor, f32)> {
+        match m {
+            Move::End => None,
+            Move::By(dy) => {
+                let y = (target + dy).clamp(0.0, max_off);
+                let on = anchor_at(&self.rows, pos, target);
+                let anchor = Anchor {
+                    cell: on.cell,
+                    offset: on.offset + (y - target),
+                };
+                Some((anchor, y))
+            }
+            Move::Row(k, at) => {
+                let (Some(&top), Some(r)) = (pos.get(k), self.rows.get(k)) else {
+                    return Some((Anchor::default(), 0.0));
+                };
+                let y = (top - at).clamp(0.0, max_off);
+                let anchor = Anchor {
+                    cell: r.first,
+                    offset: y - top,
+                };
+                Some((anchor, y))
+            }
+        }
     }
 
     // -----------------------------------------------------------------------------------
@@ -2036,23 +2108,6 @@ impl Transcript {
                 .accessibility_label(names::CONVERSATION),
         );
         self.list_id = Some(list.unique_id());
-        let _ = vp.left();
-        let hidden = self.hidden();
-        if hidden > 0 {
-            let pad = cx.look.tokens().space.sp16;
-            let rect =
-                Rect::from_min_size(pos2(plan.col_left, top + pad), vec2(cx.width, EARLIER_H));
-            if earlier(
-                &mut list,
-                rect,
-                cx.look,
-                hidden.min(self.page),
-                cx.state.cells.len(),
-            ) {
-                self.show_earlier(self.page);
-                ui.ctx().request_repaint();
-            }
-        }
         let n = self.rows.len();
         let lo = vp.top();
         let hi = vp.bottom();
@@ -2650,39 +2705,6 @@ fn anchor_at(rows: &[RowInfo], pos: &[f32], offset: f32) -> Anchor {
         cell: rows[k].first,
         offset: offset - pos[k],
     }
-}
-
-/// The button that shows a page of earlier cells: "Show 100 earlier messages".
-pub fn earlier_title(count: usize) -> String {
-    let n = low_view::format::count(count as u64);
-    if count == 1 {
-        format!("Show {n} earlier message")
-    } else {
-        format!("Show {n} earlier messages")
-    }
-}
-
-/// "Earlier messages" (ui-spec.md 5.19): a centred ghost button, "Show 100 earlier
-/// messages", and "1,240 in all" in `small` `text_muted`. Returns whether it was clicked.
-fn earlier(ui: &mut Ui, rect: Rect, look: &Look, count: usize, total: usize) -> bool {
-    use crate::ui::theme::{Fit, Type};
-    let c = look.colors();
-    let title = earlier_title(count);
-    let all = format!("{} in all", low_view::format::count(total as u64));
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    let button = crate::ui::widgets::Button::new(title).ghost().small();
-    let g = look.layout(ui.ctx(), &all, Type::Small, c.text_muted, Fit::Extend);
-    let gap = look.tokens().space.sp8;
-    let w = button.width(&child) + gap + g.size().x;
-    child.add_space(((rect.width() - w) / 2.0).max(0.0));
-    let clicked = child.add(button).clicked();
-    child.add_space(gap);
-    child.add(egui::Label::new(g).selectable(false));
-    clicked
 }
 
 /// Whether the call an approval asked about went ahead: the session runs it (an allowed
@@ -3401,6 +3423,127 @@ fn agent_action(ui: &Ui, state: &AppState, i: usize, item: AgentItem, out: &mut 
     ui.ctx().request_repaint();
 }
 
+/// The rows of the cells before `split`, a message of the user's: what grouping all the
+/// cells gives them. They are grouped with that message, which ends whatever was open
+/// before it as it does in the whole, and the message's own row is left out.
+fn prefix_rows(state: &AppState, steps: ToolSteps, split: usize) -> Vec<RowInfo> {
+    if split == 0 {
+        return Vec::new();
+    }
+    // Not busy: what is live is the running turn's, after the message.
+    let mut rows = rows_between(state, steps, 0, split + 1, false);
+    let last = rows.pop();
+    debug_assert!(last.is_some_and(|r| r.first == split && r.user));
+    finish_rows(&mut rows, state, true);
+    rows
+}
+
+/// The rows of `cells[from..to]`, grouped into steps as Settings › Tool steps asks, with
+/// their cells' indices in the whole transcript; the first retries of a request are the
+/// status line's, not the transcript's.
+fn rows_between(
+    state: &AppState,
+    steps: ToolSteps,
+    from: usize,
+    to: usize,
+    busy: bool,
+) -> Vec<RowInfo> {
+    let cells = &state.cells;
+    let grouped: Vec<RowKind> = match steps {
+        // A sub-agent's work is a step: "Sub-agent · task", or "3 sub-agents" for the
+        // `task` calls of one answer, with a line each (the plan for parallel sub-agents,
+        // 4.4).
+        ToolSteps::Grouped => group::steps(&cells[from..to], &state.agents, &state.pending, busy)
+            .into_iter()
+            .map(|r| match r {
+                StepRow::Cell(i) => RowKind::Cell(from + i),
+                StepRow::Step(mut s) => {
+                    offset_step(&mut s, from);
+                    RowKind::Step(s)
+                }
+            })
+            .collect(),
+        _ => (from..to).map(RowKind::Cell).collect(),
+    };
+    grouped
+        .into_iter()
+        .filter(|row| !matches!(row, RowKind::Cell(i) if silent_retry(&cells[*i])))
+        .map(|row| {
+            let (first, end) = match &row {
+                RowKind::Cell(i) => (*i, *i + 1),
+                RowKind::Step(s) => step_span(s),
+            };
+            RowInfo {
+                user: cells[first].kind == CellKind::User,
+                row,
+                first,
+                end,
+                foot: None,
+                user_after: false,
+                rail_above: false,
+                rail_below: false,
+            }
+        })
+        .collect()
+}
+
+/// A step of a part of the cells, with its indices moved on by `by`: the whole's.
+fn offset_step(st: &mut Step, by: usize) {
+    for i in &mut st.cells {
+        *i += by;
+    }
+    st.narration = st.narration.map(|n| match n {
+        group::Narration::Note(i) => group::Narration::Note(i + by),
+        group::Narration::Text(i) => group::Narration::Text(i + by),
+    });
+}
+
+/// The rails, whether a message of the user's comes after each row, and the line after
+/// each finished turn. `user_follows`: a message of the user's comes after the last row
+/// (these are the prefix's rows), so its turn is finished and not the latest.
+fn finish_rows(rows: &mut [RowInfo], state: &AppState, user_follows: bool) {
+    let cells = &state.cells;
+    // The rail joins steps that follow one another.
+    for k in 1..rows.len() {
+        if matches!(rows[k - 1].row, RowKind::Step(_)) && matches!(rows[k].row, RowKind::Step(_)) {
+            rows[k - 1].rail_below = true;
+            rows[k].rail_above = true;
+        }
+    }
+    // Which rows a user message follows.
+    let mut seen_user = user_follows;
+    for r in rows.iter_mut().rev() {
+        r.user_after = seen_user;
+        seen_user |= r.user;
+    }
+    // The line after each finished turn.
+    let latest_done = !state.busy && state.pending.is_empty();
+    let users: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.user)
+        .map(|(k, _)| k)
+        .collect();
+    for (n, &u) in users.iter().enumerate() {
+        let next = users.get(n + 1).copied();
+        let last = next.unwrap_or(rows.len()) - 1;
+        let latest = next.is_none() && !user_follows;
+        if last <= u || (latest && !latest_done) {
+            continue;
+        }
+        let span = (rows[u].end, rows[last].end);
+        let replied = cells[span.0..span.1]
+            .iter()
+            .any(|c| c.kind == CellKind::Assistant);
+        if replied || (latest && state.last_turn.is_some()) {
+            rows[last].foot = Some(Foot {
+                cells: span,
+                latest,
+            });
+        }
+    }
+}
+
 fn step_span(st: &Step) -> (usize, usize) {
     let after = match st.narration {
         Some(group::Narration::Text(n)) => st.cells.iter().copied().filter(|&i| i > n).min(),
@@ -3424,6 +3567,123 @@ mod tests {
 
     fn up(by: f32, from_end: f32) -> FollowEvent {
         FollowEvent::Scrolled { by, from_end }
+    }
+
+    /// The rows of all the cells, made at once.
+    fn whole(state: &AppState, steps: ToolSteps) -> Vec<RowInfo> {
+        let mut rows = rows_between(state, steps, 0, state.cells.len(), state.busy);
+        finish_rows(&mut rows, state, false);
+        rows
+    }
+
+    /// The rows as [`Transcript::sync_rows`] makes them: the prefix, then the turn.
+    fn in_two(state: &AppState, steps: ToolSteps) -> Vec<RowInfo> {
+        let split = state
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::User)
+            .unwrap_or(0);
+        let mut rows = prefix_rows(state, steps, split);
+        let mut turn = rows_between(state, steps, split, state.cells.len(), state.busy);
+        finish_rows(&mut turn, state, false);
+        rows.extend(turn);
+        rows
+    }
+
+    fn message(id: u64, turn: u32, text: &str) -> low_types::Event {
+        low_types::Event::ItemCommitted(low_types::TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn,
+            origin: low_types::Origin::User,
+            message: low_types::Message::user_text(text),
+            tokens: Default::default(),
+            shown: Default::default(),
+        })
+    }
+
+    /// While a turn runs the rows before the last message of the user's are kept and the
+    /// rest made again: together they are the rows all the cells make at once, whatever
+    /// the turn holds (live steps, reasoning cut off by a message sent during the turn, a
+    /// note that got no call, the first retries left out).
+    #[test]
+    fn rows_made_in_two_parts_are_the_rows_of_the_whole() {
+        use low_types::{BlockKind, Event};
+        let mut states = Vec::new();
+        let base = AppState::new(&low_view::fixtures::long_session(4), false);
+        states.push(base.clone());
+        // A turn that runs: reasoning, prose, a call that runs.
+        let mut s = base.clone();
+        s.apply(&message(900, 5, "And the lexer?"));
+        s.apply(&Event::TurnStarted { turn: 5 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+            note: false,
+        });
+        s.apply(&Event::ThinkingDelta {
+            index: 0,
+            text: "Read it first.".into(),
+        });
+        states.push(s.clone());
+        s.apply(&Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+            note: false,
+        });
+        s.apply(&Event::TextDelta {
+            index: 1,
+            text: "I'll read the lexer.".into(),
+        });
+        s.apply(&Event::ToolStarted {
+            call: "c1".into(),
+            name: "read".into(),
+            title: "read src/lexer.rs".into(),
+            label: None,
+        });
+        states.push(s.clone());
+        // A message sent while the reasoning after a call streamed: that reasoning has no
+        // call after it in its answer.
+        let mut cut = s.clone();
+        cut.apply(&Event::BlockStart {
+            index: 2,
+            kind: BlockKind::Thinking,
+            note: false,
+        });
+        cut.apply(&Event::ThinkingDelta {
+            index: 2,
+            text: "Perhaps the parser.".into(),
+        });
+        cut.apply(&message(901, 5, "Look at the lexer instead."));
+        states.push(cut.clone());
+        // A progress note that got no call, then a retry the status line shows.
+        let mut noted = base.clone();
+        noted.apply(&Event::TurnStarted { turn: 5 });
+        noted.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+            note: true,
+        });
+        noted.apply(&Event::ThinkingDelta {
+            index: 0,
+            text: "Checking the lexer next.".into(),
+        });
+        noted.apply(&Event::Notice {
+            level: Level::Warn,
+            text: "overloaded; retrying in 2s (1/3)".into(),
+        });
+        states.push(noted.clone());
+        noted.apply(&message(902, 6, "Go on."));
+        states.push(noted);
+        for (n, state) in states.iter().enumerate() {
+            for steps in [ToolSteps::Grouped, ToolSteps::Each] {
+                assert_eq!(
+                    in_two(state, steps),
+                    whole(state, steps),
+                    "state {n}, {steps:?}"
+                );
+            }
+        }
     }
 
     #[test]

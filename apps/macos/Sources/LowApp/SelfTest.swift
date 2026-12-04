@@ -41,10 +41,17 @@ import LowUI
 ///   its end (at most `intro_max_ms`, 2200), and what it left live afterwards: its overlay
 ///   still in the window, or still playing (`low_view::selftest::Report`). Measured by the
 ///   `launch` case; 0 and 0 when it did not run.
-/// - `switch_ms`, `switch_reparsed`: the `switch` case's median switch from the click to
-///   its biggest session drawn at its end (at most `low_view::selftest::SWITCH_MAX_MS`),
-///   and the messages a switch back to a kept session parsed again (0 to pass); left out
-///   when it did not run (`SelfTestSwitch.swift`).
+/// - `switch_ms`, `switch_back_ms`, `switch_cold_ms`, `switch_kept_ms`, `switch_reparsed`,
+///   `switch_kept_moved_pt`: what the `switch` case measured (`SelfTestSwitch.swift`); left
+///   out when it did not run.
+/// - `history_cells` to `history_cuts_main`, `history_frames` to `history_drift_at`: what
+///   the `history` case measured (`SelfTestHistory.swift`); left out when it did not run.
+/// - `switch_kept_at`: where the `switch` case left the long session and where it came
+///   back, in words; `switch_not_shown`: the switches no frame showed in time, and why (a
+///   median over them is null).
+/// - `low_memory`: the host's low-memory mode (8 GB or less), on the real host.
+/// - `debug`: true in a debug build (`debugBuild`), whose times are reported and not held
+///   to their limits; the counts still are. Left out otherwise.
 @MainActor final class SelfTest {
     let model: AppModel
     let options: LaunchOptions
@@ -57,12 +64,26 @@ import LowUI
     /// messages a switch back to a kept session parsed again.
     var switchMs: Double?
     var switchReparsed = 0
-    /// A return to a session whose screen is kept (one of the last three, L-04), from the
+    /// A return to a session whose screen is kept (one of the last five, L-04), from the
     /// click to its frame: `switch_back_ms`, at most `switchBackMaxMs` (MAC-SHELL).
     var switchBackMs: Double?
     /// The most `switch_back_ms` may be (`low_view::selftest::SWITCH_BACK_MAX_MS`).
     static let switchBackMaxMs = 150.0
-    /// The window's transcripts report to it, for the `switch` case.
+    /// The long session's first switch, which the host had not open, to content at its end
+    /// (`switch_cold_ms`); its returns while kept, to the first frame showing it as it was
+    /// left (`switch_kept_ms`, the median); and how far the row read at its top moved when it
+    /// came back after being left scrolled up (`switch_kept_moved_pt`).
+    var switchColdMs: Double?
+    var switchKeptMs: Double?
+    var switchKeptMovedPt: Double?
+    /// Where the long session was left and where it came back, in words
+    /// (`switch_kept_at`).
+    var switchKeptDetail: String?
+    /// The switches no frame showed in time, and why (`switch_not_shown`).
+    var switchNotShown: [String] = []
+    /// What the `history` case measured.
+    var history: HistoryResult?
+    /// The window's transcripts report to it, for the `switch` and `history` cases.
     let probe: TranscriptProbe? = TranscriptProbe()
     private var firstFrameMs: Double?
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
@@ -94,7 +115,7 @@ import LowUI
     func run() async {
         // A real host may first have to start on a slow machine. Each case holds its screen
         // still for two seconds after setting it up, so the cases get time of their own.
-        let perCase = Duration.seconds(10) * options.selfTestCases.count
+        let perCase = options.selfTestCases.map(Self.allowance).reduce(.zero, +)
         let limit: Duration = (options.demo ? .seconds(30) : .seconds(90)) + perCase
         let watchdog = Task { @MainActor in
             try? await Task.sleep(for: limit)
@@ -147,16 +168,73 @@ import LowUI
             ("launch_ms", number(launchMs, digits: 0)),
             ("launch_live", "\(launchLive)"),
         ]
-        if let switchMs {
-            shared.append(("switch_ms", number(switchMs, digits: 0)))
+        let switches = [
+            ("switch_ms", switchMs), ("switch_back_ms", switchBackMs),
+            ("switch_cold_ms", switchColdMs), ("switch_kept_ms", switchKeptMs),
+        ]
+        for case (let name, let ms?) in switches {
+            shared.append((name, number(ms, digits: 0)))
         }
-        if let switchBackMs {
-            shared.append(("switch_back_ms", number(switchBackMs, digits: 0)))
+        if let history {
+            shared += [
+                ("history_cells", "\(history.cells)"),
+                ("history_drift_pt", number(history.drift, digits: 1)),
+                ("history_estimate_drift_pt", number(history.estimateDrift, digits: 1)),
+                ("history_gap_frames", "\(history.gapFrames)"),
+            ]
+            if let p95 = history.pageMsP95 {
+                shared.append(("history_page_ms_p95", number(p95, digits: 1)))
+            }
+            if let hitch = history.hitchMs {
+                shared.append(("history_hitch_ms", number(hitch, digits: 1)))
+            }
+            shared.append(("history_cuts_main", "\(history.cutsMain)"))
+            if let preload = history.preloadMs {
+                shared.append(("history_preload_ms", number(preload, digits: 0)))
+            }
         }
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")
             shared.append(("cases", "[" + list + "]"))
         }
+        var own: [(String, String)] = []
+        if switchMs != nil { own.append(("switch_reparsed", "\(switchReparsed)")) }
+        if let switchKeptMovedPt {
+            own.append(("switch_kept_moved_pt", number(switchKeptMovedPt, digits: 1)))
+        }
+        if let switchKeptDetail { own.append(("switch_kept_at", quoted(switchKeptDetail))) }
+        if !switchNotShown.isEmpty {
+            own.append(
+                ("switch_not_shown", "[" + switchNotShown.map(quoted).joined(separator: ",") + "]"))
+        }
+        if let history {
+            own += [
+                ("history_frames", "\(history.frames)"), ("history_pages", "\(history.pages)"),
+                ("history_moving_frames", "\(history.moving)"),
+                ("history_stalled_frames", "\(history.stalled)"),
+                ("history_irregular_frames", "\(history.irregular)"),
+                ("history_held_frames", "\(history.held)"),
+                ("history_pace_frames", "\(history.paceFrames)"),
+                ("history_pace_pages", "\(history.pacePages)"),
+                ("history_fast_gap_frames", "\(history.fastGapFrames)"),
+                ("history_sentinels", "\(history.sentinels)"),
+                ("history_sentinel_ms_max", number(history.sentinelMsMax, digits: 1)),
+            ]
+            if let at = history.driftAt { own.append(("history_drift_at", quoted(at))) }
+            if let at = history.estimateDriftAt {
+                own.append(("history_estimate_drift_at", quoted(at)))
+            }
+        }
+        if !options.demo { own.append(("low_memory", model.env.info.lowMemory ? "true" : "false")) }
+        // Times are held to their limits in a release build only; counts always.
+        let times =
+            Self.debugBuild
+            || [
+                (switchMs, Self.switchMaxMs), (switchBackMs, Self.switchBackMaxMs),
+                (switchColdMs, Self.switchColdMaxMs), (switchKeptMs, Self.switchKeptMaxMs),
+                (history?.hitchMs, Self.historyHitchMaxMs),
+                (history?.sentinelMsMax, Self.historySentinelMaxMs),
+            ].allSatisfy { ($0.0 ?? 0) <= $0.1 }
         report(
             shared + [
                 ("footprint_mb", number(app1?.footprintMB, digits: 1)),
@@ -172,11 +250,36 @@ import LowUI
                 ("term_idle_events", "[" + termIdle.kinds.map(quoted).joined(separator: ",") + "]"),
                 ("jump_distance", number(jump.distance, digits: 1)),
                 ("jump_pill", jump.pill ? "true" : "false"),
-            ] + (switchMs == nil ? [] : [("switch_reparsed", "\(switchReparsed)")]),
+            ] + own,
             ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok
-                && cases.allSatisfy(\.ok) && (switchMs ?? 0) <= Self.switchMaxMs
-                && (switchBackMs ?? 0) <= Self.switchBackMaxMs
-                && switchReparsed == 0)
+                && cases.allSatisfy(\.ok) && times && switchReparsed == 0
+                && (switchKeptMovedPt ?? 0) <= Self.keptMovedMaxPt
+                && (history?.countsOK ?? true))
+    }
+
+    /// A debug build: its times are reported and not held to their limits, its counts still
+    /// are (`low_view::selftest::Report::debug`). This app built for debugging, or a bundle
+    /// whose helper is a debug build, which says so with `LOW_SELF_TEST_DEBUG=1`:
+    /// `cargo xtask bundle-mac` builds the app for release always and `low` for debugging
+    /// without `--release`, as CI's bundle is.
+    nonisolated static let debugBuild: Bool = {
+        #if DEBUG
+            return true
+        #else
+            let set = ProcessInfo.processInfo.environment["LOW_SELF_TEST_DEBUG"] ?? ""
+            return !set.isEmpty && set != "0"
+        #endif
+    }()
+
+    /// The time a case may take on top of the run's own: a switch opens sessions of every
+    /// size several times, and the history case scrolls through 5,005 cells a frame at a
+    /// time.
+    static func allowance(_ name: String) -> Duration {
+        switch name {
+        case "switch": .seconds(60)
+        case "history": historyLimit + .seconds(30)
+        default: .seconds(10)
+        }
     }
 
     /// The session the test talks to, selected and shown in the window. `nil` once the
@@ -301,8 +404,10 @@ import LowUI
             }
         }
         // The fields of `low_view::selftest::Report` first, then this app's own.
+        let debug = Self.debugBuild ? [("debug", "true")] : []
         let all =
-            [("ui", quoted("swiftui")), ("ok", ok ? "true" : "false")] + fields + head.dropFirst()
+            [("ui", quoted("swiftui")), ("ok", ok ? "true" : "false")] + debug + fields
+            + head.dropFirst()
         print("{" + all.map { "\(quoted($0.0)):\($0.1)" }.joined(separator: ",") + "}")
         fflush(stdout)
         exit(ok ? 0 : 1)

@@ -6,6 +6,9 @@ import LowProtocol
 ///
 /// Params and results make a JSON round trip, as they would on the wire, so a handler that
 /// returns the wrong type fails like a real host would.
+///
+/// `session.visible` answers `{}` until a test scripts it: every session is taken as
+/// attached, so parking and showing one work on a fixture that never records them.
 public final class FakeHost: LowClient, @unchecked Sendable {
     /// Receives the params as JSON and returns the result as JSON. Throw `RPCError` to
     /// answer with an error.
@@ -31,7 +34,9 @@ public final class FakeHost: LowClient, @unchecked Sendable {
     /// Scripted work still running (see `run(_:)`).
     private var working = 0
 
-    public init() {}
+    public init() {
+        reply(RPC.SessionVisible.self, with: Empty())
+    }
 
     // MARK: Scripting
 

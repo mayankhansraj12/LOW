@@ -564,11 +564,27 @@ fn stage_file(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 /// Whether the new `low` starts: `--version` must succeed.
+///
+/// On Linux a file just written cannot be run while any process holds it open for writing
+/// ("Text file busy"), which a process this one starts at the same moment briefly does
+/// (between its fork and its exec). That passes within moments, so it is tried again.
 fn runs(new: &Path) -> Result<()> {
-    let out = std::process::Command::new(new)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .output();
+    let run = || {
+        std::process::Command::new(new)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .output()
+    };
+    let mut out = run();
+    for _ in 0..20 {
+        match &out {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                out = run();
+            }
+            _ => break,
+        }
+    }
     match out {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => bail!(

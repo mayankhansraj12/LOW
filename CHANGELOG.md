@@ -6,6 +6,35 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Long chats scroll seamlessly.** There is no "Show 100 earlier messages" any more.
+  In the Mac app a chat you are reading at its end loads its earlier messages in the
+  background (up to 10,000; not in low-memory mode), so scrolling up later finds every
+  message already there. Scroll up before that is done and they load by themselves well
+  before you reach them, and what you are reading stays where it is as they arrive; at the
+  very top a placeholder shows only if you outrun them. In the LOW app the whole session is
+  one scroll. The terminal already scrolled the whole history; it now has tests that prove
+  it.
+- **Opening a long chat is faster everywhere.** Rebuilding a session of 5,000 messages for
+  the screen takes about 10 ms instead of 27: tool output is no longer copied a character
+  at a time, and an answer's markdown is read only when it is first drawn. The host reads
+  logs and builds a session's view off its main threads, so opening one never stalls the
+  others, and the LOW app builds a session's state off the window's thread.
+- **Switching between chats is faster.** The Mac app keeps the five most recent chats
+  ready (it was three; one in low-memory mode). Going back to one shows it at once, as you
+  left it: its scroll position, opened cards and drawn messages, with what changed meanwhile
+  brought in by one update. The previous chat is set aside without waiting for the host.
+
+### Added
+- `session.visible` in the host protocol: the app parks a session it keeps and shows it
+  again, instead of detaching and attaching ([docs/bridge-protocol.md](docs/bridge-protocol.md)).
+- The self-test's `history` case (scroll a long session to its first message and back) in
+  both apps, and the `switch` case's cold and kept times ([docs/app-perf.md](docs/app-perf.md)).
+
+### Fixed
+- In the LOW app, a long jump to the latest message that fades through lands on the end at
+  once, instead of starting a glide one screen above it.
+
 ## [0.1.0] - 2026-12-03
 
 The first public release.

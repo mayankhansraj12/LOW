@@ -570,3 +570,104 @@ fn scroll_up_while_streaming_holds_still() {
     run.draw();
     assert!(run.tui.transcript_view().following);
 }
+
+/// R5K as a resumed session: the terminal's history is the whole transcript (plan 3.5).
+fn long_run(turns: usize, width: u16) -> Run {
+    let mut snap = snapshot();
+    snap.items = low_view::fixtures::long_session(turns).items;
+    Run {
+        tui: TuiSession::new(&snap, options()),
+        term: Terminal::new(TestBackend::new(width, 30)).unwrap(),
+        sent: RefCell::new(Vec::new()),
+        typed: String::new(),
+        history: Vec::new(),
+        words: 0,
+    }
+}
+
+/// PgUp from the end of R5K reaches the first cell, End comes back, and a held view stays
+/// on its (cell, line) while a turn streams.
+#[test]
+fn page_up_from_the_end_of_a_long_session_reaches_cell_zero_and_end_returns() {
+    let mut run = long_run(715, 120);
+    run.draw();
+    let end = run.tui.transcript_view();
+    assert!(end.following && end.total > 5000, "{end:?}");
+    let mut pages = 0;
+    loop {
+        run.key(key(KeyCode::PageUp));
+        run.draw();
+        pages += 1;
+        let v = run.tui.transcript_view();
+        if v.top == 0 {
+            assert_eq!(v.anchor.map(|a| a.0), Some(0), "the first cell is held");
+            break;
+        }
+        assert!(pages < end.total, "PgUp stopped moving: {v:?}");
+    }
+    assert!(!run.tui.transcript_view().following);
+    // Held at the top while a turn streams: the anchor does not move.
+    let held = run.tui.transcript_view();
+    let top_row = rows(&run.term)[held.area.y as usize].clone();
+    for e in &script()[..30] {
+        run.tui.apply(e);
+    }
+    let after = run.draw();
+    let now = run.tui.transcript_view();
+    assert_eq!(now.anchor, held.anchor);
+    assert_eq!(now.top, held.top);
+    assert_eq!(after[now.area.y as usize], top_row);
+    // Mid-way too: back a few pages from the end, stream, same (cell, line).
+    run.key(key(KeyCode::End));
+    run.draw();
+    assert!(run.tui.transcript_view().following);
+    for _ in 0..40 {
+        run.key(key(KeyCode::PageUp));
+    }
+    run.draw();
+    let mid = run.tui.transcript_view();
+    assert!(!mid.following && mid.anchor.is_some());
+    for e in &script()[30..90] {
+        run.tui.apply(e);
+    }
+    run.draw();
+    assert_eq!(run.tui.transcript_view().anchor, mid.anchor);
+    run.key(key(KeyCode::End));
+    run.draw();
+    let back = run.tui.transcript_view();
+    assert!(back.following && back.below == 0, "{back:?}");
+}
+
+/// G5: the first draw of R5K at 120 columns (it wraps every cell) and the draws after it,
+/// paging from the end to the top. `cargo test -p low-tui --profile perf --test scroll --
+/// --ignored --nocapture`.
+#[test]
+#[ignore = "perf: run with --profile perf"]
+fn perf_first_draw_and_paging_on_r5k() {
+    use std::time::Instant;
+    let mut run = long_run(715, 120);
+    let t = Instant::now();
+    run.draw();
+    let first = t.elapsed();
+    let total = run.tui.transcript_view().total;
+    let mut times = Vec::new();
+    loop {
+        run.key(key(KeyCode::PageUp));
+        let t = Instant::now();
+        run.draw();
+        times.push(t.elapsed());
+        if run.tui.transcript_view().top == 0 || times.len() > total {
+            break;
+        }
+    }
+    times.sort();
+    let p = |q: f64| times[((times.len() - 1) as f64 * q) as usize];
+    println!(
+        "R5K 120 cols: {total} lines, first draw {first:?}; {} paged draws: median {:?}, p95 {:?}, max {:?}",
+        times.len(),
+        p(0.5),
+        p(0.95),
+        times[times.len() - 1]
+    );
+    assert!(p(0.95).as_millis() < 4, "G5: later draws at most 4 ms");
+}

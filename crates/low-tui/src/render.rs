@@ -788,10 +788,10 @@ fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec
         }
         CellKind::Assistant => {
             out.push(Line::from(""));
-            if cell.md.is_empty() && cell.streaming {
+            if cell.md().is_empty() && cell.streaming {
                 out.push(Line::from(vec![s("● ", pal.accent()), s("…", pal.muted())]));
             } else {
-                out.extend(md_lines(&cell.md, width, pal));
+                out.extend(md_lines(cell.md(), width, pal));
             }
             // The pages it cited, by domain.
             let domains: Vec<&str> = low_view::search::source_domains(&cell.sources)
@@ -2812,7 +2812,6 @@ mod tests {
             ["  ⌕ searching the web · rust 2027 gen…"]
         );
         let mut answer = Cell::new(CellKind::Assistant, "Rust 2027 is out.");
-        answer.md = low_view::markdown::parse(&answer.text);
         answer.sources = vec![
             WebSource::new("https://blog.rust-lang.org/a", "A"),
             WebSource::new("https://www.lwn.net/b", "B"),

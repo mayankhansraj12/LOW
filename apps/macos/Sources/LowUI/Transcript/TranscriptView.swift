@@ -48,6 +48,9 @@ public struct TranscriptView: View {
             if let peek = model.filePeek { FilePeekView(model: model, peek: peek) }
         }
         .accessibility(TranscriptA11y.conversation, grouping: .contain)
+        // A fetched page's messages are cut into segments off the main thread, in this look.
+        .onAppear { model.prepare = DrawnMarkdown.prepare(look) }
+        .onChange(of: look) { _, look in model.prepare = DrawnMarkdown.prepare(look) }
         // Another session is another scroll view, which starts at its end.
         .id(ObjectIdentifier(model))
     }
@@ -89,9 +92,81 @@ public struct TranscriptView: View {
     /// The viewport's height at the last sample: after a resize the scroll view puts its
     /// offset back in range itself.
     var sampledViewport: Double?
-    /// macOS 14's way: the AppKit scroll view SwiftUI draws the transcript in, which places
-    /// the view by its measured content where SwiftUI has no `ScrollPosition`.
+    /// The AppKit scroll view SwiftUI draws the transcript in, found on every system: macOS
+    /// 14's way places the view at the end through it, and a page's rebase places it
+    /// through it on both ways.
     weak var scrollView: NSScrollView?
+    /// The last top each row reported, by row id, in the column (`TranscriptColumn.space`):
+    /// it changes when something above a row changes height, never as the view scrolls.
+    var tops: [Int: CGFloat] = [:]
+    /// The last height each row reported, by row id.
+    var heights: [Int: CGFloat] = [:]
+    /// The layout each row's last report was made in (`RowLayout`), and the latest one any
+    /// row reported in: a row's top is trusted only when it was reported in the latest.
+    var seen: [Int: RowLayout] = [:]
+    var latest: RowLayout?
+    /// The rows laid out now.
+    var shown: Set<Int> = []
+    /// A page or trim is going in (`TranscriptAnchor.swift`): the place read is held, and
+    /// samples reach the follow machine only as `rebased`, until it is over.
+    var rebase: Rebase?
+    /// The sample after a rebase goes to the model as `rebased`.
+    var rebasedNext = false
+    /// A page or trim waits for the view to commit it, after the glide in flight lands.
+    var stageWaits = false
+    /// Counts rebases, so a fallback finds out whether its rebase is still the one running.
+    var rebaseSerial = 0
+    /// How long the layout must be still before a rebase ends, and how long one may last:
+    /// `rebaseQuietTime` and `rebaseLongestTime`, other in a test that needs them to be.
+    var rebaseQuiet = ScrollTracker.rebaseQuietTime
+    var rebaseLongest = ScrollTracker.rebaseLongestTime
+    /// Counts the rebase's still periods, so a timer finds out whether it is the last one.
+    var quietSerial = 0
+    /// Where the view was when its screen was hidden (a kept session left), until it is
+    /// shown again.
+    var hiddenAt: Place?
+    /// The top visible block, kept where it is while the view does not follow (`keepRead`).
+    var read: ReadRow?
+    /// The view does not follow and nothing else holds it: what is read is kept in place.
+    var keepsRead = false
+    /// The last sample a hold of the end took: an upward scroll after it is the user's.
+    var heldSample: ScrollSample?
+    /// Where the hidden screen's view was last held, for the screen shown again.
+    var hiddenSync: HiddenSync?
+    /// A nudge of a blank view is on its way (`nudgeIfBlank`).
+    var nudging = false
+    /// Runs when a nudge left the view blank (`nudgeIfBlank`): the view places itself by a
+    /// row.
+    var stillBlank: (@MainActor () -> Void)?
+    /// Times the view was placed by a row since rows were last laid out in it.
+    var placedByRow = 0
+    /// The most times it is, before rows are laid out again.
+    static let maxPlacedByRow = 2
+    /// How many times a landed jump is looked at again (`afterLanding`), and how soon.
+    static let landingLooks = 4
+    static let landingWait = 0.1
+    /// How long a nudged view may stay blank before it is placed by a row: a few frames.
+    static let blankWait = 0.05
+    /// The view is being placed by a row: its samples are not scrolls (`settleByRow`).
+    var settlingByRow = false
+    var byRowSerial = 0
+    /// How long a placing by a row settles.
+    static let byRowSettle = Duration.milliseconds(250)
+    /// Whether the transcript has rows to lay out.
+    var rowsExist: (@MainActor () -> Bool)?
+    /// The height a cell of a page put in has taken, as the column grew by it: how many
+    /// cells a piece of the next page may hold (`pieceLimit`).
+    var cellHeight: Double?
+    /// The top sentinel is laid out: while it stays, each page is followed by another.
+    var sentinelShown = false
+    /// Puts the view's top at an offset where no scroll view was found: macOS 15's
+    /// `ScrollPosition`.
+    var placer: (@MainActor (_ y: Double) -> Void)?
+    /// Measures the view again once a rebase that ended outside a sample is over.
+    var rebaseEnded: (@MainActor () -> Void)?
+    /// The tests' probe, told what each rebase did, and the transcript's name in its notes.
+    weak var probe: TranscriptProbe?
+    var tag = ""
 
     static let maxPasses = 3
     /// The placements kept: older ones were overtaken.
@@ -103,6 +178,12 @@ public struct TranscriptView: View {
     func placing(_ y: Double) {
         placements.append(y)
         if placements.count > ScrollTracker.maxPlacements { placements.removeFirst() }
+    }
+
+    /// Whether the app placed the view where `sample` has it, without using the placement
+    /// up (`byApp` does).
+    func placedHere(_ sample: ScrollSample) -> Bool {
+        placements.contains { abs($0 - sample.offset) <= ScrollTracker.placeSlack }
     }
 
     /// Whether `sample` finds the view where the app put it; that placement and the ones
@@ -200,7 +281,7 @@ struct Glider {
 /// end is the scroll view's bottom edge (`ScrollPosition`), which needs no row laid out, and
 /// the view glides there; on macOS 14 it is the end of the content as the AppKit scroll
 /// view under it measures it, placed again as rows below are measured, and the view moves
-/// at once.
+/// at once. On both, earlier pages go in keeping the place read (`TranscriptAnchor.swift`).
 struct TranscriptScroll: View {
     let model: TranscriptModel
     var approvals: ApprovalsModel? = nil
@@ -364,15 +445,23 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     @FocusState private var focused: Bool
     @Environment(WindowModel.self) private var window: WindowModel?
     @Environment(\.transcriptProbe) private var probe
+    /// False while the screen is a kept one, hidden (`KeptScreens`).
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 TranscriptColumn(model: model, approvals: approvals)
+                    .environment(\.transcriptAnchor, tracker)
                     .background(alignment: .top) {
-                        if placesByScrollView {
-                            ScrollViewProbe { tracker.scrollView = $0 }.frame(width: 0, height: 0)
-                        }
+                        ScrollViewProbe(
+                            found: { scrollView in
+                                tracker.scrollView = scrollView
+                                probe?.found(scrollView, in: ObjectIdentifier(model))
+                            },
+                            live: liveScroll(proxy)
+                        )
+                        .frame(width: 0, height: 0)
                     }
                     .onGeometryChange(for: CGRect.self) { geometry in
                         geometry.frame(in: .scrollView)
@@ -383,16 +472,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                     .opacity(faded ? 0 : 1)
             }
             .modifier(position)
-            .modifier(
-                HandWatch(tracker: tracker) {
-                    // The user let go past the end: back onto it.
-                    if let sample = tracker.sample,
-                        ScrollTracker.pastEnd(sample) > ScrollSample.epsilon
-                    {
-                        measured(proxy)
-                    }
-                }
-            )
+            .modifier(HandWatch(tracker: tracker) { released(proxy) })
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.height
             } action: { height in
@@ -405,6 +485,22 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             // The pill, End, ⌘↓ and a message sent all ask the model, which asks here.
             .onChange(of: model.endRequests) {
                 jump(proxy)
+            }
+            // A page of earlier cells, or a trim, waits for the view: in it goes, the place
+            // read kept.
+            .onChange(of: model.staged) {
+                tracker.stageWaits = true
+                commitStaged()
+            }
+            // A kept screen is hidden by disabling it (L-04): shown again, it is where it
+            // was left, whatever laid it out meanwhile (7.8), following or not as it was:
+            // while hidden its samples change neither.
+            .onChange(of: enabled) { _, shown in
+                if shown {
+                    tracker.screenShown(following: model.follow.following)
+                } else {
+                    tracker.screenHidden()
+                }
             }
             // The user scrolled up: a follow glide in flight stops where the view is.
             .onChange(of: model.follow.following) { _, following in
@@ -455,9 +551,70 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             // way to put back where an earlier one was, so it follows from there.
             .onAppear {
                 tracker.arrivalsAtStart = model.arrivals
+                tracker.placer = place
+                tracker.probe = probe
+                tracker.tag = TranscriptProbe.tag(ObjectIdentifier(model))
+                tracker.rowsExist = { !model.rows.isEmpty }
+                tracker.rebaseEnded = { measured(proxy) }
+                // Pages wait for this view to put them in (plan 3.3).
+                model.commitsThroughView = true
                 if !model.follow.following { model.jumpToLatest() }
             }
+            .onDisappear {
+                tracker.rebaseEnded = nil
+                tracker.rowsExist = nil
+                tracker.cancelRebase()
+                tracker.stageWaits = false
+                // With no view, pages go in at once, and one that waits goes in now.
+                model.commitsThroughView = false
+                model.commitStaged()
+            }
         }
+    }
+
+    /// Where SwiftUI does not report the scroll phase (macOS 14), the scroll view's own
+    /// live-scroll notifications say when the user's hand is on it.
+    private func liveScroll(_ proxy: ScrollViewProxy) -> (@MainActor (Bool) -> Void)? {
+        if #available(macOS 15, *) { return nil }
+        return { user in
+            if tracker.hand(user) { released(proxy) }
+        }
+    }
+
+    /// The user let go: past the end, the view goes back onto it.
+    private func released(_ proxy: ScrollViewProxy) {
+        if let sample = tracker.sample, ScrollTracker.pastEnd(sample) > ScrollSample.epsilon {
+            measured(proxy)
+        }
+    }
+
+    /// A page or trim waits: in it goes now, unless a jump or a follow glide is in flight
+    /// (the sample that lands it comes back here) or another is going in. The tracker
+    /// remembers the place read first (`beginRebase`): the rows where they are, or the end
+    /// while the view follows it.
+    private func commitStaged() {
+        guard tracker.stageWaits, tracker.hiddenAt == nil, !tracker.jumping,
+            tracker.followTarget == nil, tracker.yieldToPage()
+        else { return }
+        tracker.stageWaits = false
+        // Following, the end is held and the page goes in whole; else piece by piece.
+        let following = model.follow.following
+        let limit =
+            following || tracker.shown.isEmpty
+            ? Int.max : tracker.pieceLimit(cellsHeld: model.cells.count)
+        tracker.beginRebase(following: following)
+        let start = DispatchTime.now().uptimeNanoseconds
+        let count = model.commitStaged(atMost: limit)
+        let more = model.stagedCells > 0
+        tracker.rebase?.pieceCells = count
+        tracker.rebase?.morePieces = more
+        if more { tracker.stageWaits = true }
+        probe?.rebaseNote(
+            tracker.tag + " commit: \(count) cells in "
+                + String(
+                    format: "%.1f ms", Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+                + ", first held \(model.firstIndex), \(model.stagedCells) to come")
+        if count == 0 { tracker.cancelRebase() }
     }
 
     /// Mod+C with a code block focused and nothing selected: all of it. `nil` (the menu's
@@ -469,29 +626,135 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
 
     /// A new sample: the model tells the user's scrolling from the scroll view's own, and
     /// while it follows, the end is kept in view: by the follow glide where there is one,
-    /// else at once. A jump's glide ends at the end, or when the passes run out.
+    /// else at once. A jump's glide ends at the end, or when the passes run out. While a
+    /// page or trim goes in, and once after, samples are `rebased`.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
+        probe?.measured(sample, in: ObjectIdentifier(model))
+        if sample.viewHeight > 0, tracker.hiddenAt == nil {
+            if tracker.shown.isEmpty {
+                tracker.stillBlank = { placeByRow(proxy) }
+            } else {
+                tracker.placedByRow = 0
+            }
+            tracker.nudgeIfBlank(rowsExist: !model.rows.isEmpty)
+        }
+        if tracker.hiddenAt != nil {
+            // A kept screen, hidden: nobody reads or scrolls it, yet the stack may lay it
+            // out anew meanwhile and the content change under the view. That is no scroll
+            // and no growth: it neither stops nor resumes following, and nothing moves the
+            // view; shown again, it goes back where it was left.
+            tracker.sampledViewport = sample.viewHeight
+            model.sampled(sample, rebased: true)
+            probe?.traced(
+                sample, placed: false, following: model.follow.following, rebased: true,
+                in: ObjectIdentifier(model))
+            return
+        }
+        if tracker.settlingByRow {
+            // Placed by a row: the stack places its rows anew; geometry, not a scroll.
+            tracker.sampledViewport = sample.viewHeight
+            model.sampled(sample, rebased: true)
+            probe?.traced(
+                sample, placed: false, following: model.follow.following, rebased: true,
+                in: ObjectIdentifier(model))
+            return
+        }
+        if let rebase = tracker.rebase, rebase.end, let held = tracker.heldSample,
+            sample.scroll(since: held) == .up, !tracker.placedHere(sample)
+        {
+            // The user scrolled up while the end was held for a page: the hold gives way at
+            // once, and the scroll stops following. A move the app made (a nudge of a blank
+            // view) is not theirs.
+            tracker.cancelRebase()
+            tracker.heldSample = nil
+            probe?.rebaseNote(tracker.tag + " rebase: the user scrolled up: the end is let go")
+            measuredOrdinary(sample, proxy)
+            return
+        }
+        if tracker.rebase != nil {
+            // The tracker holds the place read (the end, while following); the follow
+            // machine takes the geometry and nothing else: no scroll, no growth, no glide.
+            tracker.heldSample = sample
+            tracker.rebaseSampled(sample)
+            tracker.sampledViewport = sample.viewHeight
+            model.sampled(sample, rebased: true)
+            probe?.traced(
+                sample, placed: false, following: model.follow.following, rebased: true,
+                in: ObjectIdentifier(model))
+            return
+        }
+        if tracker.rebasedNext {
+            rebased(sample, proxy)
+            return
+        }
+        tracker.heldSample = nil
+        measuredOrdinary(sample, proxy)
+        commitStaged()
+    }
+
+    /// The first sample after a page or trim went in: the geometry is replaced, and it is
+    /// neither a scroll nor growth (a page never stops or resumes following). The scroll
+    /// view settles on whole points, so a sample a fraction of a point from this one is
+    /// still the app's. A view that follows and is off the end goes onto it.
+    private func rebased(_ sample: ScrollSample, _ proxy: ScrollViewProxy) {
+        tracker.rebasedNext = false
+        tracker.sampledViewport = sample.viewHeight
+        tracker.placements = []
+        tracker.placing(sample.offset)
+        model.sampled(sample, rebased: true)
+        probe?.traced(
+            sample, placed: false, following: model.follow.following, rebased: true,
+            in: ObjectIdentifier(model))
+        if model.follow.following, abs(sample.distanceFromEnd) > ScrollSample.epsilon,
+            !tracker.userScrolling, morePasses
+        {
+            tracker.passes += 1
+            pass(proxy)
+        }
+        // The sentinel still laid out: the next page now.
+        if tracker.sentinelShown, model.hasEarlier { model.topReached() }
+        commitStaged()
+    }
+
+    /// An ordinary sample (`measured`).
+    private func measuredOrdinary(_ sample: ScrollSample, _ proxy: ScrollViewProxy) {
         let resized = tracker.sampledViewport.map { $0 != sample.viewHeight } ?? true
         tracker.sampledViewport = sample.viewHeight
         let placed = tracker.byApp(sample)
-        probe?.measured(sample, in: ObjectIdentifier(model))
         model.sampled(sample, placed: placed)
-        probe?.traced(sample, placed: placed, following: model.follow.following)
+        // Not following, nothing else holding it: the top visible block is kept in place.
+        tracker.keepsRead = !model.follow.following
+        if tracker.keepsRead { tracker.noteRead() } else { tracker.read = nil }
+        probe?.traced(
+            sample, placed: placed, following: model.follow.following,
+            in: ObjectIdentifier(model))
         if tracker.jumping {
             // A jump is over once the view is at the end, whenever its completion comes.
             guard sample.distanceFromEnd <= ScrollSample.epsilon, !faded else { return }
             tracker.jumping = false
             tracker.jumpSerial &+= 1
+            afterLanding(proxy, serial: tracker.jumpSerial, tries: ScrollTracker.landingLooks)
         }
         if sample.distanceFromEnd <= ScrollSample.epsilon {
             tracker.followTarget = nil
             tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
-            if ScrollTracker.pastEnd(sample) > ScrollSample.epsilon, model.follow.following,
-                !tracker.userScrolling, !resized
-            {
+            let past = ScrollTracker.pastEnd(sample) > ScrollSample.epsilon
+            if past, model.follow.following, !tracker.userScrolling, !resized {
                 backOntoEnd(proxy)
+            } else if past, !tracker.userScrolling, !resized, tracker.rebase == nil {
+                // Not following, and the content came out shorter under the view (rows
+                // below it measured anew): the view goes back onto the end, as the app's
+                // own placement, so it neither shows empty space nor resumes following.
+                tracker.passes = 0
+                let y = max(0, sample.contentHeight - sample.viewHeight)
+                let inset = (tracker.liveOffset ?? sample.offset) - sample.offset
+                probe?.rebaseNote(
+                    tracker.tag + " past the end by \(ScrollTracker.pastEnd(sample)), not "
+                        + "following: back onto it")
+                tracker.placing(y)
+                tracker.place(at: y + inset)
             } else {
                 tracker.passes = 0
             }
@@ -544,6 +807,34 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard morePasses else { return }
         tracker.passes += 1
         pass(proxy)
+    }
+
+    /// The view is blank (rows exist, none laid out) and a nudge did not mend it: the stack's
+    /// places for its rows are stale. A page went in above them and the stack estimated the
+    /// rows put in from the tall ones it had measured, so its column runs on far past the
+    /// rows it lays out, and the end of the column, where a view that follows is held, is
+    /// empty. A scroll to a row makes the stack place its rows from that row: the last, at
+    /// the bottom, for a view that follows; else the row read, if known. Its samples while
+    /// the stack settles are geometry, not scrolls; then a view that follows goes onto the
+    /// end as measured.
+    private func placeByRow(_ proxy: ScrollViewProxy) {
+        // A page or a screen shown again holds the place itself, and a jump takes the
+        // view: none is undone.
+        guard tracker.rebase == nil, !tracker.jumping, !tracker.userScrolling,
+            let last = model.rows.last?.id
+        else { return }
+        let following = model.follow.following
+        let read = tracker.read.map(\.id).flatMap { id in
+            model.rows.contains { $0.id == id } ? id : nil
+        }
+        // Scrolled up with no row read known: where the reader was is not known, and the
+        // end is not where they were; the view is left to the stack.
+        guard let id = following ? last : read else { return }
+        probe?.rebaseNote(
+            tracker.tag + " blank after a nudge: placed by row \(id)"
+                + (following ? ", following" : ""))
+        tracker.settleByRow()
+        proxy.scrollTo(id, anchor: following ? .bottom : .top)
     }
 
     /// A pass that places the view moves it only to where the end was measured, so each
@@ -599,6 +890,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     private func jump(_ proxy: ScrollViewProxy) {
         tracker.passes = 0
         tracker.followTarget = nil
+        // The place held for a page gives way: the view goes to the end. A hand the scroll
+        // view never said was let go is let go: the jump is the user's.
+        tracker.cancelRebase()
+        _ = tracker.hand(false)
         guard let glider, let sample = tracker.sample else {
             if !(placesByScrollView && tracker.placeAtEnd()) { toEnd(proxy, true) }
             // Already at the end: nothing will move, so the glide is over.
@@ -650,12 +945,48 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         guard tracker.jumping else { return }
         tracker.jumping = false
         measured(proxy)
+        afterLanding(proxy, serial: tracker.jumpSerial, tries: ScrollTracker.landingLooks)
+    }
+
+    /// However a jump's samples went (one taken while faded, or none after the content
+    /// shrank under the view), a view that follows is not left off its end. At its end
+    /// with no row in its range (`ScrollTracker.nothingInView`: the stack's column runs on
+    /// past the rows it lays out, and a row it keeps alive far above counts as shown), it
+    /// is placed by its last row. Looked at `landingWait` after it landed and after each
+    /// placement has settled, `tries` times at most, so the end shows within a fraction of
+    /// a second.
+    private func afterLanding(
+        _ proxy: ScrollViewProxy, serial: Int, tries: Int,
+        wait: Double = ScrollTracker.landingWait
+    ) {
+        after(wait) {
+            guard tries > 0, tracker.jumpSerial == serial, !tracker.jumping,
+                !tracker.userScrolling, tracker.rebase == nil, model.follow.following,
+                let sample = tracker.sample
+            else { return }
+            if tracker.settlingByRow {
+                afterLanding(proxy, serial: serial, tries: tries, wait: 0.05)
+                return
+            }
+            if abs(sample.distanceFromEnd) > ScrollSample.epsilon {
+                probe?.rebaseNote(
+                    tracker.tag + " landed \(sample.distanceFromEnd) from the end: onto it")
+                pass(proxy)
+            } else if !model.rows.isEmpty, tracker.nothingInView {
+                probe?.rebaseNote(tracker.tag + " landed on the end with no row in view")
+                placeByRow(proxy)
+            } else {
+                return
+            }
+            afterLanding(proxy, serial: serial, tries: tries - 1)
+        }
     }
 }
 
 /// Keeps `ScrollTracker.userScrolling` to the scroll view's phase, on macOS 15 and later:
 /// a drag, a wheel and the momentum and bounce after them are the user's. `released` runs
-/// when the user lets go. On macOS 14, which does not tell, it stays false.
+/// when the user lets go. On macOS 14, which does not tell, `ScrollViewProbe` hears the
+/// scroll view's live-scroll notifications instead.
 private struct HandWatch: ViewModifier {
     let tracker: ScrollTracker
     let released: @MainActor () -> Void
@@ -664,10 +995,7 @@ private struct HandWatch: ViewModifier {
         if #available(macOS 15, *) {
             content.onScrollPhaseChange { _, phase in
                 let user = phase == .tracking || phase == .interacting || phase == .decelerating
-                guard user != tracker.userScrolling else { return }
-                tracker.userScrolling = user
-                if user { tracker.placements = [] }
-                if !user { released() }
+                if tracker.hand(user) { released() }
             }
         } else {
             content
@@ -720,33 +1048,6 @@ private struct WindowProbe: NSViewRepresentable {
     }
 }
 
-/// Finds the AppKit scroll view a view is drawn in, for macOS 14's way to the end: once on
-/// entering a window, and again if it moves.
-private struct ScrollViewProbe: NSViewRepresentable {
-    let found: @MainActor (NSScrollView?) -> Void
-
-    func makeNSView(context: Context) -> Probe {
-        let view = Probe()
-        view.found = found
-        return view
-    }
-
-    func updateNSView(_ view: Probe, context: Context) {
-        view.found = found
-    }
-
-    final class Probe: NSView {
-        var found: (@MainActor (NSScrollView?) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            found?(window == nil ? nil : enclosingScrollView)
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-}
-
 /// The pill, 12 above the transcript's bottom edge while the view is away from the end.
 private struct PillOverlay: View {
     let model: TranscriptModel
@@ -776,21 +1077,24 @@ private struct PillOverlay: View {
     }
 }
 
-/// The rows in the column: "Show earlier" first, then each row with the gap above it, and
-/// 16 of space at the end.
+/// The rows in the column: while earlier cells exist, the top sentinel first; then each
+/// row with the gap above it, and 16 of space at the end.
 struct TranscriptColumn: View {
     let model: TranscriptModel
     var approvals: ApprovalsModel? = nil
     @Environment(\.look) private var look
 
     /// The space above the first block and below the last (6.1.3).
-    static let edge: CGFloat = Tokens.Space.sp16
+    nonisolated static let edge: CGFloat = Tokens.Space.sp16
+    /// The coordinate space of the stack, which the rows report their tops in: a row's top
+    /// moves in it only when something above the row changes height.
+    nonisolated static let space = "transcript.column"
 
     var body: some View {
         let firstID = model.rows.first?.id
         LazyVStack(alignment: .leading, spacing: 0) {
             if model.hasEarlier {
-                EarlierButton(model: model)
+                TopSentinel(model: model)
                     .padding(.bottom, look.size.blockGap)
             }
             ForEach(model.rows) { row in
@@ -806,6 +1110,7 @@ struct TranscriptColumn: View {
                 .frame(height: TranscriptColumn.edge)
                 .id(TranscriptScroll.endID)
         }
+        .coordinateSpace(.named(TranscriptColumn.space))
         .padding(.top, TranscriptColumn.edge)
         .modifier(ColumnWidth())
     }
@@ -899,6 +1204,10 @@ struct TranscriptRowView: View {
         content
             .focusRing(focused, corner: Tokens.Radius.md)
             .modifier(BlockHandle(model: model, row: row, focused: focused))
+            // Its content's top, for keeping the place read across a page
+            // (`TranscriptAnchor`): inside the gap, which the first row held gains when a
+            // page goes in above it, so every row below a page moves by the same height.
+            .modifier(RowTop(id: row.id, model: model))
             .padding(.top, isFirst ? 0 : gap)
             .onAppear {
                 probe?.appeared(row.id, in: ObjectIdentifier(model))

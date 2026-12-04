@@ -668,8 +668,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     // MARK: Selecting
 
-    /// Select a session: open it if the host does not have it open, attach, mark it seen.
-    /// The session left behind is detached. `nil` clears the selection.
+    /// Select a session (4.2): the selection changes first, so its kept screen (or its own
+    /// screen with skeletons) shows on the next frame; the session left behind is parked
+    /// at once, without waiting for the host; then the new one is shown (a kept one only
+    /// told it is visible again, another opened if the host does not have it open and
+    /// attached), and marked seen without waiting. Only what the new session needs is
+    /// awaited. A draft left behind is discarded. `nil` clears the selection.
     public func select(_ id: SessionID?) async {
         let previous = selection
         selection = id
@@ -677,6 +681,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         // A session clicked while a page (Local models, Usage) is up goes back to the chat.
         if route == .models || route == .usage, id != nil { route = .workspace }
         if let id { withdrawToasts(for: id) }
+        var draft: SessionID?
+        if let previous, previous != id, !sidebar.isPlaceholder(previous) {
+            if isDraft(previous) {
+                draft = previous
+            } else {
+                sessions.leaving(previous)
+            }
+        }
         if let id, !sidebar.isPlaceholder(id) {
             let project = sidebar.project(of: id)
             window.setSelection(project.map { OpenRef(project: $0, id: id) })
@@ -686,7 +698,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 await trust.ensureAnswered(sidebar.project(project)) { toast($0) }
                 do {
                     _ = try await sessions.show(id, project: project)
-                    if selection == id { try? await client.seen(id) }
+                    if selection == id { Task { try? await client.seen(id) } }
                 } catch {
                     if selection == id { problems[id] = OpenProblem(error) }
                 }
@@ -694,13 +706,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         } else if id == nil {
             window.setSelection(nil)
         }
-        if let previous, previous != id, !sidebar.isPlaceholder(previous) {
-            if isDraft(previous) {
-                await discard(previous)
-            } else {
-                await sessions.leave(previous)
-            }
-        }
+        if let draft { await discard(draft) }
     }
 
     /// Whether a session is a draft: opened by New session, with nothing said in it yet.

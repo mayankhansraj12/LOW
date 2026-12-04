@@ -27,6 +27,7 @@ egui's own:
 | `stream_frames` | frames drawn while the scripted reply streamed (`stream_redraws_per_s` is these a second) |
 | `read_frames` | frames that showed a new reading value while the scripted prompt was read (`read_updates_per_s` is these a second) |
 | `idle_causes` | what requested the idle frames of `idle_frames_2s`, if any (file:line) |
+| `history_first_frame_ms` | with `history`: when the frame that first drew the long session at its end came, in ms from the start |
 
 ## The self-test cases (both apps)
 
@@ -41,7 +42,8 @@ cargo build -p low-app --profile perf
 ./target/perf/low-app --self-test --case all
 ./target/perf/low-app --self-test --case workspace --case terminal
 dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # the bundled host
-dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost, without `switch`
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost, without `switch` and `history`
+dist/LOW.app/Contents/MacOS/LOW --self-test --case switch --case history   # what CI runs
 ```
 
 Measure in the `perf` profile: release code without fat LTO, so a build takes minutes
@@ -72,7 +74,14 @@ against the case.
 | `attach` | a tray of three attached files and a sent message's gallery |
 | `attach_drop` | the chat area after a drag of files entered and left it |
 | `agents` | the Agents tab on a finished batch of sub-agents, one of them selected |
-| `switch` | macOS only, on the bundled host: a switch to the biggest saved session and back to a kept one, timed as `switch_ms` and `switch_back_ms`. `--demo --case all` leaves it out, since FakeHost saves no sessions |
+| `switch` | macOS only, on the bundled host: four saved sessions, the biggest a long one of 5,005 cells, each shown in turn three times round, as a click in the sidebar shows it (from the second round each is kept, parked; the case keeps five even where the app would keep one, as on a machine with 8 GB or less such as CI's runner). Timed as `switch_ms` and `switch_back_ms` (the 40-turn session, cold and kept), `switch_cold_ms` (the long session, not open in the host, to content at its end) and `switch_kept_ms` (back to the long session while kept, to the first frame that shows it as it was left). Last, the long session is scrolled up by the wheel, left for another and shown again: it must come back within 1 point, by the rows laid out both times (else by the scroll view's offset). Then the self-test's own session, held still. `--demo --case all` leaves it out, since FakeHost saves no sessions |
+| `history` | a long session scrolled from its end to its first cell by the wheel, then "Jump to latest", then held still on it (the plan for seamless history). egui: 600 points a frame. macOS: first for 15 seconds at G2's 3,000 points a second, where the reader must never outrun the pages fetched ahead, then 600 points a frame (tens of thousands a second), where it does by design and the top sentinel shows: G3's reader, whose wait for each page is measured. macOS: a session shaped like R5K (715 turns, 5,005 cells) saved on the bundled host and opened as a click opens it, holding the attach window and fetching earlier pages by itself as it is scrolled; `--demo --case all` leaves it out. egui: R10K (`low_view::sample::long_session(1430)`, 10,010 cells) in a session of its own, every cell in the one scroll range. It reports the `history_` fields below |
+
+Each turn of the long session is a question; an answer with reasoning, one sentence and
+three tool calls (`read`, `grep`, `bash`); their three results of 60 lines each; and a final
+answer of about 1 KB of markdown with a list, a code block and a table: seven cells a turn
+(`low_view::sample::long_session`; the Mac's self-test writes the same shape as a saved log,
+`SwitchLog.Shape.long`).
 
 Around the cases it measures the redraws and text layouts a second while a scripted reply
 streams and the reading updates a second while a scripted prompt is read (from one step into each phase: a reading step, a
@@ -86,6 +95,7 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 |---|---|
 | `ui` | `egui` or `swiftui` |
 | `ok` | every case and every measurement passed; the exit code is 1 otherwise |
+| `debug` | `true` for a debug build, left out otherwise: its times are reported and not held to their limits (the switches, Review's opening, the history's longest frame); its counts are. egui: a build with debug assertions. macOS: an app built for debugging, or `LOW_SELF_TEST_DEBUG=1`, which says the bundle's helper is a debug build: `cargo xtask bundle-mac` always builds the app for release and builds `low` for debugging without `--release`, as CI's bundle is |
 | `first_frame_ms` | from the process starting to the first frame on screen |
 | `memory_mb` | the app's memory with one session open (egui: resident set; macOS: physical footprint) |
 | `stream_redraws_per_s` | redraws a second while the scripted reply streamed (text, follow glide and working indicator); reported, no limit, since motion may draw at the display's rate |
@@ -96,7 +106,16 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 | `launch_ms` | how long the launch animation ran, in ms; at most 2200 (`intro_max_ms`). 0 when there is none |
 | `launch_live` | animations still live when it ended (`Motion::live()`); must be 0 |
 | `switch_ms` | macOS, case `switch`: from a click in the sessions list to the frame that draws the biggest saved session at its end; at most 150 |
-| `switch_back_ms` | macOS, case `switch`: the same for a session whose screen was kept (the last three); at most 150, target 60 |
+| `switch_back_ms` | macOS, case `switch`: the same for a session whose screen was kept (the last five); at most 150, target 60 |
+| `switch_cold_ms` | macOS, case `switch`: from a click in the sessions list to content at the end of the long session (5,005 cells) when the host did not have it open; at most 250, target 150 |
+| `switch_kept_ms` | macOS, case `switch`: from a click in the sessions list to the first frame that shows the long session as it was left, while it was kept (the median, the return after it was left scrolled up among them); at most 50, target 33 |
+| `history_cells` | case `history`: the cells of the session it scrolled through |
+| `history_drift_pt` | case `history`: the most the row read at the top of the view moved from one frame to the next beyond what the wheel moved it, in a frame where the view moved and something above the row changed height; at most 1. macOS: only where a page or a piece of one went in or its hold could still be running (one began or went in within the tracker's longest hold, 1 s, or cells waited to go in); a frame in which the view did not move, the view moved by other than the step with nothing changed above, or the row stayed put while the page went in, is counted apart (below) and is no drift |
+| `history_estimate_drift_pt` | case `history`, macOS: the same in frames with no page going in, where it is the lazy stack re-estimating the rows above as they are first laid out (rows near the top of the session meeting the view, say). The plan for seamless history leaves those estimates alone this round (8.1, U4): reported, no limit |
+| `history_gap_frames` | case `history`: frames in which the first cell held was in view while earlier cells existed, so the reader had outrun what was loaded; must be 0. macOS: counted while the wheel turns at G2's 3,000 points a second; the faster part's are reported apart (`history_fast_gap_frames`, `history_sentinel_ms_max`). egui holds every cell, so 0 |
+| `history_page_ms_p95` | case `history`: the 95th percentile of a page's time. macOS: from its request to its rows in the model (the mounted view puts it in); egui, which has no pages: a frame's time while scrolling. Reported, no limit (macOS target: 40) |
+| `history_hitch_ms` | case `history`: the longest frame while the wheel turned (macOS: from one display frame to the next; egui: the frame's build time); at most 50 |
+| `history_cuts_main` | case `history`, macOS: fetched messages whose markdown was cut into segments on the main thread rather than off it as the page was fetched; must be 0 |
 | `thumb_textures` | egui, case `attach`: thumbnail textures alive afterwards; at most 24, and 0 in low-memory mode |
 | `cases` | the cases that ran, in order (below) |
 | `problem` | why the self-test stopped before it finished |
@@ -115,6 +134,48 @@ Each entry of `cases`:
 
 A case asked for and not built yet is reported with `"problem":"not measured yet"`, and
 the run fails.
+
+The macOS app adds `switch_reparsed`, `switch_kept_moved_pt`, `switch_kept_at`,
+`switch_not_shown`, `history_frames`, `history_pages`, `history_moving_frames`,
+`history_stalled_frames`, `history_irregular_frames`, `history_held_frames`,
+`history_pace_frames`, `history_pace_pages`, `history_fast_gap_frames`,
+`history_sentinels`, `history_sentinel_ms_max` (at most 250 in a release build: G3, each
+page in at most 250 ms once the reader outran them), `history_drift_at`,
+`history_estimate_drift_at` and `low_memory`
+after these ([mac-app.md](mac-app.md#the-self-test)). A switch no frame showed in time
+makes the median it belongs to null; `switch_not_shown` says which and why.
+
+**On CI.** The macOS job bundles LOW.app (`cargo xtask bundle-mac --sign -`: the app for
+release, `low` for debugging) and runs `--self-test --demo`, then `--self-test --case switch
+--case history` on the bundled host with `LOW_SELF_TEST_DEBUG=1`. The runner's windows do
+not draw as a laptop's do, and the helper is a debug build, so that run reports its times and
+is held to the counts only: no idle update, every switch shown, the long session back within
+1 point, no drift over 1 point, no gap frame, no message cut on the main thread. The times
+are held by a release bundle (`cargo xtask bundle-mac --release`) on a laptop.
+
+### Figures for seamless history and switching (the close of the plan)
+
+To be measured at the close of the plan for seamless history, on the reference laptop with
+release builds: before, `main` at 0.1.0 with the `switch` case and `LOW_SELF_TEST_SESSIONS`
+naming a folder that holds an R5K log (`LOW_SELF_TEST_SWITCH_LOG=1`); after, `--self-test
+--case switch --case history` on a release bundle, and the egui app's `history` case. CI's
+debug runs give the counts only.
+
+| Figure | Limit | Before | After, macOS | After, egui |
+|---|---|---|---|---|
+| `switch_ms` (40 turns) | 150 ms | at the close | at the close | n/a |
+| `switch_back_ms` (40 turns, kept) | 150 ms | at the close | at the close | n/a |
+| `switch_cold_ms` (R5K, not open) | 250 ms, target 150 | at the close | at the close | n/a |
+| `switch_kept_ms` (R5K, kept) | 50 ms, target 33 | at the close | at the close | n/a |
+| `switch_kept_moved_pt` (R5K left scrolled up) | 1 pt | n/a | at the close | n/a |
+| `history_cells` | at least 5,000 | n/a | at the close | at the close |
+| `history_drift_pt` | 1 pt | n/a | at the close | at the close |
+| `history_estimate_drift_pt` (macOS) | none | n/a | at the close | n/a |
+| `history_gap_frames` (macOS: at 3,000 pt/s) | 0 | n/a | at the close | at the close |
+| `history_sentinel_ms_max` (macOS: 600 pt a frame) | 250 ms | n/a | at the close | n/a |
+| `history_page_ms_p95` | none (macOS target 40 ms) | n/a | at the close | at the close |
+| `history_hitch_ms` | 50 ms | n/a | at the close | at the close |
+| `history_cuts_main` | 0 | n/a | at the close | n/a |
 
 ### Figures, 28 November 2026
 

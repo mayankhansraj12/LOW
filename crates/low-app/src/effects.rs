@@ -9,6 +9,7 @@ use low_core::host::Host;
 use low_core::settings::{self, KeyOrigin};
 use low_types::AppEvent;
 use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
+use low_view::AppState;
 use low_view::app::settings::{
     AccountRow, Facts, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob, SettingsOutcome,
 };
@@ -146,7 +147,8 @@ impl Executor {
     /// before anything else. `SaveState` is the shell's own and is ignored here.
     pub fn run(&self, effect: Effect, ctx: &egui::Context) -> Option<Outcome> {
         match effect {
-            Effect::Open(request) => self.open(request),
+            // The shell opens with the user's reasoning setting ([`Executor::open`]).
+            Effect::Open(request) => self.open(request, low_view::UiPrefs::default().show_thinking),
             Effect::Close(id) => self.host.close(&id),
             Effect::AddProject(path) => self.blocking(move |h, _| {
                 Outcome::ProjectAdded(h.add_project(&path).map_err(|e| e.to_string()))
@@ -570,7 +572,10 @@ impl Executor {
         });
     }
 
-    fn open(&self, request: OpenSession) {
+    /// Open a session, and build its view's state from the snapshot on the runtime's
+    /// blocking threads: replaying a long session takes milliseconds the window would
+    /// otherwise stall for (ui-spec.md 10.2). `show_thinking`: the user's reasoning setting.
+    pub fn open(&self, request: OpenSession, show_thinking: bool) {
         let host = self.host.clone();
         let bus = self.bus.clone();
         self.rt.spawn(async move {
@@ -594,13 +599,18 @@ impl Executor {
             let Some((snapshot, events)) = handle.engine.attach().await else {
                 return bus.action(failed("the session stopped while it opened".into()));
             };
+            let built =
+                tokio::task::spawn_blocking(move || AppState::new(&snapshot, show_thinking)).await;
+            let Ok(state) = built else {
+                return bus.action(failed("the session's view could not be built".into()));
+            };
             bus.send(Inbound::Opened(Box::new(OpenedView {
                 request,
                 id: handle.id,
                 project: handle.project,
                 model: handle.model,
                 engine: handle.engine,
-                snapshot,
+                state,
                 events,
             })));
         });

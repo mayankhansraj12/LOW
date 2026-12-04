@@ -112,7 +112,7 @@ struct TranscriptOutlineTests {
             ])
     }
 
-    @Test("paging: show earlier, the cut tool output, and a rewind")
+    @Test("paging: earlier pages with no control, the cut tool output, and a rewind")
     func paging() async throws {
         let replay = try TranscriptReplay(
             "paging", id: TranscriptReplay.paged, window: 3, through: 0)
@@ -120,7 +120,6 @@ struct TranscriptOutlineTests {
         #expect(
             outline(t) == [
                 "list | Conversation",
-                "  button | Show 7 earlier messages | 10 in all",
                 "  button | Edited benches/many0.rs, ran cargo bench --bench many0 | 2 actions · 0:01 | collapsed",
                 "  item | LOW | Added benches/many0.rs. On this machine:\\ninput | time per run\\n1 KB | 2.07 µs\\n…",
             ])
@@ -147,8 +146,6 @@ struct TranscriptOutlineTests {
                 "  item | LOW | Which inputs should it cover?",
                 "  text | rewound",
             ])
-        #expect(EarlierButton.title(1) == "Show 1 earlier message")
-        #expect(EarlierButton.total(1240) == "1,240 in all")
     }
 
     @Test("composer: notices, a model switch, reports open until the next message, dividers")

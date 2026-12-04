@@ -1710,11 +1710,52 @@ pub fn screen(screen: Screen) -> ScreenState {
     ScreenState { model: m, session }
 }
 
+/// [`crate::sample::long_session`], where the apps' self-tests reach it too.
+pub use crate::sample::long_session;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::CellKind;
     use std::path::Path;
+
+    /// Seven cells a turn, in the same order every turn, and the same session every time.
+    #[test]
+    fn the_long_session_has_seven_cells_a_turn() {
+        let snapshot = long_session(3);
+        assert_eq!(snapshot.items.len(), 12);
+        let s = AppState::new(&snapshot, false);
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        let turn = [
+            CellKind::User,
+            CellKind::Thinking,
+            CellKind::Assistant,
+            CellKind::Tool,
+            CellKind::Tool,
+            CellKind::Tool,
+            CellKind::Assistant,
+        ];
+        assert_eq!(kinds, turn.repeat(3));
+        let tool = &s.cells[3];
+        assert_eq!(tool.lines, 60, "the handle line is not shown");
+        assert!(tool.text.starts_with("src/m1/part0.rs:100:"));
+        assert_eq!(tool.handle.map(|h| h.to_string()).as_deref(), Some("#1.1"));
+        let last = s.cells.last().unwrap();
+        assert!(
+            (900..1300).contains(&last.text.len()),
+            "{}",
+            last.text.len()
+        );
+        assert!(
+            last.md()
+                .iter()
+                .any(|b| matches!(b.kind, crate::markdown::BlockKind::Code { .. }))
+        );
+        assert_eq!(
+            serde_json::to_string(&long_session(3).items).unwrap(),
+            serde_json::to_string(&snapshot.items).unwrap()
+        );
+    }
 
     #[test]
     fn every_screen_has_its_route_and_its_outline_name() {

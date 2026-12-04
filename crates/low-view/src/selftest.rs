@@ -15,6 +15,9 @@
 //! [`Case::Launch`] is the workspace as the launch animation leaves it. Until the motion
 //! lanes land, the apps report today's behaviour: no launch animation (`launch_ms` 0,
 //! nothing live after it) and one text layout per stream redraw.
+//!
+//! Times are held to their limits in release builds only: a debug build ([`Report::debug`])
+//! reports them, and is held to the counts (ui-spec.md 10.5; CI runs a debug bundle).
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +46,18 @@ pub const SWITCH_BACK_MAX_MS: f64 = 150.0;
 pub const REVIEW_OPEN_MAX_MS: f64 = 150.0;
 /// How far [`Case::Review`] moves the inspector's edge, in points.
 pub const REVIEW_MOVE: f64 = 200.0;
+/// [`Case::History`]: the most the row at the top of the view may move across a page of
+/// earlier cells, in points (ui-spec.md 7.6: a page never moves what is read).
+pub const HISTORY_DRIFT_MAX_PT: f64 = 1.0;
+/// [`Case::History`]: the longest frame while the history is scrolled through, in
+/// milliseconds.
+pub const HISTORY_HITCH_MAX_MS: f64 = 50.0;
+/// The longest a switch to a saved session that is not open may take, from the click to
+/// content at its end, on the long session (`long_session(715)`), in milliseconds.
+pub const SWITCH_COLD_MAX_MS: f64 = 250.0;
+/// The longest a return to a kept session may take, from the click to the first frame
+/// that shows it as it was left, in milliseconds.
+pub const SWITCH_KEPT_MAX_MS: f64 = 50.0;
 
 /// A screen the self-test holds still and counts what is drawn on (ui-spec.md 10.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -81,11 +96,16 @@ pub enum Case {
     /// (the plan for parallel sub-agents, 6.5): two idle seconds draw no frame. Until the
     /// Agents tab is drawn (PA-EGUI2, PA-MACU), the workspace stands in.
     Agents,
+    /// A long session (at least 5,000 cells) shown at its end and scrolled to its first
+    /// cell by input, then back to the latest (the plan for seamless history, 7). It
+    /// reports the `history_` fields of [`Report`]. Until the history lanes land, the
+    /// workspace stands in.
+    History,
 }
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 12] = [
+    pub const ALL: [Case; 13] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
@@ -98,6 +118,7 @@ impl Case {
         Case::Attach,
         Case::AttachDrop,
         Case::Agents,
+        Case::History,
     ];
 
     /// Its name on the command line (`--case terminal`) and in the report.
@@ -115,6 +136,7 @@ impl Case {
             Case::Attach => "attach",
             Case::AttachDrop => "attach_drop",
             Case::Agents => "agents",
+            Case::History => "history",
         }
     }
 
@@ -137,6 +159,7 @@ impl Case {
             Case::Attach => "a tray of three files and a sent message's gallery",
             Case::AttachDrop => "the chat area after a drag of files entered and left",
             Case::Agents => "the Agents tab on a finished batch, a sub-agent selected",
+            Case::History => "a long session scrolled from its end to its first cell and back",
         }
     }
 }
@@ -176,8 +199,9 @@ pub struct CaseReport {
 }
 
 impl CaseReport {
-    /// What is wrong with the review case's widths, in words.
-    fn review_failures(&self) -> Vec<String> {
+    /// What is wrong with the review case's widths, in words; its time only in a release
+    /// build.
+    fn review_failures(&self, debug: bool) -> Vec<String> {
         let l = &crate::Tokens::get().layout;
         let (min, max) = (f64::from(l.inspector_min), f64::from(l.inspector_max));
         let mut out = Vec::new();
@@ -198,6 +222,7 @@ impl CaseReport {
         }
         if let Some(ms) = self.review_open_ms
             && ms > REVIEW_OPEN_MAX_MS
+            && !debug
         {
             out.push(format!(
                 "review: opening Review took {ms:.0} ms (at most {REVIEW_OPEN_MAX_MS})"
@@ -215,6 +240,11 @@ pub struct Report {
     pub ui: String,
     /// Every case passed and every measurement is within its limit.
     pub ok: bool,
+    /// The app is a debug build: its times are reported and not held to their limits
+    /// (switches, Review's opening, the history's frames); counts still are. Left out for
+    /// a release build.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub debug: bool,
     /// From the process starting to the first frame on screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_frame_ms: Option<f64>,
@@ -256,6 +286,48 @@ pub struct Report {
     /// [`SWITCH_BACK_MAX_MS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_back_ms: Option<f64>,
+    /// From a click in the sessions list to content at the end of the long session when it
+    /// was not open, in milliseconds; at most [`SWITCH_COLD_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_cold_ms: Option<f64>,
+    /// From a click in the sessions list to the first frame of a kept session as it was
+    /// left, in milliseconds; at most [`SWITCH_KEPT_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_kept_ms: Option<f64>,
+    /// [`Case::History`]: the cells of the session it scrolled through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_cells: Option<u32>,
+    /// [`Case::History`]: the most the row at the top of the view moved across a page, in
+    /// points; at most [`HISTORY_DRIFT_MAX_PT`]. macOS: in frames where a page or a piece of
+    /// one went in or its hold could still be running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_drift_pt: Option<f64>,
+    /// [`Case::History`] (macOS): the same in frames with no page going in, where it is the
+    /// lazy stack re-estimating the rows above as they are first laid out, which the plan
+    /// for seamless history leaves alone this round (8.1, U4). Reported, with no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_estimate_drift_pt: Option<f64>,
+    /// [`Case::History`]: frames with the first cell held in view while earlier cells
+    /// existed (the reader outran what was loaded); 0 to pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_gap_frames: Option<u32>,
+    /// [`Case::History`]: the p95 of a page's time from its request to its rows, in
+    /// milliseconds. Reported, with no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_page_ms_p95: Option<f64>,
+    /// [`Case::History`]: the longest frame, in milliseconds; at most
+    /// [`HISTORY_HITCH_MAX_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_hitch_ms: Option<f64>,
+    /// [`Case::History`] (macOS): fetched messages whose markdown was cut into segments on
+    /// the main thread; 0 to pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_cuts_main: Option<u32>,
+    /// [`Case::History`] (macOS): from opening the session to every earlier cell held by
+    /// the preload (or `limits.transcript_preload_max` of them), in milliseconds. Reported,
+    /// with no limit; the case scrolls once it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_preload_ms: Option<f64>,
     /// Thumbnail textures alive after [`Case::Attach`] (egui); at most
     /// `limits.thumb_textures`, and 0 in low-memory mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,7 +357,7 @@ impl Report {
                 ));
             }
             if c.problem.is_none() && c.case == Case::Review.name() {
-                out.extend(c.review_failures());
+                out.extend(c.review_failures(self.debug));
             }
         }
         if let Some(n) = self.stream_layouts_per_s
@@ -325,19 +397,64 @@ impl Report {
                 out.push(format!("{n} thumbnail textures alive (at most {budget})"));
             }
         }
-        if let Some(ms) = self.switch_ms
-            && ms > SWITCH_MAX_MS
+        if let Some(n) = self.history_gap_frames
+            && n > 0
         {
             out.push(format!(
-                "a switch to the biggest session took {ms:.0} ms (at most {SWITCH_MAX_MS})"
+                "history: {n} frames showed the first cell held while earlier ones existed"
             ));
         }
-        if let Some(ms) = self.switch_back_ms
-            && ms > SWITCH_BACK_MAX_MS
+        if let Some(pt) = self.history_drift_pt
+            && pt > HISTORY_DRIFT_MAX_PT
         {
             out.push(format!(
-                "a switch back to a kept session took {ms:.0} ms (at most {SWITCH_BACK_MAX_MS})"
+                "history: a page moved what was read by {pt:.1} pt (at most {HISTORY_DRIFT_MAX_PT})"
             ));
+        }
+        if let Some(n) = self.history_cuts_main
+            && n > 0
+        {
+            out.push(format!(
+                "history: {n} fetched messages were cut on the main thread"
+            ));
+        }
+        if self.debug {
+            return out;
+        }
+        // Times, in a release build only.
+        let times = [
+            (
+                self.switch_ms,
+                SWITCH_MAX_MS,
+                "a switch to the biggest session",
+            ),
+            (
+                self.switch_back_ms,
+                SWITCH_BACK_MAX_MS,
+                "a switch back to a kept session",
+            ),
+            (
+                self.switch_cold_ms,
+                SWITCH_COLD_MAX_MS,
+                "a cold switch to the long session",
+            ),
+            (
+                self.switch_kept_ms,
+                SWITCH_KEPT_MAX_MS,
+                "a return to a kept session",
+            ),
+            (
+                self.history_hitch_ms,
+                HISTORY_HITCH_MAX_MS,
+                "history: the longest frame",
+            ),
+        ];
+        for (ms, max, what) in times {
+            if let Some(ms) = ms
+                && ms > max
+            {
+                out.push(format!("{what} took {ms:.0} ms (at most {max})"));
+            }
         }
         out
     }
@@ -415,6 +532,12 @@ mod tests {
         r.launch_live = Some(1);
         r.switch_ms = Some(180.0);
         r.switch_back_ms = Some(160.0);
+        r.switch_cold_ms = Some(260.0);
+        r.switch_kept_ms = Some(51.0);
+        r.history_gap_frames = Some(2);
+        r.history_drift_pt = Some(1.5);
+        r.history_cuts_main = Some(3);
+        r.history_hitch_ms = Some(64.0);
         r.thumb_textures = Some(25);
         let review = r.cases.iter_mut().find(|c| c.case == "review").unwrap();
         review.inspector_max = Some(270.0);
@@ -436,9 +559,41 @@ mod tests {
                 "the launch took 2300 ms (at most 2200)",
                 "1 animations still live after the launch",
                 "25 thumbnail textures alive (at most 24)",
+                "history: 2 frames showed the first cell held while earlier ones existed",
+                "history: a page moved what was read by 1.5 pt (at most 1)",
+                "history: 3 fetched messages were cut on the main thread",
                 "a switch to the biggest session took 180 ms (at most 150)",
                 "a switch back to a kept session took 160 ms (at most 150)",
+                "a cold switch to the long session took 260 ms (at most 250)",
+                "a return to a kept session took 51 ms (at most 50)",
+                "history: the longest frame took 64 ms (at most 50)",
             ]
+        );
+        // A debug build is held to the counts, not the times (the launch's length is the
+        // motion system's, not a measure of speed).
+        r.debug = true;
+        assert_eq!(
+            r.failures(),
+            [
+                "terminal: 3 drawn in 2 idle seconds",
+                "models: the screen did not appear",
+                "review: the inspector is 300–270 wide (it should be 300–640)",
+                "review: moving the inspector's edge 200 pt changed it by 0",
+                "31.0 text layouts a second while streaming (at most 30)",
+                "4.5 reading updates a second (at most 4)",
+                "2 shadows drawn in low-memory mode",
+                "the launch took 2300 ms (at most 2200)",
+                "1 animations still live after the launch",
+                "25 thumbnail textures alive (at most 24)",
+                "history: 2 frames showed the first cell held while earlier ones existed",
+                "history: a page moved what was read by 1.5 pt (at most 1)",
+                "history: 3 fetched messages were cut on the main thread",
+            ]
+        );
+        assert!(
+            serde_json::to_string(&r)
+                .unwrap()
+                .contains("\"debug\":true")
         );
     }
 
