@@ -4,6 +4,11 @@ This page is for maintainers. A release is a tag on `main`; GitHub Actions build
 download from that tag and opens a draft release, and a maintainer checks it and publishes
 it. Nothing is built on a maintainer's computer.
 
+**In short:** open a pull request that bumps the version and the changelog, and merge it.
+When CI passes on `main`, the [Tag release workflow](.github/workflows/tag-release.yml) tags
+that commit `vX.Y.Z` and starts the release build. About an hour later a draft release
+holds every download: check it and publish it.
+
 ## What a release contains
 
 | File | Built by | What it is |
@@ -21,37 +26,58 @@ The targets are `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-l
 `x86_64-pc-windows-msvc`. The `.deb`, AppImage and Windows installer are extras: a step
 that fails to make one does not stop the release, so check that they are there.
 
-## Before the tag
+## The release pull request
 
 1. **`main` is green.** Every job of the [CI workflow](.github/workflows/ci.yml) passes on
-   the commit you will tag.
-2. **Try the release build.** Run the Release workflow by hand on `main` (Actions ›
-   Release › Run workflow, or `gh workflow run release.yml --ref main`). It builds
-   everything and uploads it as workflow artifacts, without making a release. Fix
-   whatever fails before you tag.
-3. **The version.** The workspace version in [`Cargo.toml`](Cargo.toml)
-   (`[workspace.package] version`) is the version of every crate, of LOW.app's bundle, and
-   of the Windows installer. Change it there, run `cargo build` so `Cargo.lock` follows,
-   and commit both. LOW uses [Semantic Versioning](https://semver.org/); before 1.0 a
-   minor version may break things.
-4. **The changelog.** In [CHANGELOG.md](CHANGELOG.md), move what is under `[Unreleased]`
-   into a new `## [X.Y.Z] - YYYY-MM-DD` section, leave `[Unreleased]` empty, and update the
-   compare links at the bottom.
-5. **The docs.** Anything that changed for users is in `docs/`, and the README's tables
-   still match the downloads.
+   `main`.
+2. **Try the release build** when the release changes how it is built. Run the Release
+   workflow by hand on `main` (Actions › Release › Run workflow, or
+   `gh workflow run release.yml --ref main`). It builds everything and uploads it as
+   workflow artifacts, without making a release.
+3. **A branch for the release,** `release/vX.Y.Z`, opened as a pull request into `main`,
+   with:
+   - **The version.** The workspace version in [`Cargo.toml`](Cargo.toml)
+     (`[workspace.package] version`) is the version of every crate, of LOW.app's bundle,
+     and of the Windows installer. Change it there, run `cargo build` so `Cargo.lock`
+     follows, and commit both. LOW uses [Semantic Versioning](https://semver.org/); before
+     1.0 a minor version may break things.
+   - **The changelog.** In [CHANGELOG.md](CHANGELOG.md), move what is under `[Unreleased]`
+     into a new `## [X.Y.Z] - YYYY-MM-DD` section, leave `[Unreleased]` empty, and update
+     the compare links at the bottom. The Tag release workflow will not tag a version
+     without its section.
+   - **The docs.** Anything that changed for users is in `docs/`, and the README's tables
+     still match the downloads.
 
-## Tag and build
+## Merge: the tag and the build
+
+Merge the release pull request. CI runs on `main`; when it passes, the
+[Tag release workflow](.github/workflows/tag-release.yml):
+
+- reads the workspace version from `Cargo.toml`;
+- does nothing when that version is tagged already (every other merge);
+- stops with an error when the changelog has no `## [X.Y.Z]` section, so a version bumped
+  by mistake never becomes a release;
+- otherwise tags the commit CI passed on as `vX.Y.Z` and starts the
+  [Release workflow](.github/workflows/release.yml) on that tag.
+
+A tag made by a workflow starts no other workflow on GitHub, which is why the Tag release
+workflow starts the Release workflow itself. When CI fails on the merge, nothing is tagged:
+fix `main`, and the next push whose CI passes tags it. To tag `main`'s head without a new
+push, run the Tag release workflow by hand (Actions › Tag release › Run workflow, or
+`gh workflow run tag-release.yml --ref main`).
+
+The release build takes about an hour, most of it the Mac and Windows builds. When every
+job is done, a **draft** release named "LOW vX.Y.Z" holds the files and `SHA256SUMS`, with
+notes that say which download is which.
+
+By hand, as before, still works: a tag pushed from a computer starts the Release workflow
+directly.
 
 ```sh
 git switch main && git pull
 git tag -a vX.Y.Z -m "LOW vX.Y.Z"
 git push origin vX.Y.Z
 ```
-
-The tag starts the [Release workflow](.github/workflows/release.yml). It takes about an
-hour, most of it the Mac and Windows builds. When every job is done, a **draft** release
-named "LOW vX.Y.Z" holds the files and `SHA256SUMS`, with notes that say which download
-is which.
 
 A tag that contains a hyphen (`v0.2.0-rc.1`) is a pre-release by convention: tick
 "Set as a pre-release" when you publish it. The Homebrew workflow skips pre-releases.
@@ -106,10 +132,11 @@ The same steps run locally on a Mac with Xcode: `cargo xtask bundle-mac --releas
 
 ## If something goes wrong
 
-- **A job failed before the draft was made.** Fix it on `main`, then move the tag to the
-  fixed commit and push it again:
-  `git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`, then tag and push as above.
-  Only do this while the release is still a draft.
+- **A job failed before the draft was made.** Fix it on `main`, then delete the tag
+  (`git push origin :refs/tags/vX.Y.Z`, and `git tag -d vX.Y.Z` if you have it locally)
+  and the draft, if one was made. The next merge whose CI passes tags the fixed commit and
+  builds again; or run the Tag release workflow by hand. Only do this while the release is
+  still a draft.
 - **A published release is broken.** Do not move its tag; people may have installed it.
   Fix it and release the next patch version. If a download is dangerous, delete that file
   from the release and say so in its notes.
