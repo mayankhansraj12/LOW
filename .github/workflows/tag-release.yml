@@ -1,0 +1,85 @@
+name: Tag release
+
+# Merging a version bump releases it. When CI passes on a push to `main` whose workspace
+# version (Cargo.toml, `[workspace.package] version`) has no tag yet, this workflow tags
+# that commit `vX.Y.Z` and starts the Release workflow on the tag, which builds every
+# download into a draft release. A maintainer checks the draft and publishes it
+# (RELEASING.md).
+#
+# The tag is made with the workflow's own token, and GitHub starts no workflow for a push
+# made with that token, so the Release workflow is started here by hand (its
+# `workflow_dispatch`, on the tag: `github.ref` is then the tag, as for a pushed one).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # By hand: tag and release `main`'s head now (it must still pass the checks below).
+  workflow_dispatch:
+
+permissions:
+  contents: write # the tag
+  actions: write # starting the Release workflow
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag a new version
+    # Only CI runs that passed, on a push to main (a merge), not a pull request's run.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The commit CI passed on; by hand, main's head.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: The version and whether it is released
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")"
+          tag="v$version"
+          sha="$(git rev-parse HEAD)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "$tag is tagged already: nothing to release." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A version is released only with its own section in the changelog, so a bump
+          # merged by mistake is caught here instead of becoming a release.
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::Cargo.toml says $version, which has no tag, but CHANGELOG.md has no '## [$version]' section. Add it (RELEASING.md) or put the version back."
+            exit 1
+          fi
+          echo "new=true" >> "$GITHUB_OUTPUT"
+
+      - name: Tag the commit
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" > /dev/null
+          echo "Tagged $SHA as $TAG." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the release build
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Started the Release workflow on $TAG: its draft release appears when every build is done." | tee -a "$GITHUB_STEP_SUMMARY"
