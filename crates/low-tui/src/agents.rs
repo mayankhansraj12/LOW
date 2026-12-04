@@ -3,11 +3,18 @@
 //! and the detail are `low_view::agents`' (the apps draw the same); this file lays them out
 //! in the terminal's three layouts, draws their lines and glyphs (and the ASCII forms), and
 //! reads the keys. The approval box is drawn over it and takes its keys first.
+//!
+//! `t` on a sub-agent's row, or Enter on its details page, shows its conversation as a page
+//! over the screen ([`Page`], ui-spec.md 6.18's terminal page): its head from
+//! `low_view::agents::sheet`, its transcript drawn by the chat's own renderer, the sheet's
+//! words when there is none. Esc, `q` or ← go back to the tree.
 
+use crate::app::View;
+use crate::render::{Place, RenderCache};
 use crate::style::Palette;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use low_types::{AgentCounts, AgentStatus};
-use low_view::agents::{self as view, Detail, Glyph, Open, RowKind, TreeRow};
+use low_view::agents::{self as view, Detail, Glyph, Open, RowKind, SheetChip, TreeRow};
 use low_view::{AppState, words};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -66,6 +73,11 @@ pub enum Act {
     Chat(String),
     /// `l`: copy the log's path.
     Copy(String),
+    /// `t`, or Enter on the details page: the sub-agent's conversation as a page over the
+    /// screen (ui-spec.md 6.18); on the page, `[` and `]`: another sub-agent's.
+    Transcript(String),
+    /// Esc, `q` or ← on the page: back to the tree, on the same row.
+    Back,
     /// Ctrl+C, as in the chat.
     CtrlC,
 }
@@ -151,8 +163,15 @@ impl Agents {
         let row = at.map(|i| &rows[i]);
         let detail = row.and_then(|r| view::detail(state, &r.key, now_ms));
         let page = (self.detail_rows.max(2) - 1) as isize;
+        let call = row.and_then(|r| r.call.clone());
         if self.page {
             match key.code {
+                // Enter on the details page: the sub-agent's conversation; Esc on it goes
+                // back to the tree.
+                KeyCode::Enter if call.is_some() => {
+                    self.page = false;
+                    return Act::Transcript(call.unwrap_or_default());
+                }
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Left | KeyCode::Enter => {
                     self.page = false;
                     return Act::Stay;
@@ -207,7 +226,14 @@ impl Agents {
                 }
                 _ => Act::Stay,
             },
-            KeyCode::Char('c') => match row.and_then(|r| r.call.clone()) {
+            KeyCode::Char('t') => match call {
+                Some(call) => {
+                    self.page = false;
+                    Act::Transcript(call)
+                }
+                None => Act::Stay,
+            },
+            KeyCode::Char('c') => match call {
                 Some(call) => Act::Chat(call),
                 None => Act::Stay,
             },
@@ -292,6 +318,142 @@ impl Agents {
 }
 
 // ---------------------------------------------------------------------------------------
+// The sub-agent's page (ui-spec.md 6.18, the terminal)
+
+/// What the page shows of its sub-agent.
+pub enum Shown {
+    /// Asked for; the embedder has not answered yet.
+    Opening,
+    /// Its conversation: live, its events following, or read from its log.
+    Transcript(Box<AppState>),
+    /// Queued, or never started: nothing to show yet.
+    NotStarted,
+    /// Its log is gone.
+    Missing,
+}
+
+/// What a page's places were found for: the state's generation, whether it was busy, how
+/// many requests were pending, and the ASCII forms.
+type PageKey = (u64, bool, usize, bool);
+
+/// One sub-agent's conversation as a page over the Agents screen (`t` on its row, Enter on
+/// its details): drawn by the chat's own renderer from the sub-agent's state, read-only,
+/// following its end and holding its place when scrolled.
+pub struct Page {
+    /// The sub-agent's `task` call.
+    pub call: String,
+    pub shown: Shown,
+    /// Its transcript's wrapped lines, as the chat's.
+    pub cache: RenderCache,
+    /// Its window: at the end, or held at a line of a cell.
+    pub view: View,
+    places: (Option<PageKey>, Vec<Place>),
+    /// The width its lines were wrapped at and the rows of its window, as last drawn (0
+    /// before the first draw).
+    pub width: u16,
+    pub height: u16,
+    /// The node's status and log when the embedder answered "not started": once they
+    /// change, the page asks again (a queued one attaches by itself when it starts).
+    pub asked: Option<(AgentStatus, Option<String>)>,
+    /// The node was live when last seen: its end is said once.
+    pub was_live: bool,
+}
+
+impl Page {
+    /// The page of `call`, opening; `live` whether its node is live now.
+    pub fn new(call: String, live: bool) -> Self {
+        Self {
+            call,
+            shown: Shown::Opening,
+            cache: RenderCache::default(),
+            view: View::FOLLOW,
+            places: (None, Vec::new()),
+            width: 0,
+            height: 0,
+            asked: None,
+            was_live: live,
+        }
+    }
+
+    /// Show `shown`, at its end. `asked` is the node's status and log now, kept when it is
+    /// "not started".
+    pub fn show(&mut self, shown: Shown, asked: Option<(AgentStatus, Option<String>)>) {
+        self.asked = asked.filter(|_| matches!(shown, Shown::NotStarted));
+        self.shown = shown;
+        // Another state's cells: none of the lines wrapped before are its.
+        self.cache.clear();
+        self.places = (None, Vec::new());
+        self.view = View::FOLLOW;
+    }
+
+    /// The sub-agent's state, once it has one.
+    pub fn state(&self) -> Option<&AppState> {
+        match &self.shown {
+            Shown::Transcript(st) => Some(st),
+            _ => None,
+        }
+    }
+
+    /// Its sub-agent works now: the page moves without a key.
+    pub fn busy(&self) -> bool {
+        self.state().is_some_and(|st| st.busy)
+    }
+
+    /// The log `l` copies: the node's, unless it is gone.
+    pub fn log(&self, node: Option<&low_types::AgentNode>) -> Option<String> {
+        match self.shown {
+            Shown::Missing => None,
+            _ => node.and_then(|n| n.log.clone()),
+        }
+    }
+
+    /// Bring the wrapped lines up to date at the width last drawn, the steps first.
+    fn sync(&mut self, pal: &Palette, now_ms: u64, ascii: bool) {
+        let Shown::Transcript(st) = &self.shown else {
+            return;
+        };
+        let key = (st.generation, st.busy, st.pending.len(), ascii);
+        if self.places.0 != Some(key) {
+            let places = crate::render::places(
+                &st.cells,
+                &st.agents,
+                &st.pending,
+                st.busy,
+                &st.todos,
+                now_ms,
+                ascii,
+            );
+            self.places = (Some(key), places);
+        }
+        self.cache
+            .sync(&st.cells, &self.places.1, self.width, pal, st.show_thinking);
+    }
+
+    /// Move the window by `delta` lines (negative: toward older lines); reaching the end
+    /// follows it again.
+    pub fn scroll_by(&mut self, delta: i64, pal: &Palette, now_ms: u64, ascii: bool) {
+        if self.state().is_none_or(|st| st.cells.is_empty()) || self.width == 0 {
+            return;
+        }
+        self.sync(pal, now_ms, ascii);
+        crate::app::scroll(&mut self.view, &self.cache, self.height as usize, delta);
+    }
+}
+
+/// The sub-agents of `call`'s turn, in call order, and where `call` is among them.
+pub fn turn_calls(state: &AppState, call: &str) -> (Option<usize>, Vec<String>) {
+    let Some(turn) = state.agents.get(call).map(|e| e.node.turn) else {
+        return (None, Vec::new());
+    };
+    let calls: Vec<String> = state
+        .agents
+        .of_turn(turn)
+        .map(|e| e.node.call.clone())
+        .collect();
+    (calls.iter().position(|c| c == call), calls)
+}
+
+// ---------------------------------------------------------------------------------------
 // Glyphs and words
 
 /// A row's glyph and its colour; with `ascii`, `*`, `!`, `.`, `v`, `x`, `-` (4.8).
@@ -332,8 +494,18 @@ pub fn plain(text: &str, ascii: bool) -> String {
             '↓' => out.push('v'),
             '▾' => out.push('v'),
             '─' | '–' | '—' => out.push('-'),
-            '│' => out.push('|'),
-            '┬' | '┴' => out.push('+'),
+            '│' | '├' | '▍' => out.push('|'),
+            '└' => out.push('`'),
+            '┬' | '┴' | '┌' | '┐' | '┘' | '┼' => out.push('+'),
+            // The transcript's marks, as the sub-agent's page draws them.
+            '●' | '◉' => out.push('*'),
+            '○' => out.push('o'),
+            '◌' => out.push('~'),
+            '◷' => out.push('.'),
+            '◆' => out.push('!'),
+            '✓' => out.push('v'),
+            '✗' => out.push('x'),
+            '∴' => out.push(':'),
             c if c.is_ascii() => out.push(c),
             _ => out.push('?'),
         }
@@ -840,8 +1012,12 @@ fn hints(
     // (long, short) forms.
     let mut out: Vec<(&'static str, &'static str)> = Vec::new();
     let alone = layout == Layout::Alone;
+    let call = row.is_some_and(|r| r.call.is_some());
     if page {
-        out.push(("PgUp PgDn scroll", "PgUp PgDn scroll"));
+        out.push(("PgUp PgDn scroll", "PgUp PgDn"));
+        if call {
+            out.push(("Enter transcript", "Enter transcript"));
+        }
     } else if row.is_some() {
         out.push(("↑↓ move", "↑↓ move"));
         let opens = row.is_some_and(|r| r.open.is_some() || r.kind == RowKind::Earlier);
@@ -850,15 +1026,19 @@ fn hints(
         } else if opens {
             out.push(("→← open, close", "→← open, close"));
         }
+        // The tree alone reaches it by Enter's details; `t` works there too.
+        if call && !alone {
+            out.push(("t transcript", "t transcript"));
+        }
     }
     if d.is_some_and(|d| d.can_stop) {
         out.push(("s stop this sub-agent", "s stop"));
     }
-    if row.is_some_and(|r| r.call.is_some()) {
+    if call {
         out.push(("c show in chat", "c chat"));
     }
     if d.is_some_and(|d| d.log.is_some()) && !alone {
-        out.push(("l copy the log's path", "l copy the log's path"));
+        out.push(("l copy the log's path", "l log path"));
     }
     if more && !page && !alone {
         let report = d.is_some_and(|d| d.report.is_some());
@@ -872,8 +1052,8 @@ fn hints(
     out
 }
 
-/// The hints as one line `width` wide: the long forms, then `s`'s short one, and in the
-/// tree alone the short ones; cut at the end when they still do not fit.
+/// The hints as one line `width` wide: the long forms, then `s`'s short one, then all the
+/// short ones (at once in the tree alone); cut at the end when they still do not fit.
 fn hints_line(
     list: &[(&'static str, &'static str)],
     width: usize,
@@ -895,6 +1075,9 @@ fn hints_line(
     };
     if text.width() > width {
         text = join(&|l| l.starts_with("s ") || alone);
+    }
+    if text.width() > width {
+        text = join(&|_| true);
     }
     let text = plain(&text, ascii);
     Line::from(Span::styled(cut(&text, width, ascii), pal.muted()))
@@ -951,14 +1134,7 @@ pub fn draw(
     let c = Ctx { state, pal, ascii };
     let (w, h) = (area.width, area.height);
     let Some(layout) = Layout::of(w, h) else {
-        // Too small: the one sentence, over as many lines as it needs.
-        let lines = crate::render::wrap(
-            vec![sp(words::TUI_AGENTS_SMALL, pal.text(), ascii)],
-            (w as usize).saturating_sub(1),
-            vec![Span::raw(" ")],
-            vec![Span::raw(" ")],
-        );
-        f.render_widget(Paragraph::new(lines), area);
+        too_small(f, area, pal, ascii);
         screen.drawn = Drawn::default();
         return;
     };
@@ -1147,6 +1323,271 @@ pub fn draw(
             &hints(Some(row), detail.as_ref(), layout, page, more),
             width,
             layout == Layout::Alone,
+            pal,
+            ascii,
+        ),
+    };
+    line_at(f, h - 1, last);
+}
+
+/// Below 40 × 10: the one sentence, over as many lines as it needs.
+fn too_small(f: &mut Frame, area: Rect, pal: &Palette, ascii: bool) {
+    let lines = crate::render::wrap(
+        vec![sp(words::TUI_AGENTS_SMALL, pal.text(), ascii)],
+        (area.width as usize).saturating_sub(1),
+        vec![Span::raw(" ")],
+        vec![Span::raw(" ")],
+    );
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// The page's head: "Agents › {task}", where it is among its turn's sub-agents ("2 of 3"),
+/// and at the right its chip with the sheet's facts ("● live · 0:42 · 12 of 25 steps ·
+/// 18.2K of 300K tok"), fewer of them as the width shrinks; the task is cut first.
+fn page_head(
+    c: &Ctx,
+    node: Option<&low_types::AgentNode>,
+    call: &str,
+    pos: Option<(usize, usize)>,
+    width: usize,
+    now_ms: u64,
+) -> Line<'static> {
+    use view::Fact;
+    let (pal, ascii) = (c.pal, c.ascii);
+    let head = node.map(|n| view::sheet(n, Some(&c.state.model), now_ms));
+    let title = head.as_ref().map_or(call.to_string(), |h| h.title.clone());
+    let prefix = vec![
+        Span::raw(" "),
+        Span::styled(words::AGENTS, pal.accent().add_modifier(Modifier::BOLD)),
+        sp(" › ", pal.muted(), ascii),
+    ];
+    let pos = pos.filter(|(_, n)| *n > 1).map(|(i, n)| {
+        let at = words::fill(
+            words::N_OF_M,
+            &[("n", &(i + 1).to_string()), ("m", &n.to_string())],
+        );
+        sp(format!("   {at}"), pal.muted(), ascii)
+    });
+    // The right: the chip, then the facts that fit (all; the time, steps and reason; the
+    // time and reason; none), or nothing at all.
+    let rights: Vec<Vec<Span<'static>>> = match &head {
+        None => vec![Vec::new()],
+        Some(h) => {
+            let (g, gs) = glyph(h.glyph, ascii, pal);
+            let chip_style = match h.chip {
+                SheetChip::Live => pal.accent(),
+                SheetChip::NeedsApproval => pal.warning(),
+                _ => pal.muted(),
+            };
+            let chip = vec![
+                Span::styled(g, gs),
+                Span::raw(" "),
+                sp(lower_first(h.chip.label()), chip_style, ascii),
+            ];
+            let facts = |keep: &dyn Fn(Fact) -> bool| -> Vec<Span<'static>> {
+                let parts: Vec<&str> = h
+                    .facts
+                    .iter()
+                    .filter(|(f, _)| keep(*f))
+                    .map(|(_, t)| t.as_str())
+                    .collect();
+                let mut out = chip.clone();
+                if !parts.is_empty() {
+                    out.push(sp(format!(" · {}", parts.join(" · ")), pal.muted(), ascii));
+                }
+                out
+            };
+            vec![
+                facts(&|f| !matches!(f, Fact::Turn | Fact::Model)),
+                facts(&|f| matches!(f, Fact::Time | Fact::Steps | Fact::Reason)),
+                facts(&|f| matches!(f, Fact::Time | Fact::Reason)),
+                chip.clone(),
+                Vec::new(),
+            ]
+        }
+    };
+    let w = |spans: &[Span]| spans.iter().map(|s| s.content.width()).sum::<usize>();
+    let prefix_w = w(&prefix);
+    let pos_w = pos.as_ref().map_or(0, |p| p.content.width());
+    let title_w = plain(&title, ascii).width();
+    let fixed = |right: &[Span]| prefix_w + pos_w + w(right) + if right.is_empty() { 0 } else { 2 };
+    let right = rights
+        .iter()
+        .find(|r| fixed(r) + title_w.min(16) <= width)
+        .cloned()
+        .unwrap_or_default();
+    let room = width.saturating_sub(fixed(&right));
+    let mut spans = prefix;
+    spans.push(Span::styled(
+        cut(&plain(&title, ascii), room, ascii),
+        pal.strong().add_modifier(Modifier::BOLD),
+    ));
+    spans.extend(pos);
+    if !right.is_empty() {
+        let used = w(&spans);
+        spans.push(Span::raw(
+            " ".repeat(width.saturating_sub(used + w(&right)).max(2)),
+        ));
+        spans.extend(right);
+    }
+    Line::from(spans)
+}
+
+/// The page's keys for where it is: scrolling a transcript (`None`: there is none), the
+/// latest while held, the turn's other sub-agents, `s` while live, `c`, `l` while it has a
+/// log, the way back.
+fn page_hints(
+    following: Option<bool>,
+    others: bool,
+    live: bool,
+    log: bool,
+) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    if let Some(following) = following {
+        out.push(("↑↓ PgUp PgDn scroll", "↑↓ scroll"));
+        if !following {
+            out.push(("End latest", "End latest"));
+        }
+    }
+    if others {
+        out.push(("[ ] other sub-agents", "[ ] others"));
+    }
+    if live {
+        out.push(("s stop this sub-agent", "s stop"));
+    }
+    out.push(("c show in chat", "c chat"));
+    if log {
+        out.push(("l copy the log's path", "l log path"));
+    }
+    out.push(("Esc back", "Esc back"));
+    out
+}
+
+/// The sub-agent's page in `area`: its head, its transcript (or the sheet's words for it),
+/// and the last line: what a key just did (`said`), else the keys.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_page(
+    f: &mut Frame,
+    area: Rect,
+    page: &mut Page,
+    state: &AppState,
+    said: Option<&str>,
+    pal: &Palette,
+    ascii: bool,
+    now_ms: u64,
+) {
+    f.render_widget(Block::new().style(pal.base()), area);
+    let (w, h) = (area.width, area.height);
+    if Layout::of(w, h).is_none() {
+        too_small(f, area, pal, ascii);
+        return;
+    }
+    let c = Ctx { state, pal, ascii };
+    let width = w as usize;
+    let line_at = |f: &mut Frame, y: u16, line: Line<'static>| {
+        f.render_widget(Paragraph::new(line), Rect::new(area.x, area.y + y, w, 1));
+    };
+    let node = state.agents.get(&page.call).map(|e| &e.node);
+    let (at, calls) = turn_calls(state, &page.call);
+    let pos = at.map(|i| (i, calls.len()));
+    line_at(f, 0, page_head(&c, node, &page.call, pos, width, now_ms));
+    line_at(f, 1, rule(w, None, pal, ascii));
+    line_at(f, h - 2, rule(w, None, pal, ascii));
+    // The body, a column in from the edge as the head's words are.
+    let body = Rect::new(area.x + 1, area.y + 2, w - 1, h - 4);
+    let notice = match &page.shown {
+        Shown::Transcript(_) => None,
+        Shown::Opening => Some((None, words::SHEET_LOADING.to_string(), String::new())),
+        Shown::NotStarted => Some(match node.and_then(|n| view::sheet_notice(n, false)) {
+            Some(n) => (n.glyph, n.title, n.line),
+            // Not started and not queued: its answer is on the way.
+            None => (None, words::SHEET_LOADING.to_string(), String::new()),
+        }),
+        Shown::Missing => Some(match node.and_then(|n| view::sheet_notice(n, true)) {
+            Some(n) => (n.glyph, n.title, n.line),
+            None => (None, words::SHEET_LOG_GONE.to_string(), String::new()),
+        }),
+    };
+    match notice {
+        Some((g, title, line)) => {
+            let loading = matches!(page.shown, Shown::Opening) || title == words::SHEET_LOADING;
+            let title_style = if loading {
+                pal.muted()
+            } else {
+                pal.strong().add_modifier(Modifier::BOLD)
+            };
+            let mut lead = vec![Span::raw("  ")];
+            if let Some(g) = g {
+                let (g, gs) = glyph(g, ascii, pal);
+                lead.push(Span::styled(format!("{g} "), gs));
+            }
+            let mut lines = vec![Line::from("")];
+            lines.extend(crate::render::wrap(
+                vec![sp(title, title_style, ascii)],
+                width.saturating_sub(2),
+                lead.clone(),
+                vec![Span::raw(
+                    " ".repeat(lead.iter().map(|s| s.content.width()).sum()),
+                )],
+            ));
+            if !line.is_empty() {
+                lines.extend(crate::render::wrap(
+                    vec![sp(line, pal.muted(), ascii)],
+                    width.saturating_sub(2),
+                    vec![Span::raw("  ")],
+                    vec![Span::raw("  ")],
+                ));
+            }
+            f.render_widget(Paragraph::new(lines), body);
+        }
+        None => {
+            page.width = body.width.saturating_sub(1);
+            page.height = body.height;
+            page.sync(pal, now_ms, ascii);
+            let rows = body.height as usize;
+            let total = page.cache.total();
+            let top = crate::app::window_top(&mut page.view, &page.cache, rows);
+            let mut lines = page.cache.lines(top, rows);
+            let shown = lines.len();
+            if ascii {
+                for l in &mut lines {
+                    for s in &mut l.spans {
+                        s.content = plain(&s.content, true).into();
+                    }
+                }
+            }
+            f.render_widget(Paragraph::new(lines), body);
+            if !page.view.follow {
+                // Its own "lines below": End follows the end again.
+                let label = plain(&crate::render::below_label(total - top - shown), ascii);
+                let lw = (label.width() as u16).min(body.width);
+                let r = Rect {
+                    x: body.x + body.width.saturating_sub(lw + 1),
+                    y: body.y + body.height.saturating_sub(1),
+                    width: lw,
+                    height: body.height.min(1),
+                };
+                f.render_widget(
+                    Paragraph::new(Span::styled(
+                        label,
+                        pal.accent().add_modifier(Modifier::REVERSED),
+                    )),
+                    r,
+                );
+            }
+        }
+    }
+    let following = page.state().map(|_| page.view.follow);
+    let live = node.is_some_and(|n| n.status.is_live());
+    let last = match said {
+        Some(said) => Line::from(Span::styled(
+            cut(&plain(&format!(" {said}"), ascii), width, ascii),
+            pal.text(),
+        )),
+        None => hints_line(
+            &page_hints(following, calls.len() > 1, live, page.log(node).is_some()),
+            width,
+            false,
             pal,
             ascii,
         ),

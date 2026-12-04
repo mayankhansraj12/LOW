@@ -21,4 +21,4 @@
                                                             │
                                                             │
 ────────────────────────────────────────────────────────────┴───────────────────────────────────────
- ↑↓ move  →← open, close  s stop this sub-agent  c show in chat  l copy the log's path  Esc back
+ ↑↓ move  →← open, close  t transcript  s stop  c show in chat  l copy the log's path  Esc back

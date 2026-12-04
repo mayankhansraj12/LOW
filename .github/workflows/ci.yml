@@ -112,6 +112,17 @@ jobs:
           echo "$report"
           printf '`LOW.app --self-test --demo`\n\n```json\n%s\n```\n' "$report" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      # The sub-agent sheet on the demo's batch: opened, two idle seconds, closed. Reported,
+      # not gating, for the same reason as the case below.
+      - name: Self-test (the sub-agent sheet)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          status=0
+          report="$(LOW_SELF_TEST_DEBUG=1 dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case agent_sheet)" || status=$?
+          echo "$report"
+          printf '`LOW.app --self-test --demo --case agent_sheet`\n\n```json\n%s\n```\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       # Switching between saved sessions and scrolling a 5,005-cell history, on the bundled
       # host in a LOW_HOME of its own (docs/app-perf.md). The bundle's `low` is a debug
       # build, so LOW_SELF_TEST_DEBUG holds the run to its counts; times are reported.

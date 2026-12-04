@@ -24,6 +24,9 @@
 //!   frames the follow glide and the working indicator draw between them
 //!   (`stream_redraws_per_s`, reported with no limit); `read_updates_per_s` counts the
 //!   frames that showed a new reading value, apart from the indicator's.
+//! - `agent_sheet` puts up the Agents tab's finished batch with its selected sub-agent's
+//!   own log written under LOW_HOME ([`agent_log`]), opens the sub-agent sheet on it, holds
+//!   it still for two seconds once its transcript arrived, and closes it.
 //! - `history` opens a session of its own, puts the long session in its view
 //!   ([`Screens::history`]), scrolls it up [`HISTORY_STEP`] a frame as the wheel would
 //!   until its first cell is at the top, then jumps to the latest: the `history_` fields
@@ -190,6 +193,104 @@ pub fn agents_batch() -> Vec<low_types::Event> {
         }
     }
     out
+}
+
+/// [`Case::AgentSheet`]'s sub-agent's own log, as its engine writes one: its task, a
+/// command it ran, and its report. Written under the test's `LOW_HOME`; the sheet reads it
+/// (`low_core::subagent::watch`, `saved`).
+pub fn agent_log(paths: &low_core::config::Paths) -> std::io::Result<std::path::PathBuf> {
+    use low_core::session::{Record, SessionLog};
+    use low_types::{
+        ContentBlock, ItemId, Message, Origin, ResultPart, Role, ToolSummary, TranscriptItem,
+        TurnStats,
+    };
+    let dir = paths.state.join("selftest").join("agents");
+    let path = dir.join(format!("{AGENTS_SELECTED}.jsonl"));
+    let _ = std::fs::remove_file(&path);
+    let item = |id: u64, origin: Origin, message: Message| Record::Item {
+        item: TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn: 1,
+            origin,
+            message,
+            tokens: Default::default(),
+            shown: Default::default(),
+        },
+    };
+    let records = [
+        Record::Session {
+            v: 1,
+            id: SessionId(AGENTS_SELECTED.into()),
+            cwd: dir.display().to_string(),
+            created: "2026-12-04T09:00:00Z".into(),
+            model: "mock/self-test".into(),
+            low: env!("CARGO_PKG_VERSION").into(),
+            profile: None,
+            forked_from: None,
+        },
+        item(
+            1,
+            Origin::User,
+            Message::user_text("Run the lexer's tests and say which fail and why."),
+        ),
+        item(
+            2,
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![
+                    ContentBlock::Text {
+                        text: "I'll run the lexer's tests.".into(),
+                    },
+                    ContentBlock::ToolUse {
+                        id: "c1".into(),
+                        name: "bash".into(),
+                        input: serde_json::json!({"command": "cargo test lexer"}),
+                        raw: None,
+                    },
+                ],
+            ),
+        ),
+        Record::Tool {
+            item: ItemId(2),
+            call: "c1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "bash cargo test lexer".into(),
+                detail: Some("14 passed".into()),
+                elapsed_ms: 2_100,
+                ..Default::default()
+            },
+            label: None,
+            agent: None,
+        },
+        item(
+            3,
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "c1".into(),
+                    content: vec![ResultPart::text("test result: ok. 14 passed; 0 failed")],
+                    is_error: false,
+                }],
+            ),
+        ),
+        item(
+            4,
+            Origin::Assistant,
+            Message::assistant_text("All 14 of the lexer's tests pass; none fails."),
+        ),
+        Record::Turn {
+            stats: TurnStats::default(),
+        },
+    ];
+    let mut log = SessionLog::open(&path)?;
+    for r in &records {
+        log.append(r)?;
+    }
+    Ok(path)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -697,6 +798,18 @@ impl Driver {
                         if case == Case::History {
                             problem = self.screens.history_run.problem.clone();
                         }
+                        if case == Case::AgentSheet {
+                            problem = self.screens.agent_problem.clone();
+                            // Its two idle seconds are over: it closes.
+                            if let Some(view) =
+                                self.screens.first.clone().and_then(|id| shell.view(&id))
+                            {
+                                if view.agent_sheet().is_none() && problem.is_none() {
+                                    problem = Some("the sub-agent sheet was not open".into());
+                                }
+                                view.close_agent_sheet(ctx);
+                            }
+                        }
                         let mut report = CaseReport {
                             case: case.name().into(),
                             idle_2s: window.idle,
@@ -957,6 +1070,8 @@ pub struct Screens {
     pub history_run: HistoryRun,
     /// How long the frame just drawn took to build, in milliseconds (the driver's).
     pub frame_ms: f64,
+    /// [`Case::AgentSheet`]: what kept its sub-agent's log from being written.
+    pub agent_problem: Option<String>,
 }
 
 /// What [`Case::History`] did and measured.
@@ -1035,6 +1150,7 @@ impl Screens {
             history: None,
             history_run: HistoryRun::default(),
             frame_ms: 0.0,
+            agent_problem: None,
         }
     }
 
@@ -1085,6 +1201,7 @@ impl Screens {
                 | Case::Attach
                 | Case::AttachDrop
                 | Case::Agents
+                | Case::AgentSheet
                 | Case::History,
                 0,
             ) => {
@@ -1186,14 +1303,34 @@ impl Screens {
                 ready.then_some(true)
             }
             // A finished batch of three in the first session, the Agents tab open on it
-            // and its second sub-agent selected (plan-parallel-agents 6.5).
-            (Case::Agents, 1) => {
+            // and its second sub-agent selected (plan-parallel-agents 6.5). The sheet's
+            // case gives that sub-agent a log of its own in LOW_HOME.
+            (Case::Agents | Case::AgentSheet, 1) => {
                 (shows_first && first_view == ViewMode::Rich).then_some(())?;
+                let log = match case {
+                    Case::AgentSheet => match agent_log(shell.host().paths()) {
+                        Ok(path) => Some(path.display().to_string()),
+                        Err(e) => {
+                            self.agent_problem = Some(format!("the sub-agent's log: {e}"));
+                            None
+                        }
+                    },
+                    _ => None,
+                };
                 let view = shell.view(&first)?;
                 if view.state.agents.is_empty() {
                     for e in agents_batch() {
                         view.apply(&e);
                     }
+                }
+                if let Some(log) = log
+                    && let Some(e) = view.state.agents.get(AGENTS_SELECTED)
+                {
+                    let node = low_types::AgentNode {
+                        log: Some(log),
+                        ..e.node.clone()
+                    };
+                    view.apply(&low_types::Event::Agent(node));
                 }
                 let agents = view.state.agents.clone();
                 shell
@@ -1202,6 +1339,23 @@ impl Screens {
                     .select(&agents, &format!("agent/{AGENTS_SELECTED}"));
                 shell.dispatch(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Agents)));
                 Some(false)
+            }
+            // The sheet opens on it ("Open transcript"), once the tab is up.
+            (Case::AgentSheet, 2) => {
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
+                (shows_first && first_view == ViewMode::Rich && agents_shown).then_some(())?;
+                shell.view(&first)?.open_agent(ctx, AGENTS_SELECTED);
+                Some(false)
+            }
+            // Its transcript (or what stands in) arrived and its arrival ended.
+            (Case::AgentSheet, _) => {
+                if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {
+                    return None;
+                }
+                let sheet = shell.view(&first)?.agent_sheet()?;
+                sheet.answered().then_some(true)
             }
             (Case::Agents, _) => {
                 if crate::ui::motion::Motion::last_live(ctx).transitions > 0 {

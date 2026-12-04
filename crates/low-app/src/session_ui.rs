@@ -16,6 +16,9 @@
 //! only when events arrive or, during a turn, as often as the status line's spinner steps.
 
 use crate::ui::problems::{self, ProblemAction};
+use crate::ui::session::agent_sheet::{
+    self, AgentSheet, AgentSource, SheetAction, SheetProps, WatchRequest,
+};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
@@ -155,6 +158,13 @@ pub struct SessionUi {
     /// The sub-agent (its `task` call) the user asked to see in the Agents tab, until the
     /// shell takes it ([`SessionUi::take_agent_shown`]).
     agent_shown: Option<String>,
+    /// The sub-agent sheet, while open (ui-spec.md 6.18).
+    agent_sheet: Option<AgentSheet>,
+    /// What gets the focus back once the closed sheet's modal layer is gone (egui holds a
+    /// modal's layer for a frame after it was last drawn), and the pass it closed in.
+    focus_back: Option<(egui::Id, u64)>,
+    /// The app's clock in Unix milliseconds, as the shell last gave it.
+    clock_ms: Option<u64>,
     /// What the store said of each sent file: its thumbnail and whether it is gone.
     cards: std::collections::HashMap<
         low_types::BlobId,
@@ -243,6 +253,9 @@ impl SessionUi {
             cards: Default::default(),
             context_files: (0, None),
             agent_shown: None,
+            agent_sheet: None,
+            focus_back: None,
+            clock_ms: None,
         }
     }
 
@@ -526,6 +539,8 @@ impl SessionUi {
         if self.attach.is_none() || items.is_empty() {
             return;
         }
+        // One modal at a time (4.3).
+        self.close_agent_sheet(ctx);
         self.preview = Some(crate::ui::session::preview::Preview::new(
             ctx, items, at, page,
         ));
@@ -814,8 +829,9 @@ impl SessionUi {
         let _ = src;
     }
 
-    /// The sheet and the removal's question, over everything.
+    /// The sheets and the removal's question, over everything.
     fn overlays(&mut self, ctx: &egui::Context) {
+        self.agent_sheet_frame(ctx);
         if let (Some(p), Some(host)) = (self.preview.as_mut(), self.attach.clone()) {
             match p.show(ctx, &host, self.low_memory) {
                 Some(crate::ui::session::preview::PreviewAction::Close) => self.preview = None,
@@ -1013,7 +1029,17 @@ impl SessionUi {
     /// The app's clock, in Unix milliseconds: the transcript's sub-agent times count on
     /// it, as the Agents tab's do.
     pub fn set_clock_ms(&mut self, ms: u64) {
+        self.clock_ms = Some(ms);
         self.transcript.set_clock_ms(ms);
+    }
+
+    /// Now in Unix milliseconds: the app's clock, else the wall clock (a view on its own).
+    fn now_ms(&self) -> u64 {
+        self.clock_ms.unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64)
+        })
     }
 
     /// The transcript's settings in use.
@@ -1131,6 +1157,157 @@ impl SessionUi {
         self.ask(ctx, UiAction::ShowInspector(InspectorTab::Agents));
     }
 
+    // -----------------------------------------------------------------------------------
+    // The sub-agent sheet (ui-spec.md 6.18)
+
+    /// Open the sub-agent sheet on the sub-agent of `call` (its line in the chat, "Open
+    /// transcript", `T` or a double-click in the Agents tab). The one modal: the preview
+    /// sheet closes. Its watch is asked of the shell ([`SessionUi::take_agent_watch`]).
+    pub fn open_agent(&mut self, ctx: &egui::Context, call: &str) {
+        if self.state.agents.get(call).is_none() {
+            return;
+        }
+        match self.agent_sheet.as_mut() {
+            // Open already: the same sheet shows it, and keeps what opened it.
+            Some(s) => s.go(call),
+            None => {
+                self.preview = None;
+                self.agent_sheet = Some(AgentSheet::new(ctx, call));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// The sub-agent sheet, while open.
+    pub fn agent_sheet(&self) -> Option<&AgentSheet> {
+        self.agent_sheet.as_ref()
+    }
+
+    /// The watch the open sheet waits for, once: the shell runs `subagent::watch` with its
+    /// engine and answers with [`SessionUi::agent_opened`].
+    pub fn take_agent_watch(&mut self) -> Option<WatchRequest> {
+        self.agent_sheet.as_mut()?.take_watch()
+    }
+
+    /// The answer to the watch of `ticket`. `false` when no sheet waits for it (it closed,
+    /// or moved to another sub-agent): the source is dropped, and with a live one's feed
+    /// its subscription ends.
+    pub fn agent_opened(&mut self, ticket: u64, source: AgentSource) -> bool {
+        self.agent_sheet
+            .as_mut()
+            .is_some_and(|s| s.opened(ticket, source))
+    }
+
+    /// Close the sub-agent sheet, if open: its subscription ends and the focus returns to
+    /// what opened it. The shell closes it when the session is left or the palette opens.
+    pub fn close_agent_sheet(&mut self, ctx: &egui::Context) {
+        let Some(sheet) = self.agent_sheet.take() else {
+            return;
+        };
+        ctx.memory_mut(|m| {
+            if let Some(f) = m.focused() {
+                m.surrender_focus(f);
+            }
+        });
+        self.focus_back = sheet.opener().map(|id| (id, ctx.cumulative_pass_nr()));
+        ctx.request_repaint();
+    }
+
+    /// Give the focus back to what opened the closed sheet, once no modal holds it (7.2).
+    fn return_focus(&mut self, ctx: &egui::Context) {
+        let Some((id, closed)) = self.focus_back else {
+            return;
+        };
+        if self.agent_sheet.is_some() || ctx.cumulative_pass_nr() > closed + 4 {
+            self.focus_back = None;
+        } else if ctx.memory(|m| m.top_modal_layer()).is_none() {
+            ctx.memory_mut(|m| m.request_focus(id));
+            self.focus_back = None;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The transcript cell of a sub-agent's `task` call.
+    fn agent_cell(&self, call: &str) -> Option<usize> {
+        self.state
+            .agents
+            .get(call)
+            .and_then(|e| e.cell)
+            .or_else(|| {
+                self.state
+                    .cells
+                    .iter()
+                    .rposition(|c| c.call.as_deref() == Some(call))
+            })
+    }
+
+    /// Draw the sheet and carry out what was done in it.
+    fn agent_sheet_frame(&mut self, ctx: &egui::Context) {
+        let props = SheetProps {
+            settings: self.settings,
+            now_ms: self.now_ms(),
+            low_memory: self.low_memory,
+        };
+        let Some(sheet) = self.agent_sheet.as_mut() else {
+            return;
+        };
+        let acts = sheet.show(ctx, &self.state, &props);
+        for a in acts {
+            self.sheet_action(ctx, a);
+        }
+    }
+
+    fn sheet_action(&mut self, ctx: &egui::Context, a: SheetAction) {
+        match a {
+            SheetAction::Close => self.close_agent_sheet(ctx),
+            SheetAction::Stop(call) => {
+                self.sink.send(Op::StopAgent { call });
+                crate::ui::a11y::announce(ctx, "Stopped", crate::ui::a11y::Urgency::AtOnce);
+            }
+            SheetAction::ShowInChat(call) => {
+                self.close_agent_sheet(ctx);
+                if let Some(cell) = self.agent_cell(&call) {
+                    self.transcript.reveal(cell);
+                }
+            }
+            SheetAction::ReviewInChat { request, call } => {
+                self.close_agent_sheet(ctx);
+                self.state.show_pending(request);
+                if let Some(cell) = self.agent_cell(&call) {
+                    self.transcript.reveal(cell);
+                }
+            }
+            SheetAction::OpenLog(path) => self.act(ctx, Action::OpenLog(path)),
+            SheetAction::RevealLog(path) => {
+                if let Some(dir) = std::path::Path::new(&home_path(&path)).parent() {
+                    ctx.open_url(egui::OpenUrl::new_tab(file_url(
+                        "",
+                        &dir.display().to_string(),
+                    )));
+                }
+            }
+            SheetAction::Copy(text) => ctx.copy_text(text),
+            SheetAction::Go(call) => {
+                if let Some(s) = self.agent_sheet.as_mut() {
+                    s.go(&call);
+                }
+            }
+            // The sub-agent's own files: opened as files, never the parent's diff.
+            SheetAction::Transcript(Action::OpenFile(path)) => {
+                let cwd = self
+                    .agent_sheet
+                    .as_ref()
+                    .and_then(|s| s.guest())
+                    .map_or_else(|| self.state.session.cwd.clone(), |g| g.session.cwd.clone());
+                ctx.open_url(egui::OpenUrl::new_tab(file_url(&cwd, &path)));
+            }
+            SheetAction::Transcript(a) if agent_sheet::carried_out(&a) => self.act(ctx, a),
+            SheetAction::Transcript(_) => {}
+        }
+        ctx.request_repaint();
+    }
+
     /// Send text as if typed in the composer and submitted.
     /// What the shell keeps of the session's state ([`SessionFacts`]): its own, and
     /// whether the user said something here, even before the engine answers.
@@ -1154,6 +1331,11 @@ impl SessionUi {
             theme::apply(&ctx, Look::new(&self.theme));
             self.applied = self.theme.name.clone();
         }
+        // A sub-agent the Agents tab asked to open ("Open transcript", T, a double-click).
+        if let Some(call) = agent_sheet::take_asked(&ctx, &self.state.session.id) {
+            self.open_agent(&ctx, &call);
+        }
+        self.return_focus(&ctx);
         self.session_keys(&ctx);
         self.pastes(&ctx);
         self.drops(ui);
@@ -1564,12 +1746,9 @@ impl SessionUi {
                 }
             }
             Action::ShowAgent(call) => self.show_agent(ctx, call),
+            Action::OpenAgent(call) => self.open_agent(ctx, &call),
             Action::OpenLog(path) => {
-                let path = match (path.strip_prefix("~/"), std::env::var("HOME")) {
-                    (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-                    _ => path,
-                };
-                ctx.open_url(egui::OpenUrl::new_tab(file_url("", &path)));
+                ctx.open_url(egui::OpenUrl::new_tab(file_url("", &home_path(&path))));
             }
             Action::RevealFile(path) => {
                 let full = std::path::Path::new(&self.state.session.cwd).join(&path);
@@ -1842,6 +2021,14 @@ pub fn left_out(n: usize) -> String {
         "1 file was left out".to_string()
     } else {
         format!("{n} files were left out")
+    }
+}
+
+/// A path with a leading `~/` made the home folder's.
+fn home_path(path: &str) -> String {
+    match (path.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => path.to_string(),
     }
 }
 

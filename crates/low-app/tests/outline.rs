@@ -454,6 +454,19 @@ fn the_agents_tab_outline() {
     }
     let lines = outline::parse(&fixture("agents")).expect("outline-agents.txt");
     let want = outline::for_platform(&lines, Platform::Egui);
+    // The foot's "Open transcript" (6.1.6, 6.18) is drawn before outline-agents.txt lists
+    // it (the plan for seamless history gives the fixture's line to B-MACU): until the
+    // fixture has it, it is left out here, and checked on its own.
+    let opener = format!("    button {}", low_view::words::OPEN_TRANSCRIPT);
+    let got = if want.lines().any(|l| l == opener) {
+        got
+    } else {
+        assert!(got.lines().any(|l| l == opener), "{got}");
+        got.lines()
+            .filter(|l| *l != opener)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     assert!(
         want == got,
         "the Agents tab differs from outline-agents.txt at {}\n--- the app's\n{got}",
@@ -784,11 +797,11 @@ fn show_in_agents_selects_the_sub_agent() {
     let waiting = format!("agent/{}", fixtures::AGENTS_WAITING);
     assert_eq!(selected(&h).as_deref(), Some(waiting.as_str()));
 
-    // A finished sub-agent's report card in the transcript.
+    // A finished sub-agent's report card in the transcript: its line's chevron opens it
+    // (the line itself opens its transcript, 6.18).
     h.get_by_label("2 sub-agents").click();
     h.run_ok();
-    h.get_by_label("Sub-agent: List the crates").click();
-    h.run_ok();
+    click_chevron(&mut h, "Sub-agent: List the crates");
     // Its card holds its report, not its row's words.
     assert!(
         h.root().children_recursive().any(|n| {
@@ -815,6 +828,176 @@ fn show_in_agents_selects_the_sub_agent() {
         h.query_by_role_and_label(Role::Group, "Sub-agent: List the crates")
             .is_some(),
         "its detail"
+    );
+}
+
+/// A click on the chevron at the right end of the sub-agent line named `name` (its hit
+/// area: `hit_min` around the 12 chevron, 6 in from the line's own end).
+fn click_chevron(h: &mut Harness<'static, App>, name: &str) {
+    use egui_kittest::kittest::Queryable;
+    let r = h.get_by_role_and_label(Role::Button, name).rect();
+    let at = egui::pos2(r.right() - 12.0, r.center().y);
+    h.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run_ok();
+}
+
+/// The parent's update seq 43 of `tests/fixtures/bridge/agents.jsonl`: request 7 allowed,
+/// the second sub-agent runs its command.
+fn agents_seq_43(state: &AppState) -> Vec<low_types::Event> {
+    use low_types::{AgentStatus, AgentStep, AgentStepState, Event, RequestId};
+    let call = fixtures::AGENTS_WAITING;
+    let mut node = state.agents.get(call).expect("the sub-agent").node.clone();
+    node.status = AgentStatus::Running;
+    node.pending.clear();
+    let step = state
+        .agents
+        .get(call)
+        .unwrap()
+        .steps
+        .last()
+        .unwrap()
+        .clone();
+    vec![
+        Event::ApprovalDecided {
+            request: RequestId(fixtures::AGENTS_REQUEST),
+            call: call.into(),
+            allowed: true,
+        },
+        Event::Agent(node),
+        Event::AgentStep {
+            call: call.into(),
+            step: AgentStep {
+                state: AgentStepState::Running,
+                ..step
+            },
+        },
+    ]
+}
+
+/// The sub-agent's own view, as the reply to request 4 (`session.agent_attach`) has it:
+/// its task, the words before its step, a glob and a read done, the lexer's tests running.
+fn sub_agent_state() -> AppState {
+    use low_types::{Event, ItemId, Message, Origin, SessionId, ToolSummary, TranscriptItem};
+    let mut snap = snapshot(&low_view::fixtures::agents_session());
+    snap.session = low_types::SessionInfo {
+        id: SessionId("20261202-1412-k3f9aq".into()),
+        cwd: "/Users/demo/code/parsekit".into(),
+        title: None,
+        created: "2026-12-02T14:12:00Z".into(),
+    };
+    snap.model = ModelRef::new("anthropic", "claude-sonnet");
+    let mut s = AppState::new(&snap, false);
+    let started = |call: &str, name: &str, title: &str, label: Option<&str>| Event::ToolStarted {
+        call: call.into(),
+        name: name.into(),
+        title: title.into(),
+        label: label.map(String::from),
+    };
+    let finished =
+        |call: &str, title: &str, detail: &str, tokens: u32, ms: u64| Event::ToolFinished {
+            call: call.into(),
+            summary: ToolSummary {
+                ok: true,
+                title: title.into(),
+                detail: Some(detail.into()),
+                tokens,
+                elapsed_ms: ms,
+                ..Default::default()
+            },
+        };
+    for e in [
+        Event::ItemCommitted(TranscriptItem {
+            id: ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: Origin::User,
+            message: Message::user_text(
+                "Run the lexer tests under tests/lexer.rs and say which fail and why. Name \
+                 the failing assertions with file and line.",
+            ),
+            tokens: Default::default(),
+            shown: Default::default(),
+        }),
+        Event::TurnStarted { turn: 1 },
+        Event::TextDelta {
+            index: 0,
+            text: "I'll find the lexer's tests, then run them.".into(),
+        },
+        started("c1", "glob", "glob tests/**/*.rs", None),
+        finished("c1", "glob tests/**/*.rs", "6 files", 24, 100),
+        started("c2", "read", "read tests/lexer.rs:1-150", None),
+        finished(
+            "c2",
+            "read tests/lexer.rs:1-150",
+            "150 of 212 lines",
+            1400,
+            40,
+        ),
+        started(
+            "c3",
+            "bash",
+            "bash cargo test lexer",
+            Some("Run the lexer tests"),
+        ),
+        Event::ToolOutput {
+            call: "c3".into(),
+            chunk: "   Compiling parsekit v0.3.1\n".into(),
+        },
+    ] {
+        s.apply(&e);
+    }
+    s
+}
+
+/// The sub-agent sheet (ui-spec.md 6.18) on the second of turn 6's four sub-agents while
+/// it runs its command, as agents.jsonl has it after the parent's update seq 43 and the
+/// reply to request 4: the dialog alone equals `outline-agent-sheet.txt`.
+#[test]
+fn the_agent_sheet_outline() {
+    use low_app::bus::{AgentFeed, Feed};
+    use low_app::ui::session::agent_sheet::AgentSource;
+    if skipped("agent-sheet") {
+        return;
+    }
+    let mut h = harness(Screen::Agents);
+    let ctx = h.ctx.clone();
+    {
+        let (view, _, _) = h.state_mut().session.as_mut().expect("a session");
+        for e in agents_seq_43(&view.state) {
+            view.apply(&e);
+        }
+        view.open_agent(&ctx, fixtures::AGENTS_WAITING);
+    }
+    h.run_ok();
+    {
+        let (view, _, _) = h.state_mut().session.as_mut().unwrap();
+        let w = view
+            .take_agent_watch()
+            .expect("the sheet asks for its sub-agent");
+        assert_eq!(w.call, fixtures::AGENTS_WAITING);
+        let feed = AgentFeed::detached(std::sync::Arc::new(Feed::default()));
+        let state = Box::new(sub_agent_state());
+        assert!(view.agent_opened(w.ticket, AgentSource::Live(state, feed)));
+    }
+    h.run_ok();
+    let got = egui_outline(&h);
+    if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
+        eprintln!("--- agent-sheet (egui)\n{got}\n");
+    }
+    let lines = outline::parse(&fixture("agent-sheet")).expect("outline-agent-sheet.txt");
+    let want = outline::for_platform(&lines, Platform::Egui);
+    assert!(
+        want == got,
+        "the sheet differs from outline-agent-sheet.txt at {}\n--- the app's\n{got}",
+        first_difference(&want, &got)
     );
 }
 

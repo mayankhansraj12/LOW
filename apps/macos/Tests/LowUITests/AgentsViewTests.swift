@@ -210,7 +210,50 @@ struct AgentsViewTests {
             if case .item(let item) = entry { return item.title }
             return nil
         }
-        #expect(titles == ["Show in Agents", "Stop this sub-agent", "Open log"])
+        #expect(
+            titles == ["Open transcript", "Show in Agents", "Stop this sub-agent", "Open log"])
+    }
+
+    // MARK: Open transcript (ui-spec 6.1.6, 6.18)
+
+    @Test("Open transcript: first in the foot's right group, T and a double-click open the sheet")
+    func openTranscript() async throws {
+        let (app, session) = try await Self.agents()
+        let agents = session.agents
+        #expect(agents.selected == "agent/toolu_02")
+        let detail = try #require(agents.detail())
+        #expect(AgentFoot.opensTranscript(detail))
+        // The tab's outline: after Stop (at the left), then Show in chat and Open log.
+        let panel = ParityOutline.subtree(
+            ParityOutline.lines("agents", model: app), head: "tab-panel Agents"
+        ).map(\.description)
+        let stop = try #require(panel.firstIndex(of: "    button Stop this sub-agent"))
+        #expect(panel[stop + 1] == "    button Open transcript")
+        #expect(panel[stop + 2] == "    button Show in chat")
+        // T with the sub-agent selected.
+        #expect(AgentTreeView.letter("t", model: agents))
+        #expect(app.agentSheet?.call == "toolu_02")
+        #expect(app.agentSheet?.parent == session.id)
+        app.closeAgentSheet()
+        // A double-click on another sub-agent's row selects it and opens its sheet; a
+        // turn's row has no opener (it opens and closes).
+        let rows = agents.rows()
+        let first = try #require(rows.first { $0.key == "agent/toolu_01" })
+        let open = try #require(AgentTreeView.opener(agents, first))
+        open()
+        #expect(agents.selected == "agent/toolu_01")
+        #expect(app.agentSheet?.call == "toolu_01")
+        app.closeAgentSheet()
+        let turn = try #require(rows.first { $0.kind == .turn })
+        #expect(AgentTreeView.opener(agents, turn) == nil)
+        // A step's row: no "Open transcript" in the foot.
+        agents.select("step/toolu_02/toolu_c1")
+        let step = try #require(agents.detail())
+        #expect(!AgentFoot.opensTranscript(step))
+        let stepPanel = ParityOutline.subtree(
+            ParityOutline.lines("agents", model: app), head: "tab-panel Agents"
+        ).map(\.description)
+        #expect(!stepPanel.contains("    button Open transcript"))
     }
 
     @Test("the card: the from-line is a link, ] and [ step through the queue")

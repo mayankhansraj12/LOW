@@ -37,4 +37,4 @@
                                                                                 │
                                                                                 │
 ────────────────────────────────────────────────────────────────────────────────┴───────────────────────────────────────
- ↑↓ move  →← open, close  c show in chat  l copy the log's path  Esc back
+ ↑↓ move  →← open, close  t transcript  c show in chat  l copy the log's path  Esc back

@@ -615,6 +615,55 @@ impl Executor {
             })));
         });
     }
+
+    /// A sub-agent sheet's watch (ui-spec.md 6.18): `subagent::watch` with the session's
+    /// engine, the sub-agent's state built on the runtime's blocking threads, and the
+    /// answer sent to the session's view for its ticket (`Inbound::Agent`). A live one's
+    /// events go through an [`AgentFeed`] drawn at most `stream_fps` times a second.
+    pub fn watch_agent(
+        &self,
+        session: SessionId,
+        engine: low_core::engine::EngineHandle,
+        req: crate::ui::session::agent_sheet::WatchRequest,
+        show_thinking: bool,
+        stream_fps: u32,
+    ) {
+        use crate::ui::session::agent_sheet::AgentSource;
+        use low_core::subagent::Watch;
+        let bus = self.bus.clone();
+        let rt = self.rt.clone();
+        self.rt.spawn(async move {
+            let build = |snapshot: Box<low_types::Snapshot>| {
+                tokio::task::spawn_blocking(move || AppState::new(&snapshot, show_thinking))
+            };
+            let source = match low_core::subagent::watch(&engine, &req.node).await {
+                Watch::Live(snapshot, events) => match build(snapshot).await {
+                    Ok(state) => {
+                        let feed = crate::bus::AgentFeed::start(
+                            &rt,
+                            bus.waker().clone(),
+                            events,
+                            stream_fps,
+                        );
+                        AgentSource::Live(Box::new(state), feed)
+                    }
+                    Err(_) => AgentSource::Missing,
+                },
+                Watch::Saved(snapshot) => match build(snapshot).await {
+                    Ok(state) => AgentSource::Saved(Box::new(state)),
+                    Err(_) => AgentSource::Missing,
+                },
+                Watch::NotStarted => AgentSource::NotStarted,
+                Watch::Missing => AgentSource::Missing,
+            };
+            bus.send(Inbound::Agent(Box::new(crate::bus::AgentOpened {
+                session,
+                call: req.call,
+                ticket: req.ticket,
+                source,
+            })));
+        });
+    }
 }
 
 /// The outcome of a change through the host.

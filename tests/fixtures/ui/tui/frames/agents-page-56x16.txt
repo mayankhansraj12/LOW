@@ -13,4 +13,4 @@
    Input tokens                            12.4K of 300K
    Cost                                           $0.006
 ────────────────────────────────────────────────────────
- PgUp PgDn scroll  s stop  c chat  Esc back
+ PgUp PgDn  Enter transcript  s stop  c chat  Esc back

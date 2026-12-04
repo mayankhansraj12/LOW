@@ -1164,19 +1164,32 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         return;
     }
-    // The Agents screen takes the whole screen; a request is drawn over it.
+    // The Agents screen takes the whole screen, a sub-agent's page over it when one is
+    // open; a request is drawn over either.
     if let Some(Modal::Agents) = app.modal {
         let area = f.area();
         let now = app.now_ms();
-        crate::agents::draw(
-            f,
-            area,
-            &mut app.agents,
-            &app.state,
-            &app.pal,
-            app.ascii,
-            now,
-        );
+        match app.agent_page.as_deref_mut() {
+            Some(page) => crate::agents::draw_page(
+                f,
+                area,
+                page,
+                &app.state,
+                app.agents.said.as_deref(),
+                &app.pal,
+                app.ascii,
+                now,
+            ),
+            None => crate::agents::draw(
+                f,
+                area,
+                &mut app.agents,
+                &app.state,
+                &app.pal,
+                app.ascii,
+                now,
+            ),
+        }
         if crate::agents::Layout::of(area.width, area.height).is_some()
             && let Some(p) = app.state.current_pending().cloned()
         {

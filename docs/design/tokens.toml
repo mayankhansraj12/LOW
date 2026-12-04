@@ -652,6 +652,8 @@ model_detail_w = 420            # the model detail panel
 picker_w = 320                  # the composer's model picker and the mode picker
 suggested_wrap_below = 560      # onboarding's Suggested row puts its button on a second line
 agents_indent = 20              # a level of the Agents tab's tree (ui-spec.md, 6.1.6)
+agent_sheet_w = 840             # the sub-agent sheet's widest and tallest (ui-spec.md, 6.18)
+agent_sheet_h = 820
 
 # How much of long content is shown before the user asks for more (ui-spec.md, 7.7).
 [limits]

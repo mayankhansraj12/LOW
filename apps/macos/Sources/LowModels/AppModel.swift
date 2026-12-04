@@ -298,7 +298,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 /// the app-level parts. One per window.
 @MainActor @Observable public final class AppModel {
     public var route: Route = .workspace {
-        didSet { window.setRoute(route) }
+        didSet {
+            window.setRoute(route)
+            // The sub-agent sheet has no place over another page.
+            if route != .workspace { closeAgentSheet() }
+        }
     }
     public private(set) var selection: SessionID?
     public let sessions: SessionStore
@@ -319,7 +323,16 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let broad: BroadModel
     /// Allow everything's confirmation and "Forget confirmations" (`AllowAll.swift`).
     public let allowAll: AllowAllModel
-    public var palette: PaletteModel?
+    public var palette: PaletteModel? {
+        // One modal at a time (4.3): the palette opening closes the sub-agent sheet.
+        didSet { if palette != nil { closeAgentSheet() } }
+    }
+    /// The sub-agent sheet that is open (ui-spec 6.18): one at a time, a modal like the
+    /// palette (`openAgentSheet`, `closeAgentSheet`). Leaving its session, the palette, a
+    /// disconnect and a rewind that drops its sub-agent close it.
+    public internal(set) var agentSheet: AgentSheetModel? {
+        didSet { sessions.agentSheet = agentSheet }
+    }
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting {
         didSet {
@@ -484,6 +497,13 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.terminal.introAllowed = self?.terminalIntro ?? false
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
+            }
+            // A sub-agent's line in the chat, and the Agents tab's "Open transcript".
+            model.transcript.onOpenAgent = { [weak self, id = model.id] call in
+                self?.openAgentSheet(call, in: id)
+            }
+            model.agents.onOpenTranscript = { [weak self, id = model.id] call in
+                self?.openAgentSheet(call, in: id)
             }
             model.inspector.onCommentDropped = { [weak self, id = model.id] comment in
                 self?.toast(
@@ -675,6 +695,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// attached), and marked seen without waiting. Only what the new session needs is
     /// awaited. A draft left behind is discarded. `nil` clears the selection.
     public func select(_ id: SessionID?) async {
+        // The sheet of a session left closes; it does not open again on return.
+        if let sheet = agentSheet, sheet.parent != id { closeAgentSheet() }
         let previous = selection
         selection = id
         renaming = nil
@@ -707,6 +729,42 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             window.setSelection(nil)
         }
         if let draft { await discard(draft) }
+    }
+
+    // MARK: The sub-agent sheet
+
+    /// "Open transcript" (the Agents tab's foot, a double-click on a sub-agent's row, `T`)
+    /// and a click on a sub-agent's line in the chat: the sub-agent `call` of `parent` (the
+    /// session on screen when `nil`) in the sub-agent sheet. A sheet open on the same
+    /// session moves to it; one open on another closes first, and so does the palette.
+    /// Nothing for a session without a model.
+    @discardableResult public func openAgentSheet(_ call: String, in parent: SessionID? = nil)
+        -> AgentSheetModel?
+    {
+        guard let parent = parent ?? selection, sessions.model(for: parent) != nil else {
+            return nil
+        }
+        if let sheet = agentSheet, sheet.isOpen, sheet.parent == parent {
+            sheet.show(call)
+            return sheet
+        }
+        closeAgentSheet()
+        palette?.close()
+        let sheet = AgentSheetModel(parent: parent, call: call, client: client, env: env)
+        sheet.onClose = { [weak self, weak sheet] in
+            guard let self, let sheet, self.agentSheet === sheet else { return }
+            self.agentSheet = nil
+        }
+        agentSheet = sheet
+        sheet.open()
+        return sheet
+    }
+
+    /// Close the sub-agent sheet (Esc, the scrim, its close button): its view is detached.
+    public func closeAgentSheet() {
+        guard let sheet = agentSheet else { return }
+        agentSheet = nil
+        sheet.close()
     }
 
     /// Whether a session is a draft: opened by New session, with nothing said in it yet.
@@ -1339,6 +1397,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         guard mode != toolSteps else { return }
         toolSteps = mode
         for model in sessions.models.values { model.transcript.toolSteps = mode }
+        agentSheet?.transcript?.toolSteps = mode
     }
 
     // MARK: The window and the app
@@ -1617,9 +1676,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .app(let e):
                 apply(e)
             case .disconnected(let reason, let tail):
+                closeAgentSheet()
                 host = .disconnected(reason: reason, stderrTail: tail)
                 engine.stopped(at: env.clock.now(), reason: reason, tail: tail)
             case .reconnected:
+                closeAgentSheet()
                 host = .connecting
                 Task { await reconnect() }
             case .termExit(let exit):
@@ -1666,8 +1727,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             configProblem = problem
         case .sandbox(let status):
             env.info.sandbox = status
-        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue,
-            .mcpChanged, .unknown:
+        case .sessionClosed(let id):
+            if agentSheet?.parent == id { closeAgentSheet() }
+        case .status, .sessionOpened, .server, .modelsChanged, .queue, .mcpChanged, .unknown:
             break
         }
     }

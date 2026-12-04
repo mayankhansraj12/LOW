@@ -21,4 +21,4 @@
   │                                                                          │
   │[y] yes   [a] always (bash(cargo test*))   [n] no   [esc] stop            │
 ──└──────────────────────────────────────────────────────────────────────────┘──
- ↑↓ move  →← open, close  s stop  c show in chat  l copy the log's path  Esc ba…
+ ↑↓ move  →← open, close  t transcript  s stop  c chat  l log path  Esc back

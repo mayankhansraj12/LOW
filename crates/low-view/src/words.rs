@@ -329,6 +329,33 @@ words! { SHARED:
     AGENTS_OPEN_SETTINGS = "Open Settings";
     AGENT_LOG_GONE = "Its steps are not shown: this sub-agent's log was removed. Its report is in the chat.";
     AGENT_STOPPED_SAID = "Stopped {task}.";
+    // The sub-agent sheet (ui-spec 6.18): "transcript" is what it shows, "Open transcript"
+    // what opens it.
+    OPEN_TRANSCRIPT = "Open transcript";
+    SHOW_REPORT = "Show report";
+    SHEET_LIVE = "Live";
+    SHEET_QUEUED = "Queued";
+    SHEET_NEEDS_APPROVAL = "Needs approval";
+    SHEET_DONE = "Done";
+    SHEET_FAILED = "Failed";
+    SHEET_STOPPED = "Stopped";
+    SHEET_TURN = "Sub-agent · Turn {n}";
+    SHEET_STEP = "1 step";
+    SHEET_STEPS = "{n} steps";
+    SHEET_STEPS_OF = "{n} of {m} steps";
+    SHEET_TOKENS = "{tokens} tok";
+    SHEET_TOKENS_OF = "{tokens} of {m} tok";
+    SHEET_LOADING = "Loading";
+    SHEET_QUEUED_LINE = "It starts when another sub-agent finishes.";
+    SHEET_NOT_STARTED = "This sub-agent was not started";
+    SHEET_LOG_GONE = "Its conversation is not shown: this sub-agent's log was removed. Its report is in the chat.";
+    SHEET_FINISHED_SAID = "Sub-agent finished";
+    SHEET_FAILED_SAID = "Sub-agent failed";
+    SHEET_STOPPED_SAID = "Sub-agent stopped";
+    SHEET_CONVERSATION = "Sub-agent conversation";
+    PREVIOUS_AGENT = "Previous sub-agent";
+    NEXT_AGENT = "Next sub-agent";
+    CLOSE_AGENT_SHEET = "Close sub-agent transcript";
     TUI_AGENTS_HINT = "ctrl+g agents";
     TUI_MORE_WAITING = "{n} more waiting · tab shows the next";
     TUI_AGENTS_SMALL = "Make the terminal larger for Agents (40 × 10 at least).";

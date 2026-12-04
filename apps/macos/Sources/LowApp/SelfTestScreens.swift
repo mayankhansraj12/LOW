@@ -92,6 +92,7 @@ extension SelfTest {
             case "attach": result = await attachCase(session)
             case "attach_drop": result = await attachDropCase(session)
             case "agents": result = await agentsCase(session)
+            case "agent_sheet": result = await agentSheetCase(session)
             case "switch": result = await switchCase(session)
             case "history": result = await historyCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")

@@ -120,6 +120,9 @@ pub enum Action {
     ShowAgent(String),
     /// "Open log" of a sub-agent: its log file.
     OpenLog(String),
+    /// A click, Enter or Space on a sub-agent's line, or "Open transcript" in its menu: its
+    /// transcript in the sub-agent sheet (ui-spec.md 6.18), by its `task` call.
+    OpenAgent(String),
 }
 
 /// The marker in `Blocks::whole` of a message whose cards all show ("Show 3 more files").
@@ -632,6 +635,10 @@ pub struct Transcript {
     extras: new_session::Extras,
     /// Low-memory mode: no thumbnails; a message's images are cards.
     low_memory: bool,
+    /// A guest: a sub-agent's conversation in the sub-agent sheet (ui-spec.md 6.18), read
+    /// only. No gutter handles, no cost on the reply line, no Rewind, Fork, Quote or
+    /// reference items, never the new-session state; its list is "Sub-agent conversation".
+    guest: bool,
 }
 
 /// Where an approval card was drawn: in which pass, for which call, and its place in the
@@ -709,6 +716,16 @@ impl Transcript {
             folds: 0,
             extras: new_session::Extras::default(),
             low_memory: false,
+            guest: false,
+        }
+    }
+
+    /// A guest transcript: a sub-agent's conversation in the sub-agent sheet, read only
+    /// (ui-spec.md 6.18).
+    pub fn guest() -> Transcript {
+        Transcript {
+            guest: true,
+            ..Transcript::new()
         }
     }
 
@@ -815,6 +832,11 @@ impl Transcript {
         let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
         self.observe(state, now);
 
+        // A guest never shows the new-session state: a sub-agent's task is its first cell.
+        if self.guest && state.cells.is_empty() {
+            self.follow = Follow::new();
+            return out;
+        }
         if state.cells.is_empty() && state.pending.is_empty() && !problem_block(state) {
             self.follow = Follow::new();
             let project = new_session::project_name(&state.session.cwd);
@@ -882,9 +904,13 @@ impl Transcript {
             }
         }
         // End and Mod+Down (Ctrl+End) jump before the layout, so the rows at the end are
-        // laid out in this frame and the offset is the true end at once.
+        // laid out in this frame and the offset is the true end at once. A transcript under
+        // a modal (the chat under the sub-agent sheet) leaves the keys to the modal.
+        let behind = ctx
+            .memory(|m| m.top_modal_layer())
+            .is_some_and(|l| l != ui.layer_id());
         let focused = self.list_id.is_some_and(|l| ctx.memory(|m| m.has_focus(l)));
-        if self.jump_keys(&ctx, focused) {
+        if !behind && self.jump_keys(&ctx, focused) {
             self.jump();
             ctx.request_repaint();
         }
@@ -906,9 +932,13 @@ impl Transcript {
             (pos[self.row_of(self.anchor.cell)] + self.anchor.offset).clamp(0.0, max_off)
         };
         // Keys: moving between blocks, and scrolling.
-        let mut want = self.focus_keys(&ctx, focused, state, &pos, target, view_h);
+        let mut want = None;
+        if !behind {
+            want = self.focus_keys(&ctx, focused, state, &pos, target, view_h, &mut out);
+        }
         if want.is_none() {
-            want = self.scroll_keys(&ctx, focused, &pos, target, max_off, view_h);
+            let keys = (!behind).then_some(focused);
+            want = self.scroll_keys(&ctx, keys, &pos, target, max_off, view_h);
         }
         if let Some(want) = want {
             match self.moved(want, &pos, target, max_off) {
@@ -1752,6 +1782,7 @@ impl Transcript {
     /// With the transcript focused (one Tab stop): Up and Down move between blocks, which
     /// scroll into view; Enter or Space runs the focused block's main action (ui-spec.md
     /// 6.1.3). Returns the offset that shows the focused block, when it has to move.
+    #[expect(clippy::too_many_arguments)]
     fn focus_keys(
         &mut self,
         ctx: &Context,
@@ -1760,6 +1791,7 @@ impl Transcript {
         pos: &[f32],
         offset: f32,
         view_h: f32,
+        out: &mut Vec<Action>,
     ) -> Option<Move> {
         let list = self.list_id?;
         if !focused {
@@ -1798,7 +1830,7 @@ impl Transcript {
         };
         self.focus = Some(self.rows[k].first);
         if enter {
-            self.main_action(k, state);
+            out.extend(self.main_action(k, state));
             ctx.request_repaint();
         }
         if !(up || down) {
@@ -1816,13 +1848,17 @@ impl Transcript {
         }
     }
 
-    /// Enter or Space on a block: open or close a tool, group, reasoning row or report.
-    fn main_action(&mut self, k: usize, state: &AppState) {
+    /// Enter or Space on a block: open or close a tool, group, reasoning row or report. A
+    /// sub-agent's own step ("Sub-agent · task") opens its transcript instead (6.18).
+    fn main_action(&mut self, k: usize, state: &AppState) -> Option<Action> {
         let r = &self.rows[k];
         let first = r.first;
         let user_after = r.user_after;
         match r.row.clone() {
             RowKind::Step(st) => {
+                if let Some(call) = self.sub_agent_line(&st, state) {
+                    return Some(Action::OpenAgent(call));
+                }
                 let open = if st.task {
                     self.agent_open(first, &st, state)
                 } else {
@@ -1845,6 +1881,20 @@ impl Transcript {
                 }
                 _ => {}
             },
+        }
+        None
+    }
+
+    /// The `task` call whose line a step's line is: the one sub-agent of a "Sub-agent ·
+    /// task" step, when the engine told of it (its transcript can be watched). `None` for a
+    /// batch, any other step, and in a guest (it opens no sheet).
+    fn sub_agent_line(&self, st: &Step, state: &AppState) -> Option<String> {
+        if !st.task || self.guest {
+            return None;
+        }
+        match task_calls(st, state).as_slice() {
+            [one] => entry_of(state, *one).map(|e| e.node.call.clone()),
+            _ => None,
         }
     }
 
@@ -1978,10 +2028,11 @@ impl Transcript {
     /// Page Up, Page Down and Home with focus in the transcript (or nowhere); the previous
     /// and next message of the user's when [`Self::to_user_message`] asked. `Some(None)`:
     /// jump to the end (Page Down at the end). End and Mod+Down are [`Self::jump_keys`].
+    /// `focused`: whether the list has focus; `None` when a modal above takes the keys.
     fn scroll_keys(
         &mut self,
         ctx: &Context,
-        focused: bool,
+        focused: Option<bool>,
         pos: &[f32],
         offset: f32,
         max_off: f32,
@@ -1991,7 +2042,7 @@ impl Transcript {
         if let Some(dy) = self.scroll.take() {
             return Some(Move::By(dy));
         }
-        let free = focused || ctx.memory(|m| m.focused()).is_none();
+        let free = focused.is_some_and(|f| f || ctx.memory(|m| m.focused()).is_none());
         let page = (view_h - 2.0 * look_gap() - 24.0).max(view_h * 0.5);
         ctx.input_mut(|i| {
             if free {
@@ -2105,7 +2156,11 @@ impl Transcript {
                 .id_salt("list")
                 .sense(Sense::focusable_noninteractive())
                 .accessibility_role(Role::List)
-                .accessibility_label(names::CONVERSATION),
+                .accessibility_label(if self.guest {
+                    names::SUB_AGENT_CONVERSATION
+                } else {
+                    names::CONVERSATION
+                }),
         );
         self.list_id = Some(list.unique_id());
         let n = self.rows.len();
@@ -2307,6 +2362,12 @@ impl Transcript {
         let hovered = ui.rect_contains_pointer(rect.expand2(vec2(48.0, 0.0)));
         let is_focus = focused && self.focus == Some(r.first);
         let low_memory = self.low_memory;
+        let guest = self.guest;
+        // The one sub-agent of a "Sub-agent · task" step: its line opens its transcript.
+        let line_call = match &r.row {
+            RowKind::Step(st) => self.sub_agent_line(st, state),
+            RowKind::Cell(_) => None,
+        };
         let Transcript {
             cache,
             blocks,
@@ -2353,14 +2414,15 @@ impl Transcript {
                     }
                 }
                 let mut outs = Vec::new();
+                // A guest's message has Copy alone: no Rewind, Fork, Quote or reference.
                 cells::user_paint(
                     &mut ui,
                     body,
                     l,
                     rid,
                     hovered || is_focus,
-                    cell.item.is_some(),
-                    cell.handle.is_some(),
+                    cell.item.is_some() && !guest,
+                    cell.handle.is_some() && !guest,
                     &mut outs,
                 );
                 for o in outs {
@@ -2476,8 +2538,17 @@ impl Transcript {
                     open: l.open,
                     lift,
                 };
-                if tool::step_line_paint(&mut ui, line, &facts, rid.with("step")) {
-                    blocks.set_step_open(r.first, !l.open);
+                let sid = rid.with("step");
+                if tool::step_line_paint(&mut ui, line, &facts, sid) {
+                    // One sub-agent's line opens its transcript; its chevron opens and
+                    // closes what is under it, as any step's line does (6.18).
+                    let chevron = step_chevron(&ui, line, &facts);
+                    match line_call.clone() {
+                        Some(call) if !on_chevron(&ui, sid, chevron) => {
+                            out.push(Action::OpenAgent(call));
+                        }
+                        _ => blocks.set_step_open(r.first, !l.open),
+                    }
                 }
                 // The step line shows its first call's handle; an open step's calls their own.
                 let gutter = |r: Rect| r.expand2(vec2(48.0, 0.0)).with_max_x(r.right());
@@ -2527,13 +2598,41 @@ impl Transcript {
                                 name: &name,
                                 value: &w.value,
                             };
-                            if tool::agent_line_paint(&mut ui, tr, &facts, tid) {
-                                blocks.set_open(*i, !*open);
+                            // A line the engine told of opens the sub-agent's transcript
+                            // (6.18), an ended one's chevron (hit area `hit_min`) its
+                            // report; a line without a node opens its report as before.
+                            let watched = (!guest)
+                                .then(|| entry_of(state, *i).map(|e| e.node.call.clone()))
+                                .flatten();
+                            if !*chevron && watched.is_some() && ui.rect_contains_pointer(tr) {
+                                line_hover(&ui, tr, tid);
+                            }
+                            let toggled = tool::agent_line_paint(&mut ui, tr, &facts, tid);
+                            let at = pos2(tr.right() - CHEVRON / 2.0, tr.center().y);
+                            let on = watched.is_none() || on_chevron(&ui, tid, at);
+                            match (toggled && on, watched) {
+                                (true, _) => blocks.set_open(*i, !*open),
+                                (false, Some(call)) if line_pressed(&ui, tid) => {
+                                    out.push(Action::OpenAgent(call));
+                                }
+                                _ => {}
                             }
                         }
                         Trace::Report(rl) => {
                             let log = log_of(state, *i);
-                            match tool::report_paint(&mut ui, tr, rl, log.is_some(), tid) {
+                            let watched = entry_of(state, *i).map(|e| e.node.call.clone());
+                            let transcript = watched.is_some();
+                            match tool::report_paint(
+                                &mut ui,
+                                tr,
+                                rl,
+                                transcript,
+                                log.is_some(),
+                                tid,
+                            ) {
+                                Some(tool::ReportOutcome::OpenTranscript) => {
+                                    out.extend(watched.map(Action::OpenAgent));
+                                }
                                 Some(tool::ReportOutcome::ShowInAgents) => {
                                     if let Some(call) = state.cells[*i].call.clone() {
                                         out.push(Action::ShowAgent(call));
@@ -2559,7 +2658,8 @@ impl Transcript {
             }
             _ => {}
         }
-        for (i, y) in handles {
+        // A guest draws no handles: they name blocks of the session the composer is for.
+        for (i, y) in handles.into_iter().filter(|_| !guest) {
             let Some(h) = state.cells[i].handle.as_ref() else {
                 continue;
             };
@@ -2623,15 +2723,34 @@ impl Transcript {
                     .iter()
                     .map(|a| MenuEntry::from(MenuItem::new(a.label())))
                     .collect();
-                if let Some(k) = Menu::new(&entries).context(&mut ui, &anchor) {
-                    agent_action(&ui, state, i, items[k], out);
+                match Menu::new(&entries)
+                    .context(&mut ui, &anchor)
+                    .map(|k| items[k])
+                {
+                    // "Show report": its report card opens where its line is.
+                    Some(AgentItem::ShowReport) => match &r.row {
+                        RowKind::Step(st) if task_calls(st, state).len() == 1 => {
+                            blocks.set_step_open(r.first, true);
+                        }
+                        RowKind::Step(_) => {
+                            blocks.set_open(i, true);
+                            blocks.set_step_open(r.first, true);
+                        }
+                        RowKind::Cell(_) => blocks.set_open(i, true),
+                    },
+                    Some(item) => agent_action(&ui, state, i, item, out),
+                    None => {}
                 }
                 if !Menu::is_open(ui.ctx(), anchor.id) {
                     blocks.menu = None;
                 }
             } else if let Some((_, i)) = blocks.menu.filter(|(f, _)| *f == r.first) {
                 let cell = &state.cells[i];
-                let items = cells::block_items(cell);
+                let mut items = cells::block_items(cell);
+                if guest {
+                    // Read only: copying, nothing that names a block or changes a session.
+                    items.retain(|b| matches!(b, BlockItem::CopyReply | BlockItem::CopyOutput));
+                }
                 let entries: Vec<MenuEntry> = items
                     .iter()
                     .map(|b| MenuEntry::from(MenuItem::new(b.label())))
@@ -2649,10 +2768,12 @@ impl Transcript {
         }
         if let Some(foot) = r.foot {
             let fr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - foot_h), rect.max);
+            // A guest's reply line says no cost: the sub-agent's are the parent's.
             let totals = foot
                 .latest
                 .then_some(state.last_turn.as_ref())
                 .flatten()
+                .filter(|_| !guest)
                 .map(low_view::format::turn_foot);
             let shown = foot.latest || hovered || is_focus;
             let copied_here = copied == Some(Copied::Reply(r.first));
@@ -3369,9 +3490,85 @@ fn log_of(state: &AppState, i: usize) -> Option<String> {
         .filter(|p| !p.is_empty())
 }
 
+/// The chevron's size on a step's and a sub-agent's line, as `tool.rs` draws it.
+const CHEVRON: f32 = 12.0;
+
+/// Where a step line's chevron is: after its title and its meta, as
+/// `tool::step_line_paint` places it.
+fn step_chevron(ui: &Ui, line: Rect, f: &tool::StepFacts<'_>) -> egui::Pos2 {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let ink = egui::Color32::PLACEHOLDER;
+    let x = line.left() + tool::STEP_INDENT;
+    let meta = look.layout(
+        ui.ctx(),
+        f.meta,
+        theme::Type::Micro,
+        ink,
+        theme::Fit::Extend,
+    );
+    let meta_w = if f.meta.is_empty() {
+        0.0
+    } else {
+        t.space.sp8 + meta.size().x
+    };
+    let room = (line.right() - x - (meta_w + t.space.sp6 + CHEVRON)).max(0.0);
+    let title = look.layout(
+        ui.ctx(),
+        f.title,
+        theme::Type::UiMedium,
+        ink,
+        theme::Fit::Truncate(room),
+    );
+    let after = x + title.size().x + meta_w;
+    pos2(after + t.space.sp6 + CHEVRON / 2.0, line.center().y)
+}
+
+/// Whether the click widget `id` took this frame was the pointer's on the chevron at `at`
+/// (its hit area `hit_min` square). Keys and assistive technology's clicks are the line's.
+fn on_chevron(ui: &Ui, id: Id, at: egui::Pos2) -> bool {
+    let hit = Tokens::get().size.fixed.hit_min;
+    ui.ctx()
+        .read_response(id)
+        .filter(|r| r.clicked())
+        .and_then(|r| r.interact_pointer_pos())
+        .is_some_and(|p| Rect::from_center_size(at, vec2(hit, hit)).contains(p))
+}
+
+/// A click, Enter or Space on the line widget `id` this frame.
+fn line_pressed(ui: &Ui, id: Id) -> bool {
+    ui.ctx().read_response(id).is_some_and(|r| {
+        r.clicked()
+            || (r.has_focus()
+                && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space)))
+    })
+}
+
+/// The hover layer and the hand under the pointer on a live sub-agent's line, which opens
+/// its transcript (`tool::agent_line_paint` draws them only for an ended one's chevron).
+fn line_hover(ui: &Ui, rect: Rect, id: Id) {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let hit = rect.expand2(vec2(t.space.sp6, 0.0));
+    let pressed = ui
+        .ctx()
+        .read_response(id)
+        .is_some_and(|r| r.is_pointer_button_down_on());
+    let fill = if pressed {
+        look.colors().pressed
+    } else {
+        look.colors().hover
+    };
+    ui.painter()
+        .rect_filled(hit, theme::corner(t.radius.sm), fill);
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+}
+
 /// The items of a sub-agent row's menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentItem {
+    OpenTranscript,
+    ShowReport,
     ShowInAgents,
     Stop,
     OpenLog,
@@ -3382,6 +3579,8 @@ impl AgentItem {
     fn label(self) -> &'static str {
         use low_view::words;
         match self {
+            AgentItem::OpenTranscript => words::OPEN_TRANSCRIPT,
+            AgentItem::ShowReport => words::SHOW_REPORT,
             AgentItem::ShowInAgents => words::SHOW_IN_AGENTS,
             AgentItem::Stop => words::STOP_AGENT,
             AgentItem::OpenLog => words::OPEN_LOG,
@@ -3390,12 +3589,21 @@ impl AgentItem {
     }
 }
 
-/// A sub-agent row's menu (4.4): "Show in Agents", "Stop this sub-agent" while it is
-/// live, "Open log" when its log is known, "Copy report" once it wrote one.
+/// A sub-agent row's menu (4.4, 6.18): "Open transcript" when the engine told of it,
+/// "Show report" once it ended, "Show in Agents", "Stop this sub-agent" while it is live,
+/// "Open log" when its log is known, "Copy report" once it wrote one.
 fn agent_items(state: &AppState, i: usize) -> Vec<AgentItem> {
     let live =
         state.cells[i].streaming || entry_of(state, i).is_some_and(|e| e.node.status.is_live());
-    let mut items = vec![AgentItem::ShowInAgents];
+    let mut items = Vec::new();
+    // Its transcript, when the engine told of it.
+    if entry_of(state, i).is_some() {
+        items.push(AgentItem::OpenTranscript);
+    }
+    if !live {
+        items.push(AgentItem::ShowReport);
+    }
+    items.push(AgentItem::ShowInAgents);
     if live {
         items.push(AgentItem::Stop);
     }
@@ -3411,6 +3619,9 @@ fn agent_items(state: &AppState, i: usize) -> Vec<AgentItem> {
 fn agent_action(ui: &Ui, state: &AppState, i: usize, item: AgentItem, out: &mut Vec<Action>) {
     let call = state.cells[i].call.clone();
     match item {
+        AgentItem::OpenTranscript => out.extend(call.map(Action::OpenAgent)),
+        // Its row's own: `paint_row` opens the report where the line is.
+        AgentItem::ShowReport => {}
         AgentItem::ShowInAgents => out.extend(call.map(Action::ShowAgent)),
         AgentItem::Stop => out.extend(call.map(|call| Action::Op(Op::StopAgent { call }))),
         AgentItem::OpenLog => out.extend(log_of(state, i).map(Action::OpenLog)),

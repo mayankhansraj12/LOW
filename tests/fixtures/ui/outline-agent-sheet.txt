@@ -1,0 +1,23 @@
+# The sub-agent sheet (ui-spec.md 6.18; the plan for seamless history, 5.3): the
+# transcript of the second of turn 6's four sub-agents, "Check the lexer tests", while it
+# runs its command, as tests/fixtures/bridge/agents.jsonl has it after the parent's update
+# seq 43: the parent's nodes from that update, the sub-agent's view from the reply to request
+# 4 (session.agent_attach). A modal: the outline is the dialog alone. Its transcript is the
+# chat's own (low_view::group::steps): the task, the words before the step, then the live
+# step and its trace rows. The chip ("Live") and "2 of 4" are text and not listed; nothing
+# waits, so there is no strip. Written by hand in the seam (B-S); paused in
+# outline-paused.txt until B-EGUI and B-MACU draw it.
+dialog Sub-agent: Check the lexer tests
+  button Previous sub-agent
+  button Next sub-agent
+  button Close sub-agent transcript
+  list Sub-agent conversation
+    item You
+    item LOW
+    button Explored 1 file, 1 search, run the lexer tests
+    button glob tests/**/*.rs
+    button read tests/lexer.rs:1-150
+    button bash cargo test lexer
+  button Stop this sub-agent
+  button Show in chat
+  button Open log

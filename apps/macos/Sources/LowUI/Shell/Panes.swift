@@ -44,6 +44,7 @@ public struct WorkspaceView: View {
             WorkspaceDetail(model: model, panes: panes)
         }
         .overlay { ToastsOverlay(model: model) }
+        .agentSheetOverlay(model)  // The sub-agent sheet (6.18), a modal over the toasts.
         // Over the toasts (4.3); its keys are taken before any view's, the terminal's too.
         .paletteOverlay(model) { [openSettings] target in
             PaletteRoute.perform(

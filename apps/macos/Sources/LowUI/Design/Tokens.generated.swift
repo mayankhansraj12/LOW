@@ -126,6 +126,8 @@ public enum Tokens {
         public static let pickerW: CGFloat = 320
         public static let suggestedWrapBelow: CGFloat = 560
         public static let agentsIndent: CGFloat = 20
+        public static let agentSheetW: CGFloat = 840
+        public static let agentSheetH: CGFloat = 820
     }
 
     /// `[limits]`: how much of long content is shown before the user asks for more.

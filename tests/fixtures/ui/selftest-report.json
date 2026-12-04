@@ -36,6 +36,7 @@
     {"case": "attach", "idle_2s": 0, "input_2s": 0},
     {"case": "attach_drop", "idle_2s": 0, "input_2s": 0},
     {"case": "agents", "idle_2s": 0, "input_2s": 0},
+    {"case": "agent_sheet", "idle_2s": 0, "input_2s": 0},
     {"case": "history", "idle_2s": 0, "input_2s": 0}
   ]
 }

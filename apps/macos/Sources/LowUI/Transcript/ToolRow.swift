@@ -360,12 +360,15 @@ struct ToolCard: View {
     static let headerTrailing: CGFloat = 10
 }
 
-/// A sub-agent's line in the transcript (plan-parallel-agents 4.4): a trace row whose name is
-/// the task in `ui` `text`, then its details in `small` `text_muted`, tabular ("grep Token::
-/// src · 0:42", "waiting for approval", "12 steps · 48K tok · 32.0 s", "failed · …"). A
-/// finished one opens to a card with its report and a foot: "Report · 2 lines", "Show in
-/// Agents", "Open log". Its context menu: Show in Agents, Stop this sub-agent (while
-/// live), Open log, Copy report.
+/// A sub-agent's line in the transcript (plan-parallel-agents 4.4; ui-spec 5.27): a trace
+/// row whose name is the task in `ui` `text`, then its details in `small` `text_muted`,
+/// tabular ("grep Token:: src · 0:42", "waiting for approval", "12 steps · 48K tok · 32.0
+/// s", "failed · …"). A click, Enter or Space opens its transcript in the sub-agent sheet
+/// (6.18). A finished one's report card opens and closes by the line's chevron (hit area
+/// `hit_min`) and by "Show report" in its menu; the card's foot: "Report · 2 lines", "Open
+/// transcript", "Show in Agents", "Open log". Its context menu: Open transcript, Show
+/// report (once it ended), Show in Agents, Stop this sub-agent (while live), Open log,
+/// Copy report.
 struct AgentCellView: View {
     let model: TranscriptModel
     let cell: CellModel
@@ -398,14 +401,17 @@ struct AgentCellView: View {
         let report = AgentCellView.report(cell, node)
         let opens = report != nil
         let isOpen = opens && model.isOpen(cell)
+        let call = node.call
         let line = TranscriptDisclosureRow(
             AgentCellView.descriptor(
                 node, nowMs: AgentCellView.nowMs(model), isOpen: isOpen, opens: opens),
-            height: look.size.toolRow, action: { if opens { model.toggle(cell) } }
+            height: look.size.toolRow, action: { AgentCellView.open(model, cell, call) }
         ) {
-            AgentLine(model: model, node: node, isOpen: opens ? isOpen : nil)
+            AgentLine(
+                model: model, node: node, isOpen: opens ? isOpen : nil,
+                toggle: opens ? { model.toggle(cell) } : nil)
         }
-        .lowContextMenu(AgentCellView.menu(model, node, report: report))
+        .lowContextMenu(AgentCellView.menu(model, node, report: report, cell: cell))
         if isOpen, let report {
             Card {
                 line
@@ -428,12 +434,27 @@ struct AgentCellView: View {
         }
     }
 
+    /// A click, Enter or Space on the line: its transcript in the sub-agent sheet. In a
+    /// guest, which opens no sheet, its report card as before.
+    @MainActor static func open(_ model: TranscriptModel, _ cell: CellModel, _ call: String) {
+        if model.isGuest {
+            model.toggle(cell)
+        } else {
+            model.openAgent(call)
+        }
+    }
+
     /// The report card's foot, 28 high: "Report · 2 lines", then the links.
     private func foot(_ report: String) -> some View {
         let lines = report.split(separator: "\n", omittingEmptySubsequences: false).count
         return HStack(spacing: Tokens.Space.sp8) {
             Text("Report · " + (lines == 1 ? "1 line" : "\(lines) lines"))
             Spacer(minLength: 0)
+            if !model.isGuest {
+                LowButton(AgentSheetText.openTranscript, variant: .ghost, size: .small) {
+                    model.openAgent(node.call)
+                }
+            }
             LowButton(AgentWordsText.showInAgents, variant: .ghost, size: .small) {
                 model.showAgent(node.call)
             }
@@ -455,14 +476,20 @@ struct AgentCellView: View {
         Int((model.now().timeIntervalSince1970 * 1000).rounded())
     }
 
-    /// Show in Agents · Stop this sub-agent (while live) · Open log · Copy report.
-    @MainActor static func menu(_ model: TranscriptModel, _ node: AgentView, report: String?)
-        -> [MenuEntry]
-    {
+    /// Open transcript · Show report (once it ended) · Show in Agents · Stop this sub-agent
+    /// (while live) · Open log · Copy report.
+    @MainActor static func menu(
+        _ model: TranscriptModel, _ node: AgentView, report: String?, cell: CellModel? = nil
+    ) -> [MenuEntry] {
         let call = node.call
-        var out: [MenuEntry] = [
-            .item(MenuItem(AgentWordsText.showInAgents) { model.showAgent(call) })
-        ]
+        var out: [MenuEntry] = []
+        if !model.isGuest {
+            out.append(.item(MenuItem(AgentSheetText.openTranscript) { model.openAgent(call) }))
+        }
+        if report != nil, let cell {
+            out.append(.item(MenuItem(AgentSheetText.showReport) { model.setOpen(cell, true) }))
+        }
+        out.append(.item(MenuItem(AgentWordsText.showInAgents) { model.showAgent(call) }))
         if node.status.isLive {
             out.append(.item(MenuItem(AgentWordsText.stopAgent) { model.stopAgent(call) }))
         }
@@ -477,12 +504,15 @@ struct AgentCellView: View {
 }
 
 /// The line itself: the glyph in a 16 column, the task, the details; the time ticks once a
-/// second only while it runs.
+/// second only while it runs. The chevron, with a report to show, opens and closes it over
+/// a `hit_min` square: the rest of the line opens the sub-agent sheet.
 struct AgentLine: View {
     let model: TranscriptModel
     let node: AgentView
     /// `nil`: nothing to open.
     let isOpen: Bool?
+    /// The chevron's click: the report card opens or closes.
+    var toggle: (() -> Void)?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -512,10 +542,36 @@ struct AgentLine: View {
                 .fixedSize()
             Spacer(minLength: 0)
             if let isOpen {
-                DisclosureChevron(isOpen: isOpen, inherit: true)
-                    .foregroundStyle(look.color(.textDisabled))
+                AgentChevron(isOpen: isOpen, toggle: toggle)
             }
         }
         .help(AgentWordsText.title(node.title))
+    }
+}
+
+/// The chevron at the end of a sub-agent's line, 12 in `text_disabled`: a click on it, over
+/// a `hit_min` square, opens or closes what is under the line (its report, or a sub-agent
+/// step's trace) rather than the line's own action, which opens the sub-agent sheet
+/// (6.18). Assistive technology and the keys reach the line; its menu has "Show report".
+struct AgentChevron: View {
+    let isOpen: Bool
+    let toggle: (() -> Void)?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let chevron = DisclosureChevron(isOpen: isOpen, inherit: true)
+            .foregroundStyle(look.color(.textDisabled))
+        if let toggle {
+            let side = look.scaled(12)
+            chevron
+                .frame(width: side, height: side)
+                .hitTarget(width: side, height: side, look: look)
+                .onTapGesture {
+                    withAnimation(look.animation(.base)) { toggle() }
+                }
+                .accessibilityHidden(true)
+        } else {
+            chevron
+        }
     }
 }

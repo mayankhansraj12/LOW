@@ -87,6 +87,15 @@ extension LowClient {
         _ = try await call(RPC.SessionVisible.self, SessionVisibleParams(id: id, visible: visible))
     }
 
+    /// A sub-agent's transcript (`session.agent_attach`): a view of its own, addressed by
+    /// `AgentAttached.session` from then on; `detach` that id when the sheet closes.
+    public func attachAgent(_ id: SessionID, call task: String, window: Int) async throws
+        -> AgentAttached
+    {
+        try await self.call(
+            RPC.SessionAgentAttach.self, AgentAttachParams(id: id, call: task, window: window))
+    }
+
     /// Cells with an index below `before`, at most `limit`, ascending.
     public func cells(_ id: SessionID, before: Int, limit: Int) async throws -> [Cell] {
         try await call(RPC.SessionCells.self, CellsQuery(id: id, before: before, limit: limit))

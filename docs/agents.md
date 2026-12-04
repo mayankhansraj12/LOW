@@ -261,6 +261,7 @@ A stop also ends a sub-agent's wait to retry at once.
 | The transcript | One sub-agent is a step "Sub-agent · Find where tokens are made" with its newest steps; adjacent ones are one step, "3 sub-agents", with a line each. Ended: "12 steps · 48K tok · 0:32", or "1 done · 1 failed · 1 stopped · 1:12"; opened, each one's report. |
 | The sidebar (apps) | The row's second line says "3 sub-agents working", with a marker and the live count at its end. |
 | The Agents tab (apps) | A tree of turns, sub-agents and their steps, with the selected one's task, report, limits and cost, and Stop this sub-agent, Show in chat and Open log. |
+| A sub-agent's conversation | Everything it said and did, as a normal chat: its messages, reasoning, tool calls and their results, live while it runs and from its log after. In the apps a click on its line in the chat, **Open transcript** in the Agents tab (or `T`, or a double-click on its row) opens it in a sheet over the window; in the terminal `t` on its row in the Agents screen opens it as a page. `[` and `]` show the turn's other sub-agents; Esc closes it. It is read-only: a request it makes is answered in the chat, and the sheet says so with **Review in chat**. |
 | The terminal | The same lines in the activity line and the transcript, and the Agents screen on Ctrl+G or `/agents`: the same tree full screen, with the selected row's details beside or under it. ↑ ↓ (or `j` `k`) move, → and ← open and close, `s` stops the selected sub-agent, `c` goes back to the chat at its row, `l` copies its log's path, Esc or `q` closes ([tui.md](tui.md#the-agents-screen)). |
 
 **Show agents** (`view.agents`, ⇧⌘G on a Mac, Ctrl+Shift+G on Windows and Linux, "Show
@@ -334,3 +335,9 @@ Sub-agents reach a frontend as additive events (`agent`, `agent_step`, `held`), 
 `stop_agent`, the snapshot's `agents`, and on the bridge `SessionState.agents`, the
 update's `agents` and `agent_steps`, an approval's `call`, and `session.agent`, which
 returns one sub-agent in full ([bridge-protocol.md](bridge-protocol.md#910-sub-agents)).
+`session.agent_attach` serves a sub-agent's conversation as a session view addressed by its
+own session id: live while it runs, from its log once it ended; `session.update`,
+`session.cells`, `session.cell_text` and `session.detach` work on that id as on any
+session, and nothing streams for a sub-agent unless a view is attached. In the engine,
+`EngineHandle::attach_agent` and `subagent::watch` reach a live child or read its log; the
+requests sent to the model are the same whether or not anyone watches.

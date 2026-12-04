@@ -26,6 +26,14 @@ All notable changes to LOW are documented here. The format follows
   brought in by one update. The previous chat is set aside without waiting for the host.
 
 ### Added
+- **A sub-agent's whole conversation, live.** A click on a sub-agent's line in the chat,
+  **Open transcript** in the Agents tab, `T` or a double-click on its row opens a sheet over
+  the window with everything it said and did (messages, reasoning, tool calls and results),
+  streaming while it runs and read from its log after; `[` and `]` show the turn's other
+  sub-agents. In the terminal, `t` in the Agents screen opens it as a page. It costs nothing
+  while no sheet is open, and the requests sent to the model are unchanged
+  ([docs/agents.md](docs/agents.md)).
+- `session.agent_attach` in the host protocol: a sub-agent's conversation as a session view.
 - `session.visible` in the host protocol: the app parks a session it keeps and shows it
   again, instead of detaching and attaching ([docs/bridge-protocol.md](docs/bridge-protocol.md)).
 - The self-test's `history` case (scroll a long session to its first message and back) in

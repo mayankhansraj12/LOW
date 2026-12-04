@@ -7,7 +7,8 @@ import SwiftUI
 // `AgentsModel.rows()`: turn rows, sub-agent rows on elbows off a trunk, and each open
 // sub-agent's steps on a rail of their own. One Tab stop; the arrows, Home and End move,
 // Enter and Space open and close, and S, C and L stop, show in chat and open the log of the
-// selected sub-agent (4.12).
+// selected sub-agent (4.12); T, and a double-click on a sub-agent's row, open its
+// transcript in the sub-agent sheet (ui-spec 6.1.6, 6.18).
 
 extension AgentGlyph {
     /// The 12 pt glyph (4.3's table): a still picture, never a turning spinner.
@@ -71,7 +72,8 @@ struct AgentTreeView: View {
                     row: row, isSelected: model.selected == row.key,
                     isFocused: focused && model.selected == row.key,
                     menu: AgentTreeView.menu(model, row),
-                    select: { select(row) }, toggle: { toggle(row) }
+                    select: { select(row) }, toggle: { toggle(row) },
+                    openTranscript: AgentTreeView.opener(model, row)
                 )
                 .id(row.key)
             }
@@ -108,6 +110,16 @@ struct AgentTreeView: View {
         model.toggle(row.key)
     }
 
+    /// A double-click on a sub-agent's row: it is selected and its transcript opens in the
+    /// sub-agent sheet. `nil` for the other rows, which a double-click opens and closes.
+    static func opener(_ model: AgentsModel, _ row: AgentTreeRow) -> (() -> Void)? {
+        guard row.kind == .agent, let call = row.call else { return nil }
+        return {
+            model.select(row.key)
+            model.openTranscript(call)
+        }
+    }
+
     /// An arrow, Home, End, Enter or Space with focus in the tree; whether it was taken.
     static func key(_ key: KeyEquivalent, model: AgentsModel) -> Bool {
         switch key {
@@ -125,12 +137,14 @@ struct AgentTreeView: View {
         return true
     }
 
-    /// S, C and L on a selected sub-agent or step: stop it, show it in chat, open its log.
+    /// T, S, C and L on a selected sub-agent or step: open its transcript in the sub-agent
+    /// sheet, stop it, show it in chat, open its log.
     static func letter(_ characters: String, model: AgentsModel) -> Bool {
         guard let key = model.selected, let call = AgentTreeRows.call(of: key) else {
             return false
         }
         switch characters.lowercased() {
+        case "t": model.openTranscript(call)
         case "s":
             guard model.entry(call)?.node.status.isLive == true else { return false }
             model.stop(call)
@@ -199,6 +213,8 @@ struct AgentTreeRowView: View {
     let menu: [MenuEntry]
     let select: () -> Void
     let toggle: () -> Void
+    /// A sub-agent's row: a double-click opens its transcript (6.1.6).
+    var openTranscript: (() -> Void)?
     @State private var hovered = false
     @Environment(\.look) private var look
 
@@ -259,7 +275,13 @@ struct AgentTreeRowView: View {
             }
             .focusRing(isFocused, corner: Tokens.Radius.sm, inside: true)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { if row.open != nil { toggle() } }
+            .onTapGesture(count: 2) {
+                if let openTranscript {
+                    openTranscript()
+                } else if row.open != nil {
+                    toggle()
+                }
+            }
             .onTapGesture { select() }
             .onHover { hovered = $0 }
             .help(tooltip)

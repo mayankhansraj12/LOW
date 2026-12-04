@@ -464,6 +464,7 @@ impl Shell {
         self.sync_terminals(&ctx);
         self.read_server_log(now);
         self.fade_theme(&ctx);
+        self.close_sheets(&ctx);
         let active = self.model.active.clone();
         let mut inspected = Vec::new();
         let view = active
@@ -482,6 +483,9 @@ impl Shell {
                 self.inspected(id, inspected, &ctx);
             }
             ctx.request_repaint();
+        }
+        if let Some(id) = &active {
+            self.watch_agent(id);
         }
 
         if let Some(theme) = active
@@ -540,6 +544,36 @@ impl Shell {
         crate::ui::end_frame(&ctx);
         // Last: whether, and when, the next frame is drawn (ui-spec.md 3.8).
         crate::ui::motion::Motion::end_frame(&ctx);
+    }
+
+    /// The sub-agent sheet is a session's on screen only (ui-spec.md 6.18): leaving the
+    /// session (another one, a page, its terminal view) closes it, and it does not reopen
+    /// on return. The palette is the one modal while open (4.3).
+    fn close_sheets(&mut self, ctx: &egui::Context) {
+        let shown = (self.model.route == Route::Workspace)
+            .then(|| self.model.active.clone())
+            .flatten();
+        let palette = self.model.palette.open;
+        for (id, v) in self.views.iter_mut() {
+            let on_screen = shown.as_ref() == Some(id) && self.model.view(id) == ViewMode::Rich;
+            if v.ui.agent_sheet().is_some() && (!on_screen || palette) {
+                v.ui.close_agent_sheet(ctx);
+            }
+        }
+    }
+
+    /// The watch the session on screen's sub-agent sheet asked for: run on the runtime with
+    /// the session's engine (`effects.rs`); its answer comes back through the inbox.
+    fn watch_agent(&mut self, id: &SessionId) {
+        let fps = self.stream_fps();
+        let show_thinking = self.options.prefs.show_thinking;
+        let Some(v) = self.views.get_mut(id) else {
+            return;
+        };
+        if let Some(req) = v.ui.take_agent_watch() {
+            self.exec
+                .watch_agent(id.clone(), v.engine.clone(), req, show_thinking, fps);
+        }
     }
 
     /// The server log of the session on screen's local model, read again every 2 s while
@@ -797,6 +831,16 @@ impl Shell {
             match msg {
                 Inbound::Action(a) => self.apply(a, ctx),
                 Inbound::Opened(v) => self.opened(*v, ctx),
+                // A sub-agent sheet's transcript: for its view, if its sheet still waits
+                // for it (else it is dropped, and a live one's subscription with it).
+                Inbound::Agent(a) => {
+                    let a = *a;
+                    if let Some(v) = self.views.get_mut(&a.session)
+                        && v.ui.agent_opened(a.ticket, a.source)
+                    {
+                        ctx.request_repaint();
+                    }
+                }
             }
         }
         // Sub-agents' steps read from their logs.

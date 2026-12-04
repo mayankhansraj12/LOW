@@ -193,6 +193,15 @@ public enum RPC {
         public static let name = "session.agent"
     }
 
+    /// A sub-agent's transcript as a view of its own, by its session id (7.3): live from its
+    /// engine, or read from its log. Attaching again replaces the view; `bad_params` for a
+    /// call that is no sub-agent of the session.
+    public enum SessionAgentAttach: RPCMethod {
+        public typealias Params = AgentAttachParams
+        public typealias Result = AgentAttached
+        public static let name = "session.agent_attach"
+    }
+
     public enum CompleteFiles: RPCMethod {
         public typealias Params = FilesQuery
         public typealias Result = FileList
@@ -570,7 +579,8 @@ public enum RPC {
         SessionsList.self, SessionsRename.self, SessionsArchive.self, SessionsFork.self,
         SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
         SessionVisible.self, SessionCells.self, SessionCellText.self, SessionSend.self,
-        SessionOp.self, SessionSeen.self, SessionDiff.self, SessionAgent.self, CompleteFiles.self,
+        SessionOp.self, SessionSeen.self, SessionDiff.self, SessionAgent.self,
+        SessionAgentAttach.self, CompleteFiles.self,
         CompleteRefs.self,
         ProfilesList.self, SkillsList.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,

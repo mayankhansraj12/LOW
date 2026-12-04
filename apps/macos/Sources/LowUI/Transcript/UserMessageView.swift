@@ -100,7 +100,7 @@ struct UserMessageView: View {
                     model.copy(user.typed)
                 }
                 .focused($focus, equals: .copy)
-                if cell.item != nil {
+                if cell.item != nil && !model.isGuest {
                     IconButton(.undo, name: TranscriptA11y.rewindToHere, size: .small) {
                         model.rewind(to: cell)
                     }
@@ -151,7 +151,7 @@ struct UserMessageView: View {
     private func menu(_ user: UserText) -> [MenuEntry] {
         var entries = BlockMenu.after(
             [.item(MenuItem("Copy") { model.copy(user.typed) })], model, cell)
-        if cell.item != nil {
+        if cell.item != nil && !model.isGuest {
             entries += [.separator, .item(MenuItem("Rewind to here…") { model.rewind(to: cell) })]
         }
         return entries

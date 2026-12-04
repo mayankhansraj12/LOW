@@ -1,5 +1,5 @@
 {
- "about": "The sub-agents' words and the Agents tab's tree (plan-parallel-agents 4.2 to 4.5, 4.13): what low_view::agents gives, and what the Mac's AgentWords and AgentTreeRows must give too. chip: counts and whether a turn runs, to the header's chip (null: not drawn). status: counts and the newest step of the one working, to the status line's text and what follows it, without the separator before it or the time after it (null: the status line says what it says without sub-agents). nodes: a node at now_ms, to node_words. trees: nodes, their steps by call and the rows the user opened or closed, to tree's rows at now_ms. A row's key is turn/<n>, agent/<call>, step/<call>/<step id> or earlier/<call>; rails has one entry for each level between the turn and the row (whether the line of the ancestor there goes on down). Written by hand in the seam (PA-S); checked by low_view's agents_json test and AgentsWordsTests.swift.",
+ "about": "The sub-agents' words and the Agents tab's tree (plan-parallel-agents 4.2 to 4.5, 4.13): what low_view::agents gives, and what the Mac's AgentWords and AgentTreeRows must give too. chip: counts and whether a turn runs, to the header's chip (null: not drawn). status: counts and the newest step of the one working, to the status line's text and what follows it, without the separator before it or the time after it (null: the status line says what it says without sub-agents). nodes: a node at now_ms, to node_words. trees: nodes, their steps by call and the rows the user opened or closed, to tree's rows at now_ms. A row's key is turn/<n>, agent/<call>, step/<call>/<step id> or earlier/<call>; rails has one entry for each level between the turn and the row (whether the line of the ancestor there goes on down). sheets: a node at now_ms, the model the sheet names (null: not known) and whether its log is gone (missing), to the sub-agent sheet's head (sheet: its glyph, title, chip and its word, the second line's facts in order, that line whole and below 640 wide, the foot's words and the spoken value), its body in place of a transcript (sheet_notice; null: the transcript) and what is said when it ends (sheet_ended; null: live) (ui-spec.md 6.18; written by hand in the seam B-S). Written by hand in the seam (PA-S); checked by low_view's agents_json test and AgentsWordsTests.swift.",
  "now_ms": 1796217165000,
  "chip": [
   {
@@ -1583,6 +1583,566 @@
      "name": "read src/lexer/part10.rs"
     }
    ]
+  }
+ ],
+ "sheets": [
+  {
+   "name": "running, a tool",
+   "node": {
+    "call": "toolu_01",
+    "turn": 6,
+    "title": "Find where tokens are made",
+    "status": "running",
+    "steps": 12,
+    "actions": 10,
+    "tokens_in": 18200,
+    "tokens_out": 240,
+    "phase": "tool",
+    "step": "grep Token:: src",
+    "started_ms": 1796217123000,
+    "session": "20261202-1412-a8c2mf",
+    "max_steps": 25,
+    "max_tokens": 300000
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "running",
+    "title": "Find where tokens are made",
+    "chip": "live",
+    "chip_label": "Live",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "0:42"
+     ],
+     [
+      "steps",
+      "12 of 25 steps"
+     ],
+     [
+      "tokens",
+      "18.2K of 300K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 0:42 · 12 of 25 steps · 18.2K of 300K tok",
+    "narrow": "fable-5.2 · 0:42",
+    "foot": "grep Token:: src · 18.2K tok",
+    "value": "grep Token:: src, 18.2K tokens, 0:42",
+    "notice": null,
+    "ended": null
+   }
+  },
+  {
+   "name": "waiting for approval",
+   "node": {
+    "call": "toolu_02",
+    "turn": 6,
+    "title": "Check the lexer tests",
+    "status": "waiting",
+    "steps": 2,
+    "actions": 3,
+    "tokens_in": 12400,
+    "tokens_out": 310,
+    "phase": "tool",
+    "step": "bash cargo test lexer",
+    "cost_usd": 0.0061,
+    "started_ms": 1796217125000,
+    "session": "20261202-1412-k3f9aq",
+    "pending": [
+     7
+    ],
+    "max_steps": 25,
+    "max_tokens": 300000
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "waiting",
+    "title": "Check the lexer tests",
+    "chip": "needs_approval",
+    "chip_label": "Needs approval",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "0:40"
+     ],
+     [
+      "steps",
+      "2 of 25 steps"
+     ],
+     [
+      "tokens",
+      "12.4K of 300K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 0:40 · 2 of 25 steps · 12.4K of 300K tok",
+    "narrow": "fable-5.2 · 0:40",
+    "foot": "waiting for approval",
+    "value": "waiting for approval, 12.4K tokens, 0:40",
+    "notice": null,
+    "ended": null
+   }
+  },
+  {
+   "name": "queued",
+   "node": {
+    "call": "toolu_04",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "queued",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "queued",
+    "title": "Summarise the open issues",
+    "chip": "queued",
+    "chip_label": "Queued",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2",
+    "narrow": "fable-5.2",
+    "foot": "queued · starts when one ends",
+    "value": "queued",
+    "notice": {
+     "glyph": "queued",
+     "title": "Queued",
+     "line": "It starts when another sub-agent finishes."
+    },
+    "ended": null
+   }
+  },
+  {
+   "name": "done, its model not known",
+   "node": {
+    "call": "toolu_11",
+    "turn": 6,
+    "title": "Find where tokens are made",
+    "status": "done",
+    "steps": 12,
+    "actions": 12,
+    "tokens_in": 48000,
+    "tokens_out": 1100,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217097000,
+    "session": "20261202-1412-a8c2mf"
+   },
+   "model": null,
+   "words": {
+    "glyph": "done",
+    "title": "Find where tokens are made",
+    "chip": "done",
+    "chip_label": "Done",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "time",
+      "0:32"
+     ],
+     [
+      "steps",
+      "12 steps"
+     ],
+     [
+      "tokens",
+      "48K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · 0:32 · 12 steps · 48K tok",
+    "narrow": "0:32",
+    "foot": "12 steps · 48K tok · 32.0 s",
+    "value": "done, 12 steps, 48K tokens, 0:32",
+    "notice": null,
+    "ended": "Sub-agent finished"
+   }
+  },
+  {
+   "name": "done in one step",
+   "node": {
+    "call": "toolu_12",
+    "turn": 6,
+    "title": "Count the tests",
+    "status": "done",
+    "steps": 1,
+    "actions": 1,
+    "tokens_in": 4000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217071000,
+    "session": "20261202-1412-c4n7tq"
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "done",
+    "title": "Count the tests",
+    "chip": "done",
+    "chip_label": "Done",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "0:06"
+     ],
+     [
+      "steps",
+      "1 step"
+     ],
+     [
+      "tokens",
+      "4K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 0:06 · 1 step · 4K tok",
+    "narrow": "fable-5.2 · 0:06",
+    "foot": "1 step · 4K tok · 6.0 s",
+    "value": "done, 1 step, 4K tokens, 0:06",
+    "notice": null,
+    "ended": "Sub-agent finished"
+   }
+  },
+  {
+   "name": "failed",
+   "node": {
+    "call": "toolu_13",
+    "turn": 6,
+    "title": "Check the lexer tests",
+    "status": "failed",
+    "steps": 4,
+    "actions": 0,
+    "tokens_in": 20000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217113000,
+    "error": "the provider limited requests",
+    "session": "20261202-1412-k3f9aq"
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "failed",
+    "title": "Check the lexer tests",
+    "chip": "failed",
+    "chip_label": "Failed",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "0:48"
+     ],
+     [
+      "steps",
+      "4 steps"
+     ],
+     [
+      "tokens",
+      "20K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 0:48 · 4 steps · 20K tok",
+    "narrow": "fable-5.2 · 0:48",
+    "foot": "failed · the provider limited requests",
+    "value": "failed, the provider limited requests, 0:48",
+    "notice": null,
+    "ended": "Sub-agent failed"
+   }
+  },
+  {
+   "name": "stopped, step limit",
+   "node": {
+    "call": "toolu_14",
+    "turn": 6,
+    "title": "Read the parser docs",
+    "status": "stopped",
+    "steps": 25,
+    "actions": 0,
+    "tokens_in": 90000,
+    "tokens_out": 0,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217137000,
+    "limit": {
+     "type": "steps",
+     "data": 25
+    },
+    "session": "20261202-1412-w5d1nq",
+    "max_steps": 25,
+    "max_tokens": 300000
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "stopped",
+    "title": "Read the parser docs",
+    "chip": "stopped",
+    "chip_label": "Stopped",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "1:12"
+     ],
+     [
+      "steps",
+      "25 of 25 steps"
+     ],
+     [
+      "tokens",
+      "90K of 300K tok"
+     ],
+     [
+      "reason",
+      "step limit of 25"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 1:12 · 25 of 25 steps · 90K of 300K tok · step limit of 25",
+    "narrow": "fable-5.2 · 1:12",
+    "foot": "stopped · step limit of 25",
+    "value": "stopped, step limit of 25, 1:12",
+    "notice": null,
+    "ended": "Sub-agent stopped"
+   }
+  },
+  {
+   "name": "not started, the turn's token limit",
+   "node": {
+    "call": "toolu_23",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "turn_tokens",
+     "data": 1000000
+    }
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "chip": "stopped",
+    "chip_label": "Stopped",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "reason",
+      "the turn's token limit of 1M"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · the turn's token limit of 1M",
+    "narrow": "fable-5.2",
+    "foot": "not started · the turn's token limit of 1M",
+    "value": "not started, the turn's token limit of 1M",
+    "notice": {
+     "glyph": null,
+     "title": "This sub-agent was not started",
+     "line": "The turn's token limit of 1M."
+    },
+    "ended": "Sub-agent stopped"
+   }
+  },
+  {
+   "name": "not started, too many in one step",
+   "node": {
+    "call": "toolu_24",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "too_many",
+     "data": 16
+    }
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "chip": "stopped",
+    "chip_label": "Stopped",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "reason",
+      "more than 16 in one step"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · more than 16 in one step",
+    "narrow": "fable-5.2",
+    "foot": "not started · more than 16 in one step",
+    "value": "not started, more than 16 in one step",
+    "notice": {
+     "glyph": null,
+     "title": "This sub-agent was not started",
+     "line": "More than 16 in one step."
+    },
+    "ended": "Sub-agent stopped"
+   }
+  },
+  {
+   "name": "not started, stopped by the user while queued",
+   "node": {
+    "call": "toolu_25",
+    "turn": 6,
+    "title": "Summarise the open issues",
+    "status": "stopped",
+    "steps": 0,
+    "actions": 0,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "limit": {
+     "type": "user"
+    }
+   },
+   "model": "fable-5.2",
+   "words": {
+    "glyph": "stopped",
+    "title": "Summarise the open issues",
+    "chip": "stopped",
+    "chip_label": "Stopped",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2",
+    "narrow": "fable-5.2",
+    "foot": "stopped",
+    "value": "stopped",
+    "notice": {
+     "glyph": null,
+     "title": "This sub-agent was not started",
+     "line": ""
+    },
+    "ended": "Sub-agent stopped"
+   }
+  },
+  {
+   "name": "done, its log removed",
+   "node": {
+    "call": "toolu_11",
+    "turn": 6,
+    "title": "Find where tokens are made",
+    "status": "done",
+    "steps": 12,
+    "actions": 12,
+    "tokens_in": 48000,
+    "tokens_out": 1100,
+    "started_ms": 1796217065000,
+    "ended_ms": 1796217097000,
+    "session": "20261202-1412-a8c2mf"
+   },
+   "model": "fable-5.2",
+   "missing": true,
+   "words": {
+    "glyph": "done",
+    "title": "Find where tokens are made",
+    "chip": "done",
+    "chip_label": "Done",
+    "facts": [
+     [
+      "turn",
+      "Sub-agent · Turn 6"
+     ],
+     [
+      "model",
+      "fable-5.2"
+     ],
+     [
+      "time",
+      "0:32"
+     ],
+     [
+      "steps",
+      "12 steps"
+     ],
+     [
+      "tokens",
+      "48K tok"
+     ]
+    ],
+    "line": "Sub-agent · Turn 6 · fable-5.2 · 0:32 · 12 steps · 48K tok",
+    "narrow": "fable-5.2 · 0:32",
+    "foot": "12 steps · 48K tok · 32.0 s",
+    "value": "done, 12 steps, 48K tokens, 0:32",
+    "notice": {
+     "glyph": null,
+     "title": "Its conversation is not shown: this sub-agent's log was removed. Its report is in the chat.",
+     "line": ""
+    },
+    "ended": "Sub-agent finished"
+   }
   }
  ]
 }

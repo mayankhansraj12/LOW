@@ -194,3 +194,8 @@ Show in chat
 Show in Agents
 Open log
 Next request
+Open transcript
+Sub-agent conversation
+Previous sub-agent
+Next sub-agent
+Close sub-agent transcript

@@ -21,4 +21,4 @@
                                                             │   Output tokens                  1.1K
                                                             │   Cost                         $0.021
 ────────────────────────────────────────────────────────────┴───────────────────────────────────────
- ↑↓ move  →← open, close  c show in chat  l copy the log's path  PgDn the report  Esc back
+ ↑↓ move  →← open, close  t transcript  c chat  l log path  PgDn the report  Esc back

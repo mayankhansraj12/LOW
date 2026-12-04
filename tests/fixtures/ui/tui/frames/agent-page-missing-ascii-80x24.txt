@@ -1,0 +1,24 @@
+ Agents > Read the parser docs   3 of 3      - stopped - 1:12 - step limit of 25
+--------------------------------------------------------------------------------
+
+   Its conversation is not shown: this sub-agent's log was removed. Its report
+   is in the chat.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+--------------------------------------------------------------------------------
+ [ ] other sub-agents  c show in chat  Esc back

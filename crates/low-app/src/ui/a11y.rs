@@ -334,9 +334,19 @@ pub mod names {
     pub const OPEN_LOG: &str = low_view::words::OPEN_LOG;
     /// The approval card's queue badge.
     pub const NEXT_REQUEST: &str = low_view::words::NEXT_REQUEST;
+    /// What opens the sub-agent sheet (ui-spec.md 6.18): the Agents tab's foot, a sub-agent
+    /// line's menu, the report card's foot.
+    pub const OPEN_TRANSCRIPT: &str = low_view::words::OPEN_TRANSCRIPT;
+    /// The sub-agent sheet's transcript (a list); the sheet itself is a dialog named
+    /// [`SUB_AGENT`].
+    pub const SUB_AGENT_CONVERSATION: &str = low_view::words::SHEET_CONVERSATION;
+    /// The sub-agent sheet's head: the turn's previous and next sub-agent, and its close.
+    pub const PREVIOUS_AGENT: &str = low_view::words::PREVIOUS_AGENT;
+    pub const NEXT_AGENT: &str = low_view::words::NEXT_AGENT;
+    pub const CLOSE_AGENT_SHEET: &str = low_view::words::CLOSE_AGENT_SHEET;
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 196] = [
+    pub const ALL: [&str; 201] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -533,6 +543,11 @@ pub mod names {
         SHOW_IN_AGENTS,
         OPEN_LOG,
         NEXT_REQUEST,
+        OPEN_TRANSCRIPT,
+        SUB_AGENT_CONVERSATION,
+        PREVIOUS_AGENT,
+        NEXT_AGENT,
+        CLOSE_AGENT_SHEET,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is

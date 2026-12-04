@@ -178,6 +178,10 @@ pub struct Extras {
     /// The host's attached-files store ([`crate::host::Host::files`]); `None`: the engine
     /// opens one under `EngineConfig.paths`.
     pub files: Option<Arc<crate::attach::Store>>,
+    /// The registry of this session's live sub-agents that its handle reaches
+    /// ([`EngineHandle::attach_agent`]); `None`: [`spawn_with`] makes one. The host passes
+    /// the session's own, so its front keeps reaching them across a hibernation.
+    pub children: Option<Arc<crate::subagent::Children>>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -196,6 +200,8 @@ pub(crate) type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver
 pub struct EngineHandle {
     ops: mpsc::UnboundedSender<Op>,
     attach: mpsc::UnboundedSender<AttachReply>,
+    /// The session's live sub-agents, shared with its engine (`Extras::children`).
+    children: Arc<crate::subagent::Children>,
 }
 
 impl EngineHandle {
@@ -210,18 +216,77 @@ impl EngineHandle {
         rx.await.ok()
     }
 
-    /// A handle whose ops and attaches go to these channels: the host puts one in front of
-    /// an engine it may stop and start again (hibernation).
+    /// The live sub-agent of this session's `task` call `call`: its own [`attach`], a
+    /// snapshot of the child (the text streaming now included) and its events from then
+    /// on. `None` when no child of that call runs: queued, never started, ended, or no such
+    /// call. The engine itself is not asked, so a hibernating session is not woken.
+    ///
+    /// [`attach`]: Self::attach
+    pub async fn attach_agent(
+        &self,
+        call: &str,
+    ) -> Option<(Snapshot, mpsc::UnboundedReceiver<Event>)> {
+        self.children.get(call)?.attach().await
+    }
+
+    /// A handle that does not keep the engine running ([`crate::subagent::Children`]).
+    pub(crate) fn downgrade(&self) -> WeakEngineHandle {
+        WeakEngineHandle {
+            ops: self.ops.downgrade(),
+            attach: self.attach.downgrade(),
+            children: Arc::downgrade(&self.children),
+        }
+    }
+
+    /// Its engine has stopped.
+    pub(crate) fn stopped(&self) -> bool {
+        self.ops.is_closed()
+    }
+
+    /// A handle whose ops and attaches go to these channels, and whose sub-agents are
+    /// `children`: the host puts one in front of an engine it may stop and start again
+    /// (hibernation).
     pub(crate) fn from_channels(
         ops: mpsc::UnboundedSender<Op>,
         attach: mpsc::UnboundedSender<AttachReply>,
+        children: Arc<crate::subagent::Children>,
     ) -> EngineHandle {
-        EngineHandle { ops, attach }
+        EngineHandle {
+            ops,
+            attach,
+            children,
+        }
+    }
+
+    /// The registry of this session's live sub-agents, for the host's front.
+    pub(crate) fn children(&self) -> Arc<crate::subagent::Children> {
+        self.children.clone()
     }
 
     /// Wait until the engine has stopped (and so released its session's lock).
     pub async fn closed(&self) {
         self.ops.closed().await;
+    }
+}
+
+/// An [`EngineHandle`] that does not keep its engine running: what the registry of a
+/// session's sub-agents holds ([`crate::subagent::Children`]), so that only the batch that
+/// started a child keeps it.
+pub(crate) struct WeakEngineHandle {
+    ops: mpsc::WeakUnboundedSender<Op>,
+    attach: mpsc::WeakUnboundedSender<AttachReply>,
+    children: std::sync::Weak<crate::subagent::Children>,
+}
+
+impl WeakEngineHandle {
+    /// The handle, while someone else still holds it and its engine runs.
+    pub(crate) fn upgrade(&self) -> Option<EngineHandle> {
+        let handle = EngineHandle {
+            ops: self.ops.upgrade()?,
+            attach: self.attach.upgrade()?,
+            children: self.children.upgrade()?,
+        };
+        (!handle.stopped()).then_some(handle)
     }
 }
 
@@ -833,15 +898,19 @@ pub fn spawn(cfg: EngineConfig) -> EngineHandle {
     spawn_with(cfg, Extras::default())
 }
 
-/// [`spawn`], with what a host gives beyond the config.
-pub fn spawn_with(cfg: EngineConfig, extras: Extras) -> EngineHandle {
+/// [`spawn`], with what a host gives beyond the config. The handle and the engine share
+/// `extras.children`, or a new registry when it is `None`: the engine puts each sub-agent
+/// it starts in it, and [`EngineHandle::attach_agent`] finds it there.
+pub fn spawn_with(cfg: EngineConfig, mut extras: Extras) -> EngineHandle {
     let (ops_tx, ops_rx) = mpsc::unbounded_channel();
     let (att_tx, att_rx) = mpsc::unbounded_channel();
+    let children = extras.children.get_or_insert_with(Default::default).clone();
     let engine = Engine::new(cfg, extras, ops_rx, att_rx);
     tokio::spawn(engine.run());
     EngineHandle {
         ops: ops_tx,
         attach: att_tx,
+        children,
     }
 }
 
@@ -5776,6 +5845,10 @@ impl Engine {
             futures_util::future::join_all(closing.iter().map(|c| c.closed())),
         )
         .await;
+        // Its children are no longer watched live: their logs tell the rest.
+        if let Some(children) = &self.extras.children {
+            children.remove(b.subs.iter().map(|s| s.call.id.as_str()));
+        }
         self.live = None;
         stats.tool_ms += started.elapsed().as_millis() as u64;
         let ran = b.subs.iter().any(|s| s.log.is_some());
@@ -5839,6 +5912,8 @@ impl Engine {
             }),
             // Its records go where this session's go.
             usage: Some(self.usage.clone()),
+            // A sub-agent starts none of its own (one level deep).
+            children: None,
         };
         let child = spawn_with(self.child_config(), extras);
         let Some((snap, mut events)) = child.attach().await else {
@@ -5865,6 +5940,10 @@ impl Engine {
         let log = root.join(format!("{}.jsonl", snap.session.id.0));
         let s = &mut b.subs[i];
         child.send(Op::user(s.prompt.clone()));
+        // Watched from now on (`EngineHandle::attach_agent`), until the batch ends.
+        if let Some(children) = &self.extras.children {
+            children.insert(&s.call.id, &child);
+        }
         s.child = Some(child);
         s.log = Some(log.clone());
         s.deadline = (agents.timeout_secs > 0)

@@ -1068,9 +1068,11 @@ Floating surfaces, from the top of the stack down:
 1. **Tooltip**: one at a time.
 2. **Menu, popover, completion popup**: anchored to a control; closes on Esc, on a click
    outside, or when its anchor scrolls away.
-3. **Modal**: the command palette or one dialog, centred horizontally over the window,
-   above `scrim`. Opening one closes the other. Esc, or a click on the scrim, closes it
-   (a dialog with a destructive default ignores the scrim click).
+3. **Modal**: the command palette, one dialog or one sheet, centred horizontally over the
+   window, above `scrim`. Opening one closes the other. Esc, or a click on the scrim,
+   closes it (a dialog with a destructive default ignores the scrim click). A sheet is a
+   modal that shows something rather than asks: the preview sheet (6.16, egui) and the
+   sub-agent sheet (6.18, both apps), drawn by LOW over `scrim`, not a system sheet.
 4. **Toasts**: bottom right of the window, 16 from the edges, at most 3.
 5. **Drawer** (egui, narrow windows only): a side pane shown over the chat area (4.5).
 6. **"Jump to latest"**: inside the chat area, above the composer.
@@ -2621,16 +2623,20 @@ at once; it never schedules a frame.
 
 **The transcript** (5.20). One sub-agent is a step "Sub-agent · Find where tokens are
 made": live, its newest steps as trace rows (`trace_live_rows`); done, meta "12 steps · 48K
-tok · 0:32", opened, a card with the report and a 28-high foot "Report · 2 lines", "Show in
-Agents", "Open log". Adjacent `task` calls are one step, "3 sub-agents", with one line each
-always shown while live; ended, "36 steps · 142K tok · 1:12" or "1 done · 1 failed · 1
-stopped · 1:12", the batch's own wall time. A sub-agent's line is a trace row whose name is
-the task in `ui`, then details (`NodeWords::row_details`): "queued", "grep Token:: src ·
-0:42", "waiting to retry · 0:08", "waiting for approval", "12 steps · 48K tok · 32.0 s",
-"failed · the provider limited requests", "stopped · step limit of 25". Its menu: "Show in
-Agents", "Stop this sub-agent" (while live), "Open log", "Copy report". A sub-agent step
-never folds into "Explored". A `task` cell from before sub-agents had nodes draws as
-"Sub-agent · {task}" with its summary's details.
+tok · 0:32", opened, a card with the report and a 28-high foot "Report · 2 lines", "Open
+transcript", "Show in Agents", "Open log". Adjacent `task` calls are one step, "3
+sub-agents", with one line each always shown while live; ended, "36 steps · 142K tok · 1:12"
+or "1 done · 1 failed · 1 stopped · 1:12", the batch's own wall time. A sub-agent's line is
+a trace row whose name is the task in `ui`, then details (`NodeWords::row_details`):
+"queued", "grep Token:: src · 0:42", "waiting to retry · 0:08", "waiting for approval", "12
+steps · 48K tok · 32.0 s", "failed · the provider limited requests", "stopped · step limit
+of 25". A click, Enter or Space on a sub-agent's line (each line of a "3 sub-agents" step,
+and the line of a "Sub-agent · {task}" step) opens its transcript in the sub-agent sheet
+(6.18). Once it ended, its report card opens and closes by the line's chevron (hit area
+`hit_min`) and by "Show report" in its menu. Its menu: "Open transcript", "Show report"
+(once it ended), "Show in Agents", "Stop this sub-agent" (while live), "Open log", "Copy
+report". A sub-agent step never folds into "Explored". A `task` cell from before sub-agents
+had nodes draws as "Sub-agent · {task}" with its summary's details.
 
 **The status line** (5.18, `agents::status_words`), while the turn's sub-agents are live:
 
@@ -3193,7 +3199,7 @@ without the tab.
 │ TASK  Run the lexer tests under tests/lexer.rs and say which fail…       │
 │ SO FAR  Status · Steps 2 of 25 · Input tokens 12.4K of 300K · Cost       │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ [Stop this sub-agent]                          [Show in chat] [Open log] │  foot 44
+│ [Stop this sub-agent]        [Open transcript] [Show in chat] [Open log] │  foot 44
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -3202,7 +3208,7 @@ without the tab.
 | Head | 40 high, side padding 12, bottom `border_subtle` line | `ring_dot` in `accent` while a turn runs (else a ring in `text_muted`), the session's title in `ui_strong`, then at the right in `small` `text_muted`, tabular: "2 working · 1 waiting · 1 queued" while live, "5 sub-agents in 2 turns" after |
 | Tree | its content's height, at most half the panel while a row is selected; scrolls | `low_view::agents::tree`: turn rows, sub-agent rows, step rows |
 | Detail | the rest; scrolls; top `border_subtle` line; padding 12 | `low_view::agents::detail` for the selected row; nothing selected: the tree takes the panel |
-| Foot | 44 high, side padding 12, top `border_subtle` line | "Stop this sub-agent" (soft, small, at the left, while live; no confirmation); "Show in chat" and "Open log" (ghost, small, at the right; "Open log"'s menu has "Reveal in Finder" and "Copy path") |
+| Foot | 44 high, side padding 12, top `border_subtle` line | "Stop this sub-agent" (soft, small, at the left, while live; no confirmation); "Open transcript", "Show in chat" and "Open log" (ghost, small, at the right, in that order; "Open transcript" opens the sub-agent sheet, 6.18; "Open log"'s menu has "Reveal in Finder" and "Copy path") |
 
 **Rows.** Indent `layout.agents_indent` (20) a level. The trunk is a `stroke.hairline`
 `border_subtle` line 16 from the tree's left edge, each sub-agent's elbow 8 long, its steps
@@ -3220,7 +3226,8 @@ rail at its left edge; the focus ring 1 pt inside.
 Glyphs are still pictures: queued `clock` `text_muted`; running `ring_dot` `accent` (a step:
 `spinner`); waiting `diamond_filled` `warning`; done `check` `success_quiet`; failed `cross`
 `error_quiet`; stopped or denied `dash` `text_muted`. What the user opened stays open for the
-session; nothing else opens by itself.
+session; nothing else opens by itself. A click on a row selects it; a double-click on a
+sub-agent row opens its transcript (6.18), as "Open transcript" does.
 
 **Detail of a sub-agent**, in order: its glyph and task in `ui_strong`; when it waits, a
 `warning_soft` strip, radius `r.sm`, padding 8, "Needs approval · bash cargo test lexer"
@@ -3246,12 +3253,13 @@ chat" closes the drawer first.
 
 **Keys** (one Tab stop for the tree): ↑ ↓ move; → opens or goes to the first child; ←
 closes or goes to the parent; Home, End; Enter or Space opens and closes; with a sub-agent
-selected `S` stops it, `C` shows it in the chat, `L` opens its log. Tab reaches the detail
-and its buttons. **Motion**: a row's glyph changing state cross-fades with the `pop_scale`
-pop in `fast_ms`; opening a row turns its chevron and reveals its children by height and
-opacity (`base_ms`); the detail cross-fades in `fast_ms`; the tab's dot fades in `fast_ms`;
-times change once a second only while the turn runs. With nothing live nothing asks for a
-frame. The outline is `outline-agents.txt`, on the fixture screen `Screen::Agents`.
+selected `T` opens its transcript (6.18), `S` stops it, `C` shows it in the chat, `L` opens
+its log. Tab reaches the detail and its buttons. **Motion**: a row's glyph changing state
+cross-fades with the `pop_scale` pop in `fast_ms`; opening a row turns its chevron and
+reveals its children by height and opacity (`base_ms`); the detail cross-fades in
+`fast_ms`; the tab's dot fades in `fast_ms`; times change once a second only while the turn
+runs. With nothing live nothing asks for a frame. The outline is `outline-agents.txt`, on
+the fixture screen `Screen::Agents`.
 
 ### 6.2 Terminal view
 
@@ -4579,6 +4587,120 @@ sizes against a host in a temporary folder and prints a JSON report.
 `/skills` ask the app to open its own page (`Request::Link`), and `/usage` keeps its text
 report unless the app takes the link.
 
+### 6.18 The sub-agent sheet
+
+One sub-agent's conversation, as it runs or as it ended: a modal of 4.3, in the family of
+the preview sheet (6.16). "sub-agent" is the thing; "transcript" is what the sheet shows;
+the control that opens it is "Open transcript". The Mac and the egui app draw the same
+sheet, LOW's own over `scrim` (not a system sheet), so a click outside closes it. Its words
+are `low_view::agents::sheet`, `sheet_notice` and `sheet_ended`, checked against
+`tests/fixtures/ui/agents.json`'s `sheets`; its transcript is the view
+`session.agent_attach` serves (docs/bridge-protocol.md 7.3), drawn by the chat's own
+transcript as a guest.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│ ● Find where tokens are made                  [● Live]   ‹  2 of 3  ›          [×] │ head 60
+│   Sub-agent · Turn 6 · fable-5.2 · 0:42 · 12 of 25 steps · 18.2K of 300K tok       │
+├────────────────────────────────────────────────────────────────────────────────────┤
+│                                   ┌──────────────────────────────────────────────┐ │
+│                                   │ Find where `Token` values are constructed.   │ │ the task,
+│                                   │ Name each file and line.                     │ │ a user bubble
+│                                   └──────────────────────────────────────────────┘ │
+│  I'll search the lexer first.                                                      │
+│  ▸ Explored · 3 files                                                       0:04   │ the chat's own
+│  ▾ bash cargo test lexer                                                    0:11   │ rows and cards
+│    │ running 14 tests                                                              │
+│  The tokens are made in two places: `Lexer::next` (src/lexer.rs:88) and ▍          │
+│                                                           [↓ Jump to latest]       │
+├────────────────────────────────────────────────────────────────────────────────────┤
+│ ◆ Needs approval · bash cargo test lexer                        [Review in chat]   │ only while it waits
+├────────────────────────────────────────────────────────────────────────────────────┤
+│ ◉ grep Token:: src · 18.2K tok      [Stop this sub-agent]  [Show in chat] [Open log]│ foot 44
+└────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Part | Size | Content |
+|---|---|---|
+| Sheet | `min(layout.agent_sheet_w 840, window − 64)` by `min(layout.agent_sheet_h 820, window − 64)`; below 640 wide, `window − 32` | Radius `r.xl`, 1 pt `border`, the `modal` shadow, over `scrim`. Head and foot on `overlay`, the body on `background`, so the messages look as they do in the chat. |
+| Head | 60, side padding 16, bottom `border_subtle` line | Line 1: the status glyph (12, the Agents tab's glyphs), the task in `heading` on one line with an ellipsis and a tooltip; a chip (`SheetChip`): "Live" (`accent`, `ring_dot`), "Queued" (`quiet`, `clock`), "Needs approval" (`warn`, `diamond_filled`), "Done" (`quiet`, `check`), "Failed" (`quiet`, `cross`), "Stopped" (`quiet`, `dash`); when its turn has other sub-agents, two icon buttons and "2 of 3" in `small` tabular; the `close` icon button. Line 2 (`SheetHead::line`), `small` `text_muted`, tabular: "Sub-agent · Turn 6", the model, the time (once a second, only while live), "12 of 25 steps", "18.2K of 300K tok", and a stop's reason ("step limit of 25"). Below 640 wide line 2 keeps the model and the time. |
+| Body | the rest | The transcript view itself, as a guest: column `layout.column` inside `column_pad`; follows its end (7.6) with its own "Jump to latest"; tool cards, steps, reasoning, code blocks, "Show all", Copy and text selection as in the chat. No composer, no approval card, no reply line's cost, no gutter handles, no Rewind, Fork, Quote or reference items in its menus, never the new-session state. Earlier cells load by themselves as in the chat (5.19). |
+| Strip | 36, `warning_soft`, only while it waits | "Needs approval · bash cargo test lexer" and a small soft "Review in chat": closes the sheet and brings that request to the front of the card's queue, as the Agents tab's does. The sheet never answers a request. |
+| Foot | 44, side padding 12, top `border_subtle` line | Left (`SheetHead::foot`): while live the working indicator and `NodeWords::doing`; ended, the glyph and `NodeWords::row_details` ("12 steps · 48K tok · 32.0 s", "stopped · step limit of 25", "failed · the provider limited requests"). Right: "Stop this sub-agent" (soft, small, while live, no confirmation), "Show in chat" (ghost; closes the sheet and scrolls to its row), "Open log" (ghost, with "Reveal in Finder" and "Copy path"). Below 560 wide, "Open log" goes into a `more` menu. |
+
+**How it opens.**
+- The chat: a click, Enter or Space on a sub-agent's line (each line of a "3 sub-agents"
+  step, and the line of a "Sub-agent · {task}" step). A finished one's report card opens by
+  the line's chevron and by "Show report" in its menu; the report card's foot has "Open
+  transcript" before "Show in Agents" (5.27).
+- The Agents tab (6.1.6): a click selects as before. "Open transcript" is the first button
+  of the foot's right group; a double-click on a sub-agent row, or `T` with one selected,
+  does the same. Enter keeps opening and closing rows.
+- The approval card's "From the sub-agent" link keeps showing the Agents tab.
+
+**States** (`agents::sheet_notice` has the body's words):
+
+| State | The sheet shows |
+|---|---|
+| Opening | The head from the node at once; in the body three skeleton blocks after 150 ms ("Loading" in low-memory mode). |
+| Queued | `clock` at 20 in `text_disabled`, "Queued", "It starts when another sub-agent finishes." It attaches by itself when the node starts. |
+| Never started | "This sub-agent was not started" and the node's reason as a sentence ("The turn's token limit of 1M.", "More than 16 in one step."). |
+| Live | The transcript streams. The chip says "Live"; the foot's indicator is the one thing that moves besides the text. |
+| It ends while open | Nothing closes and nothing scrolls except by following. The chip and the head's glyph change (cross-fade and `pop_scale` in `fast_ms`), "Stop this sub-agent" leaves, the foot shows the ended words. Announced once (`agents::sheet_ended`): "Sub-agent finished", "Sub-agent failed" or "Sub-agent stopped". |
+| Finished, from its log | The whole conversation, at its end. |
+| Its log is gone | "Its conversation is not shown: this sub-agent's log was removed. Its report is in the chat." and "Show in chat". |
+| The session is left, or a rewind removes the sub-agent | The sheet closes. It does not reopen on return. |
+| The palette opens | The sheet closes (4.3: one modal). |
+| Another sub-agent is chosen (‹ ›) | The same sheet, its content cross-faded in `fast_ms`; the old view is detached. |
+| Nesting | None exists (sub-agents are one level deep). A deeper tree would make the title a path. |
+
+**Keys and focus.** Opening moves focus to the transcript list, so Up, Down, Page Up, Page
+Down, Home, End, Enter, Space and Mod+C work as in the chat (6.1.3); `transcript.latest`
+(End, ⌘↓; End, Ctrl+End) jumps to the latest. Esc closes it (the topmost modal, before
+anything else). Anywhere in the sheet: `S` stops it, `C` shows it in the chat, `L` opens
+its log, `[` and `]` go to the previous and next sub-agent of the turn (the keys that step
+through requests on the approval card, 5.21). Tab order: the list, Stop, Show in chat, Open
+log, previous, next, close. Focus returns to what opened the sheet (7.2). While it is open
+the app's global keys (7.1, G) are held back, as for any modal.
+
+**Accessibility** (8.3): the sheet is a dialog named "Sub-agent: {task}" whose value is the
+node's spoken value (`NodeWords::value`); the list is "Sub-agent conversation"; the buttons
+are "Previous sub-agent", "Next sub-agent", "Close sub-agent transcript", and "Stop this
+sub-agent", "Show in chat" and "Open log" as in the Agents tab; "Open transcript" is the
+opener's name. The chip is text, not colour alone. The rest of the window is hidden from
+assistive technology while it is open. The outline is `outline-agent-sheet.txt`.
+
+**Motion.** It arrives at `palette_scale` with a fade over `base_ms` and leaves in
+`fast_ms`. In the reduced tier and low-memory mode it appears at once, the view is pinned
+instead of gliding, and there is no ink edge (the transcript's own rules). Nothing asks for
+a frame while a finished sub-agent is shown. In low-memory mode the sheet has its opaque
+fills and no shadow.
+
+**The terminal** (the Agents screen, Ctrl+G or `/agents`): `t` on a sub-agent row, or Enter
+on its details page, opens its transcript as a page over the screen.
+
+```
+ Agents › Find where tokens are made   2 of 3        ● running · 0:42 · 12 of 25 steps · 18.2K tok
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ > Find where `Token` values are constructed. Name each file and line.
+
+ I'll search the lexer first.
+ ✓ grep Token:: src                                                                    12 matches
+ ✓ read src/lexer.rs:1-150                                                               1.4K tok
+ ● bash cargo test lexer                                                                     0:11
+ The tokens are made in two places: Lexer::next (src/lexer.rs:88) and
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ↑ ↓ PgUp PgDn scroll · End latest · [ ] other sub-agents · s stop · c chat · l log path · Esc back
+```
+
+It is drawn by the chat's own renderer from the sub-agent's state, follows its end, and
+holds its place when scrolled. Keys: ↑ ↓ `k` `j`, PgUp, PgDn, Home, End; `[` `]`; `s`, `c`,
+`l` as on the tree; Ctrl+T shows reasoning; Esc, `q` or ← go back to the tree, on the same
+row. A request that arrives is drawn over it and takes its keys first, as on the tree.
+Queued, never started and a missing log say the sheet's words. Below 40 × 10 it says what
+the Agents screen says.
+
 ## 7. Interaction
 
 ### 7.1 Keyboard map
@@ -4647,6 +4769,19 @@ box recalls; Tab accepts a completion (5.17).
 | `approval.deny` | ⇧⌘⌫ | Ctrl+Shift+Backspace | Same |
 | Allow once, always, deny | Y, A, N | Y, A, N | With focus on the card |
 | Pick an option of a question | 1 … 9 | 1 … 9 | With focus on the card, or an empty composer |
+
+**Sub-agents** (6.1.6, 6.18). Letters and brackets, without modifiers, act only where focus
+is and have no action name in `[keys]` (`low_view::keymap::local`). The terminal's Agents
+screen takes the same letters in lower case (6.18).
+
+| Key | Where | Does |
+|---|---|---|
+| T | The Agents tab, a sub-agent selected | Opens its transcript in the sub-agent sheet; a double-click on its row does the same |
+| S, C, L | The Agents tab with a sub-agent selected; the sub-agent sheet | Stops it; shows it in the chat; opens its log |
+| [, ] | The sub-agent sheet | The previous and next sub-agent of the turn |
+| [, ] | An approval card with requests behind it (5.21) | The request before; the next request |
+| End, ⌘↓ (End, Ctrl+End) | The sub-agent sheet | Jumps to its latest (`transcript.latest`) |
+| Esc | The sub-agent sheet | Closes it; focus returns to what opened it |
 
 **Review** (6.1.5), with focus in the Review tab or review mode. The tab is one Tab stop
 for the diff; the order is tab bar, summary button, view menu, file index (one stop,
@@ -5031,6 +5166,10 @@ Braces mark the parts that vary.
 | A turn's row in the tree | row | Turn {n} | "3 sub-agents, 0:42"; expanded or collapsed |
 | The Agents tab's foot, a sub-agent row's menu | button | Stop this sub-agent; Show in chat; Show in Agents; Open log | |
 | The approval card's queue badge (5.21) | button | Next request | "2 more waiting" |
+| What opens the sub-agent sheet (6.18): the Agents tab's foot, a sub-agent line's menu, the report card's foot | button; menu item | Open transcript | |
+| The sub-agent sheet (6.18) | dialog | Sub-agent: {task} | the node's spoken value, "waiting for approval, 12.4K tokens, 0:40" |
+| Its transcript | list (a log) | Sub-agent conversation | |
+| Its head's buttons; its foot's are the Agents tab's (Stop this sub-agent, Show in chat, Open log) | button | Previous sub-agent; Next sub-agent; Close sub-agent transcript | |
 
 **The Review tab's outline** (12.4, `outline-workspace.txt`), for the workspace fixture:
 

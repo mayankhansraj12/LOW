@@ -156,6 +156,10 @@ public enum ParityOutline {
                 return Line(depth: $0.depth, role: role, name: $0.descriptor.name)
             }
         }
+        if let sheet = model.agentSheet {
+            // The sub-agent sheet (6.18) is a modal too: the dialog alone.
+            return agentSheet(sheet, now: now)
+        }
         switch screen {
         case "onboarding": return onboarding(model.onboarding)
         case "settings-providers": return settings(model.settings)
@@ -242,8 +246,15 @@ public enum ParityOutline {
 
     /// The transcript: the list and its blocks, the card that waits last, nested.
     @MainActor static func transcript(_ session: SessionModel, now: Date) -> [Line] {
-        let model = session.transcript
-        var out = [Line(depth: 0, role: "list", name: TranscriptA11y.conversation.name)]
+        transcript(session.transcript, approvals: session.approvals, now: now)
+    }
+
+    /// A transcript's list and its blocks, the card that waits last, nested: the session's,
+    /// or a guest's in the sub-agent sheet ("Sub-agent conversation", no card).
+    @MainActor static func transcript(
+        _ model: TranscriptModel, approvals: ApprovalsModel?, now: Date
+    ) -> [Line] {
+        var out = [Line(depth: 0, role: "list", name: TranscriptView.list(model).name)]
         for row in model.rows {
             switch row {
             case .cell(let index):
@@ -275,7 +286,7 @@ public enum ParityOutline {
                 }
             }
         }
-        if let pending = session.approvals.current { out += card(pending, session.approvals) }
+        if let approvals, let pending = approvals.current { out += card(pending, approvals) }
         if model.pill != nil, let pill = model.pill {
             out.append(Line(depth: 1, role: "button", name: TranscriptA11y.pill(pill).name))
         }
@@ -473,9 +484,47 @@ public enum ParityOutline {
         if detail.canStop {
             out.append(Line(depth: 2, role: "button", name: AgentWordsText.stopAgent))
         }
+        if AgentFoot.opensTranscript(detail) {
+            out.append(Line(depth: 2, role: "button", name: AgentSheetText.openTranscript))
+        }
         out.append(Line(depth: 2, role: "button", name: AgentWordsText.showInChat))
         if detail.log != nil {
             out.append(Line(depth: 2, role: "button", name: AgentWordsText.openLog))
+        }
+        return out
+    }
+
+    /// The sub-agent sheet (ui-spec 6.18, `outline-agent-sheet.txt`), a dialog named
+    /// "Sub-agent: {task}": the head's buttons (previous and next while its turn has other
+    /// sub-agents, and the close), the body (its transcript as the list "Sub-agent
+    /// conversation", or the notice's "Show in chat" when its log is gone; the skeleton and
+    /// the notice's words are not listed), the strip's "Review in chat" while it waits, then
+    /// the foot's buttons. The chip and "2 of 4" are text.
+    @MainActor public static func agentSheet(_ sheet: AgentSheetModel, now: Date) -> [Line] {
+        var out = [Line(depth: 0, role: "dialog", name: AgentSheetView.descriptor(sheet).name)]
+        if sheet.positionWords != nil {
+            out.append(Line(depth: 1, role: "button", name: A11y.previousSubAgent))
+            out.append(Line(depth: 1, role: "button", name: A11y.nextSubAgent))
+        }
+        out.append(Line(depth: 1, role: "button", name: A11y.closeSubAgentTranscript))
+        if let notice = sheet.notice {
+            if sheet.phase == .missing && notice.glyph == nil {
+                out.append(Line(depth: 1, role: "button", name: AgentWordsText.showInChat))
+            }
+        } else if let guest = sheet.transcript {
+            out += transcript(guest, approvals: nil, now: now).map {
+                Line(depth: $0.depth + 1, role: $0.role, name: $0.name)
+            }
+        }
+        if sheet.needs != nil {
+            out.append(Line(depth: 1, role: "button", name: AgentWordsText.reviewInChat))
+        }
+        if sheet.canStop {
+            out.append(Line(depth: 1, role: "button", name: AgentWordsText.stopAgent))
+        }
+        out.append(Line(depth: 1, role: "button", name: AgentWordsText.showInChat))
+        if sheet.log != nil {
+            out.append(Line(depth: 1, role: "button", name: AgentWordsText.openLog))
         }
         return out
     }

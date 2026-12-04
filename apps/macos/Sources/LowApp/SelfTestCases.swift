@@ -409,6 +409,46 @@ extension SelfTest {
         return result
     }
 
+    /// The `agent_sheet` case (ui-spec 6.18; the plan for seamless history, 7): the
+    /// sub-agent sheet open on the first of a finished batch of three, its conversation
+    /// read from its log, in the workspace. The demo's host answers `session.agent_attach`
+    /// for the batch with a conversation of a dozen cells; the sheet must show it, ended,
+    /// and then nothing may ask for a host update in two idle seconds. The sheet closes
+    /// after. On the real host the batch is unknown and the sheet says why; it is held all
+    /// the same.
+    func agentSheetCase(_ session: SessionModel) async -> SelfTestCase {
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        let nodes = Self.finishedBatch(now: model.env.clock.now())
+        let fake = model.client as? FakeHost
+        fake?.replyAgentAttach(nodes)
+        session.agents.apply(SessionUpdate(id: session.id, seq: 0, agents: nodes))
+        try? await Task.sleep(for: Self.settle)
+        guard let sheet = model.openAgentSheet(nodes[0].call, in: session.id) else {
+            return SelfTestCase(name: "agent_sheet", problem: "the sub-agent sheet did not open")
+        }
+        await sheet.settle()
+        if fake != nil {
+            guard sheet.phase == .ended, sheet.transcript?.cells.count == 12 else {
+                let cells = sheet.transcript?.cells.count ?? 0
+                model.closeAgentSheet()
+                return SelfTestCase(
+                    name: "agent_sheet",
+                    problem: "the sheet shows \(sheet.phase) with \(cells) cells, not ended with 12"
+                        + (sheet.lastError.map { ": \($0)" } ?? ""))
+            }
+        }
+        // Its arrival and its transcript's first layout are over.
+        try? await Task.sleep(for: Self.settle)
+        guard model.agentSheet === sheet else {
+            return SelfTestCase(
+                name: "agent_sheet", problem: "the sub-agent sheet closed by itself")
+        }
+        let result = await hold()
+        model.closeAgentSheet()
+        return result
+    }
+
     /// ⇧⌘G as the app handles a key equivalent (`NSApplication.sendEvent`): the key
     /// window's views first, where the focused composer must not take it (a text view's
     /// Find Previous), then the menu bar, where "Show agents" must be the one item that

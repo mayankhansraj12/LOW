@@ -1164,6 +1164,11 @@ table! {
         suggested_wrap_below: f32,
         /// A level of the Agents tab's tree.
         agents_indent: f32,
+        /// The sub-agent sheet's widest (ui-spec.md, 6.18): it is at most the window less
+        /// 64, and the window less 32 below 640 wide.
+        agent_sheet_w: f32,
+        /// The sub-agent sheet's tallest, at most the window less 64.
+        agent_sheet_h: f32,
     }
 }
 
