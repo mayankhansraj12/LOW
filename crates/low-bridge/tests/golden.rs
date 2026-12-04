@@ -1189,9 +1189,10 @@ async fn updates() {
     let (home, mut map) = world("golden-updates").await;
     // A releases page on 127.0.0.1 whose latest release is this version: never GitHub's.
     let mut host = HostConfig::new(home.paths.clone());
-    host.update_api = Some(releases_page(
-        r#"{"tag_name":"v0.1.0","html_url":"https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0"}"#,
-    ));
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    host.update_api = Some(releases_page(format!(
+        r#"{{"tag_name":"{tag}","html_url":"https://github.com/mayankhansraj12/LOW/releases/tag/{tag}"}}"#
+    )));
     let mut c = Client::start_cfg(
         BridgeConfig {
             host,
@@ -1203,7 +1204,7 @@ async fn updates() {
 }
 
 /// A releases API that answers every request with `body`; its address.
-fn releases_page(body: &'static str) -> String {
+fn releases_page(body: String) -> String {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/releases", listener.local_addr().unwrap());

@@ -38,8 +38,9 @@ that fails to make one does not stop the release, so check that they are there.
    with:
    - **The version.** The workspace version in [`Cargo.toml`](Cargo.toml)
      (`[workspace.package] version`) is the version of every crate, of LOW.app's bundle,
-     and of the Windows installer. Change it there, run `cargo build` so `Cargo.lock`
-     follows, and commit both. LOW uses [Semantic Versioning](https://semver.org/); before
+     and of the Windows installer. Change it there and in the internal crates' entries of
+     `[workspace.dependencies]` (`low-types = { path = …, version = "X.Y.Z" }` and the
+     rest), run `cargo build` so `Cargo.lock` follows, and commit both. LOW uses [Semantic Versioning](https://semver.org/); before
      1.0 a minor version may break things.
    - **The changelog.** In [CHANGELOG.md](CHANGELOG.md), move what is under `[Unreleased]`
      into a new `## [X.Y.Z] - YYYY-MM-DD` section, leave `[Unreleased]` empty, and update

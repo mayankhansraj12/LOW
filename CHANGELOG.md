@@ -6,6 +6,11 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
+Long chats scroll seamlessly and open faster, switching between chats is quicker, and a
+sub-agent's whole conversation can be watched live.
+
 ### Changed
 - **Long chats scroll seamlessly.** There is no "Show 100 earlier messages" any more.
   In the Mac app a chat you are reading at its end loads its earlier messages in the
@@ -781,5 +786,6 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0
