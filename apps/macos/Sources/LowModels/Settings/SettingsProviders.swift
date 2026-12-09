@@ -158,7 +158,7 @@ extension SettingsModel {
         return Set([
             "anthropic", "openai", "openrouter", "venice", "ollama", "local", SignIn.provider,
         ])
-            .union(configured.keys)
+        .union(configured.keys)
     }
 
     /// Save the new account as `[providers.<name>] type = "chatgpt"` (`settings.set`), then

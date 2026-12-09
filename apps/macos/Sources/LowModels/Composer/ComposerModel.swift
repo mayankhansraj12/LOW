@@ -918,7 +918,8 @@ import Observation
     nonisolated static func mayUsePlan(_ model: String) -> Bool {
         guard let slash = model.firstIndex(of: "/") else { return false }
         let provider = model[..<slash]
-        return !["anthropic", "openai", "openrouter", "venice", "ollama", "local"].contains(provider)
+        return !["anthropic", "openai", "openrouter", "venice", "ollama", "local"].contains(
+            provider)
     }
 
     /// "Using ChatGPT plan · Manage usage" shows beside the model picker.
