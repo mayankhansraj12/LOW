@@ -667,6 +667,7 @@ pub fn provider_name(model: &str) -> Option<String> {
             "anthropic" => "Anthropic",
             "openai" | "chatgpt" => "OpenAI",
             "openrouter" => "OpenRouter",
+            "venice" => "Venice",
             "ollama" => "Ollama",
             "mock" => "the mock provider",
             other => other,

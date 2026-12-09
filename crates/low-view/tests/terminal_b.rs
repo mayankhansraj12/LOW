@@ -360,15 +360,23 @@ fn a_typed_key_never_appears_in_an_item() {
     }
     // The tile's key field: the same, for the provider the tile named.
     let add = find(&terminal::items(&m, &t, PROVIDERS), "+add-provider").clone();
-    assert_eq!(letters(&add), "caors");
+    assert_eq!(letters(&add), "caorvs");
+    for (letter, provider) in [('a', "anthropic"), ('v', "venice")] {
+        assert!(matches!(
+            terminal::input(&m, &mut t, &add, Input::Act(letter)),
+            Step::Edit(Editor::Secret { .. })
+        ));
+        let step = terminal::input(&m, &mut t, &add, Input::Secret(ApiKey::new(SECRET)));
+        assert!(
+            matches!(&step, Step::Do(a) if a[0] == UiAction::Settings(SettingsAction::EditKey(provider.into()))),
+            "{letter}: {step:?}"
+        );
+    }
+    // The last tile is still the server form.
     assert!(matches!(
-        terminal::input(&m, &mut t, &add, Input::Act('a')),
-        Step::Edit(Editor::Secret { .. })
+        terminal::input(&m, &mut t, &add, Input::Act('s')),
+        Step::Edit(Editor::Form(_))
     ));
-    let step = terminal::input(&m, &mut t, &add, Input::Secret(ApiKey::new(SECRET)));
-    assert!(
-        matches!(&step, Step::Do(a) if a[0] == UiAction::Settings(SettingsAction::EditKey("anthropic".into())))
-    );
 }
 
 #[test]

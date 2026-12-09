@@ -155,7 +155,9 @@ extension SettingsModel {
     /// Provider ids that a new account cannot take: the built-in ones and `[providers]`.
     public var takenProviderIDs: Set<String> {
         let configured = value("providers")?.objectValue ?? [:]
-        return Set(["anthropic", "openai", "openrouter", "ollama", "local", SignIn.provider])
+        return Set([
+            "anthropic", "openai", "openrouter", "venice", "ollama", "local", SignIn.provider,
+        ])
             .union(configured.keys)
     }
 
@@ -556,6 +558,7 @@ public enum ProviderWords {
         ProviderTile(title: "Anthropic key", action: .key("anthropic")),
         ProviderTile(title: "OpenAI key", action: .key("openai")),
         ProviderTile(title: "OpenRouter", action: .key("openrouter")),
+        ProviderTile(title: "Venice", action: .key("venice")),
         ProviderTile(title: "A server I run", action: .server),
     ]
 

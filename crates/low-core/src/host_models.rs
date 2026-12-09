@@ -30,7 +30,7 @@ use low_types::{
     ListedModel, ModelRef, ModelRow, ModelRowSource, ProviderKind, ServerEvent, ServerStatus,
     SessionProblem, SignInState,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -59,14 +59,29 @@ pub struct ModelCache {
     pub unread: bool,
     /// Signed-in ChatGPT slots with plan use, in the order Settings lists accounts.
     pub plans: Vec<PlanModels>,
+    /// The model lists read from the network of the providers with a key whose list the
+    /// pickers show ([`lists_online`]), by provider id.
+    pub listed: BTreeMap<String, Vec<ListedModel>>,
 }
 
 impl ModelCache {
-    /// Whether listing the models should read the plans' lists again in the background:
-    /// never read yet, or a signed-in plan's list is missing and no read is under way.
-    pub fn wants_refresh(&self) -> bool {
-        !self.refreshed || (self.unread && !self.pending)
+    /// Whether listing the models should read the lists again in the background: never
+    /// read yet, a signed-in plan's list is missing, or a provider in `keyed` whose list is
+    /// read online has none yet (its key was just added, or the last read failed), and no
+    /// read is under way.
+    pub fn wants_refresh(&self, cfg: &Config, keyed: &BTreeSet<String>) -> bool {
+        let missing = cloud_providers(cfg).iter().any(|(id, kind)| {
+            lists_online(*kind) && keyed.contains(id) && !self.listed.contains_key(id)
+        });
+        !self.refreshed || ((self.unread || missing) && !self.pending)
     }
+}
+
+/// Whether the pickers show a provider's models as it lists them online: Venice's list is
+/// public and says what each model can do. Other providers list what config.toml names
+/// (Anthropic: LOW's table too).
+pub fn lists_online(kind: ProviderType) -> bool {
+    kind == ProviderType::Venice
 }
 
 /// The group heading of a provider's models.
@@ -75,6 +90,7 @@ fn group_of(provider: &str, kind: ProviderType) -> String {
         ("anthropic", ProviderType::Anthropic) => "Anthropic".into(),
         ("openai", ProviderType::Openai) => "OpenAI".into(),
         ("openrouter", ProviderType::Openrouter) => "OpenRouter".into(),
+        ("venice", ProviderType::Venice) => "Venice".into(),
         ("ollama", ProviderType::Ollama) => "Ollama".into(),
         _ => provider.to_string(),
     }
@@ -83,9 +99,10 @@ fn group_of(provider: &str, kind: ProviderType) -> String {
 fn source_of(kind: ProviderType) -> ModelRowSource {
     match kind {
         ProviderType::Chatgpt => ModelRowSource::ChatgptPlan,
-        ProviderType::Anthropic | ProviderType::Openai | ProviderType::Openrouter => {
-            ModelRowSource::ApiKey
-        }
+        ProviderType::Anthropic
+        | ProviderType::Openai
+        | ProviderType::Openrouter
+        | ProviderType::Venice => ModelRowSource::ApiKey,
         ProviderType::OpenaiCompatible | ProviderType::LlamaServer | ProviderType::Ollama => {
             ModelRowSource::Server
         }
@@ -97,7 +114,7 @@ fn source_of(kind: ProviderType) -> ModelRowSource {
 /// is neither. ChatGPT slots and `local` are not among them.
 fn cloud_providers(cfg: &Config) -> Vec<(String, ProviderType)> {
     let mut out: Vec<(String, ProviderType)> = Vec::new();
-    for id in ["anthropic", "openai", "openrouter"] {
+    for id in crate::settings::KEYED {
         if !cfg.providers.contains_key(id) {
             out.push((id.to_string(), secrets::builtin_kind(id).expect("built in")));
         }
@@ -263,9 +280,10 @@ pub fn rows_with(
     paths: &Paths,
     hub: &LocalHub,
     plans: &[PlanModels],
+    listed: &BTreeMap<String, Vec<ListedModel>>,
     keyed: &BTreeSet<String>,
 ) -> Vec<ModelRow> {
-    let mut out = rows(cfg, plans, keyed);
+    let mut out = rows(cfg, plans, listed, keyed);
     for r in out.iter_mut().filter(|r| r.source == ModelRowSource::Local) {
         let id = r.id.strip_prefix("local/").unwrap_or(&r.id);
         r.state = Some(hub.state(id));
@@ -279,7 +297,12 @@ pub fn rows_with(
 /// Every model the user can choose, grouped by source: local models, then each ChatGPT
 /// plan in `plans`, then the cloud providers in `keyed`, then servers. Local rows carry
 /// `read_tps` from config; [`rows_with`] adds their `state` and `fit`.
-pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec<ModelRow> {
+pub fn rows(
+    cfg: &Config,
+    plans: &[PlanModels],
+    listed: &BTreeMap<String, Vec<ListedModel>>,
+    keyed: &BTreeSet<String>,
+) -> Vec<ModelRow> {
     let mut out = Vec::new();
     let (book, _) = crate::pricing::PriceBook::for_config(cfg);
     if !cfg.providers.contains_key("local") {
@@ -328,10 +351,10 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
         if !keyed.contains(&id) {
             continue;
         }
-        // Anthropic's own table costs nothing to read; other lists need the network.
+        // Anthropic's own table costs nothing to read; a list read online is cached.
         let table = match kind {
             ProviderType::Anthropic => crate::setup::anthropic_table(&id).models,
-            _ => Vec::new(),
+            _ => listed.get(&id).cloned().unwrap_or_default(),
         };
         let listed = table.into_iter().chain(named(cfg, &id));
         push_group(
@@ -361,13 +384,19 @@ pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec
 /// The plan models of every signed-in ChatGPT slot whose sign-in allows plan use, asked
 /// of OpenAI. A list that cannot be read now keeps what `old` had for the slot. Run it in
 /// the background: it reads the keychain and the network.
-pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) -> ModelCache {
-    let accounts = {
-        let keys = keys.clone();
-        tokio::task::spawn_blocking(move || crate::settings::account_status(&cfg, &keys))
-            .await
-            .unwrap_or_default()
+pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &ModelCache) -> ModelCache {
+    let (accounts, keyed) = {
+        let (cfg, keys) = (cfg.clone(), keys.clone());
+        tokio::task::spawn_blocking(move || {
+            (
+                crate::settings::account_status(&cfg, &keys),
+                keyed(&cfg, &keys),
+            )
+        })
+        .await
+        .unwrap_or_default()
     };
+    let old_plans = &old.plans;
     let mut plans = Vec::new();
     let mut unread = false;
     for (slot, info, _) in accounts {
@@ -384,7 +413,7 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
             Ok(m) => m,
             Err(e) => {
                 tracing::debug!("the {slot} plan's models could not be read: {e}");
-                match old.iter().find(|p| p.slot == slot) {
+                match old_plans.iter().find(|p| p.slot == slot) {
                     Some(p) => p.models.clone(),
                     None => {
                         unread = true;
@@ -399,12 +428,48 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
             models,
         });
     }
+    // The lists read online, of the providers with a key; one that cannot be read now
+    // keeps what `old` had.
+    let mut listed = BTreeMap::new();
+    for (id, kind) in cloud_providers(&cfg) {
+        if !lists_online(kind) || !keyed.contains(&id) {
+            continue;
+        }
+        let base = cfg
+            .providers
+            .get(&id)
+            .and_then(|p| p.base_url.clone())
+            .unwrap_or_else(|| ep.venice.clone());
+        match crate::setup::venice_models(&base).await {
+            Ok(models) => {
+                let models = models
+                    .into_iter()
+                    .map(|(id, name)| ListedModel {
+                        id,
+                        name,
+                        detail: None,
+                    })
+                    .collect();
+                listed.insert(id, models);
+            }
+            Err(e) => {
+                tracing::debug!("the {id} models could not be read: {e}");
+                match old.listed.get(&id) {
+                    Some(m) => {
+                        listed.insert(id, m.clone());
+                    }
+                    None => unread = true,
+                }
+            }
+        }
+    }
     ModelCache {
         refreshed: true,
         generation: 0,
         pending: false,
         unread,
         plans,
+        listed,
     }
 }
 
@@ -1073,7 +1138,12 @@ type = "chatgpt"
                 listed("gpt-6.1-sol", None),
             ],
         }];
-        let rows = rows(&cfg, &plans, &["openai".to_string()].into());
+        let rows = rows(
+            &cfg,
+            &plans,
+            &BTreeMap::new(),
+            &["openai".to_string()].into(),
+        );
         let ids: Vec<(&str, &str, ModelRowSource)> = rows
             .iter()
             .map(|r| (r.id.as_str(), r.group.as_str(), r.source))
@@ -1114,9 +1184,14 @@ type = "chatgpt"
     #[test]
     fn anthropic_with_a_key_lists_its_own_table() {
         let cfg = Config::default();
-        let none = rows(&cfg, &[], &BTreeSet::new());
+        let none = rows(&cfg, &[], &BTreeMap::new(), &BTreeSet::new());
         assert!(none.is_empty(), "{none:?}");
-        let rows = rows(&cfg, &[], &["anthropic".to_string()].into());
+        let rows = rows(
+            &cfg,
+            &[],
+            &BTreeMap::new(),
+            &["anthropic".to_string()].into(),
+        );
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|r| r.provider == "anthropic"
             && r.group == "Anthropic"
@@ -1165,7 +1240,12 @@ hide = ["gpt-6.1-sol"]
             label: None,
             models: vec![listed("gpt-6.2-sol", None), listed("gpt-6.1-sol", None)],
         }];
-        let rows = rows(&cfg, &plans, &["anthropic".to_string()].into());
+        let rows = rows(
+            &cfg,
+            &plans,
+            &BTreeMap::new(),
+            &["anthropic".to_string()].into(),
+        );
         let hint = |id: &str| {
             rows.iter()
                 .find(|r| r.id == id)
@@ -1199,14 +1279,119 @@ hide = ["gpt-6.1-sol"]
 
     #[test]
     fn an_unread_plan_list_is_read_again_unless_a_read_is_under_way() {
+        let (cfg, none) = (Config::default(), BTreeSet::new());
         let mut c = ModelCache::default();
-        assert!(c.wants_refresh(), "never read");
+        assert!(c.wants_refresh(&cfg, &none), "never read");
         c.refreshed = true;
-        assert!(!c.wants_refresh());
+        assert!(!c.wants_refresh(&cfg, &none));
         c.unread = true;
-        assert!(c.wants_refresh(), "Retry");
+        assert!(c.wants_refresh(&cfg, &none), "Retry");
         c.pending = true;
-        assert!(!c.wants_refresh(), "one read at a time");
+        assert!(!c.wants_refresh(&cfg, &none), "one read at a time");
+    }
+
+    #[test]
+    fn a_venice_key_brings_venices_list_into_the_pickers() {
+        let cfg = Config::default();
+        let venice: BTreeSet<String> = ["venice".to_string()].into();
+        let mut c = ModelCache {
+            refreshed: true,
+            ..ModelCache::default()
+        };
+        // A key just added, its list not read yet: read it. Without a key, nothing to read.
+        assert!(c.wants_refresh(&cfg, &venice));
+        assert!(!c.wants_refresh(&cfg, &BTreeSet::new()));
+        c.pending = true;
+        assert!(!c.wants_refresh(&cfg, &venice), "one read at a time");
+        c.pending = false;
+        c.listed.insert(
+            "venice".into(),
+            vec![
+                listed("zai-org-glm-5", Some("GLM 5")),
+                listed("qwen3-coder", None),
+            ],
+        );
+        assert!(!c.wants_refresh(&cfg, &venice));
+        let rows = rows(&cfg, &[], &c.listed, &venice);
+        let venice_rows: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .filter(|r| r.provider == "venice")
+            .map(|r| (r.id.as_str(), r.name.as_str(), r.group.as_str()))
+            .collect();
+        assert_eq!(
+            venice_rows,
+            [
+                ("venice/zai-org-glm-5", "GLM 5", "Venice"),
+                ("venice/qwen3-coder", "qwen3-coder", "Venice"),
+            ]
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r.provider != "venice" || r.source == ModelRowSource::ApiKey)
+        );
+        // The list stays out while there is no key.
+        assert!(
+            rows_without_key(&cfg, &c)
+                .iter()
+                .all(|r| r.provider != "venice")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_background_read_fetches_venices_list_and_keeps_it_when_offline() {
+        use crate::testserver::{self, Request, Response};
+        let server = testserver::serve(|r: &Request| match r.path.as_str() {
+            "/venice/api/v1/models" => Response::json(
+                r#"{"data":[{"id":"zai-org-glm-5","type":"text","model_spec":{"name":"GLM 5",
+                    "capabilities":{"supportsFunctionCalling":true}}},
+                  {"id":"no-tools","type":"text","model_spec":{
+                    "capabilities":{"supportsFunctionCalling":false}}}]}"#,
+            ),
+            _ => Response::status(404),
+        })
+        .await;
+        let home = std::env::temp_dir().join(format!("low-venice-list-{}", std::process::id()));
+        let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let store = Arc::new(crate::secrets::MemoryKeyStore::new());
+        let keys = Keys::with_store(&paths, Some(store)).with_env(|_| None);
+        let cfg = Config::default();
+        let ep = Endpoints::all_at(&server.url);
+
+        // No key: nothing is read.
+        let c = gather(
+            cfg.clone(),
+            keys.clone(),
+            ep.clone(),
+            &ModelCache::default(),
+        )
+        .await;
+        assert!(c.listed.is_empty() && !c.unread);
+        assert!(server.seen().is_empty());
+
+        keys.save("venice", "venice-test-key").unwrap();
+        let c = gather(cfg.clone(), keys.clone(), ep, &ModelCache::default()).await;
+        assert_eq!(c.listed["venice"], [listed("zai-org-glm-5", Some("GLM 5"))]);
+        assert!(!c.unread);
+        // The list is public: the key never goes with it.
+        assert!(
+            server
+                .seen()
+                .iter()
+                .all(|r| r.header("authorization").is_none())
+        );
+
+        // Offline: the list read before is kept; with none before, it is read again later.
+        let closed = Endpoints::all_at(&testserver::closed_url());
+        let kept = gather(cfg.clone(), keys.clone(), closed.clone(), &c).await;
+        assert_eq!(kept.listed, c.listed);
+        assert!(!kept.unread);
+        let first = gather(cfg, keys, closed, &ModelCache::default()).await;
+        assert!(first.listed.is_empty() && first.unread);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn rows_without_key(cfg: &Config, c: &ModelCache) -> Vec<ModelRow> {
+        rows(cfg, &[], &c.listed, &BTreeSet::new())
     }
 
     #[tokio::test]

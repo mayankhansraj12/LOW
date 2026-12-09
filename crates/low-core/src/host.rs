@@ -1454,6 +1454,9 @@ impl Host {
             ProviderType::Openrouter => {
                 openai_chat::input_limits(Dialect::OpenRouter, &r.model, caps.as_ref())
             }
+            ProviderType::Venice => {
+                openai_chat::input_limits(Dialect::Venice, &r.model, caps.as_ref())
+            }
             ProviderType::Ollama => {
                 openai_chat::input_limits(Dialect::Ollama, &r.model, caps.as_ref())
             }
@@ -2665,22 +2668,24 @@ impl Host {
     /// as `keys.status` does, so call it off the UI thread.
     pub fn model_rows(&self) -> Vec<low_types::ModelRow> {
         let cache = self.inner.models.lock().unwrap().clone();
-        if cache.wants_refresh() {
-            self.refresh_models();
-        }
         let cfg = self.config();
         let keyed = crate::host_models::keyed(&cfg, &self.inner.jobs.env().keys);
+        if cache.wants_refresh(&cfg, &keyed) {
+            self.refresh_models();
+        }
         crate::host_models::rows_with(
             &cfg,
             &self.inner.paths,
             &self.inner.hub,
             &cache.plans,
+            &cache.listed,
             &keyed,
         )
     }
 
     /// Read the ChatGPT plans' model lists again, in the background: the models of each
-    /// signed-in slot whose sign-in allows plan use. Done after every sign-in and
+    /// signed-in slot whose sign-in allows plan use, and the lists of the providers with a
+    /// key that are read online (Venice). Done after every sign-in and
     /// sign-out, and by [`Host::model_rows`] (see [`crate::host_models::ModelCache::wants_refresh`]). Emits [`AppEvent::ModelsChanged`]
     /// when a list changed. Does nothing outside a tokio runtime.
     pub fn refresh_models(&self) {
@@ -2692,7 +2697,7 @@ impl Host {
             cache.refreshed = true;
             cache.pending = true;
             cache.generation += 1;
-            (cache.generation, cache.plans.clone())
+            (cache.generation, cache.clone())
         };
         let host = self.clone();
         rt.spawn(async move {
@@ -2705,8 +2710,9 @@ impl Host {
                 if cache.generation != generation {
                     return;
                 }
-                let changed = cache.plans != new.plans;
+                let changed = cache.plans != new.plans || cache.listed != new.listed;
                 cache.plans = new.plans;
+                cache.listed = new.listed;
                 cache.unread = new.unread;
                 cache.pending = false;
                 changed

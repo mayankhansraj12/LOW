@@ -288,6 +288,7 @@
     "TILE_OPENAI": "OpenAI key",
     "TILE_OPENROUTER": "OpenRouter",
     "TILE_SERVER": "A server I run",
+    "TILE_VENICE": "Venice",
     "TRUST": "Trust {name}?",
     "TRUSTED": "Trusted",
     "TRUST_DETAIL": "The project's own rules and commands will apply.",

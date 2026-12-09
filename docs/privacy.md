@@ -10,7 +10,7 @@ LOW keeps on your computer, and how your keys are protected.
 
 | Connection | To | When |
 |---|---|---|
-| [Model requests](#model-requests) | your provider: `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, or a server you configured | when a session's model answers: your messages, compactions, sub-agents |
+| [Model requests](#model-requests) | your provider: `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `api.venice.ai`, or a server you configured | when a session's model answers: your messages, compactions, sub-agents |
 | [Model lists and key checks](#model-lists-and-key-checks) | the same provider | when LOW needs a model's facts, when you test a key or list models, and in the background for a signed-in ChatGPT plan |
 | [ChatGPT sign-in](#chatgpt-sign-in) | `auth.openai.com` | when you sign in or out, and about once an hour while a plan's model is in use |
 | [Model downloads](#model-downloads) | `huggingface.co` and its download servers, or `HF_ENDPOINT` | when you download a model or open one to see its files |
@@ -42,6 +42,7 @@ message.
 | OpenAI API | `https://api.openai.com/v1/chat/completions` |
 | ChatGPT plan | `https://api.openai.com/v1/responses` |
 | OpenRouter | `https://openrouter.ai/api/v1/chat/completions` |
+| Venice | `https://api.venice.ai/api/v1/chat/completions` |
 | Ollama | `http://127.0.0.1:11434/v1/chat/completions`, or your `base_url` |
 | Other servers | `<base_url>/chat/completions` |
 | Local models | the llama-server LOW started, on `127.0.0.1` |
@@ -89,6 +90,8 @@ These requests carry your key or token and ask for facts, not answers:
 | `GET https://api.openai.com/v1/models` | testing an OpenAI key, listing its models in `low setup`, and when a session starts on an OpenAI model, to learn its window |
 | `GET https://openrouter.ai/api/v1/models` | listing OpenRouter's models in `low setup` (a public list, asked without your key), and, with your key, when a session starts on an OpenRouter model |
 | `GET https://openrouter.ai/api/v1/key` | testing an OpenRouter key |
+| `GET https://api.venice.ai/api/v1/models` | listing Venice's models in `low setup` and the apps (a public list, asked without your key), and, with your key, when a session starts on a Venice model |
+| `GET https://api.venice.ai/api/v1/api_keys/rate_limits` | testing a Venice key (free; it spends no tokens) |
 | `GET <base_url>/models`, and `/props` on a llama-server | adding a server, when a session starts on it, `low doctor` |
 | `GET https://api.openai.com/v1/models` with a ChatGPT token | the plan's models: in `low setup`, after each sign-in or sign-out, and in the background when an app or the terminal first lists models while you are signed in |
 

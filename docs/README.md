@@ -8,7 +8,7 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | Page | What it covers |
 |---|---|
 | [Installing and updating](install.md) | The one-line installers, `low update`, every download, proxies and mirrors, uninstalling |
-| [Providers](providers.md) | Setting up local models, Claude, OpenAI, the ChatGPT plan, OpenRouter and OpenAI-compatible servers |
+| [Providers](providers.md) | Setting up local models, Claude, OpenAI, the ChatGPT plan, OpenRouter, Venice and OpenAI-compatible servers |
 | [Local models](local-models.md) | The catalog, downloading GGUF models, how LOW sizes them to your machine, llama-server |
 | [Troubleshooting](troubleshooting.md) | Common problems and what to do about them, and how to report a bug |
 

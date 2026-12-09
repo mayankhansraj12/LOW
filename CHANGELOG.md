@@ -6,6 +6,18 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Venice as a provider.** A Venice API key works like an OpenRouter one: `low auth set
+  venice` or `VENICE_API_KEY`, the "Venice" tile in Settings › Providers and in onboarding
+  in all three apps, and `low setup`. Models are `venice/<model>`; the lists show Venice's
+  models that call tools, with their names, context and which read pictures. LOW leaves
+  Venice's own system prompt out, sends a cache key, and tests a key without spending
+  tokens ([docs/providers.md](docs/providers.md#venice)).
+
+### Fixed
+- Two tool calls streamed with the same `index` but different ids are kept apart instead
+  of being merged into one call (Venice numbers the answer, not the call).
+
 ## [0.2.0] - 2026-12-04
 
 Long chats scroll seamlessly and open faster, switching between chats is quicker, and a

@@ -365,7 +365,9 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
                 None => cfg.model_ref.provider == "openrouter",
             };
             // OpenRouter takes an effort of low, medium or high (higher levels send high)
-            // and can turn reasoning off; other servers get no portable control.
+            // and can turn reasoning off; other servers get no portable control. Venice
+            // neither: each model takes its own efforts and refuses others with a 400, so
+            // its models reason at their own default.
             Some(if openrouter {
                 ReasoningControl::levels([Off, Low, Medium, High])
             } else {

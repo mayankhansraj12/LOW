@@ -212,7 +212,7 @@ pub async fn report_with(
     }
     // The built-in providers not configured above: a key from the environment or saved
     // with `low auth set`, as `low auth status` finds it.
-    for name in ["anthropic", "openai", "openrouter"] {
+    for name in crate::settings::KEYED {
         let Some(kind) = crate::secrets::builtin_kind(name) else {
             continue;
         };

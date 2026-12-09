@@ -41,11 +41,12 @@ pub fn key_help(ctx: &egui::Context, s: &settings::Settings) -> &'static str {
 }
 /// The group of tiles that add a provider, and its tiles.
 pub const ADD_A_PROVIDER: &str = crate::ui::a11y::names::ADD_A_PROVIDER;
-const TILES: [&str; 5] = [
+const TILES: [&str; 6] = [
     "ChatGPT plan",
     "Anthropic key",
     "OpenAI key",
     "OpenRouter",
+    "Venice",
     "A server I run",
 ];
 
@@ -178,6 +179,7 @@ fn add_tiles(ui: &mut Ui, p: &mut Page) {
                             1 => p.send(SettingsAction::EditKey("anthropic".into())),
                             2 => p.send(SettingsAction::EditKey("openai".into())),
                             3 => p.send(SettingsAction::EditKey("openrouter".into())),
+                            4 => p.send(SettingsAction::EditKey("venice".into())),
                             _ => p.send(SettingsAction::AddServer),
                         }
                     }

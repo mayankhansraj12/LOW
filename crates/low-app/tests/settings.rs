@@ -1981,6 +1981,7 @@ fn add_a_provider_opens_each_setup_in_place() {
             "Anthropic key",
             "OpenAI key",
             "OpenRouter",
+            "Venice",
             "A server I run"
         ]
     );
@@ -1992,6 +1993,19 @@ fn add_a_provider_opens_each_setup_in_place() {
     );
     h.get_by_role_and_label(Role::Button, "Cancel").click();
     h.run();
+    // The mockup's screen has no Venice card (the host always lists one): the tile asks for
+    // Venice's key all the same.
+    h.get_by_role_and_label(Role::Button, "Venice").click();
+    h.run();
+    assert_eq!(
+        h.state()
+            .model
+            .settings
+            .key_edit
+            .as_ref()
+            .map(|e| e.provider.as_str()),
+        Some("venice")
+    );
     h.get_by_role_and_label(Role::Button, "A server I run")
         .click();
     h.run();

@@ -17,7 +17,7 @@
 {"dir":"c2h","msg":{"id":9,"method":"prefs.set","params":{"show_thinking":true}}}
 {"dir":"h2c","msg":{"id":9,"result":{}}}
 {"dir":"c2h","msg":{"id":10,"method":"keys.status","params":{}}}
-{"dir":"h2c","note":"Where each provider's key comes from. Never the key.","msg":{"id":10,"result":{"keys":[{"provider":"anthropic","source":"keychain"},{"provider":"openai","source":"env","env":"OPENAI_API_KEY"},{"provider":"openrouter","source":"missing"},{"provider":"work-proxy","source":"file"}]}}}
+{"dir":"h2c","note":"Where each provider's key comes from. Never the key.","msg":{"id":10,"result":{"keys":[{"provider":"anthropic","source":"keychain"},{"provider":"openai","source":"env","env":"OPENAI_API_KEY"},{"provider":"openrouter","source":"missing"},{"provider":"venice","source":"missing"},{"provider":"work-proxy","source":"file"}]}}}
 {"dir":"c2h","note":"The key is never logged or echoed.","msg":{"id":11,"method":"keys.set","params":{"provider":"openrouter","key":"test-key-not-real"}}}
 {"dir":"h2c","msg":{"id":11,"result":{}}}
 {"dir":"c2h","msg":{"id":12,"method":"keys.remove","params":{"provider":"work-proxy"}}}
