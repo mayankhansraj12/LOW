@@ -489,8 +489,9 @@ broken config never stops an update.
 
 It leaves alone a `low` that something else manages and says what to do instead (exit
 status 1): the one inside LOW.app, Homebrew's, a system package's, an AppImage's, one from
-`cargo install`, one from LOW's Windows installer, and a build from source.
-[install.md](install.md#updating) and [updates.md](updates.md) have the details.
+`cargo install`, one from LOW's Windows installer, and a build from source. LOW.app, the
+Windows installer's folder and AppImages update themselves with Update in the apps'
+Settings. [install.md](install.md#updating) and [updates.md](updates.md) have the details.
 
 ## `low tui`
 
@@ -606,8 +607,9 @@ The desktop app. Started from the desktop it takes no arguments. From a terminal
 | Variable | What it does |
 |---|---|
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | The proxy for LOW's requests. The system's proxy settings are read too. |
-| `LOW_API_BASE` | `low update`: another releases API, for mirrors and tests ([install.md](install.md#corporate-proxies-and-mirrors)) |
-| `LOW_RELEASES_BASE` | `low update`: another download address for release files |
+| `LOW_API_BASE` | Check for updates, Update and `low update`: another releases API, for mirrors and tests ([install.md](install.md#corporate-proxies-and-mirrors)). `https`, or `http` to `127.0.0.1` or `localhost` only |
+| `LOW_RELEASES_BASE` | The same: another download address for release files |
+| `LOW_UPDATE_AS` | A version, such as `0.0.1`, that LOW compares with the latest release instead of its own, to try an update ([updates.md](updates.md#the-releases-address)). For testing |
 
 The install scripts also read `LOW_VERSION`, `LOW_INSTALL_DIR` and `LOW_MODIFY_PATH`
 ([install.md](install.md)).

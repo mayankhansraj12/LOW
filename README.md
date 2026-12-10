@@ -77,7 +77,8 @@ irm https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.ps1 | iex
 ```
 
 Both install the terminal command `low` for your user, with no administrator rights, check it against the release's `SHA256SUMS`, and stop on any
-mismatch. Then run `low`. Later, `low update` installs a newer release in place.
+mismatch. Then run `low`. Later, `low update` installs a newer release in place, and the
+apps update themselves when you click Update in Settings › About.
 
 <details>
 <summary><b>What the installers do, options and uninstalling</b></summary>
@@ -293,7 +294,7 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
 ## Privacy and safety
 
 - **No telemetry.** Requests go only to the providers you set up, plus Hugging Face when
-  you download a model. Update checks happen only when you ask
+  you download a model. Update checks and updates happen only when you click
   ([updates.md](docs/updates.md)).
 - **Keys stay on your computer**, in an environment variable, the system keychain, or a
   `credentials.toml` only you can read (`[secrets] store = "file"`). Never in
@@ -364,7 +365,7 @@ Start at the [documentation index](docs/README.md), which lists every page.
 - [MCP servers](docs/mcp.md) and [hooks](docs/hooks.md)
 - [Key bindings and your own commands](docs/keys.md)
 - [Themes](docs/themes.md)
-- [Checking for updates](docs/updates.md)
+- [Checking for updates and updating](docs/updates.md)
 - [Where LOW keeps its files](docs/files.md)
 - [Troubleshooting](docs/troubleshooting.md)
 

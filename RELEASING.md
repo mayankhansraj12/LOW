@@ -26,6 +26,13 @@ The targets are `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-l
 `x86_64-pc-windows-msvc`. The `.deb`, AppImage and Windows installer are extras: a step
 that fails to make one does not stop the release, so check that they are there.
 
+The apps' **Update** downloads from the latest release too ([docs/updates.md](docs/updates.md)),
+so every kind of installation needs its file in it: LOW.app the disk image, the Windows
+installer's folder and the zips the `.zip` archives, `install.sh` and the `.tar.gz` the
+archives, an AppImage the AppImage, and the `.deb` the `.deb`. Each must be listed in
+`SHA256SUMS` under the name above. A release without one of them cannot update that kind:
+Update says "Could not update: …" and changes nothing.
+
 ## The release pull request
 
 1. **`main` is green.** Every job of the [CI workflow](.github/workflows/ci.yml) passes on
@@ -90,10 +97,16 @@ A tag that contains a hyphen (`v0.2.0-rc.1`) is a pre-release by convention: tic
 - Download `low-lite-…` for your system and `SHA256SUMS`, check it with
   `shasum -a 256 -c SHA256SUMS --ignore-missing`, and run `low --version`.
 - On a Mac, open the disk image, drag LOW to Applications, and open it.
+- Try an update by hand on a Mac: download the draft's disk image and `SHA256SUMS` into
+  a folder (`gh release download vX.Y.Z --pattern '*.dmg' --pattern SHA256SUMS --dir DIR`)
+  and run `scripts/e2e-update-mac.sh --release DIR`. It runs a copy of `dist/LOW.app` (or
+  `--app` an older LOW.app) as if it were 0.0.1, against that release on `127.0.0.1`:
+  click Check for updates, then Update, and see it swap itself and open again with
+  "Updated to LOW X.Y.Z." Windows and Linux are tried after publishing (below).
 - Paste the changelog section for this version at the top of the release notes.
 
 Then publish the draft. Publishing makes it the latest release, which is what the
-one-line installers, `low update` and the apps' "Check for updates" look for.
+one-line installers, `low update` and the apps' "Check for updates" and Update look for.
 
 ## After publishing
 
@@ -107,6 +120,9 @@ one-line installers, `low update` and the apps' "Check for updates" look for.
 - **Check the installers** on a clean machine or account:
   `curl -fsSL https://raw.githubusercontent.com/mayankhansraj12/LOW/main/install.sh | sh`
   and `low update --check`.
+- **Check that an older LOW updates** to the new release, on Windows (the installer's
+  folder) and Linux (an AppImage and a `.tar.gz`) at least: Settings › About › Check for
+  updates, then Update, and `low update` in a terminal.
 
 ## Signing and notarization
 

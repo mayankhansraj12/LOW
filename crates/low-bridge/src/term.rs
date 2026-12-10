@@ -261,7 +261,7 @@ struct IntroOffered(std::sync::atomic::AtomicBool);
 fn exit_line(id: &SessionId, exit: TuiExit) -> String {
     let reason = match exit {
         TuiExit::SwitchToGui | TuiExit::HandOffToApp => "gui",
-        TuiExit::Quit => "quit",
+        TuiExit::Quit | TuiExit::Restart => "quit",
     };
     let params = serde_json::json!({"id": id, "reason": reason});
     Envelope::notification("term.exit", params).to_line()

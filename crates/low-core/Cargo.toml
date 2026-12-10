@@ -29,6 +29,9 @@ reqwest.workspace = true
 jiff.workspace = true
 fastrand.workspace = true
 sha2.workspace = true
+# Updating LOW: a release's .tar.gz (macOS, Linux) or .zip (Windows), as `low update` did.
+flate2.workspace = true
+zip.workspace = true
 # The model overview tells servers this process started (its children) from others.
 sysinfo.workspace = true
 ignore = "0.4.35"

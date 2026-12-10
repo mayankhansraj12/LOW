@@ -465,6 +465,15 @@ public enum RPC {
         public static let name = "app.check_updates"
     }
 
+    /// "Restart now": the client quits next (without asking again), and the update a
+    /// finished `update` job got ready is put in place on the way out before LOW opens
+    /// again. `bad_params` while no update is ready.
+    public enum AppUpdateRestart: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Empty
+        public static let name = "app.update_restart"
+    }
+
     /// 90 s: what `low doctor` prints; it may run llama-server and ask each server.
     public enum AppDiagnostics: RPCMethod {
         public typealias Params = Empty
@@ -594,7 +603,7 @@ public enum RPC {
         McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
         SandboxStatus.self, SandboxCheck.self, PermissionsAllowAllInfo.self,
         PermissionsAckAllowAll.self, PermissionsForgetAcks.self, PermissionsAcks.self,
-        AppCheckUpdates.self,
+        AppCheckUpdates.self, AppUpdateRestart.self,
         AppDiagnostics.self,
         UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
         UsageUpdatePrices.self,

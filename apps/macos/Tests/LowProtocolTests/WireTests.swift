@@ -144,7 +144,7 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 84)
+        #expect(names.count == 85)
         #expect(RPC.AttachStage.timeout == .seconds(120))
         #expect(RPC.AppDiagnostics.timeout == .seconds(90))
         #expect(RPC.SessionsFork.timeout == .seconds(60))
@@ -228,5 +228,56 @@ struct WireTests {
         #expect(r?.provider == "openrouter")
         #expect(r?.model == "meta-llama/llama-4")
         #expect(ModelRef("nope") == nil)
+    }
+
+    @Test("in-app updates: install ways, the update job, its result and hello's update")
+    func inAppUpdates() throws {
+        let own = try decode(InstallUpdate.self, #"{"how":"own","kind":"mac_app"}"#)
+        #expect(own == .own(kind: .macApp))
+        #expect(try json(own) == #"{"how":"own","kind":"mac_app"}"#)
+        let deb = try decode(
+            InstallUpdate.self, #"{"how":"own","kind":"deb","asks_password":true}"#)
+        #expect(deb == .own(kind: .deb, asksPassword: true))
+        #expect(try json(deb) == #"{"asks_password":true,"how":"own","kind":"deb"}"#)
+        let brew = try decode(
+            InstallUpdate.self,
+            #"{"how":"other","kind":"homebrew","why":"Homebrew updates it.","command":"brew upgrade low"}"#
+        )
+        #expect(
+            brew
+                == .other(kind: .homebrew, why: "Homebrew updates it.", command: "brew upgrade low")
+        )
+        #expect(
+            try json(brew)
+                == #"{"command":"brew upgrade low","how":"other","kind":"homebrew","why":"Homebrew updates it."}"#
+        )
+        // What a newer host may send.
+        #expect(
+            try decode(InstallUpdate.self, #"{"how":"store","kind":"mac_app_store"}"#)
+                == .unknown(how: "store"))
+        #expect(
+            try decode(InstallUpdate.self, #"{"how":"own","kind":"flatpak"}"#)
+                == .own(kind: .unknown))
+        let info = try decode(
+            UpdateInfo.self,
+            #"{"current":"0.2.0","latest":"0.3.0","url":"https://x.invalid/r","install":{"how":"own","kind":"mac_app"}}"#
+        )
+        #expect(info.install == .own(kind: .macApp))
+        #expect(try decode(UpdateInfo.self, #"{"current":"0.2.0"}"#).install == nil)
+
+        #expect(try json(JobSpec.update) == #"{"kind":"update"}"#)
+        #expect(try decode(JobSpec.self, #"{"kind":"update"}"#) == .update)
+        let done = try decode(JobResult.self, #"{"kind":"update","version":"0.3.0"}"#)
+        #expect(done == .update(UpdateDone(version: "0.3.0")))
+        #expect(try json(done) == #"{"kind":"update","version":"0.3.0"}"#)
+        let deb2 = JobResult.update(UpdateDone(version: "0.3.0", command: "sudo apt install x"))
+        #expect(try decode(JobResult.self, try json(deb2)) == deb2)
+
+        #expect(RPC.method(named: "app.update_restart")?.name == RPC.AppUpdateRestart.name)
+        let outcome = try decode(UpdateOutcome.self, #"{"from":"0.2.0","to":"0.3.0"}"#)
+        #expect(outcome == UpdateOutcome(from: "0.2.0", to: "0.3.0"))
+        #expect(try json(outcome) == #"{"from":"0.2.0","to":"0.3.0"}"#)
+        let failed = UpdateOutcome(from: "0.2.0", to: "0.2.0", error: "no room")
+        #expect(try decode(UpdateOutcome.self, try json(failed)) == failed)
     }
 }

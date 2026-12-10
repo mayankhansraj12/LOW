@@ -83,7 +83,7 @@ fn expected(e: &Effect) -> Handler {
 fn settings(e: &SettingsEffect) -> Handler {
     use SettingsEffect as E;
     match e {
-        E::PickFolder | E::PickProgram => Handler::Screen,
+        E::PickFolder | E::PickProgram | E::Restart => Handler::Screen,
         E::Load
         | E::LoadKeys
         | E::Diagnostics
@@ -108,7 +108,8 @@ fn settings(e: &SettingsEffect) -> Handler {
         | E::RemoveProject(_)
         | E::Reveal(_)
         | E::CheckSandbox
-        | E::CheckUpdates => Handler::Host,
+        | E::CheckUpdates
+        | E::StartUpdate => Handler::Host,
     }
 }
 
@@ -195,6 +196,8 @@ fn every_effect_is_answered_by_someone_named() {
             fresh: false,
         }),
         Effect::Settings(SettingsEffect::CheckSandbox),
+        Effect::Settings(SettingsEffect::StartUpdate),
+        Effect::Settings(SettingsEffect::Restart),
         Effect::Mcp(McpEffect::List { project: None }),
         Effect::Usage(UsageEffect::UpdatePrices),
         Effect::Permissions(PermissionsEffect::Forget),

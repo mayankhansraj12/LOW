@@ -140,6 +140,9 @@ pub enum TuiExit {
     SwitchToGui,
     /// `/app`: hand the session to the app, which resumes it.
     HandOffToApp,
+    /// "Restart now" after an update got ready, or an update that got ready with nothing
+    /// working: quit, put the update in place and run the new `low` on the same session.
+    Restart,
 }
 
 /// One session's terminal interface, with no terminal attached.
@@ -150,6 +153,9 @@ pub enum TuiExit {
 /// and stop when [`exit`](Self::exit) says so.
 pub struct TuiSession {
     app: app::App,
+    /// The settings area closed while an update downloads or waits for a restart: its
+    /// job's events still reach it, and it hands the update to the area opened next.
+    kept: Option<Box<Screen>>,
 }
 
 impl TuiSession {
@@ -159,7 +165,7 @@ impl TuiSession {
         for item in &snapshot.items {
             app.known.note(item);
         }
-        Self { app }
+        Self { app, kept: None }
     }
 
     /// The interface for a session whose state another view already holds, so it can take
@@ -169,6 +175,7 @@ impl TuiSession {
         let pal = style::Palette::new(opts.theme.clone());
         Self {
             app: app::App::with_state(state, pal, &opts),
+            kept: None,
         }
     }
 
@@ -221,6 +228,11 @@ impl TuiSession {
     /// While the launch plays, a key ends it at once; Esc, Enter and Space are spent on
     /// that, any other key goes on to the message box as typed.
     pub fn on_key(&mut self, key: KeyEvent, ops: &dyn OpSender) {
+        self.on_key_inner(key, ops);
+        self.after_settings();
+    }
+
+    fn on_key_inner(&mut self, key: KeyEvent, ops: &dyn OpSender) {
         if key.kind == KeyEventKind::Release {
             return;
         }
@@ -260,6 +272,38 @@ impl TuiSession {
     /// its own page.
     pub fn open_settings(&mut self, target: Target) {
         self.app.open_settings(target);
+        self.after_settings();
+    }
+
+    /// After the settings area had a say: one opened again takes over the update the
+    /// closed one followed, and a restart into a ready update is done or declined. A
+    /// restart that came by itself (the update got ready) waits while the session works,
+    /// waits on the user, or its message box holds text; "Restart now" does not wait.
+    fn after_settings(&mut self) {
+        if let Some(screen) = self.app.settings.as_mut()
+            && let Some(old) = self.kept.take()
+        {
+            screen.carry_update(&old);
+        }
+        let Some(host) = self.app.app_host.clone() else {
+            return;
+        };
+        let screen = match self.app.settings.as_deref_mut() {
+            Some(s) => Some(s),
+            None => self.kept.as_deref_mut(),
+        };
+        let Some(screen) = screen else {
+            return;
+        };
+        let Some(asked) = screen.take_restart() else {
+            return;
+        };
+        let busy = self.app.state.busy
+            || !self.app.state.pending.is_empty()
+            || !self.app.composer.text().trim().is_empty();
+        if (asked || !busy) && screen.restart(host.as_ref()) {
+            self.app.exit = Some(TuiExit::Restart);
+        }
     }
 
     /// The settings area is open.
@@ -271,6 +315,9 @@ impl TuiSession {
     pub fn close_settings(&mut self) {
         if let Some(mut screen) = self.app.settings.take() {
             screen.close();
+            if screen.follows_update() {
+                self.kept = Some(screen);
+            }
         }
     }
 
@@ -279,11 +326,16 @@ impl TuiSession {
     pub fn on_app(&mut self, action: low_view::app::AppAction) -> bool {
         // The command menu's `/model` keeps the models too.
         let models = self.app.on_models(&action);
-        let redraw = match (self.app.settings.as_mut(), self.app.app_host.clone()) {
+        let screen = match self.app.settings.as_deref_mut() {
+            Some(s) => Some(s),
+            None => self.kept.as_deref_mut(),
+        };
+        let redraw = match (screen, self.app.app_host.clone()) {
             (Some(screen), Some(host)) => screen.on_app(action, host.as_ref()),
             _ => false,
         } || models;
         self.app.sync_from_settings();
+        self.after_settings();
         redraw
     }
 
@@ -341,6 +393,7 @@ impl TuiSession {
             return;
         }
         self.app.on_paste(text);
+        self.after_settings();
     }
 
     /// Start the launch animation (ui-spec.md 6.14) for a screen `width` x `height`: the
@@ -420,6 +473,11 @@ impl TuiSession {
     /// on the "lines below" label follows the end again. `ops` gets what acts on the
     /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
+        self.on_mouse_inner(event, ops);
+        self.after_settings();
+    }
+
+    fn on_mouse_inner(&mut self, event: MouseEvent, ops: &dyn OpSender) {
         // A click or the wheel ends the launch, and does nothing else.
         if self.app.intro.take().is_some() {
             return;
@@ -1066,14 +1124,16 @@ async fn next_app(
     }
 }
 
-/// `low settings`: the settings area on its own, with no session, until it is closed.
+/// `low settings`: the settings area on its own, with no session, until it is closed
+/// ([`TuiExit::Quit`]) or LOW restarts into a ready update ([`TuiExit::Restart`]; with no
+/// session, it never waits).
 pub async fn run_settings(
     host: std::sync::Arc<dyn AppHost>,
     mut events: tokio::sync::mpsc::UnboundedReceiver<low_view::app::AppAction>,
     opts: TuiOptions,
     target: Target,
     mut requests: Option<Box<dyn Requests>>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<TuiExit> {
     let paths = low_core::config::Paths::resolve();
     let keys = low_core::config::load_user(&paths)
         .map(|c| c.keys)
@@ -1100,7 +1160,7 @@ pub async fn run_settings(
     // Ticks only while something on screen runs (`Screen::busy`).
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(125));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let result: anyhow::Result<()> = loop {
+    let result: anyhow::Result<TuiExit> = loop {
         // Drawn after every key, answer and resize; never while idle.
         if let Err(e) = terminal.draw(|f| {
             screen.draw(f, f.area(), &pal, &chrome);
@@ -1122,7 +1182,7 @@ pub async fn run_settings(
                 }
                 Some(Ok(_)) => Reply::Stay,
                 Some(Err(e)) => break Err(e.into()),
-                None => break Ok(()),
+                None => break Ok(TuiExit::Quit),
             },
             Some(a) = events.recv() => {
                 screen.on_app(a, host.as_ref());
@@ -1133,8 +1193,11 @@ pub async fn run_settings(
                 Reply::Stay
             }
         };
+        if screen.take_restart().is_some() && screen.restart(host.as_ref()) {
+            break Ok(TuiExit::Restart);
+        }
         match reply {
-            Reply::Close => break Ok(()),
+            Reply::Close => break Ok(TuiExit::Quit),
             Reply::Stay | Reply::Op(_) => {}
             Reply::Ask(Request::Copy(text)) => {
                 if !board.as_mut().is_some_and(|b| b.set_text(&text)) {
@@ -1351,6 +1414,146 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
         assert!(screen(&term).contains("message!"), "{}", screen(&term));
+    }
+
+    /// A settings host that answers nothing and keeps what it was asked.
+    #[derive(Default)]
+    struct Quiet(std::sync::Mutex<Vec<low_view::app::Effect>>);
+
+    impl AppHost for Quiet {
+        fn run(&self, effect: low_view::app::Effect) -> Option<low_view::app::Outcome> {
+            self.0.lock().unwrap().push(effect);
+            None
+        }
+        fn project(&self) -> Option<low_types::ProjectId> {
+            None
+        }
+    }
+
+    impl Quiet {
+        fn restarts(&self) -> usize {
+            use low_view::app::settings::SettingsEffect;
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, low_view::app::Effect::Settings(SettingsEffect::Restart)))
+                .count()
+        }
+    }
+
+    /// A session whose settings area has an update of LOW's own downloading as job 7.
+    fn updating(host: &std::sync::Arc<Quiet>) -> TuiSession {
+        use low_view::app::settings::{SettingsAction, SettingsJob, SettingsOutcome};
+        use low_view::app::{AppAction, Outcome, UiAction};
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_app_host(host.clone());
+        tui.open_settings(Target::Last);
+        let info = low_types::UpdateInfo {
+            current: "0.2.0".into(),
+            latest: Some("0.3.0".into()),
+            url: None,
+            install: Some(low_types::InstallUpdate::Own {
+                kind: low_types::InstallKind::Archive,
+                asks_password: false,
+            }),
+        };
+        tui.on_app(AppAction::Done(Outcome::Settings(
+            SettingsOutcome::Updates(Ok(info)),
+        )));
+        tui.on_app(AppAction::Ui(UiAction::Settings(
+            SettingsAction::StartUpdate,
+        )));
+        tui.on_app(AppAction::Done(Outcome::Settings(
+            SettingsOutcome::JobStarted {
+                id: low_types::JobId(7),
+                job: SettingsJob::Update,
+            },
+        )));
+        tui
+    }
+
+    fn job(id: u64, event: low_types::JobEvent) -> low_view::app::AppAction {
+        low_view::app::AppAction::Host(low_types::AppEvent::Job {
+            id: low_types::JobId(id),
+            event,
+        })
+    }
+
+    fn ready() -> low_types::JobEvent {
+        low_types::JobEvent::Finished {
+            ok: true,
+            message: String::new(),
+            data: Some(serde_json::json!({"version": "0.3.0"})),
+        }
+    }
+
+    #[test]
+    fn a_ready_update_restarts_when_nothing_waits() {
+        let host = std::sync::Arc::new(Quiet::default());
+        let mut tui = updating(&host);
+        assert_eq!(tui.exit(), None);
+        tui.on_app(job(7, ready()));
+        assert_eq!(tui.exit(), Some(TuiExit::Restart));
+        assert_eq!(host.restarts(), 1, "the host was told");
+    }
+
+    #[test]
+    fn a_closed_settings_area_follows_the_update_and_waits_for_a_draft() {
+        use low_view::app::settings::{SettingsAction, UpdatePhase};
+        use low_view::app::{AppAction, UiAction};
+        let host = std::sync::Arc::new(Quiet::default());
+        let mut tui = updating(&host);
+        tui.close_settings();
+        assert!(!tui.settings_open());
+        tui.on_app(job(
+            7,
+            low_types::JobEvent::Progress {
+                done: 1,
+                total: 2,
+                note: "download".into(),
+                rate: None,
+            },
+        ));
+        // Text in the message box: the ready update waits for "Restart now".
+        tui.set_draft("half a message");
+        tui.on_app(job(7, ready()));
+        assert_eq!(tui.exit(), None);
+        assert_eq!(host.restarts(), 0);
+
+        // Settings opened again shows it ready, and "Restart now" does not wait.
+        tui.open_settings(Target::Last);
+        let phase = tui
+            .app
+            .settings
+            .as_ref()
+            .unwrap()
+            .model()
+            .settings
+            .update
+            .clone();
+        assert_eq!(
+            phase,
+            UpdatePhase::Ready {
+                version: "0.3.0".into(),
+                command: None
+            }
+        );
+        tui.on_app(AppAction::Ui(UiAction::Settings(
+            SettingsAction::RestartToUpdate,
+        )));
+        assert_eq!(tui.exit(), Some(TuiExit::Restart));
+        assert_eq!(host.restarts(), 1);
+    }
+
+    #[test]
+    fn a_ready_update_waits_while_a_turn_runs() {
+        let host = std::sync::Arc::new(Quiet::default());
+        let mut tui = updating(&host);
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.on_app(job(7, ready()));
+        assert_eq!(tui.exit(), None);
+        assert_eq!(host.restarts(), 0);
     }
 
     /// A transcript of `n` numbered notices.

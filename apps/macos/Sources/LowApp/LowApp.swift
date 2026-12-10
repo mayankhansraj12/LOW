@@ -111,19 +111,43 @@ extension LowApp {
 
 /// Quitting while sessions work asks first (7.8): "2 sessions are still working. They stop
 /// now and can be resumed later."
+///
+/// "Restart now" for an update asks the same question first, and then quits without asking
+/// again: the host puts the update in place once the app has quit and opens LOW again. The
+/// host is not stopped on the way out (`HostConnection.closeGrace` runs only while the app
+/// does), so it outlives the app long enough to do that.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    var model: AppModel?
+    var model: AppModel? {
+        didSet {
+            guard let model, model !== oldValue else { return }
+            model.settings.update.hooks.confirm = { count in
+                AppDelegate.askToQuit(count, button: "Restart")
+            }
+            model.settings.update.hooks.quit = { [weak self] in
+                self?.quittingForUpdate = true
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+    /// The update asked already: quit without the question.
+    private var quittingForUpdate = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quittingForUpdate { return .terminateNow }
         guard let model, model.workingCount > 0 else { return .terminateNow }
-        let count = model.workingCount
+        return Self.askToQuit(model.workingCount) ? .terminateNow : .terminateCancel
+    }
+
+    /// "2 sessions are still working. They stop now and can be resumed later." True when
+    /// the user goes on.
+    static func askToQuit(_ count: Int, button: String = "Quit") -> Bool {
         let alert = NSAlert()
         alert.messageText = AppModel.stillWorking(count)
         alert.informativeText =
             (count == 1 ? "It stops" : "They stop") + " now and can be resumed later."
-        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
 

@@ -13,6 +13,28 @@ All notable changes to LOW are documented here. The format follows
   models that call tools, with their names, context and which read pictures. LOW leaves
   Venice's own system prompt out, sends a cache key, and tests a key without spending
   tokens ([docs/providers.md](docs/providers.md#venice)).
+- **Update from the app.** After "Check for updates" finds a newer LOW, **Update**
+  downloads it from the GitHub release, checks it against the release's `SHA256SUMS` (on a
+  Mac also the app's signature and version) and gets it ready while you keep working. Then
+  LOW restarts on the new version by itself when nothing is working, or when you click
+  **Restart now** or quit, and says "Updated to LOW X." LOW.app, the Windows installer's
+  folder, the `.zip` and `.tar.gz` archives and AppImages update in place; for the `.deb`
+  it shows the `sudo apt install` to run; Homebrew, `cargo install` and builds from source
+  show their command. It works in the Mac app, the LOW app and the terminal's Settings
+  (Enter on the row). Nothing is checked or downloaded until you click, and the download sends
+  nothing but `User-Agent: low` ([docs/updates.md](docs/updates.md)).
+- `LOW_UPDATE_AS` pretends to be another version when comparing, to try an update, and
+  `scripts/e2e-update-mac.sh` tries one of LOW.app against a release on `127.0.0.1`.
+- The `update` job, `app.update_restart` and `hello.update` in the host protocol, and
+  `install` in `app.check_updates`' answer ([docs/bridge-protocol.md](docs/bridge-protocol.md)).
+
+### Changed
+- "Open the release page" after a check is now "What's new".
+- `LOW_API_BASE` and `LOW_RELEASES_BASE` now also point the apps' "Check for updates" at a
+  mirror, not only `low update`; they take `https`, or `http` to `127.0.0.1` and
+  `localhost` only.
+- The LOW.app Homebrew cask says `auto_updates`, so `brew upgrade` leaves the app to update
+  itself. Uninstalling on Windows also removes what an update left behind (`*.exe.old`).
 
 ### Fixed
 - Two tool calls streamed with the same `index` but different ids are kept apart instead

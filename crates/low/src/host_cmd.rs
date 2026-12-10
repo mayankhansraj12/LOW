@@ -33,11 +33,42 @@ pub fn run(
     let app = low_core::config::load_user(&paths)
         .map(|c| c.app)
         .unwrap_or_default();
+    // LOW.app's own host gets the app's updates ready, and puts them in place once the
+    // app has quit (docs/updates.md).
+    let mac_host = in_app_bundle();
+    if mac_host {
+        low_core::update::set_frontend(low_core::update::Frontend::MacHost);
+    }
+    let parent = parent_pid();
     let mut host = HostConfig::new(paths);
     host.auto_allowed = auto_allowed;
     host.low_memory = low_memory(app.low_memory, total_ram_mib());
-    rt.block_on(low_bridge::serve_stdio(BridgeConfig { host, mock }))?;
+    let served = rt.block_on(low_bridge::serve_stdio(BridgeConfig { host, mock }));
+    if mac_host {
+        low_core::update::at_exit(low_core::update::AtExit { after_pid: parent });
+    }
+    served?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Whether this `low` is LOW.app's helper (`LOW.app/Contents/Helpers/low`).
+fn in_app_bundle() -> bool {
+    low_core::update::install::this_exe().is_some_and(|exe| {
+        let s = exe.to_string_lossy().replace('\\', "/");
+        s.contains(".app/Contents/Helpers/")
+    })
+}
+
+/// The process that started this one (the app).
+fn parent_pid() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        Some(std::os::unix::process::parent_id())
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 /// Low-memory mode for the host: `[app] low_memory`, or on at 8 GB or less when it is

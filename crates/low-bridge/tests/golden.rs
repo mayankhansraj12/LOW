@@ -618,7 +618,15 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
 
 /// What differs between the replay of fixture `name` and what the host sends.
 async fn problems_of(name: &str, c: &mut Client, map: &mut Map, mut scope: Scope) -> Vec<String> {
-    let lines = fixture(name);
+    let mut lines = fixture(name);
+    // Past `upto`, nothing the fixture records is expected of the host.
+    if let Some(upto) = scope.upto
+        && let Some(cut) = lines
+            .iter()
+            .position(|l| l.dir == "c2h" && l.msg["id"].as_u64().is_some_and(|id| id > upto))
+    {
+        lines.truncate(cut);
+    }
     let mut problems = Vec::new();
     let mut replies = Vec::new();
     let mut sent = Vec::new();
@@ -1200,7 +1208,13 @@ async fn updates() {
         },
         1 << 20,
     );
-    check("updates", &mut c, &mut map, Scope::all()).await;
+    // Requests 4 on (a newer release, `update` jobs, `app.update_restart` with an update
+    // ready) are written by hand until the host's update job lands.
+    let scope = Scope {
+        upto: Some(3),
+        ..Scope::all()
+    };
+    check("updates", &mut c, &mut map, scope).await;
 }
 
 /// A releases API that answers every request with `body`; its address.

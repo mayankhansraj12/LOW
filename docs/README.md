@@ -37,7 +37,7 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | [Where LOW keeps its files](files.md) | Every file and folder LOW reads and writes, on each system, and how to move or remove them |
 | [MCP servers](mcp.md) | Adding tools from Model Context Protocol servers |
 | [Hooks](hooks.md) | Running your own programs before and after tool calls |
-| [Checking for updates](updates.md) | How the update check works, and that it runs only when you ask |
+| [Checking for updates and updating](updates.md) | How the check works, that it runs only when you ask, and how Update installs a new LOW in place |
 
 ## Safety and privacy
 

@@ -117,6 +117,19 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\path.ps1"
   Delete "$INSTDIR\uninstall.exe"
+  ; What LOW's own update can leave behind (docs/updates.md): the old programs it moved
+  ; aside while they ran (low.exe.old, low-app.exe.old), and a download or staging folder
+  ; it did not finish with (.LOW-update-*).
+  Delete "$INSTDIR\*.exe.old"
+  FindFirst $0 $1 "$INSTDIR\.LOW-update-*"
+  update_leftovers:
+    StrCmp $1 "" update_leftovers_done
+    RMDir /r "$INSTDIR\$1"
+    Delete "$INSTDIR\$1"
+    FindNext $0 $1
+    Goto update_leftovers
+  update_leftovers_done:
+  FindClose $0
   RMDir "$INSTDIR"
 
   DeleteRegKey HKCU "${UNINSTALL_KEY}"

@@ -267,6 +267,10 @@ pub enum JobSpec {
     /// history, once; reports `Progress` in logs read. Finishes with
     /// [`crate::UsageImportResult`].
     UsageImport,
+    /// Download the latest LOW, check it and get it ready beside this installation, which
+    /// stays as it is until LOW quits (docs/updates.md). One at a time. Finishes with
+    /// [`UpdateDone`].
+    Update,
 }
 
 impl JobSpec {
@@ -284,6 +288,7 @@ impl JobSpec {
             Self::SignOut { .. } => "Sign out of ChatGPT".into(),
             Self::Bench { model } => format!("Benchmark {model}"),
             Self::UsageImport => "Read older sessions' usage".into(),
+            Self::Update => "Update LOW".into(),
         }
     }
 }
@@ -321,6 +326,7 @@ impl std::fmt::Debug for JobSpec {
                 .finish(),
             Self::Bench { model } => f.debug_struct("Bench").field("model", model).finish(),
             Self::UsageImport => f.write_str("UsageImport"),
+            Self::Update => f.write_str("Update"),
         }
     }
 }
@@ -489,6 +495,18 @@ pub struct BenchResult {
     pub model: String,
     pub read_tps: f32,
     pub gen_tps: f32,
+}
+
+/// The result of a [`JobSpec::Update`] job: the version that is ready, put in place when
+/// LOW quits or restarts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateDone {
+    /// The version ready to run, e.g. `0.3.0`.
+    pub version: String,
+    /// A command the user runs to finish, when LOW cannot put the update in place itself
+    /// (`sudo apt install ./low_0.3.0_amd64.deb`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 /// A download that stopped before it finished (cancelled, failed, or cut off when the
@@ -1050,6 +1068,66 @@ pub struct UpdateInfo {
     /// The release page of `latest`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Whether LOW can update this installation itself. Left out when nothing newer was
+    /// found, and by older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallUpdate>,
+}
+
+/// How this LOW was installed, as far as updating it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallKind {
+    /// LOW.app on macOS.
+    MacApp,
+    /// `low` unpacked from a release's archive (install.sh, or a .tar.gz or .zip by hand).
+    Archive,
+    /// The Windows installer's folder.
+    WindowsInstaller,
+    /// A Linux AppImage.
+    AppImage,
+    /// A Debian package.
+    Deb,
+    /// Another system package manager's files (`/usr/bin`).
+    System,
+    Homebrew,
+    /// `cargo install`.
+    Cargo,
+    /// Built from a checkout of the source.
+    Source,
+}
+
+/// Whether LOW updates this installation itself, and if not, what to do instead.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum InstallUpdate {
+    /// LOW downloads the update and puts it in place itself. `asks_password`: the system
+    /// asks for an administrator's password on the way.
+    Own {
+        kind: InstallKind,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asks_password: bool,
+    },
+    /// Something else updates it: `why` says what in a sentence, and `command` is what to
+    /// run, when there is one (`brew upgrade low`).
+    Other {
+        kind: InstallKind,
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
+}
+
+/// How the last update went, told once to the first window after LOW restarts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateResult {
+    /// The version that ran before.
+    pub from: String,
+    /// The version that runs now (`from` again when it failed and was put back).
+    pub to: String,
+    /// Why the update was not put in place, when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[cfg(test)]
@@ -1341,6 +1419,54 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&none).unwrap(),
             r#"{"current":"0.2.0"}"#
+        );
+    }
+
+    #[test]
+    fn update_jobs_and_install_ways_round_trip() {
+        let spec: JobSpec = serde_json::from_str(r#"{"kind":"update"}"#).unwrap();
+        assert_eq!(spec, JobSpec::Update);
+        assert_eq!(spec.title(), "Update LOW");
+        assert_eq!(
+            serde_json::to_string(&spec).unwrap(),
+            r#"{"kind":"update"}"#
+        );
+        let done = UpdateDone {
+            version: "0.3.0".into(),
+            command: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&done).unwrap(),
+            r#"{"version":"0.3.0"}"#
+        );
+        let own = InstallUpdate::Own {
+            kind: InstallKind::MacApp,
+            asks_password: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&own).unwrap(),
+            r#"{"how":"own","kind":"mac_app"}"#
+        );
+        let other: InstallUpdate = serde_json::from_str(
+            r#"{"how":"other","kind":"homebrew","why":"Homebrew updates LOW.","command":"brew upgrade low"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            other,
+            InstallUpdate::Other {
+                kind: InstallKind::Homebrew,
+                why: "Homebrew updates LOW.".into(),
+                command: Some("brew upgrade low".into()),
+            }
+        );
+        let r = UpdateResult {
+            from: "0.2.0".into(),
+            to: "0.3.0".into(),
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            r#"{"from":"0.2.0","to":"0.3.0"}"#
         );
     }
 
