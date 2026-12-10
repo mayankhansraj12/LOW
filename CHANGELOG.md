@@ -6,6 +6,10 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-11
+
+Update from the app: one click installs the new LOW and restarts into it.
+
 ### Added
 - **Update from the app.** After "Check for updates" finds a newer LOW, **Update**
   downloads it from the GitHub release, checks it against the release's `SHA256SUMS` (on a
@@ -830,7 +834,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0

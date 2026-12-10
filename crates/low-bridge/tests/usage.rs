@@ -161,13 +161,17 @@ fn diff(path: &str, f: &Value, h: &Value, out: &mut Vec<String>) {
     };
     match (f, h) {
         (Value::Object(a), Value::Object(b)) => {
+            // A job's `rate` is there only when the host could measure one, which depends
+            // on how fast the runner is (on Windows, once): like every number, not compared.
+            let timed = |k: &str| k == "rate";
             for (k, x) in a {
                 match b.get(k) {
                     Some(y) => diff(&at(k), x, y, out),
+                    None if timed(k) => {}
                     None => out.push(format!("{}: only in the fixture", at(k))),
                 }
             }
-            for k in b.keys().filter(|k| !a.contains_key(*k)) {
+            for k in b.keys().filter(|k| !a.contains_key(*k) && !timed(k)) {
                 out.push(format!("{}: only from the host", at(k)));
             }
         }
