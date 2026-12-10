@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/low"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -15,15 +15,15 @@ categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
 # Internal crates
-low-types = { path = "crates/low-types", version = "0.2.2" }
-low-providers = { path = "crates/low-providers", version = "0.2.2" }
-low-local = { path = "crates/low-local", version = "0.2.2" }
-low-core = { path = "crates/low-core", version = "0.2.2" }
-low-view = { path = "crates/low-view", version = "0.2.2" }
-low-tui = { path = "crates/low-tui", version = "0.2.2" }
-low-bridge = { path = "crates/low-bridge", version = "0.2.2" }
-low-attach = { path = "crates/low-attach", version = "0.2.2" }
-low-fx = { path = "crates/low-fx", version = "0.2.2" }
+low-types = { path = "crates/low-types", version = "0.2.3" }
+low-providers = { path = "crates/low-providers", version = "0.2.3" }
+low-local = { path = "crates/low-local", version = "0.2.3" }
+low-core = { path = "crates/low-core", version = "0.2.3" }
+low-view = { path = "crates/low-view", version = "0.2.3" }
+low-tui = { path = "crates/low-tui", version = "0.2.3" }
+low-bridge = { path = "crates/low-bridge", version = "0.2.3" }
+low-attach = { path = "crates/low-attach", version = "0.2.3" }
+low-fx = { path = "crates/low-fx", version = "0.2.3" }
 
 # Async
 tokio = { version = "1.54", default-features = false }
