@@ -75,6 +75,8 @@ pub(crate) enum Plan {
     /// New files written beside the ones they replace: `(new, old)`.
     Files(Vec<(PathBuf, PathBuf)>),
     /// A new app bundle beside the old one: swapped at exit.
+    // Staged on macOS only; matched everywhere so the apply code stays one piece.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Bundle { staged: PathBuf, bundle: PathBuf },
     /// A downloaded file the user installs with [`Staged::command`].
     Download(PathBuf),
