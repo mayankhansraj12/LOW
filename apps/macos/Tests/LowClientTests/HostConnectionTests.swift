@@ -64,7 +64,7 @@ struct HostConnectionTests {
         let hello = try await host.hello(client: me)
         done.add("hello")
         #expect(ContinuousClock.now - start < .milliseconds(900))
-        #expect(hello.version == "0.2.0")
+        #expect(hello.version == "0.2.1")
         #expect(try await slow.value["tag"] == "slow")
         #expect(try await attach.value.totalCells == 2)
         #expect(done.all == ["hello", "sleep", "attach"])
