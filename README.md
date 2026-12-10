@@ -26,9 +26,9 @@ built to run well on slow, low-end machines.</strong></p>
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-mac-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-mac-light.png">
-  <img src="docs/assets/hero-mac-dark.png" alt="The LOW Mac app: a session with four sub-agents at work, one waiting for approval to run cargo test, and the Agents tab showing their live tree" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-mac-dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-mac-light.gif">
+  <img src="docs/assets/hero-mac-dark.gif" alt="The LOW Mac app, animated: the launch, where the mark's dots spiral in from the corners, lock into the logo with a ring pulse and dock into the sidebar as the window fades in; then a message about a flaky parser test is typed and sent, the answer streams in, four sub-agents start and update their steps, and one stops to ask for approval to run cargo test while the Agents tab shows their live tree" width="100%">
 </picture>
 
 LOW is an AI agent that works in your project folder: it reads, edits, runs commands and

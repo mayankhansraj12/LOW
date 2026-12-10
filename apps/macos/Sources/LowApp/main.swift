@@ -19,6 +19,11 @@ import LowProtocol
 //   LowApp --screens DIR        draw the design review's captures into DIR and exit
 //                               (`Screens.swift`): FakeHost and the screens fixtures, off
 //                               screen, nothing of the user's read or written
+//   LowApp --hero-frames DIR [--light]
+//                               draw the README's animated picture frame by frame into DIR
+//                               and exit (`HeroFrames.swift`; `scripts/hero-gif.sh` makes
+//                               the GIFs): the launch, then a message sent and answered, on
+//                               FakeHost off screen, nothing of the user's read or written
 
 struct LaunchOptions: Sendable {
     var demo = false
@@ -30,6 +35,10 @@ struct LaunchOptions: Sendable {
     var selfTestCases: [String] = []
     /// `--screens DIR`: write the captures there instead of opening the app.
     var screens: String?
+    /// `--hero-frames DIR`: write the README picture's frames there instead.
+    var heroFrames: String?
+    /// `--light`: the hero frames on `low-light`.
+    var light = false
     var help = false
     var problem: String?
 
@@ -82,6 +91,13 @@ struct LaunchOptions: Sendable {
                     break
                 }
                 o.screens = value
+            case "--hero-frames":
+                guard let value = args.next(), !value.hasPrefix("-") else {
+                    o.problem = "--hero-frames needs a folder"
+                    break
+                }
+                o.heroFrames = value
+            case "--light": o.light = true
             case "-h", "--help": o.help = true
             // Arguments the system adds when it launches an app.
             case _ where arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") || arg.hasPrefix("-psn"):
@@ -100,6 +116,7 @@ struct LaunchOptions: Sendable {
     static let usage = """
         usage: LowApp [--demo [--fixture NAME|PATH] [--pace-ms N]] [--self-test [--case NAME]]
                LowApp --screens DIR
+               LowApp --hero-frames DIR [--light]
 
           --demo        run on a recorded conversation (tests/fixtures/bridge), without the host
           --self-test   open the window, run a scripted session, print timings and memory as JSON
@@ -109,6 +126,8 @@ struct LaunchOptions: Sendable {
           --pace-ms     milliseconds between replayed notifications (default 30)
           --screens     draw the design review's captures of every screen into DIR (DIR/full
                         at full size, DIR scaled to 900 px) and exit
+          --hero-frames draw the frames of the README's animated picture into DIR
+                        (frame-00000.png and on) and exit; --light on the light theme
           --case        with --self-test: also hold a screen still and count host updates
                         (workspace, terminal, models, settings, usage, background, settle,
                         review, launch, attach, attach_drop, agents, agent_sheet, switch,
@@ -169,6 +188,14 @@ if let screens = options.screens {
     NSApplication.shared.setActivationPolicy(.accessory)
     let dir = URL(fileURLWithPath: screens, isDirectory: true)
     Task { @MainActor in exit(await Screens.run(into: dir)) }
+    NSApplication.shared.run()
+}
+if let frames = options.heroFrames {
+    // As `--screens`: no window of the app's own, the frames' window off screen.
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let dir = URL(fileURLWithPath: frames, isDirectory: true)
+    let light = options.light
+    Task { @MainActor in exit(await HeroFrames.run(into: dir, light: light)) }
     NSApplication.shared.run()
 }
 // The values of our flags (`--case all`) are not documents: AppKit would otherwise ask to

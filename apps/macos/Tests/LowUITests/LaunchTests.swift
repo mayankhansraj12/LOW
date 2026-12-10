@@ -233,4 +233,31 @@ struct LaunchDockTests {
         await until(2) { stage.live == 0 }
         #expect(!stage.playing && stage.live == 0)
     }
+
+    @Test("the still frames' timing functions are Core Animation's, ends exact")
+    func stillEases() {
+        for ease in [StillEase.in, StillEase.out, StillEase.inOut] {
+            #expect(abs(ease(0)) < 1e-9 && abs(ease(1) - 1) < 1e-9)
+            #expect(ease(0.25) < ease(0.5) && ease(0.5) < ease(0.75))
+        }
+        #expect(StillEase.out(0.5) > 0.5 && StillEase.in(0.5) < 0.5)
+        #expect(abs(StillEase.inOut(0.5) - 0.5) < 1e-6)
+        let track: [(Double, Double)] = [(0, 0), (1, 0), (2, 1), (3, 1)]
+        #expect(LaunchStillView.keyframes(-1, track) == 0)
+        #expect(LaunchStillView.keyframes(1.5, track) == 0.5)
+        #expect(LaunchStillView.keyframes(9, track) == 1)
+    }
+
+    @MainActor @Test("the still frames hide the brand row's lockup until the landing only")
+    func stillPoses() {
+        let stage = LaunchStage()
+        let clock = LaunchStillClock(stage: stage)
+        clock.time = 0
+        #expect(stage.playing && !stage.shown)
+        clock.time = LaunchTimeline.total
+        #expect(!stage.playing)
+        clock.time = 0.5
+        clock.time = nil
+        #expect(!stage.playing && stage.live == 0)
+    }
 }

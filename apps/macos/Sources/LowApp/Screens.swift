@@ -469,12 +469,22 @@ enum Screens {
 
     /// The app after a screen's replay, on the theme given, its session selected.
     static func screen(_ name: String, theme: String) async throws -> AppModel {
-        let fixture = try Fixture(
-            contentsOf: ui.appendingPathComponent("screens/\(name).jsonl"))
+        try await screen(
+            Fixture(contentsOf: ui.appendingPathComponent("screens/\(name).jsonl")), theme: theme)
+    }
+
+    /// The moment every screen is taken at: `now` in the screens fixtures.
+    static let now = Date(timeIntervalSince1970: 1_795_773_600)
+
+    /// The app after a fixture's replay, as `screen(_:theme:)`; `clock` in place of `now`.
+    static func screen(
+        _ fixture: Fixture, theme: String, clock: (any WallClock)? = nil
+    ) async throws -> AppModel {
         let host = FakeHost()
         FixturePlayer.install(fixture, on: host)
-        var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: 1_795_773_600))
+        var env = AppEnvironment.testing(now: now)
         env.defaults = MemoryDefaults()
+        if let clock { env.clock = clock }
         let app = AppModel(client: host, env: env)
         await app.start()
         await host.settle()

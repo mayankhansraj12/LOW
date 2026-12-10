@@ -103,6 +103,12 @@ public struct LaunchOverlay: View {
         (shown ? 1 : 0) + (view?.window != nil ? 1 : 0)
     }
 
+    /// `LaunchStill`'s frames: the brand row hides its lockup as while the launch plays,
+    /// with no overlay, no timer and no "once" record.
+    func pose(playing: Bool) {
+        self.playing = playing
+    }
+
     func firstFrame() {
         if began == nil { began = CACurrentMediaTime() }
     }

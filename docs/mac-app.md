@@ -334,7 +334,10 @@ NAME|PATH` picks another, `--pace-ms N` sets the speed, 30 by default). The app 
 fixtures from the path it was compiled at; `LOW_FIXTURES` points elsewhere. `--screens DIR`
 draws every screen of the design review (`mac-workspace-chat`, `mac-review-mode`,
 `mac-attach-composer`, `mac-menu-slash`, `mac-agents-tab` and the rest, with `mac-light-`
-variants) into `DIR` and exits. `--help` lists the options.
+variants) into `DIR` and exits. `--hero-frames DIR [--light]` draws the frames of the
+README's animated picture (the launch, then a message sent and answered on the agents
+screen) into `DIR` and exits; `scripts/hero-gif.sh` turns them into
+`docs/assets/hero-mac-dark.gif` and `hero-mac-light.gif`. `--help` lists the options.
 
 To run the integration tests against a real helper:
 
