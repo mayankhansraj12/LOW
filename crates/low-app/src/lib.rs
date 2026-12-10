@@ -21,6 +21,7 @@ pub mod fx_usage;
 pub mod icon;
 pub mod paste;
 pub mod persist;
+pub mod placement;
 pub mod selftest;
 pub mod session_ui;
 pub mod setup;

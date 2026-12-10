@@ -57,6 +57,10 @@ fn native_options(
             // ui-spec.md 4.4: 480 x 360; below it the panes are drawers.
             .with_min_inner_size(low_view::tokens::Tokens::get().layout.window_min_egui),
         renderer,
+        // In the middle of the screen, not where the system's cascade puts it (on Windows,
+        // towards the bottom right, partly off the screen); `crate::placement` then makes
+        // sure it fits.
+        centered: true,
         ..Default::default()
     }
 }
@@ -142,8 +146,36 @@ struct ShellWindow {
     raise: Raise,
     /// The system clipboard, which Mod+V reads (`crate::paste`).
     clipboard: Option<Box<dyn low_tui::clipboard::Clipboard>>,
+    /// Frames left in which to check that the window is whole on the screen
+    /// (`crate::placement`): until the monitor's size is known.
+    placing: u8,
     /// Put a ready update in place on the way out (not in the self-test).
     update_at_exit: bool,
+}
+
+impl ShellWindow {
+    /// Shrink and centre the window when it does not fit the screen, once the monitor's
+    /// size is known (`crate::placement::place`).
+    fn place(&mut self, ctx: &egui::Context) {
+        if self.placing == 0 {
+            return;
+        }
+        self.placing -= 1;
+        let (outer, inner, monitor) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.monitor_size)
+        });
+        let (Some(outer), Some(inner), Some(monitor)) = (outer, inner, monitor) else {
+            return;
+        };
+        self.placing = 0;
+        if let Some(p) = crate::placement::place(outer, inner.size(), monitor) {
+            if let Some(size) = p.size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p.position));
+        }
+    }
 }
 
 /// Shut the host down, then put a ready update in place (`low_core::update::at_exit`),
@@ -178,6 +210,10 @@ impl eframe::App for ShellWindow {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // The self-test sizes its window itself.
+        if self.self_test.is_none() {
+            self.place(ui.ctx());
         }
         self.shell.show(ui);
         if let Some(st) = &mut self.self_test {
@@ -218,6 +254,8 @@ fn run_shell(
         self_test,
         raise,
         clipboard: low_tui::clipboard::system(),
+        // A few frames: the first may come before the system says which monitor it is on.
+        placing: 30,
         update_at_exit,
     };
     let mut options = eframe::NativeOptions {

@@ -323,9 +323,12 @@ fn content(ui: &mut Ui, p: &mut Page) {
     let look = look(ui);
     let t = look.tokens();
     let w = (ui.available_width() - 2.0 * CONTENT_PAD).clamp(0.0, COLUMN_W);
+    // The column sits in the middle of the room beside the sections, as wide windows (a
+    // maximised one on Windows) would leave it hugging the left edge.
+    let left = column_left(ui.available_width(), w);
     ui.add_space(CONTENT_PAD);
     ui.horizontal(|ui| {
-        ui.add_space(CONTENT_PAD);
+        ui.add_space(left);
         ui.vertical(|ui| {
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -390,6 +393,12 @@ fn content(ui: &mut Ui, p: &mut Page) {
 }
 
 /// A run of text, wrapped to `w`.
+/// The space left of the settings column (`w` wide) in `room`: centred, and never less than
+/// the content's padding.
+pub fn column_left(room: f32, w: f32) -> f32 {
+    ((room - w) / 2.0).max(CONTENT_PAD).floor()
+}
+
 pub fn text(ui: &mut Ui, s: &str, ty: Type, color: Color32, w: f32) -> Response {
     let look = look(ui);
     let g = look.layout(ui.ctx(), s, ty, color, Fit::Wrap(w));
@@ -898,4 +907,17 @@ pub fn at_right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// A child area of `ui` for `rect`.
 pub fn child(ui: &mut Ui, rect: Rect) -> Ui {
     ui.new_child(UiBuilder::new().max_rect(rect))
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+
+    #[test]
+    fn the_column_is_centred_in_wide_rooms_and_padded_in_narrow_ones() {
+        // A maximised window: the room beside the sections is 1,700 wide.
+        assert_eq!(column_left(1700.0, COLUMN_W), 510.0);
+        // Just wider than the column and its padding: the padding.
+        assert_eq!(column_left(700.0, 636.0), CONTENT_PAD);
+    }
 }
