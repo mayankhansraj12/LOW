@@ -6,17 +6,25 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+Venice joins the providers.
+
 ### Added
 - **Venice as a provider.** A Venice API key works like an OpenRouter one: `low auth set
   venice` or `VENICE_API_KEY`, the "Venice" tile in Settings › Providers and in onboarding
-  in all three apps, and `low setup`. Models are `venice/<model>`; the lists show Venice's
-  models that call tools, with their names, context and which read pictures. LOW leaves
-  Venice's own system prompt out, sends a cache key, and tests a key without spending
-  tokens ([docs/providers.md](docs/providers.md#venice)).
+  in all three apps, and `low setup`. Models are `venice/<model>`. Once a key is set, the
+  model pickers list Venice's models that call tools, by name; LOW reads each model's
+  context and whether it reads pictures from Venice's list. LOW leaves Venice's own system
+  prompt out, sends a cache key, and tests a key without spending tokens
+  ([docs/providers.md](docs/providers.md#venice)).
 
 ### Fixed
 - Two tool calls streamed with the same `index` but different ids are kept apart instead
   of being merged into one call (Venice numbers the answer, not the call).
+
+### Security
+- `serde_json` 1.0.157, for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
 ## [0.2.0] - 2026-12-04
 
@@ -798,6 +806,7 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0
