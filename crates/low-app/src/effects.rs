@@ -517,6 +517,15 @@ impl Executor {
                     job: SettingsJob::PlanModels(provider),
                 });
             }
+            E::StartUpdate => {
+                let id = self.host.start_job(JobSpec::Update);
+                return now(SettingsOutcome::JobStarted {
+                    id,
+                    job: SettingsJob::Update,
+                });
+            }
+            // The shell's own: it closes the window (`Shell::restart_to_update`).
+            E::Restart => {}
             E::CheckRule { list, rule } => return now(check_rule(list, rule)),
             E::PickFolder => {
                 return now(SettingsOutcome::FolderPicked(self.picker.pick_folder()));

@@ -310,8 +310,11 @@ impl Jobs {
         let cancel = CancellationToken::new();
         let id = {
             let mut st = self.state.lock().unwrap();
-            if matches!(spec, JobSpec::Pull { .. } | JobSpec::Bench { .. })
-                && let Some((id, _)) = st.running.iter().find(|(_, r)| r.spec == spec)
+            // One update at a time: starting it again returns the one running.
+            if matches!(
+                spec,
+                JobSpec::Pull { .. } | JobSpec::Bench { .. } | JobSpec::Update
+            ) && let Some((id, _)) = st.running.iter().find(|(_, r)| r.spec == spec)
             {
                 return *id;
             }
@@ -361,6 +364,7 @@ impl Jobs {
                 JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
                 JobSpec::Bench { model } => jobs.run_bench(model, &cfg, &cancel).await,
                 JobSpec::UsageImport => jobs.run_usage_import(id, &cfg, &cancel).await,
+                JobSpec::Update => jobs.run_update(id, &cancel).await,
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);
@@ -785,6 +789,97 @@ impl Jobs {
             },
             Err(_) if cancel.is_cancelled() => Outcome::cancelled(),
             Err(e) => Outcome::failed(format!("{e:#}")),
+        }
+    }
+
+    /// Get the release the last check found ready beside this installation
+    /// ([`crate::update::stage`]): progress in bytes downloaded, then "Checking the
+    /// download" and "Getting LOW … ready". It is put in place when LOW quits
+    /// ([`crate::update::at_exit`]); a .deb ends with the command that installs it.
+    async fn run_update(&self, id: JobId, cancel: &CancellationToken) -> Outcome {
+        use crate::update::{self, Progress, StageError};
+        let state = update::State::global();
+        let done = |version: String, command: Option<String>| {
+            let message = match &command {
+                Some(c) => format!("LOW {version} is downloaded. To install it, run: {c}"),
+                None => format!("LOW {version} is ready. Restart LOW to finish."),
+            };
+            Outcome {
+                ok: true,
+                message,
+                data: serde_json::to_value(low_types::UpdateDone { version, command }).ok(),
+                config_changed: false,
+            }
+        };
+        if let Some(version) = state.ready() {
+            return done(version, None);
+        }
+        let Some(release) = state.found() else {
+            return Outcome::failed("No newer LOW was found: check for updates first.");
+        };
+        let install = match update::install::current() {
+            Ok(i) => i,
+            Err(low_types::InstallUpdate::Other { why, command, .. }) => {
+                return Outcome::failed(match command {
+                    Some(c) => format!("{why} ({c})"),
+                    None => why,
+                });
+            }
+            Err(low_types::InstallUpdate::Own { .. }) => {
+                return Outcome::failed("LOW cannot tell how it was installed.");
+            }
+        };
+        let version = release.version.clone();
+        let mut meter = Meter::new(0);
+        let mut progress = |p: Progress| {
+            let now = Instant::now();
+            let event = match p {
+                Progress::Download { file, done, total } => {
+                    meter.total = total;
+                    meter.label = format!("Downloading {file}");
+                    meter.progress(done, now)
+                }
+                Progress::Checking | Progress::Preparing => {
+                    let note = if p == Progress::Checking {
+                        "Checking the download".to_string()
+                    } else {
+                        format!("Getting LOW {version} ready")
+                    };
+                    meter.label = note.clone();
+                    let done = meter.reported.max(meter.total);
+                    meter.reported = done;
+                    meter.last = Some(now);
+                    Some(JobEvent::Progress {
+                        done,
+                        total: meter.total,
+                        note,
+                        rate: None,
+                    })
+                }
+            };
+            if let Some(event) = event {
+                let _ = self.tx.send(AppEvent::Job { id, event });
+            }
+        };
+        let staged = update::stage(
+            &install,
+            &release,
+            &self.paths.cache,
+            state.runner(),
+            &mut progress,
+            cancel,
+        )
+        .await;
+        match staged {
+            Ok(staged) => {
+                let (version, command) = (staged.version.clone(), staged.command.clone());
+                if staged.needs_apply() {
+                    state.set_ready(staged, self.paths.state.join(update::RESULT_FILE));
+                }
+                done(version, command)
+            }
+            Err(StageError::Cancelled) => Outcome::failed("Cancelled."),
+            Err(StageError::Failed(e)) => Outcome::failed(e),
         }
     }
 

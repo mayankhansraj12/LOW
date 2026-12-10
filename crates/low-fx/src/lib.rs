@@ -66,6 +66,10 @@ pub fn handler(effect: &Effect) -> Handler {
         | Effect::Settings(SettingsEffect::PickFolder | SettingsEffect::PickProgram) => {
             Handler::Screen
         }
+        // Restarting into a ready update: the screen decides whether to quit (not while
+        // the session works or its message box holds text, unless "Restart now" asked),
+        // and runs it here as it does, for the host's part (`Host::restart_after_update`).
+        Effect::Settings(SettingsEffect::Restart) => Handler::Screen,
         // A view attached to a session, the review tab, the shell's requests, an engine in
         // a process of its own, and onboarding's look at this computer: the apps' own.
         Effect::Open(_)
@@ -495,6 +499,18 @@ impl Executor {
                     },
                     SettingsJob::PlanModels(provider),
                 );
+            }
+            E::StartUpdate => return job(JobSpec::Update, SettingsJob::Update),
+            // The screen catches it and decides whether to quit; once it does, this tells
+            // the host that the ready update goes in place on the way out and LOW opens
+            // again. When it cannot, the update shows why.
+            E::Restart => {
+                if let Err(e) = host.restart_after_update() {
+                    return now(SettingsOutcome::JobFailed {
+                        job: SettingsJob::Update,
+                        error: e.to_string(),
+                    });
+                }
             }
             E::CheckRule { list, rule } => {
                 let result = low_core::settings::rule_check(&rule);

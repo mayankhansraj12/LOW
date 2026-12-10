@@ -3566,7 +3566,7 @@ without it) and their "Models" menu writes `[providers.<id>] hide`.
 | Only when LOW is in the background | Toggle, on. | `[app.notify] background_only` |
 | Play a sound | Toggle, off. | `[app.notify] sound` |
 | The `low` command | "Installed at /usr/local/bin/low", or a button "Install…". | n/a |
-| Check for updates | A button "Check now" (no picker: LOW never checks on its own). Help: "LOW asks its releases page only when you click." Disabled, with "LOW has no public address yet.", while the build has no releases address. | `[app] check_updates` (only `"never"`) |
+| Check for updates | A button "Check now" (no picker: LOW never checks on its own). Help: "LOW asks its releases page only when you click." Disabled, with "LOW has no public address yet.", while the build has no releases address. After a check, the update area below it (same as About's). | `[app] check_updates` (only `"never"`) |
 
 **Appearance.**
 
@@ -3713,10 +3713,35 @@ the `alert` icon and a "Locate…" button. Below: "Add a project…".
 | Diagnostics | "Copy diagnostics": what `low doctor` prints. |
 | Setup | "Run setup again": opens onboarding. |
 
-**About.** The mark and LOW, the version, "MIT or Apache-2.0"; links that open in the
-browser (Documentation, Source, Report a problem); "No telemetry. Requests go only to the
-providers you set up, and to Hugging Face when you download a model."; a disclosure with
-the licences of bundled components.
+**About.** The mark and LOW, the version, "MIT or Apache-2.0"; "Check for updates" and
+the update area (below); links that open in the browser (Documentation, Source, Report a
+problem); "No telemetry. Requests go only to the providers you set up, and to Hugging Face
+when you download a model."; a disclosure with the licences of bundled components.
+
+**The update area** (`low_view::settings::updates_view`; About, and General's "Check for
+updates" row). One line, a quieter second line, at most one primary button, and
+"What's new" (a link to the release page) last. Nothing is automatic: each step starts
+from a click, except the restart below.
+
+| Phase | Line | Second line | Controls |
+|---|---|---|---|
+| Newer release found | "LOW {X} is available." | "LOW restarts when the update is ready." | Update · What's new |
+| Someone else updates it (Homebrew, cargo, source, a system package) | "LOW {X} is available." | the reason, then the command in `mono` | Copy · What's new |
+| Downloading | "Downloading LOW {X}…" | "{a} of {b}", a progress bar (indeterminate until the size is known) | Cancel |
+| Checking | "Checking the download…" | | |
+| Preparing | "Getting LOW {X} ready…" | | |
+| Ready | "LOW {X} is ready. Restart LOW to finish." | "It is also installed when you quit." | Restart now · What's new |
+| Restarting | "Restarting LOW…" | | |
+| Downloaded, a command to run (`.deb`) | "LOW {X} is downloaded. To install it, run:" | the command in `mono` | Copy · What's new |
+| Failed | "Could not update: {reason}" | "Nothing was changed." when true | Try again · What's new |
+| Up to date | "LOW {X} is the latest version." | | |
+| Check failed | "Could not check: {reason}" | | |
+
+When the update is ready and no session is working and no composer holds unsent text, the
+app restarts by itself; otherwise it waits for Restart now or a quit. After the restart, a
+toast: "Updated to LOW {X}.", or, when the old version was put back, "LOW could not finish
+updating to {X}: {reason}". The terminal, after a plain quit put the update in place,
+prints "LOW {X} is installed."
 
 ### 6.5 Model manager
 
@@ -5837,7 +5862,7 @@ the end of Wave 4.
 | An MCP server that changed its tools | Notice: "server `{name}` changed its tools; this session uses the new list after /compact or /clear". Shown once per change. |
 | Settings › MCP servers, card states | "Ready", "Needs trust", "Turned off". Controls are named "Enabled", "Key for {server}", "Tools ({n})", "Refresh tools", "Set key…", "Remove key", "Show log" / "Hide log"; on macOS also "Project". |
 | Default mode (6.6) | "Auto mode is offered when the sandbox is on and its check passes; otherwise only when LOW is started with --dangerously-auto." |
-| Check for updates | See the General row in 6.6: "Check now" only, never on a timer. |
+| Check for updates | See the General row in 6.6: "Check now" only, never on a timer. Then the update area of About (6.4): "LOW {X} is available.", "Downloading LOW {X}…", "Checking the download…", "Getting LOW {X} ready…", "LOW {X} is ready. Restart LOW to finish.", "It is also installed when you quit.", "Could not update: {reason}", and the toast "Updated to LOW {X}." |
 
 A pre-tool hook cannot block `task` itself; it sees and can block each tool call the
 sub-agent makes.

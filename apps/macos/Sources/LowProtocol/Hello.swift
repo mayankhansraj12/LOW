@@ -50,6 +50,10 @@ public struct Hello: Codable, Hashable, Sendable {
     /// LOW has a releases address, so "Check for updates" can run; `false` when the host
     /// leaves it out.
     public var hasReleases: Bool
+    /// How the update put in place before this host started went: sent once, to the
+    /// first client, for the "Updated to LOW X." toast. `nil` otherwise and from older
+    /// hosts.
+    public var update: UpdateOutcome?
 
     public init(
         protocol: Int = protocolVersion, version: String, hasConfig: Bool,
@@ -57,7 +61,7 @@ public struct Hello: Codable, Hashable, Sendable {
         totalRamMb: Int, paths: HostPaths, theme: Theme, showThinking: Bool = false,
         commands: [CommandInfo] = [], keymap: [KeyBinding] = [],
         configProblem: ConfigProblem? = nil, sandbox: SandboxStatus? = nil,
-        hasReleases: Bool = false
+        hasReleases: Bool = false, update: UpdateOutcome? = nil
     ) {
         self.protocol = `protocol`
         self.version = version
@@ -74,6 +78,7 @@ public struct Hello: Codable, Hashable, Sendable {
         self.configProblem = configProblem
         self.sandbox = sandbox
         self.hasReleases = hasReleases
+        self.update = update
     }
 
     enum CodingKeys: String, CodingKey {
@@ -92,6 +97,7 @@ public struct Hello: Codable, Hashable, Sendable {
         case configProblem = "config_problem"
         case sandbox
         case hasReleases = "has_releases"
+        case update
     }
 
     public init(from decoder: any Decoder) throws {
@@ -111,6 +117,7 @@ public struct Hello: Codable, Hashable, Sendable {
         configProblem = try c.decodeIfPresent(ConfigProblem.self, forKey: .configProblem)
         sandbox = try c.decodeIfPresent(SandboxStatus.self, forKey: .sandbox)
         hasReleases = try c.decodeIfPresent(Bool.self, forKey: .hasReleases) ?? false
+        update = try c.decodeIfPresent(UpdateOutcome.self, forKey: .update)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -130,6 +137,7 @@ public struct Hello: Codable, Hashable, Sendable {
         try c.encodeIfPresent(configProblem, forKey: .configProblem)
         try c.encodeIfPresent(sandbox, forKey: .sandbox)
         if hasReleases { try c.encode(true, forKey: .hasReleases) }
+        try c.encodeIfPresent(update, forKey: .update)
     }
 }
 

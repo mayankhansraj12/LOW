@@ -90,6 +90,7 @@ Everything here is yours: LOW reads it, and writes only `config.toml` and
 | `servers/<model>.json` | Each llama-server LOW started: its process id, port and the random key it was given. On macOS and Linux, readable only by you |
 | `logs/server-<model>-<time>.log` | What each llama-server printed. One file per start; LOW never deletes them |
 | `logs/low.log` | LOW's own log, written only when you set `LOW_LOG` (for example `LOW_LOG=debug`) |
+| `update-result.json` | How the last update went (`from`, `to`, and an error if it could not finish), read once by the next LOW to start, which shows "Updated to LOW X." and deletes it ([updates.md](updates.md)) |
 | `app.sock` | Where a running app listens for `low app` and `/app` (macOS and Linux). Windows uses the named pipe `\\.\pipe\low-app-<user>` instead, which is not a file |
 
 On macOS and Linux, session logs, the usage ledgers, `credentials.toml`, attached files,
@@ -108,6 +109,7 @@ Everything here can be deleted at any time; LOW makes it again when it needs it.
 | `mcp/<server>-<hash>.json` | Each MCP server's tool list, so a session can offer its tools without starting it ([mcp.md](mcp.md)) |
 | `preview/` | Links to attached files under their own names, for previewing or opening them |
 | `paste/` | Pictures pasted into the terminal, before they are attached |
+| `update/` | A new LOW being downloaded and checked after you click Update ([updates.md](updates.md)); emptied once it is installed |
 
 ## In the system keychain
 

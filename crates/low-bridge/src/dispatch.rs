@@ -492,6 +492,7 @@ impl Ctx {
             config_problem: self.host.config_problem(),
             sandbox: Some(self.host.sandbox_status()),
             has_releases: self.host.has_releases(),
+            update: self.host.take_update_result(),
         })
     }
 
@@ -1171,7 +1172,9 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::PermissionsAckAllowAll(_)
         | R::PermissionsForgetAcks(_)
         | R::PermissionsAcks(_) => routed(permissions::handle(ctx, &req).await, &req),
-        R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
+        R::AppCheckUpdates(_) | R::AppUpdateRestart(_) => {
+            routed(update::handle(ctx, &req).await, &req)
+        }
         R::AppDiagnostics(_) => routed(diagnostics::handle(ctx, &req).await, &req),
         R::UsageSummary(_)
         | R::UsageRecords(_)

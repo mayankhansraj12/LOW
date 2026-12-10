@@ -101,6 +101,8 @@ import Observation
 
     /// Settings › Keybindings.
     public let keybindings = SettingsKeybindings()
+    /// The in-app update ("Update", "Restart now"): UpdateModel.swift.
+    public let update: UpdateModel
 
     /// The project being renamed, and its new name.
     public var renaming: ProjectID?
@@ -144,6 +146,7 @@ import Observation
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
         self.env = env
+        update = UpdateModel(client: client)
         modelList = ModelChoices.of(env, client: client)
         keybindings.write = { [weak self] action, chords in
             self?.writeKeymap(action, chords)
@@ -268,6 +271,9 @@ import Observation
 
     public func apply(_ event: HostEvent) {
         switch event {
+        case .job(let job) where job.spec == .update:
+            // One update at a time, whichever window started it.
+            update.follow(job)
         case .job(let job):
             if jobs[job.id] != nil {
                 follow(job)
@@ -554,8 +560,6 @@ import Observation
     /// Why "Check now" and "Check for updates" are disabled while LOW has no releases
     /// address, as About's links say.
     public static let updatesReason = "LOW has no public address yet."
-    /// The button of a check that found a newer version.
-    public static let openRelease = "Open the release page"
     /// "Check for updates" can ask the releases page: the host's `Hello.has_releases`
     /// (`false` from a host that leaves it out). Tests may set it.
     public var hasReleases: Bool {
@@ -609,7 +613,7 @@ import Observation
     /// About's "Check for updates" and General's "Check now": one request to the releases
     /// page per click, none while one runs and none without an address.
     public func checkUpdates() async {
-        guard hasReleases, !checkingUpdates else { return }
+        guard hasReleases, !checkingUpdates, !update.phase.isBusy else { return }
         checkingUpdates = true
         defer { checkingUpdates = false }
         do {
@@ -617,30 +621,6 @@ import Observation
         } catch {
             updates = .failed(Self.message(error))
         }
-    }
-
-    /// The line under the button after a check, and the release page to offer when a newer
-    /// version exists. The host's `latest` is the newer of this version and the release's,
-    /// so `latest == current` means nothing newer.
-    public var updatesLine: (text: String, page: URL?)? {
-        if checkingUpdates { return ("Checking…", nil) }
-        switch updates {
-        case nil:
-            return nil
-        case .found(let info):
-            guard let latest = info.latest else { return nil }
-            if latest != info.current {
-                return ("LOW \(latest) is available.", info.url.flatMap(URL.init(string:)))
-            }
-            return ("LOW \(info.current) is the latest version.", nil)
-        case .failed(let message):
-            return ("Could not check: \(message)", nil)
-        }
-    }
-
-    /// "Open the release page".
-    public func openReleasePage() {
-        if let page = updatesLine?.page { env.urls.open(page) }
     }
 
     // MARK: - Diagnostics

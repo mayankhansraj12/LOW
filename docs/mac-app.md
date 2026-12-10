@@ -288,14 +288,32 @@ A click on a sub-agent's line in the chat, **Open transcript** in the tab, `T` o
 double-click on its row opens the sub-agent's whole conversation in a sheet over the window,
 live while it runs ([app.md](app.md#a-sub-agents-conversation)).
 
-## Checking for updates
+## Checking for updates and updating
 
 **Check now** beside "Check for updates" in Settings › General, **Check for updates** in
 Settings › About, or "Check for updates" in the palette asks the releases page once
-([updates.md](updates.md)). It says "LOW 0.1.1 is available." with **Open the release
-page**, "LOW 0.1.0 is the latest version." or "Could not check: …". Download the new disk
-image and drag the new LOW onto the old one in Applications. LOW › About LOW shows the
-version too.
+([updates.md](updates.md)). It says "LOW 0.3.0 is available." with **Update** and
+**What's new** (the release page), "LOW 0.2.1 is the latest version." or "Could not
+check: …". LOW › About LOW shows the version too.
+
+**Update** downloads the release's disk image, checks it against `SHA256SUMS`, and checks
+that the app in it is LOW, is signed, and is the version the release names. When it is
+ready, LOW restarts by itself if no session is working and no message is half-typed;
+otherwise **Restart now** does it, and so does quitting. LOW quits, the new LOW.app takes
+the old one's place, the `low` inside it included, and opens with "Updated to LOW 0.3.0."
+
+- LOW updates itself where it is, so it needs to be able to write to that folder. In
+  `/Applications` an administrator account can; otherwise Settings says why and offers no
+  Update button.
+- It does not update while it runs from the disk image, or from where macOS runs a
+  downloaded app that was never moved (App Translocation): drag LOW to Applications first.
+- macOS may ask you to allow LOW under System Settings › Privacy & Security › App
+  Management. Turn it on and click Try again.
+- A build signed ad hoc may ask again for keychain access after an update
+  ([above](#signed-unsigned-and-what-users-see)).
+
+You can still update by hand: download the new disk image and drag the new LOW onto the
+old one in Applications.
 
 ## `low app` and links
 

@@ -1,14 +1,15 @@
 //! Settings › General (plan-tui-settings 3.1): the terminal's own rows, web search,
-//! attached files, the usage history, the `low` command and updates. The apps' other rows
+//! attached files, the usage history, the `low` command and updates (About's
+//! "Check for updates", `about::update_items`). The apps' other rows
 //! of General are on Desktop app. The pattern for the page lanes: the layout's rows come
 //! from [`rows::row_items`], and the page makes only what is not a row, and the rows it
 //! words its own way.
 
 use super::rows::{self, confirm};
-use super::{Act, Ask, Detail, Does, Input, Item, Kind, Page, Step, TerminalState, layout};
+use super::{Ask, Detail, Input, Item, Kind, Page, Step, TerminalState, layout};
 use crate::app::action::{Effect, TerminalEffect};
 use crate::app::model::AppModel;
-use crate::app::settings::{self, Section, SettingsAction};
+use crate::app::settings::{self, Section};
 use crate::{format, words};
 
 pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
@@ -104,24 +105,7 @@ fn own(m: &AppModel, t: &TerminalState, slot: &str) -> Option<Vec<Item>> {
                 .unwrap_or_default(),
             ..Item::default()
         }]),
-        "app.check_updates" => {
-            let line = settings::updates_line(s);
-            let url = line.as_ref().and_then(|(_, u)| u.clone());
-            Some(vec![Item {
-                id: slot.into(),
-                kind: Kind::Button,
-                label: "Check for updates".into(),
-                value: words::CHECK_NOW.into(),
-                lines: line.map(|(l, _)| l).into_iter().collect(),
-                disabled: settings::updates_reason(s)
-                    .map(|r| words::fill(words::NOT_AVAILABLE, &[("reason", r)])),
-                acts: url
-                    .map(|_| Act::new('o', settings::OPEN_RELEASE, Does::Open))
-                    .into_iter()
-                    .collect(),
-                ..Item::default()
-            }])
-        }
+        "app.check_updates" => Some(super::about::update_items(m, slot, words::CHECK_NOW)),
         _ => None,
     }
 }
@@ -131,15 +115,20 @@ pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
         return rows::row_detail(m, row, item);
     }
     let help = match item.id.as_str() {
-        "app.check_updates" => settings::UPDATES_HELP,
+        "app.check_updates" | "app.check_updates#progress" => settings::UPDATES_HELP,
         "+open-usage" => "Every request's tokens and cost, by day, model and project.",
         _ => "",
+    };
+    let notes = if item.id.starts_with("app.check_updates") {
+        super::about::update_notes(m, item)
+    } else {
+        item.disabled.clone().into_iter().collect()
     };
     Detail {
         title: item.label.clone(),
         help: help.into(),
         acts: item.acts.clone(),
-        notes: item.disabled.clone().into_iter().collect(),
+        notes,
         ..Detail::default()
     }
 }
@@ -167,13 +156,9 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
                 Step::Ask(Ask::Run(Effect::Terminal(TerminalEffect::CleanUp))),
             )
         }
-        ("app.check_updates", Input::Enter) => match &item.disabled {
-            Some(why) => Step::Say(why.clone()),
-            None => Step::settings(SettingsAction::CheckUpdates),
-        },
-        ("app.check_updates", Input::Act('o')) => settings::updates_line(s)
-            .and_then(|(_, url)| url)
-            .map_or(Step::Nothing, |u| Step::Ask(Ask::Open(u))),
+        (id, _) if id.starts_with("app.check_updates") => {
+            super::about::update_input(m, item, input)
+        }
         ("general.low_command", Input::Act('c')) => s
             .facts
             .low_command

@@ -40,6 +40,9 @@ const LOG_LINES: usize = 50;
 /// The toast over a kept draft after a rewind (ui-spec.md 6.10), as the Mac app says it.
 const DRAFT_KEPT: &str = "Your draft was kept";
 const INSERT_OLD_MESSAGE: &str = "Insert the old message";
+/// Why "Restart now" did not restart.
+pub const UNSENT_KEEPS_OPEN: &str =
+    "A message is not sent yet. Send it or clear it, then restart to update.";
 
 /// What session views are created with.
 #[derive(Clone)]
@@ -149,6 +152,8 @@ pub struct Shell {
     /// `ReadAgent`): the session, the sub-agent's call, and its steps (`None`: its log is
     /// gone).
     traces: AgentTraces,
+    /// The update as it was last seen ready, for when a restart to it is declined.
+    ready_update: Option<low_view::app::settings::UpdatePhase>,
 }
 
 /// A finished sub-agent's steps, read from its log: the session, its call and its steps.
@@ -212,6 +217,7 @@ impl Shell {
             acks_forgetting: false,
             terminal_intro: false,
             traces: AgentTraces::default(),
+            ready_update: None,
         }
     }
 
@@ -340,6 +346,7 @@ impl Shell {
     pub fn dispatch(&mut self, action: AppAction) {
         // A draft the user just said something in is a session before anything leaves it.
         self.note_talked();
+        self.note_ready();
         let fx = reduce(&mut self.model, action);
         self.queued.extend(fx);
         self.bus.waker().now();
@@ -356,6 +363,16 @@ impl Shell {
         for (id, facts) in talked {
             let fx = reduce(&mut self.model, AppAction::SessionFacts { id, facts });
             self.queued.extend(fx);
+        }
+    }
+
+    /// Keep the update while it is ready, before an action may move it on.
+    fn note_ready(&mut self) {
+        use low_view::app::settings::UpdatePhase;
+        match &self.model.settings.update {
+            r @ UpdatePhase::Ready { .. } => self.ready_update = Some(r.clone()),
+            UpdatePhase::Restarting => {}
+            _ => self.ready_update = None,
         }
     }
 
@@ -798,6 +815,7 @@ impl Shell {
             )
         );
         self.note_talked();
+        self.note_ready();
         let fx = reduce(&mut self.model, action);
         if settings_written {
             self.config_changed(ctx);
@@ -1145,12 +1163,56 @@ impl Shell {
                     }
                     None
                 }
+                // "Restart now", or the update ready while nothing works: quit so that it
+                // is put in place.
+                Effect::Settings(settings::SettingsEffect::Restart) => {
+                    self.restart_to_update(ctx);
+                    None
+                }
                 e => self.exec.run(e, ctx),
             };
             // Answers known at once (a dialog's choice, a job's id) are reduced before any
             // event that follows from them.
             if let Some(o) = now {
                 self.apply(AppAction::Done(o), ctx);
+            }
+        }
+    }
+
+    /// Whether a composer, of the rich view or the terminal view, holds text not sent.
+    pub fn unsent_text(&self) -> bool {
+        self.views.values().any(|v| {
+            !v.ui.draft().trim().is_empty()
+                || v.term.view().is_some_and(|t| !t.draft().trim().is_empty())
+        })
+    }
+
+    /// `SettingsEffect::Restart`: tell the host to put the update in place once the app
+    /// has quit, and close the window. Text not sent in a composer keeps LOW open: the
+    /// update stays ready (and "Restart now" says so).
+    fn restart_to_update(&mut self, ctx: &egui::Context) {
+        use low_view::app::settings::UpdatePhase;
+        let ready = self.ready_update.clone();
+        let stay = |model: &mut AppModel| {
+            if let Some(r) = ready
+                && matches!(model.settings.update, UpdatePhase::Restarting)
+            {
+                model.settings.update = r;
+            }
+        };
+        if self.unsent_text() {
+            let asked = matches!(self.model.settings.update, UpdatePhase::Restarting);
+            stay(&mut self.model);
+            if asked {
+                self.notice(UNSENT_KEEPS_OPEN, ctx);
+            }
+            return;
+        }
+        match self.exec.host().restart_after_update() {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => {
+                stay(&mut self.model);
+                self.notice(&format!("Could not restart to update: {e}"), ctx);
             }
         }
     }

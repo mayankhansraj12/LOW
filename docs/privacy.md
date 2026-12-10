@@ -15,7 +15,7 @@ LOW keeps on your computer, and how your keys are protected.
 | [ChatGPT sign-in](#chatgpt-sign-in) | `auth.openai.com` | when you sign in or out, and about once an hour while a plan's model is in use |
 | [Model downloads](#model-downloads) | `huggingface.co` and its download servers, or `HF_ENDPOINT` | when you download a model or open one to see its files |
 | [Checking for updates](#updates) | `api.github.com` | only when you click "Check for updates" or "Check now", or run `low update --check` |
-| [Updating](#updates) | `github.com` and GitHub's download servers | only when you run `low update` |
+| [Updating](#updates) | `github.com` and GitHub's download servers | only when you click Update after a check, or run `low update` |
 | [Price check](#price-check) | none in this build | "Check for latest prices" is disabled and makes no request |
 | [Web search](#web-search) | none of LOW's own | the provider searches inside its answer |
 | [`fetch`](#the-fetch-tool) | the page the model names | when the model asks for a page and your permissions allow it |
@@ -23,7 +23,7 @@ LOW keeps on your computer, and how your keys are protected.
 | [Commands and hooks](#commands-and-hooks) | wherever they connect | when a command you allowed, or a hook you added, runs |
 | [Install scripts](#install-scripts) | `raw.githubusercontent.com`, `api.github.com`, `github.com` | when you run them |
 
-Opening a link (a key page, a search result, "Open the release page", ChatGPT's usage
+Opening a link (a key page, a search result, "What's new" after an update check, ChatGPT's usage
 page) hands it to your browser; LOW does not load it.
 
 LOW's own requests honour your proxy settings: `HTTPS_PROXY` and `NO_PROXY`, and the
@@ -145,18 +145,26 @@ sends all of this to a mirror instead.
 
 ## Updates
 
-LOW never checks for updates by itself, and there is no setting to make it.
+LOW never checks for updates by itself, never downloads one by itself, and there is no
+setting to make it.
 
 - **"Check for updates"** (Settings › About, the command palette), **"Check now"**
   (Settings › General) and **`low update --check`** send one request:
   `GET https://api.github.com/repos/mayankhansraj12/LOW/releases/latest`, with
   `User-Agent: low` (no version, no system) and nothing else about your computer. It
   follows no redirect and downloads nothing ([updates.md](updates.md)).
-- **`low update`** makes the same request, then downloads the release's `SHA256SUMS` and
-  archive from `https://github.com/mayankhansraj12/LOW/releases/download/<tag>/`, which
-  GitHub serves from its download servers ([install.md](install.md#updating)).
+- **Update**, which appears only after a check finds a newer LOW, and **`low update`**
+  (after the same request) download the release's `SHA256SUMS` and the one file for this installation from
+  `https://github.com/mayankhansraj12/LOW/releases/download/<tag>/`, which GitHub serves
+  from its download servers, with `User-Agent: low`. The file's name says which system you
+  have (macOS, Windows or Linux, and the processor), as any download from the release page
+  would; nothing else is sent ([updates.md](updates.md#updating)).
 
-`LOW_API_BASE` and `LOW_RELEASES_BASE` point both at a mirror.
+Restarting into the update, and the "Updated to LOW X." that follows, happen on your
+computer only.
+
+`LOW_API_BASE` and `LOW_RELEASES_BASE` point all of these at a mirror, in the apps as in
+the terminal.
 
 ## Price check
 

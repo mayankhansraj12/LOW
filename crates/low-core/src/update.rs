@@ -7,6 +7,37 @@
 //! OS, no cookies, no key. The caller's client follows no redirect and gives up after 10 s
 //! ([`crate::host::Host::check_updates`]). It reads the release's `tag_name` and
 //! `html_url`.
+//!
+//! Updating (docs/updates.md) happens in two steps so that nothing of the installation
+//! changes while LOW runs: [`stage`] downloads the release's file for this installation,
+//! checks it against `SHA256SUMS` and gets the new version ready beside the old one; then
+//! [`at_exit`], LOW's last step before it exits, puts it in place ([`apply`]) and, when a
+//! restart was asked, opens the new LOW. `low update` does both back to back. [`how`]
+//! says whether LOW can update this installation itself at all.
+
+mod apply;
+pub mod archive;
+pub mod asset;
+mod exit;
+pub mod fetch;
+pub mod install;
+#[cfg(target_os = "macos")]
+mod mac;
+pub mod source;
+mod stage;
+#[cfg(test)]
+mod stage_tests;
+pub mod tools;
+
+pub use apply::apply;
+pub use asset::target;
+pub use exit::{
+    AtExit, Finished, Frontend, RESULT_FILE, State, at_exit, set_frontend, take_result, tidy,
+    wait_for_restart,
+};
+pub use install::{Install, how};
+pub use source::{RELEASES_BASE, Source};
+pub use stage::{Progress, Release, StageError, Staged, stage};
 
 use low_types::UpdateInfo;
 use std::cmp::Ordering;
@@ -50,7 +81,30 @@ pub async fn check_against(
     api: Option<&str>,
     current: &str,
 ) -> Result<UpdateInfo, UpdateError> {
-    let api = api.ok_or(UpdateError::NoAddress)?;
+    Ok(latest(client, api, current).await?.info)
+}
+
+/// What a check found: the answer for the apps, and the release's tag (`v0.2.1`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    pub info: UpdateInfo,
+    pub tag: String,
+}
+
+/// [`check_against`], keeping the release's tag, which its files are downloaded by.
+pub async fn latest(
+    client: &reqwest::Client,
+    api: Option<&str>,
+    current: &str,
+) -> Result<Checked, UpdateError> {
+    let api = api
+        .filter(|a| !a.trim().is_empty())
+        .ok_or(UpdateError::NoAddress)?;
+    if !source::allowed(api) {
+        return Err(UpdateError::Http(
+            "LOW asks for releases only over https".into(),
+        ));
+    }
     let url = format!("{}/latest", api.trim_end_matches('/'));
     let resp = client
         .get(&url)
@@ -74,7 +128,14 @@ pub async fn check_against(
     let body: serde_json::Value = resp.json().await.map_err(|_| {
         UpdateError::Format("the releases page did not answer with a release".into())
     })?;
-    release_info(&body, current)
+    let info = release_info(&body, current)?;
+    let tag = body
+        .get("tag_name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Ok(Checked { info, tag })
 }
 
 /// What a release (`tag_name`, `html_url`) means for a LOW at `current`.
@@ -100,7 +161,13 @@ pub fn release_info(body: &serde_json::Value, current: &str) -> Result<UpdateInf
         current: current.to_string(),
         latest: Some(latest),
         url: Some(page.to_string()),
+        install: None,
     })
+}
+
+/// Whether `v` reads as a version (`0.2.1`, `v1.0`).
+pub fn is_version(v: &str) -> bool {
+    numbers(v).is_some()
 }
 
 /// `v0.2.1` → `0.2.1`; `None` when it does not start with a number.

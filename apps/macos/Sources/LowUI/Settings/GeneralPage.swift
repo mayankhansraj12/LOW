@@ -149,27 +149,79 @@ private struct UpdatesRow: View {
     }
 }
 
-/// What the last check for updates found (General and About), with "Open the release page"
-/// when a newer version exists.
+/// What the last check for updates found and where the update is (General and About):
+/// "Update", the download's progress with "Cancel", "Restart now", "Try again", the command
+/// to copy when something else updates LOW, and "What's new" last: the only place the app
+/// offers the release page.
 struct UpdateResult: View {
     let model: SettingsModel
     @Environment(\.look) private var look
 
     var body: some View {
-        if let line = model.updatesLine {
-            HStack(spacing: Tokens.Space.sp8) {
-                Text(line.text)
-                    .lowFont(.ui)
-                    .foregroundStyle(look.color(.textMuted))
-                    .fixedSize(horizontal: false, vertical: true)
-                if line.page != nil {
-                    LowButton(SettingsModel.openRelease, variant: .ghost, icon: .external) {
-                        model.openReleasePage()
+        if let view = model.updatesView {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        if view.progress && view.fraction == nil { Spinner(.row) }
+                        Text(view.line)
+                            .lowFont(.ui)
+                            .foregroundStyle(look.color(.textMuted))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let detail = view.detail {
+                        Text(detail)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.textMuted))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if let fraction = view.fraction {
+                    ProgressBar(view.line, value: fraction).frame(maxWidth: 320)
+                }
+                if let command = view.command {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        Text(command)
+                            .lowFont(.codeSmall)
+                            .foregroundStyle(look.color(.text))
+                            .textSelection(.enabled)
+                        LowButton("Copy", variant: .ghost, icon: .copy) {
+                            model.copyUpdateCommand()
+                        }
+                        .fixedSize()
+                    }
+                }
+                buttons(view)
             }
             .padding(.horizontal, Tokens.Space.sp12)
             .padding(.bottom, Tokens.Space.sp8)
+        }
+    }
+
+    @ViewBuilder private func buttons(_ view: UpdatesView) -> some View {
+        if view.primary != nil || view.cancel || view.whatsNew != nil {
+            HStack(spacing: Tokens.Space.sp8) {
+                if let primary = view.primary {
+                    LowButton(
+                        primary.label, variant: primary == .tryAgain ? .secondary : .primary,
+                        isLoading: view.busy
+                    ) {
+                        Task { await model.performUpdate(primary) }
+                    }
+                    .fixedSize()
+                    .disabled(view.busy)
+                }
+                if view.cancel {
+                    LowButton("Cancel") { Task { await model.cancelUpdate() } }
+                        .fixedSize()
+                }
+                if view.whatsNew != nil {
+                    // A small text link, last.
+                    Button(SettingsModel.whatsNew) { model.openWhatsNew() }
+                        .buttonStyle(.link)
+                        .lowFont(.small)
+                        .help(view.whatsNew?.absoluteString ?? "")
+                }
+            }
         }
     }
 }

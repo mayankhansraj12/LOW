@@ -416,6 +416,17 @@ extension LowClient {
         try await call(RPC.AppCheckUpdates.self)
     }
 
+    /// "Restart now": the update a finished `update` job got ready is put in place once the
+    /// app quits, and LOW opens again. `bad_params` while no update is ready.
+    public func updateRestart() async throws {
+        _ = try await call(RPC.AppUpdateRestart.self)
+    }
+
+    /// Start getting the latest LOW ready (an `update` job).
+    public func startUpdate() async throws -> Job {
+        try await startJob(.update)
+    }
+
     /// What `low doctor` prints, for "Copy diagnostics" (up to 90 s). `unsupported` from an
     /// older host.
     public func diagnostics() async throws -> String {
