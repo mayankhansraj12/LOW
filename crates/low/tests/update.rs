@@ -262,8 +262,14 @@ fn low_update_replaces_itself_with_the_release() {
     let said = String::from_utf8_lossy(&out.stdout);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}{err}");
+    // The path as `low` resolved it: Windows' temporary folder may be named the short way
+    // (`RUNNER~1`) in `exe` and the long way in what `low` prints.
+    let installed = said
+        .lines()
+        .find_map(|l| l.strip_prefix("LOW 99.0.0 is installed: "))
+        .unwrap_or_else(|| panic!("{said}"));
     assert!(
-        said.contains(&format!("LOW 99.0.0 is installed: {}", exe.display())),
+        Path::new(installed.trim()).ends_with(Path::new("bin").join(exe.file_name().unwrap())),
         "{said}"
     );
     assert!(
