@@ -348,7 +348,7 @@ public enum ComposerFiles {
     static let providers: [String: String] = [
         "anthropic": "Anthropic", "openai": "OpenAI", "chatgpt": "OpenAI", "google": "Google",
         "gemini": "Google", "mistral": "Mistral", "openrouter": "OpenRouter", "xai": "xAI",
-        "deepseek": "DeepSeek", "groq": "Groq", "ollama": "Ollama",
+        "deepseek": "DeepSeek", "groq": "Groq", "ollama": "Ollama", "venice": "Venice",
     ]
 
     /// The provider a model's files would go to: "OpenAI"; `nil` for this computer.

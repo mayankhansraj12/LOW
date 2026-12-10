@@ -116,7 +116,7 @@ When keys are kept in the keychain (the default), LOW files each one under the s
 
 | Account | What it is |
 |---|---|
-| a provider's id (`anthropic`, `openai`, `openrouter`, `lab`, …) | that provider's API key |
+| a provider's id (`anthropic`, `openai`, `openrouter`, `venice`, `lab`, …) | that provider's API key |
 | `mcp.<server>` | an MCP server's key |
 | `<provider>#oauth@<tag>` | a ChatGPT sign-in: tokens, the account's id and email, the scopes granted |
 | `low#host-key@<tag>` | the private key behind `auth/host-id` |

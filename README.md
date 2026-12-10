@@ -279,6 +279,7 @@ desktop app. Project instructions go in `LOW.md` (or `AGENTS.md`) at the project
 | **OpenAI** | API key: `OPENAI_API_KEY` or `low auth set openai` | `openai/<model>` |
 | **Your ChatGPT plan** | Sign in with ChatGPT: `low auth login chatgpt`, or **Continue with ChatGPT** in the app | `chatgpt/<model>` |
 | **OpenRouter** | API key: `OPENROUTER_API_KEY` or `low auth set openrouter` | `openrouter/<vendor>/<model>` |
+| **Venice** | API key: `VENICE_API_KEY` or `low auth set venice` | `venice/<model>` |
 | **Ollama** | Nothing, when it runs on `127.0.0.1:11434` | `ollama/qwen3:8b` |
 | **Any OpenAI-compatible server** (LM Studio, vLLM, a remote llama-server) | A `[providers.<id>]` table, with an optional key | `lab/my-model` |
 

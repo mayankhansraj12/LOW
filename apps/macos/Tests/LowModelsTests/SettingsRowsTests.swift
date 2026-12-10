@@ -289,7 +289,10 @@ struct SettingsRowsTests {
         #expect(model.string("permissions.default_mode") == "ask")
         #expect(model.list("permissions.allow") == ["read", "bash(cargo test*)"])
         #expect(model.int("context.warn_pct") == 70)
-        #expect(model.keys.map(\.provider) == ["anthropic", "openai", "openrouter", "work-proxy"])
+        #expect(
+            model.keys.map(\.provider) == [
+                "anthropic", "openai", "openrouter", "venice", "work-proxy",
+            ])
         #expect(model.themeNames == ["low-dark", "low-light", "high-contrast", "mono", "sunset"])
         #expect(model.themes.count == 5)
         #expect(model.projects.map(\.name) == ["parsekit", "notes"])

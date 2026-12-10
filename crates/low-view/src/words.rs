@@ -108,6 +108,7 @@ words! { SHARED:
     TILE_ANTHROPIC = "Anthropic key";
     TILE_OPENAI = "OpenAI key";
     TILE_OPENROUTER = "OpenRouter";
+    TILE_VENICE = "Venice";
     TILE_SERVER = "A server I run";
     SERVER_NAME = "Name";
     SERVER_NAME_PLACEHOLDER = "lab";

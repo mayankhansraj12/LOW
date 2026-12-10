@@ -238,6 +238,7 @@ async fn keys_status_says_where_each_key_comes_from() {
             "anthropic",
             "openai",
             "openrouter",
+            "venice",
             "chain",
             "files",
             "lab",

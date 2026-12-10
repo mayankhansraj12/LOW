@@ -19,6 +19,7 @@ pub fn default_env_var(kind: ProviderType, provider_id: &str) -> Option<String> 
         ProviderType::Anthropic => "ANTHROPIC_API_KEY",
         ProviderType::Openai => "OPENAI_API_KEY",
         ProviderType::Openrouter => "OPENROUTER_API_KEY",
+        ProviderType::Venice => "VENICE_API_KEY",
         // ChatGPT signs in; it takes no API key.
         ProviderType::LlamaServer | ProviderType::Ollama | ProviderType::Chatgpt => return None,
         ProviderType::OpenaiCompatible => {
@@ -40,6 +41,7 @@ pub fn builtin_kind(provider_id: &str) -> Option<ProviderType> {
         "anthropic" => ProviderType::Anthropic,
         "openai" => ProviderType::Openai,
         "openrouter" => ProviderType::Openrouter,
+        "venice" => ProviderType::Venice,
         "ollama" => ProviderType::Ollama,
         "chatgpt" => ProviderType::Chatgpt,
         _ => return None,

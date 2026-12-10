@@ -49,10 +49,11 @@ pub const ADD_ACCOUNT_HELP: &str = "A name for the account in config.toml, such 
 pub const SAVE_AND_SIGN_IN: &str = "Save and sign in";
 
 /// Provider ids a new account cannot take, besides those in `[providers]`.
-pub const BUILT_IN: [&str; 7] = [
+pub const BUILT_IN: [&str; 8] = [
     "anthropic",
     "openai",
     "openrouter",
+    "venice",
     "ollama",
     "local",
     "claude",

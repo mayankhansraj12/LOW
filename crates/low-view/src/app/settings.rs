@@ -1990,6 +1990,7 @@ pub fn provider_name(id: &str) -> String {
         "anthropic" => "Anthropic".into(),
         "openai" => "OpenAI".into(),
         "openrouter" => "OpenRouter".into(),
+        "venice" => "Venice".into(),
         "ollama" => "Ollama".into(),
         other => other.into(),
     }
@@ -2128,7 +2129,14 @@ pub fn row_note(row: &Row) -> (Option<&'static str>, Option<&'static str>) {
 
 /// The provider ids whose type is their id: a `[providers.<id>]` table for one of them
 /// can be started with `type = "<id>"`.
-pub const BUILT_IN_TYPES: [&str; 5] = ["anthropic", "openai", "openrouter", "chatgpt", "ollama"];
+pub const BUILT_IN_TYPES: [&str; 6] = [
+    "anthropic",
+    "openai",
+    "openrouter",
+    "venice",
+    "chatgpt",
+    "ollama",
+];
 
 /// A provider's state line before any test (plan-frontier 5.4).
 pub const NEVER_TESTED: &str = "Never tested";

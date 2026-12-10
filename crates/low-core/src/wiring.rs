@@ -301,6 +301,7 @@ pub async fn resolve_in(
             ProviderType::Ollama => Dialect::Ollama,
             ProviderType::Openai => Dialect::OpenAi,
             ProviderType::Openrouter => Dialect::OpenRouter,
+            ProviderType::Venice => Dialect::Venice,
             ProviderType::OpenaiCompatible => Dialect::Generic,
             ProviderType::Anthropic => {
                 return anthropic_target(
@@ -337,11 +338,11 @@ pub async fn resolve_in(
     }
 
     match r.provider.as_str() {
-        "openai" | "openrouter" => {
-            let (kind, dialect) = if r.provider == "openai" {
-                (ProviderType::Openai, Dialect::OpenAi)
-            } else {
-                (ProviderType::Openrouter, Dialect::OpenRouter)
+        "openai" | "openrouter" | "venice" => {
+            let (kind, dialect) = match r.provider.as_str() {
+                "openai" => (ProviderType::Openai, Dialect::OpenAi),
+                "openrouter" => (ProviderType::Openrouter, Dialect::OpenRouter),
+                _ => (ProviderType::Venice, Dialect::Venice),
             };
             let Some((key, _)) = keys.lookup(&r.provider, kind, None) else {
                 bail!(
@@ -409,6 +410,7 @@ fn default_url(d: Dialect) -> &'static str {
         Dialect::Ollama => "http://127.0.0.1:11434/v1",
         Dialect::OpenAi => "https://api.openai.com/v1",
         Dialect::OpenRouter => "https://openrouter.ai/api/v1",
+        Dialect::Venice => "https://api.venice.ai/api/v1",
     }
 }
 
@@ -463,6 +465,7 @@ pub fn place(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> Option<low_t
             ProviderType::Anthropic
             | ProviderType::Openai
             | ProviderType::Openrouter
+            | ProviderType::Venice
             | ProviderType::Chatgpt => Cloud,
             ProviderType::OpenaiCompatible | ProviderType::LlamaServer | ProviderType::Ollama => {
                 Server
@@ -472,7 +475,11 @@ pub fn place(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> Option<low_t
     Some(match kind {
         ProviderKind::LlamaServer if model.provider == "local" => Local,
         ProviderKind::LlamaServer | ProviderKind::Ollama => Server,
-        ProviderKind::OpenAiCompat if model.provider == "openrouter" => Cloud,
+        ProviderKind::OpenAiCompat
+            if matches!(model.provider.as_str(), "openrouter" | "venice") =>
+        {
+            Cloud
+        }
         ProviderKind::OpenAiCompat => Server,
         ProviderKind::Anthropic | ProviderKind::OpenAi | ProviderKind::OpenAiResponses => Cloud,
         ProviderKind::Mock => return None,

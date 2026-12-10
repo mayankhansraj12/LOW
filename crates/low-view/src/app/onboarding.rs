@@ -87,7 +87,7 @@ impl Source {
     pub fn about(self) -> &'static str {
         match self {
             Self::Local => "Private, free, slower",
-            Self::Cloud => "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter",
+            Self::Cloud => "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter, Venice",
             Self::Server => "Ollama, LM Studio, llama-server",
         }
     }
@@ -101,14 +101,16 @@ pub enum CloudProvider {
     Anthropic,
     OpenAi,
     OpenRouter,
+    Venice,
 }
 
 impl CloudProvider {
-    pub const ALL: [CloudProvider; 4] = [
+    pub const ALL: [CloudProvider; 5] = [
         Self::ChatGpt,
         Self::Anthropic,
         Self::OpenAi,
         Self::OpenRouter,
+        Self::Venice,
     ];
 
     /// The provider id in config.toml and the credentials file.
@@ -118,6 +120,7 @@ impl CloudProvider {
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
             Self::OpenRouter => "openrouter",
+            Self::Venice => "venice",
         }
     }
 
@@ -127,6 +130,7 @@ impl CloudProvider {
             Self::Anthropic => "Anthropic",
             Self::OpenAi => "OpenAI",
             Self::OpenRouter => "OpenRouter",
+            Self::Venice => "Venice",
         }
     }
 
@@ -137,6 +141,7 @@ impl CloudProvider {
             Self::Anthropic => "Claude models",
             Self::OpenAi => "GPT models",
             Self::OpenRouter => "Models from many vendors with one key",
+            Self::Venice => "Private, open models with one key",
         }
     }
 
@@ -147,6 +152,7 @@ impl CloudProvider {
             Self::Anthropic => "https://console.anthropic.com/settings/keys",
             Self::OpenAi => "https://platform.openai.com/api-keys",
             Self::OpenRouter => "https://openrouter.ai/settings/keys",
+            Self::Venice => "https://venice.ai/settings/api",
         }
     }
 
@@ -864,11 +870,12 @@ impl Default for ServerForm {
 }
 
 /// Built-in provider ids a server cannot be saved under.
-const RESERVED: [&str; 6] = [
+const RESERVED: [&str; 7] = [
     "local",
     "anthropic",
     "openai",
     "openrouter",
+    "venice",
     "ollama",
     "claude",
 ];
@@ -3209,7 +3216,7 @@ mod tests {
         assert_eq!(CloudProvider::ALL[0], CloudProvider::ChatGpt);
         assert_eq!(
             Source::Cloud.about(),
-            "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter"
+            "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter, Venice"
         );
         let mut m = AppModel::new(false);
         ob(&mut m, OnboardingAction::Start);

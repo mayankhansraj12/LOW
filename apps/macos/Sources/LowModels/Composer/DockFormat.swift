@@ -295,7 +295,7 @@ public struct PlanShelf: Hashable, Sendable {
 public enum ModelPlace: Hashable, Sendable, CaseIterable {
     /// LOW runs it with llama-server (`local/...`).
     case computer
-    /// A provider's service (`anthropic`, `openai`, `openrouter`).
+    /// A provider's service (`anthropic`, `openai`, `openrouter`, `venice`).
     case cloud
     /// A server of the user's own (`ollama`, a `[providers.<id>]` section).
     case server
@@ -306,7 +306,7 @@ public enum ModelPlace: Hashable, Sendable, CaseIterable {
         let provider = ModelRef(model)?.provider ?? model
         switch provider {
         case "local": return .computer
-        case "anthropic", "openai", "openrouter": return .cloud
+        case "anthropic", "openai", "openrouter", "venice": return .cloud
         default: return .server
         }
     }

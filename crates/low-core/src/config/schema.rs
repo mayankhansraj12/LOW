@@ -491,6 +491,9 @@ pub enum ProviderType {
     Ollama,
     Openai,
     Openrouter,
+    /// Venice AI (`https://api.venice.ai/api/v1`), OpenAI-compatible with its own
+    /// `venice_parameters`.
+    Venice,
     Anthropic,
     /// A ChatGPT plan, used after `low auth login chatgpt`. Its `base_url`, `headers` and
     /// `api_key_env` are ignored, so the sign-in's token only ever goes to OpenAI; `models`

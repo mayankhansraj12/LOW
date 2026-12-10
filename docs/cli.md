@@ -187,7 +187,7 @@ low setup
 ```
 
 Asks where models run and writes `config.toml`: a local model on this computer (with
-llama.cpp), your ChatGPT plan, Anthropic, OpenAI, OpenRouter, Ollama running on this
+llama.cpp), your ChatGPT plan, Anthropic, OpenAI, OpenRouter, Venice, Ollama running on this
 computer, or another OpenAI-compatible server. It saves the key or signs you in, sets
 `default_model`, and, when it finds the LOW app (around or beside `low`, or on your
 `PATH`), asks which interface plain `low` opens. Run it again at any time; it shows the current default model first.
@@ -209,7 +209,7 @@ Keys and sign-ins are kept out of `config.toml`: in the OS keychain, or in
 | `low auth login [PROVIDER]` | Signs in with ChatGPT in the browser, so requests use your ChatGPT plan. `PROVIDER` defaults to `chatgpt`. |
 | `low auth logout [PROVIDER]` | Revokes LOW's ChatGPT tokens at OpenAI and forgets them here. `PROVIDER` defaults to `chatgpt`. |
 
-`PROVIDER` is a provider id: `anthropic`, `openai`, `openrouter`, or a `[providers.<id>]`
+`PROVIDER` is a provider id: `anthropic`, `openai`, `openrouter`, `venice`, or a `[providers.<id>]`
 of yours. `set` and `rm` refuse a sign-in provider, and `login` and `logout` refuse one
 that takes a key; each says which command to use instead.
 
@@ -219,7 +219,7 @@ printf '%s\n' "$OPENAI_KEY" | low auth set openai
 low auth status
 ```
 
-`low auth status` lists `anthropic`, `openai`, `openrouter` and your configured providers
+`low auth status` lists `anthropic`, `openai`, `openrouter`, `venice` and your configured providers
 ("key from $ANTHROPIC_API_KEY", "key from credentials.toml", "no key (set
 OPENROUTER_API_KEY or run `low auth set openrouter`)"), then each ChatGPT sign-in
 ("signed in as you@example.com · ChatGPT plan", "sign-in expired …", "not signed in …").
@@ -586,7 +586,7 @@ The desktop app. Started from the desktop it takes no arguments. From a terminal
 
 | Variable | What it does |
 |---|---|
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | The key for that provider. A key in the environment wins over a saved one. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `VENICE_API_KEY` | The key for that provider. A key in the environment wins over a saved one. |
 | `GROQ_API_KEY`, `TOGETHER_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY` | The key for an `openai-compatible` provider named `groq`, `together`, `deepseek` or `mistral` |
 | the provider's `api_key_env` | The key for a provider of yours that names a variable ([config.md](config.md)) |
 | the one `--api-key-env` names | The key for `--base-url` |

@@ -748,7 +748,7 @@ where).
 
 **`keys.status`** `{}` → `{"keys":[KeyStatus]}`: where each provider's API key comes
 from, never the key itself: the built-in providers that take a key (`anthropic`,
-`openai`, `openrouter`), then those in `[providers]` (all but Ollama's, which take none,
+`openai`, `openrouter`, `venice`), then those in `[providers]` (all but Ollama's, which take none,
 and ChatGPT's, which sign in), then any other with a key in `credentials.toml`. Then the
 providers that sign in, with `account`: the built-in `chatgpt` once someone has signed in
 to it (its registration is kept after sign-out), then every `[providers]` entry of type
@@ -1631,7 +1631,7 @@ names its kind in `kind`:
 |---|---|---|
 | `pull` | `spec`, `file`? | Download a GGUF model and add it to config.toml. `spec`: a catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co link. `file`: one of the repo's files (name, path or quantisation); left out: the one that fits this machine. |
 | `validate_key` | `provider`, `key`? | Ask a provider whether an API key works, without spending tokens. The client sends `key`; specs from the host never include it. |
-| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
+| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `venice`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
 | `sign_in` | `provider`, `consent`?, `fresh`? | Sign in to a provider that signs in (`chatgpt`, or a `[providers]` entry of that type) in the system browser. `consent` (bool, left out when false): ask for ChatGPT plan use again. `fresh` (bool, left out when false): register LOW again instead of reusing the saved registration. No secret travels in either direction. |
 | `sign_out` | `provider` | Revoke the provider's tokens, then forget them. The registration is kept for the next sign-in. |
 | `bench` | `model` | Measure a local model's prompt-reading and generation speeds (`model`: its id in config.toml) with llama-server's own timings for a fixed prompt, twice, and write them to its `[[local.models]]` entry as `read_tps` and `gen_tps`. It waits for the model like a session's turn, and starts its server when it is not running. |
@@ -1726,7 +1726,7 @@ read_tps?}`.
 | `id` | string | The model to choose, `provider/model`: `local/granite-4.2-3b`, `chatgpt/gpt-6.2-sol`, `anthropic/claude-opus-5-5`. What `session.open` and `Op` `set_model` take. |
 | `name` | string | A display name when one is known (`GPT-6.2 Sol`), otherwise the model's id. |
 | `provider` | string | The provider id: `local`, `chatgpt` (or another ChatGPT slot), `anthropic`, or one from `[providers]`. |
-| `group` | string | The heading it is listed under: `Local models`, `ChatGPT plan · ada@example.com`, `Anthropic`, `OpenAI`, `OpenRouter`, or a `[providers]` id. Rows of a group come together. |
+| `group` | string | The heading it is listed under: `Local models`, `ChatGPT plan · ada@example.com`, `Anthropic`, `OpenAI`, `OpenRouter`, `Venice`, or a `[providers]` id. Rows of a group come together. |
 | `source` | `local`, `chatgpt_plan`, `api_key`, `server` | A local model in config.toml; a signed-in ChatGPT account's plan; a cloud provider with an API key; a server config.toml names (OpenAI-compatible, llama-server, Ollama). |
 | `state` | `LocalState`? | A local model's server now (section 13). |
 | `fit` | `Fit`? | A local model: whether it fits, as last planned from its header. |

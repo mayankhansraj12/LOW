@@ -135,6 +135,7 @@ public struct SettingsProvider: Identifiable, Hashable, Sendable {
         case "anthropic": "Anthropic"
         case "openai": "OpenAI"
         case "openrouter": "OpenRouter"
+        case "venice": "Venice"
         case "ollama": "Ollama"
         case "chatgpt": "ChatGPT"
         default: id

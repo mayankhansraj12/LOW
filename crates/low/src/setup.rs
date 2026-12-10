@@ -443,6 +443,26 @@ async fn setup_openrouter(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Optio
     Ok(pick_id("model", &ids)?.map(|m| format!("openrouter/{m}")))
 }
 
+async fn setup_venice(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Option<String>> {
+    if ensure_key(
+        paths,
+        "venice",
+        ProviderType::Venice,
+        "https://venice.ai/settings/api",
+    )?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    let ids: Vec<String> = logic::venice_models(&ep.venice)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    Ok(pick_id("model", &ids)?.map(|m| format!("venice/{m}")))
+}
+
 async fn setup_ollama(ep: &Endpoints) -> anyhow::Result<Option<String>> {
     let Ok(ids) = logic::ollama_models(&ep.ollama).await else {
         println!("\nOllama is not answering on 127.0.0.1:11434.");
@@ -511,6 +531,7 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
         "Anthropic Claude (API key)",
         "OpenAI (API key)",
         "OpenRouter (API key; many models)",
+        "Venice (API key; private, open models)",
         "Ollama, running on this computer",
         "Another OpenAI-compatible server (LM Studio, vLLM, llama-server...)",
     ]
@@ -522,7 +543,8 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
         2 => setup_anthropic(paths, &ep).await?,
         3 => setup_openai(paths, &ep).await?,
         4 => setup_openrouter(paths, &ep).await?,
-        5 => setup_ollama(&ep).await?,
+        5 => setup_venice(paths, &ep).await?,
+        6 => setup_ollama(&ep).await?,
         _ => setup_custom(paths).await?,
     };
     let Some(model) = model else {

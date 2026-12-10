@@ -285,6 +285,7 @@ pub fn type_name(ty: ProviderType) -> &'static str {
         ProviderType::Ollama => "ollama",
         ProviderType::Openai => "openai",
         ProviderType::Openrouter => "openrouter",
+        ProviderType::Venice => "venice",
         ProviderType::Anthropic => "anthropic",
         ProviderType::Chatgpt => "chatgpt",
     }

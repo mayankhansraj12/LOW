@@ -1030,7 +1030,7 @@ fn the_chatgpt_plan_signs_in_in_the_browser_and_can_be_cancelled() {
             .accesskit_node()
             .description()
             .as_deref(),
-        Some("ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter")
+        Some("ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter, Venice")
     );
     click_radio(&mut h, "Cloud API key");
     assert!(checked(&h, Role::RadioButton, "ChatGPT plan"));

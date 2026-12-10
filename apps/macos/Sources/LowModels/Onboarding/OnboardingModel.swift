@@ -59,7 +59,7 @@ import Observation
         public var detail: String {
             switch self {
             case .local: "Private, free, slower"
-            case .cloud: "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter"
+            case .cloud: "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter, Venice"
             case .server: "Ollama, LM Studio, llama-server"
             }
         }

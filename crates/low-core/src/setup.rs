@@ -27,6 +27,8 @@ pub struct Endpoints {
     pub openai: String,
     /// OpenRouter's API base, ending in `/api/v1`.
     pub openrouter: String,
+    /// Venice's API base, ending in `/api/v1`.
+    pub venice: String,
     /// Ollama's root (its own API is under `/api`).
     pub ollama: String,
     /// Sign in with ChatGPT, and the API its plan route uses.
@@ -39,6 +41,7 @@ impl Default for Endpoints {
             anthropic: "https://api.anthropic.com".into(),
             openai: "https://api.openai.com/v1".into(),
             openrouter: "https://openrouter.ai/api/v1".into(),
+            venice: "https://api.venice.ai/api/v1".into(),
             ollama: "http://127.0.0.1:11434".into(),
             chatgpt: AuthEndpoints::default(),
         }
@@ -46,13 +49,15 @@ impl Default for Endpoints {
 }
 
 impl Endpoints {
-    /// Every provider on one server, each under its usual path (for tests).
+    /// Every provider on one server, each under its usual path (for tests); Venice, whose
+    /// path is OpenRouter's, under `/venice`.
     pub fn all_at(root: &str) -> Self {
         let r = root.trim_end_matches('/');
         Self {
             anthropic: r.to_string(),
             openai: format!("{r}/v1"),
             openrouter: format!("{r}/api/v1"),
+            venice: format!("{r}/venice/api/v1"),
             ollama: r.to_string(),
             chatgpt: AuthEndpoints::all_at(r),
         }
@@ -219,6 +224,54 @@ pub async fn openrouter_models(base: &str) -> Result<Vec<String>, FetchError> {
 /// Check an OpenRouter key with its free key-information endpoint.
 pub async fn openrouter_key(base: &str, key: &str) -> Result<(), FetchError> {
     let url = format!("{}/key", trimmed(base));
+    get_json(&url, &bearer(key)).await.map(|_| ())
+}
+
+/// The Venice models an agent can use: the text models that call tools (`model_spec.
+/// capabilities.supportsFunctionCalling`), less those Venice is retiring, sorted, each with
+/// its name. The list is public, so it says nothing about a key.
+pub async fn venice_models(base: &str) -> Result<Vec<(String, Option<String>)>, FetchError> {
+    let url = format!("{}/models", trimmed(base));
+    get_json(&url, &[]).await.map(|v| venice_tool_models(&v))
+}
+
+/// The tool-calling models of a Venice `GET /models` answer (see [`venice_models`]).
+pub fn venice_tool_models(v: &serde_json::Value) -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|a| {
+            a.iter()
+                .filter(|m| {
+                    m.pointer("/model_spec/capabilities/supportsFunctionCalling")
+                        .and_then(|b| b.as_bool())
+                        == Some(true)
+                        && m.pointer("/model_spec/deprecation").is_none()
+                        && m.pointer("/model_spec/offline").and_then(|b| b.as_bool()) != Some(true)
+                        && m.get("type")
+                            .and_then(|t| t.as_str())
+                            .is_none_or(|t| t == "text")
+                })
+                .filter_map(|m| {
+                    let id = m.get("id")?.as_str()?.to_string();
+                    let name = m
+                        .pointer("/model_spec/name")
+                        .and_then(|n| n.as_str())
+                        .filter(|n| !n.is_empty() && *n != id)
+                        .map(str::to_string);
+                    Some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// Check a Venice key with its free rate-limits endpoint (the model list answers without
+/// one).
+pub async fn venice_key(base: &str, key: &str) -> Result<(), FetchError> {
+    let url = format!("{}/api_keys/rate_limits", trimmed(base));
     get_json(&url, &bearer(key)).await.map(|_| ())
 }
 
@@ -391,6 +444,9 @@ pub async fn check_key(
         ProviderType::Openrouter => openrouter_key(base_or(pc, &ep.openrouter), key)
             .await
             .map(|_| Vec::new()),
+        ProviderType::Venice => venice_key(base_or(pc, &ep.venice), key)
+            .await
+            .map(|_| Vec::new()),
         ProviderType::OpenaiCompatible | ProviderType::LlamaServer => {
             let base = base_or(pc, DEFAULT_SERVER);
             let mut headers = configured_headers(pc);
@@ -547,6 +603,21 @@ pub async fn list_models(
                 .await
                 .map_err(|e| format!("{provider}: {e}"))?;
             Ok(plain_list(provider, None, ids))
+        }
+        ProviderType::Venice => {
+            let models = venice_models(base_or(pc, &ep.venice))
+                .await
+                .map_err(|e| format!("{provider}: {e}"))?;
+            let mut list = plain_list(provider, None, Vec::new());
+            list.models = models
+                .into_iter()
+                .map(|(id, name)| ListedModel {
+                    id,
+                    name,
+                    detail: None,
+                })
+                .collect();
+            Ok(list)
         }
         ProviderType::Ollama => {
             let root = ollama_root(base_or(pc, &ep.ollama));
@@ -729,9 +800,51 @@ mod tests {
             "/api/v1/models" => Response::json(r#"{"data":[{"id":"z/model"},{"id":"a/model"}]}"#),
             "/api/v1/key" if auth == format!("Bearer {GOOD}") => Response::json("{}"),
             "/api/v1/key" => Response::status(401),
+            "/venice/api/v1/models" => Response::json(VENICE_MODELS),
+            "/venice/api/v1/api_keys/rate_limits" if auth == format!("Bearer {GOOD}") => {
+                Response::json(r#"{"data":{"accessPermitted":true}}"#)
+            }
+            "/venice/api/v1/api_keys/rate_limits" => {
+                Response::new(401, r#"{"error":"Authentication failed"}"#)
+            }
             "/api/tags" => Response::json(r#"{"models":[{"name":"qwen3:8b"}]}"#),
             _ => Response::status(404),
         }
+    }
+
+    /// Venice's model list: tool-calling models, one without tools, one being retired and
+    /// one offline (the shape of `GET /api/v1/models`).
+    const VENICE_MODELS: &str = r#"{"object":"list","type":"text","data":[
+        {"id":"zai-org-glm-5","type":"text","object":"model","owned_by":"venice.ai",
+         "context_length":198000,
+         "model_spec":{"name":"GLM 5","availableContextTokens":198000,
+           "capabilities":{"supportsFunctionCalling":true,"supportsVision":false}}},
+        {"id":"qwen3-vl-235b-a22b","type":"text","object":"model",
+         "model_spec":{"name":"Qwen3 VL 235B","availableContextTokens":131072,
+           "capabilities":{"supportsFunctionCalling":true,"supportsVision":true}}},
+        {"id":"venice-uncensored","type":"text","object":"model",
+         "model_spec":{"name":"Venice Uncensored",
+           "capabilities":{"supportsFunctionCalling":false}}},
+        {"id":"old-model","type":"text","object":"model",
+         "model_spec":{"name":"Old","deprecation":{"date":"2026-12-31"},
+           "capabilities":{"supportsFunctionCalling":true}}},
+        {"id":"resting","type":"text","object":"model",
+         "model_spec":{"offline":true,"capabilities":{"supportsFunctionCalling":true}}}
+    ]}"#;
+
+    #[test]
+    fn venice_lists_only_the_models_that_call_tools() {
+        let v: Value = serde_json::from_str(VENICE_MODELS).unwrap();
+        assert_eq!(
+            venice_tool_models(&v),
+            [
+                (
+                    "qwen3-vl-235b-a22b".to_string(),
+                    Some("Qwen3 VL 235B".to_string())
+                ),
+                ("zai-org-glm-5".to_string(), Some("GLM 5".to_string())),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -739,7 +852,7 @@ mod tests {
         let server = testserver::serve(providers).await;
         let ep = Endpoints::all_at(&server.url);
         let cfg = Config::default();
-        for provider in ["anthropic", "openai", "openrouter"] {
+        for provider in ["anthropic", "openai", "openrouter", "venice"] {
             let (ok, msg) = check_key(&ep, &cfg, provider, GOOD).await.unwrap();
             assert_eq!(ok.check, KeyCheck::Works, "{provider}: {msg}");
             let (bad, msg) = check_key(&ep, &cfg, provider, "sk-wrong-9876")
@@ -797,6 +910,10 @@ mod tests {
 
         let l = list_models(&ep, &cfg, &keys, "openrouter").await.unwrap();
         assert_eq!(ids(&l), ["a/model", "z/model"]);
+        // Venice: public, the tool-calling models only, with their names.
+        let l = list_models(&ep, &cfg, &keys, "venice").await.unwrap();
+        assert_eq!(ids(&l), ["qwen3-vl-235b-a22b", "zai-org-glm-5"]);
+        assert_eq!(l.models[1].name.as_deref(), Some("GLM 5"));
         let l = list_models(&ep, &cfg, &keys, "ollama").await.unwrap();
         assert_eq!(ids(&l), ["qwen3:8b"]);
 
