@@ -1423,7 +1423,22 @@ async fn a_snapshot_taken_during_a_batch_has_its_nodes_steps_and_calls() {
         assert!(std::time::Instant::now() < until, "they never got that far");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let snap = handle.attach().await.unwrap().0;
+    // Both models are waiting on their second step; the engine may still be counting the
+    // first one's read (a slow runner): take the snapshot once it has, or at the deadline.
+    let snap = loop {
+        let snap = handle.attach().await.unwrap().0;
+        let counted = snap.agents.len() == 2
+            && snap.agents.iter().all(|a| {
+                a.node.actions == 1
+                    && a.steps
+                        .first()
+                        .is_some_and(|s| s.state == AgentStepState::Done)
+            });
+        if counted || std::time::Instant::now() >= until {
+            break snap;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     assert_eq!(snap.agents.len(), 2);
     for (a, call) in snap.agents.iter().zip(["t1", "t2"]) {
         assert_eq!(a.node.call, call);
