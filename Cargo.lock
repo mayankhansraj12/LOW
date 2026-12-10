@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "low"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "low-app"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3067,7 +3067,7 @@ dependencies = [
 
 [[package]]
 name = "low-attach"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "calamine",
  "hayro",
@@ -3084,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "low-bridge"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "low-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "low-fx"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "low-core",
  "low-local",
@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "low-local"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "futures-util",
  "libc",
@@ -3177,7 +3177,7 @@ dependencies = [
 
 [[package]]
 name = "low-providers"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3195,7 +3195,7 @@ dependencies = [
 
 [[package]]
 name = "low-tui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "low-types"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3227,7 +3227,7 @@ dependencies = [
 
 [[package]]
 name = "low-view"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "low-types",
  "pulldown-cmark",
@@ -6797,7 +6797,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "icns",
 ]
