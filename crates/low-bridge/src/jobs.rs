@@ -536,6 +536,7 @@ fn core_spec(ctx: &Ctx, spec: &JobSpec) -> Result<low_types::JobSpec, RpcError> 
             model: model.clone(),
         },
         JobSpec::UsageImport => low_types::JobSpec::UsageImport,
+        JobSpec::Update => low_types::JobSpec::Update,
     })
 }
 
@@ -580,6 +581,7 @@ fn wire_spec(spec: &low_types::JobSpec) -> JobSpec {
             model: model.clone(),
         },
         low_types::JobSpec::UsageImport => JobSpec::UsageImport,
+        low_types::JobSpec::Update => JobSpec::Update,
     }
 }
 
@@ -665,6 +667,7 @@ fn wire_result(spec: &JobSpec, data: Value) -> Option<JobResult> {
             })
         }
         JobSpec::UsageImport => JobResult::UsageImport(serde_json::from_value(data).ok()?),
+        JobSpec::Update => JobResult::Update(serde_json::from_value(data).ok()?),
     })
 }
 

@@ -149,6 +149,8 @@ struct ShellWindow {
     /// Frames left in which to check that the window is whole on the screen
     /// (`crate::placement`): until the monitor's size is known.
     placing: u8,
+    /// Put a ready update in place on the way out (not in the self-test).
+    update_at_exit: bool,
 }
 
 impl ShellWindow {
@@ -173,6 +175,20 @@ impl ShellWindow {
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p.position));
         }
+    }
+}
+
+/// Shut the host down, then put a ready update in place (`low_core::update::at_exit`),
+/// which opens LOW again when "Restart now" asked for it. Once: from `on_exit` or after
+/// `run_native` returns, whichever comes first.
+fn stop(stopped: &AtomicBool, rt: &tokio::runtime::Handle, host: &Host, update: bool) {
+    if stopped.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    rt.block_on(host.shutdown());
+    if update {
+        // How it went is kept for the next start, which shows it.
+        let _ = low_core::update::at_exit(low_core::update::AtExit { after_pid: None });
     }
 }
 
@@ -209,9 +225,7 @@ impl eframe::App for ShellWindow {
     // happens here rather than after `run_native` returns.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shell.finish();
-        if !self.stopped.swap(true, Ordering::SeqCst) {
-            self.rt.block_on(self.host.shutdown());
-        }
+        stop(&self.stopped, &self.rt, &self.host, self.update_at_exit);
     }
 }
 
@@ -231,6 +245,7 @@ fn run_shell(
         .map(|w| [w.width, w.height])
         .unwrap_or(DEFAULT_SIZE);
     let stopped = Arc::new(AtomicBool::new(false));
+    let update_at_exit = self_test.is_none();
     let app = ShellWindow {
         shell,
         host: host.clone(),
@@ -241,6 +256,7 @@ fn run_shell(
         clipboard: low_tui::clipboard::system(),
         // A few frames: the first may come before the system says which monitor it is on.
         placing: 30,
+        update_at_exit,
     };
     let mut options = eframe::NativeOptions {
         // The app makes Cut, Copy and Paste from the keys itself (`crate::paste`).
@@ -256,9 +272,7 @@ fn run_shell(
             .with_active(true);
     }
     let result = eframe::run_native("LOW", options, Box::new(move |_cc| Ok(Box::new(app))));
-    if !stopped.swap(true, Ordering::SeqCst) {
-        rt.block_on(host.shutdown());
-    }
+    stop(&stopped, rt.handle(), &host, update_at_exit);
     result.map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))
 }
 
@@ -545,6 +559,10 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
             });
         }
     }
+    // Opened again after an update: the old app finishes exiting first, so that it is not
+    // the one `fx_ipc::forward` hands this start to. Before any thread starts.
+    low_core::update::wait_for_restart();
+    low_core::update::set_frontend(low_core::update::Frontend::App);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -613,6 +631,12 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     );
     // The first terminal view of the run plays the terminal's launch when it is due.
     shell.allow_terminal_intro(true);
+    // "Updated to LOW X.", once, after the update this start finished.
+    if let Some(r) = host.take_update_result() {
+        shell.dispatch(AppAction::Ui(UiAction::Settings(
+            low_view::app::settings::SettingsAction::Updated(r),
+        )));
+    }
     let raise = Raise::default();
     if started.resume.is_some() || started.owned_server.is_some() {
         // As a running app takes it: the server adopted, the session opened.

@@ -19,6 +19,7 @@ pub(crate) fn cloud_kind(p: CloudProvider) -> ProviderType {
         CloudProvider::Anthropic => ProviderType::Anthropic,
         CloudProvider::OpenAi => ProviderType::Openai,
         CloudProvider::OpenRouter => ProviderType::Openrouter,
+        CloudProvider::Venice => ProviderType::Venice,
     }
 }
 

@@ -519,8 +519,8 @@ pub(crate) fn detail(m: &AppModel, t: &TerminalState, item: &Item) -> Detail {
     };
     let Some(provider) = item.id.strip_prefix("provider.") else {
         if item.id == "+add-provider" {
-            d.help = "ChatGPT plan, an Anthropic, OpenAI or OpenRouter key, or a server that \
-                      speaks the OpenAI API."
+            d.help = "ChatGPT plan, an Anthropic, OpenAI, OpenRouter or Venice key, or a \
+                      server that speaks the OpenAI API."
                 .into();
         }
         return d;
@@ -875,12 +875,13 @@ fn save_server(m: &AppModel, name: &str, new: bool, address: String, key: Option
     Step::Do(out)
 }
 
-/// The five tiles of "Add a provider", with their letters.
-const TILES: [(char, &str); 5] = [
+/// The six tiles of "Add a provider", with their letters.
+const TILES: [(char, &str); 6] = [
     ('c', words::TILE_CHATGPT),
     ('a', words::TILE_ANTHROPIC),
     ('o', words::TILE_OPENAI),
     ('r', words::TILE_OPENROUTER),
+    ('v', words::TILE_VENICE),
     ('s', words::TILE_SERVER),
 ];
 
@@ -904,12 +905,12 @@ fn add_provider(m: &AppModel, t: &mut TerminalState, item: &Item, input: Input) 
                 text: String::new(),
             })
         }
-        Input::Pick(i @ 1..=3) => {
-            let provider = ["anthropic", "openai", "openrouter"][i - 1];
+        Input::Pick(i @ 1..=4) => {
+            let provider = ["anthropic", "openai", "openrouter", "venice"][i - 1];
             mark(t, ID, provider);
             key_field(m, t)
         }
-        Input::Pick(4) => Step::Edit(Editor::Form(vec![
+        Input::Pick(5) => Step::Edit(Editor::Form(vec![
             Field {
                 label: words::SERVER_NAME.into(),
                 placeholder: words::SERVER_NAME_PLACEHOLDER.into(),

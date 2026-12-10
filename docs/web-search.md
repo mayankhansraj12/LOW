@@ -14,6 +14,7 @@ search in the transcript as it happens.
 | Your ChatGPT plan | OpenAI's built-in `web_search` | off until you turn it on |
 | OpenAI API (an API key) | none: LOW's OpenAI route has no server tools | |
 | OpenRouter | none | |
+| Venice | none | |
 | Ollama, llama-server and other servers | none | |
 | Local models | none: they have `fetch` instead (below) | |
 

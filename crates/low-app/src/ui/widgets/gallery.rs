@@ -666,7 +666,7 @@ impl Gallery {
                 let cards = vec![
                     RadioCard::new("On this computer", "A local model: private, no account.")
                         .icon(Icon::Laptop),
-                    RadioCard::new("Cloud API key", "Anthropic, OpenAI or OpenRouter.")
+                    RadioCard::new("Cloud API key", "Anthropic, OpenAI, OpenRouter or Venice.")
                         .icon(Icon::Cloud),
                     RadioCard::new("A server I run", "llama-server, Ollama or another.")
                         .icon(Icon::Server),

@@ -359,7 +359,9 @@ fn billing_of(cfg: &Config, model: &ModelRef) -> Billing {
         "local" => ProviderKind::LlamaServer,
         "mock" => ProviderKind::Mock,
         p => match crate::settings::provider_kind(cfg, p) {
-            ProviderType::OpenaiCompatible | ProviderType::Openrouter => ProviderKind::OpenAiCompat,
+            ProviderType::OpenaiCompatible | ProviderType::Openrouter | ProviderType::Venice => {
+                ProviderKind::OpenAiCompat
+            }
             ProviderType::LlamaServer => ProviderKind::LlamaServer,
             ProviderType::Ollama => ProviderKind::Ollama,
             ProviderType::Openai => ProviderKind::OpenAi,

@@ -16,11 +16,12 @@ use super::action::{ApiKey, AppAction, Effect, Request, UiAction};
 use super::chatgpt::{self, CHATGPT, SignInWait};
 use super::model::{AppModel, Route, ToastAction};
 use super::onboarding::{OnboardingAction, Step};
-use crate::Theme;
 use crate::keymap::{Action, Chord, Group, Keymap};
+use crate::{Theme, words};
 use low_types::{
-    AccountInfo, JobEvent, JobId, KeyCheck, KeyCheckResult, Level, ModelList, ModelRow,
-    ProjectFlags, ProjectId, SandboxStatus, SignInResult, SignInState, SignOutResult, UpdateInfo,
+    AccountInfo, InstallUpdate, JobEvent, JobId, KeyCheck, KeyCheckResult, Level, ModelList,
+    ModelRow, ProjectFlags, ProjectId, SandboxStatus, SignInResult, SignInState, SignOutResult,
+    UpdateInfo, UpdateResult,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1390,25 +1391,336 @@ pub fn updates_reason(s: &Settings) -> Option<&'static str> {
 
 /// The line under "Check for updates" after a click, and the release page to offer when a
 /// newer version exists. `latest` is the newer of this version and the release's
-/// (`low_core::update::check`), so `latest == current` means nothing newer.
+/// (`low_core::update::check`), so `latest == current` means nothing newer. The apps' first
+/// form of [`updates_view`], kept while a frontend still draws from it.
 pub fn updates_line(s: &Settings) -> Option<(String, Option<String>)> {
-    if s.checking_updates {
-        return Some(("Checking…".into(), None));
-    }
+    let v = updates_view(s)?;
+    Some((v.line, v.whats_new))
+}
+
+/// The newer version the last check found, and its release page.
+fn newer(s: &Settings) -> Option<(&UpdateInfo, &str)> {
     match s.updates.as_ref()? {
-        Ok(UpdateInfo {
-            current,
-            latest: Some(latest),
-            url,
-        }) if latest != current => Some((format!("LOW {latest} is available."), url.clone())),
-        Ok(UpdateInfo {
-            current,
-            latest: Some(_),
-            ..
-        }) => Some((format!("LOW {current} is the latest version."), None)),
-        // No address: the button's reason says so.
-        Ok(UpdateInfo { latest: None, .. }) => None,
-        Err(e) => Some((format!("Could not check: {e}"), None)),
+        Ok(
+            info @ UpdateInfo {
+                current,
+                latest: Some(latest),
+                ..
+            },
+        ) if latest != current => Some((info, latest.as_str())),
+        _ => None,
+    }
+}
+
+/// The version an update gets ready: the newer one the last check found.
+pub fn update_version(s: &Settings) -> Option<&str> {
+    newer(s).map(|(_, v)| v)
+}
+
+/// Whether LOW can put the newer version in place itself: the last check found one and
+/// said so (`UpdateInfo::install`).
+fn can_update(s: &Settings) -> bool {
+    newer(s).is_some_and(|(i, _)| matches!(i.install, Some(InstallUpdate::Own { .. })))
+}
+
+/// What the update job is doing, from its progress note. The host's job says
+/// "Downloading <file>", "Checking the download" and "Getting LOW <version> ready"
+/// (`low_core::jobs`); `download`, `verify` and `stage` are taken too. Anything else is the
+/// download.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateStep {
+    Download,
+    Verify,
+    Stage,
+}
+
+impl UpdateStep {
+    /// The step a [`low_types::JobEvent::Progress`] note names.
+    pub fn of(note: &str) -> UpdateStep {
+        let n = note.trim();
+        if n == "verify" || n.starts_with("Checking") {
+            UpdateStep::Verify
+        } else if n == "stage" || n.starts_with("Getting") {
+            UpdateStep::Stage
+        } else {
+            UpdateStep::Download
+        }
+    }
+}
+
+/// `12.4 MB`: bytes in megabytes of 1,000,000 with one decimal, as a download's progress
+/// says them.
+pub fn update_mb(n: u64) -> String {
+    let tenths = (n + 50_000) / 100_000;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// What the "Check for updates" area shows, or nothing before a check: the line, a
+/// quieter line under it, the progress, a command to copy, the button, Cancel and "What's
+/// new" (drawn last). Every frontend says these words (docs/updates.md).
+pub fn updates_view(s: &Settings) -> Option<UpdatesView> {
+    let page = newer(s).and_then(|(i, _)| i.url.clone());
+    let version = update_version(s).unwrap_or_default();
+    let fill = |w: &str| words::fill(w, &[("version", version)]);
+    let mut v = UpdatesView {
+        line: String::new(),
+        detail: None,
+        progress: None,
+        command: None,
+        primary: None,
+        cancel: false,
+        whats_new: page,
+    };
+    match &s.update {
+        UpdatePhase::Starting => {
+            v.line = fill(words::UPDATE_DOWNLOADING);
+            v.detail = Some(words::UPDATE_RESTARTS.into());
+            v.progress = Some(None);
+            v.cancel = true;
+        }
+        UpdatePhase::Running {
+            done, total, note, ..
+        } => {
+            v.cancel = true;
+            v.detail = Some(words::UPDATE_RESTARTS.into());
+            match UpdateStep::of(note) {
+                UpdateStep::Download if *total > 0 => {
+                    v.line = words::fill(
+                        words::UPDATE_DOWNLOADING_OF,
+                        &[
+                            ("version", version),
+                            ("done", &update_mb((*done).min(*total))),
+                            ("total", &update_mb(*total)),
+                        ],
+                    );
+                    v.progress = Some(Some(((*done).min(*total) as f64 / *total as f64) as f32));
+                }
+                UpdateStep::Download => {
+                    v.line = fill(words::UPDATE_DOWNLOADING);
+                    v.progress = Some(None);
+                }
+                UpdateStep::Verify => {
+                    v.line = words::UPDATE_VERIFYING.into();
+                    v.progress = Some(None);
+                }
+                UpdateStep::Stage => {
+                    v.line = fill(words::UPDATE_STAGING);
+                    v.progress = Some(None);
+                }
+            }
+        }
+        UpdatePhase::Ready { version, command } => {
+            let fill = |w: &str| words::fill(w, &[("version", version)]);
+            match command {
+                None => {
+                    v.line = fill(words::UPDATE_READY);
+                    v.detail = Some(words::UPDATE_ON_QUIT.into());
+                    v.primary = Some(UpdateButton::Restart);
+                }
+                Some(c) => {
+                    v.line = fill(words::UPDATE_RUN);
+                    v.command = Some(c.clone());
+                }
+            }
+        }
+        UpdatePhase::Restarting => v.line = words::UPDATE_RESTARTING.into(),
+        UpdatePhase::Failed(reason) => {
+            v.line = words::fill(words::UPDATE_FAILED, &[("reason", reason)]);
+            v.primary = can_update(s).then_some(UpdateButton::TryAgain);
+        }
+        UpdatePhase::Idle if s.checking_updates => {
+            v.line = words::CHECKING.into();
+            v.whats_new = None;
+        }
+        UpdatePhase::Idle => match s.updates.as_ref()? {
+            Err(e) => v.line = words::fill(words::UPDATE_CHECK_FAILED, &[("reason", e)]),
+            // No address: the button's reason says so.
+            Ok(UpdateInfo { latest: None, .. }) => return None,
+            Ok(UpdateInfo {
+                current,
+                install,
+                latest: Some(latest),
+                ..
+            }) if latest != current => {
+                v.line = fill(words::UPDATE_AVAILABLE);
+                match install {
+                    Some(InstallUpdate::Own { asks_password, .. }) => {
+                        let mut detail = words::UPDATE_RESTARTS.to_string();
+                        if *asks_password {
+                            detail = format!("{detail} {}", words::UPDATE_PASSWORD);
+                        }
+                        v.detail = Some(detail);
+                        v.primary = Some(UpdateButton::Update);
+                    }
+                    Some(InstallUpdate::Other { why, command, .. }) => {
+                        v.detail = Some(why.clone()).filter(|w| !w.is_empty());
+                        v.command = command.clone();
+                    }
+                    // An older host: the release page only.
+                    None => {}
+                }
+            }
+            Ok(UpdateInfo { current, .. }) => {
+                v.line = words::fill(words::UPDATE_LATEST, &[("version", current)]);
+            }
+        },
+    }
+    Some(v)
+}
+
+/// While the update job runs, what it is doing and, once the download's size is known, how
+/// far it is: ("Downloading LOW 0.3.0…", "12.4 MB of 41.0 MB"). For a narrow line where
+/// [`UpdatesView::line`] says both at once (the terminal's bar).
+pub fn update_progress(s: &Settings) -> Option<(String, Option<String>)> {
+    let version = update_version(s).unwrap_or_default();
+    let fill = |w: &str| words::fill(w, &[("version", version)]);
+    match &s.update {
+        UpdatePhase::Starting => Some((fill(words::UPDATE_DOWNLOADING), None)),
+        UpdatePhase::Running {
+            done, total, note, ..
+        } => Some(match UpdateStep::of(note) {
+            UpdateStep::Download => {
+                let size = (*total > 0).then(|| {
+                    format!(
+                        "{} of {}",
+                        update_mb((*done).min(*total)),
+                        update_mb(*total)
+                    )
+                });
+                (fill(words::UPDATE_DOWNLOADING), size)
+            }
+            UpdateStep::Verify => (words::UPDATE_VERIFYING.into(), None),
+            UpdateStep::Stage => (fill(words::UPDATE_STAGING), None),
+        }),
+        _ => None,
+    }
+}
+
+/// The command [`SettingsAction::CopyUpdateCommand`] copies: the one that finishes a
+/// ready update, else the one that updates an installation LOW does not update itself.
+pub fn update_command(s: &Settings) -> Option<String> {
+    updates_view(s)?.command
+}
+
+/// An update is under way: from "Update" until it is ready or failed.
+pub fn updating(s: &Settings) -> bool {
+    matches!(
+        s.update,
+        UpdatePhase::Starting | UpdatePhase::Running { .. } | UpdatePhase::Restarting
+    )
+}
+
+/// Something is working that a restart would cut off: a session starting, running,
+/// queued or waiting on an approval or a question, a session opening, or a model
+/// downloading. A ready update restarts LOW by itself only when nothing is.
+pub fn anything_working(m: &AppModel) -> bool {
+    use low_types::SessionStatus as St;
+    m.statuses.values().any(|s| {
+        matches!(
+            s,
+            St::Starting | St::Running | St::NeedsApproval | St::Asked | St::Queued
+        )
+    }) || m.starting.is_some()
+        || m.models.active().next().is_some()
+        || m.onboarding
+            .local
+            .download
+            .as_ref()
+            .is_some_and(|d| d.is_active())
+}
+
+/// Where an in-app update is: from "Update" to the restart that puts it in place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum UpdatePhase {
+    #[default]
+    Idle,
+    /// "Update" was clicked; the host job has not started yet.
+    Starting,
+    /// The host job runs: `done` of `total` bytes (0: not known yet), and what it is doing
+    /// ([`UpdateStep::of`]).
+    Running {
+        job: JobId,
+        done: u64,
+        total: u64,
+        note: String,
+    },
+    /// The update is ready and runs when LOW restarts. `command` is what the user runs to
+    /// finish, when LOW cannot put it in place itself.
+    Ready {
+        version: String,
+        command: Option<String>,
+    },
+    /// "Restart now" was clicked; LOW quits next.
+    Restarting,
+    /// The update failed, for "Try again".
+    Failed(String),
+}
+
+/// What the "Check for updates" area shows: [`updates_view`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdatesView {
+    /// The main line, e.g. "LOW 0.3.0 is available.".
+    pub line: String,
+    /// A second, quieter line.
+    pub detail: Option<String>,
+    /// A progress bar: `Some(None)` while the size is not known, `Some(Some(f))` with `f`
+    /// from 0 to 1 once it is.
+    pub progress: Option<Option<f32>>,
+    /// A command to show with a "Copy" button.
+    pub command: Option<String>,
+    pub primary: Option<UpdateButton>,
+    /// Offer "Cancel".
+    pub cancel: bool,
+    /// The release page, for "What's new".
+    pub whats_new: Option<String>,
+}
+
+/// The main button of the "Check for updates" area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateButton {
+    Update,
+    Restart,
+    TryAgain,
+}
+
+impl UpdateButton {
+    /// Its words: "Update", "Restart now", "Try again".
+    pub fn label(self) -> &'static str {
+        match self {
+            UpdateButton::Update => words::UPDATE,
+            UpdateButton::Restart => words::RESTART_NOW,
+            UpdateButton::TryAgain => words::TRY_AGAIN,
+        }
+    }
+
+    /// What a click does.
+    pub fn action(self) -> SettingsAction {
+        match self {
+            UpdateButton::Update | UpdateButton::TryAgain => SettingsAction::StartUpdate,
+            UpdateButton::Restart => SettingsAction::RestartToUpdate,
+        }
+    }
+}
+
+/// The toast after LOW restarted into an update, or failed to: "Updated to LOW 0.3.0.",
+/// or why not.
+pub fn updated_words(r: &UpdateResult) -> (Level, String) {
+    match &r.error {
+        None => (
+            Level::Info,
+            words::fill(words::UPDATED, &[("version", &r.to)]),
+        ),
+        Some(e) if r.to != r.from => (
+            Level::Error,
+            words::fill(
+                words::UPDATE_NOT_FINISHED,
+                &[("version", &r.to), ("reason", e)],
+            ),
+        ),
+        Some(e) => (
+            Level::Error,
+            words::fill(words::UPDATE_NOT_FINISHED_PLAIN, &[("reason", e)]),
+        ),
     }
 }
 
@@ -1990,6 +2302,7 @@ pub fn provider_name(id: &str) -> String {
         "anthropic" => "Anthropic".into(),
         "openai" => "OpenAI".into(),
         "openrouter" => "OpenRouter".into(),
+        "venice" => "Venice".into(),
         "ollama" => "Ollama".into(),
         other => other.into(),
     }
@@ -2093,6 +2406,8 @@ pub enum SettingsJob {
     SignOut(String),
     /// The models of a signed-in plan, for "Default model".
     PlanModels(String),
+    /// "Update": download the latest LOW and get it ready ([`low_types::JobSpec::Update`]).
+    Update,
 }
 
 /// The toast after "Copy diagnostics".
@@ -2128,7 +2443,14 @@ pub fn row_note(row: &Row) -> (Option<&'static str>, Option<&'static str>) {
 
 /// The provider ids whose type is their id: a `[providers.<id>]` table for one of them
 /// can be started with `type = "<id>"`.
-pub const BUILT_IN_TYPES: [&str; 5] = ["anthropic", "openai", "openrouter", "chatgpt", "ollama"];
+pub const BUILT_IN_TYPES: [&str; 6] = [
+    "anthropic",
+    "openai",
+    "openrouter",
+    "venice",
+    "chatgpt",
+    "ollama",
+];
 
 /// A provider's state line before any test (plan-frontier 5.4).
 pub const NEVER_TESTED: &str = "Never tested";
@@ -2158,6 +2480,8 @@ pub struct Settings {
     pub checking_updates: bool,
     /// What the last "Check for updates" found, or why it could not.
     pub updates: Option<Result<UpdateInfo, String>>,
+    /// Where an in-app update is.
+    pub update: UpdatePhase,
     pub keys: Vec<KeyRow>,
     pub accounts: Vec<AccountRow>,
     /// Sign-ins waiting for the browser, by provider.
@@ -2737,6 +3061,19 @@ impl Settings {
         search.highlighted(row) || self.revealed.as_deref() == Some(row)
     }
 
+    /// Take over the update another Settings follows: its phase, the check it came from and
+    /// its job, whose events then come here (the terminal's settings area opened again
+    /// while an update downloads).
+    pub fn carry_update(&mut self, from: &Settings) {
+        self.update = from.update.clone();
+        self.updates = from.updates.clone();
+        for (id, job) in &from.jobs {
+            if *job == SettingsJob::Update {
+                self.jobs.insert(*id, job.clone());
+            }
+        }
+    }
+
     /// The writes on the way.
     pub fn pending(&self) -> usize {
         self.pending.values().sum()
@@ -2919,6 +3256,16 @@ pub enum SettingsAction {
     CheckSandbox,
     /// About, "Check for updates": one request to LOW's releases page.
     CheckUpdates,
+    /// "Update": download the latest LOW and get it ready.
+    StartUpdate,
+    /// "Cancel" while the update downloads.
+    CancelUpdate,
+    /// "Restart now": quit, put the update in place and open LOW again.
+    RestartToUpdate,
+    /// "Copy" beside the command that finishes the update.
+    CopyUpdateCommand,
+    /// How the update before this start went (`hello.update`), for the toast.
+    Updated(UpdateResult),
 }
 
 /// The toast's button that switches the session on screen to the new default.
@@ -3021,6 +3368,11 @@ pub enum SettingsEffect {
     CheckSandbox,
     /// `Host::check_updates`; answered with `Updates`.
     CheckUpdates,
+    /// Start the update job (`JobSpec::Update`); answered with `JobStarted` or
+    /// `JobFailed` for [`SettingsJob::Update`].
+    StartUpdate,
+    /// `Host::restart_after_update`, then quit so that the update is put in place.
+    Restart,
 }
 
 /// What came of a [`SettingsEffect`].
@@ -3647,11 +3999,45 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             // One request per click: none while one runs, none without an address. Before
             // Settings has read its facts (the palette opens it and checks at once), the
             // host decides: without an address it asks nobody.
-            if s.checking_updates || (s.loaded && !s.facts.releases) {
+            // Nor while an update is under way: its words come from this check.
+            if s.checking_updates || (s.loaded && !s.facts.releases) || updating(s) {
                 return Vec::new();
             }
             s.checking_updates = true;
             fx(SettingsEffect::CheckUpdates)
+        }
+        A::StartUpdate => {
+            // From "Update" or "Try again", for a newer version LOW updates itself.
+            if !matches!(s.update, UpdatePhase::Idle | UpdatePhase::Failed(_))
+                || s.checking_updates
+                || !can_update(s)
+            {
+                return Vec::new();
+            }
+            s.update = UpdatePhase::Starting;
+            fx(SettingsEffect::StartUpdate)
+        }
+        A::CancelUpdate => match std::mem::take(&mut s.update) {
+            // The job is cancelled when it says it started (`JobStarted` while idle).
+            UpdatePhase::Starting => Vec::new(),
+            UpdatePhase::Running { job, .. } => vec![Effect::CancelJob(job)],
+            other => {
+                s.update = other;
+                Vec::new()
+            }
+        },
+        A::RestartToUpdate => match &s.update {
+            UpdatePhase::Ready { command: None, .. } => {
+                s.update = UpdatePhase::Restarting;
+                fx(SettingsEffect::Restart)
+            }
+            _ => Vec::new(),
+        },
+        A::CopyUpdateCommand => update_command(s).map(Effect::Copy).into_iter().collect(),
+        A::Updated(result) => {
+            let (level, text) = updated_words(&result);
+            m.toast(level, text);
+            Vec::new()
         }
         A::RunSetupAgain => {
             drop_drafts(s);
@@ -4035,6 +4421,20 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                     out.push(Effect::CancelJob(id));
                 }
             }
+            if job == SettingsJob::Update {
+                match s.update {
+                    UpdatePhase::Starting => {
+                        s.update = UpdatePhase::Running {
+                            job: id,
+                            done: 0,
+                            total: 0,
+                            note: String::new(),
+                        };
+                    }
+                    // Cancelled before it started: its end is not shown.
+                    _ => out.push(Effect::CancelJob(id)),
+                }
+            }
             s.jobs.insert(id, job);
             if let Some(event) = m.early.remove(&id) {
                 out.extend(job_event(m, id, event).unwrap_or_default());
@@ -4070,6 +4470,13 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                     );
                 }
                 SettingsJob::PlanModels(_) => {}
+                SettingsJob::Update => {
+                    // It did not start, or "Restart now" could not get LOW to restart
+                    // into it.
+                    if matches!(s.update, UpdatePhase::Starting | UpdatePhase::Restarting) {
+                        s.update = UpdatePhase::Failed(error);
+                    }
+                }
             }
             Vec::new()
         }
@@ -4162,6 +4569,9 @@ pub(crate) fn job_event(
     let Some(job) = s.jobs.get(&id).cloned() else {
         return Err(event);
     };
+    if job == SettingsJob::Update {
+        return Ok(update_event(m, id, event));
+    }
     let JobEvent::Finished { ok, message, data } = event else {
         // A sign-in's page opens once, in the system browser.
         if let (SettingsJob::SignIn(p), JobEvent::OpenUrl { url }) = (&job, &event)
@@ -4270,8 +4680,64 @@ pub(crate) fn job_event(
             };
             s.servers.insert(provider, server);
         }
+        // [`update_event`] has it.
+        SettingsJob::Update => {}
     }
     Ok(Vec::new())
+}
+
+/// An event of the update job: its progress, then ready or failed. A ready update that
+/// LOW puts in place restarts LOW at once when nothing is working ([`anything_working`]);
+/// a frontend may still decline (a message box holds text not sent), and then "Restart
+/// now" stays. Events of a job that was cancelled change nothing.
+fn update_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
+    let s = &mut m.settings;
+    let ours = matches!(&s.update, UpdatePhase::Running { job, .. } if *job == id);
+    match event {
+        JobEvent::Progress {
+            done: d,
+            total: t,
+            note: n,
+            ..
+        } => {
+            if let UpdatePhase::Running {
+                job,
+                done,
+                total,
+                note,
+            } = &mut s.update
+                && *job == id
+            {
+                (*done, *total, *note) = (d, t, n);
+            }
+            Vec::new()
+        }
+        JobEvent::Finished { ok, message, data } => {
+            s.jobs.remove(&id);
+            if !ours {
+                return Vec::new();
+            }
+            let done = data
+                .filter(|_| ok)
+                .and_then(|d| serde_json::from_value::<low_types::UpdateDone>(d).ok());
+            s.update = match done {
+                Some(d) => UpdatePhase::Ready {
+                    version: d.version,
+                    command: d.command,
+                },
+                None if ok => UpdatePhase::Idle,
+                None => UpdatePhase::Failed(message),
+            };
+            let restart = matches!(s.update, UpdatePhase::Ready { command: None, .. })
+                && !anything_working(m);
+            if restart {
+                fx(SettingsEffect::Restart)
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -5731,6 +6197,7 @@ mod tests {
             current: "0.2.0".into(),
             latest: Some(latest.into()),
             url: Some("https://example.invalid/r".into()),
+            install: None,
         };
         out(&mut m, SettingsOutcome::Updates(Ok(info("0.2.1"))));
         assert_eq!(

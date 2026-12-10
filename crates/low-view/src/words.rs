@@ -108,6 +108,7 @@ words! { SHARED:
     TILE_ANTHROPIC = "Anthropic key";
     TILE_OPENAI = "OpenAI key";
     TILE_OPENROUTER = "OpenRouter";
+    TILE_VENICE = "Venice";
     TILE_SERVER = "A server I run";
     SERVER_NAME = "Name";
     SERVER_NAME_PLACEHOLDER = "lab";
@@ -359,6 +360,35 @@ words! { SHARED:
     TUI_AGENTS_HINT = "ctrl+g agents";
     TUI_MORE_WAITING = "{n} more waiting · tab shows the next";
     TUI_AGENTS_SMALL = "Make the terminal larger for Agents (40 × 10 at least).";
+    // Updating LOW (docs/updates.md): every frontend says these, from Settings' "Check
+    // for updates" (`app::settings::updates_view`). `{version}`, `{done}`, `{total}` and
+    // `{reason}` are filled; `CHECKING`, `CANCEL`, `TRY_AGAIN` and `COPY` are said too.
+    UPDATE = "Update";
+    RESTART_NOW = "Restart now";
+    WHATS_NEW = "What's new";
+    UPDATE_LATEST = "LOW {version} is the latest version.";
+    UPDATE_AVAILABLE = "LOW {version} is available.";
+    UPDATE_RESTARTS = "LOW restarts when the update is ready.";
+    /// After [`UPDATE_RESTARTS`] when the system asks for a password (a .deb).
+    UPDATE_PASSWORD = "Your system asks for your password to install it.";
+    UPDATE_DOWNLOADING = "Downloading LOW {version}…";
+    /// `{done}` and `{total}` in MB with one decimal: `12.4 MB`.
+    UPDATE_DOWNLOADING_OF = "Downloading LOW {version}… {done} of {total}";
+    UPDATE_VERIFYING = "Checking the download…";
+    UPDATE_STAGING = "Getting LOW {version} ready…";
+    UPDATE_READY = "LOW {version} is ready. Restart LOW to finish.";
+    UPDATE_ON_QUIT = "It is also installed when you quit.";
+    /// Then the command, with Copy.
+    UPDATE_RUN = "LOW {version} is downloaded. To install it, run:";
+    UPDATE_RESTARTING = "Restarting LOW…";
+    UPDATE_FAILED = "Could not update: {reason}";
+    UPDATE_CHECK_FAILED = "Could not check: {reason}";
+    /// The toast after LOW restarted into the update.
+    UPDATED = "Updated to LOW {version}.";
+    UPDATE_NOT_FINISHED = "LOW could not finish updating to {version}: {reason}";
+    UPDATE_NOT_FINISHED_PLAIN = "LOW could not finish updating: {reason}";
+    /// The terminal, after `low` quit with an update ready and put it in place.
+    UPDATE_INSTALLED = "LOW {version} is installed.";
 }
 
 // ---------------------------------------------------------------------------------------

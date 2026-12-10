@@ -12,7 +12,8 @@ show the same problems as banners and cards.
    history and your MCP servers. In the apps, Settings › Advanced › Copy diagnostics
    copies the same report. See [cli.md](cli.md#low-doctor).
 2. **Check the version** with `low --version` (in the apps, Settings › About), and update
-   with `low update` if a newer release exists ([install.md](install.md#updating)).
+   if a newer release exists: **Update** in Settings › About, or `low update`
+   ([updates.md](updates.md)).
 3. **Try a clean setup without touching yours.** `LOW_HOME` moves every LOW file into one
    folder, so this starts LOW as if on a new computer, with keys read from the environment
    only:
@@ -75,7 +76,7 @@ it changes nothing, exits with status 1 and says what to do instead:
 
 | Message | What to do |
 |---|---|
-| "This `low` is part of LOW.app: update the app instead." | Install the new disk image |
+| "This `low` is part of LOW.app: update the app instead." | Click Update in LOW.app's Settings › About, or install the new disk image |
 | "This `low` was installed with Homebrew: run `brew upgrade low`." | `brew upgrade low` |
 | "This `low` was installed from LOW's .deb package: install the new .deb …" | `sudo apt install ./LOW-<version>-linux-<arch>.deb` |
 | "This `low` belongs to your system's package manager: update it with that." | Use your package manager |
@@ -88,6 +89,30 @@ Other messages: "could not check for updates: …" means the releases page did n
 (check your connection or proxy). "cannot write to …" means LOW cannot replace the file;
 nothing was changed, so install it again with the install script. Every failed update
 leaves the old `low` as it was.
+
+### Updating from the app
+
+**Update** in Settings says "Could not update: …" with the reason, and "Nothing was
+changed." when your installation is as it was ([updates.md](updates.md)). Click
+**Try again** once the cause is fixed.
+
+| What it says, or what happens | What to do |
+|---|---|
+| The download stops, or "could not reach …" | Check your connection or proxy (`HTTPS_PROXY`), and Try again. A mirror needs `LOW_API_BASE` and `LOW_RELEASES_BASE` ([install.md](install.md#corporate-proxies-and-mirrors)) |
+| "… does not match SHA256SUMS" | The download was damaged or changed. Try again; if it happens again, report it |
+| The release has no file for this installation | The release is still being published, or that download failed to build. Try later, or install by hand |
+| LOW cannot write to the folder it is installed in | No Update button: move LOW to a folder you own (on a Mac, `/Applications` from an administrator account, or `~/Applications`), or install the new version by hand |
+| Mac: LOW runs from the disk image, or from a downloaded copy macOS has not moved (App Translocation) | Drag LOW to Applications, open it from there, and check again |
+| Mac: the update is blocked, or macOS asks to let LOW update apps | System Settings › Privacy & Security › App Management: turn on LOW, then Try again |
+| Mac: the new app's signature or version does not check out | Nothing was changed. Download the disk image from the release page and report it |
+| Mac: the keychain asks for your password after an update | An ad hoc build's signature changes with every build. Click Always Allow, or keep keys in a file ([below](#keys-and-the-keychain)) |
+| Linux `.deb`: it shows `sudo apt install …` instead of restarting | LOW cannot install a system package itself. Run the command (Copy puts it on the clipboard), then restart LOW |
+| Homebrew, `cargo install`, a build from source or a system package: no Update button | Run the command Settings shows (`brew upgrade low`, the same `cargo install`, `git pull` and build) |
+| After the restart: "LOW could not finish updating to X: …" | LOW put the old version back and opened it. Fix what it names, check again and Update |
+
+After an update on Windows, `low.exe.old` and `low-app.exe.old` may stay in the install
+folder (Windows cannot delete a program that was running); the next update and the
+uninstaller remove them.
 
 ### `low` refuses to start without a terminal
 

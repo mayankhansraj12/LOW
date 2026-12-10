@@ -548,6 +548,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             self?.notifications.turnedOff ?? false
         }
         settings.hooks.toast = { [weak self] in self?.toast($0) }
+        // An update that is ready restarts LOW by itself only when nothing would be lost.
+        settings.update.hooks.working = { [weak self] in self?.workingCount ?? 0 }
+        settings.update.hooks.unsentText = { [weak self] in self?.hasUnsentText ?? false }
         // Providers, "Usage this month" (F4-14).
         settings.hooks.openUsage = { [weak self] provider in
             guard let self, self.route != .onboarding else { return }
@@ -626,6 +629,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // again without it.
             if !everConnected && OnboardingModel.isNeeded(hello) { route = .onboarding }
             if !everConnected { tellLowMemoryOnce(hello) }
+            // Once after an update: "Updated to LOW 0.3.0." (the host says it once).
+            if let update = hello.update { toast(UpdateModel.toast(update)) }
             everConnected = true
             await refreshProjects()
             await loadDisplay()
@@ -1447,6 +1452,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// Sessions with a turn at work, for the question before quitting (7.8).
     public var workingCount: Int { sidebar.workingCount }
+
+    /// A composer holds text that was not sent: an update waits for "Restart now" then.
+    public var hasUnsentText: Bool {
+        let composers = sessions.models.values.map(\.composer) + [firstMessage].compactMap { $0 }
+        return composers.contains {
+            !$0.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
 
     /// "2 sessions are still working." (7.8)
     public nonisolated static func stillWorking(_ count: Int) -> String {

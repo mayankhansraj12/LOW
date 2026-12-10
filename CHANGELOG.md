@@ -6,6 +6,50 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Update from the app.** After "Check for updates" finds a newer LOW, **Update**
+  downloads it from the GitHub release, checks it against the release's `SHA256SUMS` (on a
+  Mac also the app's signature and version) and gets it ready while you keep working. Then
+  LOW restarts on the new version by itself when nothing is working, or when you click
+  **Restart now** or quit, and says "Updated to LOW X." LOW.app, the Windows installer's
+  folder, the `.zip` and `.tar.gz` archives and AppImages update in place; for the `.deb`
+  it shows the `sudo apt install` to run; Homebrew, `cargo install` and builds from source
+  show their command. It works in the Mac app, the LOW app and the terminal's Settings
+  (Enter on the row). Nothing is checked or downloaded until you click, and the download sends
+  nothing but `User-Agent: low` ([docs/updates.md](docs/updates.md)).
+- `LOW_UPDATE_AS` pretends to be another version when comparing, to try an update, and
+  `scripts/e2e-update-mac.sh` tries one of LOW.app against a release on `127.0.0.1`.
+- The `update` job, `app.update_restart` and `hello.update` in the host protocol, and
+  `install` in `app.check_updates`' answer ([docs/bridge-protocol.md](docs/bridge-protocol.md)).
+
+### Changed
+- "Open the release page" after a check is now "What's new".
+- `LOW_API_BASE` and `LOW_RELEASES_BASE` now also point the apps' "Check for updates" at a
+  mirror, not only `low update`; they take `https`, or `http` to `127.0.0.1` and
+  `localhost` only.
+- The LOW.app Homebrew cask says `auto_updates`, so `brew upgrade` leaves the app to update
+  itself. Uninstalling on Windows also removes what an update left behind (`*.exe.old`).
+
+## [0.2.1] - 2026-12-11
+
+Venice joins the providers.
+
+### Added
+- **Venice as a provider.** A Venice API key works like an OpenRouter one: `low auth set
+  venice` or `VENICE_API_KEY`, the "Venice" tile in Settings › Providers and in onboarding
+  in all three apps, and `low setup`. Models are `venice/<model>`. Once a key is set, the
+  model pickers list Venice's models that call tools, by name; LOW reads each model's
+  context and whether it reads pictures from Venice's list. LOW leaves Venice's own system
+  prompt out, sends a cache key, and tests a key without spending tokens
+  ([docs/providers.md](docs/providers.md#venice)).
+
+### Fixed
+- Two tool calls streamed with the same `index` but different ids are kept apart instead
+  of being merged into one call (Venice numbers the answer, not the call).
+
+### Security
+- `serde_json` 1.0.157, for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
 ## [0.2.0] - 2026-12-04
 
 Long chats scroll seamlessly and open faster, switching between chats is quicker, and a
@@ -786,6 +830,7 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mayankhansraj12/LOW/releases/tag/v0.1.0

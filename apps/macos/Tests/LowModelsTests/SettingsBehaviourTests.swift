@@ -282,11 +282,11 @@ struct SettingsBehaviourTests {
     func providers() async throws {
         let (host, model) = try await SettingsFixture.playing()
         let rows = model.providers
-        #expect(rows.map(\.name) == ["Anthropic", "OpenAI", "OpenRouter", "work-proxy"])
+        #expect(rows.map(\.name) == ["Anthropic", "OpenAI", "OpenRouter", "Venice", "work-proxy"])
         #expect(
             rows.map(model.statusLine) == [
                 "Key in the keychain", "Key from OPENAI_API_KEY in your environment", "No key",
-                "Key in credentials.toml",
+                "No key", "Key in credentials.toml",
             ])
 
         await model.probe()

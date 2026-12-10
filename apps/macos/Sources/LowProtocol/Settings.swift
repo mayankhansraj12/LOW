@@ -548,11 +548,110 @@ public struct UpdateInfo: Codable, Hashable, Sendable {
     public var latest: String?
     /// The release page of `latest`.
     public var url: String?
+    /// Whether LOW can update this installation itself. Left out when nothing newer was
+    /// found, and by older hosts.
+    public var install: InstallUpdate?
 
-    public init(current: String, latest: String? = nil, url: String? = nil) {
+    public init(
+        current: String, latest: String? = nil, url: String? = nil,
+        install: InstallUpdate? = nil
+    ) {
         self.current = current
         self.latest = latest
         self.url = url
+        self.install = install
+    }
+}
+
+/// How this LOW was installed, as far as updating it goes.
+public enum InstallKind: String, WireEnum {
+    /// LOW.app on macOS.
+    case macApp = "mac_app"
+    /// `low` unpacked from a release's archive.
+    case archive
+    /// The Windows installer's folder.
+    case windowsInstaller = "windows_installer"
+    case appImage = "app_image"
+    case deb
+    /// Another system package manager's files.
+    case system
+    case homebrew
+    /// `cargo install`.
+    case cargo
+    /// Built from a checkout of the source.
+    case source
+    case unknown
+}
+
+/// Whether LOW updates this installation itself (`own`), and if not, what to do instead
+/// (`other`: `why` in a sentence, and the command to run when there is one).
+public enum InstallUpdate: Codable, Hashable, Sendable {
+    /// LOW downloads the update and puts it in place itself. `asksPassword`: the system asks
+    /// for an administrator's password on the way.
+    case own(kind: InstallKind, asksPassword: Bool = false)
+    case other(kind: InstallKind, why: String, command: String? = nil)
+    /// A way a newer host sends: shown as an update LOW cannot install here.
+    case unknown(how: String)
+
+    enum Keys: String, CodingKey {
+        case how
+        case kind
+        case asksPassword = "asks_password"
+        case why
+        case command
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let how = try c.decode(String.self, forKey: .how)
+        let kind = try c.decodeIfPresent(InstallKind.self, forKey: .kind) ?? .unknown
+        switch how {
+        case "own":
+            self = .own(
+                kind: kind,
+                asksPassword: try c.decodeIfPresent(Bool.self, forKey: .asksPassword) ?? false)
+        case "other":
+            self = .other(
+                kind: kind, why: try c.decodeIfPresent(String.self, forKey: .why) ?? "",
+                command: try c.decodeIfPresent(String.self, forKey: .command))
+        default:
+            self = .unknown(how: how)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .own(let kind, let asksPassword):
+            try c.encode("own", forKey: .how)
+            try c.encode(kind, forKey: .kind)
+            // Left out when false, as the host writes it.
+            if asksPassword { try c.encode(true, forKey: .asksPassword) }
+        case .other(let kind, let why, let command):
+            try c.encode("other", forKey: .how)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(why, forKey: .why)
+            try c.encodeIfPresent(command, forKey: .command)
+        case .unknown(let how):
+            try c.encode(how, forKey: .how)
+        }
+    }
+}
+
+/// How the last update went (`Hello.update`), told once to the first window after LOW
+/// restarts: "Updated to LOW X." or why it was not put in place.
+public struct UpdateOutcome: Codable, Hashable, Sendable {
+    /// The version that ran before.
+    public var from: String
+    /// The version that runs now (`from` again when it failed and was put back).
+    public var to: String
+    /// Why the update was not put in place, when it was not.
+    public var error: String?
+
+    public init(from: String, to: String, error: String? = nil) {
+        self.from = from
+        self.to = to
+        self.error = error
     }
 }
 

@@ -24,8 +24,8 @@ use low_types::{
     PreviewKind, PriceList, PricesUpdated, ProfileInfo, Project, ProjectId, QueuedMessage, Rate,
     ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus, ServerStatus,
     SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, SkillInfo, Todo, ToolKind,
-    ToolSummary, TurnStats, UpdateInfo, UsageExportParams, UsageExported, UsageImportResult,
-    UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
+    ToolSummary, TurnStats, UpdateDone, UpdateInfo, UpdateResult, UsageExportParams, UsageExported,
+    UsageImportResult, UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -455,6 +455,10 @@ methods! {
     /// Ask LOW's releases page for the latest version: one request, only when asked.
     /// `latest` and `url` are left out while LOW has no releases address.
     "app.check_updates" => AppCheckUpdates(Empty) -> UpdateInfo;
+    /// "Restart now": the client quits next (without asking again), and the update a
+    /// finished `update` job got ready is put in place on the way out before LOW opens
+    /// again. `bad_params` while no update is ready.
+    "app.update_restart" => AppUpdateRestart(Empty) -> Empty;
     /// What `low doctor` prints, for Settings › Advanced's "Copy diagnostics" (up to 90 s:
     /// it may run llama-server and ask each configured server for its models).
     "app.diagnostics" => AppDiagnostics(Empty) -> Diagnostics;
@@ -601,6 +605,10 @@ pub struct Hello {
     /// Left out when it has none, which is how older hosts read too.
     #[serde(default, skip_serializing_if = "is_false")]
     pub has_releases: bool,
+    /// How the update put in place before this host started went: sent once, to the
+    /// first client, for the "Updated to LOW X." toast. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1785,6 +1793,9 @@ pub enum JobSpec {
     /// Read the usage of sessions saved before LOW kept each request into the usage
     /// history. Progress counts logs read.
     UsageImport,
+    /// Download the latest LOW, check it and get it ready; it is put in place when LOW
+    /// quits or restarts (`app.update_restart`). One at a time.
+    Update,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1845,6 +1856,7 @@ pub enum JobResult {
     SignOut(SignOutResult),
     Bench(BenchResult),
     UsageImport(UsageImportResult),
+    Update(UpdateDone),
 }
 
 /// What a `bench` job measured, in tokens a second, as written to config.toml.

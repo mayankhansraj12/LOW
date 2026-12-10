@@ -393,11 +393,10 @@ pub async fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<Ex
             Ok(ExitCode::SUCCESS)
         }
         AuthCmd::Status => {
-            let mut rows: Vec<(String, ProviderType, Option<String>)> =
-                ["anthropic", "openai", "openrouter"]
-                    .iter()
-                    .filter_map(|id| secrets::builtin_kind(id).map(|k| (id.to_string(), k, None)))
-                    .collect();
+            let mut rows: Vec<(String, ProviderType, Option<String>)> = low_core::settings::KEYED
+                .iter()
+                .filter_map(|id| secrets::builtin_kind(id).map(|k| (id.to_string(), k, None)))
+                .collect();
             for (id, pc) in &cfg.providers {
                 if matches!(
                     pc.kind,

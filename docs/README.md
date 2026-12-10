@@ -8,7 +8,7 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | Page | What it covers |
 |---|---|
 | [Installing and updating](install.md) | The one-line installers, `low update`, every download, proxies and mirrors, uninstalling |
-| [Providers](providers.md) | Setting up local models, Claude, OpenAI, the ChatGPT plan, OpenRouter and OpenAI-compatible servers |
+| [Providers](providers.md) | Setting up local models, Claude, OpenAI, the ChatGPT plan, OpenRouter, Venice and OpenAI-compatible servers |
 | [Local models](local-models.md) | The catalog, downloading GGUF models, how LOW sizes them to your machine, llama-server |
 | [Troubleshooting](troubleshooting.md) | Common problems and what to do about them, and how to report a bug |
 
@@ -37,7 +37,7 @@ the [README](../README.md), then [installing](install.md) and [providers](provid
 | [Where LOW keeps its files](files.md) | Every file and folder LOW reads and writes, on each system, and how to move or remove them |
 | [MCP servers](mcp.md) | Adding tools from Model Context Protocol servers |
 | [Hooks](hooks.md) | Running your own programs before and after tool calls |
-| [Checking for updates](updates.md) | How the update check works, and that it runs only when you ask |
+| [Checking for updates and updating](updates.md) | How the check works, that it runs only when you ask, and how Update installs a new LOW in place |
 
 ## Safety and privacy
 

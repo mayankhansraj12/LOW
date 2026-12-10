@@ -178,7 +178,9 @@ fn screen(
         paths,
         host: host.clone(),
     };
-    rt.block_on(async {
+    // An update it gets ready goes in place when this process ends.
+    low_core::update::set_frontend(low_core::update::Frontend::Terminal);
+    let exit = rt.block_on(async {
         let result =
             low_tui::run_settings(host.clone(), events, opts, target, Some(Box::new(requests)))
                 .await;
@@ -187,7 +189,8 @@ fn screen(
         }
         result
     })?;
-    Ok(ExitCode::SUCCESS)
+    let restart = exit == low_tui::TuiExit::Restart;
+    Ok(crate::interactive::finish_update(restart, None).unwrap_or(ExitCode::SUCCESS))
 }
 
 // ---------------------------------------------------------------------------------------

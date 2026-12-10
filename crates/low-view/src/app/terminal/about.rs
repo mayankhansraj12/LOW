@@ -1,11 +1,15 @@
 //! Settings › About: the mark, the version, "Check for updates" with what it found, the
 //! licence, the three links (Enter opens one, `c` copies it), the privacy line and the
 //! licences of bundled components.
+//!
+//! "Check for updates" is also General's: [`update_items`], [`update_notes`] and
+//! [`update_input`] serve both. Enter checks, updates or restarts by where the update is;
+//! `x` cancels it, `o` opens "What's new" and `c` copies the command to run.
 
 use super::{Act, Ask, Detail, Does, Input, Item, Kind, Page, Step, TerminalState, layout, rows};
 use crate::app::model::AppModel;
 use crate::app::settings::{
-    self, LICENSE, OPEN_RELEASE, PRIVACY, Section, SettingsAction, UPDATES_HELP,
+    self, LICENSE, PRIVACY, Section, SettingsAction, UPDATES_HELP, UpdatePhase,
 };
 use crate::words;
 
@@ -48,24 +52,7 @@ pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
                 acts: vec![Act::new('c', words::COPY, Does::Copy)],
                 ..Item::default()
             }]),
-            "about.updates" => {
-                let line = settings::updates_line(s);
-                let url = line.as_ref().and_then(|(_, u)| u.clone());
-                Some(vec![Item {
-                    id: slot.into(),
-                    kind: Kind::Button,
-                    label: "Check for updates".into(),
-                    value: "Check for updates".into(),
-                    lines: line.map(|(l, _)| l).into_iter().collect(),
-                    disabled: settings::updates_reason(s)
-                        .map(|r| words::fill(words::NOT_AVAILABLE, &[("reason", r)])),
-                    acts: url
-                        .map(|_| Act::new('o', OPEN_RELEASE, Does::Open))
-                        .into_iter()
-                        .collect(),
-                    ..Item::default()
-                }])
-            }
+            "about.updates" => Some(update_items(m, slot, "Check for updates")),
             "about.license" => Some(vec![Item {
                 id: slot.into(),
                 kind: Kind::Fact,
@@ -109,14 +96,15 @@ pub(crate) fn items(m: &AppModel, t: &TerminalState) -> Vec<Item> {
 
 pub(crate) fn detail(m: &AppModel, _t: &TerminalState, item: &Item) -> Detail {
     let help = match item.id.as_str() {
-        "about.updates" => UPDATES_HELP,
+        "about.updates" | "about.updates#progress" => UPDATES_HELP,
         "about.licences" => words::LICENCES_NOTE,
         _ => "",
     };
-    let mut notes: Vec<String> = item.disabled.clone().into_iter().collect();
-    if item.id == "about.updates" && settings::updates_reason(&m.settings).is_none() {
-        notes.extend(item.lines.iter().cloned());
-    }
+    let notes = if item.id.starts_with("about.updates") {
+        update_notes(m, item)
+    } else {
+        item.disabled.clone().into_iter().collect()
+    };
     Detail {
         title: item.label.clone(),
         help: help.into(),
@@ -141,13 +129,7 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
     let s = &m.settings;
     match (item.id.as_str(), input) {
         ("about.version", Input::Act('c')) => Step::Ask(Ask::Copy(s.facts.version.clone())),
-        ("about.updates", Input::Enter) => match &item.disabled {
-            Some(why) => Step::Say(why.clone()),
-            None => Step::settings(SettingsAction::CheckUpdates),
-        },
-        ("about.updates", Input::Act('o')) => settings::updates_line(s)
-            .and_then(|(_, url)| url)
-            .map_or(Step::Nothing, |u| Step::Ask(Ask::Open(u))),
+        (id, input) if id.starts_with("about.updates") => update_input(m, item, input),
         (id, input @ (Input::Enter | Input::Act('c'))) if id.starts_with("about.links#") => {
             match LINKS.iter().find(|(link, ..)| *link == id) {
                 Some((.., url)) if input == Input::Enter => Step::Ask(Ask::Open((*url).into())),
@@ -161,6 +143,118 @@ pub(crate) fn input(m: &AppModel, t: &mut TerminalState, item: &Item, input: Inp
             }
             Step::Nothing
         }
+        _ => Step::Nothing,
+    }
+}
+
+/// The id of the bar under "Check for updates" while an update downloads.
+fn progress_id(slot: &str) -> String {
+    format!("{slot}#progress")
+}
+
+/// "Check for updates" (`slot`: About's or General's row): the button, whose value is
+/// what Enter does now (`idle` before there is an update to act on), with the lines of
+/// [`settings::updates_view`] under it, then, while the update job runs, a bar that says
+/// what it does ([`settings::update_progress`]).
+pub(crate) fn update_items(m: &AppModel, slot: &str, idle: &str) -> Vec<Item> {
+    let s = &m.settings;
+    let view = settings::updates_view(s);
+    let mut acts = Vec::new();
+    let mut lines = Vec::new();
+    let mut bar = None;
+    if let Some(v) = &view {
+        // While it runs, the bar says what it does, and how far under it: the line is too
+        // long for a bar beside it.
+        match (v.progress, settings::update_progress(s)) {
+            (Some(fill), Some((doing, size))) => {
+                bar = Some(Item {
+                    id: progress_id(slot),
+                    kind: Kind::Progress(fill),
+                    depth: 1,
+                    label: doing,
+                    lines: size.into_iter().collect(),
+                    acts: vec![Act::new('x', words::CANCEL, Does::Remove)],
+                    ..Item::default()
+                });
+            }
+            _ => lines.push(v.line.clone()),
+        }
+        lines.extend(v.detail.clone());
+        lines.extend(v.command.clone());
+        if v.cancel {
+            acts.push(Act::new('x', words::CANCEL, Does::Remove));
+        }
+        if v.command.is_some() {
+            acts.push(Act::new('c', words::COPY, Does::Copy));
+        }
+        if v.whats_new.is_some() {
+            acts.push(Act::new('o', words::WHATS_NEW, Does::Open));
+        }
+    }
+    let value = match view.as_ref().and_then(|v| v.primary) {
+        Some(b) => b.label(),
+        None => idle,
+    };
+    let mut items = vec![Item {
+        id: slot.into(),
+        kind: Kind::Button,
+        label: "Check for updates".into(),
+        value: value.into(),
+        lines,
+        disabled: settings::updates_reason(s)
+            .map(|r| words::fill(words::NOT_AVAILABLE, &[("reason", r)])),
+        acts,
+        ..Item::default()
+    }];
+    items.extend(bar);
+    items
+}
+
+/// The inspector's notes for "Check for updates" and its bar: why it cannot run, else
+/// what the area says.
+pub(crate) fn update_notes(m: &AppModel, item: &Item) -> Vec<String> {
+    if let Some(why) = &item.disabled {
+        return vec![why.clone()];
+    }
+    let Some(v) = settings::updates_view(&m.settings) else {
+        return Vec::new();
+    };
+    let mut notes = vec![v.line];
+    notes.extend(v.detail);
+    notes.extend(v.command);
+    notes
+}
+
+/// A key on "Check for updates" or its bar. Enter: "Check now", "Update", "Restart now"
+/// or "Try again", by where the update is, and nothing while it downloads; `x` cancels
+/// it; `o` opens "What's new"; `c` copies the command to run.
+pub(crate) fn update_input(m: &AppModel, item: &Item, input: Input) -> Step {
+    let s = &m.settings;
+    let view = settings::updates_view(s);
+    let bar = item.id.ends_with("#progress");
+    match input {
+        Input::Enter if bar => Step::Nothing,
+        Input::Enter => {
+            if let Some(why) = &item.disabled {
+                return Step::Say(why.clone());
+            }
+            match view.as_ref().and_then(|v| v.primary) {
+                Some(b) => Step::settings(b.action()),
+                None if settings::updating(s) => Step::Nothing,
+                // A ready update LOW does not put in place: the command is the way.
+                None if matches!(s.update, UpdatePhase::Ready { .. }) => Step::Nothing,
+                None => Step::settings(SettingsAction::CheckUpdates),
+            }
+        }
+        Input::Act('x') if view.as_ref().is_some_and(|v| v.cancel) => {
+            Step::settings(SettingsAction::CancelUpdate)
+        }
+        Input::Act('o') => view
+            .and_then(|v| v.whats_new)
+            .map_or(Step::Nothing, |u| Step::Ask(Ask::Open(u))),
+        Input::Act('c') => view
+            .and_then(|v| v.command)
+            .map_or(Step::Nothing, |c| Step::Ask(Ask::Copy(c))),
         _ => Step::Nothing,
     }
 }

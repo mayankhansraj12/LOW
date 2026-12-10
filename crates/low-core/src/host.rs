@@ -1160,29 +1160,77 @@ impl Host {
     }
 
     /// Ask LOW's releases page for the latest version: one request, only when called.
-    /// Without a releases address, only the current version.
+    /// Without a releases address, only the current version. A newer release is
+    /// remembered for [`JobSpec::Update`], and `install` says whether LOW can update
+    /// this installation itself ([`crate::update::how`]).
+    ///
+    /// `LOW_API_BASE` and `LOW_RELEASES_BASE` point it at another releases page (https,
+    /// or http to this computer), and `LOW_UPDATE_AS=<version>` makes the check answer as
+    /// if this LOW were that version, so the apps offer Update (to try updating by hand);
+    /// `hello` still says the real version.
     pub async fn check_updates(&self) -> Result<low_types::UpdateInfo, HostError> {
-        let api = self
-            .inner
-            .update_api
-            .as_deref()
-            .or(crate::update::RELEASES_API);
-        low_providers::http::install_crypto();
+        use crate::update;
+        let mut source = update::Source::from_process();
+        if let Some(api) = &self.inner.update_api {
+            source.api = api.clone();
+        }
+        let current = update::current();
+        let compare_as = std::env::var("LOW_UPDATE_AS")
+            .ok()
+            .map(|v| v.trim().trim_start_matches(['v', 'V']).to_string())
+            .filter(|v| update::is_version(v))
+            .unwrap_or_else(|| current.to_string());
         // No version and no OS in what it sends.
-        let client = reqwest::Client::builder()
-            .user_agent("low")
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| HostError::Io(std::io::Error::other(e.to_string())))?;
-        match crate::update::check(&client, api).await {
-            Ok(info) => Ok(info),
-            Err(crate::update::UpdateError::NoAddress) => Ok(low_types::UpdateInfo {
-                current: crate::update::current().to_string(),
+        let client =
+            update::fetch::check_client().map_err(|e| HostError::Io(std::io::Error::other(e)))?;
+        let api = Some(source.api.as_str()).filter(|a| !a.is_empty());
+        match update::latest(&client, api, &compare_as).await {
+            Ok(checked) => {
+                let mut info = checked.info;
+                // As the check compared: the apps then say "LOW X is available".
+                info.current = compare_as.clone();
+                let latest = info.latest.clone().unwrap_or_default();
+                if update::newer(&latest, &compare_as) {
+                    info.install = Some(update::how());
+                    update::State::global().set_found(Some(update::Release {
+                        version: latest,
+                        tag: checked.tag,
+                        source,
+                    }));
+                } else {
+                    info.latest = Some(compare_as.clone());
+                    update::State::global().set_found(None);
+                }
+                Ok(info)
+            }
+            Err(update::UpdateError::NoAddress) => Ok(low_types::UpdateInfo {
+                current: current.to_string(),
                 ..Default::default()
             }),
             Err(e) => Err(HostError::Io(std::io::Error::other(e.to_string()))),
         }
+    }
+
+    /// The version a finished [`JobSpec::Update`] got ready, to run once LOW restarts.
+    /// `None` while no update is ready.
+    pub fn update_ready(&self) -> Option<String> {
+        crate::update::State::global().ready()
+    }
+
+    /// "Restart now": the app quits next, and the update is put in place on the way out
+    /// before LOW opens again. Fails when no update is ready.
+    pub fn restart_after_update(&self) -> Result<(), HostError> {
+        if crate::update::State::global().ask_restart() {
+            Ok(())
+        } else {
+            Err(HostError::Invalid("no update is ready".into()))
+        }
+    }
+
+    /// How the update put in place before this LOW started went, once: the first caller
+    /// gets it, later ones `None`. A note older than a day is dropped.
+    pub fn take_update_result(&self) -> Option<low_types::UpdateResult> {
+        crate::update::take_result(&self.inner.paths.state)
     }
 
     /// Forward the gates' changes, once, from inside a tokio runtime: each change of who
@@ -1453,6 +1501,9 @@ impl Host {
             }
             ProviderType::Openrouter => {
                 openai_chat::input_limits(Dialect::OpenRouter, &r.model, caps.as_ref())
+            }
+            ProviderType::Venice => {
+                openai_chat::input_limits(Dialect::Venice, &r.model, caps.as_ref())
             }
             ProviderType::Ollama => {
                 openai_chat::input_limits(Dialect::Ollama, &r.model, caps.as_ref())
@@ -2665,22 +2716,24 @@ impl Host {
     /// as `keys.status` does, so call it off the UI thread.
     pub fn model_rows(&self) -> Vec<low_types::ModelRow> {
         let cache = self.inner.models.lock().unwrap().clone();
-        if cache.wants_refresh() {
-            self.refresh_models();
-        }
         let cfg = self.config();
         let keyed = crate::host_models::keyed(&cfg, &self.inner.jobs.env().keys);
+        if cache.wants_refresh(&cfg, &keyed) {
+            self.refresh_models();
+        }
         crate::host_models::rows_with(
             &cfg,
             &self.inner.paths,
             &self.inner.hub,
             &cache.plans,
+            &cache.listed,
             &keyed,
         )
     }
 
     /// Read the ChatGPT plans' model lists again, in the background: the models of each
-    /// signed-in slot whose sign-in allows plan use. Done after every sign-in and
+    /// signed-in slot whose sign-in allows plan use, and the lists of the providers with a
+    /// key that are read online (Venice). Done after every sign-in and
     /// sign-out, and by [`Host::model_rows`] (see [`crate::host_models::ModelCache::wants_refresh`]). Emits [`AppEvent::ModelsChanged`]
     /// when a list changed. Does nothing outside a tokio runtime.
     pub fn refresh_models(&self) {
@@ -2692,7 +2745,7 @@ impl Host {
             cache.refreshed = true;
             cache.pending = true;
             cache.generation += 1;
-            (cache.generation, cache.plans.clone())
+            (cache.generation, cache.clone())
         };
         let host = self.clone();
         rt.spawn(async move {
@@ -2705,8 +2758,9 @@ impl Host {
                 if cache.generation != generation {
                     return;
                 }
-                let changed = cache.plans != new.plans;
+                let changed = cache.plans != new.plans || cache.listed != new.listed;
                 cache.plans = new.plans;
+                cache.listed = new.listed;
                 cache.unread = new.unread;
                 cache.pending = false;
                 changed

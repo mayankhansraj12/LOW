@@ -187,7 +187,7 @@ low setup
 ```
 
 Asks where models run and writes `config.toml`: a local model on this computer (with
-llama.cpp), your ChatGPT plan, Anthropic, OpenAI, OpenRouter, Ollama running on this
+llama.cpp), your ChatGPT plan, Anthropic, OpenAI, OpenRouter, Venice, Ollama running on this
 computer, or another OpenAI-compatible server. It saves the key or signs you in, sets
 `default_model`, and, when it finds the LOW app (around or beside `low`, or on your
 `PATH`), asks which interface plain `low` opens. Run it again at any time; it shows the current default model first.
@@ -209,7 +209,7 @@ Keys and sign-ins are kept out of `config.toml`: in the OS keychain, or in
 | `low auth login [PROVIDER]` | Signs in with ChatGPT in the browser, so requests use your ChatGPT plan. `PROVIDER` defaults to `chatgpt`. |
 | `low auth logout [PROVIDER]` | Revokes LOW's ChatGPT tokens at OpenAI and forgets them here. `PROVIDER` defaults to `chatgpt`. |
 
-`PROVIDER` is a provider id: `anthropic`, `openai`, `openrouter`, or a `[providers.<id>]`
+`PROVIDER` is a provider id: `anthropic`, `openai`, `openrouter`, `venice`, or a `[providers.<id>]`
 of yours. `set` and `rm` refuse a sign-in provider, and `login` and `logout` refuse one
 that takes a key; each says which command to use instead.
 
@@ -219,7 +219,7 @@ printf '%s\n' "$OPENAI_KEY" | low auth set openai
 low auth status
 ```
 
-`low auth status` lists `anthropic`, `openai`, `openrouter` and your configured providers
+`low auth status` lists `anthropic`, `openai`, `openrouter`, `venice` and your configured providers
 ("key from $ANTHROPIC_API_KEY", "key from credentials.toml", "no key (set
 OPENROUTER_API_KEY or run `low auth set openrouter`)"), then each ChatGPT sign-in
 ("signed in as you@example.com · ChatGPT plan", "sign-in expired …", "not signed in …").
@@ -489,8 +489,9 @@ broken config never stops an update.
 
 It leaves alone a `low` that something else manages and says what to do instead (exit
 status 1): the one inside LOW.app, Homebrew's, a system package's, an AppImage's, one from
-`cargo install`, one from LOW's Windows installer, and a build from source.
-[install.md](install.md#updating) and [updates.md](updates.md) have the details.
+`cargo install`, one from LOW's Windows installer, and a build from source. LOW.app, the
+Windows installer's folder and AppImages update themselves with Update in the apps'
+Settings. [install.md](install.md#updating) and [updates.md](updates.md) have the details.
 
 ## `low tui`
 
@@ -586,7 +587,7 @@ The desktop app. Started from the desktop it takes no arguments. From a terminal
 
 | Variable | What it does |
 |---|---|
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | The key for that provider. A key in the environment wins over a saved one. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `VENICE_API_KEY` | The key for that provider. A key in the environment wins over a saved one. |
 | `GROQ_API_KEY`, `TOGETHER_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY` | The key for an `openai-compatible` provider named `groq`, `together`, `deepseek` or `mistral` |
 | the provider's `api_key_env` | The key for a provider of yours that names a variable ([config.md](config.md)) |
 | the one `--api-key-env` names | The key for `--base-url` |
@@ -606,8 +607,9 @@ The desktop app. Started from the desktop it takes no arguments. From a terminal
 | Variable | What it does |
 |---|---|
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | The proxy for LOW's requests. The system's proxy settings are read too. |
-| `LOW_API_BASE` | `low update`: another releases API, for mirrors and tests ([install.md](install.md#corporate-proxies-and-mirrors)) |
-| `LOW_RELEASES_BASE` | `low update`: another download address for release files |
+| `LOW_API_BASE` | Check for updates, Update and `low update`: another releases API, for mirrors and tests ([install.md](install.md#corporate-proxies-and-mirrors)). `https`, or `http` to `127.0.0.1` or `localhost` only |
+| `LOW_RELEASES_BASE` | The same: another download address for release files |
+| `LOW_UPDATE_AS` | A version, such as `0.0.1`, that LOW compares with the latest release instead of its own, to try an update ([updates.md](updates.md#the-releases-address)). For testing |
 
 The install scripts also read `LOW_VERSION`, `LOW_INSTALL_DIR` and `LOW_MODIFY_PATH`
 ([install.md](install.md)).

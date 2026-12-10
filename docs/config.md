@@ -150,6 +150,7 @@ default_effort = "medium"                # off, low, medium, high, xhigh or max
 | `anthropic` | `anthropic/claude-opus-5-5` (or just `claude`) | `ANTHROPIC_API_KEY` or `low auth set anthropic` |
 | `openai` | `openai/<model>` | `OPENAI_API_KEY` or `low auth set openai` |
 | `openrouter` | `openrouter/<vendor>/<model>` | `OPENROUTER_API_KEY` or `low auth set openrouter` |
+| `venice` | `venice/<model>` | `VENICE_API_KEY` or `low auth set venice` |
 | `chatgpt` | `chatgpt/<model>` (or just `chatgpt` for the first model your plan lists) | `low auth login chatgpt` |
 | `ollama` | `ollama/qwen3:8b` | Ollama running on `127.0.0.1:11434` |
 | your own | `lab/my-model` | a `[providers.lab]` section |
@@ -424,7 +425,7 @@ For servers and services that are not built in, or to change a built-in one
 
 ```toml
 [providers.lab]
-type = "openai-compatible"     # openai-compatible, llama-server, ollama, openai, openrouter, anthropic, chatgpt
+type = "openai-compatible"     # openai-compatible, llama-server, ollama, openai, openrouter, venice, anthropic, chatgpt
 base_url = "http://10.0.0.5:8000/v1"
 api_key_env = "LAB_API_KEY"    # or store one with: low auth set lab
 headers = { "X-Team" = "research" }
@@ -433,7 +434,7 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 
 | Key | Default | Meaning |
 |---|---|---|
-| `type` | the id, for a built-in id | `openai-compatible`, `llama-server`, `ollama`, `openai`, `openrouter`, `anthropic` or `chatgpt`. A built-in id (`anthropic`, `openai`, `openrouter`, `ollama`, `chatgpt`) may leave it out; any other id needs it |
+| `type` | the id, for a built-in id | `openai-compatible`, `llama-server`, `ollama`, `openai`, `openrouter`, `venice`, `anthropic` or `chatgpt`. A built-in id (`anthropic`, `openai`, `openrouter`, `venice`, `ollama`, `chatgpt`) may leave it out; any other id needs it |
 | `base_url` | the provider's own | The server's address |
 | `api_key_env` | the provider's usual variable | The environment variable that holds the key. Keys never go in this file |
 | `headers` | none | Extra HTTP headers sent with every request |

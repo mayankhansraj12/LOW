@@ -36,6 +36,9 @@ pub enum Dialect {
     Ollama,
     OpenAi,
     OpenRouter,
+    /// Venice AI: OpenAI's Chat Completions with `venice_parameters`, `reasoning_content`
+    /// and automatic prompt caching. It refuses top-level fields it does not know.
+    Venice,
     Generic,
 }
 
@@ -46,6 +49,7 @@ impl Dialect {
             "ollama" => Dialect::Ollama,
             "openai" => Dialect::OpenAi,
             "openrouter" => Dialect::OpenRouter,
+            "venice" => Dialect::Venice,
             "generic" | "openai-compatible" | "compat" => Dialect::Generic,
             _ => return None,
         })
@@ -56,14 +60,14 @@ impl Dialect {
             Dialect::LlamaServer => ProviderKind::LlamaServer,
             Dialect::Ollama => ProviderKind::Ollama,
             Dialect::OpenAi => ProviderKind::OpenAi,
-            Dialect::OpenRouter | Dialect::Generic => ProviderKind::OpenAiCompat,
+            Dialect::OpenRouter | Dialect::Venice | Dialect::Generic => ProviderKind::OpenAiCompat,
         }
     }
 
-    /// Whether the server takes OpenAI's `prompt_cache_key`. Opt-in: only OpenAI's own
-    /// API, as other servers may refuse a field they do not know.
+    /// Whether the server takes OpenAI's `prompt_cache_key`. Opt-in: OpenAI's own API and
+    /// Venice, which routes by it; other servers may refuse a field they do not know.
     pub fn sends_cache_key(self) -> bool {
-        self == Dialect::OpenAi
+        matches!(self, Dialect::OpenAi | Dialect::Venice)
     }
 
     fn guess_from_url(url: &str) -> Option<Self> {
@@ -71,6 +75,8 @@ impl Dialect {
             Some(Dialect::OpenAi)
         } else if url.contains("openrouter.ai") {
             Some(Dialect::OpenRouter)
+        } else if url.contains("api.venice.ai") {
+            Some(Dialect::Venice)
         } else {
             None
         }
@@ -329,7 +335,10 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     } else if !req.system.is_empty() {
         messages.push(json!({"role": "system", "content": &*req.system}));
     }
-    let result_images = matches!(dialect, Dialect::OpenAi | Dialect::OpenRouter);
+    let result_images = matches!(
+        dialect,
+        Dialect::OpenAi | Dialect::OpenRouter | Dialect::Venice
+    );
     // BP4 where Anthropic's markers are mirrored (plan-attachments 5.4).
     let bp4 = if cached {
         crate::anthropic::media_breakpoint(&req.messages)
@@ -360,7 +369,8 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     body.insert("messages".into(), Value::Array(messages));
     body.insert("stream".into(), json!(true));
     body.insert("stream_options".into(), json!({"include_usage": true}));
-    let max_key = if dialect == Dialect::OpenAi {
+    // Venice deprecates `max_tokens` for this name, as OpenAI did.
+    let max_key = if matches!(dialect, Dialect::OpenAi | Dialect::Venice) {
         "max_completion_tokens"
     } else {
         "max_tokens"
@@ -398,7 +408,7 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         }
         if matches!(
             dialect,
-            Dialect::LlamaServer | Dialect::Ollama | Dialect::OpenRouter
+            Dialect::LlamaServer | Dialect::Ollama | Dialect::OpenRouter | Dialect::Venice
         ) {
             if let Some(v) = s.top_k {
                 body.insert("top_k".into(), json!(v));
@@ -423,6 +433,15 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
                 };
                 body.insert("reasoning".into(), r);
             }
+            // Venice: off through `reasoning.enabled`, as its guide advises; else the flat
+            // effort.
+            Dialect::Venice => {
+                if level == ReasoningLevel::Off {
+                    body.insert("reasoning".into(), json!({"enabled": false}));
+                } else {
+                    body.insert("reasoning_effort".into(), json!(effort_word(level)));
+                }
+            }
             // llama-server: chat_template_kwargs arrive via `extra` (the model profile knows
             // the template's keys). Ollama/generic: no portable control.
             _ => {}
@@ -432,6 +451,14 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     if dialect == Dialect::LlamaServer {
         body.insert("cache_prompt".into(), json!(true));
         body.insert("return_progress".into(), json!(true));
+    }
+    if dialect == Dialect::Venice {
+        // Venice puts its own system prompt before the caller's unless told not to: LOW's
+        // instructions alone, and the same bytes every request.
+        body.insert(
+            "venice_parameters".into(),
+            json!({"include_venice_system_prompt": false}),
+        );
     }
     if dialect.sends_cache_key()
         && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
@@ -711,7 +738,7 @@ pub fn input_limits(
             pdf_detail: false,
             files_room: None,
         },
-        Dialect::OpenRouter | Dialect::Ollama | Dialect::Generic => {
+        Dialect::OpenRouter | Dialect::Venice | Dialect::Ollama | Dialect::Generic => {
             let pdf = caps.is_some_and(|c| c.pdf);
             InputLimits {
                 route: Route::Compatible,
@@ -897,8 +924,23 @@ impl ChatStreamState {
             .and_then(|f| f.get("arguments"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let idx = match self.tools.get(&tool_index) {
-            Some(&i) => {
+        // A call is keyed by its `index`, but a delta that names another call's `id` starts
+        // a new one: Venice numbers the turn, not the call, so parallel calls can share an
+        // index. Servers send the id with a call's first delta only (or the same id again).
+        let new_id = tc
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let current = self
+            .tools
+            .get(&tool_index)
+            .copied()
+            .filter(|&i| match &self.blocks[i] {
+                Acc::Tool { id, .. } => new_id.is_none_or(|n| n == id),
+                _ => true,
+            });
+        let idx = match current {
+            Some(i) => {
                 if let Acc::Tool { name, .. } = &mut self.blocks[i]
                     && name.is_empty()
                 {
@@ -1066,7 +1108,9 @@ fn parse_timings(t: &Value) -> Timings {
 /// The models a `GET /models` answer lists, with what each can take: a llama-server's
 /// window and vision from its `/props` (`default_generation_settings.n_ctx`,
 /// `modalities.vision`), OpenRouter's from each entry (`context_length`,
-/// `architecture.input_modalities`), OpenAI's vision from the model id ([`openai_vision`]).
+/// `architecture.input_modalities`), Venice's from each entry's `model_spec`
+/// (`availableContextTokens`, `capabilities.supportsVision` and `supportsFunctionCalling`),
+/// OpenAI's vision from the model id ([`openai_vision`]).
 /// No route here offers a web search server tool.
 pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<ModelInfo> {
     let n_ctx = props
@@ -1085,10 +1129,15 @@ pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<M
                     let ctx = n_ctx
                         .or_else(|| {
                             m.get("context_length")
+                                .or_else(|| m.pointer("/model_spec/availableContextTokens"))
                                 .and_then(Value::as_u64)
                                 .map(|c| c.min(u32::MAX as u64) as u32)
                         })
                         .unwrap_or(8192);
+                    let venice = |k: &str| {
+                        m.pointer(&format!("/model_spec/capabilities/{k}"))
+                            .and_then(Value::as_bool)
+                    };
                     let mut info = ModelInfo::simple(id, ctx);
                     let listed = m
                         .pointer("/architecture/input_modalities")
@@ -1097,8 +1146,14 @@ pub fn parse_models(v: &Value, dialect: Dialect, props: Option<&Value>) -> Vec<M
                     info.caps.vision = match dialect {
                         Dialect::LlamaServer => props_vision.unwrap_or(false),
                         Dialect::OpenAi => openai_vision(id),
+                        Dialect::Venice => venice("supportsVision").unwrap_or(false),
                         _ => listed.unwrap_or(false),
                     };
+                    if dialect == Dialect::Venice
+                        && let Some(tools) = venice("supportsFunctionCalling")
+                    {
+                        info.caps.tools = tools;
+                    }
                     // OpenAI reads a PDF wherever it reads images; elsewhere only the
                     // configuration says so (plan-attachments 6.1).
                     info.caps.pdf = dialect == Dialect::OpenAi && info.caps.vision;
@@ -1350,7 +1405,7 @@ impl Provider for OpenAiCompat {
         let read_tps = *self.read_tps.lock().unwrap();
         let kind = match self.dialect {
             Dialect::LlamaServer | Dialect::Ollama => CacheKind::LocalKv,
-            Dialect::OpenAi | Dialect::OpenRouter => CacheKind::AutoPrefix,
+            Dialect::OpenAi | Dialect::OpenRouter | Dialect::Venice => CacheKind::AutoPrefix,
             Dialect::Generic => CacheKind::None,
         };
         CacheProfile {
@@ -1530,6 +1585,7 @@ mod tests {
             Dialect::Ollama,
             Dialect::OpenAi,
             Dialect::OpenRouter,
+            Dialect::Venice,
             Dialect::Generic,
         ] {
             let b = build_body(&r, d);
@@ -1544,6 +1600,91 @@ mod tests {
         );
         r.tools = Arc::from(Vec::new());
         assert_eq!(build_body(&r, Dialect::OpenAi)["reasoning_effort"], "low");
+    }
+
+    #[test]
+    fn venice_body_keeps_venices_prompt_out_and_uses_its_names() {
+        let mut r = req_with_history();
+        r.extra.clear();
+        r.reasoning = ReasoningConfig { level: None };
+        r.cache_key = Some("s-1".into());
+        r.echo_reasoning = true;
+        let b = build_body(&r, Dialect::Venice);
+        assert_eq!(
+            b["venice_parameters"],
+            json!({"include_venice_system_prompt": false})
+        );
+        assert_eq!(b["max_completion_tokens"], json!(r.max_output));
+        assert!(b.get("max_tokens").is_none());
+        assert_eq!(b["prompt_cache_key"], "s-1");
+        assert_eq!(b["top_k"], json!(20));
+        assert!(b.get("reasoning").is_none() && b.get("reasoning_effort").is_none());
+        assert!(!b.to_string().contains("cache_control"));
+        let msgs = b["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs[0],
+            json!({"role": "system", "content": "You are low."})
+        );
+        // Venice takes the reasoning back on an assistant message, as its schema lists.
+        assert_eq!(msgs[2]["reasoning_content"], "use glob");
+        // Only fields Venice's request schema lists: it refuses others with a 400.
+        let known = [
+            "model",
+            "messages",
+            "stream",
+            "stream_options",
+            "max_completion_tokens",
+            "tools",
+            "temperature",
+            "top_p",
+            "top_k",
+            "min_p",
+            "presence_penalty",
+            "reasoning",
+            "reasoning_effort",
+            "prompt_cache_key",
+            "venice_parameters",
+        ];
+        for k in b.as_object().unwrap().keys() {
+            assert!(known.contains(&k.as_str()), "{k}");
+        }
+        // An effort, should one be set: flat, and off through `reasoning.enabled`.
+        r.reasoning.level = Some(ReasoningLevel::High);
+        assert_eq!(build_body(&r, Dialect::Venice)["reasoning_effort"], "high");
+        r.reasoning.level = Some(ReasoningLevel::Off);
+        let b = build_body(&r, Dialect::Venice);
+        assert_eq!(b["reasoning"], json!({"enabled": false}));
+        assert!(b.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn venice_is_known_by_name_and_address() {
+        assert_eq!(Dialect::parse("venice"), Some(Dialect::Venice));
+        assert_eq!(
+            Dialect::guess_from_url("https://api.venice.ai/api/v1"),
+            Some(Dialect::Venice)
+        );
+        assert_eq!(Dialect::Venice.kind(), ProviderKind::OpenAiCompat);
+        assert!(Dialect::Venice.sends_cache_key());
+    }
+
+    #[test]
+    fn venice_models_say_what_each_takes() {
+        let v = json!({"object": "list", "data": [
+            {"id": "qwen3-vl-235b-a22b", "context_length": 131072,
+             "model_spec": {"availableContextTokens": 131072, "capabilities":
+                {"supportsVision": true, "supportsFunctionCalling": true}}},
+            {"id": "venice-uncensored", "model_spec": {"availableContextTokens": 32768,
+             "capabilities": {"supportsVision": false, "supportsFunctionCalling": false}}}
+        ]});
+        let ms = parse_models(&v, Dialect::Venice, None);
+        assert_eq!(ms[0].context_window, 131072);
+        assert!(ms[0].caps.vision && ms[0].caps.tools);
+        // No `context_length`: the spec's own count.
+        assert_eq!(ms[1].context_window, 32768);
+        assert!(!ms[1].caps.vision && !ms[1].caps.tools);
+        // Elsewhere a `model_spec` is not read.
+        assert!(!parse_models(&v, Dialect::Generic, None)[0].caps.vision);
     }
 
     #[test]
@@ -1668,6 +1809,53 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn calls_that_share_an_index_are_told_apart_by_id() {
+        // Venice numbers the turn, not the call: two calls at index 0.
+        let ev = run(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.rs\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"read","arguments":"{\"path\":\"b.rs\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5},"cost":{"usd":0.0001}}"#,
+        ]);
+        let calls: Vec<(String, Value)> = ev
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::BlockStop {
+                    block: ContentBlock::ToolUse { id, input, .. },
+                    ..
+                } => Some((id.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("call_a".to_string(), json!({"path": "a.rs"})),
+                ("call_b".to_string(), json!({"path": "b.rs"})),
+            ]
+        );
+        // The same id again is the same call.
+        let ev = run(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"arguments":"th\":\"x\"}"}}]}}]}"#,
+        ]);
+        let n = ev
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    StreamEvent::BlockStop {
+                        block: ContentBlock::ToolUse { .. },
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(n, 1);
     }
 
     #[test]

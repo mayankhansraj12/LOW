@@ -504,7 +504,7 @@ private struct GalleryToggles: View {
                             "local", "On this computer", detail: "Private, free, slower",
                             icon: .laptop),
                         .init(
-                            "cloud", "Cloud API key", detail: "Claude, OpenAI, OpenRouter",
+                            "cloud", "Cloud API key", detail: "Claude, OpenAI, OpenRouter, Venice",
                             icon: .cloud),
                         .init(
                             "server", "A server I already run",

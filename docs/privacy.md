@@ -10,12 +10,12 @@ LOW keeps on your computer, and how your keys are protected.
 
 | Connection | To | When |
 |---|---|---|
-| [Model requests](#model-requests) | your provider: `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, or a server you configured | when a session's model answers: your messages, compactions, sub-agents |
+| [Model requests](#model-requests) | your provider: `api.anthropic.com`, `api.openai.com`, `openrouter.ai`, `api.venice.ai`, or a server you configured | when a session's model answers: your messages, compactions, sub-agents |
 | [Model lists and key checks](#model-lists-and-key-checks) | the same provider | when LOW needs a model's facts, when you test a key or list models, and in the background for a signed-in ChatGPT plan |
 | [ChatGPT sign-in](#chatgpt-sign-in) | `auth.openai.com` | when you sign in or out, and about once an hour while a plan's model is in use |
 | [Model downloads](#model-downloads) | `huggingface.co` and its download servers, or `HF_ENDPOINT` | when you download a model or open one to see its files |
 | [Checking for updates](#updates) | `api.github.com` | only when you click "Check for updates" or "Check now", or run `low update --check` |
-| [Updating](#updates) | `github.com` and GitHub's download servers | only when you run `low update` |
+| [Updating](#updates) | `github.com` and GitHub's download servers | only when you click Update after a check, or run `low update` |
 | [Price check](#price-check) | none in this build | "Check for latest prices" is disabled and makes no request |
 | [Web search](#web-search) | none of LOW's own | the provider searches inside its answer |
 | [`fetch`](#the-fetch-tool) | the page the model names | when the model asks for a page and your permissions allow it |
@@ -23,7 +23,7 @@ LOW keeps on your computer, and how your keys are protected.
 | [Commands and hooks](#commands-and-hooks) | wherever they connect | when a command you allowed, or a hook you added, runs |
 | [Install scripts](#install-scripts) | `raw.githubusercontent.com`, `api.github.com`, `github.com` | when you run them |
 
-Opening a link (a key page, a search result, "Open the release page", ChatGPT's usage
+Opening a link (a key page, a search result, "What's new" after an update check, ChatGPT's usage
 page) hands it to your browser; LOW does not load it.
 
 LOW's own requests honour your proxy settings: `HTTPS_PROXY` and `NO_PROXY`, and the
@@ -42,6 +42,7 @@ message.
 | OpenAI API | `https://api.openai.com/v1/chat/completions` |
 | ChatGPT plan | `https://api.openai.com/v1/responses` |
 | OpenRouter | `https://openrouter.ai/api/v1/chat/completions` |
+| Venice | `https://api.venice.ai/api/v1/chat/completions` |
 | Ollama | `http://127.0.0.1:11434/v1/chat/completions`, or your `base_url` |
 | Other servers | `<base_url>/chat/completions` |
 | Local models | the llama-server LOW started, on `127.0.0.1` |
@@ -89,6 +90,8 @@ These requests carry your key or token and ask for facts, not answers:
 | `GET https://api.openai.com/v1/models` | testing an OpenAI key, listing its models in `low setup`, and when a session starts on an OpenAI model, to learn its window |
 | `GET https://openrouter.ai/api/v1/models` | listing OpenRouter's models in `low setup` (a public list, asked without your key), and, with your key, when a session starts on an OpenRouter model |
 | `GET https://openrouter.ai/api/v1/key` | testing an OpenRouter key |
+| `GET https://api.venice.ai/api/v1/models` | listing Venice's models in `low setup` and the apps (a public list, asked without your key), and, with your key, when a session starts on a Venice model |
+| `GET https://api.venice.ai/api/v1/api_keys/rate_limits` | testing a Venice key (free; it spends no tokens) |
 | `GET <base_url>/models`, and `/props` on a llama-server | adding a server, when a session starts on it, `low doctor` |
 | `GET https://api.openai.com/v1/models` with a ChatGPT token | the plan's models: in `low setup`, after each sign-in or sign-out, and in the background when an app or the terminal first lists models while you are signed in |
 
@@ -142,18 +145,26 @@ sends all of this to a mirror instead.
 
 ## Updates
 
-LOW never checks for updates by itself, and there is no setting to make it.
+LOW never checks for updates by itself, never downloads one by itself, and there is no
+setting to make it.
 
 - **"Check for updates"** (Settings › About, the command palette), **"Check now"**
   (Settings › General) and **`low update --check`** send one request:
   `GET https://api.github.com/repos/mayankhansraj12/LOW/releases/latest`, with
   `User-Agent: low` (no version, no system) and nothing else about your computer. It
   follows no redirect and downloads nothing ([updates.md](updates.md)).
-- **`low update`** makes the same request, then downloads the release's `SHA256SUMS` and
-  archive from `https://github.com/mayankhansraj12/LOW/releases/download/<tag>/`, which
-  GitHub serves from its download servers ([install.md](install.md#updating)).
+- **Update**, which appears only after a check finds a newer LOW, and **`low update`**
+  (after the same request) download the release's `SHA256SUMS` and the one file for this installation from
+  `https://github.com/mayankhansraj12/LOW/releases/download/<tag>/`, which GitHub serves
+  from its download servers, with `User-Agent: low`. The file's name says which system you
+  have (macOS, Windows or Linux, and the processor), as any download from the release page
+  would; nothing else is sent ([updates.md](updates.md#updating)).
 
-`LOW_API_BASE` and `LOW_RELEASES_BASE` point both at a mirror.
+Restarting into the update, and the "Updated to LOW X." that follows, happen on your
+computer only.
+
+`LOW_API_BASE` and `LOW_RELEASES_BASE` point all of these at a mirror, in the apps as in
+the terminal.
 
 ## Price check
 

@@ -646,9 +646,9 @@ says why and the control goes back.
 
 | Page | Rows |
 |---|---|
-| **General** | **Start**: Default view (Rich, Terminal), When LOW starts, Let cloud models search the web ([web-search.md](web-search.md)), Send with (Enter, Mod+Enter). **Notifications**: when a session finishes, needs approval or asks, fails, or a download finishes; Only when LOW is in the background; Play a sound. **Attached files**: Image detail (Automatic, Standard), PDFs (Automatic, Always the original, Always as text), Remove location and camera details from images, Largest file, Remove unused files after, Storage (**Clean up…**). **Usage history**: Keep the usage history. **The low command**: where `low` is installed, and Check for updates (**Check now**). **Skills**: each skill LOW found, with a switch ([skills.md](skills.md)) |
+| **General** | **Start**: Default view (Rich, Terminal), When LOW starts, Let cloud models search the web ([web-search.md](web-search.md)), Send with (Enter, Mod+Enter). **Notifications**: when a session finishes, needs approval or asks, fails, or a download finishes; Only when LOW is in the background; Play a sound. **Attached files**: Image detail (Automatic, Standard), PDFs (Automatic, Always the original, Always as text), Remove location and camera details from images, Largest file, Remove unused files after, Storage (**Clean up…**). **Usage history**: Keep the usage history. **The low command**: where `low` is installed, and Check for updates (**Check now**, then **Update**). **Skills**: each skill LOW found, with a switch ([skills.md](skills.md)) |
 | **Appearance** | Theme (a card per theme, and **Open the themes folder**; [themes.md](themes.md)), Follow the system's light or dark setting, Light theme, Dark theme, Density (Comfortable, Compact), Text size (85 % to 150 %), Wide transcript, Show reasoning, What reasoning shows (Progress notes, Summaries, Nothing), Tool steps (Steps, Each on its own row, Open), Wrap code, Reduce motion, Motion (Automatic, Full, Balanced, Reduced), Launch animation (Every launch, Once, Never), Low-memory mode (Automatic, On, Off) |
-| **Providers** | "Use your ChatGPT plan" with **Continue with ChatGPT** and the signed-in accounts; a card per provider with its state ("Connected · tested today, 420 ms") and Test, Replace key, Models, Usage this month and Remove…; **Add a provider** (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, A server I run); **Defaults**: Default model, Default effort; **Where keys are kept**: Keep keys and sign-ins in (the keychain or a file; [providers.md](providers.md#how-keys-are-stored)); **Open config.toml** |
+| **Providers** | "Use your ChatGPT plan" with **Continue with ChatGPT** and the signed-in accounts; a card per provider with its state ("Connected · tested today, 420 ms") and Test, Replace key, Models, Usage this month and Remove…; **Add a provider** (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, Venice, A server I run); **Defaults**: Default model, Default effort; **Where keys are kept**: Keep keys and sign-ins in (the keychain or a file; [providers.md](providers.md#how-keys-are-stored)); **Open config.toml** |
 | **Local models** | llama-server program (**Locate…**), Keep models loaded (Until LOW quits, Always), Port (Automatic, Fixed), Memory kept free for the system, Models folder, Hugging Face token, Stop an idle model after |
 | **Permissions** | Default mode (Plan, Ask, Accept edits; Auto when the sandbox allows it); **Sandbox**: Run commands in the OS sandbox, Let sandboxed commands use the network, Sandbox status (**Check again**, **Details**; [sandbox.md](sandbox.md)); **Rules**: Allow, Ask first, Deny ([permissions.md](permissions.md#rules)); Folders LOW may also write to (**Add a folder…**); Always protected; **Allow everything**: where you confirmed it, with **Forget confirmations** |
 | **MCP servers** | A card per server: where it comes from, how it runs, its state, Enabled, its tools, **Refresh tools**, **Set key…** or **Remove key**, **Show log**; **Limits**: Most tools offered to cloud models, Most tokens for their descriptions (cloud), Most tools offered to local models, Most tokens for their descriptions (local), Stop an idle server after ([mcp.md](mcp.md)) |
@@ -656,7 +656,7 @@ says why and the control goes back.
 | **Context** | Compact automatically, Warn at, Compact at (local, cloud), Longest tool result (local, cloud), Largest window for cloud models, Memory files, Memory budget (local, cloud); **Prompt cache**: Keep the instructions cached for, Keep the conversation cached for ([caching.md](caching.md)); Remind the model to say what it is doing |
 | **Projects** | Each project with its folder, **Trusted** and **Pinned** ([trust.md](trust.md)), and a menu with Show in the file manager and Remove from LOW; **Locate…** for a folder that moved; **Add a project…** |
 | **Advanced** | Renderer (Automatic, OpenGL, wgpu; after a restart); Files (config.toml, the themes folder, sessions and logs, each with **Open**; `credentials.toml` is named, never opened); Engine; Fall back to another Claude model after a refusal; Diagnostics (**Copy diagnostics**, what `low doctor` prints, without keys); Setup (**Run setup again**); **Sub-agents**: Let the model start sub-agents, Also for local models, Run at once, Most steps, Time limit, Most input tokens, Most input tokens per turn, Time limit per turn, Most cost per turn, Tools ([agents.md](agents.md#config)); **Review**: Open files with (the command that opens a file at a line, such as `code -g {path}:{line}`) |
-| **About** | The version, **Check for updates**, the licence (MIT or Apache-2.0), links to the documentation, the source and the issue tracker (not active yet), the privacy line ("No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model."), and the licences of bundled components |
+| **About** | The version, **Check for updates** (then **Update** and **What's new**), the licence (MIT or Apache-2.0), links to the documentation, the source and the issue tracker (not active yet), the privacy line ("No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model."), and the licences of bundled components |
 
 In `low-app` the engine runs inside the app, so Advanced › Engine's **Restart the engine**
 is disabled ("The engine runs inside LOW; it restarts with LOW.").
@@ -780,14 +780,25 @@ reasoning, the last tool, your messages, copying the reply and attaching files. 
 rich view of `low-app` the other keys in these tables keep their defaults for now; the
 terminal view follows `[keys]` for all of them.
 
-## Checking for updates
+## Checking for updates and updating
 
-LOW never checks on its own. **Check now** beside "Check for updates" in Settings ›
-General, **Check for updates** in Settings › About, or "Check for updates" in the palette
-asks the releases page once and says "LOW 0.1.1 is available." with **Open the release
-page**, "LOW 0.1.0 is the latest version." or "Could not check: …". Nothing is
-downloaded: install the new version yourself, or run `low update` in a terminal
-([updates.md](updates.md), [install.md](install.md#updating)).
+LOW never checks or updates on its own. **Check now** beside "Check for updates" in
+Settings › General, **Check for updates** in Settings › About, or "Check for updates" in
+the palette asks the releases page once and says "LOW 0.3.0 is available." and "LOW
+restarts when the update is ready.", "LOW 0.2.1 is the latest version." or "Could not
+check: …". **What's new** opens the release page.
+
+**Update** downloads the new version and checks it against the release's `SHA256SUMS`
+("Downloading LOW 0.3.0…", with **Cancel**; "Checking the download…"; "Getting LOW 0.3.0
+ready…"). Then "LOW 0.3.0 is ready. Restart LOW to finish.": when no session is working
+and no message is half-typed, LOW restarts by itself; otherwise click **Restart now**, or
+quit, which installs it too. After the restart a toast says "Updated to LOW 0.3.0." A
+failure says "Could not update: …" with **Try again**.
+
+The Windows installer's folder, the `.zip` and `.tar.gz` archives and AppImages update
+this way. For LOW's `.deb`, Update downloads and checks the package, then shows the
+`sudo apt install` to run, with **Copy**. Homebrew, `cargo install` and builds from source
+show the command to run instead of Update ([updates.md](updates.md#each-kind-of-installation)).
 
 ## `low app`
 

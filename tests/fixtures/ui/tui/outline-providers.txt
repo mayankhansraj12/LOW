@@ -21,6 +21,7 @@ button Add a provider…
   button Anthropic key
   button OpenAI key
   button OpenRouter
+  button Venice
   button A server I run
 heading Defaults
 menu-button Default model

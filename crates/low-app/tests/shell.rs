@@ -215,7 +215,8 @@ impl Drop for Env {
 fn harness(shell: Shell) -> Harness<'static, Shell> {
     Harness::builder()
         .with_size(egui::vec2(1200.0, 800.0))
-        .with_max_steps(12)
+        // A theme's fade can take a slow runner 14 frames to settle (Windows, once).
+        .with_max_steps(32)
         .build_ui_state(|ui, s: &mut Shell| s.show(ui), shell)
 }
 

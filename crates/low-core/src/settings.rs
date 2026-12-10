@@ -448,7 +448,7 @@ fn floats(v: toml::Value) -> toml::Value {
 // ---------------------------------------------------------------------------------------
 
 /// Built-in providers that take a key, in the order [`key_status`] lists them.
-pub const KEYED: [&str; 3] = ["anthropic", "openai", "openrouter"];
+pub const KEYED: [&str; 4] = ["anthropic", "openai", "openrouter", "venice"];
 
 /// Where a provider's key comes from. The key itself is never kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1104,8 +1104,11 @@ mod tests {
     fn key_status_names_where_a_key_comes_from_never_the_key() {
         let (home, paths) = temp_paths("keys");
         let store = Arc::new(MemoryKeyStore::new());
-        let keys = Keys::with_store(&paths, Some(store.clone()))
-            .with_env(|k| (k == "OPENROUTER_API_KEY").then(|| "sk-or-secret".into()));
+        let keys = Keys::with_store(&paths, Some(store.clone())).with_env(|k| match k {
+            "OPENROUTER_API_KEY" => Some("sk-or-secret".into()),
+            "VENICE_API_KEY" => Some("venice-secret".into()),
+            _ => None,
+        });
         keys.save("anthropic", "sk-ant-secret").unwrap();
         let cfg: Config = toml::from_str(
             "[providers.lab]\ntype = \"openai-compatible\"\nbase_url = \"http://x/v1\"\n\
@@ -1123,12 +1126,14 @@ mod tests {
                 ("anthropic", &KeyOrigin::Keychain),
                 ("openai", &KeyOrigin::Missing),
                 ("openrouter", &KeyOrigin::Env("OPENROUTER_API_KEY".into())),
+                ("venice", &KeyOrigin::Env("VENICE_API_KEY".into())),
                 ("lab", &KeyOrigin::Missing),
             ]
         );
         assert!(!format!("{status:?}").contains("secret"));
         assert_eq!(provider_kind(&cfg, "lab"), ProviderType::OpenaiCompatible);
         assert_eq!(provider_kind(&cfg, "openai"), ProviderType::Openai);
+        assert_eq!(provider_kind(&cfg, "venice"), ProviderType::Venice);
         assert!(check_provider("work-proxy").is_ok());
         assert!(check_provider("a b").is_err());
         let _ = std::fs::remove_dir_all(&home);

@@ -66,14 +66,26 @@ mod tests {
     #[test]
     fn a_window_that_fits_stays_where_it_is() {
         let monitor = vec2(1920.0, 1080.0);
-        assert_eq!(place(rect(400.0, 160.0, 1120.0, 790.0), vec2(1120.0, 760.0), monitor), None);
+        assert_eq!(
+            place(
+                rect(400.0, 160.0, 1120.0, 790.0),
+                vec2(1120.0, 760.0),
+                monitor
+            ),
+            None
+        );
     }
 
     #[test]
     fn a_window_off_the_bottom_right_is_centred() {
         // Windows' cascade: the corner at 1,000 × 500 on a 1,920 × 1,080 screen.
         let monitor = vec2(1920.0, 1080.0);
-        let p = place(rect(1000.0, 500.0, 1120.0, 790.0), vec2(1120.0, 760.0), monitor).unwrap();
+        let p = place(
+            rect(1000.0, 500.0, 1120.0, 790.0),
+            vec2(1120.0, 760.0),
+            monitor,
+        )
+        .unwrap();
         assert_eq!(p.size, None);
         assert_eq!(p.position, pos2(400.0, 145.0));
     }
@@ -84,19 +96,42 @@ mod tests {
         let monitor = vec2(911.0, 512.0);
         let p = place(rect(0.0, 0.0, 911.0, 512.0), vec2(911.0, 482.0), monitor).unwrap();
         let size = p.size.unwrap();
-        assert!((size.x - 819.9).abs() < 0.1 && (size.y - 430.8).abs() < 0.1, "{size:?}");
+        assert!(
+            (size.x - 819.9).abs() < 0.1 && (size.y - 430.8).abs() < 0.1,
+            "{size:?}"
+        );
         let outer = size + vec2(0.0, 30.0);
         assert_eq!(
             p.position,
-            pos2(((911.0 - outer.x) / 2.0).round(), ((512.0 - outer.y) / 2.0).round())
+            pos2(
+                ((911.0 - outer.x) / 2.0).round(),
+                ((512.0 - outer.y) / 2.0).round()
+            )
         );
     }
 
     #[test]
     fn a_window_on_another_monitor_is_left_alone() {
         let monitor = vec2(1920.0, 1080.0);
-        assert_eq!(place(rect(2400.0, 100.0, 1120.0, 790.0), vec2(1120.0, 760.0), monitor), None);
-        assert_eq!(place(rect(-1800.0, 100.0, 1120.0, 790.0), vec2(1120.0, 760.0), monitor), None);
-        assert_eq!(place(rect(0.0, 0.0, 10.0, 10.0), vec2(10.0, 10.0), Vec2::ZERO), None);
+        assert_eq!(
+            place(
+                rect(2400.0, 100.0, 1120.0, 790.0),
+                vec2(1120.0, 760.0),
+                monitor
+            ),
+            None
+        );
+        assert_eq!(
+            place(
+                rect(-1800.0, 100.0, 1120.0, 790.0),
+                vec2(1120.0, 760.0),
+                monitor
+            ),
+            None
+        );
+        assert_eq!(
+            place(rect(0.0, 0.0, 10.0, 10.0), vec2(10.0, 10.0), Vec2::ZERO),
+            None
+        );
     }
 }

@@ -32,7 +32,7 @@ LOW decides what a file is from its content, not its name.
 
 **Which form, by route.**
 
-| Kind | Anthropic | OpenAI key | ChatGPT plan | OpenRouter, Ollama, other servers | llama-server |
+| Kind | Anthropic | OpenAI key | ChatGPT plan | OpenRouter, Venice, Ollama, other servers | llama-server |
 |---|---|---|---|---|---|
 | Picture | up to 2,576 px on newer Claude models, else 1,568 | on a vision model, up to 2,048 px | 1,568 px and at most 250 KB each | up to 1,568 px, when the model reads images | with a projector, 1,024 px, PNG or JPEG |
 | PDF with text | the PDF, or its text when large | the PDF on a vision model, else text | the PDF when it fits the route's room, else text | text, or the PDF when the model reads PDFs | text |

@@ -86,13 +86,14 @@ With options, save the script first (`.\install.ps1 -Version v0.1.0`, `-Uninstal
 `LOW_VERSION`, `LOW_INSTALL_DIR`, `LOW_API_BASE` and `LOW_RELEASES_BASE` work as on macOS
 and Linux; `LOW_MODIFY_PATH=0` leaves the user PATH alone. A folder that LOW's Windows
 installer (`setup.exe`) manages is left to it: the script stops and tells you to run the
-new installer instead (or, to uninstall, to use Settings › Apps).
+new installer instead, or click Update in the app (or, to uninstall, to use Settings ›
+Apps).
 
 ## How a download is checked
 
-Every release has `SHA256SUMS`, one `sha256sum` line per file. The scripts (and
-`low update`) compute the archive's SHA-256 and compare it with its line. They stop, and
-change nothing, when the line is missing or the hash differs. The install scripts then say
+Every release has `SHA256SUMS`, one `sha256sum` line per file. The scripts, `low update`
+and the apps' Update compute the download's SHA-256 and compare it with its line. They
+stop, and change nothing, when the line is missing or the hash differs. The install scripts then say
 "release … has no … (SHA256SUMS does not list it)"; `low update` says "SHA256SUMS of
 {tag} lists no {name}: nothing was changed". A hash that differs reads "… does not match
 SHA256SUMS" in both. This catches a broken or swapped download; both
@@ -111,15 +112,19 @@ shasum -a 256 -c SHA256SUMS --ignore-missing             # macOS
 
 ## Updating
 
-Run the install line again, or:
+In the apps and the terminal's Settings, click "Check for updates" (Settings › About), then
+**Update**: LOW downloads the new version, checks it, and restarts on it. It updates
+LOW.app, the Windows installer's folder, the archives (and what `install.sh` and
+`install.ps1` installed) and AppImages in place; for the `.deb` it downloads and checks
+the package and shows the `sudo apt install` to run. Nothing happens until you click
+([updates.md](updates.md)).
+
+In a terminal, run the install line again, or:
 
 ```sh
 low update --check       # is there a newer release? (one request, nothing else)
 low update               # install it in place of this low
 ```
-
-The app and the terminal's Settings can also check for a newer release, but only when you
-ask ([updates.md](updates.md)).
 
 `low update` asks the releases API as "Check for updates" does
 ([updates.md](updates.md)), downloads the archive for this build's target, checks it
@@ -175,19 +180,21 @@ brew install --cask mayankhansraj12/low/low-app      # LOW.app
 The tap is not published yet, so these commands do not work today. Its formula and cask
 are made from `packaging/homebrew/*.rb.template` by `scripts/update-homebrew-tap.sh
 VERSION SHA256SUMS TAPDIR` when a release is published. A `low` from Homebrew is updated
-with `brew upgrade low`, never by `low update`.
+with `brew upgrade low`, never by `low update` or the apps. LOW.app from the cask updates
+itself with **Update** in Settings, so `brew upgrade` leaves it alone (the cask says
+`auto_updates`); `brew upgrade --greedy` updates it too.
 
 ## Corporate proxies and mirrors
 
 curl, wget and PowerShell use your proxy settings: `HTTPS_PROXY` (and `NO_PROXY`) for
-curl and wget, the system proxy for PowerShell. `low update` reads the same variables and
-the system proxy. A proxy that inspects TLS needs its certificate in the system's trust
-store.
+curl and wget, the system proxy for PowerShell. `low update` and the apps' Update read the
+same variables and the system proxy. A proxy that inspects TLS needs its certificate in
+the system's trust store.
 
 Behind a firewall that blocks `api.github.com`, set the version (`LOW_VERSION=v0.1.0`):
 then the install scripts ask only `github.com` and GitHub's download host. `low update`
-always asks the releases API first, so it needs `api.github.com` or a mirror. For a mirror
-of the releases, point the scripts and `low update` at it:
+and the apps always ask the releases API first, so they need `api.github.com` or a mirror.
+For a mirror of the releases, point the scripts, `low update` and the apps at it:
 
 - `LOW_API_BASE`: the releases API, default
   `https://api.github.com/repos/mayankhansraj12/LOW/releases` (`<base>/latest` answers
@@ -196,8 +203,10 @@ of the releases, point the scripts and `low update` at it:
   `https://github.com/mayankhansraj12/LOW/releases` (files at
   `<base>/download/<tag>/<file>`, and `<base>/latest` redirecting to `<base>/tag/<tag>`).
 
-The tests use the same two variables with a fake release on `127.0.0.1`
-(`tests/install/run.sh`, and `tests/install/run.ps1` on Windows).
+LOW itself takes only `https` addresses here, or `http` to `127.0.0.1` and `localhost`.
+The apps read the variables when they start. The tests use the same two variables with a fake release on
+`127.0.0.1` (`tests/install/run.sh`, and `tests/install/run.ps1` on Windows), and
+`scripts/e2e-update-mac.sh` tries an update of LOW.app the same way.
 
 ## Building from source
 

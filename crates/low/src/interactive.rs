@@ -50,8 +50,10 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         return app_cmd::run(rt, &cli, &paths, None, false);
     }
     debug_assert!(matches!(cli.command, None | Some(Cmd::Tui)));
-    // The sessions it opens are open in a terminal, as the app sees it.
+    // The sessions it opens are open in a terminal, as the app sees it; an update it gets
+    // ready goes in place when this process ends (`finish_update`).
     low_core::session::lock::set_program("terminal");
+    low_core::update::set_frontend(low_core::update::Frontend::Terminal);
     // `LOW_MOCK_SCRIPT=<file>` (hidden, for `scripts/repro-t1.sh`): a scripted model that
     // streams the file line by line, paced, with no network and no setup.
     let mock = paced::from_env().or_else(|| paced::replies_from_env(&paths));
@@ -194,6 +196,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
 
     // The launch animation plays at most once a run, on the first interface.
     let mut intro = intro_due(&cfg, &UiPrefs::load(&prefs_path), resumed);
+    // Set when the interface ended to restart into a ready update: the session to resume.
+    let mut restart: Option<Option<String>> = None;
     let outcome: anyhow::Result<()> = loop {
         let prefs = UiPrefs::load_or(&prefs_path, cfg.ui.show_thinking);
         let app = rt.block_on(app_cmd::plan(&paths));
@@ -239,6 +243,16 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {
             Ok(TuiExit::Quit) => break Ok(()),
+            // "Restart now", or an update that got ready with nothing working: the session
+            // to open again in the new `low`, when it was saved.
+            Ok(TuiExit::Restart) => {
+                restart = Some(
+                    rt.block_on(handle.attach())
+                        .filter(|(snap, _)| saved(&paths, &snap.session))
+                        .map(|(snap, _)| snap.session.id.0),
+                );
+                break Ok(());
+            }
             Ok(TuiExit::SwitchToGui | TuiExit::HandOffToApp) => {
                 if app.is_nothing() {
                     // Nothing to hand over to: back to the terminal interface.
@@ -272,7 +286,96 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     // The servers of the models `/model` moved to, and the MCP servers.
     rt.block_on(hub.shutdown());
     rt.block_on(shared.mcp.shutdown());
-    outcome.map(|_| ExitCode::SUCCESS)
+    outcome?;
+    let resume = restart.clone().flatten();
+    Ok(finish_update(restart.is_some(), resume.as_deref()).unwrap_or(ExitCode::SUCCESS))
+}
+
+/// The session's log was written (a new one with nothing said has none): `--resume` can
+/// open it.
+fn saved(paths: &Paths, session: &low_types::SessionInfo) -> bool {
+    paths
+        .sessions_dir()
+        .join(engine::project_key(Path::new(&session.cwd)))
+        .join(format!("{}.jsonl", session.id.0))
+        .is_file()
+}
+
+/// `low`'s last step, after the interface ended and everything shut down: a ready update
+/// goes in place (`low_core::update::at_exit`), which is said. With `restart` (the
+/// interface ended with [`TuiExit::Restart`]) and the update asking for it, the new `low`
+/// runs on with this run's arguments, resuming `session` when there is one: on Unix it
+/// takes this process's place; on Windows it runs on the same console and this process
+/// exits with its code once it ends. `None`: nothing ran after.
+pub(crate) fn finish_update(restart: bool, session: Option<&str>) -> Option<ExitCode> {
+    let finished = low_core::update::at_exit(low_core::update::AtExit { after_pid: None })?;
+    let r = &finished.result;
+    match &r.error {
+        None => println!(
+            "{}",
+            low_view::words::fill(low_view::words::UPDATE_INSTALLED, &[("version", &r.to)])
+        ),
+        Some(_) => eprintln!("low: {}", low_view::app::settings::updated_words(r).1),
+    }
+    if !(restart && finished.relaunch) {
+        return None;
+    }
+    let args = relaunch_args(std::env::args_os().skip(1), session);
+    match relaunch(&finished.exe, &args) {
+        Ok(code) => Some(code),
+        Err(e) => {
+            eprintln!("low: could not start {} again: {e}", finished.exe.display());
+            None
+        }
+    }
+}
+
+/// This run's arguments for the new `low`: the session to resume in place of `-c` and
+/// `--resume`, when there is one.
+fn relaunch_args(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+    session: Option<&str>,
+) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    while let Some(a) = args.next() {
+        let s = a.to_string_lossy();
+        if s == "--" {
+            out.push(a);
+            out.extend(args.by_ref());
+            break;
+        }
+        match s.as_ref() {
+            "-c" | "--continue" => {}
+            "-r" | "--resume" => {
+                args.next();
+            }
+            s if s.starts_with("--resume=") || (s.starts_with("-r") && !s.starts_with("--")) => {}
+            _ => out.push(a),
+        }
+    }
+    if let Some(id) = session {
+        out.push("--resume".into());
+        out.push(id.into());
+    }
+    out
+}
+
+/// Run `exe` with `args` in this process's place (Unix), or on the same console until it
+/// ends, then exit with its code (Windows).
+fn relaunch(exe: &Path, args: &[std::ffi::OsString]) -> std::io::Result<ExitCode> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Only returns when it failed.
+        Err(cmd.exec())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = cmd.status()?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 /// Allow everything for `low` in a terminal: the dialog's facts from the configuration
@@ -684,6 +787,48 @@ mod tests {
             .join(engine::project_key(&cwd))
             .join(format!("{}.jsonl", snap.session.id.0));
         (handle, snap.session.id, log)
+    }
+
+    #[test]
+    fn a_restart_runs_the_same_arguments_on_the_session() {
+        let args = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let again = |v: &[&str], s| relaunch_args(args(v).into_iter(), s);
+        assert_eq!(
+            again(&["--model", "local/x", "-c"], Some("s1")),
+            args(&["--model", "local/x", "--resume", "s1"])
+        );
+        assert_eq!(
+            again(
+                &["-r", "old", "--resume=older", "-rold", "--dangerously-auto"],
+                Some("s1")
+            ),
+            args(&["--dangerously-auto", "--resume", "s1"])
+        );
+        assert_eq!(again(&["--resume", "old"], None), args(&[]));
+        assert_eq!(again(&["tui"], None), args(&["tui"]));
+    }
+
+    #[test]
+    fn a_restart_resumes_only_a_saved_session() {
+        let home = std::env::temp_dir().join(format!("low-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let session = low_types::SessionInfo {
+            id: low_types::SessionId("s1".into()),
+            cwd: home.join("proj").display().to_string(),
+            title: None,
+            created: String::new(),
+        };
+        assert!(!saved(&paths, &session));
+        let log = paths
+            .sessions_dir()
+            .join(engine::project_key(&home.join("proj")))
+            .join("s1.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, "{}\n").unwrap();
+        assert!(saved(&paths, &session));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

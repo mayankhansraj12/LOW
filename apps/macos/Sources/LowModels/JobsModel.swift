@@ -594,6 +594,7 @@ extension JobsModel {
                 provider
             case .bench(let model): model
             case .usageImport: "usage_import"
+            case .update: "update"
             case .unknown(let kind): kind
             }
         }

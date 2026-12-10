@@ -99,7 +99,7 @@ pub struct Cli {
 pub enum AuthCmd {
     /// Save an API key (read without echo; or pipe it on stdin).
     Set {
-        /// Provider id, e.g. anthropic, openai, openrouter.
+        /// Provider id, e.g. anthropic, openai, openrouter, venice.
         provider: String,
     },
     /// Show which providers have a key or a sign-in, and where each is kept.

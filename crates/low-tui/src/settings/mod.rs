@@ -234,6 +234,9 @@ pub struct Screen {
     notice: Notice,
     /// The screen runs with no session (`low settings`): Esc quits.
     alone: bool,
+    /// The model asked LOW to restart into a ready update, not taken yet: `true` when
+    /// "Restart now" asked, `false` when the update got ready with nothing working.
+    restart: Option<bool>,
 }
 
 impl Screen {
@@ -264,7 +267,44 @@ impl Screen {
             cursor: None,
             hit: shell::Hits::default(),
             notice: Notice::default(),
+            restart: None,
         }
+    }
+
+    /// The restart into a ready update the model asked for since this was last called:
+    /// `Some(true)` when "Restart now" asked, `Some(false)` when the update got ready with
+    /// nothing working, which the embedder declines while its session works or its
+    /// message box holds text (the update then waits for "Restart now", or the quit).
+    pub fn take_restart(&mut self) -> Option<bool> {
+        self.restart.take()
+    }
+
+    /// Restart into the ready update: the host is told (`Host::restart_after_update`),
+    /// and the embedder quits when this returns `true`. When the host cannot, the update
+    /// says why and this returns `false`.
+    pub fn restart(&mut self, host: &dyn AppHost) -> bool {
+        match host.run(Effect::Settings(SettingsEffect::Restart)) {
+            Some(o) => {
+                self.done(o, host);
+                false
+            }
+            None => true,
+        }
+    }
+
+    /// An update is under way or ready: the screen is kept when it closes, so its job's
+    /// events still reach it.
+    pub fn follows_update(&self) -> bool {
+        !matches!(
+            self.model.settings.update,
+            low_view::app::settings::UpdatePhase::Idle
+                | low_view::app::settings::UpdatePhase::Failed(_)
+        )
+    }
+
+    /// Take over the update `old` (a screen closed before) follows.
+    pub fn carry_update(&mut self, old: &Screen) {
+        self.model.settings.carry_update(&old.model.settings);
     }
 
     /// The model the screen draws, for an embedder that brings the chat up to date (the
@@ -476,6 +516,14 @@ impl Screen {
     fn run_effect(&mut self, effect: Effect, host: &dyn AppHost) {
         match effect {
             Effect::Notify(_) | Effect::SaveState => {}
+            // The embedder decides whether to quit ([`Screen::take_restart`]).
+            Effect::Settings(SettingsEffect::Restart) => {
+                let asked = matches!(
+                    self.model.settings.update,
+                    low_view::app::settings::UpdatePhase::Restarting
+                );
+                self.restart = Some(asked);
+            }
             Effect::Copy(text) => self.status = Some(format!("{}{text}", COPY_MARK)),
             Effect::OpenUrl(url) => self.status = Some(format!("{}{url}", OPEN_MARK)),
             // A terminal has no file dialog: a path field on the row takes its place, and

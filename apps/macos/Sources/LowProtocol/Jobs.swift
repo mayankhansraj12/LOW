@@ -20,6 +20,9 @@ public enum JobSpec: Codable, Hashable, Sendable {
     case bench(model: String)
     /// Read the usage of sessions saved before LOW kept each request into the usage history.
     case usageImport
+    /// Download the latest LOW, check it and get it ready; it is put in place when LOW
+    /// quits or restarts (`app.update_restart`). One at a time.
+    case update
     case unknown(kind: String)
 
     enum Keys: String, CodingKey {
@@ -58,6 +61,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
             self = .bench(model: try c.decode(String.self, forKey: .model))
         case "usage_import":
             self = .usageImport
+        case "update":
+            self = .update
         default:
             self = .unknown(kind: kind)
         }
@@ -91,6 +96,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
             try c.encode(model, forKey: .model)
         case .usageImport:
             try c.encode("usage_import", forKey: .kind)
+        case .update:
+            try c.encode("update", forKey: .kind)
         case .unknown(let kind):
             try c.encode(kind, forKey: .kind)
         }
@@ -182,6 +189,7 @@ public enum JobResult: Codable, Hashable, Sendable {
     case signOut(SignOutResult)
     case bench(BenchResult)
     case usageImport(UsageImportResult)
+    case update(UpdateDone)
     case unknown(kind: String)
 
     public init(from decoder: any Decoder) throws {
@@ -195,6 +203,7 @@ public enum JobResult: Codable, Hashable, Sendable {
         case "sign_out": self = .signOut(try SignOutResult(from: decoder))
         case "bench": self = .bench(try BenchResult(from: decoder))
         case "usage_import": self = .usageImport(try UsageImportResult(from: decoder))
+        case "update": self = .update(try UpdateDone(from: decoder))
         default: self = .unknown(kind: kind)
         }
     }
@@ -222,6 +231,9 @@ public enum JobResult: Codable, Hashable, Sendable {
             try r.encode(to: encoder)
         case .usageImport(let r):
             try c.encode("usage_import", forKey: AnyKey("kind"))
+            try r.encode(to: encoder)
+        case .update(let r):
+            try c.encode("update", forKey: AnyKey("kind"))
             try r.encode(to: encoder)
         case .unknown(let kind):
             try c.encode(kind, forKey: AnyKey("kind"))
@@ -375,6 +387,18 @@ public struct SignOutResult: Codable, Hashable, Sendable {
         self.provider = provider
         self.revoked = revoked
         self.account = account
+    }
+}
+
+/// What an `update` job got ready: the version, put in place when LOW quits or restarts,
+/// and a command the user runs to finish when LOW cannot put it in place itself.
+public struct UpdateDone: Codable, Hashable, Sendable {
+    public var version: String
+    public var command: String?
+
+    public init(version: String, command: String? = nil) {
+        self.version = version
+        self.command = command
     }
 }
 

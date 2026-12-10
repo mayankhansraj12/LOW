@@ -11,6 +11,9 @@ cask "low-app" do
   desc "Lean AI agent harness for low-end machines"
   homepage "https://github.com/mayankhansraj12/LOW"
 
+  # LOW.app updates itself (Update in Settings, docs/updates.md), so `brew upgrade`
+  # leaves it to the app unless it is run with --greedy.
+  auto_updates true
   depends_on macos: ">= :sonoma"
 
   app "LOW.app"

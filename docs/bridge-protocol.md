@@ -239,7 +239,8 @@ Timeouts are 10 s unless noted. A host that does not implement a method answers
 | `permissions.ack_allow_all` | `{project}` | `{}` |
 | `permissions.forget_acks` | `{}` | `{}` |
 | `permissions.acks` | `{}` | `{"count"}` |
-| `app.check_updates` | `{}` | `{current, latest?, url?}` |
+| `app.check_updates` | `{}` | `{current, latest?, url?, install?}` |
+| `app.update_restart` | `{}` | `{}`; `bad_params` while no update is ready |
 | `app.diagnostics` (90 s) | `{}` | `{text}` |
 | `usage.summary` | `UsageQuery` | `UsageSummary` |
 | `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` |
@@ -294,6 +295,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads. |
 | `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts. |
 | `has_releases` | bool? | LOW has a releases address, so `app.check_updates` can ask for the latest version; without it "Check for updates" stays disabled with its reason. Left out when false, and read as false when missing. |
+| `update` | `{from, to, error?}`? | How the update put in place before this host started went, for the "Updated to LOW X." toast: `from` the version that ran before, `to` the one that runs now (`from` again when it failed and was put back), `error` why it was not put in place. Sent once, to the first client that says `hello` after an update; left out otherwise, and by older hosts. |
 | `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of the keyboard map ([keys.md](keys.md)) by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
@@ -748,7 +750,7 @@ where).
 
 **`keys.status`** `{}` → `{"keys":[KeyStatus]}`: where each provider's API key comes
 from, never the key itself: the built-in providers that take a key (`anthropic`,
-`openai`, `openrouter`), then those in `[providers]` (all but Ollama's, which take none,
+`openai`, `openrouter`, `venice`), then those in `[providers]` (all but Ollama's, which take none,
 and ChatGPT's, which sign in), then any other with a key in `credentials.toml`. Then the
 providers that sign in, with `account`: the built-in `chatgpt` once someone has signed in
 to it (its registration is kept after sign-out), then every `[providers]` entry of type
@@ -858,11 +860,33 @@ notice and no change. **`permissions.forget_acks`** `{}` → `{}`: Settings › 
 `io` when `acks.toml` cannot be written (`permissions.jsonl`). **`permissions.acks`** `{}` → `{"count":2}`: how many
 projects have their confirmation, so "Forget confirmations" can say it and is disabled at 0.
 
-**`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…"}`:
+**`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…","install"?:{…}}`:
 one request to LOW's releases page, only when asked (About's "Check for updates"); nothing
 asks on its own. `latest` and `url` are left out while LOW has no releases address
 (`Hello.has_releases` says whether it has one); `io` when the request fails
-(`updates.jsonl`).
+(`updates.jsonl`). `install` says whether LOW can update this installation itself; it is
+left out when nothing newer was found, and by older hosts (then the app only links to the
+release page):
+
+```json
+{"how":"own","kind":"mac_app"}
+{"how":"own","kind":"deb","asks_password":true}
+{"how":"other","kind":"homebrew","why":"Homebrew installed LOW, so Homebrew updates it.","command":"brew upgrade low"}
+```
+
+| `install` field | | |
+|---|---|---|
+| `how` | `own`, `other` | `own`: an `update` job (section 11) downloads the update and gets it ready, and LOW puts it in place when it quits. `other`: something else updates this installation. |
+| `kind` | `mac_app`, `archive`, `windows_installer`, `app_image`, `deb`, `homebrew`, `cargo`, `source`, `system`, … | How LOW was installed: LOW.app on macOS; `low` unpacked from a release's archive (install.sh, or a `.tar.gz` or `.zip` by hand); the Windows installer's folder; a Linux AppImage; a Debian package; Homebrew; `cargo install`; built from a checkout; another system package manager's files. `own` comes with the first five; a client reads an unknown kind as unknown. |
+| `asks_password` | bool? | `own`: the system asks for an administrator's password on the way. Left out when false. |
+| `why` | string | `other`: what updates it instead, in a sentence for people. |
+| `command` | string? | `other`: what to run, when there is one (`brew upgrade low`), for a Copy button. |
+
+**`app.update_restart`** `{}` → `{}`: "Restart now", once an `update` job is `done`. The
+client quits next, without asking again; once the app has quit, the host puts the update
+in place and starts LOW again. Quitting without it still installs, without a relaunch.
+`bad_params` "no update is ready" while no `update` job has finished (`updates.jsonl`).
+After the restart, `Hello.update` says how it went.
 
 **`app.diagnostics`** `{}` → `{"text":"low 0.1.0\n\nSystem\n…"}`: what `low doctor` prints,
 for Settings › Advanced's "Copy diagnostics": the version, the system, the paths,
@@ -1625,17 +1649,19 @@ names its kind in `kind`:
 {"kind":"list_models","provider":"ollama"}
 {"kind":"sign_in","provider":"chatgpt"}
 {"kind":"sign_out","provider":"chatgpt"}
+{"kind":"update"}
 ```
 
 | `kind` | Fields | |
 |---|---|---|
 | `pull` | `spec`, `file`? | Download a GGUF model and add it to config.toml. `spec`: a catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co link. `file`: one of the repo's files (name, path or quantisation); left out: the one that fits this machine. |
 | `validate_key` | `provider`, `key`? | Ask a provider whether an API key works, without spending tokens. The client sends `key`; specs from the host never include it. |
-| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
+| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `venice`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
 | `sign_in` | `provider`, `consent`?, `fresh`? | Sign in to a provider that signs in (`chatgpt`, or a `[providers]` entry of that type) in the system browser. `consent` (bool, left out when false): ask for ChatGPT plan use again. `fresh` (bool, left out when false): register LOW again instead of reusing the saved registration. No secret travels in either direction. |
 | `sign_out` | `provider` | Revoke the provider's tokens, then forget them. The registration is kept for the next sign-in. |
 | `bench` | `model` | Measure a local model's prompt-reading and generation speeds (`model`: its id in config.toml) with llama-server's own timings for a fixed prompt, twice, and write them to its `[[local.models]]` entry as `read_tps` and `gen_tps`. It waits for the model like a session's turn, and starts its server when it is not running. |
 | `usage_import` | | Read the usage of sessions saved before LOW kept each request into the usage history, once (section 7.7). `done` and `total` count session logs; `note` says `136 of 212 sessions`. Cancelling keeps what was read; starting it again goes on. |
+| `update` | | Download the latest LOW (for an installation `app.check_updates` answers with `install.how` `own`), check it and get it ready beside this installation, which stays as it is until LOW quits (section 7.6). One at a time. Titled `Update LOW to 0.3.0`. `done` and `total` count the download's bytes; the `note` says `Downloading LOW-0.3.0.dmg`, then `Checking the download`, then `Getting LOW 0.3.0 ready`. `done` with the message `LOW 0.3.0 is ready. Restart LOW to finish.`; `cancelled` with `Cancelled.`; `failed` with the reason, and the installation is untouched. |
 
 `job.event` sends the whole `Job` each time it changes; replace it by `id`. A download's
 first event is `running` with the note `finding the file that fits this machine` (the
@@ -1673,6 +1699,7 @@ A `JobResult` names its kind in `kind`, like the spec:
 | `sign_out` | `provider`, `revoked` (bool: the provider confirmed it; when false the tokens are still gone from this computer), `account` (`Account`) |
 | `bench` | `model`, `read_tps` (float), `gen_tps` (float): tokens a second, as written to config.toml |
 | `usage_import` | `logs` (session logs read), `records` (records added), `approx` (of those, how many were rebuilt from turn totals) |
+| `update` | `version` (the version ready to run, `0.3.0`), `command`? (what the user runs to finish when LOW cannot put it in place itself: `sudo apt install ./low_0.3.0_amd64.deb`) |
 
 A key check is `done` whenever the provider answered, `check` saying how (a refused key
 too), and `failed` when it could not ask: an unknown provider, no key given or saved, or a
@@ -1726,7 +1753,7 @@ read_tps?}`.
 | `id` | string | The model to choose, `provider/model`: `local/granite-4.2-3b`, `chatgpt/gpt-6.2-sol`, `anthropic/claude-opus-5-5`. What `session.open` and `Op` `set_model` take. |
 | `name` | string | A display name when one is known (`GPT-6.2 Sol`), otherwise the model's id. |
 | `provider` | string | The provider id: `local`, `chatgpt` (or another ChatGPT slot), `anthropic`, or one from `[providers]`. |
-| `group` | string | The heading it is listed under: `Local models`, `ChatGPT plan · ada@example.com`, `Anthropic`, `OpenAI`, `OpenRouter`, or a `[providers]` id. Rows of a group come together. |
+| `group` | string | The heading it is listed under: `Local models`, `ChatGPT plan · ada@example.com`, `Anthropic`, `OpenAI`, `OpenRouter`, `Venice`, or a `[providers]` id. Rows of a group come together. |
 | `source` | `local`, `chatgpt_plan`, `api_key`, `server` | A local model in config.toml; a signed-in ChatGPT account's plan; a cloud provider with an API key; a server config.toml names (OpenAI-compatible, llama-server, Ollama). |
 | `state` | `LocalState`? | A local model's server now (section 13). |
 | `fit` | `Fit`? | A local model: whether it fits, as last planned from its header. |
@@ -2005,7 +2032,7 @@ may come out of order (`errors.jsonl` shows it).
 | `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
-| `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |
+| `updates.jsonl` | `app.check_updates` with nothing newer; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine); `app.update_restart` with no update ready (`bad_params`); a check that finds a newer release with `install`, an `update` job cancelled while it downloads and one from start to finish (download progress, the checking and getting-ready notes, the result), and `app.update_restart` with the update ready. The golden test replays it up to request 3; the rest is written by hand. |
 | `attach.jsonl` | Attached files: `attach.stage` of three files with one refusal and `attach.progress`, `attach.plan`, a choice and a second plan, `session.send` with `files`, the update with a user cell's `files`, a status with `pdf` and `inputs` and a meter with `files` and `files_bytes`, `attach.text`, `attach.preview`, `attach.page`, `complete.refs` with file handles, `attach.usage`, `attach.remove` and the update that marks the card `removed`, `attach.again` refused, `attach.sweep`. Written by hand; `crates/low-bridge/tests/attach.rs` replays it |
 | `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, a cache expectation met and one missed, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
@@ -2129,6 +2156,7 @@ The JSON is the contract; the type names differ a little per language.
 | the sandbox's status | `SandboxStatus`, `SandboxKind`, `SandboxState`, `ProbeResult` (from `low_types`) | `SandboxStatus`, `SandboxKind`, `SandboxState`, `SandboxProbe` |
 | Allow everything | `PermissionMode::AllowAll`, `ApprovalScope`, `Decision::AllowTool`, `AllowAllInfo` (from `low_types`), `ProjectParam` | `PermissionMode.allowAll`, `ApprovalScope`, `Decision.allowTool`, `AllowAllInfo`, `ProjectParam` |
 | `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
+| updating LOW | `InstallUpdate`, `InstallKind`, `UpdateDone` (an `update` job's result), `UpdateResult` (`Hello.update`) (from `low_types`) | `InstallUpdate`, `InstallKind`, `UpdateDone`, `UpdateOutcome` |
 | `app.diagnostics`' result | `Diagnostics` | `Diagnostics` |
 | the usage history | `UsageRecord`, `CacheMiss`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `SeriesBy`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `SeriesGroup`, `CacheMissRow`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |
 | the price book | `PriceList`, `PriceRow`, `PriceOrigin`, `PricesInfo`, `PricesUpdated` (from `low_types`) | the same names |

@@ -12,6 +12,7 @@ where keys are kept, and how to choose and switch models.
 | OpenAI API | `openai` | an API key | `openai/<model>` |
 | Your ChatGPT plan | `chatgpt` | Sign in with ChatGPT | `chatgpt/<model>`, or just `chatgpt` |
 | OpenRouter | `openrouter` | an API key | `openrouter/<vendor>/<model>` |
+| Venice | `venice` | an API key | `venice/<model>` |
 | Ollama | `ollama` | nothing, on `127.0.0.1:11434` | `ollama/qwen3:8b` |
 | Any OpenAI-compatible server | a name you choose | an optional key | `lab/my-model` |
 
@@ -174,6 +175,23 @@ OpenRouter's model list. Claude models on OpenRouter get Anthropic's cache marke
 Anthropic. LOW ships no OpenRouter prices: add a `[[prices]]` row to see costs
 ([config.md](config.md#usage-and-prices)).
 
+## Venice
+
+1. Create a key at [venice.ai/settings/api](https://venice.ai/settings/api).
+2. `low auth set venice`, the app's Settings › Providers, "Venice", or `VENICE_API_KEY`.
+3. `default_model = "venice/<model>"`, for example `venice/zai-org-glm-5`. `low setup`
+   and the apps list Venice's models that call tools (LOW's tools need them), with their
+   names.
+
+Requests go to `https://api.venice.ai/api/v1`. LOW asks Venice to leave out its own system
+prompt (`venice_parameters.include_venice_system_prompt = false`), so a model gets LOW's
+instructions only. Which models read pictures and how much context each has come from
+Venice's model list. Venice caches prompts by itself, and LOW sends a cache key so a
+session's requests reach the same cache. Models reason at their own default effort: Venice's
+models differ in the efforts they take. A key is tested with Venice's free rate-limits
+endpoint, never by spending tokens. LOW ships no Venice prices: add a `[[prices]]` row to
+see costs ([config.md](config.md#usage-and-prices)).
+
 ## Ollama
 
 The built-in `ollama` provider talks to Ollama's OpenAI-compatible endpoint at
@@ -248,8 +266,8 @@ low --base-url http://127.0.0.1:1234/v1 -m my-model
 low --base-url https://api.example.com/v1 --api-key-env EXAMPLE_KEY -m some-model
 ```
 
-`--base-url` works out which kind of server it is: llama-server, Ollama, OpenAI or
-OpenRouter by their address or answers, and a plain OpenAI-compatible server otherwise.
+`--base-url` works out which kind of server it is: llama-server, Ollama, OpenAI, OpenRouter
+or Venice by their address or answers, and a plain OpenAI-compatible server otherwise.
 
 ## How keys are stored
 
@@ -257,7 +275,7 @@ API keys never go in `config.toml`, a project's files, a log, a session or the a
 protocol. When LOW needs a provider's key it looks, in order, at:
 
 1. the provider's environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-   `OPENROUTER_API_KEY`, or the provider's `api_key_env`);
+   `OPENROUTER_API_KEY`, `VENICE_API_KEY`, or the provider's `api_key_env`);
 2. the system keychain, under the service `low` and the provider's id: the macOS
    Keychain, Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring,
    KWallet);
@@ -321,19 +339,19 @@ Every command and flag is in [cli.md](cli.md).
 
 ## What each provider can do
 
-| | Anthropic | OpenAI API | ChatGPT plan | OpenRouter | Ollama | Other servers | Local (llama-server) |
-|---|---|---|---|---|---|---|---|
-| LOW's tools | yes | yes | yes | yes, if the model calls tools | yes, a shorter set | yes, if the model calls tools | yes, a shorter set |
-| Pictures | yes | models that read images | yes | when OpenRouter lists images | with `vision = true` | with `vision = true` | with an image projector |
-| PDFs | the PDF, or its text when large | the PDF on models that read images | the PDF when it fits | its text | its text | its text, or the PDF with `pdf = true` | its text |
-| Web search | yes, on by default | no | when you turn it on | no | no | no | no |
-| Prompt caching | LOW's markers, `[cache]` lifetimes | automatic, with a cache key | automatic | Claude models: LOW's markers | none from LOW | none from LOW | the server's KV cache |
-| Reasoning effort | low to max | only without tools | low, medium, high | yes | no control | no control | through the chat template |
-| Cost shown | LOW's prices | LOW's prices for listed models | "Included in your plan" | your `[[prices]]` | "Local" | your `[[prices]]`; "Local" on `127.0.0.1` | "Local" |
+| | Anthropic | OpenAI API | ChatGPT plan | OpenRouter | Venice | Ollama | Other servers | Local (llama-server) |
+|---|---|---|---|---|---|---|---|---|
+| LOW's tools | yes | yes | yes | yes, if the model calls tools | yes; only models that call tools are listed | yes, a shorter set | yes, if the model calls tools | yes, a shorter set |
+| Pictures | yes | models that read images | yes | when OpenRouter lists images | when Venice lists vision | with `vision = true` | with `vision = true` | with an image projector |
+| PDFs | the PDF, or its text when large | the PDF on models that read images | the PDF when it fits | its text | its text | its text | its text, or the PDF with `pdf = true` | its text |
+| Web search | yes, on by default | no | when you turn it on | no | no | no | no | no |
+| Prompt caching | LOW's markers, `[cache]` lifetimes | automatic, with a cache key | automatic | Claude models: LOW's markers | automatic, with a cache key | none from LOW | none from LOW | the server's KV cache |
+| Reasoning effort | low to max | only without tools | low, medium, high | yes | the model's default | no control | no control | through the chat template |
+| Cost shown | LOW's prices | LOW's prices for listed models | "Included in your plan" | your `[[prices]]` | your `[[prices]]` | "Local" | your `[[prices]]`; "Local" on `127.0.0.1` | "Local" |
 
 - **Tools.** Every route gets LOW's tools. llama-server and Ollama models get shorter
-  tool descriptions, which suit smaller models. A model on OpenRouter or another server
-  must support tool calls itself.
+  tool descriptions, which suit smaller models. A model on OpenRouter, Venice or another
+  server must support tool calls itself.
 - **Pictures and PDFs.** [attachments.md](attachments.md) has the sizes and limits of each
   route, and what LOW does when a model cannot read a file.
 - **Web search.** [web-search.md](web-search.md).

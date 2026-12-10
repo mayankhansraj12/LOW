@@ -46,7 +46,7 @@ struct SettingsAccountsTests {
         // include it.
         #expect(model.accounts.map(\.id) == ["chatgpt"])
         #expect(model.accounts.map(\.name) == ["ChatGPT"])
-        #expect(model.providers.map(\.name) == ["Anthropic", "OpenAI", "OpenRouter"])
+        #expect(model.providers.map(\.name) == ["Anthropic", "OpenAI", "OpenRouter", "Venice"])
         let none = try #require(model.accounts.first)
         #expect(model.statusLine(none) == "Not signed in")
 

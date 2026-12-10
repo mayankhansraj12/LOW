@@ -15,6 +15,7 @@ extension OnboardingModel {
             case anthropic
             case openai
             case openrouter
+            case venice
 
             /// The provider id in config.toml and the keychain.
             public var id: String { rawValue }
@@ -25,6 +26,7 @@ extension OnboardingModel {
                 case .anthropic: "Anthropic"
                 case .openai: "OpenAI"
                 case .openrouter: "OpenRouter"
+                case .venice: "Venice"
                 }
             }
 
@@ -35,6 +37,7 @@ extension OnboardingModel {
                 case .anthropic: "Claude models"
                 case .openai: "GPT models"
                 case .openrouter: "Models from many vendors with one key"
+                case .venice: "Private, open models with one key"
                 }
             }
 
@@ -49,6 +52,7 @@ extension OnboardingModel {
                 case .anthropic: URL(string: "https://console.anthropic.com/settings/keys")!
                 case .openai: URL(string: "https://platform.openai.com/api-keys")!
                 case .openrouter: URL(string: "https://openrouter.ai/settings/keys")!
+                case .venice: URL(string: "https://venice.ai/settings/api")!
                 }
             }
         }
@@ -77,7 +81,7 @@ extension OnboardingModel {
         public private(set) var provider: Provider = .chatgpt
         public private(set) var key = Secret()
         public private(set) var check: Check = .idle
-        /// The model list is read after a test that listed none (OpenRouter).
+        /// The model list is read after a test that listed none (OpenRouter, Venice).
         public private(set) var listing = false
         public private(set) var models: [ListedModel] = []
         public private(set) var model: String?
@@ -406,7 +410,8 @@ extension OnboardingModel {
                 case .works:
                     check = .works
                     if result.models.isEmpty {
-                        // OpenRouter checks a key without listing models: ask for the list.
+                        // OpenRouter and Venice check a key without listing models: ask for
+                        // the list.
                         list(generation: current)
                     } else {
                         models = result.models.map { ListedModel(id: $0) }
