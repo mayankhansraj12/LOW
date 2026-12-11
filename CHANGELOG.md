@@ -6,6 +6,24 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-11
+
+The desktop app opens in the middle of the screen, whole, and its Settings sit in the
+middle of the window.
+
+### Fixed
+- **The LOW app opens centred and whole on the screen.** On Windows it opened towards the
+  bottom right, half off the screen. It now opens in the middle; when the window is larger
+  than the screen (a laptop with display scaling) or runs off its edge, it shrinks to fit
+  and is centred.
+- **Settings sit in the middle of the LOW app's window.** The column stayed against the
+  left edge of a wide or maximised window; it is now centred beside the list of sections.
+
+### Changed
+- The README's first picture is an animation: LOW's launch, then a message, the answer
+  streaming in and four sub-agents at work. `scripts/hero-gif.sh` makes it again, through
+  the Mac app's new `--hero-frames` capture mode.
+
 ## [0.2.2] - 2026-12-11
 
 Update from the app: one click installs the new LOW and restarts into it.
@@ -834,7 +852,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/mayankhansraj12/LOW/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mayankhansraj12/LOW/compare/v0.1.0...v0.2.0
