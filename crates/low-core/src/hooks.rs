@@ -442,19 +442,12 @@ impl Ran {
     }
 }
 
-fn shell() -> (&'static str, &'static str) {
+/// The shell and its flags before the hook's command.
+fn shell() -> (&'static str, &'static [&'static str]) {
     if cfg!(windows) {
-        ("cmd", "/C")
+        ("cmd", crate::proc::CMD_FLAGS)
     } else {
-        ("/bin/sh", "-c")
-    }
-}
-
-#[cfg(unix)]
-fn kill_group(pid: u32) {
-    // The hook made the group (`process_group(0)`), so its id is the hook's pid.
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+        ("/bin/sh", &["-c"])
     }
 }
 
@@ -483,15 +476,10 @@ async fn run(
     input: &str,
     cancel: &CancellationToken,
 ) -> Ran {
-    let (sh, flag) = shell();
+    let (sh, flags) = shell();
     let mut cmd = tokio::process::Command::new(sh);
-    cmd.arg(flag).current_dir(dir);
-    // cmd reads the rest of its command line as it is: quoted as a C program's argument,
-    // a hook's own quotes would reach it as `\"`.
-    #[cfg(windows)]
-    cmd.raw_arg(&spec.command);
-    #[cfg(not(windows))]
-    cmd.arg(&spec.command);
+    cmd.args(flags).current_dir(dir);
+    crate::proc::shell_arg(&mut cmd, &spec.command);
     for (k, _) in std::env::vars_os() {
         if let Some(k) = k.to_str()
             && crate::secrets::is_secret_var(k)
@@ -506,14 +494,14 @@ async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
+    // Its own process group (unix), or no console and a Job object (Windows): a timeout
+    // or an interrupt stops what the hook started too.
+    crate::proc::prepare(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return Ran::CannotStart(e.to_string()),
     };
-    #[cfg(unix)]
-    let pid = child.id();
+    let mut tree = crate::proc::Tree::new(&child);
     // stdin is written on the side: a hook that never reads it must not hold LOW up.
     let writer = child.stdin.take().map(|mut w| {
         let line = format!("{input}\n");
@@ -534,11 +522,10 @@ async fn run(
         _ = tokio::time::sleep(spec.timeout) => End::Timeout,
         _ = cancel.cancelled() => End::Cancelled,
     };
-    if !matches!(end, End::Exited(_)) {
-        #[cfg(unix)]
-        if let Some(pid) = pid {
-            kill_group(pid);
-        }
+    if matches!(end, End::Exited(_)) {
+        tree.release();
+    } else {
+        tree.kill();
         let _ = child.kill().await;
     }
     if let Some(w) = writer {

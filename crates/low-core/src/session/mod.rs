@@ -62,6 +62,10 @@ pub enum Record {
         /// change, which rewinds the same way.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         revert: bool,
+        /// The file's permission bits before the change ([`crate::tools::FileChange::mode`]);
+        /// left out when unknown. Older readers skip it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<u32>,
     },
     Checkpoint {
         item: ItemId,
@@ -305,11 +309,13 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 pre,
                 call_id,
                 revert,
+                mode,
             } => s.changes.push(crate::tools::FileChange {
                 path,
                 pre,
                 call_id,
                 revert,
+                mode,
             }),
             Record::Checkpoint { item, changes } => s.checkpoints.push((item, changes)),
             Record::Rewind { to, files } => {
@@ -647,6 +653,7 @@ mod tests {
             pre: Some("abc".into()),
             call_id: "c1".into(),
             revert: false,
+            mode: None,
         });
         log.write(&Record::Item {
             item: item(4, Origin::Assistant, "answer two"),
@@ -694,6 +701,7 @@ mod tests {
             pre: None,
             call_id: "c".into(),
             revert: false,
+            mode: None,
         };
         log.write(&Record::Item {
             item: item(1, Origin::User, "first"),
@@ -739,6 +747,7 @@ mod tests {
                 pre: Some("abc".into()),
                 call_id: "c1".into(),
                 revert: false,
+                mode: None,
             }
         );
         assert_eq!(serde_json::to_string(&rec).unwrap(), old);
@@ -747,10 +756,22 @@ mod tests {
             pre: Some("def".into()),
             call_id: "revert".into(),
             revert: true,
+            mode: None,
         };
         let s = serde_json::to_string(&revert).unwrap();
         assert!(s.ends_with(r#","revert":true}"#), "{s}");
         assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), revert);
+        // A known mode is written; an old record has none.
+        let moded = Record::Change {
+            path: "/p/run.sh".into(),
+            pre: Some("abc".into()),
+            call_id: "c2".into(),
+            revert: false,
+            mode: Some(0o755),
+        };
+        let s = serde_json::to_string(&moded).unwrap();
+        assert!(s.ends_with(r#","mode":493}"#), "{s}");
+        assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), moded);
     }
 
     #[test]

@@ -67,6 +67,22 @@ one for a run.
 Tool names are not case-sensitive. A rule that does not read (`bash(git push`, with no
 closing bracket) is ignored. An `edit` rule also covers `write` (below).
 
+`deny` and `ask` rules for commands also match each part as the shell reads it, so
+quoting, wrappers and full paths don't get around them: `bash(git push*)` catches
+`'git' push`, `\git push`, `nice -n 5 git push`, `env FOO=1 git push`, `sudo git push`,
+`timeout 10 git push`, `xargs git push` and `/usr/bin/git push`. The wrappers taken off are
+`nice`, `nohup`, `time`, `command` (not `command -v`), `builtin`, `exec`, `env` (its
+assignments, and the command in `env -S '…'`), `stdbuf`, `ionice`, `timeout` and its
+duration, `xargs`, `setsid`, `caffeinate`, `sudo`, `doas` and `pkexec`, with their options,
+and leading `NAME=value` words. A rule that names a wrapper, such as `bash(sudo *)`, meets
+it the same way (`nice 'sudo' rm x`). On macOS and Windows, whose disks ignore case,
+they also match with the program's name in lower case (`GIT push`). Only the program word
+changes: `git PUSH` is not `git push`. A part whose program is itself computed
+(`$(echo git) push`, `$g push`), git's own options before its command (`git -C app push`)
+and shell functions or aliases are not seen through; a deny list is a tripwire, and the OS
+sandbox is what contains a command. `allow` rules match only the command as written, so
+`bash(cargo build*)` does not allow `nice cargo build`.
+
 ## What an approval grants
 
 An approval offers only what fits the request. Every request offers **once**. An ordinary

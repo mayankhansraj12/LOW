@@ -11,6 +11,8 @@ use low_types::{ApprovalScope, PermissionMode, ToolKind};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+mod norm;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub tool: String,
@@ -496,12 +498,16 @@ impl Permissions {
                 .map(|d| canonical(&crate::tools::resolve(&self.workspace, d)));
             classify_at(cmd, &self.workspace, cwd.as_deref())
         });
+        // Deny and ask rules also meet each part as the shell reads it (`'git' push`,
+        // `nice /usr/bin/git push`); allow rules only ever see the text as written.
         let hits = |r: &Rule| {
             r.matches(name, &subject)
                 || class.as_ref().is_some_and(|c| {
-                    c.segments
-                        .iter()
-                        .any(|s| r.matches(name, &Subject::Command(&s.text)))
+                    c.segments.iter().any(|s| {
+                        s.read_as()
+                            .iter()
+                            .any(|t| r.matches(name, &Subject::Command(t)))
+                    })
                 })
         };
         if let Some(r) = self.deny.iter().find(|r| hits(r)) {
@@ -689,6 +695,11 @@ pub struct Segment {
     /// As written, without leading shell keywords and `NAME=value` words: what a rule's
     /// pattern is matched against.
     pub text: String,
+    /// The part as the shell reads it: quotes, backslashes, wrappers (`nice`, `env`,
+    /// `sudo`), leading `NAME=value` words and the program's folder taken off
+    /// (`nice /usr/bin/'git' push` is `git push`). Deny and ask rules are matched against it
+    /// as well as `text`; allow rules never are, so they cannot get wider.
+    pub norm: String,
     /// A known read-only command.
     pub read_only: bool,
     /// Needs no rule though it is not read-only: `cd` inside the workspace, `pushd`,
@@ -696,12 +707,32 @@ pub struct Segment {
     pub neutral: bool,
     /// The rule "this pattern" grants for it; `None` when it needs none, or none fits.
     pub rule: Option<String>,
+    /// The wrappers' own command lines, outermost first, read as `norm` is
+    /// (`sudo rm -rf x` for `nice 'sudo' rm -rf x`), so a deny rule that names a wrapper
+    /// meets it too.
+    wrapped: Vec<String>,
 }
 
 impl Segment {
     /// Needs no rule.
     pub fn free(&self) -> bool {
         self.read_only || self.neutral
+    }
+
+    /// What deny and ask rules are matched against: `text`, then each wrapper's command
+    /// line and `norm`, each also with its program word lower-cased where the disk ignores
+    /// case (macOS, Windows).
+    fn read_as(&self) -> Vec<String> {
+        let mut out = vec![self.text.clone()];
+        for f in self.wrapped.iter().chain([&self.norm]) {
+            if !out.contains(f) {
+                out.push(f.clone());
+            }
+            if let Some(l) = norm::folded(f).filter(|l| !out.contains(l)) {
+                out.push(l);
+            }
+        }
+        out
     }
 }
 
@@ -870,9 +901,10 @@ fn read_word(c: &[char], i: &mut usize) -> Result<(String, bool), &'static str> 
                 '\\' if cfg!(windows) && c.get(*i + 1) != Some(&'"') => w.push('\\'),
                 '\\' => {
                     quoted = true;
-                    *i += 1;
-                    if let Some(&n) = c.get(*i) {
+                    // A backslash at the very end escapes nothing.
+                    if let Some(&n) = c.get(*i + 1) {
                         w.push(n);
+                        *i += 1;
                     }
                 }
                 x if x.is_whitespace() || is_meta(x) => break,
@@ -1508,6 +1540,9 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
         w = &w[1..];
         text = skip_word(text);
     }
+    let mut forms = norm::forms(w);
+    seg.norm = forms.pop().unwrap_or_default();
+    seg.wrapped = forms;
     match w.first().map(String::as_str) {
         None if raw.redirects.is_empty() && raw.heredocs.is_empty() => return,
         Some(k) if SYNTAX.contains(&k) && raw.redirects.is_empty() => {

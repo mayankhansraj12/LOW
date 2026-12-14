@@ -68,6 +68,10 @@ pub struct FileChange {
     pub call_id: String,
     /// The user put the file back as it was before the session changed it.
     pub revert: bool,
+    /// The file's permission bits before the change (Unix), so a rewind or a revert that
+    /// creates it again restores them. `None`: it did not exist, on Windows, or recorded by
+    /// a version that did not keep them.
+    pub mode: Option<u32>,
 }
 
 #[derive(Default)]
@@ -112,6 +116,7 @@ impl ToolCx {
             pre,
             call_id: self.call_id.clone(),
             revert: false,
+            mode: crate::changes::mode_of(path),
         });
         Ok(())
     }

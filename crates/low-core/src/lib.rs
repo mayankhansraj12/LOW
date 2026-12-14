@@ -33,6 +33,7 @@ pub mod models;
 pub mod open;
 pub mod permissions;
 pub mod pricing;
+pub mod proc;
 pub mod profiles;
 pub mod project;
 pub mod prompt;

@@ -29,20 +29,14 @@ struct BashIn {
     outside_sandbox: bool,
 }
 
-fn shell() -> (String, &'static str) {
+/// The shell and its flags before the command.
+fn shell() -> (String, &'static [&'static str]) {
     if cfg!(windows) {
-        ("cmd".into(), "/C")
+        ("cmd".into(), crate::proc::CMD_FLAGS)
     } else if Path::new("/bin/bash").exists() {
-        ("/bin/bash".into(), "-c")
+        ("/bin/bash".into(), &["-c"])
     } else {
-        ("/bin/sh".into(), "-c")
-    }
-}
-
-#[cfg(unix)]
-fn kill_group(pid: u32) {
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+        ("/bin/sh".into(), &["-c"])
     }
 }
 
@@ -122,25 +116,24 @@ impl Tool for Bash {
             .as_deref()
             .map(|d| cx.resolve(d))
             .unwrap_or_else(|| cx.cwd.clone());
-        let (sh, flag) = shell();
+        let (sh, flags) = shell();
         // An approved `outside_sandbox` runs as v0.1 did (the permission check asked).
         let sandbox = cx.sandbox.as_ref().filter(|_| !a.outside_sandbox);
         let mut cmd = match sandbox {
             Some(s) => {
                 s.ready().await.map_err(ToolError::Failed)?;
-                let args = [OsStr::new(flag), OsStr::new(&a.command)];
+                let args: Vec<&OsStr> = flags
+                    .iter()
+                    .map(OsStr::new)
+                    .chain([OsStr::new(&a.command)])
+                    .collect();
                 s.command(OsStr::new(&sh), &args, &dir)
                     .map_err(|e| ToolError::Failed(e.to_string()))?
             }
             None => {
                 let mut c = tokio::process::Command::new(&sh);
-                c.arg(flag).current_dir(&dir);
-                // cmd reads the rest of its command line as it is: quoted as a C program's
-                // argument, a command's own quotes would reach it as `\"`.
-                #[cfg(windows)]
-                c.raw_arg(&a.command);
-                #[cfg(not(windows))]
-                c.arg(&a.command);
+                c.args(flags).current_dir(&dir);
+                crate::proc::shell_arg(&mut c, &a.command);
                 c
             }
         };
@@ -162,8 +155,8 @@ impl Tool for Bash {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
+        // Its own process group (unix), or no console and a Job object (Windows).
+        crate::proc::prepare(&mut cmd);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -177,9 +170,9 @@ impl Tool for Bash {
                 return Err(ToolError::Failed(format!("cannot start shell: {e}")));
             }
         };
-        // The process group to kill on timeout or cancel; Windows has no groups to kill.
-        #[cfg(unix)]
-        let pid = child.id();
+        // What a timeout or an interrupt stops; dropped with the call (the session closed),
+        // it stops it too.
+        let mut tree = crate::proc::Tree::new(&child);
         let buf = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();
         for stream in [
@@ -201,22 +194,27 @@ impl Tool for Bash {
                 let mut stream = stream;
                 let mut chunk = vec![0u8; 8192];
                 let mut shown = Strip::default();
+                // A character cut between two reads waits for its rest.
+                let mut utf8 = crate::proc::Utf8Stream::default();
                 loop {
-                    match stream.read(&mut chunk).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let s = String::from_utf8_lossy(&chunk[..n]).into_owned();
-                            if let Some(l) = &live {
-                                let clean = shown.push(&s);
-                                if !clean.is_empty() {
-                                    let _ = l.send(clean);
-                                }
-                            }
-                            let mut b = buf.lock().unwrap();
-                            if b.len() < MAX_CAPTURE {
-                                b.push_str(&s);
+                    let (s, end) = match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => (utf8.finish(), true),
+                        Ok(n) => (utf8.push(&chunk[..n]), false),
+                    };
+                    if !s.is_empty() {
+                        if let Some(l) = &live {
+                            let clean = shown.push(&s);
+                            if !clean.is_empty() {
+                                let _ = l.send(clean);
                             }
                         }
+                        let mut b = buf.lock().unwrap();
+                        if b.len() < MAX_CAPTURE {
+                            b.push_str(&s);
+                        }
+                    }
+                    if end {
+                        break;
                     }
                 }
             }));
@@ -231,11 +229,10 @@ impl Tool for Bash {
             _ = tokio::time::sleep(timeout) => End::Timeout,
             _ = cx.cancel.cancelled() => End::Cancelled,
         };
-        if !matches!(end, End::Exited(_)) {
-            #[cfg(unix)]
-            if let Some(pid) = pid {
-                kill_group(pid);
-            }
+        if matches!(end, End::Exited(_)) {
+            tree.release();
+        } else {
+            tree.kill();
             let _ = child.kill().await;
         }
         for r in readers {
@@ -489,5 +486,45 @@ mod tests {
             .await
             .unwrap();
         assert!(out.text.contains("timed out after 1s"));
+    }
+
+    #[tokio::test]
+    async fn a_timeout_stops_what_the_command_started() {
+        let d = tempdir("bash-tree");
+        let beat = d.join("beat");
+        let out = Bash
+            .run(
+                json!({
+                    "command": "(while :; do echo . >> beat; sleep 0.1; done) & wait",
+                    "timeout_ms": 1000
+                }),
+                &cx(&d),
+            )
+            .await
+            .unwrap();
+        assert!(out.text.contains("timed out after 1s"), "{}", out.text);
+        let size = || std::fs::metadata(&beat).map(|m| m.len()).unwrap_or(0);
+        assert!(size() > 0, "the grandchild never beat");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let a = size();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(size(), a, "a grandchild outlived the timeout");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::tools::testutil::{cx, tempdir};
+
+    #[tokio::test]
+    async fn cmd_runs_the_command_as_written_and_reports_its_exit_code() {
+        let d = tempdir("bash-cmd");
+        let out = Bash
+            .run(json!({"command": "echo \"a  b\" & exit 3"}), &cx(&d))
+            .await
+            .unwrap();
+        assert!(out.text.contains("\"a  b\""), "{}", out.text);
+        assert!(out.text.contains("[exit code 3]"), "{}", out.text);
     }
 }
