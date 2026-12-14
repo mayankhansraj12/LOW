@@ -64,3 +64,12 @@ tracing-subscriber.workspace = true
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
+
+# Commands' process trees on Windows: a Job object per command (stopped as one, and ended
+# with LOW), started without a console (`proc::windows`).
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# tests/proc.rs: which processes share the test's console.
+[target."cfg(windows)".dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }

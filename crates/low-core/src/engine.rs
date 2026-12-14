@@ -1396,6 +1396,7 @@ impl Engine {
                 pre: c.pre.clone(),
                 call_id: c.call_id.clone(),
                 revert: c.revert,
+                mode: c.mode,
             });
             if c.revert {
                 continue;
@@ -2648,31 +2649,56 @@ impl Engine {
     fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
         let cp = self.checkpoints.iter().position(|c| c.0 == to);
         let mut restored = Vec::new();
+        // The records of files that could not be put back: they stay changed on disk, so
+        // they stay in the list, after the checkpoint, where the same rewind finds them again.
+        let mut kept: Vec<crate::tools::FileChange> = Vec::new();
+        let mut logged_to_keep = false;
         if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
             let store = self.snapshot_dir();
-            let (restores, mut failed, undone) = {
-                let mut st = self.tool_state.lock().unwrap();
+            let (restores, mut failed, later) = {
+                let st = self.tool_state.lock().unwrap();
                 let (restores, failed) = crate::changes::rewind_plan(&st.changes, keep, &store);
-                let undone = st.changes.len() > keep;
-                st.changes.truncate(keep);
-                (restores, failed, undone)
+                (
+                    restores,
+                    failed,
+                    st.changes.get(keep..).unwrap_or_default().to_vec(),
+                )
             };
+            let undone_n = later.len();
+            let undone = undone_n > 0;
+            for r in &restores {
+                self.forget_reads(&r.path);
+                // What is there now is saved first, so a rewind never destroys content (a
+                // later edit by hand); a file it cannot save is not overwritten.
+                let done = crate::changes::save(&store, &r.path)
+                    .and_then(|_| crate::changes::put_back(&r.path, r.then.as_deref(), r.mode));
+                match done {
+                    Ok(()) => restored.push(tools::display(&r.path, &self.cfg.cwd)),
+                    Err(e) => failed.push((r.path.clone(), e)),
+                }
+            }
+            kept = later
+                .into_iter()
+                .filter(|c| failed.iter().any(|(p, _)| *p == c.path))
+                .collect();
+            {
+                // Anything recorded meanwhile stays, after the kept records.
+                let mut st = self.tool_state.lock().unwrap();
+                let at = keep.min(st.changes.len());
+                let since = st.changes.split_off(at);
+                st.changes.extend(kept.iter().cloned());
+                st.changes.extend(since.into_iter().skip(undone_n));
+            }
+            logged_to_keep = self.logged_changes >= keep;
             self.logged_changes = self.logged_changes.min(keep);
             // Later checkpoints cannot get their files back; rewinding to one now ends here.
             for c in &mut self.checkpoints {
                 c.1 = c.1.min(keep);
             }
-            for r in &restores {
-                self.forget_reads(&r.path);
-                match crate::changes::put_back(&r.path, r.then.as_deref()) {
-                    Ok(()) => restored.push(tools::display(&r.path, &self.cfg.cwd)),
-                    Err(e) => failed.push((r.path.clone(), e)),
-                }
-            }
             if !failed.is_empty() {
                 let list: Vec<String> = failed
                     .iter()
-                    .map(|(p, e)| format!("{} ({e})", tools::display(p, &self.cfg.cwd)))
+                    .map(|(p, e)| format!("{}: {e}", tools::display(p, &self.cfg.cwd)))
                     .collect();
                 self.notice(
                     Level::Warn,
@@ -2680,7 +2706,7 @@ impl Engine {
                         "restored {} of {} file(s); could not restore {}",
                         restored.len(),
                         restored.len() + failed.len(),
-                        list.join(", ")
+                        list.join("; ")
                     ),
                 );
             } else if !restored.is_empty() {
@@ -2712,6 +2738,21 @@ impl Engine {
                 ));
             }
         }
+        // The kept records go in the log after the rewind that dropped the rest, so a
+        // resumed session has them too (older readers see ordinary changes). Records not yet
+        // logged before them wait for `log_changes`, which then writes these in order.
+        if logged_to_keep {
+            for c in &kept {
+                self.log(crate::session::Record::Change {
+                    path: c.path.clone(),
+                    pre: c.pre.clone(),
+                    call_id: c.call_id.clone(),
+                    revert: c.revert,
+                    mode: c.mode,
+                });
+            }
+            self.logged_changes += kept.len();
+        }
     }
 
     /// `Op::RevertFile`: put a file back as it was before the session first changed it.
@@ -2728,11 +2769,12 @@ impl Engine {
         let store = self.snapshot_dir();
         // What is there now is saved first, so a rewind past this revert brings it back.
         let reverted = crate::changes::stored(&store, file.base.as_deref()).and_then(|before| {
+            let mode = crate::changes::mode_of(&full);
             let now = crate::changes::save(&store, &full)?;
-            crate::changes::put_back(&full, before.as_deref())?;
-            Ok(now)
+            crate::changes::put_back(&full, before.as_deref(), file.mode)?;
+            Ok((now, mode))
         });
-        let now = match reverted {
+        let (now, mode) = match reverted {
             Ok(now) => now,
             Err(e) => {
                 self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
@@ -2748,6 +2790,7 @@ impl Engine {
                 pre: now,
                 call_id: "revert".into(),
                 revert: true,
+                mode,
             });
         self.forget_reads(&full);
         self.log_changes();
@@ -2814,13 +2857,14 @@ impl Engine {
         };
         let lines = crate::changes::lines_words(&undone.lines);
         // What is there now is saved first, so a rewind past this revert brings it back.
+        let mode = crate::changes::mode_of(&full);
         let done = crate::changes::save(&store, &full).and_then(|pre| {
             let content = if whole {
                 before.as_deref()
             } else {
                 Some(undone.content.as_slice())
             };
-            crate::changes::put_back(&full, content)?;
+            crate::changes::put_back(&full, content, file.mode)?;
             Ok(pre)
         });
         let pre = match done {
@@ -2839,6 +2883,7 @@ impl Engine {
                 pre,
                 call_id: "revert".into(),
                 revert: whole,
+                mode,
             });
         self.forget_reads(&full);
         self.log_changes();

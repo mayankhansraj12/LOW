@@ -6,6 +6,49 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A rewind never loses a file it could not put back.** A file the rewind could not
+  restore (a folder in its place, no permission) stayed changed on disk but dropped out of
+  the session's changes, so it could neither be rewound again nor reverted. It now stays
+  in the list, also after a resume, and the notice names it with the reason ("could not
+  restore a.txt: Is a directory"); the same rewind run again puts it back.
+- **A rewind keeps what it overwrites.** Before it puts a file back, the content there now
+  (an edit you made by hand after the agent's) is saved in the session's snapshots, as a
+  revert already did. A file whose content cannot be saved is not overwritten.
+- **A file a rewind or a revert creates again gets its mode back**, so an executable
+  script stays executable. Changes recorded from now on keep the file's mode (a new
+  optional field of the session log, which older versions skip).
+- **A rewind never writes through a symbolic link.** A link found where a changed file
+  was is left alone, with its target, and reported; the file keeps its record.
+- **On Windows a rewind waits for a file in use.** A file another program has open is
+  tried again for about a second, then reported "in use by another program" and kept in
+  the list, so the rewind can be run again.
+- **A command that ends in a backslash after a redirection** (`echo x > out\`) no longer
+  stops the session while its permission is checked.
+- **On Windows, stopping a command stops what it started.** A timeout, Stop or closing the
+  session ended only `cmd.exe`, and the programs it had started (a build, a server, a
+  test runner) kept running. Each command now runs in a Job object: the whole tree is
+  stopped, and it also ends when LOW itself ends. On every OS, a session closed while a
+  command runs now stops the command's whole tree, not only its shell.
+- **On Windows, commands no longer run the AutoRun commands from the registry**
+  (`cmd /D`), and a command that starts and ends with quotes (`"C:\Program Files\…\tool.exe"
+  "my file.txt"`) runs as written (`cmd /S`); `cmd` used to drop its first and last quote.
+  The same holds for hooks.
+- **On Windows, commands and hooks no longer share LOW's console**, so they cannot write
+  to or read from the terminal LOW runs in.
+- **Command output that splits a character between two reads keeps it.** A multi-byte
+  character (`é`, `→`, `世`, an emoji) cut at a read's edge became `��`; it is now joined
+  again, on every OS.
+
+### Security
+- **Deny and ask rules for commands also catch the command as the shell reads it**: when
+  it is quoted (`'git' push`, `\git push`), run through a wrapper such as `nice`, `env`,
+  `timeout`, `xargs` or `sudo`, preceded by `PATH=…`, or named by its full path
+  (`/usr/bin/git push`); on macOS and Windows also when its name is in capitals
+  (`GIT push`). Before, `'git' push` got past `bash(git push*)`. Allow rules are
+  unchanged: they still match only the command as written
+  ([docs/permissions.md](docs/permissions.md#rules)).
+
 ## [0.2.3] - 2026-12-11
 
 The desktop app opens in the middle of the screen, whole, and its Settings sit in the

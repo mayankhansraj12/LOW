@@ -23,6 +23,8 @@ pub struct Changed {
     pub path: PathBuf,
     /// sha256 of its content before the session first changed it (`None`: it did not exist).
     pub base: Option<String>,
+    /// The mode it had then, when known ([`FileChange::mode`]).
+    pub mode: Option<u32>,
     /// Tool changes since then.
     pub edits: u32,
 }
@@ -42,6 +44,7 @@ pub fn changed_files(changes: &[FileChange]) -> Vec<Changed> {
             (None, false) => out.push(Changed {
                 path: c.path.clone(),
                 base: c.pre.clone(),
+                mode: c.mode,
                 edits: 1,
             }),
         }
@@ -118,6 +121,8 @@ fn hunk_count(old: &[u8], new: &[u8]) -> u32 {
 pub struct Restore {
     pub path: PathBuf,
     pub then: Option<Vec<u8>>,
+    /// The mode it had then, when known: a file the rewind creates again gets it back.
+    pub mode: Option<u32>,
     pub now: Option<Vec<u8>>,
     /// Tool changes being undone.
     pub edits: u32,
@@ -141,6 +146,7 @@ pub fn rewind_plan(
             None => since.push(Changed {
                 path: c.path.clone(),
                 base: c.pre.clone(),
+                mode: c.mode,
                 edits,
             }),
         }
@@ -155,6 +161,7 @@ pub fn rewind_plan(
                     restores.push(Restore {
                         path: f.path,
                         then,
+                        mode: f.mode,
                         now,
                         edits: f.edits,
                     });
@@ -236,20 +243,106 @@ pub fn current(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-/// Put content back into a file (`None`: delete it). Writing in place keeps the file's
-/// permissions, unlike copying the saved file over it; a missing folder is created again.
-pub fn put_back(path: &Path, content: Option<&[u8]>) -> io::Result<()> {
+/// A file's permission bits (Unix), recorded with a change so a file a rewind or a revert
+/// creates again gets them back. `None` on Windows and when the file does not exist.
+pub fn mode_of(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// How often, and how long apart, [`put_back`] tries again a file another program has open
+/// without sharing (Windows): about a second in all.
+const IN_USE_TRIES: u32 = 10;
+const IN_USE_WAIT: Duration = Duration::from_millis(100);
+
+/// Put content back into a file (`None`: delete it).
+///
+/// - Writing in place keeps the file's permissions, unlike copying the saved file over it.
+///   A file that is not there is created, in its folder created again if need be, with
+///   `mode` when one is known (an executable script stays executable).
+/// - A symbolic link at `path` is never followed or removed: the content would land in
+///   whatever the link points at. It is an error, and the file is left as it is.
+/// - A file another program holds open (a sharing violation on Windows) is tried again for
+///   about a second, then reported as in use.
+pub fn put_back(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match put_back_once(path, content, mode) {
+            Err(e) if in_use(&e) && tries < IN_USE_TRIES => {
+                tries += 1;
+                std::thread::sleep(IN_USE_WAIT);
+            }
+            Err(e) if in_use(&e) => {
+                return Err(io::Error::new(e.kind(), "in use by another program"));
+            }
+            done => return done,
+        }
+    }
+}
+
+fn put_back_once(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::Result<()> {
+    let exists = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(io::Error::other(
+                "it is a symbolic link now, and a restore does not write through links",
+            ));
+        }
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
     match content {
         Some(bytes) => {
-            if let Some(dir) = path.parent() {
+            if !exists && let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(path, bytes)
+            std::fs::write(path, bytes)?;
+            if !exists {
+                set_mode(path, mode)?;
+            }
+            Ok(())
         }
+        None if !exists => Ok(()),
         None => match std::fs::remove_file(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         },
+    }
+}
+
+fn set_mode(path: &Path, mode: Option<u32>) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}
+
+/// Another program has the file open without sharing it (Windows' sharing and lock
+/// violations); never on other systems.
+fn in_use(e: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+        matches!(e.raw_os_error(), Some(32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = e;
+        false
     }
 }
 
@@ -420,6 +513,7 @@ mod tests {
             pre: pre.map(str::to_string),
             call_id: "c".into(),
             revert,
+            mode: None,
         }
     }
 
@@ -570,7 +664,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        put_back(&f, Some(bytes.as_slice())).unwrap();
+        put_back(&f, Some(bytes.as_slice()), None).unwrap();
         assert_eq!(std::fs::read(&f).unwrap(), bytes);
         #[cfg(unix)]
         {
@@ -582,15 +676,47 @@ mod tests {
                 "a restore keeps the file's permissions"
             );
         }
-        put_back(&f, None).unwrap();
+        put_back(&f, None, None).unwrap();
         assert!(!f.exists());
-        put_back(&f, None).unwrap();
-        put_back(&d.join("gone/deeper/f.txt"), Some(b"back".as_slice())).unwrap();
+        put_back(&f, None, None).unwrap();
+        put_back(&d.join("gone/deeper/f.txt"), Some(b"back".as_slice()), None).unwrap();
         assert_eq!(std::fs::read(d.join("gone/deeper/f.txt")).unwrap(), b"back");
 
         std::fs::write(store.join(&hash), "tampered").unwrap();
         let err = stored(&store, Some(&hash)).unwrap_err();
         assert!(err.to_string().contains("damaged"), "{err}");
+    }
+
+    /// A file put back where none is gets the mode it had; a link is never written through
+    /// or removed.
+    #[cfg(unix)]
+    #[test]
+    fn a_recreated_file_gets_its_mode_and_links_are_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempdir("modes");
+        let f = d.join("run.sh");
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert_eq!(mode_of(&f), Some(0o750));
+        assert_eq!(mode_of(&d.join("missing")), None);
+        std::fs::remove_file(&f).unwrap();
+        put_back(&f, Some(b"#!/bin/sh\n".as_slice()), Some(0o750)).unwrap();
+        assert_eq!(mode_of(&f), Some(0o750));
+
+        let target = d.join("target.txt");
+        let link = d.join("link.txt");
+        std::fs::write(&target, "target").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = put_back(&link, Some(b"over".as_slice()), None).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+        put_back(&link, None, None).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "target");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     /// `hunks` is the count of `@@` hunks `unified_diff` makes; a file gone now is

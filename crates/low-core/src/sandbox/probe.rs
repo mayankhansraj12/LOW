@@ -403,14 +403,9 @@ fn run(
     Ok((text, status))
 }
 
+/// The child's group (unix) or its tree by parent links (`taskkill /T` on Windows).
 fn kill_group(pid: u32) {
-    #[cfg(unix)]
-    // SAFETY: a signal to a process group we started.
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
+    crate::proc::kill_group(pid);
 }
 
 /// `kill_works`: a child whose grandchild beats into a file; after the group kill the
