@@ -745,13 +745,27 @@
     },
     {
       "control": {
-        "kind": "toggle",
-        "off": false,
-        "on": true
+        "choices": [
+          {
+            "label": "Off",
+            "value": false
+          },
+          {
+            "label": "On",
+            "value": true
+          },
+          {
+            "label": "Allowlist",
+            "value": "allowlist"
+          }
+        ],
+        "kind": "picker"
       },
+      "default": false,
+      "detail": "Off: none. On: any address. Allowlist: only the domains chosen below, through LOW's proxy; a program that does not use the proxy cannot connect.",
       "group": "Sandbox",
       "id": "sandbox.network",
-      "label": "Let sandboxed commands use the network",
+      "label": "Network for sandboxed commands",
       "section": "permissions",
       "store": {
         "config": "sandbox.network"

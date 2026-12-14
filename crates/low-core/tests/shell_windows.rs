@@ -1,7 +1,8 @@
 //! Each Windows shell, run the way `bash` runs a command (plan-windows-shell 2.1): through
 //! `ShellSpec::command_line` and `proc::spawn`. For every shell found: non-ASCII output
-//! round-trips, exit codes 0, 3 and 101 come back, a multi-line script, quotes, `&&`
-//! where the shell has it, a 40,000-character script, and a kill that stops a grandchild.
+//! round-trips, exit codes 0, 3 and 101 come back, PowerShell's failed statement is 1, a
+//! multi-line script, quotes, `&&` where the shell has it, a 40,000-character script, and
+//! a kill that stops a grandchild.
 //!
 //! A shell that is not on this computer is skipped, unless `LOW_SHELL_REQUIRE` names it
 //! (`git-bash,pwsh,powershell,cmd`, as CI sets it): then it fails.
@@ -167,6 +168,18 @@ async fn every_case(kind: ShellKind) {
         assert_eq!(r.code, Some(n), "{name}: exit {n}: {}", r.err);
         let r = run(&spec, &dir, &(s.program_exit)(n)).await;
         assert_eq!(r.code, Some(n), "{name}: a program's {n}: {}", r.err);
+    }
+
+    // PowerShell: a cmdlet's error that does not stop the script ends with 1, also when a
+    // later statement succeeds (the spike's Q08).
+    if matches!(kind, ShellKind::Pwsh | ShellKind::Powershell) {
+        for failed in [
+            r"Get-Item C:\no-such-low-path",
+            r"Get-Item C:\no-such-low-path; Write-Output after",
+        ] {
+            let r = run(&spec, &dir, failed).await;
+            assert_eq!(r.code, Some(1), "{name}: {failed}: {}", r.err);
+        }
     }
 
     // A multi-line script runs every line.

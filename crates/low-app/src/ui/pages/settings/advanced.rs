@@ -1,11 +1,18 @@
 //! Settings › Advanced (ui-spec.md 6.4): the renderer, the files LOW keeps, the engine,
-//! Claude's refusal fallbacks, diagnostics and setup; then "Sub-agents" (`[agents]`) and
-//! "Review": the command that opens a file at a line (`[app] editor`).
+//! Claude's refusal fallbacks, diagnostics and setup; then "Commands" (`[shell]`: a
+//! command's limits, and the shell on Windows), "Rewind" (`[rewind] commands` and its
+//! bounds), "Sub-agents" (`[agents]`) and "Review": the command that opens a file at a
+//! line (`[app] editor`).
 
-use super::{Page, gap, lit, row_button, rows_of, subheading, table_card, table_row};
+use super::{
+    Page, applies_note, gap, lit, row_button, rows_of, small, subheading, table_card, table_row,
+};
+use crate::ui::theme::look;
 use crate::ui::widgets::{Button, Card, SettingsRow};
 use egui::Ui;
-use low_view::app::settings::{Section, SettingsAction, row_by_id};
+use low_view::app::settings::{
+    COMMANDS_GROUP, Os, REWIND_GROUP, Section, SettingsAction, row_by_id, shown_on,
+};
 use low_view::words;
 use std::path::PathBuf;
 
@@ -80,6 +87,33 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
                 });
         });
     });
+    gap(ui);
+    // `[shell]` (plan-windows-shell 2.1, 2.3): the limits everywhere, the shell on Windows.
+    subheading(ui, COMMANDS_GROUP);
+    let commands: Vec<_> = rows_of(
+        Section::Advanced,
+        &[
+            "shell.timeout_secs",
+            "shell.max_timeout_secs",
+            "shell.background_max",
+            "shell.windows",
+            "shell.path",
+        ],
+    )
+    .into_iter()
+    .filter(|r| shown_on(r, Os::current()))
+    .collect();
+    table_card(ui, p, commands.iter().copied());
+    applies_note(ui, &commands);
+    gap(ui);
+    // `[rewind]` (plan-windows-shell 2.4): the switch, and its bounds as config.toml has them.
+    subheading(ui, REWIND_GROUP);
+    let rewind = rows_of(Section::Advanced, &["rewind.commands"]);
+    table_card(ui, p, rewind.iter().copied());
+    let t = look(ui).tokens();
+    ui.add_space(t.space.sp6);
+    small(ui, &p.s.rewind_bounds());
+    applies_note(ui, &rewind);
     gap(ui);
     subheading(ui, words::SUB_AGENTS);
     let agents = rows_of(

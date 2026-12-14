@@ -9,7 +9,18 @@ radio Ask
 radio Accept edits
 heading Sandbox
 toggle Run commands in the OS sandbox
-toggle Let sandboxed commands use the network
+menu-button Network for sandboxed commands
+text Sites commands may reach
+  toggle Rust
+  toggle npm
+  toggle Python
+  toggle Go
+  toggle Maven
+  toggle RubyGems
+  toggle NuGet
+  toggle GitHub
+text Other domains
+  button Add a domain…
 text Sandbox status
   button Check again
 heading Rules

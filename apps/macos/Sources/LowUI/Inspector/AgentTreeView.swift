@@ -8,7 +8,10 @@ import SwiftUI
 // sub-agent's steps on a rail of their own. One Tab stop; the arrows, Home and End move,
 // Enter and Space open and close, and S, C and L stop, show in chat and open the log of the
 // selected sub-agent (4.12); T, and a double-click on a sub-agent's row, open its
-// transcript in the sub-agent sheet (ui-spec 6.1.6, 6.18).
+// transcript in the sub-agent sheet (ui-spec 6.1.6, 6.18). Above the turns, the
+// "Background commands" section (plan-windows-shell 2.3): on a command's row S stops it, O
+// shows its output (as a double-click does), C shows it in chat and L opens its log; S on
+// the section stops all when two or more run.
 
 extension AgentGlyph {
     /// The 12 pt glyph (4.3's table): a still picture, never a turning spinner.
@@ -73,7 +76,8 @@ struct AgentTreeView: View {
                     isFocused: focused && model.selected == row.key,
                     menu: AgentTreeView.menu(model, row),
                     select: { select(row) }, toggle: { toggle(row) },
-                    openTranscript: AgentTreeView.opener(model, row)
+                    openTranscript: AgentTreeView.opener(model, row),
+                    command: row.proc.flatMap { ProcessesSection.command(model, $0) }
                 )
                 .id(row.key)
             }
@@ -101,8 +105,11 @@ struct AgentTreeView: View {
     private func select(_ row: AgentTreeRow) {
         focused = true
         model.select(row.key)
-        // A turn and the earlier steps' row open and close on a click.
-        if row.kind == .turn || row.kind == .earlier { model.toggle(row.key) }
+        // A turn, the background commands' section and the earlier steps' row open and close
+        // on a click.
+        if row.kind == .turn || row.kind == .section || row.kind == .earlier {
+            model.toggle(row.key)
+        }
     }
 
     private func toggle(_ row: AgentTreeRow) {
@@ -113,6 +120,13 @@ struct AgentTreeView: View {
     /// A double-click on a sub-agent's row: it is selected and its transcript opens in the
     /// sub-agent sheet. `nil` for the other rows, which a double-click opens and closes.
     static func opener(_ model: AgentsModel, _ row: AgentTreeRow) -> (() -> Void)? {
+        if row.kind == .process, let id = row.proc {
+            // A background command's row: its output.
+            return {
+                model.select(row.key)
+                model.showOutput(id)
+            }
+        }
         guard row.kind == .agent, let call = row.call else { return nil }
         return {
             model.select(row.key)
@@ -140,6 +154,9 @@ struct AgentTreeView: View {
     /// T, S, C and L on a selected sub-agent or step: open its transcript in the sub-agent
     /// sheet, stop it, show it in chat, open its log.
     static func letter(_ characters: String, model: AgentsModel) -> Bool {
+        if let key = model.selected, ProcessesSection.owns(key) {
+            return ProcessesSection.letter(characters, key: key, model: model)
+        }
         guard let key = model.selected, let call = AgentTreeRows.call(of: key) else {
             return false
         }
@@ -161,6 +178,7 @@ struct AgentTreeView: View {
     /// A sub-agent row's context menu (and a step's): Stop this sub-agent while it is live,
     /// Show in chat, Open log with Reveal and Copy path.
     static func menu(_ model: AgentsModel, _ row: AgentTreeRow) -> [MenuEntry] {
+        if ProcessesSection.owns(row.key) { return ProcessesSection.menu(model, row) }
         guard let call = row.call, let entry = model.entry(call) else { return [] }
         var out: [MenuEntry] = []
         if entry.node.status.isLive {
@@ -213,8 +231,12 @@ struct AgentTreeRowView: View {
     let menu: [MenuEntry]
     let select: () -> Void
     let toggle: () -> Void
-    /// A sub-agent's row: a double-click opens its transcript (6.1.6).
+    /// A sub-agent's row: a double-click opens its transcript (6.1.6); a background
+    /// command's, its output.
     var openTranscript: (() -> Void)?
+    /// A background command's row: its command, under its label (`nil` when the title is
+    /// the command).
+    var command: String?
     @State private var hovered = false
     @Environment(\.look) private var look
 
@@ -230,8 +252,8 @@ struct AgentTreeRowView: View {
     /// The row's height for its kind.
     static func height(_ kind: AgentRowKind, look: Look) -> CGFloat {
         switch kind {
-        case .turn: look.size.row
-        case .agent: look.size.agentRow
+        case .turn, .section: look.size.row
+        case .agent, .process: look.size.agentRow
         case .step, .earlier: look.scaled(look.density == .compact ? 20 : 22)
         }
     }
@@ -295,15 +317,18 @@ struct AgentTreeRowView: View {
         switch row.kind {
         case .agent:
             look.density == .compact ? "\(row.title)\n\(row.doing)" : row.title
+        case .process:
+            [row.title, command ?? "", row.doing].filter { !$0.isEmpty }.joined(separator: "\n")
         case .step: [row.title, row.doing].filter { !$0.isEmpty }.joined(separator: " · ")
-        case .turn, .earlier: ""
+        case .turn, .section, .earlier: ""
         }
     }
 
     @ViewBuilder private var content: some View {
         switch row.kind {
-        case .turn: turn
+        case .turn, .section: turn
         case .agent: agent
+        case .process: process
         case .step: step
         case .earlier: earlier
         }
@@ -371,6 +396,51 @@ struct AgentTreeRowView: View {
         .padding(.trailing, Tokens.Space.sp8)
     }
 
+    /// A background command (plan-windows-shell 2.3): its glyph, its label (or its command
+    /// in `code_small`) with its id at the right, and under it the command after a label,
+    /// then its state ("running · 3:12 · 42 lines"). One line in compact density.
+    private var process: some View {
+        let compact = look.density == .compact
+        return HStack(spacing: Tokens.Space.sp8) {
+            AgentGlyphView(glyph: row.glyph ?? .running)
+            VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
+                    Text(row.title)
+                        .lowFont(command == nil ? .codeSmall : (isSelected ? .uiMedium : .ui))
+                        .foregroundStyle(look.color(isSelected ? .textStrong : .text))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.meta)
+                        .lowFont(.micro, tabular: true)
+                        .foregroundStyle(look.color(.textMuted))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if !compact {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        if let command {
+                            Text(command)
+                                .lowFont(.codeSmall)
+                                .foregroundStyle(look.color(.quiet))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(-1)
+                        }
+                        Text(row.doing)
+                            .lowFont(.small, tabular: true)
+                            .foregroundStyle(look.color(.quiet))
+                            .lineLimit(1)
+                            .fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(.leading, AgentTreeRowView.agentLeading)
+        .padding(.trailing, Tokens.Space.sp8)
+    }
+
     private var step: some View {
         let (verb, argument) = ToolStep.verbAndArgument(row.title)
         return HStack(spacing: Tokens.Space.sp8) {
@@ -426,9 +496,9 @@ struct AgentRails: Shape {
             p.addRect(CGRect(x: x - w / 2, y: y0, width: w, height: y1 - y0))
         }
         switch row.kind {
-        case .turn:
+        case .turn, .section:
             break
-        case .agent:
+        case .agent, .process:
             let trunk = AgentTreeRowView.trunkX
             vertical(trunk, from: 0, to: row.last ? mid : rect.height)
             p.addRect(

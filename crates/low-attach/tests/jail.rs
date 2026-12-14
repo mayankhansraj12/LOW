@@ -4,8 +4,9 @@
 //! again without, and says so.
 //!
 //! macOS: Seatbelt. Linux: bubblewrap and the child's own Landlock and seccomp lock, or the
-//! lock alone (CI's two sandbox jobs pick each with `LOW_SANDBOX_MECHANISM`). Windows: no
-//! sandbox for readers yet, which `describe` must say (docs/sandbox.md).
+//! lock alone (CI's two sandbox jobs pick each with `LOW_SANDBOX_MECHANISM`). Windows: an
+//! AppContainer with no capabilities in a one-process job (`appcontainer + job`); "your
+//! home" is the user profile, which holds the test's own folder there.
 
 mod common;
 
@@ -135,11 +136,10 @@ fn env(k: &str) -> Option<String> {
 fn expect_sandbox(words: &str) -> bool {
     let off = env("LOW_SANDBOX_MECHANISM").as_deref() == Some("none");
     if cfg!(windows) {
-        assert!(
-            words.starts_with("no sandbox (the process boundary only): "),
-            "{words}"
-        );
-        return false;
+        if jail::available() {
+            assert_eq!(words, "appcontainer + job");
+        }
+        return !off;
     }
     if cfg!(target_os = "macos") {
         return !off && env("LOW_TEST_NESTED_SANDBOX").is_none();
@@ -183,8 +183,12 @@ async fn a_job_works_in_the_sandbox_the_child_cannot_get_out_and_a_failure_falls
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::fs::write(out.join("port"), port.to_string()).unwrap();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let home = home.filter(|h| h.is_dir() && !out.starts_with(h) && !h.starts_with(dir.path()));
+    // Windows: the profile, though the job's folder is inside it (the AppContainer may
+    // reach the folder, not list the profile).
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let home = home.map(PathBuf::from).filter(|h| {
+        h.is_dir() && (cfg!(windows) || !out.starts_with(h)) && !h.starts_with(dir.path())
+    });
     if let Some(h) = &home {
         std::fs::write(out.join("home"), h.to_string_lossy().as_bytes()).unwrap();
     }

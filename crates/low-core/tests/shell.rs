@@ -258,8 +258,9 @@ fn the_powershell_wrapper_is_pinned() {
         "$ProgressPreference = 'SilentlyContinue'\n\
          try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}\n\
          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n\
+         $LowErrors = $Error.Count\n\
          cargo test\n\
-         if ($?) { exit 0 }\n\
+         if ($? -and $Error.Count -le $LowErrors) { exit 0 }\n\
          if ($LASTEXITCODE) { exit $LASTEXITCODE }\n\
          exit 1\n"
     );

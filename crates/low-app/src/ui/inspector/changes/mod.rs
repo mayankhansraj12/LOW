@@ -628,7 +628,9 @@ impl ChangesUi {
         all: bool,
         out: &mut Vec<InspectorAction>,
     ) {
-        if self.is_reverting(path) {
+        // A file too large to keep has no revert (plan-windows-shell 2.4).
+        let unkept = |f: &FileChangeSummary| f.path == path && !review::can_revert(f);
+        if self.is_reverting(path) || state.changes.iter().any(unkept) {
             return;
         }
         out.push(InspectorAction::Op(Op::RevertFile {
@@ -696,10 +698,12 @@ impl ChangesUi {
     }
 
     /// The file's diff is wanted: no diff of its state is here or on its way, it is not a
-    /// binary file (which has no lines to show), and it is not folded.
+    /// binary file or one too large to keep (which have no lines to show), and it is not
+    /// folded.
     fn wants(&self, file: &FileChangeSummary) -> bool {
         let v = FileVersion::of(file);
         file_kind(self, file) != FileKind::Binary
+            && file.unkept.is_none()
             && self.is_open(file)
             && !self.diffs.get(&file.path).is_some_and(|d| d.version == v)
             && !self.failed.get(&file.path).is_some_and(|f| f.version == v)
@@ -1629,15 +1633,17 @@ pub(super) fn revert_all(
     if !st.all_open {
         return;
     }
-    if state.changes.is_empty() {
+    // A file too large to keep is left out: it has no revert (plan-windows-shell 2.4).
+    let files: Vec<FileChangeSummary> = review::revertable(&state.changes).cloned().collect();
+    if files.is_empty() {
         st.all_open = false;
         Dialog::reset(ctx, revert::ALL_DIALOG);
         return;
     }
-    match revert::all_dialog(ctx, &state.changes) {
+    match revert::all_dialog(ctx, &files) {
         Some(DialogOutcome::Action(_)) => {
             st.all_open = false;
-            for f in &state.changes {
+            for f in &files {
                 st.revert_as(state, &f.path, true, out);
             }
         }

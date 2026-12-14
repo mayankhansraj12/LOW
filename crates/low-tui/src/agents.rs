@@ -113,12 +113,43 @@ pub struct Agents {
     pub said: Option<String>,
     layout: Layout,
     drawn: Drawn,
+    /// A background command's output as a page over the screen (`o` on its row).
+    pub output: Option<crate::procs::Output>,
+    /// Ops the keys asked for that [`Act`] does not carry (stopping background commands):
+    /// the chat sends them ([`Agents::take_ops`]).
+    ops: Vec<low_types::Op>,
+    /// When a background command's clock on the screen next turns, Unix ms, as last
+    /// drawn; `None` while none runs there, when nothing needs a frame.
+    next_due: Option<u64>,
 }
 
 impl Agents {
-    /// The tree's rows now.
+    /// The tree's rows now: the background commands' section first, then the turns.
     pub fn rows(&self, state: &AppState, now_ms: u64) -> Vec<TreeRow> {
-        view::tree(&state.agents, &self.open, now_ms)
+        view::all_rows(&state.processes, &state.agents, &self.open, now_ms)
+    }
+
+    /// The ops the keys asked for since the last call (`Op::StopProcess`), for the chat to
+    /// send.
+    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
+    #[allow(dead_code)]
+    pub fn take_ops(&mut self) -> Vec<low_types::Op> {
+        std::mem::take(&mut self.ops)
+    }
+
+    /// A background command's time on the screen turned since it was drawn: draw again.
+    /// Only while the screen is open (the caller knows) and one runs on it.
+    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
+    #[allow(dead_code)]
+    pub fn due(&self, now_ms: u64) -> bool {
+        self.next_due.is_some_and(|at| now_ms >= at)
+    }
+
+    /// A background command's time shows on the screen: the chat ticks while it is open.
+    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
+    #[allow(dead_code)]
+    pub fn ticking(&self) -> bool {
+        self.next_due.is_some()
     }
 
     /// The selected row's index in `rows`, choosing one when nothing (or a row that went
@@ -137,6 +168,7 @@ impl Agents {
                 .iter()
                 .position(|r| r.kind == RowKind::Agent && r.glyph == Some(Glyph::Waiting))
                 .or_else(|| rows.iter().position(|r| r.kind == RowKind::Agent))
+                .or_else(|| rows.iter().position(|r| r.kind == RowKind::Process))
                 .unwrap_or(0),
         };
         self.set(rows, at);
@@ -158,12 +190,53 @@ impl Agents {
         if ctrl && key.code == KeyCode::Char('c') {
             return Act::CtrlC;
         }
+        // A background command's output over the screen takes the keys first.
+        if let Some(out) = self.output.as_mut() {
+            if key.code == KeyCode::Char('l')
+                && let Some(log) = state.process(&out.id).and_then(|n| n.log.clone())
+            {
+                self.said = Some(COPIED_LOG.into());
+                return Act::Copy(log);
+            }
+            if !out.key(key) {
+                self.output = None;
+            }
+            return Act::Stay;
+        }
         let rows = self.rows(state, now_ms);
         let at = self.select(&rows);
         let row = at.map(|i| &rows[i]);
         let detail = row.and_then(|r| view::detail(state, &r.key, now_ms));
+        let proc_detail = row
+            .and_then(|r| r.proc.as_deref())
+            .and_then(|id| low_view::procs::detail(state, id, now_ms));
         let page = (self.detail_rows.max(2) - 1) as isize;
         let call = row.and_then(|r| r.call.clone());
+        // A background command's keys (`s`, `o`, `c`, `y`, `l`), and `s` on the section.
+        if let Some(r) = row
+            && matches!(r.kind, RowKind::Process | RowKind::Section)
+            && let Some(k) = crate::procs::key(key, r, state)
+        {
+            use crate::procs::Key;
+            return match k {
+                Key::Stop(ids, said) => {
+                    self.ops
+                        .extend(ids.into_iter().map(|id| low_types::Op::StopProcess { id }));
+                    self.said = Some(said);
+                    Act::Stay
+                }
+                Key::Output(id) => {
+                    self.page = false;
+                    self.output = Some(crate::procs::Output::new(id));
+                    Act::Stay
+                }
+                Key::Copy(text, said) => {
+                    self.said = Some(said.into());
+                    Act::Copy(text)
+                }
+                Key::Chat(call) => Act::Chat(call),
+            };
+        }
         if self.page {
             match key.code {
                 // Enter on the details page: the sub-agent's conversation; Esc on it goes
@@ -198,7 +271,7 @@ impl Agents {
             KeyCode::Right if !self.page => self.open_or_child(&rows, at),
             KeyCode::Enter if !self.page => {
                 // The tree alone: a row with details shows them as a page.
-                if self.layout == Layout::Alone && detail.is_some() {
+                if self.layout == Layout::Alone && (detail.is_some() || proc_detail.is_some()) {
                     self.page = true;
                     self.detail_top = 0;
                     return Act::Stay;
@@ -293,6 +366,10 @@ impl Agents {
     pub fn wheel(&mut self, column: u16, row: u16, down: bool, state: &AppState, now_ms: u64) {
         let at = Position::new(column, row);
         let by = if down { 1 } else { -1 };
+        if let Some(out) = self.output.as_mut() {
+            out.scroll(by * 3);
+            return;
+        }
         if self.page || self.drawn.detail.contains(at) {
             self.scroll_detail(by * 3);
         } else if self.drawn.tree.contains(at) {
@@ -304,7 +381,10 @@ impl Agents {
 
     /// A click: on a tree row, selects it.
     pub fn click(&mut self, column: u16, row: u16, state: &AppState, now_ms: u64) {
-        if self.page || !self.drawn.tree.contains(Position::new(column, row)) {
+        if self.output.is_some()
+            || self.page
+            || !self.drawn.tree.contains(Position::new(column, row))
+        {
             return;
         }
         let Some(&(_, i)) = self.drawn.rows.iter().find(|(y, _)| *y == row) else {
@@ -564,7 +644,7 @@ pub fn short_path(path: &str) -> String {
 }
 
 /// A path broken after its slashes so each line fits `width`.
-fn path_lines(path: &str, width: usize) -> Vec<String> {
+pub(crate) fn path_lines(path: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for part in path.split_inclusive('/') {
         let last = lines.last_mut().expect("a line");
@@ -614,6 +694,9 @@ pub fn summary(state: &AppState, ascii: bool) -> String {
         return parts.join(if ascii { ", " } else { " · " });
     }
     let total = c.total();
+    if total == 0 {
+        return crate::procs::summary(state);
+    }
     let mut turns: Vec<u32> = state.agents.iter().map(|e| e.node.turn).collect();
     turns.sort_unstable();
     turns.dedup();
@@ -666,13 +749,13 @@ fn agent_parts(row: &TreeRow, state: &AppState) -> (String, String) {
 // ---------------------------------------------------------------------------------------
 // Drawing
 
-fn sp(text: impl Into<String>, style: Style, ascii: bool) -> Span<'static> {
+pub(crate) fn sp(text: impl Into<String>, style: Style, ascii: bool) -> Span<'static> {
     Span::styled(plain(&text.into(), ascii), style)
 }
 
 /// One line: `left` spans, then `right` at the right edge of `width`, at least a space
 /// between; the left's last span (the quiet middle) and then the others are cut first.
-fn spread(
+pub(crate) fn spread(
     mut left: Vec<Span<'static>>,
     right: Option<Span<'static>>,
     width: usize,
@@ -732,7 +815,7 @@ fn row_line(c: &Ctx, row: &TreeRow, width: usize, selected: bool, alone: bool) -
     };
     let mut left = vec![marker];
     let (middle, right) = match row.kind {
-        RowKind::Turn => {
+        RowKind::Turn | RowKind::Section => {
             let arrow = if row.open == Some(true) {
                 "▾ "
             } else {
@@ -742,7 +825,7 @@ fn row_line(c: &Ctx, row: &TreeRow, width: usize, selected: bool, alone: bool) -
             left.push(sp(row.title.clone(), title_style, ascii));
             (String::new(), row.meta.clone())
         }
-        RowKind::Agent => {
+        RowKind::Agent | RowKind::Process => {
             let elbow = match (row.last, ascii) {
                 (false, false) => "├─",
                 (true, false) => "└─",
@@ -753,8 +836,27 @@ fn row_line(c: &Ctx, row: &TreeRow, width: usize, selected: bool, alone: bool) -
             let (g, gs) = glyph(row.glyph.unwrap_or(Glyph::Queued), ascii, pal);
             left.push(Span::styled(g, gs));
             left.push(Span::raw(" "));
-            left.push(sp(row.title.clone(), title_style, ascii));
-            agent_parts(row, c.state)
+            let style = match (
+                row.kind,
+                row.proc.as_deref().and_then(|id| c.state.process(id)),
+            ) {
+                // A command with no label is its own title: drawn as code.
+                (RowKind::Process, Some(n))
+                    if n.label.as_deref().is_none_or(|l| l.trim().is_empty()) =>
+                {
+                    if selected {
+                        pal.code().add_modifier(Modifier::BOLD)
+                    } else {
+                        pal.code()
+                    }
+                }
+                _ => title_style,
+            };
+            left.push(sp(row.title.clone(), style, ascii));
+            match row.kind {
+                RowKind::Process => crate::procs::row_parts(row, c.state),
+                _ => agent_parts(row, c.state),
+            }
         }
         RowKind::Step | RowKind::Earlier => {
             let mut rails = String::new();
@@ -823,7 +925,7 @@ fn detail_lines(
         // A turn, or "… earlier steps": its title and what its row says.
         let mut first = vec![Span::raw(" "), sp(row.title.clone(), head_style, ascii)];
         let meta = match row.kind {
-            RowKind::Turn => row.meta.clone(),
+            RowKind::Turn | RowKind::Section => row.meta.clone(),
             _ => String::new(),
         };
         if compact && !meta.is_empty() {
@@ -1005,6 +1107,7 @@ fn detail_lines(
 fn hints(
     row: Option<&TreeRow>,
     d: Option<&Detail>,
+    (pd, state): (Option<&low_view::procs::ProcDetail>, &AppState),
     layout: Layout,
     page: bool,
     more: bool,
@@ -1012,6 +1115,7 @@ fn hints(
     // (long, short) forms.
     let mut out: Vec<(&'static str, &'static str)> = Vec::new();
     let alone = layout == Layout::Alone;
+    let procs = row.is_some_and(|r| matches!(r.kind, RowKind::Process | RowKind::Section));
     let call = row.is_some_and(|r| r.call.is_some());
     if page {
         out.push(("PgUp PgDn scroll", "PgUp PgDn"));
@@ -1021,7 +1125,7 @@ fn hints(
     } else if row.is_some() {
         out.push(("↑↓ move", "↑↓ move"));
         let opens = row.is_some_and(|r| r.open.is_some() || r.kind == RowKind::Earlier);
-        if alone && d.is_some() {
+        if alone && (d.is_some() || pd.is_some()) {
             out.push(("Enter details", "Enter details"));
         } else if opens {
             out.push(("→← open, close", "→← open, close"));
@@ -1030,6 +1134,10 @@ fn hints(
         if call && !alone {
             out.push(("t transcript", "t transcript"));
         }
+    }
+    if procs {
+        let stop_all = low_view::procs::running(&state.processes) >= 2;
+        out.extend(crate::procs::hints(pd, stop_all, alone));
     }
     if d.is_some_and(|d| d.can_stop) {
         out.push(("s stop this sub-agent", "s stop"));
@@ -1054,7 +1162,7 @@ fn hints(
 
 /// The hints as one line `width` wide: the long forms, then `s`'s short one, then all the
 /// short ones (at once in the tree alone); cut at the end when they still do not fit.
-fn hints_line(
+pub(crate) fn hints_line(
     list: &[(&'static str, &'static str)],
     width: usize,
     alone: bool,
@@ -1142,6 +1250,32 @@ pub fn draw(
     if layout != Layout::Alone {
         screen.page = false;
     }
+    // A background command's clock turns once a second while one runs on the screen.
+    let section_open = screen.open.is_open(low_view::procs::SECTION_KEY, true);
+    screen.next_due = match &screen.output {
+        Some(out) => state
+            .process(&out.id)
+            .filter(|n| n.running())
+            .and_then(|n| low_view::procs::next_tick_ms(std::slice::from_ref(n), now_ms)),
+        None if section_open => low_view::procs::next_tick_ms(&state.processes, now_ms),
+        None => None,
+    }
+    .map(|ms| now_ms + ms);
+    // A background command's output, as a page over the screen.
+    if let Some(out) = screen.output.as_mut() {
+        crate::procs::draw_output(
+            f,
+            area,
+            out,
+            state,
+            screen.said.as_deref(),
+            pal,
+            ascii,
+            now_ms,
+        );
+        screen.drawn = Drawn::default();
+        return;
+    }
     let at_y = |y: u16| Rect {
         x: area.x,
         y: area.y + y,
@@ -1211,6 +1345,10 @@ pub fn draw(
     let sel = screen.select(&rows).unwrap_or(0);
     let row = &rows[sel];
     let detail = view::detail(state, &row.key, now_ms);
+    let proc_detail = row
+        .proc
+        .as_deref()
+        .and_then(|id| low_view::procs::detail(state, id, now_ms));
 
     // The parts: the tree, the detail, the rules between them.
     let split = w.saturating_sub(DETAIL_W + 1);
@@ -1257,7 +1395,10 @@ pub fn draw(
             Layout::Stacked => (width, true),
             Layout::Alone => (width, false),
         };
-        let lines = detail_lines(&c, row, detail.as_ref(), dw, compact);
+        let lines = match &proc_detail {
+            Some(d) => crate::procs::detail_lines(d, dw, compact, pal, ascii),
+            None => detail_lines(&c, row, detail.as_ref(), dw, compact),
+        };
         let rows_h = detail_area.height as usize;
         screen.detail_lines = lines.len();
         screen.detail_rows = rows_h;
@@ -1320,7 +1461,14 @@ pub fn draw(
             pal.text(),
         )),
         None => hints_line(
-            &hints(Some(row), detail.as_ref(), layout, page, more),
+            &hints(
+                Some(row),
+                detail.as_ref(),
+                (proc_detail.as_ref(), state),
+                layout,
+                page,
+                more,
+            ),
             width,
             layout == Layout::Alone,
             pal,

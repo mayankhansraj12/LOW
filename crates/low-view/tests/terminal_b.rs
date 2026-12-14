@@ -44,9 +44,11 @@ fn loaded(config: Value, keys: Vec<KeyRow>, accounts: Vec<AccountRow>, layers: L
     m
 }
 
+/// The page as a Mac has it, on every system.
 fn state(page: Page) -> TerminalState {
     TerminalState {
         page,
+        os: low_view::app::settings::Os::Mac,
         ..TerminalState::default()
     }
 }

@@ -1,23 +1,24 @@
  ⠭⠭⠭⠤⠤◦ low  Settings › General                                                                   your settings   ● ask
 ────────────────────────┬──────────────────────────────────────────────────────────┬────────────────────────────────────
- / Search settings      │ This terminal                                            │ Image detail
-▌ General               │   Plain low opens              The terminal interface ▾  │ Automatic sends up to what the
-  Appearance            │   The wheel scrolls the chat                     [x] on  │ model reads, 2576 px on newer
-  Providers             │   Launch animation                               Once ▾  │ Claude models. Standard stops at
-  Local models          │                                                          │ 1568 px and uses about a third of
-  Permissions           │ Tools                                                    │ the tokens.
-  MCP servers           │   Let cloud models search the web                [x] on  │
-  Hooks                 │                                                          │ Value      Standard
-  Skills                │ Attached files                                           │ Default    Automatic
-  Keybindings           │▌  Image detail                               Standard ▾ ●│ Choices    Automatic · Standard
-  Context               │   PDFs                                      Automatic ▾  │ Stored in  config.toml
-  Projects              │   Remove location and camera details from images [x] on  │            [attachments] image_det…
-  Desktop app           │   Largest file                                    30 MB  │ Applies    to sessions opened
-  Advanced              │   Remove unused files after                      7 days  │            afterwards
-  About                 │   Storage        214 MB in 37 files · 12 are in no chat  │
- ────────────────────── │     Clean up…                                            │ ● changed from the default · r
-  Model manager         │                                                          │ resets it
-  Usage                 │ Usage history                                            │
+ / Search settings      │ This terminal                                            │ Let cloud models search the web
+▌ General               │   Plain low opens              The terminal interface ▾  │ Claude, and a ChatGPT plan with its
+  Appearance            │   The wheel scrolls the chat                     [x] on  │ own search setting on, can search
+  Providers             │   Launch animation                               Once ▾  │ the web; searches do not ask first.
+  Local models          │   Ring when a turn ends or waits    When not in front ▾  │ Local models never search.
+  Permissions           │                                                          │
+  MCP servers           │ Tools                                                    │ Value      on
+  Hooks                 │▌  Let cloud models search the web                [x] on  │ Default    on
+  Skills                │                                                          │ Stored in  config.toml
+  Keybindings           │ Attached files                                           │            [tools] web_search
+  Context               │   Image detail                               Standard ▾ ●│ Applies    from a session's next
+  Projects              │   PDFs                                      Automatic ▾  │            context
+  Desktop app           │   Remove location and camera details from images [x] on  │
+  Advanced              │   Largest file                                    30 MB  │
+  About                 │   Remove unused files after                      7 days  │
+ ────────────────────── │   Storage        214 MB in 37 files · 12 are in no chat  │
+  Model manager         │     Clean up…                                            │
+  Usage                 │                                                          │
+                        │ Usage history                                            │
                         │   Keep the usage history                         [x] on  │
                         │   Open Usage                                          ›  │
                         │                                                          │
@@ -34,7 +35,6 @@
                         │                                                          │
                         │                                                          │
                         │                                                          │
-                        │                                                          │
 ────────────────────────┴──────────────────────────────────────────────────────────┴────────────────────────────────────
 
- ↑↓ move  Enter choose  r reset  s scope  e open config.toml  / search  ? keys  Esc back
+ ↑↓ move  Enter switch  r reset  s scope  e open config.toml  / search  ? keys  Esc back

@@ -17,6 +17,7 @@ mod logo;
 mod mark;
 mod menu;
 pub mod mouse;
+mod procs;
 mod refs;
 mod render;
 pub mod settings;

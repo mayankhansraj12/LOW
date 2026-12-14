@@ -344,15 +344,31 @@ Without bubblewrap (not installed, or user namespaces refused, as on Ubuntu 24.0
 its AppArmor profile) the lock stands alone; `LOW_SANDBOX_MECHANISM=landlock` skips
 bubblewrap. Without Landlock either, the process boundary stands alone.
 
-On Windows the reader child has no OS sandbox yet; the process boundary stands alone. The
-plan is an AppContainer with no capabilities, in a Job object.
+On Windows the reader child runs in an AppContainer with no capabilities, named
+`low.reader`, in a Job object:
+
+- **The container** has no network (loopback included), cannot read your profile or the
+  registry beyond its own, and is granted only what the job needs, for as long as it
+  runs: read on the one file it reads, modify on the job's folder. LOW takes both grants
+  back when the job ends. LOW makes the container's profile the first time and keeps it.
+- **The job** ends the child with LOW, admits one process (so no second program), and
+  takes away the clipboard, the desktop and the system's settings; the child is also
+  started with the policy that refuses it child processes. It has no console: its stdin,
+  stdout and stderr are three anonymous pipes, the only handles it inherits.
+- **LOW's own program** gets no grant: Windows opens it for the parent, so it starts from
+  wherever LOW is installed.
+- **Failing.** Once it has read its job, the child checks that it is in the container and
+  says so before it opens the file. A child that ends before saying so was stopped by the
+  jail, not by the file: that job runs again without the jail. One that ends after it
+  crashed in the reader, and is answered as a crash.
 
 On every system LOW checks the readers' sandbox once a process. When the wrapper or the
 child's lock fails to start for a job (`sandbox-exec: …`, `bwrap: …`, `low-jail: …`), that
 job runs again without it, later jobs skip it, and the status says so. `low doctor` and
 Settings › Permissions › Sandbox › Details show how the readers are held: `readers:
 seatbelt`, `readers: bubblewrap + landlock ABI 5 + seccomp`, `readers: landlock ABI 5 +
-seccomp`, or `readers: no sandbox (the process boundary only): <why>`.
+seccomp`, `readers: appcontainer + job`, or `readers: no sandbox (the process boundary
+only): <why>`.
 
 `crates/low-attach/tests/jail.rs` checks on each system that a job still works inside the
 sandbox, that the child cannot write beside its folder, read a file next to it or list

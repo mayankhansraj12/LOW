@@ -34,15 +34,19 @@ pub const POWERSHELL_FLAGS: &[&str] = &[
 ];
 
 /// What both PowerShells run before the command: UTF-8 out (no BOM), to the pipe and to
-/// the programs it starts, and no progress bars.
+/// the programs it starts, no progress bars, and how many errors there were before it.
 pub const POWERSHELL_PRELUDE: &str = "$ProgressPreference = 'SilentlyContinue'\n\
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}\n\
-$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n";
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n\
+$LowErrors = $Error.Count\n";
 
-/// What both PowerShells run after the command: 0 when its last statement succeeded;
-/// else the exit code of the last program that set one; else 1. (`powershell -Command`
-/// alone ends with 1 for any failure, and drops a program's own code.)
-pub const POWERSHELL_SUFFIX: &str = "\nif ($?) { exit 0 }\n\
+/// What both PowerShells run after the command: 0 when its last statement succeeded and
+/// no statement wrote an error; else the exit code of the last program that set one; else
+/// one. A cmdlet's error that does not stop the script (`Get-Item C:\no-such-path`) leaves
+/// `$LASTEXITCODE` unset and `$?` true after a later statement, but it is in `$Error`;
+/// `exit N` in the command ends it before this. (`powershell -Command` alone ends with 1
+/// for any failure, and drops a program's own code.)
+pub const POWERSHELL_SUFFIX: &str = "\nif ($? -and $Error.Count -le $LowErrors) { exit 0 }\n\
 if ($LASTEXITCODE) { exit $LASTEXITCODE }\n\
 exit 1\n";
 

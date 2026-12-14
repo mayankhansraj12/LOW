@@ -34,7 +34,8 @@
           "slots": [
             "ui.frontend",
             "ui.mouse",
-            "ui.intro"
+            "ui.intro",
+            "ui.bell"
           ]
         },
         {
@@ -174,6 +175,8 @@
           "slots": [
             "sandbox.enabled",
             "sandbox.network",
+            "sandbox.allow_sets",
+            "sandbox.allow_domains",
             "sandbox.status"
           ]
         },
@@ -426,6 +429,22 @@
             "agents.turn_timeout_secs",
             "agents.turn_max_cost_usd",
             "agents.tools"
+          ]
+        },
+        {
+          "heading": "Commands",
+          "slots": [
+            "shell.timeout_secs",
+            "shell.max_timeout_secs",
+            "shell.background_max",
+            "shell.windows",
+            "shell.path"
+          ]
+        },
+        {
+          "heading": "Rewind",
+          "slots": [
+            "rewind.commands"
           ]
         },
         {
@@ -802,6 +821,18 @@
       "applies": "new_sessions",
       "shows": "all"
     },
+    "rewind.commands": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "sandbox.allow_domains": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
+    "sandbox.allow_sets": {
+      "applies": "new_sessions",
+      "shows": "all"
+    },
     "sandbox.enabled": {
       "applies": "new_sessions",
       "shows": "all"
@@ -818,6 +849,26 @@
       "applies": "restart",
       "shows": "all"
     },
+    "shell.background_max": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "shell.max_timeout_secs": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "shell.path": {
+      "applies": "next_context",
+      "shows": "all"
+    },
+    "shell.timeout_secs": {
+      "applies": "now",
+      "shows": "all"
+    },
+    "shell.windows": {
+      "applies": "next_context",
+      "shows": "all"
+    },
     "show_thinking": {
       "applies": "now",
       "shows": "all"
@@ -829,6 +880,10 @@
     "tools.web_search": {
       "applies": "next_context",
       "shows": "all"
+    },
+    "ui.bell": {
+      "applies": "now",
+      "shows": "terminal"
     },
     "ui.follow_system": {
       "applies": "app",
@@ -924,6 +979,36 @@
       "id": "ui.intro",
       "key": "ui.intro",
       "label": "Launch animation",
+      "shows": "terminal"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "choices": [
+          {
+            "label": "When not in front",
+            "value": "unfocused"
+          },
+          {
+            "label": "Always",
+            "value": "always"
+          },
+          {
+            "label": "Notification",
+            "value": "notify"
+          },
+          {
+            "label": "Off",
+            "value": "off"
+          }
+        ],
+        "kind": "choice"
+      },
+      "default": "unfocused",
+      "detail": "When a turn that took over 5 s ends, or an approval or a question waits. Notification sends a desktop notification through the terminal instead of the bell. The terminal only: the apps notify on their own.",
+      "id": "ui.bell",
+      "key": "ui.bell",
+      "label": "Ring when a turn ends or waits",
       "shows": "terminal"
     },
     {
@@ -1219,6 +1304,133 @@
       "id": "agents.tools",
       "key": "agents.tools",
       "label": "Tools",
+      "shows": "all"
+    },
+    {
+      "applies": "new_sessions",
+      "control": {
+        "kind": "names"
+      },
+      "detail": "With the Allowlist: LOW's sets of domains for package registries, all off until you choose. Each domain covers its subdomains.",
+      "id": "sandbox.allow_sets",
+      "key": "sandbox.allow_sets",
+      "label": "Sites commands may reach",
+      "shows": "all"
+    },
+    {
+      "applies": "new_sessions",
+      "control": {
+        "kind": "names"
+      },
+      "detail": "With the Allowlist: more domains commands may reach, such as internal.example.com or 10.1.2.3:8443. Each covers its subdomains; an address needs its own entry.",
+      "id": "sandbox.allow_domains",
+      "key": "sandbox.allow_domains",
+      "label": "Other domains",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 3600,
+        "min": 1,
+        "unit": "s"
+      },
+      "default": 120,
+      "detail": "How long a command may run when the model sets no limit. Anything longer belongs in the background.",
+      "id": "shell.timeout_secs",
+      "key": "shell.timeout_secs",
+      "label": "A command's time limit",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 3600,
+        "min": 1,
+        "unit": "s"
+      },
+      "default": 600,
+      "detail": "The most a command may ask for, up to an hour.",
+      "id": "shell.max_timeout_secs",
+      "key": "shell.max_timeout_secs",
+      "label": "The longest a command may ask for",
+      "shows": "all"
+    },
+    {
+      "applies": "now",
+      "control": {
+        "kind": "number",
+        "max": 64,
+        "min": 1,
+        "unit": ""
+      },
+      "default": 8,
+      "detail": "The most that run at once in a session; another is refused until one stops.",
+      "id": "shell.background_max",
+      "key": "shell.background_max",
+      "label": "Background commands at once",
+      "shows": "all"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "Git Bash",
+            "value": "git-bash"
+          },
+          {
+            "label": "PowerShell 7",
+            "value": "pwsh"
+          },
+          {
+            "label": "Windows PowerShell 5.1",
+            "value": "powershell"
+          },
+          {
+            "label": "cmd",
+            "value": "cmd"
+          }
+        ],
+        "kind": "choice"
+      },
+      "default": "auto",
+      "detail": "Automatic takes Git Bash, then PowerShell 7, then Windows PowerShell 5.1; cmd only when chosen. It applies to new conversations, and to an open one from its next context.",
+      "id": "shell.windows",
+      "key": "shell.windows",
+      "label": "Shell on Windows",
+      "shows": "all"
+    },
+    {
+      "applies": "next_context",
+      "control": {
+        "kind": "text",
+        "placeholder": "Found by LOW"
+      },
+      "detail": "Only when LOW cannot find the chosen shell: its program, such as C:\\Program Files\\Git\\bin\\bash.exe.",
+      "id": "shell.path",
+      "key": "shell.path",
+      "label": "Where the shell is",
+      "shows": "all"
+    },
+    {
+      "applies": "new_sessions",
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "default": true,
+      "detail": "Rewind and Review also undo what commands change in the project. Your own ! commands, background commands and changes outside the project are never tracked.",
+      "id": "rewind.commands",
+      "key": "rewind.commands",
+      "label": "Rewind covers commands",
       "shows": "all"
     },
     {

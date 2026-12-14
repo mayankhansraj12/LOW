@@ -250,6 +250,8 @@ pub fn screen(host: &FakeHost, page: Page) -> Screen {
     };
     let mut s = Screen::new(keymap, Some(session));
     s.set_env(Default::default());
+    // The frames are the same on every system: a Mac's rows.
+    s.set_os(low_view::app::settings::Os::Mac);
     s.set_cwd(Some(PathBuf::from("/work/api")));
     s.open(Target::Page(page), host);
     s

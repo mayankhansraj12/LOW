@@ -29,6 +29,18 @@ public struct RewindDialog: View {
                     if !state.previewFailed {
                         files(state)
                     }
+                    // The preview's notes (plan-windows-shell 2.4): what commands it also
+                    // undoes, what it stops and cannot put back.
+                    if !state.lines.isEmpty {
+                        VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                            ForEach(state.lines, id: \.self) { line in
+                                Text(line)
+                                    .lowFont(.ui)
+                                    .foregroundStyle(look.color(.textMuted))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                     Text(state.note)
                         .lowFont(.ui)
                         .foregroundStyle(look.color(.textMuted))

@@ -128,7 +128,13 @@ impl Engine {
                     ),
                 );
             } else if !restored.is_empty() {
-                self.notice(Level::Info, format!("restored {} file(s)", restored.len()));
+                self.notice(
+                    Level::Info,
+                    match restored.len() {
+                        1 => words::REWOUND_RESTORED_ONE.to_string(),
+                        n => words::fill(words::REWOUND_RESTORED_MANY, &[("n", &n.to_string())]),
+                    },
+                );
             }
             if undone {
                 let files = self.change_summaries();
@@ -481,7 +487,10 @@ impl Engine {
                     words::REWIND_CANNOT_PUT_BACK,
                     &[("file", &file), ("size", &low_view::attach::size(size))],
                 ),
-                None => format!("Cannot be put back: {file} ({e})."),
+                None => words::fill(
+                    words::REWIND_CANNOT_PUT_BACK_ERROR,
+                    &[("file", &file), ("error", &e.to_string())],
+                ),
             });
         }
         if files > 0 {

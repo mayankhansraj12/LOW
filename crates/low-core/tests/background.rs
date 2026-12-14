@@ -780,6 +780,20 @@ async fn the_session_closing_stops_its_commands_and_the_model_hears_of_an_end() 
     let mut seen = Vec::new();
     handle.send(Op::user("Start the server"));
     until(&handle, &mut rx, &mut seen, |s| turns_finished(s) == 1).await;
+    // A background command's card says how long it goes on.
+    let card = seen
+        .iter()
+        .find_map(|e| match e {
+            Event::ApprovalRequested(r) if r.call.id == "toolu_1" => Some(r.clone()),
+            _ => None,
+        })
+        .expect("toolu_1 asked");
+    assert!(
+        card.risk
+            .iter()
+            .any(|r| r == low_view::words::BG_APPROVAL_LINE),
+        "{card:?}"
+    );
     let b1 = process(&seen, |n| n.id == "b1").expect("b1 told");
     assert_eq!(
         (b1.state, b1.call.as_str()),

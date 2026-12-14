@@ -20,6 +20,7 @@ pub mod changes;
 pub mod context;
 pub mod model;
 pub mod plan;
+pub mod procs;
 pub mod revert;
 pub mod rewind;
 

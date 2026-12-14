@@ -25,7 +25,14 @@
 //! transcript" in the foot does. Nothing here asks for a frame: the
 //! glyphs are still pictures and the times move when the status line's tick draws anyway
 //! (4.11).
+//!
+//! A session's background commands come first, in the "Background commands" section
+//! (plan-windows-shell 2.3, [`super::procs`]): S stops the selected one (all of them on
+//! the section, when two or more run), O shows its output, C shows its call in the chat,
+//! Y copies the command and L opens its log; a double-click on its row shows its output.
+//! While one runs, its time moves once a second, and only while this tab is drawn.
 
+use super::procs::{self as procs_ui, ProcsUi};
 use super::{InspectorAction, InspectorInput, text};
 use crate::ui::a11y::{self, names};
 use crate::ui::icons::{self, Glyph, Icon};
@@ -44,6 +51,7 @@ use low_types::Op;
 use low_view::AppState;
 use low_view::agents::{self as model, Detail, Open, RowKind, Trace, TreeRow};
 use low_view::app::{InspectorTab as ModelTab, SettingsSection, UiAction};
+use low_view::procs;
 use low_view::tokens::Density;
 use low_view::words;
 use std::collections::{HashMap, HashSet};
@@ -72,12 +80,25 @@ pub struct AgentsUi {
     reveal: bool,
     /// Not offered, and why; `None`: offered, or not known.
     pub off: Option<AgentsOff>,
+    /// The background commands' detail: the output shown.
+    pub procs: ProcsUi,
 }
 
 impl AgentsUi {
-    /// The session has the Agents tab: it has had a sub-agent, or the user asked for it.
+    /// The session has the Agents tab: it has had a sub-agent or a background command, or
+    /// the user asked for it.
     pub fn has_tab(&self, state: &AppState) -> bool {
-        self.asked || !state.agents.is_empty()
+        self.asked || model::has_rows(state)
+    }
+
+    /// Select the background command `id` and show its output (its start card's "Show
+    /// output"; `procs_ui`'s asks).
+    pub fn show_process(&mut self, id: &str) {
+        self.asked = true;
+        self.selected = Some(procs::key(id));
+        self.open.set(procs::SECTION_KEY, true);
+        self.procs.show_output(id);
+        self.reveal = true;
     }
 
     /// The user asked for the tab (it stays for the session).
@@ -181,8 +202,8 @@ impl Line {
     fn height(&self, look: &Look) -> f32 {
         match self {
             Line::Row(r) => match r.kind {
-                RowKind::Turn => look.size.row,
-                RowKind::Agent => look.size.agent_row,
+                RowKind::Turn | RowKind::Section => look.size.row,
+                RowKind::Agent | RowKind::Process => look.size.agent_row,
                 RowKind::Step | RowKind::Earlier => step_h(look),
             },
             Line::Reading { .. } => step_h(look),
@@ -224,17 +245,32 @@ pub(super) fn show(
 ) {
     let state = input.state;
     let now = input.now_ms;
-    if state.agents.is_empty() {
+    // A start card's "Show output" for one of this session's commands.
+    let mine = |call: &str| state.processes.iter().any(|p| p.call == call);
+    let asked =
+        crate::ui::session::tool::take_asks(ui.ctx(), crate::ui::session::tool::OUTPUT_ASKS, mine);
+    for call in asked {
+        if let Some(p) = state.processes.iter().rfind(|p| p.call == call) {
+            st.show_process(&p.id);
+        }
+    }
+    if !model::has_rows(state) {
         st.selected = None;
         empty(ui, st.off, out);
         return;
     }
+    // A command that runs: its time moves once a second, while this tab is drawn only.
+    if let Some(ms) = procs::next_tick_ms(&state.processes, now) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(ms));
+    }
+    let all = |open: &Open| model::all_rows(&state.processes, &state.agents, open, now);
     // The keys first: they move the selection and open rows before anything is drawn.
-    let rows = model::tree(&state.agents, &st.open, now);
+    let rows = all(&st.open);
     if keys(ui, state, st, &rows, out) {
         ui.ctx().request_repaint();
     }
-    let rows = model::tree(&state.agents, &st.open, now);
+    let rows = all(&st.open);
     // A finished sub-agent opened or selected: its steps come from its log.
     for r in &rows {
         let wanted = r.kind == RowKind::Agent
@@ -247,18 +283,27 @@ pub(super) fn show(
         .selected
         .as_deref()
         .and_then(|k| model::detail(state, k, now));
+    let proc_detail = st
+        .selected
+        .as_deref()
+        .and_then(procs::id_of)
+        .and_then(|id| procs::detail(state, id, now));
+    // The section selected while two or more run: its foot with "Stop all".
+    let section_foot = st.selected.as_deref() == Some(procs::SECTION_KEY)
+        && !procs::section_actions(&state.processes).is_empty();
+    let lower = detail.is_some() || proc_detail.is_some();
     let lines = lines(state, rows);
     let look = look(ui);
     let full = ui.available_rect_before_wrap();
     ui.allocate_rect(full, Sense::hover());
-    let foot_h = if detail.is_some() { FOOT_H } else { 0.0 };
+    let foot_h = if lower || section_foot { FOOT_H } else { 0.0 };
     let head_r = Rect::from_min_size(full.min, vec2(full.width(), HEAD_H));
     let body = Rect::from_min_max(
         pos2(full.left(), head_r.bottom()),
         pos2(full.right(), (full.bottom() - foot_h).max(head_r.bottom())),
     );
     let natural = TREE_PAD + lines.iter().map(|l| l.height(&look)).sum::<f32>() + TREE_PAD_BOTTOM;
-    let tree_h = if detail.is_some() {
+    let tree_h = if lower {
         natural.min(body.height() / 2.0)
     } else {
         body.height()
@@ -286,6 +331,27 @@ pub(super) fn show(
                 .accessibility_label(name),
         );
         detail_part(&mut g, input, st, &key, &d, foot_h, out);
+    }
+    if let Some(d) = proc_detail {
+        let group_r = Rect::from_min_max(pos2(full.left(), tree_r.bottom()), full.max);
+        let mut g = ui.new_child(
+            UiBuilder::new()
+                .max_rect(group_r)
+                .id_salt("procs-detail")
+                .accessibility_role(Role::Group)
+                .accessibility_label(d.title.clone()),
+        );
+        procs_ui::detail_part(&mut g, state, &mut st.procs, &d, foot_h, out);
+    } else if section_foot {
+        let foot_r = Rect::from_min_max(pos2(full.left(), full.bottom() - foot_h), full.max);
+        let mut g = ui.new_child(
+            UiBuilder::new()
+                .max_rect(foot_r)
+                .id_salt("procs-section")
+                .accessibility_role(Role::Group)
+                .accessibility_label(words::BG_SECTION),
+        );
+        procs_ui::section_foot(&mut g, state, out);
     }
 }
 
@@ -341,6 +407,11 @@ fn empty(ui: &mut Ui, off: Option<AgentsOff>, out: &mut Vec<InspectorAction>) {
 /// The head's summary: live "2 working · 1 waiting · 1 queued"; after, "5 sub-agents in
 /// 2 turns".
 pub fn summary(state: &AppState) -> String {
+    // Background commands alone: how many run ("1 background command running").
+    if state.agents.is_empty() {
+        return procs::status_words(state.running_processes())
+            .unwrap_or_else(|| procs::section_title(&state.processes));
+    }
     let c = state.agents.counts(state.turn());
     if state.busy && c.live() > 0 {
         let fill = |t: &str, n: u32| words::fill(t, &[("n", &n.to_string())]);
@@ -462,6 +533,8 @@ fn keys(
             i.consume_key(none, Key::L),
         )
     });
+    // A background command's own letters: O its output, Y its command.
+    let (o, y) = ui.input_mut(|i| (i.consume_key(none, Key::O), i.consume_key(none, Key::Y)));
     // T opens the selected sub-agent's transcript (keymap::local, 6.18).
     let t = crate::ui::session::agent_sheet::take_local(
         ui.ctx(),
@@ -546,6 +619,30 @@ fn keys(
         }
         changed |= s || c || l || t;
     }
+    // The letters on a background command, and S on the section.
+    if selected.as_deref() == Some(procs::SECTION_KEY) && s {
+        procs_ui::stop_all(ui, state, out);
+        changed = true;
+    }
+    if let Some(d) = selected
+        .as_deref()
+        .and_then(procs::id_of)
+        .and_then(|id| procs::detail(state, id, 0))
+    {
+        use procs::ProcAction as A;
+        for (pressed, a) in [
+            (s, A::Stop),
+            (o, A::ShowOutput),
+            (c, A::ShowInChat),
+            (y, A::CopyCommand),
+            (l, A::OpenLog),
+        ] {
+            if pressed && d.actions.contains(&a) {
+                procs_ui::act(ui, &mut st.procs, &d, a, state, out);
+                changed = true;
+            }
+        }
+    }
     changed
 }
 
@@ -575,7 +672,7 @@ fn cell_of(state: &AppState, call: &str) -> Option<usize> {
 }
 
 /// A glyph of the tree as a mark and its ink (4.3).
-fn mark(g: model::Glyph, c: &theme::Colors32) -> (Glyph, Color32) {
+pub(super) fn mark(g: model::Glyph, c: &theme::Colors32) -> (Glyph, Color32) {
     match g {
         model::Glyph::Queued => (Glyph::Clock, c.text_muted),
         model::Glyph::Running => (Glyph::RingDot, c.accent),
@@ -647,7 +744,10 @@ fn tree(ui: &mut Ui, input: &InspectorInput<'_>, st: &mut AgentsUi, lines: &[Lin
         let resp = host.interact(rect, list.id.with(("row", row.key.as_str())), Sense::CLICK);
         if row.kind == RowKind::Agent {
             parent = Some(resp.id);
-        } else if row.kind == RowKind::Turn {
+        } else if matches!(
+            row.kind,
+            RowKind::Turn | RowKind::Section | RowKind::Process
+        ) {
             parent = None;
         }
         let selected = st.selected.as_deref() == Some(row.key.as_str());
@@ -657,7 +757,7 @@ fn tree(ui: &mut Ui, input: &InspectorInput<'_>, st: &mut AgentsUi, lines: &[Lin
         }
         paint_row(
             host,
-            row,
+            (row, row.proc.as_deref().and_then(|id| state.process(id))),
             rect,
             &resp,
             (selected, selected && ring),
@@ -687,7 +787,13 @@ fn tree(ui: &mut Ui, input: &InspectorInput<'_>, st: &mut AgentsUi, lines: &[Lin
                 .is_some_and(|p| p.x > rect.right() - t.space.sp8 - 2.0 * t.size.fixed.icon_sm);
             match (row.kind, row.open) {
                 (RowKind::Earlier, _) => st.open.set(row.key.clone(), true),
-                (RowKind::Turn, Some(o)) => st.open.set(row.key.clone(), !o),
+                (RowKind::Turn | RowKind::Section, Some(o)) => st.open.set(row.key.clone(), !o),
+                // A double-click on a background command shows its output.
+                (RowKind::Process, _) if resp.double_clicked() => {
+                    if let Some(id) = row.proc.as_deref() {
+                        st.procs.show_output(id);
+                    }
+                }
                 (_, Some(o)) if on_chevron => st.open.set(row.key.clone(), !o),
                 // A double-click on a sub-agent opens its transcript (6.1.6, 6.18).
                 (RowKind::Agent, _) if resp.double_clicked() => {
@@ -700,12 +806,21 @@ fn tree(ui: &mut Ui, input: &InspectorInput<'_>, st: &mut AgentsUi, lines: &[Lin
             }
             ui.ctx().request_repaint();
         }
-        if row.kind == RowKind::Agent
+        if matches!(row.kind, RowKind::Agent | RowKind::Process)
             && look.density == Density::Compact
             && resp.hovered()
             && !row.doing.is_empty()
         {
             tooltip::show(&resp, &row.doing, None);
+        }
+        // A labelled command's command, on hover.
+        if row.kind == RowKind::Process
+            && look.density != Density::Compact
+            && resp.hovered()
+            && let Some(p) = row.proc.as_deref().and_then(|id| state.process(id))
+            && p.label.is_some()
+        {
+            tooltip::show(&resp, p.command.trim(), None);
         }
     }
 }
@@ -741,6 +856,19 @@ fn spoken(state: &AppState, row: &TreeRow, now: u64) -> String {
             .unwrap_or_default(),
         RowKind::Step => row.doing.clone(),
         RowKind::Earlier => String::new(),
+        // "2 running", after the section's name.
+        RowKind::Section => row
+            .title
+            .strip_prefix(row.name.as_str())
+            .unwrap_or_default()
+            .trim_start_matches(" · ")
+            .to_string(),
+        RowKind::Process => row
+            .proc
+            .as_deref()
+            .and_then(|id| state.process(id))
+            .map(|p| procs::words(p, now).value)
+            .unwrap_or_default(),
     }
 }
 
@@ -749,7 +877,12 @@ fn rails(p: &egui::Painter, row: &TreeRow, rect: Rect, indent: f32, stroke: Stro
     let x = |dx: f32| (rect.left() + dx).round() + 0.5;
     let mid = rect.center().y;
     match row.kind {
-        RowKind::Turn => {}
+        RowKind::Turn | RowKind::Section => {}
+        RowKind::Process => {
+            let bottom = if row.last { mid } else { rect.bottom() };
+            p.vline(x(TRUNK), rect.top()..=bottom, stroke);
+            p.hline(x(TRUNK)..=x(TRUNK + ELBOW), mid, stroke);
+        }
         RowKind::Agent => {
             let bottom = if row.last { mid } else { rect.bottom() };
             p.vline(x(TRUNK), rect.top()..=bottom, stroke);
@@ -779,7 +912,7 @@ fn rails(p: &egui::Painter, row: &TreeRow, rect: Rect, indent: f32, stroke: Stro
 /// and words.
 fn paint_row(
     ui: &Ui,
-    row: &TreeRow,
+    (row, node): (&TreeRow, Option<&low_types::ProcessNode>),
     rect: Rect,
     resp: &egui::Response,
     (selected, ring): (bool, bool),
@@ -818,7 +951,8 @@ fn paint_row(
         icons::paint(p, i, pos2(x, cy), icon, ink);
     };
     match row.kind {
-        RowKind::Turn => {
+        RowKind::Process => paint_process(ui, row, node, rect, selected, indent),
+        RowKind::Turn | RowKind::Section => {
             chevron(
                 &p,
                 rect.left() + t.space.sp8 + icon / 2.0,
@@ -941,6 +1075,94 @@ fn paint_row(
     }
 }
 
+/// A background command's row, as a sub-agent's: its glyph; its label, or its command in
+/// mono; its id at the right; under them its state, then the command after a label.
+fn paint_process(
+    ui: &Ui,
+    row: &TreeRow,
+    node: Option<&low_types::ProcessNode>,
+    rect: Rect,
+    selected: bool,
+    indent: f32,
+) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let p = painter(ui);
+    let cy = rect.center().y;
+    let right = rect.right() - t.space.sp8;
+    if let Some(g) = row.glyph {
+        let (m, ink) = mark(g, &c);
+        let gx = rect.left() + glyph_x(1, indent) + GLYPH_COL / 2.0;
+        icons::paint(&p, m, pos2(gx, cy), t.size.fixed.status_glyph, ink);
+    }
+    let tx = rect.left() + glyph_x(1, indent) + GLYPH_COL + t.space.sp8;
+    let words = node.map(|n| procs::words(n, 0));
+    let command = words.as_ref().and_then(|w| w.command.clone());
+    let compact = look.density == Density::Compact;
+    let ink = if selected { c.text_strong } else { c.text };
+    // A label in the interface's type, a command in mono.
+    let ty = match (&command, selected) {
+        (None, _) => Type::CodeSmall,
+        (Some(_), true) => Type::UiMedium,
+        (Some(_), false) => Type::Ui,
+    };
+    let line1 = look.line(Type::Ui);
+    let line2 = look.line(Type::Small);
+    let top = if compact {
+        cy - line1 / 2.0
+    } else {
+        cy - (line1 + 2.0 + line2) / 2.0
+    };
+    let id = look.layout_numbers(
+        &ctx,
+        row.meta.clone(),
+        Type::Micro,
+        c.text_muted,
+        Fit::Extend,
+    );
+    let idx = right - id.size().x;
+    p.galley(
+        pos2(idx, top + (line1 - id.size().y) / 2.0),
+        id,
+        c.text_muted,
+    );
+    let room = (idx - t.space.sp8 - tx).max(20.0);
+    let g = look.layout(&ctx, &row.title, ty, ink, Fit::Truncate(room));
+    p.galley(pos2(tx, top + (line1 - g.size().y) / 2.0), g, ink);
+    if compact {
+        return;
+    }
+    let y = top + line1 + 2.0;
+    let s = look.layout(
+        &ctx,
+        &row.doing,
+        Type::Small,
+        c.quiet,
+        Fit::Truncate((right - tx).max(20.0)),
+    );
+    let after = tx + s.size().x + t.space.sp8;
+    p.galley(pos2(tx, y), s, c.quiet);
+    // The command after a label, where there is room.
+    if let Some(cmd) = command
+        && right - after > 40.0
+    {
+        let dot = look.layout(&ctx, "·", Type::Small, c.quiet, Fit::Extend);
+        let dw = dot.size().x;
+        p.galley(pos2(after, y), dot, c.quiet);
+        let cx = after + dw + t.space.sp8;
+        let g = look.layout(
+            &ctx,
+            &cmd,
+            Type::CodeSmall,
+            c.quiet,
+            Fit::Truncate((right - cx).max(1.0)),
+        );
+        p.galley(pos2(cx, y + (line2 - g.size().y) / 2.0), g, c.quiet);
+    }
+}
+
 /// The skeleton row of a finished sub-agent whose steps are being read: from 150 ms after
 /// they were asked for (4.9).
 fn reading_row(
@@ -966,6 +1188,7 @@ fn reading_row(
         call: None,
         step: None,
         name: String::new(),
+        proc: None,
     };
     rails(&painter(ui), &row, rect, indent, stroke);
     let Some(&since) = st.reading.get(call) else {
@@ -1050,7 +1273,7 @@ fn detail_part(
 }
 
 /// A section's head: "Task", "Report", "So far" in `micro` `text_muted`, 12 above it.
-fn section(ui: &mut Ui, head: &str) {
+pub(super) fn section(ui: &mut Ui, head: &str) {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -1088,7 +1311,7 @@ fn limited(ui: &mut Ui, st: &mut AgentsUi, key: String, body: &str, lines: usize
 
 /// A fact row, 22 high: the label at the left in `small` `text_muted`, the value at the
 /// right, tabular, cut in the middle when long. Read as one text.
-fn fact_row(ui: &mut Ui, label: &str, value: &str) {
+pub(super) fn fact_row(ui: &mut Ui, label: &str, value: &str) {
     let look = look(ui);
     let c = look.colors();
     let t = look.tokens();

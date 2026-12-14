@@ -14,8 +14,10 @@
 //!   and in every case the child locks itself after reading its job: a strict Landlock
 //!   ruleset and a seccomp filter (`low_jail::landlock::reader`). Without bubblewrap the
 //!   lock stands alone.
-//! - **Windows** (`windows.rs`): not yet; the AppContainer jail waits on the restricted
-//!   spawner (lane A3). The process boundary stands alone.
+//! - **Windows** (`windows.rs`): an AppContainer with no capabilities (`low.reader`) in a
+//!   one-process Job object, granted read on the job's file and modify on its folder for
+//!   the job's length. std cannot start such a child, so it is started and talked to by
+//!   [`talk`], not as a [`Jailed`] command.
 //!
 //! The sandbox is checked once a process. When it cannot work here the children run
 //! without it, and [`describe`] says why; when it fails to start for a job, that job runs
@@ -87,7 +89,7 @@ pub(crate) const LOCK_EXIT: i32 = 71;
 
 /// A reader child's command inside the sandbox, and what to add to its (cleared)
 /// environment.
-// Windows makes none yet.
+// Windows makes none: its jailed child is started by [`talk`].
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(crate) struct Jailed {
     pub cmd: tokio::process::Command,
@@ -128,7 +130,8 @@ pub fn available() -> bool {
 }
 
 /// How the readers are held, for `low doctor` and Settings › Permissions › Sandbox:
-/// `seatbelt`, `bubblewrap + landlock ABI 5 + seccomp`, `landlock ABI 5 + seccomp`, or
+/// `seatbelt`, `bubblewrap + landlock ABI 5 + seccomp`, `landlock ABI 5 + seccomp`,
+/// `appcontainer + job`, or
 /// `no sandbox (the process boundary only): <why>`. Checks once a process, as
 /// [`available`] does: at most one short process.
 pub fn describe() -> String {
@@ -158,6 +161,26 @@ fn words(s: &State) -> String {
 pub(crate) fn command(exe: &Path, args: &[String], src: &Path, out: &Path) -> Option<Jailed> {
     match state() {
         State::On(plan) => imp::command(&plan, exe, args, src, out),
+        _ => None,
+    }
+}
+
+/// Windows: run `exe args` on one job (`line`) in the AppContainer, allowed to read `src`
+/// and to work in `out`. `None`: no sandbox here (run it as any child). `Some(Err(said))`:
+/// the jail stopped the child before the reader ran; give up on it ([`give_up`]) and run
+/// the job again without it.
+#[cfg(windows)]
+pub(crate) async fn talk(
+    exe: &Path,
+    args: &[String],
+    src: &Path,
+    out: &Path,
+    line: &str,
+    limit: std::time::Duration,
+    on: &(dyn Fn(low_types::StageProgress) + Send + Sync),
+) -> Option<Result<Result<crate::worker::Done, crate::worker::Refused>, String>> {
+    match state() {
+        State::On(plan) => Some(imp::talk(&plan, exe, args, src, out, line, limit, on).await),
         _ => None,
     }
 }

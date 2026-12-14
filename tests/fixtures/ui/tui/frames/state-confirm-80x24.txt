@@ -1,9 +1,9 @@
  ⠭⠭⠭⠤⠤◦ low  Settings › General                           your settings   ● ask
 ────────────────────┬───────────────────────────────────────────────────────────
- / Search settings  │ This terminal
-▌ General           │   Plain low opens               The terminal interface ▾
-  Appearance        │   The wheel scrolls the chat                      [x] on
-  Providers         │   Launch animation                                Once ▾
+ / Search settings  │   ↑ 2 above
+▌ General           │   The wheel scrolls the chat                      [x] on
+  Appearance        │   Launch animation                                Once ▾
+  Providers         │   Ring when a turn ends or waits     When not in front ▾
   Local models      │
   Permissions       │ Tools
   MCP servers       │   Let cloud models search the web                 [x] on

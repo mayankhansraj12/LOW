@@ -42,7 +42,7 @@ comments: in the apps, and in the terminal with `/settings` or `low settings`
 
 | Settings page | Tables |
 |---|---|
-| General | `[ui]` `frontend`, `mouse`, `intro`; `[tools]`; `[attachments]`; `[usage] record`; updates |
+| General | `[ui]` `frontend`, `mouse`, `intro`, `bell`; `[tools]`; `[attachments]`; `[usage] record`; updates |
 | Appearance | the theme and "Show reasoning" (`ui.toml`), `ui.reasoning`, `app.reduce_motion` |
 | Providers | `default_model`, `default_effort`, `[providers.<id>]` (including `hide` and `web_search`), keys and sign-ins, `[secrets] store` |
 | Local models | `[local]` |
@@ -54,11 +54,12 @@ comments: in the apps, and in the terminal with `/settings` or `low settings`
 | Context | `[context]`, `[memory]`, `[cache]`, `[agent]` |
 | Projects | the projects LOW knows, and which are trusted ([trust.md](trust.md)) |
 | Desktop app | `[app]` (`app.renderer` and `app.editor` too), `[app.notify]`, `ui.follow_system`, `ui.theme_light`, `ui.theme_dark`: the LOW app's own |
-| Advanced | `[agents]`, `[anthropic]`, the files, diagnostics, Setup |
+| Advanced | `[shell]` (the shell itself on Windows only), `[rewind] commands`, `[agents]`, `[anthropic]`, the files, diagnostics, Setup |
 | About | the version, "Check for updates", the licence and links |
 
 The apps group a few rows differently (their Appearance page holds the app's look, for
-example), but the keys are the same.
+example), but the keys are the same. `ui.bell` is the terminal's alone, and the apps show
+`shell.windows` and `shell.path` only on Windows.
 
 **Where Settings writes.** Settings writes your own settings to `config.toml`. For a
 project, it writes only to the project's `.low/settings.local.toml`, this computer's own
@@ -100,8 +101,11 @@ low settings unset KEY [--local]
   your own).
 - The keys are those of this page, a provider's fields (`providers.lab.base_url`,
   `providers.lab.headers.x-team`), an MCP server's `enabled` (`mcp.servers.files.enabled`),
-  and `secrets.store`, `usage.record` and `app.editor`. `providers.<id>.parallel` takes a
-  whole number from 1 to 8.
+  and `secrets.store`, `usage.record`, `app.editor`, `ui.bell`, the keys of `[shell]` and
+  `[rewind]`, and `sandbox.allow_sets` and `allow_domains`, which are left out of the
+  defaults while they are the default. `providers.<id>.parallel` takes a whole number from
+  1 to 8. `low settings set sandbox.network allowlist` turns the allowlist on, and
+  `low settings set sandbox.allow_sets '["rust", "npm"]'` chooses its sets.
 
 **Scopes.** Without a flag, `set` and `unset` write `config.toml`. `--local` writes this
 project's own file for this computer, `.low/settings.local.toml`, made when missing; it
@@ -125,9 +129,9 @@ A change reaches an open session as the key allows. Settings says which for ever
 
 | When | Keys |
 |---|---|
-| now, also in an open session | `ui.mouse`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), the theme, "Show reasoning", `[keys]` |
-| from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local`, `[skills] disabled` |
-| to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf`, `[providers.<id>] parallel` |
+| now, also in an open session | `ui.mouse`, `ui.bell`, `usage.record`, `app.reduce_motion`, `permissions.allow`, `ask`, `deny` and `add_dirs`, `context.auto_compact`, `warn_pct`, `compact_pct_local`, `compact_pct_cloud`, `max_read_secs_per_result`, `cloud_result_cap` and `cloud_max_tokens`, `agent.narrate`, `agents.parallel`, `max_steps`, `timeout_secs`, `max_tokens`, `turn_max_tokens`, `turn_timeout_secs`, `turn_max_cost_usd` and `tools` (from the next batch of sub-agents), `shell.timeout_secs`, `max_timeout_secs` and `background_max`, the theme, "Show reasoning", `[keys]` |
+| from a session's next context (a compaction, `/clear` or a change of model, so the prompt cache is not broken in the middle of one) | `tools.web_search`, `ui.reasoning`, `memory.files`, `budget_local` and `budget_cloud`, `cache.stable_ttl` and `tail_ttl`, `agents.enabled` and `local`, `[skills] disabled`, `shell.windows` and `path` (so a new conversation starts in the new shell) |
+| to sessions opened afterwards | `default_model`, `default_effort`, `permissions.default_mode`, `[sandbox]` (with the allowlist's `network`, `allow_sets` and `allow_domains`), `[rewind]`, `[mcp]` limits, `anthropic.fallbacks`, `attachments.image_detail` and `pdf`, `[providers.<id>] parallel` |
 | the next time a model loads | `[local]`: `server_binary`, `keep_alive`, `idle_minutes`, `port`, `gpu_headroom_mib` |
 | when LOW restarts | `ui.frontend`, `ui.intro`, `attachments.strip_metadata`, `max_file_mb` and `keep_days`, `secrets.store`, `app.renderer` |
 | in the LOW app | the rest of `[app]` and `[app.notify]`, `ui.follow_system`, `ui.theme_light`, `ui.theme_dark` |
@@ -178,6 +182,7 @@ theme_dark = "low-dark"   # the theme in dark mode
 mouse = true              # the terminal's wheel scrolls the chat; false leaves the mouse to the terminal
 reasoning = "notes"       # what the model's reasoning shows: "notes", "summaries" or "off"
 intro = "always"          # the terminal's launch animation: "always", "once" or "never"
+bell = "unfocused"        # when the terminal rings: "unfocused", "always", "notify" or "off"
 ```
 
 | Key | Default | Meaning |
@@ -191,6 +196,7 @@ intro = "always"          # the terminal's launch animation: "always", "once" or
 | `mouse` | `true` | The terminal interface takes the wheel and clicks, so the wheel scrolls the chat. Off, the terminal selects text and PgUp and PgDn scroll |
 | `reasoning` | `"notes"` | What the model's reasoning shows: `"notes"` (short progress notes it writes between steps), `"summaries"` (summaries of its reasoning), or `"off"` |
 | `intro` | `"always"` | The terminal's launch animation: `"always"` (every start), `"once"` (once per LOW minor version) or `"never"` |
+| `bell` | `"unfocused"` | When the terminal rings, after a turn that took over 5 s ends or while an approval or a question waits: `"unfocused"` (only while the terminal reports it is not in front; one that never reports focus counts as in front), `"always"`, `"notify"` (a desktop notification through the terminal, OSC 9, instead of the bell) or `"off"`. An interrupted turn is silent. The terminal only: Settings › General › This terminal › "Ring when a turn ends or waits" |
 
 `reasoning` goes with every request and is fixed for a context epoch: a change applies from
 a session's next one, because the provider may read the whole conversation again for it.
@@ -857,16 +863,81 @@ effect when LOW restarts.
 ```toml
 [sandbox]          # config.toml only
 enabled = false    # run `bash` and `!` commands in the OS sandbox
-network = false    # let sandboxed commands use the network
+network = false    # sandboxed commands' network: false, true or "allowlist"
+# allow_sets = ["rust", "npm"]                            # with "allowlist": LOW's named sets
+# allow_domains = ["internal.example.com", "10.1.2.3:8443"]  # with "allowlist": more domains
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Run `bash` and `!` commands in the OS sandbox |
-| `network` | `false` | Let sandboxed commands use the network |
+| `network` | `false` | What sandboxed commands may reach: `false` (or `"off"`) nothing, `true` (or `"on"`) any address, or `"allowlist"`: only the domains of `allow_sets` and `allow_domains`, through LOW's own proxy. An older file's `true` or `false` reads as before |
+| `allow_sets` | `[]` | With the allowlist, LOW's named sets of domains, all off until chosen: `rust` (crates.io, static.crates.io, index.crates.io, static.rust-lang.org), `npm` (registry.npmjs.org), `python` (pypi.org, files.pythonhosted.org), `go` (proxy.golang.org, sum.golang.org), `maven` (repo.maven.apache.org, repo1.maven.org), `rubygems` (rubygems.org), `nuget` (api.nuget.org, globalcdn.nuget.org) and `github` (github.com, githubusercontent.com; GitHub can also receive data) |
+| `allow_domains` | `[]` | With the allowlist, more domains, such as `internal.example.com`, or an address with a port, `10.1.2.3:8443`. Each domain covers its subdomains; ports 80 and 443 unless the entry names one; an address needs its own entry |
 
-[sandbox.md](sandbox.md) describes what the sandbox allows on each platform,
+The allowlist works where the sandbox can hold commands to the proxy: Seatbelt on macOS
+and bubblewrap on Linux. With Landlock Settings says "The allowlist needs bubblewrap.",
+and it is not offered on Windows. The proxy decides by host name only and does not read
+TLS; programs that ignore `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (git over SSH, for
+one) cannot connect. While a foreground command waits for a domain the list does not
+hold, LOW asks: Allow once, For this session, or Deny.
+
+LOW has no OS sandbox on Windows: commands run with your own rights, and the sandbox's
+status says so. For a sandbox there, run LOW inside WSL 2, where it uses bubblewrap.
+
+Settings › Permissions › Sandbox shows these rows: the network as Off, On or Allowlist, a
+switch for each set, the other domains, and the status, which also says how the
+attached-file readers are held (`readers`). A change applies to sessions opened
+afterwards. [sandbox.md](sandbox.md) describes what the sandbox allows on each platform,
 the check LOW runs before it trusts it, and its known limits.
+
+## `[shell]`
+
+```toml
+[shell]                  # config.toml only
+windows = "auto"         # the shell on Windows: auto, git-bash, pwsh, powershell or cmd
+# path = 'C:\Program Files\Git\bin\bash.exe'   # where the chosen one is, when LOW cannot find it
+timeout_secs = 120       # a command's time limit when the model sets none
+max_timeout_secs = 600   # the longest a command may ask for (at most 3600)
+background_max = 8       # background commands at once in a session
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `windows` | `"auto"` | The shell commands run in on Windows. `"auto"` takes the first found of Git Bash, PowerShell 7 and Windows PowerShell 5.1; `"git-bash"`, `"pwsh"`, `"powershell"` and `"cmd"` choose one (cmd runs only when chosen). macOS and Linux always use `/bin/bash`, else `/bin/sh` |
+| `path` | none | Where the chosen shell's program is, when LOW cannot find it |
+| `timeout_secs` | `120` | How long a foreground command may run when the call sets no limit, from 1 s to `max_timeout_secs` |
+| `max_timeout_secs` | `600` | The most a call may ask for, from 1 s to 3600 |
+| `background_max` | `8` | Background commands that run at once in a session; another is refused until one stops |
+
+The shell is named in the prompt, so `windows` and `path` are fixed for a context: a change
+applies to new conversations, and to an open one from its next context (a compaction,
+`/clear` or a change of model). The limits apply at once, also in an open session.
+Settings › Advanced › Commands shows them as "A command's time limit", "The longest a
+command may ask for" and "Background commands at once"; "Shell on Windows" and "Where the
+shell is" only on Windows.
+
+## `[rewind]`
+
+```toml
+[rewind]               # config.toml only
+commands = true        # rewind and Review cover what commands change, not only edits
+max_files = 20000      # more files than this (not ignored): commands are not tracked
+max_file_mb = 2        # a larger file is noted as changed but not kept
+max_scan_ms = 1500     # a scan that takes longer: this command is not tracked
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `commands` | `true` | Rewind and Review also undo what `bash` commands change in the project |
+| `max_files` | `20000` | A project with more files than this that are not ignored: commands are not tracked, and a notice says so once a session |
+| `max_file_mb` | `2` | A file larger than this is noted as changed but not kept, so it cannot be put back |
+| `max_scan_ms` | `1500` | A command whose scan of the project takes longer is not tracked |
+
+Never tracked: your own `!` commands, background commands, and changes outside the
+project. Settings › Advanced › Rewind has the switch ("Rewind covers commands") and says
+the bounds in effect; the bounds are set here. A change applies to sessions opened
+afterwards.
 
 ## `[agents]`
 

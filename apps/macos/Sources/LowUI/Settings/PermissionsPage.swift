@@ -169,8 +169,10 @@ private struct FoldersGroup: View {
     }
 }
 
-/// "Sandbox" (wave 5 plan 4.7): the two switches, then the status line with "Check again",
-/// and the probes under "Details".
+/// "Sandbox" (wave 5 plan 4.7, plan-windows-shell 2.5): the switch, the network as Off, On
+/// or Allowlist, the allowlist's sets (a switch each) and other domains, then the status
+/// line with "Check again", the allowlist and the readers as the sandbox holds them, and
+/// the probes under "Details".
 private struct SandboxGroup: View {
     let model: SettingsModel
     @State private var sandbox: SandboxModel?
@@ -184,6 +186,10 @@ private struct SandboxGroup: View {
                 CatalogRow(model, "sandbox.enabled")
                 CardDivider()
                 CatalogRow(model, "sandbox.network")
+                CardDivider()
+                AllowSetsRows(model: model)
+                CardDivider()
+                NamesRow(model: model, id: "sandbox.allow_domains")
                 CardDivider()
                 status
             }
@@ -202,7 +208,8 @@ private struct SandboxGroup: View {
 
     @ViewBuilder private var status: some View {
         let current = sandbox?.status
-        SettingsRow("Sandbox status", detail: SandboxModel.line(current)) {
+        let lines = [SandboxModel.line(current)] + model.sandboxLines(current)
+        SettingsRow("Sandbox status", detail: lines.joined(separator: "\n")) {
             LowButton(
                 sandbox?.buttonTitle ?? "Check again", size: .small,
                 isLoading: sandbox?.checking ?? false
@@ -227,6 +234,30 @@ private struct SandboxGroup: View {
                 .padding(.bottom, Tokens.Space.sp8)
             }
             .padding(.horizontal, Tokens.Space.sp12)
+        }
+    }
+}
+
+/// The allowlist's sets (`[sandbox] allow_sets`): the row's label and detail, then a switch
+/// a set with its domains (and GitHub's note). The whole list is written on each change.
+private struct AllowSetsRows: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let row = SettingsCatalog.row("sandbox.allow_sets") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsRow(row.label, detail: row.detail) { EmptyView() }
+                ForEach(SettingsCatalog.allowSets) { set in
+                    SettingsToggleRow(
+                        set.label, detail: set.line,
+                        isOn: Binding(
+                            get: { model.setIsOn(set.name) },
+                            set: { on in Task { await model.setAllowSet(set.name, on: on) } }))
+                }
+            }
+            .settingsHighlight(model.isHighlighted(row.id))
+            .id(row.id)
         }
     }
 }

@@ -388,6 +388,25 @@ pub async fn run_with(
     let line = serde_json::to_string(&job).map_err(|_| Refused::from(Failed::Unsupported))?;
     let folder = job_folder(&job);
     let folder = folder.is_dir().then_some(folder);
+    // Windows starts its jailed child with LOW's own spawner, not as a `Command`.
+    #[cfg(windows)]
+    if let Some(out) = folder
+        && let Some(talked) = crate::jail::talk(
+            &program.exe,
+            &program.args,
+            job_src(&job),
+            out,
+            &line,
+            limit,
+            on,
+        )
+        .await
+    {
+        match talked {
+            Ok(answer) => return answer,
+            Err(said) => crate::jail::give_up(&said),
+        }
+    }
     if let Some(out) = folder
         && let Some(jailed) = crate::jail::command(&program.exe, &program.args, job_src(&job), out)
     {

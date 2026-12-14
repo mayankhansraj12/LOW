@@ -17,7 +17,7 @@
   About             │   Run at once                                          4
  ────────────────── │   Most steps                                          25
   Model manager     │   Time limit                                       900 s
-  Usage             │   ↓ 13 more
+  Usage             │   ↓ 22 more
 ────────────────────┴───────────────────────────────────────────────────────────
  LOW's settings file. Enter opens it in your editor ($VISUAL, then $ED… i more
  e Edit · o Show in the file manager · c Copy

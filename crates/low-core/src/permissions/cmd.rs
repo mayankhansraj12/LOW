@@ -9,18 +9,20 @@ use super::norm;
 use super::winpaths::{WinCx, WinEnv, is_null};
 use super::{Classification, Dialect, MAX_DEPTH, Segment, TOO_DEEP, UNPARSEABLE};
 use base64::Engine as _;
+use low_view::words;
 use std::ffi::OsString;
 use std::path::Path;
 
+// The risks the apps say too are `low_view::words`' (`RISK_*`): one text for both.
 pub(super) const ADMIN: &str = "runs as administrator";
 pub(super) const CANNOT_TELL: &str = "cannot tell which program runs";
 pub(super) const OUT_OF_SIGHT: &str = "starts a program out of LOW's sight";
-pub(super) const REGISTRY: &str = "changes the registry";
-pub(super) const SETTINGS: &str = "changes Windows settings";
-pub(super) const TASKS: &str = "adds a scheduled task or service";
+pub(super) const REGISTRY: &str = words::RISK_REGISTRY;
+pub(super) const SETTINGS: &str = words::RISK_WINDOWS_SETTINGS;
+pub(super) const TASKS: &str = words::RISK_TASK_OR_SERVICE;
 pub(super) const PERMS: &str = "changes file ownership or permissions";
-pub(super) const PASSWORDS: &str = "reads saved passwords";
-pub(super) const ENCODED: &str = "runs an encoded script";
+pub(super) const PASSWORDS: &str = words::RISK_SAVED_PASSWORDS;
+pub(super) const ENCODED: &str = words::RISK_ENCODED_SCRIPT;
 pub(super) const BROAD: &str = "deletes broadly (* or ..)";
 pub(super) const REC_OUTSIDE: &str = "recursively deletes outside the workspace";
 pub(super) const MIRROR: &str = "deletes broadly (robocopy /MIR or /PURGE)";
@@ -31,16 +33,16 @@ pub(super) const WHOLE_DISK: &str =
     "searches the whole disk; search inside the workspace with glob or grep instead";
 pub(super) const FORCE_PUSH: &str = "force-pushes git history";
 pub(super) const ERASES: &str = "erases a disk's root, your home folder or a Windows folder";
-pub(super) const BACKUPS: &str = "deletes backups or shadow copies";
+pub(super) const BACKUPS: &str = words::RISK_BACKUPS;
 pub(super) const WIPES: &str = "`cipher /w` wipes deleted files for good";
-pub(super) const BOOT: &str = "changes how Windows starts";
-pub(super) const SHUTDOWN: &str = "shuts the computer down";
+pub(super) const BOOT: &str = words::RISK_BOOT;
+pub(super) const SHUTDOWN: &str = words::RISK_SHUTDOWN;
 pub(super) const HIVE: &str = "deletes a whole registry hive";
 pub(super) const SYSTEM_PERMS: &str = "changes ownership or permissions of system files";
 
 /// "reads a credential store (Chrome's saved passwords)".
 pub(super) fn store_risk(what: &str) -> String {
-    format!("reads a credential store ({what})")
+    words::fill(words::RISK_CREDENTIAL_STORE, &[("store", what)])
 }
 
 /// Classify a cmd command line.

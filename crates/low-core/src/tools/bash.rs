@@ -16,6 +16,10 @@ use tokio::io::AsyncReadExt;
 
 const MAX_CAPTURE: usize = 8 * 1024 * 1024;
 
+/// How long the scan before a command may take before the live view says "preparing
+/// rewind…".
+const PREPARING_AFTER: Duration = Duration::from_millis(300);
+
 /// Whether the model is offered background commands: `bash`'s `background` property and
 /// [`FULL_DESCRIPTION_NEXT`]. Lane FLIP turns it on together with `bash_output` and
 /// `bash_kill` in `registry()`: one change of the prompt (plan-windows-shell 2.3). The
@@ -145,10 +149,38 @@ impl Tool for Bash {
             s.ready().await.map_err(ToolError::Failed)?;
             s.prepare().await.map_err(ToolError::Failed)?;
         }
+        // In allowlist mode a new domain is asked about on this command's behalf while it
+        // runs in the foreground; what was refused ends its result.
+        let net = sandbox
+            .filter(|_| !a.background)
+            .and_then(|s| s.foreground(&cx.call_id, &format!("bash {}", a.command)));
         // What the command changes in the project, so a rewind undoes it (lane F5). Not a
-        // background command's: edits made meanwhile could not be told from its own.
+        // background command's: edits made meanwhile could not be told from its own. Not
+        // one the classifier calls read-only: it changes nothing to undo.
         let checkpoint = match &cx.checkpoint {
-            Some(c) if !a.background => c.before(&cx.call_id).await,
+            Some(c)
+                if !a.background
+                    && !crate::permissions::classify_in(
+                        cx.shell.dialect(),
+                        &a.command,
+                        &cx.cwd,
+                        Some(&dir),
+                    )
+                    .read_only =>
+            {
+                let before = c.before(&cx.call_id);
+                tokio::pin!(before);
+                tokio::select! {
+                    g = &mut before => g,
+                    _ = tokio::time::sleep(PREPARING_AFTER) => {
+                        // A large project's first scan: the live view says why it waits.
+                        if let Some(live) = &cx.live {
+                            let _ = live.send(format!("{}\n", low_view::words::PREPARING_REWIND));
+                        }
+                        before.await
+                    }
+                }
+            }
             _ => None,
         };
         let setup = |cmd: &mut tokio::process::Command| {
@@ -201,7 +233,7 @@ impl Tool for Bash {
             spill_dir: cx.spill_dir.clone(),
         };
         if let Some(table) = table {
-            return background(&table, child, tree, meta(), sandbox, &limits).await;
+            return background(&table, child, tree, meta(), sandbox, &limits, &cx.shell).await;
         }
         let out = Arc::new(Out::fore(cx.live.clone()));
         let readers = pump(&mut child, &out);
@@ -281,7 +313,9 @@ impl Tool for Bash {
             End::Timeout => Ended::Timeout(timeout),
             End::Cancelled | End::Moved(_) => return Err(ToolError::Cancelled),
         };
-        result(text, ended, sandbox, &limits)
+        let mut notes: Vec<String> = net.as_ref().and_then(|n| n.note()).into_iter().collect();
+        notes.extend(cx.shell.result_hint(&a.command, &text));
+        result(text, ended, sandbox, &limits, &notes)
     }
 }
 
@@ -292,12 +326,14 @@ enum Ended {
     Timeout(Duration),
 }
 
-/// The call's result: the output, how it ended, a sandbox hint.
+/// The call's result: the output, how it ended, `notes` (what the allowlist blocked,
+/// the shell's hint), a sandbox hint.
 fn result(
     mut text: String,
     ended: Ended,
     sandbox: Option<&Arc<crate::sandbox::Sandbox>>,
     limits: &Limits,
+    notes: &[String],
 ) -> Result<ToolOutput, ToolError> {
     if text.len() >= MAX_CAPTURE {
         text.push_str("\n… output capture limit reached");
@@ -339,6 +375,10 @@ fn result(
         text = "(no output)".into();
     }
     text.push_str(&suffix);
+    for n in notes {
+        text.push('\n');
+        text.push_str(n);
+    }
     if !ok && let Some(h) = hint {
         text.push('\n');
         text.push_str(h);
@@ -376,7 +416,9 @@ async fn background(
     meta: Meta,
     sandbox: Option<&Arc<crate::sandbox::Sandbox>>,
     limits: &Limits,
+    shell: &crate::shell::ShellSpec,
 ) -> Result<ToolOutput, ToolError> {
+    let command = meta.command.clone();
     let proc = match table.reserve(meta) {
         Ok(p) => p,
         Err(e) => {
@@ -392,11 +434,13 @@ async fn background(
     if at_once || !table.announce(&proc) {
         let (text, code) = proc.output(MAX_CAPTURE as u64);
         table.discard(&proc);
+        let notes: Vec<String> = shell.result_hint(&command, &text).into_iter().collect();
         let mut out = result(
             text.trim_end_matches('\n').to_string(),
             Ended::Code(code),
             sandbox,
             limits,
+            &notes,
         )?;
         out.text
             .push_str("\n[ended at once; not kept in the background]");
@@ -730,6 +774,45 @@ mod tests {
         let a = size();
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(size(), a, "a grandchild outlived the timeout");
+    }
+
+    /// A command the classifier calls read-only is not scanned around (no manifest is
+    /// written); one that may write is, and its changes join the list.
+    #[tokio::test]
+    async fn a_read_only_command_skips_the_checkpoint() {
+        let d = tempdir("bash-cp");
+        let project = d.join("project");
+        let session = d.join("state").join("sessions").join("p").join("s1");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(project.join("a.txt"), "a\n").unwrap();
+        let c = ToolCx {
+            checkpoint: Some(Arc::new(crate::checkpoint::Checkpoints::new(
+                &project,
+                &session,
+                &crate::config::RewindConfig::default(),
+            ))),
+            ..cx(&project)
+        };
+        let out = Bash.run(json!({"command": "cat a.txt"}), &c).await.unwrap();
+        assert_eq!(out.text.trim_end(), "a");
+        assert!(
+            !session.join("manifest.json").exists(),
+            "a read-only command was scanned"
+        );
+        Bash.run(json!({"command": "printf b > b.txt"}), &c)
+            .await
+            .unwrap();
+        let changed: Vec<PathBuf> = c
+            .state
+            .lock()
+            .unwrap()
+            .changes
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        assert!(changed.iter().any(|p| p.ends_with("b.txt")), "{changed:?}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

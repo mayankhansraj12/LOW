@@ -298,9 +298,9 @@ impl Inner {
                 low_view::words::COMMANDS_NOT_TRACKED,
                 &[("n", &thousands(self.cfg.max_files))],
             ),
-            scan::Stop::TooSlow => format!(
-                "Changes made by commands are not tracked in this project: looking through its files takes longer than {}. Rewind and Review cover edits only.",
-                seconds(self.cfg.max_scan_ms)
+            scan::Stop::TooSlow => low_view::words::fill(
+                low_view::words::COMMANDS_NOT_TRACKED_SLOW,
+                &[("time", &seconds(self.cfg.max_scan_ms))],
             ),
         };
         tracing::info!("{text}");

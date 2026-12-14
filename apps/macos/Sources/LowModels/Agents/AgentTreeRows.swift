@@ -4,7 +4,8 @@ import LowProtocol
 // The Agents tab's tree and detail (plan-parallel-agents 4.3), as `low_view::agents::tree`
 // and `detail` make them. A row's key says what it is: `turn/6` a turn, `agent/<call>` a
 // sub-agent (the parent's `task` call), `step/<call>/<step id>` one of its steps,
-// `earlier/<call>` the row that shows its earlier steps.
+// `earlier/<call>` the row that shows its earlier steps; `procs` the background commands'
+// section and `proc/b1` one of them (`ProcessWords.rows`, above the turns).
 
 /// Where a sub-agent's steps come from.
 public enum AgentTrace: Hashable, Sendable {
@@ -52,6 +53,11 @@ public enum AgentRowKind: String, Hashable, Sendable {
     case step
     /// "Show 9 earlier steps".
     case earlier
+    /// The "Background commands" section's title row (`ProcessWords.rows`), before the
+    /// turns.
+    case section
+    /// A background command's row (`proc/b1`).
+    case process
 }
 
 /// One row of the Agents tab's tree (`low_view::agents::TreeRow`).
@@ -83,6 +89,8 @@ public struct AgentTreeRow: Hashable, Sendable, Identifiable {
     public var name: String
     /// The accessible value: "3 sub-agents, 0:42"; a sub-agent's spoken words.
     public var value: String
+    /// The background command's id (`b1`), on its row.
+    public var proc: String?
 
     public var id: String { key }
 }

@@ -223,6 +223,10 @@ pub struct App {
     pub agent_closed: bool,
     /// The time the sub-agents' rows are drawn at, Unix ms; `None`: the system's clock.
     pub clock: Option<u64>,
+    /// A `/rewind` whose preview's notes are said once the conversation went back
+    /// (plan-windows-shell 2.4): the message it goes back to, and the notes once the
+    /// preview came.
+    pub rewinding: Option<(low_types::ItemId, Option<Vec<String>>)>,
 }
 
 /// What [`App::places`] were found for: the state's generation, whether it was busy, how
@@ -398,6 +402,33 @@ impl App {
             agent_request: None,
             agent_closed: false,
             clock: None,
+            rewinding: None,
+        }
+    }
+
+    /// After an event of the session, while a `/rewind` waits: its preview's notes are
+    /// kept when they come (what commands it also undoes, what it cannot put back, that
+    /// ignored files and git's history stay), then said under "rewound" once the message
+    /// left the transcript. The background commands it stopped the engine says itself.
+    pub fn follow_rewind(&mut self) {
+        let Some((to, notes)) = self.rewinding.as_mut() else {
+            return;
+        };
+        if notes.is_none()
+            && let Some((at, _)) = &self.state.rewind_preview
+            && at == to
+        {
+            *notes = Some(self.state.rewind_notes.clone());
+        }
+        let to = *to;
+        let gone = !self.state.cells.iter().any(|c| c.item == Some(to));
+        if let Some((_, Some(notes))) = self.rewinding.take_if(|_| gone) {
+            for line in notes
+                .iter()
+                .filter(|n| !low_view::app::review::stops_note(n))
+            {
+                self.state.note(Level::Info, line.clone());
+            }
         }
     }
 
@@ -538,11 +569,13 @@ impl App {
         }
     }
 
-    /// After an event of the session: the page follows its sub-agent's node. Its end is
+    /// After an event of the session: a `/rewind`'s notes are said once it went back
+    /// ([`Self::follow_rewind`]), and the page follows its sub-agent's node. Its end is
     /// said once; a queued one asks again once it started; one a rewind took away closes
     /// the page.
     pub fn page_follows_node(&mut self) {
         use crate::agents::Shown;
+        self.follow_rewind();
         let Some(page) = self.agent_page.as_mut() else {
             return;
         };
@@ -1680,11 +1713,15 @@ impl App {
                         "wait for the current turn to finish (or press Esc) before rewinding",
                     );
                 } else if let Some((id, text)) = self.state.user_turn_back(n) {
+                    // The preview first, for its notes (plan-windows-shell 2.4): the engine
+                    // answers it before it rewinds, and they are said after.
+                    h.send(Op::RewindPreview { to: id });
                     h.send(Op::Rewind {
                         to: id,
                         conversation: true,
                         files: true,
                     });
+                    self.rewinding = Some((id, None));
                     self.composer.set_text(&text);
                 } else {
                     self.state.note(Level::Info, "nothing to rewind");
@@ -2109,5 +2146,79 @@ fn mouse_command(text: &str) -> Option<Option<bool>> {
         "on" => Some(Some(true)),
         "off" => Some(Some(false)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{TuiOptions, TuiSession, UiPrefs};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use low_types::{Event, Level, Op};
+    use std::cell::RefCell;
+
+    fn options() -> TuiOptions {
+        TuiOptions {
+            theme: low_view::theme::low_dark(),
+            themes_dir: std::env::temp_dir(),
+            prefs: UiPrefs::default(),
+            prefs_file: std::env::temp_dir().join("low-ui-test.toml"),
+            auto_allowed: false,
+            gui_available: false,
+            intro: false,
+        }
+    }
+
+    fn notices(tui: &TuiSession) -> Vec<String> {
+        tui.state()
+            .cells
+            .iter()
+            .filter(|c| c.kind == low_view::CellKind::Notice(Level::Info))
+            .map(|c| c.text.clone())
+            .collect()
+    }
+
+    /// `/rewind` asks for the preview before it rewinds, and says the preview's notes
+    /// under "rewound" (plan-windows-shell 2.4); the background commands it stops the
+    /// engine says itself.
+    #[test]
+    fn a_rewind_says_what_its_preview_noted_once_it_went_back() {
+        let state = low_view::AppState::new(&low_view::sample::long_session(1), false);
+        let mut tui = TuiSession::from_state(state, options());
+        tui.apply(&Event::ItemCommitted(low_types::TranscriptItem {
+            id: low_types::ItemId(40),
+            epoch: 0,
+            turn: 2,
+            origin: low_types::Origin::User,
+            message: low_types::Message::user_text("Run the build script."),
+            tokens: Default::default(),
+            shown: Default::default(),
+        }));
+        let sent = RefCell::new(Vec::new());
+        let ops = |op: Op| sent.borrow_mut().push(op);
+        tui.set_draft("/rewind");
+        tui.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &ops);
+        let to = match sent.borrow().as_slice() {
+            [Op::RewindPreview { to }, Op::Rewind { to: t, .. }] if t == to => *to,
+            other => panic!("sent {other:?}"),
+        };
+        let notes = vec![
+            "Also undoes what 2 commands changed (5 files).".to_string(),
+            "Stops 1 background command started after this message.".to_string(),
+            "Not undone: build output and other ignored files.".to_string(),
+        ];
+        tui.apply(&Event::RewindPreview {
+            to,
+            files: Vec::new(),
+            notes: notes.clone(),
+        });
+        assert!(
+            notices(&tui).is_empty(),
+            "nothing is said before it went back"
+        );
+        tui.apply(&Event::Changes { files: Vec::new() });
+        tui.apply(&Event::Rewound { to });
+        assert_eq!(notices(&tui), [notes[0].clone(), notes[2].clone()]);
+        tui.apply(&Event::Rewound { to });
+        assert_eq!(notices(&tui).len(), 2, "said once");
     }
 }

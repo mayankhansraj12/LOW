@@ -10,8 +10,14 @@
 //! Files that will change
 //!  [M] src/lexer.rs   +4 −18   restored
 //!  [A] tests/lexer_peek.rs     deleted
+//! Also undoes what 2 commands changed (5 files).
 //! Messages after this one leave the conversation. …              [Cancel] [Rewind]
 //! ```
+//!
+//! Under the files, the preview's notes (plan-windows-shell 2.4): what commands it also
+//! undoes, the background commands it stops, what it cannot put back, that ignored files
+//! stay and that git's history stays. "Conversation only" keeps the files, so only the
+//! background commands' line is left (`low_view::app::review::rewind_notes`).
 //!
 //! Opening it asks which files a rewind would put back (`Op::RewindPreview`); "Rewind" sends
 //! `Op::Rewind` with the flags of the chosen radio. It is opened from the transcript, the
@@ -237,8 +243,13 @@ pub fn show(
     });
     let mut stop = false;
     let choice = &mut r.choice;
+    let notes: &[String] = if preview.is_some() {
+        &state.rewind_notes
+    } else {
+        &[]
+    };
     let outcome = d.show(ctx, |ui| {
-        contents(ui, choice, preview, since, busy, &mut stop);
+        contents(ui, choice, preview, notes, since, busy, &mut stop);
     });
     if stop {
         out.push(InspectorAction::Op(Op::Interrupt));
@@ -267,12 +278,13 @@ pub fn show(
     }
 }
 
-/// The radios, the files the rewind changes, what it does, and during a turn the disabled
-/// "Rewind" with "Stop turn" beside it.
+/// The radios, the files the rewind changes, the preview's notes, what it does, and during
+/// a turn the disabled "Rewind" with "Stop turn" beside it.
 fn contents(
     ui: &mut Ui,
     choice: &mut usize,
     preview: Option<&[FileChangeSummary]>,
+    notes: &[String],
     since: f64,
     busy: bool,
     stop: &mut bool,
@@ -301,6 +313,13 @@ fn contents(
         }
         Some(files) => {
             revert::outcome_rows(ui, "inspector-rewind-files", files, VISIBLE_ROWS, stays)
+        }
+    }
+    let lines = low_view::app::review::rewind_notes(notes, chosen.files());
+    if !lines.is_empty() {
+        ui.add_space(t.space.sp8);
+        for line in lines {
+            text(ui, line, Type::Ui, c.text_muted, Fit::Wrap(w));
         }
     }
     ui.add_space(t.space.sp8);

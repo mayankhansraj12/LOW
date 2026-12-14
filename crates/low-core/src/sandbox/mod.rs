@@ -107,8 +107,10 @@ pub(crate) enum Mech {
         abi: u32,
     },
     /// Windows: a write-restricted token, per-folder SIDs and a Job object. Never a
-    /// candidate yet: lane A3 verifies it.
-    #[allow(dead_code)] // Lane A3 makes it a candidate on Windows.
+    /// candidate: the Windows spike found commands escape it (Explorer's COM objects), so
+    /// Windows commands run unsandboxed in a Job object and LOW points to WSL 2. Kept for
+    /// the cache's and the protocol's `restricted`.
+    #[allow(dead_code)]
     Restricted,
 }
 
@@ -176,8 +178,8 @@ struct Candidates {
     none: String,
 }
 
-/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock`, `restricted` or `none`) picks
-/// one, for the tests and CI; otherwise every mechanism found is a candidate.
+/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`) picks one, for the
+/// tests and CI; otherwise every mechanism found is a candidate. Windows has none.
 fn candidates() -> Candidates {
     let only = std::env::var("LOW_SANDBOX_MECHANISM").ok();
     let wants = |k: &str| only.as_deref().is_none_or(|o| o == k);
@@ -206,7 +208,9 @@ fn candidates() -> Candidates {
             none.push(format!("Landlock ABI {abi}"));
         }
     } else {
-        none.push("LOW has no OS sandbox on Windows yet".into());
+        // The restricted-token sandbox did not hold (plan-windows-shell, the spike's
+        // no-go): Windows commands run in a Job object only, and nothing is probed.
+        none.push(low_view::words::SANDBOX_NONE_WINDOWS.into());
     }
     if only.as_deref() == Some("none") {
         mechs.clear();
@@ -642,19 +646,28 @@ impl Sandbox {
     }
 
     /// Start `line` in `dir` inside the sandbox, as a process tree ([`crate::proc`]): the
-    /// wrapped command with the sandbox's own environment ([`env`]), then `setup` (the
-    /// caller's environment and pipes). Call [`Sandbox::ready`] and [`Sandbox::prepare`]
-    /// first. The `restricted` mechanism (lane A3) starts commands with its own spawner
-    /// here.
+    /// wrapped command with the shell's variables and the sandbox's own environment
+    /// ([`env`]), then `setup` (the caller's environment and pipes). Call
+    /// [`Sandbox::ready`] and [`Sandbox::prepare`] first. On Windows the shell's arguments
+    /// go as one command line, quoted the way that shell reads them back.
     pub fn spawn(
         &self,
         line: &crate::shell::CommandLine,
         dir: &Path,
         setup: impl FnOnce(&mut tokio::process::Command),
     ) -> Result<(tokio::process::Child, crate::proc::Tree), SpawnError> {
+        #[cfg(windows)]
+        let args: Vec<&OsStr> = Vec::new();
+        #[cfg(not(windows))]
+        let args = line.args();
         let mut cmd = self
-            .command(line.program(), &line.args(), dir)
+            .command(line.program(), &args, dir)
             .map_err(|e| SpawnError::Refused(e.to_string()))?;
+        #[cfg(windows)]
+        cmd.raw_arg(line.windows_args());
+        for (k, v) in line.env() {
+            cmd.env(k, v);
+        }
         for (k, v) in env(&self.policy) {
             cmd.env(k, v);
         }
@@ -662,10 +675,9 @@ impl Sandbox {
         crate::proc::spawn(&mut cmd).map_err(SpawnError::Start)
     }
 
-    /// Make this session's folders ready for the sandbox, once per session: on Windows
-    /// the `restricted` mechanism's ACL grants (lane A3). Nothing to do on macOS and
-    /// Linux. `Err` is the refusal the session's commands get ("This folder's disk does
-    /// not keep permissions (exFAT), so the sandbox cannot be used here.").
+    /// Make this session's folders ready for the sandbox, once per session. Nothing to do
+    /// for the mechanisms LOW has (Windows' restricted token, which needed ACL grants
+    /// here, did not hold). `Err` is the refusal the session's commands get.
     pub async fn prepare(&self) -> Result<(), String> {
         Ok(())
     }
@@ -1011,10 +1023,16 @@ fn status_of(cfg: &Config, entry: Option<&cache::Entry>, checking: bool) -> Sand
         status.remedy = None;
     }
     if status.state == SandboxState::Unavailable {
-        status.remedy =
-            Some("Commands run unsandboxed; auto mode needs --dangerously-auto.".into());
+        use low_view::words::{SANDBOX_UNSANDBOXED, SANDBOX_WSL};
+        status.remedy = Some(if cfg!(windows) {
+            format!("{SANDBOX_UNSANDBOXED} {SANDBOX_WSL}")
+        } else {
+            SANDBOX_UNSANDBOXED.into()
+        });
     }
     status.auto = s.enabled && status.state == SandboxState::Verified;
+    // How the attached-file readers are held, when this process has checked (runs nothing).
+    status.readers = low_attach::jail::checked();
     status
 }
 

@@ -237,3 +237,91 @@ fn local_writes_this_projects_own_file_and_never_the_shared_one() {
     assert_eq!(code(&o), 0, "{}", err(&o));
     assert!(!read(&local).contains("warn_pct"));
 }
+
+#[test]
+fn the_shell_rewind_bell_and_allowlist_keys_can_be_set() {
+    // plan-windows-shell: every key Settings shows for it, though config.toml leaves them
+    // out while they are the default.
+    let home = Home::new("shell");
+    for (key, value, written, applies) in [
+        (
+            "shell.windows",
+            "pwsh",
+            "windows = \"pwsh\"",
+            "from a session's next context",
+        ),
+        (
+            "shell.path",
+            "C:/Git/bin/bash.exe",
+            "path = \"C:/Git/bin/bash.exe\"",
+            "from a session's next context",
+        ),
+        ("shell.timeout_secs", "300", "timeout_secs = 300", "now"),
+        (
+            "shell.max_timeout_secs",
+            "1200",
+            "max_timeout_secs = 1200",
+            "now",
+        ),
+        ("shell.background_max", "4", "background_max = 4", "now"),
+        (
+            "rewind.commands",
+            "false",
+            "commands = false",
+            "to sessions opened afterwards",
+        ),
+        ("rewind.max_files", "5000", "max_files = 5000", ""),
+        ("ui.bell", "notify", "bell = \"notify\"", "now"),
+        (
+            "sandbox.network",
+            "allowlist",
+            "network = \"allowlist\"",
+            "to sessions opened afterwards",
+        ),
+        (
+            "sandbox.allow_sets",
+            "[\"rust\", \"npm\"]",
+            "allow_sets = [\"rust\", \"npm\"]",
+            "to sessions opened afterwards",
+        ),
+        (
+            "sandbox.allow_domains",
+            "[\"internal.example.com\"]",
+            "allow_domains = [\"internal.example.com\"]",
+            "to sessions opened afterwards",
+        ),
+    ] {
+        let o = home.low(&["set", key, value]);
+        assert_eq!(code(&o), 0, "{key}: {}", err(&o));
+        if !applies.is_empty() {
+            assert!(
+                out(&o).contains(&format!("It applies {applies}.")),
+                "{key}: {}",
+                out(&o)
+            );
+        }
+        assert!(
+            read(&home.config()).contains(written),
+            "{key}: {}",
+            read(&home.config())
+        );
+        let o = home.low(&["get", key]);
+        assert_eq!(code(&o), 0, "{key}: {}", err(&o));
+    }
+    assert_eq!(out(&home.low(&["get", "shell.windows"])), "pwsh\n");
+    assert_eq!(out(&home.low(&["get", "sandbox.network"])), "allowlist\n");
+    assert_eq!(
+        out(&home.low(&["get", "sandbox.allow_sets"])),
+        "[\"rust\",\"npm\"]\n"
+    );
+
+    // The schema still decides: a shell LOW does not know is refused, and nothing written.
+    let before = read(&home.config());
+    let o = home.low(&["set", "shell.windows", "fish"]);
+    assert_eq!(code(&o), 1, "{}", out(&o));
+    assert_eq!(read(&home.config()), before);
+
+    let o = home.low(&["unset", "shell.windows"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!read(&home.config()).contains("windows ="));
+}

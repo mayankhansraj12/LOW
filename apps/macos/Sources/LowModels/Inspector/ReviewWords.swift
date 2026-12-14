@@ -363,3 +363,101 @@ extension ReviewWords {
     /// tooltips say it (D2-18).
     public static let disconnected = "Not connected to the engine. LOW reconnects on its own."
 }
+
+// What commands changed (plan-windows-shell 2.4): the rows' quiet tag, the line of a file
+// too large to keep, and the rewind dialog's lines, as `low_view::app::review` gives them
+// (`command_tag`, `kind_words`, `unkept_line`, `rewind_notes`). `review-labels.json`
+// (`commands`, `rewind_notes`) pins them; the words are `low_view::words`'.
+extension ReviewWords {
+    public static let byACommand = "by a command"
+    /// Not in `low_view::words` yet: `low_view::app::review::BY_N_COMMANDS`.
+    static let byNCommands = "by {n} commands"
+    static let editsOne = "1 edit"
+    static let editsN = "{n} edits"
+    static let commandsOne = "1 command"
+    static let commandsN = "{n} commands"
+    static let tooLargeToKeep =
+        "Changed by a command; too large to keep ({size}), so it cannot be reverted."
+    static let rewindStopsOne = "Stops 1 background command started after this message."
+    static let rewindStopsMany = "Stops {n} background commands started after this message."
+
+    static func fill(_ template: String, _ n: Int) -> String {
+        template.replacingOccurrences(of: "{n}", with: "\(n)")
+    }
+
+    /// A changed file's quiet tag for what commands did to it, from `edits` (every tool
+    /// call, commands among them) and `commands`: "by a command", "by 3 commands" when
+    /// only commands changed it, "2 edits · 1 command" when edits did too; nil when no
+    /// command did.
+    public static func commandTag(edits: Int, commands: Int) -> String? {
+        let others = max(edits - commands, 0)
+        func count(_ n: Int, _ one: String, _ many: String) -> String {
+            n == 1 ? one : fill(many, n)
+        }
+        switch (commands, others) {
+        case (let n, _) where n <= 0: return nil
+        case (1, 0): return byACommand
+        case (let n, 0): return fill(byNCommands, n)
+        case (let n, let e):
+            return "\(count(e, editsOne, editsN)) \u{b7} \(count(n, commandsOne, commandsN))"
+        }
+    }
+
+    /// The words after a row's name: its kind word, then its command tag, joined by " · "
+    /// ("new · by a command"); "" for a modified file no command changed.
+    public static func kindWords(_ f: ChangedFile) -> String {
+        let word = FileKind.of(f).word
+        guard let tag = commandTag(edits: f.edits, commands: f.commands) else { return word }
+        return word.isEmpty ? tag : "\(word) \u{b7} \(tag)"
+    }
+
+    /// A row's value with its command tag after it: "changed, 0 added, 0 removed, by a
+    /// command".
+    public static func taggedValue(_ value: String, _ f: ChangedFile) -> String {
+        guard let tag = commandTag(edits: f.edits, commands: f.commands) else { return value }
+        return "\(value), \(tag.replacingOccurrences(of: " \u{b7} ", with: ", "))"
+    }
+
+    /// What Review shows instead of the lines of a file a command changed while it was too
+    /// large to keep: "Changed by a command; too large to keep (14 MB), so it cannot be
+    /// reverted." nil for a file whose content was kept.
+    public static func unkeptLine(_ unkept: Int?) -> String? {
+        unkept.map { tooLargeToKeep.replacingOccurrences(of: "{size}", with: fileSize($0)) }
+    }
+
+    /// Whether Review offers to revert the file: not when it was too large to keep.
+    public static func canRevert(_ f: ChangedFile) -> Bool { f.unkept == nil }
+
+    /// A file's size in units of 1,024, as `low_view::attach::size` writes it: `412 KB`
+    /// below a megabyte, `4.2 MB` below ten, `48 MB` from there.
+    public static func fileSize(_ bytes: Int) -> String {
+        let kib = 1024
+        let mib = 1024 * 1024
+        let n = max(bytes, 0)
+        if n < mib {
+            let kb = max((n + kib - 1) / kib, n > 0 ? 1 : 0)
+            if kb < 1024 { return "\(kb) KB" }
+        }
+        let tenths = (n * 10 + mib / 2) / mib
+        if tenths < 100 { return "\(tenths / 10).\(tenths % 10) MB" }
+        return "\((n + mib / 2) / mib) MB"
+    }
+
+    /// Whether a rewind preview's note is about the background commands it stops, which it
+    /// does whatever it puts back.
+    static func isStopsNote(_ note: String) -> Bool {
+        if note == rewindStopsOne { return true }
+        let parts = rewindStopsMany.components(separatedBy: "{n}")
+        guard parts.count == 2, note.count > parts[0].count + parts[1].count,
+            note.hasPrefix(parts[0]), note.hasSuffix(parts[1])
+        else { return false }
+        let middle = note.dropFirst(parts[0].count).dropLast(parts[1].count)
+        return middle.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// The rewind dialog's lines from the preview's notes, for the choice made: with the
+    /// files every note; without them only the background commands' line.
+    public static func rewindNotes(_ notes: [String], files: Bool) -> [String] {
+        notes.filter { files || isStopsNote($0) }
+    }
+}

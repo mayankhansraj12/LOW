@@ -666,9 +666,8 @@ mod review {
 
         let events = rewind_files(&handle, &mut rx, to).await;
         assert!(
-            notices(&events)
-                .iter()
-                .any(|(l, t)| *l == Level::Info && t == "restored 5 file(s)"),
+            notices(&events).iter().any(|(l, t)| *l == Level::Info
+                && t == "restored 5 files. What they held is kept with this session."),
             "{:?}",
             notices(&events)
         );

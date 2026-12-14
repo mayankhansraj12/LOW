@@ -176,6 +176,9 @@ struct ChangesPanel: View {
                     .transition(.opacity)
             }
             switch FileKind.of(file) {
+            case _ where file.unkept != nil:
+                // Changed by a command while too large to keep (plan-windows-shell 2.4).
+                ReviewMessageRow(text: ReviewWords.unkeptLine(file.unkept) ?? "", wraps: true)
             case .binary:
                 ReviewMessageRow(
                     text: ChangesPanel.binary,

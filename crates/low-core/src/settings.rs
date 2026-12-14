@@ -76,6 +76,17 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["attachments", "image_detail" | "pdf"] => Value::String(String::new()),
         ["attachments", "strip_metadata"] => Value::Bool(true),
         ["attachments", "max_file_mb" | "keep_days"] => Value::from(0),
+        // `[shell]`, `[rewind]`, `ui.bell` and the allowlist's lists (plan-windows-shell 2),
+        // left out of the serialised defaults while they are the default.
+        ["shell", "windows" | "path"] => Value::String(String::new()),
+        [
+            "shell",
+            "timeout_secs" | "max_timeout_secs" | "background_max",
+        ] => Value::from(0),
+        ["rewind", "commands"] => Value::Bool(true),
+        ["rewind", "max_files" | "max_file_mb" | "max_scan_ms"] => Value::from(0),
+        ["ui", "bell"] => Value::String(String::new()),
+        ["sandbox", "allow_sets" | "allow_domains"] => Value::Array(Vec::new()),
         // Left out of the serialised defaults too (plan-tui-settings 1.3, finding 5).
         ["secrets", "store"] => Value::String(String::new()),
         ["usage", "record"] => Value::Bool(true),

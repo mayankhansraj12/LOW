@@ -60,6 +60,8 @@ impl Engine {
                 chunk,
             });
         }
+        // The command ended: no one waits for the answer to its domains' cards.
+        self.domain_cards_done(true);
         if cx.cancel.is_cancelled() {
             cancel.cancel();
         }
@@ -163,7 +165,11 @@ impl Engine {
         });
         let started = Instant::now();
         let cancel = CancellationToken::new();
-        let cx = self.tool_cx(&call.id, cancel.child_token());
+        // The user's own changes are not blamed on a command: no checkpoint around it.
+        let cx = ToolCx {
+            checkpoint: None,
+            ..self.tool_cx(&call.id, cancel.child_token())
+        };
         let not_run = |detail: &str| (false, Some(detail.to_string()), 0, None);
         let (ok, detail, tokens, spilled) = match self
             .permit(tool.as_ref(), &call, &title, &cx, &cancel)

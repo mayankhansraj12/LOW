@@ -66,11 +66,16 @@ async fn sandbox(paths: &Paths, cfg: &Config) -> String {
     let mut on = cfg.clone();
     on.sandbox.enabled = true;
     let s = low_core::sandbox::check(&on, paths).await;
-    let mut out = format!("sandbox: {}", low_core::sandbox::summary(&s));
+    let mut out = format!(
+        "sandbox: {}",
+        allowlist_detail(&low_core::sandbox::summary(&s), &cfg.sandbox)
+    );
     if !cfg.sandbox.enabled {
         out.push_str(" · off in config.toml ([sandbox] enabled = false)");
     }
     out.push('\n');
+    // How the attached-file readers are held (checks once: at most one short process).
+    out.push_str(&format!("readers: {}\n", low_attach::jail::describe()));
     if let Some(d) = &s.detail {
         out.push_str(&format!("  {d}\n"));
     }
@@ -90,6 +95,24 @@ async fn sandbox(paths: &Paths, cfg: &Config) -> String {
         out.push_str(&format!("  {r}\n"));
     }
     out
+}
+
+/// The summary's `network allowlist` with what the allowlist takes:
+/// `network allowlist (2 sets, 3 domains)`.
+fn allowlist_detail(summary: &str, sb: &low_core::config::SandboxConfig) -> String {
+    match summary.strip_suffix("network allowlist") {
+        Some(head) => format!(
+            "{head}{}",
+            low_view::words::fill(
+                low_view::words::NETWORK_ALLOWLIST,
+                &[
+                    ("sets", &sb.allow_sets.len().to_string()),
+                    ("domains", &sb.allow_domains.len().to_string()),
+                ],
+            )
+        ),
+        None => summary.to_string(),
+    }
 }
 
 /// `usage: <folder> · 1.2 MB in 3 months · 4,120 requests · prices as of 29 Nov 2026
@@ -338,6 +361,23 @@ mod tests {
         assert_eq!(
             shell_line(&spec, None),
             "shell: cmd · C:\\Windows\\System32\\cmd.exe\n  [shell] windows = \"pwsh\" was not found; set [shell] path to where it is\n"
+        );
+    }
+
+    #[test]
+    fn the_allowlist_says_how_many_sets_and_domains_it_takes() {
+        let sb = low_core::config::SandboxConfig {
+            allow_sets: vec!["rust".into(), "npm".into()],
+            allow_domains: vec!["a.example".into(), "b.example".into(), "c.example".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            allowlist_detail("seatbelt · verified (14 probes) · network allowlist", &sb),
+            "seatbelt · verified (14 probes) · network allowlist (2 sets, 3 domains)"
+        );
+        assert_eq!(
+            allowlist_detail("seatbelt · verified (14 probes) · network off", &sb),
+            "seatbelt · verified (14 probes) · network off"
         );
     }
 }

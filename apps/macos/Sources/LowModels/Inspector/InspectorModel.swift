@@ -516,14 +516,17 @@ public enum DiffLoad: Equatable, Sendable {
     /// Ask before reverting one file (its row's or the header's `undo`).
     public func askRevert(_ path: String) {
         guard connected else { return }
-        guard let file = changes.first(where: { $0.path == path }) else { return }
+        guard let file = changes.first(where: { $0.path == path }), ReviewWords.canRevert(file)
+        else { return }
         revertScope = .file(file)
     }
 
     /// "Revert all…": ask before reverting every file.
     public func askRevertAll() {
-        guard connected, !changes.isEmpty else { return }
-        revertScope = .all(changes)
+        // A file too large to keep has no revert (plan-windows-shell 2.4).
+        let files = changes.filter(ReviewWords.canRevert)
+        guard connected, !files.isEmpty else { return }
+        revertScope = .all(files)
     }
 
     public func cancelRevert() {
@@ -687,6 +690,7 @@ public enum DiffLoad: Equatable, Sendable {
         if !wasBusy, !busy, !queuedHunks.isEmpty { queuedHunks = [] }
         if let preview = update.rewindPreview, rewind?.to == preview.to {
             rewind?.files = preview.files
+            rewind?.notes = preview.notes ?? []
             rewind?.previewFailed = false
         }
     }

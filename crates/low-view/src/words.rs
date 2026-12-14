@@ -408,6 +408,13 @@ words! { SHARED:
     RISK_CREDENTIAL_STORE = "reads a credential store ({store})";
     RISK_SAVED_PASSWORDS = "reads saved passwords";
     // The Windows sandbox and the readers (2.2).
+    /// The sandbox's status on Windows: why there is none. The restricted-token sandbox
+    /// did not hold (the Windows spike), so Windows commands run in a Job object only.
+    SANDBOX_NONE_WINDOWS = "LOW has no OS sandbox on Windows yet";
+    /// What the status says to do when there is no sandbox.
+    SANDBOX_UNSANDBOXED = "Commands run unsandboxed; auto mode needs --dangerously-auto.";
+    /// After [`SANDBOX_UNSANDBOXED`] on Windows.
+    SANDBOX_WSL = "For full isolation, run LOW inside WSL 2.";
     PREPARING_SANDBOX = "Preparing this folder for the sandbox…";
     SANDBOX_WINDOWS_NETWORK = "On Windows this sandbox cannot turn the network off. Turn on 'Let sandboxed commands use the network' to use it.";
     /// `{fs}`: the disk's file system (`exFAT`).
@@ -456,6 +463,8 @@ words! { SHARED:
     PREPARING_REWIND = "preparing rewind…";
     /// `{n}`: `[rewind] max_files`, written with a thousands separator (`20,000`).
     COMMANDS_NOT_TRACKED = "Changes made by commands are not tracked in this project: it has more than {n} files that are not ignored. Rewind and Review cover edits only.";
+    /// `{time}`: `[rewind] max_scan_ms` in seconds (`1.5 s`).
+    COMMANDS_NOT_TRACKED_SLOW = "Changes made by commands are not tracked in this project: looking through its files takes longer than {time}. Rewind and Review cover edits only.";
     BY_A_COMMAND = "by a command";
     EDITS_N = "{n} edits";
     EDITS_ONE = "1 edit";
@@ -471,6 +480,8 @@ words! { SHARED:
     REWIND_STOPS_ONE = "Stops 1 background command started after this message.";
     REWIND_STOPS_MANY = "Stops {n} background commands started after this message.";
     REWIND_CANNOT_PUT_BACK = "Cannot be put back: {file} (too large to keep, {size}).";
+    /// `{error}`: why it could not be put back.
+    REWIND_CANNOT_PUT_BACK_ERROR = "Cannot be put back: {file} ({error}).";
     REWIND_NOT_IGNORED = "Not undone: build output and other ignored files.";
     REWIND_GIT_MOVED = "A command in this range made a commit or changed the branch. Rewind puts the files back but does not change git history.";
     REWOUND_RESTORED_ONE = "restored 1 file. What it held is kept with this session.";

@@ -211,9 +211,10 @@ public enum SettingsCatalog {
         index[id]
     }
 
-    /// The rows of one section, in page order. The egui app's own rows are left out.
+    /// The rows of one section, in page order. The egui app's own rows and Windows' are
+    /// left out.
     public static func rows(in section: SettingsSection) -> [SettingRow] {
-        every.filter { $0.section == section && !$0.eguiOnly }
+        every.filter { $0.section == section && !$0.eguiOnly && !$0.windowsOnly }
     }
 
     private static let index = Dictionary(uniqueKeysWithValues: every.map { ($0.id, $0) })
@@ -481,8 +482,10 @@ public enum SettingsCatalog {
             control: .bool, store: .config("sandbox.enabled")),
         SettingRow(
             "sandbox.network", .permissions, group: "Sandbox",
-            label: "Let sandboxed commands use the network",
-            control: .bool, store: .config("sandbox.network")),
+            label: "Network for sandboxed commands",
+            detail: "Off: none. On: any address. Allowlist: only the domains chosen below, "
+                + "through LOW's proxy; a program that does not use the proxy cannot connect.",
+            control: .picker(netModes), store: .config("sandbox.network"), defaultValue: false),
         SettingRow(
             "sandbox.status", .permissions, group: "Sandbox", label: "Sandbox status",
             detail: "A change applies to sessions opened afterwards.", control: .fact,
@@ -507,6 +510,13 @@ public enum SettingsCatalog {
                 + "or written, whatever the rules say. A .env file always asks unless a rule "
                 + "names it.",
             control: .fact, store: .none),
+    ]
+
+    /// `[sandbox] network`'s three states (plan-windows-shell 2.5), as config.toml writes
+    /// them: `false`, `true` and `"allowlist"`.
+    public static let netModes: [SettingChoice] = [
+        SettingChoice(false, "Off"), SettingChoice(true, "On"),
+        SettingChoice("allowlist", "Allowlist"),
     ]
 
     /// The line above the rule cards.
@@ -632,11 +642,15 @@ public enum SettingsCatalog {
     public static let limits = "Limits"
     public static let subAgents = "Sub-agents"
     public static let review = "Review"
+    /// Advanced's groups for `[shell]` and `[rewind]` (plan-windows-shell 2.1, 2.4).
+    public static let commands = "Commands"
+    public static let rewind = "Rewind"
 
     /// The rows the terminal's settings round added for keys no app had a control for
     /// (plan-tui-settings 1.5) that the apps show too: `low_view`'s `ROWS_TERMINAL` whose
     /// `shows` is not the terminal alone, checked against `settings-terminal.json`. The
-    /// terminal's own (what plain `low` opens, its mouse, its launch) are left out.
+    /// terminal's own (what plain `low` opens, its mouse, its launch, its bell) are left out.
+    /// `shell.windows` and `shell.path` are Windows' alone: listed, never drawn on the Mac.
     public static let added: [SettingRow] = [
         SettingRow(
             "attachments.max_file_mb", .general, group: "Attached files", label: "Largest file",
@@ -744,6 +758,65 @@ public enum SettingsCatalog {
             "agents.tools", .advanced, group: subAgents, label: "Tools",
             detail: "The built-in tools a sub-agent gets.", control: .names,
             store: .config("agents.tools"), applies: .now),
+        // Permissions › Sandbox: the allowlist's domains (plan-windows-shell 2.5). The page
+        // draws the sets as a switch each (`SettingsCatalog.allowSets`).
+        SettingRow(
+            "sandbox.allow_sets", .permissions, group: "Sandbox",
+            label: "Sites commands may reach",
+            detail: "With the Allowlist: LOW's sets of domains for package registries, all off "
+                + "until you choose. Each domain covers its subdomains.",
+            control: .names, store: .config("sandbox.allow_sets")),
+        SettingRow(
+            "sandbox.allow_domains", .permissions, group: "Sandbox", label: "Other domains",
+            detail: "With the Allowlist: more domains commands may reach, such as "
+                + "internal.example.com or 10.1.2.3:8443. Each covers its subdomains; an "
+                + "address needs its own entry.",
+            control: .names, store: .config("sandbox.allow_domains")),
+        // Advanced › Commands (plan-windows-shell 2.1 and 2.3).
+        SettingRow(
+            "shell.timeout_secs", .advanced, group: commands, label: "A command's time limit",
+            detail: "How long a command may run when the model sets no limit. Anything longer "
+                + "belongs in the background.",
+            control: .number(unit: "s", range: 1...3600), store: .config("shell.timeout_secs"),
+            defaultValue: 120, applies: .now),
+        SettingRow(
+            "shell.max_timeout_secs", .advanced, group: commands,
+            label: "The longest a command may ask for",
+            detail: "The most a command may ask for, up to an hour.",
+            control: .number(unit: "s", range: 1...3600),
+            store: .config("shell.max_timeout_secs"), defaultValue: 600, applies: .now),
+        SettingRow(
+            "shell.background_max", .advanced, group: commands,
+            label: "Background commands at once",
+            detail: "The most that run at once in a session; another is refused until one "
+                + "stops.",
+            control: .number(unit: "", range: 1...64), store: .config("shell.background_max"),
+            defaultValue: 8, applies: .now),
+        SettingRow(
+            "shell.windows", .advanced, group: commands, label: "Shell on Windows",
+            detail: "Automatic takes Git Bash, then PowerShell 7, then Windows PowerShell 5.1; "
+                + "cmd only when chosen. It applies to new conversations, and to an open one "
+                + "from its next context.",
+            control: .picker([
+                SettingChoice("auto", "Automatic"), SettingChoice("git-bash", "Git Bash"),
+                SettingChoice("pwsh", "PowerShell 7"),
+                SettingChoice("powershell", "Windows PowerShell 5.1"),
+                SettingChoice("cmd", "cmd"),
+            ]),
+            store: .config("shell.windows"), defaultValue: "auto", applies: .nextContext),
+        SettingRow(
+            "shell.path", .advanced, group: commands, label: "Where the shell is",
+            detail: "Only when LOW cannot find the chosen shell: its program, such as "
+                + "C:\\Program Files\\Git\\bin\\bash.exe.",
+            control: .text(placeholder: "Found by LOW"), store: .config("shell.path"),
+            applies: .nextContext),
+        // Advanced › Rewind (plan-windows-shell 2.4); the bounds are config.toml's own.
+        SettingRow(
+            "rewind.commands", .advanced, group: rewind, label: "Rewind covers commands",
+            detail: "Rewind and Review also undo what commands change in the project. Your own "
+                + "! commands, background commands and changes outside the project are never "
+                + "tracked.",
+            control: .bool, store: .config("rewind.commands"), defaultValue: true),
         SettingRow(
             "app.editor", .advanced, group: review, label: "Open files with",
             detail: "The command the Review tab runs to open a file at a line: code -g "

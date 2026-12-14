@@ -12,8 +12,8 @@ use egui::{Align, Key, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_view::app::UiAction;
 use low_view::app::permissions::PermissionsAction;
 use low_view::app::settings::{
-    AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SettingsAction,
-    row_by_id,
+    ALLOW_SETS, AUTO_MODE_NOTE, Draft, MODES, Os, PROTECTED, RULE_PLACEHOLDER, RULES_HELP,
+    SettingsAction, row_by_id, sets_with,
 };
 use low_view::words;
 
@@ -141,6 +141,10 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         Card::separator(ui);
         table_row(ui, p, row_by_id("sandbox.network").expect("a row"));
         Card::separator(ui);
+        allow_sets(ui, p);
+        Card::separator(ui);
+        table_row(ui, p, super::row("sandbox.allow_domains"));
+        Card::separator(ui);
         lit(ui, p.lit("sandbox.status"), |ui| {
             let line = sandbox_line(p.s.facts.sandbox.as_ref());
             SettingsRow::new("Sandbox status").show(ui, |ui| {
@@ -155,12 +159,16 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
                     p.send(SettingsAction::CheckSandbox);
                 }
             });
-            // The status as its own line, so a screen reader reads it too.
-            ui.horizontal(|ui| {
-                ui.add_space(t.space.sp12);
-                let w = ui.available_width() - t.space.sp12;
-                super::text(ui, &line, Type::Small, look(ui).colors().text_muted, w);
-            });
+            // The status as its own line, so a screen reader reads it too; then the
+            // allowlist, the readers and, on Windows, that there is no sandbox.
+            let lines = std::iter::once(line).chain(p.s.sandbox_lines(Os::current()));
+            for line in lines {
+                ui.horizontal(|ui| {
+                    ui.add_space(t.space.sp12);
+                    let w = ui.available_width() - t.space.sp12;
+                    super::text(ui, &line, Type::Small, look(ui).colors().text_muted, w);
+                });
+            }
             ui.add_space(t.space.sp8);
             let probes = probe_lines(p.s.facts.sandbox.as_ref());
             if !probes.is_empty() {
@@ -188,6 +196,8 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         &[
             row_by_id("sandbox.enabled").expect("a row"),
             row_by_id("sandbox.network").expect("a row"),
+            super::row("sandbox.allow_sets"),
+            super::row("sandbox.allow_domains"),
         ],
     );
     gap(ui);
@@ -231,6 +241,32 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
                 ui.available_width(),
             );
         });
+    });
+}
+
+/// The allowlist's sets (`[sandbox] allow_sets`, plan-windows-shell 2.5): the row's
+/// label and detail, then a switch a set with its domains (and GitHub's note). The list is
+/// written whole, in the sets' order.
+fn allow_sets(ui: &mut Ui, p: &mut Page) {
+    let row = super::row("sandbox.allow_sets");
+    lit(ui, p.lit(row.id), |ui| {
+        let mut r = SettingsRow::new(row.label);
+        if let Some(d) = row.detail {
+            r = r.description(d);
+        }
+        r.show(ui, |_| ());
+        for set in ALLOW_SETS {
+            let mut on = p.s.set_is_on(set.name);
+            let line = set.line();
+            let changed = SettingsRow::new(set.label)
+                .description(line.as_str())
+                .toggle(ui, &mut on)
+                .changed();
+            if changed {
+                let list = sets_with(&p.s.list("sandbox.allow_sets"), set.name, on);
+                p.set("sandbox.allow_sets", serde_json::Value::from(list));
+            }
+        }
     });
 }
 

@@ -20,7 +20,11 @@ struct ReviewFileHeader: View {
         -> A11yDescriptor
     {
         A11yDescriptor(
-            .group, file.path, value: ReviewIndexRow.descriptor(model, file).value)
+            .group, file.path,
+            value: [
+                ReviewIndexRow.descriptor(model, file).value, ReviewWords.unkeptLine(file.unkept),
+            ]
+            .compactMap { $0 }.joined(separator: ". "))
     }
 
     /// The inline revert's word from 480: "Revert…", "Delete…", "Restore…".
@@ -32,7 +36,7 @@ struct ReviewFileHeader: View {
         let cls = ReviewWidth.of(Double(width))
         let folded = model.folded.contains(file.path)
         let (name, folder) = ReviewWords.indexRow(file.path)
-        let kind = FileKind.of(file)
+        let words = ReviewWords.kindWords(file)
         let n = model.hunkCount(file) ?? 0
         let kept = model.keptCount(file.path)
         HStack(spacing: Tokens.Space.sp6) {
@@ -62,11 +66,12 @@ struct ReviewFileHeader: View {
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
-                if cls.folders, !kind.word.isEmpty {
-                    Text(kind.word)
+                if cls.folders, !words.isEmpty {
+                    Text(words)
                         .lowFont(.micro)
                         .foregroundStyle(look.color(.textMuted))
                         .fixedSize()
+                        .help(ReviewWords.unkeptLine(file.unkept) ?? "")
                 }
             }
             .layoutPriority(1)
@@ -97,7 +102,8 @@ struct ReviewFileHeader: View {
                 ) { model.toggleKeepFile(file.path) }
                 .disabled(!model.connected)
                 .help(model.connected ? "\(A11y.keepFile) (\u{21e7}A)" : ReviewWords.disconnected)
-                if !model.queuedReverts.contains(file.path) {
+                // A file too large to keep has no revert (plan-windows-shell 2.4).
+                if !model.queuedReverts.contains(file.path), ReviewWords.canRevert(file) {
                     LowButton(ReviewFileHeader.revertWord(file), variant: .ghost, size: .small) {
                         onRevert()
                     }
@@ -167,6 +173,8 @@ struct ReviewMessageRow: View {
     var iconRole: ColorRole = .textMuted
     var action: (String, () -> Void)?
     var details: String?
+    /// The text wraps rather than ending at one line (a file too large to keep).
+    var wraps = false
     @State private var detailsShown = false
     @Environment(\.look) private var look
 
@@ -179,7 +187,8 @@ struct ReviewMessageRow: View {
                 Text(text)
                     .lowFont(.small)
                     .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
+                    .lineLimit(wraps ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: wraps)
                 if let action {
                     LowButton(action.0, variant: .ghost, size: .small, action: action.1)
                 }

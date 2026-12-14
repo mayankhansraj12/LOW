@@ -324,6 +324,12 @@ impl Screen {
         self.term.env = env;
     }
 
+    /// The system the rows are for (this one by default): the shell's rows show on
+    /// Windows only. Tests fix it, so a frame is the same on every system.
+    pub fn set_os(&mut self, os: low_view::app::settings::Os) {
+        self.term.os = os;
+    }
+
     /// The folder `low` runs in, for its memory files (the current directory by default).
     pub fn set_cwd(&mut self, cwd: Option<PathBuf>) {
         self.term.cwd = cwd;

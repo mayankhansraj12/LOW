@@ -16,8 +16,8 @@ use low_app::ui::theme::{self, Look};
 use low_types::{AccountInfo, AppEvent, JobEvent, JobId, SignInState};
 use low_view::Palette;
 use low_view::app::settings::{
-    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, Section, SettingsAction,
-    SettingsEffect, SettingsJob, SettingsOutcome, Store, app_rows,
+    AccountRow, Facts, KeyChecked, KeyFrom, KeyRow, Loaded, Os, Section, SettingsAction,
+    SettingsEffect, SettingsJob, SettingsOutcome, Store, app_rows, shown_on,
 };
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, Step, UiAction};
 use low_view::keymap::{Action, Chord, Keymap, Platform};
@@ -328,7 +328,7 @@ fn send_label() -> &'static str {
 fn every_row_writes_its_key_and_value() {
     use Do::*;
     let c = |k: &str, v: Value| Write::Config(k.to_string(), v);
-    let cases: Vec<(Section, &str, Vec<Do>, Write)> = vec![
+    let mut cases: Vec<(Section, &str, Vec<Do>, Write)> = vec![
         (
             Section::General,
             "app.default_view",
@@ -650,8 +650,21 @@ fn every_row_writes_its_key_and_value() {
         (
             Section::Permissions,
             "sandbox.network",
-            vec![Toggle("Let sandboxed commands use the network")],
-            c("sandbox.network", json!(true)),
+            vec![Pick("Network for sandboxed commands", "Allowlist")],
+            c("sandbox.network", json!("allowlist")),
+        ),
+        // The allowlist's lists (plan-windows-shell 2.5): a switch a set, a list of domains.
+        (
+            Section::Permissions,
+            "sandbox.allow_sets",
+            vec![Toggle("GitHub")],
+            c("sandbox.allow_sets", json!(["github"])),
+        ),
+        (
+            Section::Permissions,
+            "sandbox.allow_domains",
+            vec![Add("New entry for Other domains", "internal.example.com")],
+            c("sandbox.allow_domains", json!(["internal.example.com"])),
         ),
         (
             Section::Advanced,
@@ -802,8 +815,51 @@ fn every_row_writes_its_key_and_value() {
             vec![Add("Open files with", "code -g {path}:{line}")],
             c("app.editor", json!("code -g {path}:{line}")),
         ),
+        // A command's limits and rewind of commands (plan-windows-shell 2.3, 2.4).
+        (
+            Section::Advanced,
+            "shell.timeout_secs",
+            vec![Number("A command's time limit", "300")],
+            c("shell.timeout_secs", json!(300)),
+        ),
+        (
+            Section::Advanced,
+            "shell.max_timeout_secs",
+            vec![Number("The longest a command may ask for", "1200")],
+            c("shell.max_timeout_secs", json!(1200)),
+        ),
+        (
+            Section::Advanced,
+            "shell.background_max",
+            vec![Number("Background commands at once", "4")],
+            c("shell.background_max", json!(4)),
+        ),
+        (
+            Section::Advanced,
+            "rewind.commands",
+            vec![Toggle("Rewind covers commands")],
+            c("rewind.commands", json!(false)),
+        ),
     ];
+    // The shell itself is drawn on Windows only (plan-windows-shell 2.1).
+    if cfg!(windows) {
+        cases.extend([
+            (
+                Section::Advanced,
+                "shell.windows",
+                vec![Pick("Shell on Windows", "PowerShell 7")],
+                c("shell.windows", json!("pwsh")),
+            ),
+            (
+                Section::Advanced,
+                "shell.path",
+                vec![Add("Where the shell is", r"C:\Git\bin\bash.exe")],
+                c("shell.path", json!(r"C:\Git\bin\bash.exe")),
+            ),
+        ]);
+    }
     let stored: BTreeSet<&str> = app_rows()
+        .filter(|r| shown_on(r, Os::current()))
         .filter(|r| {
             matches!(
                 r.store,
@@ -873,9 +929,9 @@ fn an_invalid_rule_shows_the_parsers_message() {
         .type_text("*)");
     h.run();
     assert!(h.query_by_label(message).is_none());
-    // The card's own "Add" (Allow's is the first).
+    // The card's own "Add" (the sandbox's other domains have the first; Allow's is next).
     h.query_all_by_role_and_label(Role::Button, "Add")
-        .next()
+        .nth(1)
         .expect("an Add button")
         .click();
     h.run();

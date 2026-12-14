@@ -68,6 +68,9 @@ mod terminal_a {
                        "turn_timeout_secs": 600, "turn_max_cost_usd": 2,
                        "tools": ["read", "grep"]},
             "skills": {"disabled": ["sql-style"]},
+            "shell": {"windows": "pwsh", "path": "C:/Git/bin/bash.exe", "timeout_secs": 300,
+                      "max_timeout_secs": 1200, "background_max": 4},
+            "rewind": {"commands": false},
         })
     }
 
@@ -144,9 +147,11 @@ mod terminal_a {
         }
     }
 
+    /// The page as Windows has it, so the shell's rows are on Advanced on every system.
     fn state(page: Page) -> TerminalState {
         TerminalState {
             page,
+            os: settings::Os::Windows,
             ..TerminalState::default()
         }
     }

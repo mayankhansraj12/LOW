@@ -263,10 +263,17 @@ fn unsupported(e: &io::Error) -> bool {
     }
     #[cfg(unix)]
     {
-        matches!(
-            e.raw_os_error(),
-            Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EXDEV | libc::EINVAL | libc::ENOTTY)
-        )
+        // On Linux `ENOTSUP` and `EOPNOTSUPP` are one number; on macOS two.
+        e.raw_os_error().is_some_and(|c| {
+            [
+                libc::ENOTSUP,
+                libc::EOPNOTSUPP,
+                libc::EXDEV,
+                libc::EINVAL,
+                libc::ENOTTY,
+            ]
+            .contains(&c)
+        })
     }
     #[cfg(not(unix))]
     false

@@ -1,0 +1,24 @@
+ Agents · Run the dev server                       2 background commands running
+────────────────────────────────────────────────────────────────────────────────
+ ▾ Background commands · 2 running
+▌├─● Start the dev server · npm run dev           running · 3:12 · 42 lines · b1
+ ├─● cargo watch -x check                           running · 0:07 · 1 line · b2
+ └─✓ npm test                                               exited 0 · 1:12 · b3
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ ● Start the dev server                                running · 3:12 · 42 lines
+   npm run dev
+   Output 42 lines · 3.1 KB
+   Log /work/web/.low/spill/b1.txt
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ ↑↓ move  s stop  o output  c chat  y command  l log path  Esc back

@@ -107,6 +107,11 @@ pub fn open_of(
     if !output {
         return Open::Closed;
     }
+    // The start card of a background command (plan-windows-shell 2.3): "Started in the
+    // background · b1", with Show output.
+    if cell.process.is_some() {
+        return Open::Full;
+    }
     if steps == ToolSteps::Open {
         return Open::Full;
     }
@@ -158,6 +163,17 @@ pub enum Foot {
     Partial { lines: usize, shown: usize },
     /// The output was cut to save context; the whole of it is in a file.
     Capped(String),
+    /// The call started a background command (plan-windows-shell 2.3): "Started in the
+    /// background · b1", and "Show output", which shows it in the Agents tab.
+    Started { id: String, call: String },
+    /// A `bash` call running in the foreground: "Keep running in the background"
+    /// (`Op::BackgroundCall`), offered once its session's status line names the call as
+    /// its own ([`mark_foreground`]; a sub-agent's call, in its sheet, is not). `partial`:
+    /// only the last lines show, as [`Foot::Partial`] says, which it says otherwise.
+    KeepRunning {
+        call: String,
+        partial: Option<(usize, usize)>,
+    },
 }
 
 /// A tool cell laid out.
@@ -175,6 +191,9 @@ pub struct ToolLayout {
     pub output: bool,
     /// A web search opened: its results, drawn as links, and how high their list is.
     pub results: Option<(Vec<low_types::WebSource>, f32)>,
+    /// The call started a background command: the row's details say so ("started · b1",
+    /// "background · b2") in place of the result's.
+    pub tag: Option<String>,
 }
 
 /// The output of an `edit` or `write`: a unified diff.
@@ -210,6 +229,7 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
         height: row,
         output,
         results: None,
+        tag: low_view::procs::cell_tag(cell),
     };
     // A web search: "Searched the web · query · 5 results", which opens to its results;
     // while the provider runs it, "Searching the web · query…" ("Opening docs.rs…").
@@ -255,6 +275,21 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
             .and_then(|s| s.spilled.clone())
             .map(Foot::Capped)
     });
+    // A background command's start card, and a running `bash` call that can go there.
+    let foot = match (&cell.process, &cell.call) {
+        (Some(id), Some(call)) if foot.is_none() => Some(Foot::Started {
+            id: id.clone(),
+            call: call.clone(),
+        }),
+        (None, Some(call)) if low_view::procs::can_background(cell) => Some(Foot::KeepRunning {
+            call: call.clone(),
+            partial: match foot {
+                Some(Foot::Partial { lines, shown }) => Some((lines, shown)),
+                _ => None,
+            },
+        }),
+        _ => foot,
+    };
     if matches!(verb, "edit" | "write") && is_diff(text) {
         let unified = unified_of(text).to_string();
         // The card's diff wraps inside it (D2-20), so its height is the width's.
@@ -615,6 +650,20 @@ pub fn paint(
     let look = theme::look(ui);
     let t = look.tokens();
     let c = look.colors();
+    // A call that started a background command says so in place of its result's details.
+    let (tagged, said);
+    let facts = match &l.tag {
+        Some(tag) => {
+            said = format!("{}, {tag}", state_word(facts.glyph));
+            tagged = RowFacts {
+                details: tag,
+                value: &said,
+                ..*facts
+            };
+            &tagged
+        }
+        None => facts,
+    };
     if !l.open.is_open() {
         return row_paint(ui, rect, facts, false, id.with("row")).then_some(CardOutcome::Toggle);
     }
@@ -726,22 +775,49 @@ fn foot_paint(ui: &mut Ui, r: Rect, foot: &Foot, id: Id) -> Option<CardOutcome> 
             format!("Capped to save context. Full output: {path}"),
             "Copy path",
         ),
+        Foot::Started { id, .. } => (
+            low_view::procs::card_words(id),
+            low_view::words::SHOW_OUTPUT,
+        ),
+        Foot::KeepRunning { call, partial } => {
+            let said = partial.map(|(lines, shown)| {
+                format!(
+                    "{} lines · the last {} shown",
+                    low_view::format::count(lines as u64),
+                    shown
+                )
+            });
+            match (foreground(ui.ctx(), call), said) {
+                (true, said) => (
+                    said.unwrap_or_default(),
+                    low_view::words::KEEP_RUNNING_IN_BACKGROUND,
+                ),
+                (false, Some(said)) => (said, "Show all"),
+                (false, None) => return None,
+            }
+        }
     };
     let b = Button::new(button).ghost().small();
     let bw = b.width(ui);
     let x = r.left() + BODY_LEFT;
     let g = look.layout(
         ui.ctx(),
-        text,
+        text.clone(),
         Type::Small,
         c.text_muted,
         Fit::Truncate((r.right() - x - bw - t.space.sp8 - HEADER_PAD_RIGHT).max(0.0)),
     );
-    ui.painter().galley(
-        pos2(x, r.center().y - g.size().y / 2.0),
-        g.clone(),
-        c.text_muted,
-    );
+    let at = pos2(x, r.center().y - g.size().y / 2.0);
+    ui.painter().galley(at, g.clone(), c.text_muted);
+    // A background command's line is read, as its button names only what it does.
+    if let Foot::Started { .. } = foot {
+        let said = ui.interact(
+            Rect::from_min_size(at, g.size()),
+            id.with("said"),
+            Sense::hover(),
+        );
+        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+    }
     let br = Rect::from_min_size(
         pos2(
             (x + g.size().x + t.space.sp8).min(r.right() - HEADER_PAD_RIGHT - bw),
@@ -749,14 +825,84 @@ fn foot_paint(ui: &mut Ui, r: Rect, foot: &Foot, id: Id) -> Option<CardOutcome> 
         ),
         vec2(bw, 24.0),
     );
-    let _ = id;
     if ui.place(br, b).clicked() {
-        return Some(match foot {
-            Foot::Partial { .. } => CardOutcome::ShowAll,
-            Foot::Capped(p) => CardOutcome::CopyPath(p.clone()),
-        });
+        return match foot {
+            Foot::Partial { .. } => Some(CardOutcome::ShowAll),
+            Foot::Capped(p) => Some(CardOutcome::CopyPath(p.clone())),
+            Foot::Started { call, .. } => {
+                ask(ui.ctx(), OUTPUT_ASKS, call);
+                None
+            }
+            Foot::KeepRunning { call, .. } if foreground(ui.ctx(), call) => {
+                ask(ui.ctx(), BACKGROUND_ASKS, call);
+                None
+            }
+            Foot::KeepRunning { .. } => Some(CardOutcome::ShowAll),
+        };
     }
     None
+}
+
+// ---------------------------------------------------------------------------------------
+// Background commands (plan-windows-shell 2.3)
+
+/// The calls whose background command the user asked to see ("Show output" on its start
+/// card): the Agents tab selects it and shows its output.
+pub const OUTPUT_ASKS: &str = "low-proc-output-asks";
+/// The running `bash` calls the user asked to keep running in the background: the
+/// session's status line sends `Op::BackgroundCall` for its own.
+pub const BACKGROUND_ASKS: &str = "low-proc-background-asks";
+
+/// The running foreground `bash` calls of each session on screen, by session, as its
+/// status line last saw them.
+const FOREGROUND: &str = "low-proc-foreground";
+
+/// The session `session`'s running foreground `bash` calls: their cards offer "Keep
+/// running in the background". Each status line says its own, every frame.
+pub fn mark_foreground(ctx: &Context, session: &str, calls: Vec<String>) {
+    type Calls = std::collections::BTreeMap<String, Vec<String>>;
+    ctx.data_mut(|d| {
+        let all = d.get_temp_mut_or_default::<Calls>(Id::unique(FOREGROUND));
+        if calls.is_empty() {
+            all.remove(session);
+        } else if all.get(session) != Some(&calls) {
+            all.insert(session.to_string(), calls);
+        }
+    });
+}
+
+/// `call` runs in the foreground in a session on screen.
+fn foreground(ctx: &Context, call: &str) -> bool {
+    type Calls = std::collections::BTreeMap<String, Vec<String>>;
+    ctx.data(|d| {
+        d.get_temp::<Calls>(Id::unique(FOREGROUND))
+            .is_some_and(|all| all.values().any(|v| v.iter().any(|c| c == call)))
+    })
+}
+
+/// Ask, for the call `call`, what `list` stands for. The call ids are unique, so the
+/// session that has the call takes it ([`take_asks`]).
+pub fn ask(ctx: &Context, list: &str, call: &str) {
+    ctx.data_mut(|d| {
+        let asks = d.get_temp_mut_or_default::<Vec<String>>(Id::unique(list));
+        if !asks.iter().any(|c| c == call) {
+            asks.push(call.to_string());
+        }
+    });
+    ctx.request_repaint();
+}
+
+/// Take the asks of `list` that `mine` says are this session's; the rest stay.
+pub fn take_asks(ctx: &Context, list: &str, mine: impl Fn(&str) -> bool) -> Vec<String> {
+    ctx.data_mut(|d| {
+        let asks = d.get_temp_mut_or_default::<Vec<String>>(Id::unique(list));
+        if asks.is_empty() {
+            return Vec::new();
+        }
+        let (taken, kept): (Vec<String>, Vec<String>) = asks.drain(..).partition(|c| mine(c));
+        *asks = kept;
+        taken
+    })
 }
 
 // ---------------------------------------------------------------------------------------

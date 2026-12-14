@@ -1861,10 +1861,15 @@ impl Engine {
         // Background commands end with their session (the table tells their nodes).
         let stopped = self.procs.stop_all(low_types::ProcessStop::Closed).len();
         if stopped > 0 {
-            let s = if stopped == 1 { "" } else { "s" };
             self.notice(
                 Level::Info,
-                format!("Stopped {stopped} background command{s}."),
+                match stopped {
+                    1 => low_view::words::STOPPED_BG_ONE.to_string(),
+                    n => low_view::words::fill(
+                        low_view::words::STOPPED_BG_MANY,
+                        &[("n", &n.to_string())],
+                    ),
+                },
             );
         }
         // The log and the lock go before the ops channel closes with `self`: whoever waits
@@ -2432,6 +2437,16 @@ impl Engine {
         }
         self.shell = Arc::new(shell);
         self.perms.dialect = self.shell.dialect();
+        // The new epoch's environment note names it; the log says so too, so a resume
+        // does not tell the model again.
+        let at = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string();
+        self.log(crate::session::Record::Resume {
+            at,
+            model: self.cfg.model_ref.to_string(),
+            shell: Some(self.shell.name().to_string()),
+        });
         true
     }
 
@@ -6685,7 +6700,7 @@ impl Engine {
         cx: &ToolCx,
         cancel: &CancellationToken,
     ) -> Permit {
-        let (risk, rules, tool_scope, why) = match self.perms.check(tool, &call.input) {
+        let (mut risk, rules, tool_scope, why) = match self.perms.check(tool, &call.input) {
             Verdict::Allow => {
                 return Permit::Allow {
                     by_mode: self.perms.allowed_by_mode(tool, &call.input),
@@ -6701,6 +6716,12 @@ impl Engine {
         };
         if self.cfg.headless {
             return Permit::NoUser { rules, why };
+        }
+        // A background command's card says how long it goes on (plan-windows-shell 2.3).
+        if tool.name() == "bash"
+            && call.input.get("background").and_then(Value::as_bool) == Some(true)
+        {
+            risk.push(low_view::words::BG_APPROVAL_LINE.to_string());
         }
         let id = self.request_id();
         let (preview_kind, preview) = match tool.preview(&call.input, cx) {
