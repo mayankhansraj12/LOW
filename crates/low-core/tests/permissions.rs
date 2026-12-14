@@ -760,6 +760,14 @@ fn paths_for(dir: &Path) -> Paths {
     )
 }
 
+/// The session's shell reads commands as sh does (bash, sh, Git Bash). The engine tests
+/// below write sh's commands and expect sh's words; a session in cmd or PowerShell reads
+/// them in its own dialect (`classify_tables.rs` and `permissions_windows.rs` cover those).
+fn posix_shell() -> bool {
+    low_core::shell::ShellSpec::resolve(&Config::default().shell).dialect()
+        == low_core::permissions::Dialect::Posix
+}
+
 fn config(provider: Arc<MockProvider>, dir: &Path, mode: PermissionMode) -> EngineConfig {
     EngineConfig {
         profile: Default::default(),
@@ -978,6 +986,9 @@ async fn a_compound_command_is_allowed_after_one_grant() {
 
 #[tokio::test]
 async fn a_heredoc_command_asks_once() {
+    if !posix_shell() {
+        return;
+    }
     let dir = tmp("g3");
     let script = |id: &str, n: u32| {
         MockReply::tool(
@@ -1051,6 +1062,9 @@ async fn allow_everything_without_its_confirmation_changes_nothing() {
 
 #[tokio::test]
 async fn allow_everything_marks_its_rows_and_counts_them_at_the_end_of_the_turn() {
+    if !posix_shell() {
+        return;
+    }
     let dir = tmp("allow-all");
     let mock = Arc::new(MockProvider::new([
         calls(&[
@@ -1110,6 +1124,9 @@ async fn allow_everything_marks_its_rows_and_counts_them_at_the_end_of_the_turn(
 
 #[tokio::test]
 async fn allow_everything_still_asks_for_what_cannot_be_undone() {
+    if !posix_shell() {
+        return;
+    }
     let dir = tmp("allow-all-ask");
     let mock = Arc::new(MockProvider::new([
         MockReply::tool("c1", "bash", json!({"command": "shutdown -h now"})),
@@ -1220,6 +1237,10 @@ async fn a_headless_run_needs_the_flag_and_cannot_answer_what_still_asks() {
     let mut ec =
         low_core::wiring::engine_config(&flagged, &cfg, &paths, &mock_target(), None).unwrap();
     assert_eq!(ec.mode, PermissionMode::AllowAll);
+    // `reboot` is sh's word for it.
+    if !posix_shell() {
+        return;
+    }
     // With the flag, the run goes on; what still asks is refused with the reason.
     let mock = Arc::new(MockProvider::new([
         calls(&[

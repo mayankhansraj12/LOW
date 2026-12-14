@@ -12,6 +12,12 @@
 //!
 //! Whether user namespaces work is the probe battery's first probe, run with these very
 //! arguments; the sysctls below only shape the remedy.
+//!
+//! With `network = "allowlist"` the network namespace stays empty (no `--share-net`), as
+//! with the network off: bubblewrap brings up its loopback, and `low-core` starts LOW
+//! itself first, as a relay that listens on `127.0.0.1:<port>` in the namespace and
+//! forwards to the proxy's Unix socket, which `--ro-bind / /` (or a root's bind) makes
+//! visible. The arguments here are the same as for the network off.
 
 use crate::Policy;
 use std::ffi::OsString;
@@ -197,6 +203,15 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("--share-net"));
+    }
+
+    #[test]
+    fn the_allowlist_keeps_the_network_namespace_empty() {
+        let mut p = policy(false);
+        p.net = low_types::NetMode::Allowlist;
+        let allow = strs(&args(&p, false, &exists));
+        assert_eq!(allow, strs(&args(&policy(false), false, &exists)));
+        assert!(!allow.iter().any(|a| a == "--share-net"));
     }
 
     #[test]

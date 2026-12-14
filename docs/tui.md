@@ -400,6 +400,31 @@ LOW asks only for button presses and the wheel (`CSI ?1000h`) in SGR coordinates
 (`CSI ?1006h`), not for every pointer move, so an idle terminal stays idle. It turns them
 off again when it quits, and when it stops with an error.
 
+## The bell
+
+LOW rings the terminal when a turn that took over 5 seconds ends, or when an approval or a
+question waits for you, so you hear it from another window. `[ui] bell` in `config.toml`
+says how (Settings › General › "Ring when a turn ends or waits"):
+
+| `[ui] bell` | |
+|---|---|
+| `unfocused` (default) | The terminal's bell (BEL), only while the terminal is not in front. |
+| `always` | The bell, in front or not. |
+| `notify` | A desktop notification through the terminal instead: OSC 9 (iTerm2, Windows Terminal, WezTerm, Ghostty, kitty), or OSC 777 where `TERM` is foot or rxvt or `VTE_VERSION` is set (GNOME Terminal and other VTE terminals). It says the session's title and what waits ("Needs approval · bash cargo test", "Finished"). Not while the terminal is in front. |
+| `off` | Never. |
+
+- For `unfocused` and `notify` LOW asks the terminal to report focus (`CSI ?1004h`) and
+  turns that off when it quits or stops with an error. A terminal that never reports focus
+  counts as in front: `unfocused` then never rings, so nothing rings unasked, and `notify`
+  notifies every time, since you chose it.
+- An interrupted turn (Esc, Ctrl+C) is silent. Several requests at once (sub-agents
+  asking together) ring once.
+- Inside tmux the bell goes through as tmux's own; a notification goes through tmux's
+  passthrough, which needs `set -g allow-passthrough on`.
+- The bell is written to the terminal, never drawn: the app's terminal view, which shows
+  the same interface, never gets it (the app has its own notifications).
+- A change in Settings applies when Settings closes.
+
 ## Waiting messages, handles and forks
 
 - A message sent while a turn runs waits; the line above the message box shows the oldest

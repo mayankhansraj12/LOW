@@ -138,6 +138,24 @@ public struct AgentAttachParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `session.process_output`: some of a background command's output.
+public struct ProcessOutputQuery: Codable, Hashable, Sendable {
+    public var id: SessionID
+    /// The command's id (`b1`).
+    public var proc: String
+    /// Read the bytes before this offset of its log; `nil`: up to the end.
+    public var before: Int?
+    /// At most this many bytes, up to 64 KB (also when `nil`).
+    public var limit: Int?
+
+    public init(id: SessionID, proc: String, before: Int? = nil, limit: Int? = nil) {
+        self.id = id
+        self.proc = proc
+        self.before = before
+        self.limit = limit
+    }
+}
+
 /// `session.visible`: whether an attached session is shown or parked.
 public struct SessionVisibleParams: Codable, Hashable, Sendable {
     public var id: SessionID

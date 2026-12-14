@@ -11,7 +11,8 @@ system's sandbox. A sandboxed command can write only to:
 Inside those folders it still cannot write `.low/`, `.git/hooks`, `.git/config`, or the
 session's `snapshots/` and `agents/`. It cannot read `~/.ssh`, `~/.aws`, `~/.gnupg`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains` or `~/.netrc`. It has
-no network unless you turn the network on. (On Linux's Landlock path some of this does not
+no network unless you turn the network on, or allow some domains through LOW's proxy
+([the allowlist](#the-network-allowlist)). (On Linux's Landlock path some of this does not
 hold; [below](#linux-bubblewrap-then-landlock).)
 
 A project's own `.low/settings.toml` `add_dirs` let LOW's edit tools write there, but they
@@ -19,13 +20,15 @@ never widen the sandbox.
 
 LOW itself is not sandboxed, and neither are `fetch`, MCP servers or hooks, so they still
 go through permission rules and trust ([permissions.md](permissions.md),
-[trust.md](trust.md)). The readers of attached files are sandboxed on macOS whatever
-`[sandbox]` says ([below](#the-reader-child)).
+[trust.md](trust.md)). The readers of attached files are sandboxed on macOS and Linux
+whatever `[sandbox]` says ([below](#the-reader-child)).
 
 ```toml
 [sandbox]            # config.toml only
 enabled = false
-network = false      # let sandboxed commands use the network
+network = false      # true: sandboxed commands use the network; "allowlist": only the domains allowed
+allow_sets = []      # with "allowlist": LOW's named sets ("rust", "npm", …)
+allow_domains = []   # with "allowlist": "internal.example.com", "10.1.2.3:8443"
 ```
 
 Settings › Permissions › Sandbox has the same two switches, the status, "Check again", and
@@ -60,6 +63,7 @@ results from outside as well:
 | `read_denied` | a planted secret on the deny list, and `~/.ssh`, cannot be read (not Landlock) |
 | `protected_refused` | writing `.low/`, `.git/hooks`, `.git/config` fails, and `.git` cannot be renamed (not Landlock) |
 | `network_refused` (or `network_allowed`) | TCP and UDP to LOW's own listeners on 127.0.0.1 |
+| `allowlist_reached`, `allowlist_refused` (allowlist) | through a proxy of the check's own, a name it maps to its listener on 127.0.0.1 arrives, and another gets 403 |
 | `child_inherits` | a grandchild's write outside fails |
 | `escape_refused` (Linux) | a new user and mount namespace and a remount do not help |
 | `kill_works` | the process-group kill `bash` uses stops a grandchild |
@@ -91,6 +95,82 @@ Each state of the sandbox affects `bash`, `!` and auto mode:
 If the wrapper itself fails at run time (it does not start, or prints its own error), that
 call fails and is never run again unsandboxed. LOW also deletes the cache and treats the
 sandbox as failed until a check passes.
+
+## The network allowlist
+
+With `network = "allowlist"` sandboxed commands reach the network only through a proxy
+inside LOW, and only the domains you allow:
+
+```toml
+[sandbox]
+enabled = true
+network = "allowlist"
+allow_sets = ["rust", "npm"]
+allow_domains = ["internal.example.com", "10.1.2.3:8443"]
+```
+
+- **What an entry covers.** A domain and its subdomains (`example.com` covers
+  `api.example.com`; `*.example.com` means the same), on ports 80 and 443 unless the entry
+  names a port. An address covers only itself, and needs its own entry.
+- **The sets**, all off until you choose them (Settings › Permissions › Sandbox):
+
+  | Set | Domains |
+  |---|---|
+  | `rust` | crates.io, static.crates.io, index.crates.io, static.rust-lang.org |
+  | `npm` | registry.npmjs.org |
+  | `python` | pypi.org, files.pythonhosted.org |
+  | `go` | proxy.golang.org, sum.golang.org |
+  | `maven` | repo.maven.apache.org, repo1.maven.org |
+  | `rubygems` | rubygems.org |
+  | `nuget` | api.nuget.org, globalcdn.nuget.org |
+  | `github` | github.com, githubusercontent.com. GitHub can also receive data. |
+
+- **Decided by name.** The proxy does not decrypt anything. After a name is allowed the
+  proxy looks it up itself and refuses an address on this computer or its network
+  (loopback, private, link-local): a domain cannot be pointed at them. To reach such an
+  address, allow the address itself. A tunnel to port 443 must start with a TLS hello
+  that names the same host.
+- **A limit.** A server that hosts many sites (a CDN) can pass data to any of them: the
+  allowlist decides which names a command connects to, not what the server does next.
+
+**A new domain.** While a command you are watching runs, the proxy holds the connection
+for up to 30 seconds and LOW asks on the approval card: "Let sandboxed commands reach
+registry.npmjs.org?", with Allow once (this command), For this session, and Deny. "For
+this session" is kept in the session's log, so a resumed session allows it again; to
+always allow it, add it in Settings › Permissions › Sandbox. With no one to ask (headless,
+a sub-agent, a background command) or no answer in time, the connection is refused (HTTP
+403 with `X-LOW-Blocked`), and the command's result ends:
+
+> [sandbox] The allowlist blocked: registry.npmjs.org, objects.githubusercontent.com.
+
+**How tools find the proxy.** Sandboxed commands get `HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY` (`socks5h://`, so the proxy looks names up), in upper and lower case, an
+empty `NO_PROXY`, `NODE_USE_ENV_PROXY=1`, and Java's proxy properties in
+`JAVA_TOOL_OPTIONS`. curl, git over HTTPS, cargo, pip, npm and Go use them. **A program
+that ignores them fails to connect**, and so does git over SSH: the sandbox, not the
+proxy, refuses it, and the result ends:
+
+> [sandbox] This command tried to reach the network directly. In allowlist mode only
+> programs that use the proxy get through.
+
+**How each sandbox holds commands to the proxy.**
+
+- **Seatbelt** (macOS): the profile allows an outgoing connection only to
+  `localhost:<port>`, the proxy's port, plus the certificate-check services. It allows no
+  name service, so only the proxy looks names up; UDP and every other port are refused.
+- **bubblewrap** (Linux): the network namespace stays empty. LOW starts itself first in
+  the sandbox as a small relay that listens on `127.0.0.1:<port>` inside the namespace and
+  forwards to the proxy's Unix socket (in LOW's cache folder), then runs the command.
+- **Landlock** (Linux) cannot hold it, since its network rules allow a port on any
+  address. The check fails with "The allowlist needs bubblewrap." and commands are
+  refused.
+- **Windows**: "The allowlist is not available on Windows yet: this sandbox cannot hold
+  commands to the proxy."
+
+**What it costs.** The proxy starts with the session's first sandboxed command, not
+before, as a listener on `127.0.0.1` in LOW's own runtime: no thread of its own, and
+nothing wakes while it waits. It stops with the session. LOW's own `fetch` runs outside
+the sandbox and does not use it.
 
 ## Auto mode
 
@@ -177,7 +257,8 @@ Known limits on macOS:
 - the whole system is mounted read-only;
 - the roots are bound writable, and the protected paths read-only inside them;
 - secret folders are hidden behind empty tmpfs mounts, and `~/.netrc` behind `/dev/null`;
-- the network is a new, empty namespace unless it is on;
+- the network is a new, empty namespace unless it is on (in allowlist mode with LOW's
+  relay to the proxy inside it);
 - `--die-with-parent --new-session` are always set, and `--disable-userns` when this
   bubblewrap has it.
 
@@ -244,9 +325,37 @@ As for commands, every path is a canonical `-D` parameter and the profile is pas
 inline. LOW checks the profile once a process by running `/usr/bin/true` under it; when
 that fails (no `sandbox-exec`, or LOW is itself inside a sandbox, where `sandbox-exec`
 cannot start), and when the wrapper fails to start for a job, readers run without it.
-`LOW_SANDBOX_MECHANISM=none` turns it off. `crates/low-attach/tests/jail.rs` checks that a
-job still works inside it and that the child cannot write beside its folder, read a file
-next to it, start a program or reach a listener on 127.0.0.1.
+`LOW_SANDBOX_MECHANISM=none` turns it off.
 
-On Linux and Windows the reader child has no OS sandbox yet; the process boundary stands
-alone.
+On Linux the child is held twice, each layer enough on its own:
+
+- **bubblewrap**, when it works here: new namespaces for everything (so no network), a
+  root that holds only the loader's folders (`/usr`, `/lib*`, `/etc/ld.so.*`), LOW's own
+  program and the job's two paths, then is made read-only; no home, no `/tmp`, and the
+  child ends with LOW.
+- **The child's own lock**, always: once it has read its job and before it opens the
+  file, it applies a Landlock ruleset stricter than the commands' one (it handles reads
+  and execute too: read the one file, read and write the job's folder, read `/dev/null`
+  and `/dev/urandom`, execute nothing; TCP refused from ABI 4, abstract sockets and
+  signals kept in from ABI 6) and a seccomp filter that refuses `socket()` of every
+  family, `execve`, `execveat`, `ptrace` and `io_uring_setup` on every thread.
+
+Without bubblewrap (not installed, or user namespaces refused, as on Ubuntu 24.04 without
+its AppArmor profile) the lock stands alone; `LOW_SANDBOX_MECHANISM=landlock` skips
+bubblewrap. Without Landlock either, the process boundary stands alone.
+
+On Windows the reader child has no OS sandbox yet; the process boundary stands alone. The
+plan is an AppContainer with no capabilities, in a Job object.
+
+On every system LOW checks the readers' sandbox once a process. When the wrapper or the
+child's lock fails to start for a job (`sandbox-exec: …`, `bwrap: …`, `low-jail: …`), that
+job runs again without it, later jobs skip it, and the status says so. `low doctor` and
+Settings › Permissions › Sandbox › Details show how the readers are held: `readers:
+seatbelt`, `readers: bubblewrap + landlock ABI 5 + seccomp`, `readers: landlock ABI 5 +
+seccomp`, or `readers: no sandbox (the process boundary only): <why>`.
+
+`crates/low-attach/tests/jail.rs` checks on each system that a job still works inside the
+sandbox, that the child cannot write beside its folder, read a file next to it or list
+your home, start a program or reach a listener on 127.0.0.1, and that a sandbox that
+fails to start falls back and says so. The hostile-file tests run their readers inside
+it too.

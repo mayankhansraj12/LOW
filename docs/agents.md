@@ -329,6 +329,67 @@ A server of your own on this computer or a private network runs one sub-agent at
 too, unless its `[providers.<id>] parallel` says otherwise. A hosted OpenAI-compatible
 provider (a public address) gets `[agents] parallel`.
 
+## Background commands
+
+A server, a watcher or anything else that should keep running after its call is a
+**background command**: `bash` with `background: true` starts it and returns at once with
+its id, `b1`, `b2`, … (never reused in a session, also after it hibernated or LOW
+restarted). The model reads what it printed with `bash_output` and stops it with
+`bash_kill`. Not offered to the model yet: `bash_output`, `bash_kill` and the `background`
+property join the tool list together with the shell's new prompt text, in one change of
+the prompt.
+
+- **Start.** "Started in the background as b1 (pid 48213). …" A command that ends within
+  300 ms is a normal result that ends "[ended at once; not kept in the background]".
+- **Limits.** At most `[shell] background_max` (8) run at once; the next is refused: "8
+  background commands already run in this session; stop one with bash_kill first."
+- **Sub-agents** cannot start one: "Sub-agents cannot start background commands; run it in
+  the foreground or leave it to the main agent." `bash_output` and `bash_kill` are never
+  among a sub-agent's tools. A sub-agent ends in minutes and would leave a process with no
+  owner; the main agent can start the server and put its address in the task's prompt.
+- **Sandbox and approvals** are a foreground command's: the same permission check, and the
+  same sandbox.
+- **Output.** Cleaned text (no colours; a progress bar as its last state) goes to
+  `<session>/spill/b1.txt`, which `read` and `grep` can open. At most 32 MB a command is
+  kept, then "[output past 32 MB was not kept]"; the last 256 KB also stay in memory.
+- **`bash_output`** gives what was printed since the last read, after a first line
+  `[b1 · running · 0:42]`, `[b1 · exited 0 · 1:12]`, `[b1 · exit code 101 · 0:07]` or
+  `[b1 · stopped]`. More than 32 KB of new output gives its tail and "[… 1,204 earlier
+  lines not shown; all of it: <path>]". With `wait_ms` (at most 600000) it waits for the
+  command to end, or with `until` for a new line that matches that regular expression,
+  whichever comes first; a match adds "[matched: …]".
+- **Its end.** A command has ended when its shell has exited and its stdout and stderr have
+  both closed. The model hears of it with its next request (a step of a turn, or your next
+  message): "Background command b1 (npm run dev) ended with exit code 1.", unless
+  `bash_output` already showed the end. LOW never starts a turn for it. When you stop one,
+  the model hears that too. A new context epoch (a compaction, `/clear`, another model)
+  carries "Background commands still running: b1 `npm run dev` (started 12:03)."
+- **Stopping** stops the command and all it started: `SIGTERM` to its process group, then
+  `SIGKILL` 2 s later (macOS, Linux); its Job object is terminated (Windows). An interrupt
+  stops foreground calls only.
+- **The session's close**, LOW quitting or the handover to the app stops every one, with
+  one notice: "Stopped 2 background commands." On Windows the Job object ends them even
+  when LOW crashes. On macOS and Linux `<session>/procs.json` keeps the running ones (id,
+  process group, start time): when the session opens again, a group that outlived a crash
+  is stopped and listed as stopped (`crashed`); the start time guards against a reused pid.
+- **A rewind** to a message stops the commands started after it, before any file is put
+  back.
+- **Hibernation** waits while one runs; its end lets an idle session hibernate again.
+- **Keep running in the background.** A running `bash` call can be moved to the background
+  by the user (`background_call`): the call returns what it printed so far and "[moved to
+  the background as b2 by the user]", and the command goes on in the table. Nothing moves
+  there by itself.
+
+A command's time limit in the foreground is `[shell] timeout_secs` (120) when the call
+sets none, and at most `[shell] max_timeout_secs` (600, up to 3600); your own `!`
+commands get the most. Both apply to an open session from its next call. A call that runs
+out of the longest time reads "The longest a command may run here is 600 s."
+
+Background commands reach a frontend as the event `process` (the whole node: on start, on
+each change of state, and a busy command's line and byte counts at most once a second; a
+quiet one sends nothing), the snapshot's `processes`, and the ops `stop_process` and
+`background_call`.
+
 ## For frontends
 
 Sub-agents reach a frontend as additive events (`agent`, `agent_step`, `held`), the op

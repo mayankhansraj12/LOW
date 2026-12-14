@@ -69,7 +69,8 @@ Everything here is yours: LOW reads it, and writes only `config.toml` and
 | Path | What it holds |
 |---|---|
 | `sessions/<project>/<id>.jsonl` | Each session's log: every message, answer, tool call and tool output, appended as it happens and never rewritten. `<project>` is the project folder's full path, each character other than a letter, a digit, `.` or `_` turned into `-` (`-Users-you-code-app`); `<id>` is the minute it started and six random letters and digits (`20261130-1015-k3x9qa`) |
-| `sessions/<project>/<id>/` | Beside each log: `spill/` (long tool output the model pages through, and pictures or files an MCP tool returned), `snapshots/` (files as they were before an edit, for rewind and Review) and `agents/` (the logs of its sub-agents) |
+| `sessions/<project>/<id>/` | Beside each log: `spill/` (long tool output the model pages through, and pictures or files an MCP tool returned), `snapshots/` (files as they were before an edit or a command changed them, for rewind and Review), `manifest.json` (what the last scan for commands found in the project: each file's size, times, mode, link target and the SHA-256 of its kept content) and `agents/` (the logs of its sub-agents) |
+| `sessions/<project>/pool/` | The content the scans for commands keep, one copy of each per project, named by its SHA-256. A session's `snapshots/` holds hard links to it (copies where the disk has no links), so a pool file with one link is in no session and is deleted after an hour (on macOS and Linux) ([below](#what-commands-change)) |
 | `sessions/<project>/<id>.lock` | Which program has the session open, so two never write it at once. A lock left by a program that has ended does not count |
 | `sessions/index.json` | A summary of each log for the sidebar, so it does not read every log. Rebuilt from the logs when it is missing |
 | `sessions/archived.json` | The sessions you archived, which the app's list leaves out. Their logs are not touched |
@@ -140,9 +141,40 @@ LOW reads these files in a project, and writes only the ones marked.
 | `.low/skills/` | The project's skills |
 | `LOW.md` or `AGENTS.md` | Instructions, the first of the two in each folder from the repository root down to the working folder (`[memory] files` changes the names). A message of the form `# note` adds a line to the working folder's `LOW.md`, making it if needed |
 | `LOW.local.md` | Your own instructions for the working folder. Do not commit it |
+| `.lowignore` | Files and folders, in `.gitignore`'s form, that the scans for commands leave out, beside what `.gitignore` and `.git/info/exclude` leave out ([below](#what-commands-change)) |
 
 LOW reads a project's `.low/` files only once you trust the folder. Everything else LOW
 writes in a project is what the agent edits there, with your permission.
+
+### What commands change
+
+So that rewind and Review cover what a `bash` command changed, not only edits, LOW looks
+through the project before and after each command it runs for the agent (not your own `!`
+commands, and not background commands). A file that changed since the last look is
+kept first, so nothing you or an edit changed is blamed on the command. The first command
+of a session keeps a copy of each file, once per content, in the project's `pool/` in the
+state folder.
+
+- **Left out:** what `.gitignore`, `.git/info/exclude` and `.lowignore` leave out, and
+  `.git`. In a project with neither a `.gitignore` nor a `.lowignore` at its root, also
+  `node_modules`, `target`, `.venv`, `venv`, `__pycache__`, `.tox`, `.gradle`, `.next` and
+  `dist`. Hidden files are included; links are kept as links, never followed. A rewind
+  does not undo changes to these files.
+- **Bounds**, in `config.toml` only:
+
+  ```toml
+  [rewind]
+  commands = true    # false: commands are not tracked
+  max_files = 20000  # more files than this (not left out): commands are not tracked
+  max_file_mb = 2    # a larger file is noted as changed but not kept
+  max_scan_ms = 1500 # a look that takes longer: commands are not tracked
+  ```
+
+  Past `max_files` or `max_scan_ms`, the session says once that commands are not tracked
+  in this project, and rewind and Review cover edits only. A file larger than
+  `max_file_mb` is listed as changed by a command but cannot be put back.
+- **Git:** a rewind puts files back, never history. When a command made a commit or
+  changed the branch, the rewind dialog says so.
 
 ## The Mac app's own files
 
@@ -175,6 +207,7 @@ anything outside the cache folder.
 | `refusals.toml`, `providers.toml`, `models.toml`, `local-ctx.json` | what LOW learned; it learns it again (a refused field costs one failed request) |
 | `jobs.json` | the list of unfinished downloads; the `.part` files stay, and pulling the same model again resumes |
 | a session (`<id>.jsonl` and the `<id>/` folder beside it) | that conversation, its snapshots and sub-agents' logs. Its attached files go after `keep_days` once no other session uses them |
+| `sessions/<project>/pool/` | nothing a session needs: its snapshots are links of their own. The space comes back once no session links a file |
 | `files/` | attached files; the conversations keep their words but cannot send the files again |
 | `usage/` | your usage history ([usage.md](usage.md)) |
 | a model under `models/` | the download. Remove its `[[local.models]]` entry too, or remove the model in the Model manager, which does both |

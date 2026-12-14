@@ -1182,7 +1182,12 @@ async fn hello() {
 async fn sandbox() {
     let (home, mut map) = world("golden-sandbox").await;
     let mut c = Client::start(&home, MockScript::default());
-    check("sandbox", &mut c, &mut map, Scope::all()).await;
+    // Requests 3 on (`net`, `readers`, other systems) are written by hand.
+    let scope = Scope {
+        upto: Some(2),
+        ..Scope::all()
+    };
+    check("sandbox", &mut c, &mut map, scope).await;
 }
 
 #[tokio::test]

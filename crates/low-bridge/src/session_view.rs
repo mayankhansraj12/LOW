@@ -28,7 +28,10 @@
 //! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`);
 //! - the sub-agents (plan-parallel-agents 3.5): each node with its `task` cell, sent when it
 //!   changed (`agents`), the steps that started or changed (`agent_steps`), the `task` call
-//!   an approval comes from (`call`), and one sub-agent in full for `session.agent`.
+//!   an approval comes from (`call`), and one sub-agent in full for `session.agent`;
+//! - the background commands (plan-windows-shell 2.3): each node with its `bash` cell, sent
+//!   when it changed (`processes`), how many run (`status.processes`), and one node for
+//!   `session.process_output`.
 //!
 //! A sub-agent's transcript (`session.agent_attach`) is a view of its own, addressed by the
 //! sub-agent's session id: a guest of its parent's view. It is read-only: its requests are
@@ -43,15 +46,15 @@ use crate::patch::{self, Sent, len32};
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
     self, AgentSteps, AgentView, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine,
-    LoadingInfo, Notification, PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
-    Tok,
+    LoadingInfo, Notification, PendingView, ProcessView, SessionState, SessionUpdate, Status,
+    TOOL_TEXT_TAIL, Tok,
 };
 use low_core::attach::Store;
 use low_core::engine::EngineHandle;
 use low_types::{
     AgentNode, AgentStep, BlobId, ContentBlock, Event, FileCard, FileChangeSummary, FileState,
-    ItemId, Origin, Pending, Pin, PreviewKind, QueuedMessage, RequestId, ServerEvent, ServerStatus,
-    SessionId, Snapshot, Todo, TranscriptItem,
+    ItemId, Origin, Pending, Pin, PreviewKind, ProcessNode, QueuedMessage, RequestId, ServerEvent,
+    ServerStatus, SessionId, Snapshot, Todo, TranscriptItem,
 };
 use low_view::AppState;
 use low_view::agents::Trace;
@@ -190,6 +193,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) ->
             }
             cards
         },
+        process: c.process.clone(),
     }
 }
 
@@ -482,8 +486,9 @@ pub(crate) struct SessionView {
     sent_changes: Vec<FileChangeSummary>,
     sent_pins: Vec<Pin>,
     sent_queued: Vec<QueuedMessage>,
-    /// The engine's last answer to `Op::RewindPreview`, until an update carries it.
-    rewind_preview: Option<(ItemId, Vec<FileChangeSummary>)>,
+    /// The engine's last answer to `Op::RewindPreview` (with its notes), until an update
+    /// carries it.
+    rewind_preview: Option<(ItemId, Vec<FileChangeSummary>, Vec<String>)>,
     server: Option<ServerStatus>,
     /// The session's local model loads.
     loading: Option<LoadingInfo>,
@@ -503,6 +508,8 @@ pub(crate) struct SessionView {
     sent_agents: Vec<AgentView>,
     /// Each sub-agent's steps as the client holds them, by its `task` call.
     sent_steps: HashMap<String, Vec<AgentStep>>,
+    /// The background commands as the client holds them.
+    sent_processes: Vec<ProcessView>,
     /// The `task` calls' prompts, from the answers that made them.
     prompts: HashMap<String, String>,
     /// A sub-agent's view (`session.agent_attach`): its requests are never pending here.
@@ -584,6 +591,7 @@ impl SessionView {
             files,
             sent_agents: Vec::new(),
             sent_steps: HashMap::new(),
+            sent_processes: Vec::new(),
             prompts: snap
                 .items
                 .iter()
@@ -624,7 +632,9 @@ impl SessionView {
             .iter()
             .map(|e| (e.node.call.clone(), e.steps.clone()))
             .collect();
+        view.sent_processes = view.process_views();
         let attached = SessionState {
+            processes: view.sent_processes.clone(),
             agents: view.sent_agents.clone(),
             id: view.id.clone(),
             seq: 0,
@@ -709,8 +719,8 @@ impl SessionView {
                 self.server = None;
                 self.loading = None;
             }
-            Event::RewindPreview { to, files, .. } => {
-                self.rewind_preview = Some((*to, files.clone()));
+            Event::RewindPreview { to, files, notes } => {
+                self.rewind_preview = Some((*to, files.clone(), notes.clone()));
             }
             Event::ItemCommitted(item) if item.origin == Origin::Assistant => {
                 self.prompts.extend(task_prompts(item));
@@ -974,6 +984,7 @@ impl SessionView {
             pdf: s.inputs.as_ref().map(|i| i.pdf),
             inputs: s.inputs.clone().map(Box::new),
             agents_off: s.agents_off,
+            processes: len_u32(s.running_processes()),
         }
     }
 
@@ -1020,14 +1031,16 @@ impl SessionView {
             self.sent_queued = self.state.queued.clone();
             self.sent_queued.clone()
         });
-        let rewind_preview = self
-            .rewind_preview
-            .take()
-            .map(|(to, files)| wire::RewindPreview {
-                to,
-                files: files.iter().map(changed_file).collect(),
-            });
+        let rewind_preview =
+            self.rewind_preview
+                .take()
+                .map(|(to, files, notes)| wire::RewindPreview {
+                    to,
+                    files: files.iter().map(changed_file).collect(),
+                    notes,
+                });
         let (agents, agent_steps) = self.agent_changes();
+        let processes = self.process_changes();
         if truncate.is_none()
             && patches.is_empty()
             && status.is_none()
@@ -1039,11 +1052,13 @@ impl SessionView {
             && rewind_preview.is_none()
             && agents.is_none()
             && agent_steps.is_none()
+            && processes.is_none()
         {
             return None;
         }
         self.seq += 1;
         Some(SessionUpdate {
+            processes,
             agent_steps,
             agents,
             id: self.id.clone(),
@@ -1077,6 +1092,49 @@ impl SessionView {
                     .map(len_u32),
             })
             .collect()
+    }
+
+    /// Every background command of the session in wire form, in order, each with the
+    /// `bash` cell that started it.
+    fn process_views(&self) -> Vec<ProcessView> {
+        self.state
+            .processes
+            .iter()
+            .map(|p| ProcessView {
+                node: p.clone(),
+                cell: self
+                    .state
+                    .cells
+                    .iter()
+                    .rposition(|c| {
+                        c.kind == vs::CellKind::Tool && c.call.as_deref() == Some(&p.call)
+                    })
+                    .map(len_u32),
+            })
+            .collect()
+    }
+
+    /// The background commands that started or changed since the last update; `None`
+    /// when none did.
+    fn process_changes(&mut self) -> Option<Vec<ProcessView>> {
+        if self.state.processes.is_empty() && self.sent_processes.is_empty() {
+            return None;
+        }
+        let views = self.process_views();
+        let changed: Vec<ProcessView> = views
+            .iter()
+            .filter(|v| !self.sent_processes.contains(v))
+            .cloned()
+            .collect();
+        self.sent_processes = views;
+        (!changed.is_empty()).then_some(changed)
+    }
+
+    /// The background command `id` (`b1`), for `session.process_output`; `None` when the
+    /// session has none of that id.
+    pub fn process(&mut self, id: &str) -> Option<ProcessNode> {
+        self.flush();
+        self.state.process(id).cloned()
     }
 
     /// The nodes that changed since the last update, and the steps that started or
@@ -1252,6 +1310,8 @@ fn changed_file(c: &FileChangeSummary) -> ChangedFile {
         hunks: c.hunks,
         deleted: c.deleted,
         binary: c.binary,
+        commands: c.commands,
+        unkept: c.unkept,
     }
 }
 
@@ -1282,6 +1342,7 @@ fn placeholder_status() -> Status {
         pdf: None,
         inputs: None,
         agents_off: None,
+        processes: 0,
     }
 }
 
@@ -1307,6 +1368,10 @@ enum Cmd {
     Agent {
         call: String,
         reply: oneshot::Sender<Option<AgentFound>>,
+    },
+    Process {
+        id: String,
+        reply: oneshot::Sender<Option<ProcessNode>>,
     },
     /// An approval (with whether it was allowed) or a question was answered.
     Answered(RequestId, Option<bool>),
@@ -1595,6 +1660,19 @@ impl Views {
         wait.await.ok()
     }
 
+    /// `None` when the session is not attached; `Some(None)` when it has no background
+    /// command `proc`.
+    pub async fn process(&self, id: &SessionId, proc: &str) -> Option<Option<ProcessNode>> {
+        let tx = self.sender(id)?;
+        let (reply, wait) = oneshot::channel();
+        tx.send(Cmd::Process {
+            id: proc.to_string(),
+            reply,
+        })
+        .ok()?;
+        wait.await.ok()
+    }
+
     /// The user answered `request`: drop it from `pending` now rather than when the engine
     /// moves on.
     pub fn answered(&self, id: &SessionId, request: RequestId) {
@@ -1723,6 +1801,9 @@ impl ViewTask {
                     }
                     Some(Cmd::Agent { call, reply }) => {
                         let _ = reply.send(self.view.agent(&call));
+                    }
+                    Some(Cmd::Process { id, reply }) => {
+                        let _ = reply.send(self.view.process(&id));
                     }
                     Some(Cmd::Answered(r, allowed)) => {
                         if self.view.answered(r, allowed) {
@@ -2283,6 +2364,75 @@ mod tests {
             vision: None,
         });
         assert!(server(&mut v).is_none());
+    }
+
+    /// Background commands (plan-windows-shell 2.3): the attach reply lists them, an
+    /// update puts those that changed, the `bash` cell names its command, the status
+    /// counts those that run, and a rewind preview carries its notes.
+    #[test]
+    fn background_commands_go_out_as_changed_nodes_with_their_cell_and_count() {
+        use low_types::{ProcessNode, ProcessState, ProcessStop};
+        let node = |id: &str, call: &str, state| ProcessNode {
+            id: id.into(),
+            call: call.into(),
+            command: "npm run dev".into(),
+            state,
+            started_ms: 1,
+            ..Default::default()
+        };
+        let mut snap = snapshot(Vec::new());
+        snap.processes = vec![node("b1", "old", ProcessState::Exited)];
+        let (mut v, attached) = SessionView::new(&snap, 200);
+        assert_eq!(attached.processes.len(), 1);
+        assert_eq!(attached.processes[0].cell, None, "no cell for it");
+        assert_eq!(attached.status.processes, 0);
+
+        v.apply(&Event::TurnStarted { turn: 1 });
+        v.apply(&Event::ToolStarted {
+            call: "toolu_07".into(),
+            name: "bash".into(),
+            title: "bash npm run dev".into(),
+            label: None,
+        });
+        let _ = v.update();
+        v.apply(&Event::Process(node(
+            "b2",
+            "toolu_07",
+            ProcessState::Running,
+        )));
+        let u = v.update().expect("an update");
+        let sent = u.processes.expect("the new node");
+        assert_eq!(sent.len(), 1, "only what changed");
+        let cell = sent[0].cell.expect("its cell");
+        assert_eq!(sent[0].node.id, "b2");
+        assert_eq!(u.status.expect("the count").processes, 1);
+        let put = u
+            .cells
+            .iter()
+            .find_map(|p| match p {
+                CellPatch::Put { cell: c } if c.index == cell => Some(c),
+                _ => None,
+            })
+            .expect("the cell is put again");
+        assert_eq!(put.process.as_deref(), Some("b2"));
+        assert!(v.update().is_none(), "nothing more");
+
+        let mut stopped = node("b2", "toolu_07", ProcessState::Stopped);
+        stopped.why = Some(ProcessStop::User);
+        v.apply(&Event::Process(stopped.clone()));
+        let u = v.update().expect("an update");
+        assert_eq!(u.processes.unwrap()[0].node, stopped);
+        assert_eq!(u.status.unwrap().processes, 0);
+        assert_eq!(v.process("b2"), Some(stopped));
+        assert_eq!(v.process("b9"), None);
+
+        v.apply(&Event::RewindPreview {
+            to: ItemId(1),
+            files: Vec::new(),
+            notes: vec!["Stops 1 background command started after this message.".into()],
+        });
+        let p = v.update().unwrap().rewind_preview.unwrap();
+        assert_eq!(p.notes.len(), 1);
     }
 
     #[test]

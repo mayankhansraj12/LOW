@@ -57,6 +57,8 @@ fn file(path: &str, created: bool, added: u32, removed: u32, edits: u32) -> Chan
         hunks: Some(1),
         deleted: false,
         binary: false,
+        commands: 0,
+        unkept: None,
     }
 }
 
@@ -805,6 +807,9 @@ async fn the_review_fixture_replays_against_the_host() {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        // From update 5 on (a command's changes, the rewind preview's notes) the fixture is
+        // written by hand: this engine's commands make no checkpoints yet.
+        .take_while(|l| l["msg"]["params"]["seq"].as_u64().is_none_or(|s| s <= 4))
         .collect();
     let fixture_id = "20261129-1012-n4r8kt";
     // The fixture's revs → the host's, in the order the diffs came.

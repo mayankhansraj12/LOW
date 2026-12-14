@@ -1,6 +1,7 @@
 //! The engine's running of a permitted call ([`Engine::execute`]), the command turn of a
-//! sub-agent's `bash`, and the user's own `!command`. Lane B2 adds background commands
-//! here.
+//! sub-agent's `bash`, the user's own `!command`, and what the engine does for background
+//! commands ([`crate::procs`]): the user's "Keep running in the background", and the
+//! reminders that tell the model one ended.
 
 use super::*;
 
@@ -30,7 +31,11 @@ impl Engine {
                 return Err(e);
             }
         };
-        let fut = tool.run(call.input.clone(), &cx);
+        // A command it starts in the background belongs to this point of the transcript
+        // (a rewind before it stops it); `[shell]`'s limits apply as they are now.
+        self.procs.at_item(self.ctx.next_item_id());
+        let limits = crate::procs::Limits::of(&self.cfg.config.shell);
+        let fut = crate::procs::with_limits(limits, tool.run(call.input.clone(), &cx));
         tokio::pin!(fut);
         let result = loop {
             tokio::select! {
@@ -58,7 +63,26 @@ impl Engine {
         if cx.cancel.is_cancelled() {
             cancel.cancel();
         }
+        // The step's boundary: what ended meanwhile rides with its results.
+        self.process_notes();
         result
+    }
+
+    /// Tell the model, with its next request, which background commands ended (and, in a
+    /// new context epoch, which still run). Called at each step boundary and before the
+    /// user's message goes in.
+    pub(super) fn process_notes(&mut self) {
+        for note in self.procs.notes(self.ctx.epoch().id) {
+            self.ctx.queue_reminder(note);
+        }
+    }
+
+    /// `Op::BackgroundCall`: the running `bash` call `call` goes on in the background. A
+    /// full table refuses with a notice; a call that does not run is ignored.
+    pub(super) fn background_call(&mut self, call: &str) {
+        if let Err(e) = self.procs.background_call(call) {
+            self.notice(Level::Warn, e);
+        }
     }
 
     /// The command turn a sub-agent's `bash` call takes when the command may write (the
@@ -124,7 +148,11 @@ impl Engine {
         let call = ToolCall {
             id: format!("user-shell-{}", self.shell_runs),
             name: tool.name().to_string(),
-            input: json!({ "command": command, "timeout_ms": USER_SHELL_TIMEOUT_MS }),
+            // The user's own commands get the longest a command may ask for.
+            input: json!({
+                "command": command,
+                "timeout_ms": self.cfg.config.shell.max_timeout() * 1000,
+            }),
         };
         let title = tool.title(&call.input);
         self.emit(Event::ToolStarted {

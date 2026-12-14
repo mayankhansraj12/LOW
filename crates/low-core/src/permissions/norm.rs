@@ -120,6 +120,35 @@ pub(super) fn program_name(word: &str) -> &str {
     name
 }
 
+/// A program word as cmd and PowerShell find it, on every OS: its file name after the
+/// last `\` or `/`, with `.exe`, `.cmd`, `.bat` or `.com` dropped (`C:\Git\bin\git.EXE`
+/// and `.\gradlew.bat` are `git` and `gradlew`).
+pub(super) fn win_program(word: &str) -> &str {
+    let name = word
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(word);
+    for ext in [".exe", ".cmd", ".bat", ".com"] {
+        let cut = name.len().saturating_sub(ext.len());
+        if cut > 0 && name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(ext) {
+            return &name[..cut];
+        }
+    }
+    name
+}
+
+/// A Windows dialect's form of a command: `prog` and the arguments as the program receives
+/// them, joined by single spaces.
+pub(super) fn win_join(prog: &str, args: &[String]) -> String {
+    let s = join(prog, args);
+    if s.contains(SUBST) {
+        s.replace(SUBST, "$(…)")
+    } else {
+        s
+    }
+}
+
 /// The forms a simple command is read as, outermost first: each wrapper's command line
 /// with its own name as the program, then the command it finally runs (the last one, the
 /// segment's `norm`). `words` start at the command (shell keywords already off).
@@ -322,5 +351,11 @@ mod tests {
             assert_eq!(program_name(r"C:\Git\bin\git.EXE"), "git");
             assert_eq!(program_name(".exe"), ".exe");
         }
+        // The Windows dialects read Windows' paths on every OS.
+        assert_eq!(win_program(r"C:\Git\bin\git.EXE"), "git");
+        assert_eq!(win_program(r".\gradlew.bat"), "gradlew");
+        assert_eq!(win_program("npm.cmd"), "npm");
+        assert_eq!(win_program(".exe"), ".exe");
+        assert_eq!(win_program(r"C:\"), r"C:\");
     }
 }

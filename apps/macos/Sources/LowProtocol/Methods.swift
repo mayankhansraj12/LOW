@@ -202,6 +202,15 @@ public enum RPC {
         public static let name = "session.agent_attach"
     }
 
+    /// Some of what a background command printed, read from its log: at most 64 KB that
+    /// end at `before` (the end without it); `bad_params` for an id that is no background
+    /// command of the session. Ask again only when an update changed its counters.
+    public enum SessionProcessOutput: RPCMethod {
+        public typealias Params = ProcessOutputQuery
+        public typealias Result = ProcessOutput
+        public static let name = "session.process_output"
+    }
+
     public enum CompleteFiles: RPCMethod {
         public typealias Params = FilesQuery
         public typealias Result = FileList
@@ -589,7 +598,7 @@ public enum RPC {
         SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
         SessionVisible.self, SessionCells.self, SessionCellText.self, SessionSend.self,
         SessionOp.self, SessionSeen.self, SessionDiff.self, SessionAgent.self,
-        SessionAgentAttach.self, CompleteFiles.self,
+        SessionAgentAttach.self, SessionProcessOutput.self, CompleteFiles.self,
         CompleteRefs.self,
         ProfilesList.self, SkillsList.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,

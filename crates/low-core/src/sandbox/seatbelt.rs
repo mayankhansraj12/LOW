@@ -59,7 +59,24 @@ const NETWORK: &str = r#"(allow network*)
   (global-name "com.apple.TrustEvaluationAgent"))
 "#;
 
-/// The profile for `policy`, and its parameters (`ROOT_0=/Users/me/project`, …).
+/// Added with `[sandbox] network = "allowlist"`: an outgoing connection only to LOW's
+/// proxy on `localhost:<PROXY_PORT>` (a parameter, so the profile text stays the same for
+/// every session), and the certificate checks of the TLS a command speaks through it. No
+/// name lookup: only the proxy resolves names, and UDP, other ports and other hosts are
+/// refused.
+const ALLOWLIST: &str = r#"(allow network-outbound
+  (remote ip (string-append "localhost:" (param "PROXY_PORT"))))
+(allow mach-lookup
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.TrustEvaluationAgent"))
+"#;
+
+/// The parameter that names the proxy's port in [`ALLOWLIST`].
+pub(crate) const PROXY_PORT: &str = "PROXY_PORT";
+
+/// The profile for `policy`, and its parameters (`ROOT_0=/Users/me/project`, …). In
+/// allowlist mode the caller adds [`PROXY_PORT`] (`Prepared`).
 pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
     let mut text = TEMPLATE.to_string();
     let mut params: Vec<(String, PathBuf)> = Vec::new();
@@ -113,6 +130,8 @@ pub(crate) fn profile(policy: &Policy) -> (String, Vec<(String, PathBuf)>) {
     }
     if policy.network {
         text.push_str(NETWORK);
+    } else if policy.net == low_types::NetMode::Allowlist {
+        text.push_str(ALLOWLIST);
     }
     (text, params)
 }
@@ -218,6 +237,27 @@ mod tests {
         p.network = true;
         let (text, _) = profile(&p);
         assert!(text.contains("(allow network*)") && text.contains("(allow system-socket)"));
+    }
+
+    #[test]
+    fn the_allowlist_reaches_only_the_proxys_port() {
+        let mut p = policy();
+        p.net = low_types::NetMode::Allowlist;
+        let (text, _) = profile(&p);
+        assert!(text.contains("(remote ip (string-append \"localhost:\" (param \"PROXY_PORT\")))"));
+        assert!(text.contains("com.apple.trustd"));
+        for absent in [
+            "(allow network*)",
+            "system-socket",
+            "dnssd",
+            "DNSConfiguration",
+        ] {
+            assert!(!text.contains(absent), "{absent}");
+        }
+        // The network on wins over the allowlist's rule.
+        p.network = true;
+        p.net = low_types::NetMode::On;
+        assert!(!profile(&p).0.contains("PROXY_PORT"));
     }
 
     #[test]

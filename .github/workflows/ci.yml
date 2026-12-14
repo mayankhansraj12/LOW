@@ -28,6 +28,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # shell_windows.rs (Windows only) fails when one of these shells is missing.
+      LOW_SHELL_REQUIRE: git-bash,pwsh,powershell,cmd
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2

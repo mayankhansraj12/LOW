@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     print!("{}", low_core::diagnostics::report(paths, cfg).await);
+    print!("{}", shell(cfg));
     print!("{}", sandbox(paths, cfg).await);
     print!("{}", usage(paths, cfg));
     print!(
@@ -30,6 +31,32 @@ pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
         println!("mcp: {} · {:?} · {}", s.name, s.state, s.target);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `shell: Git Bash 2.47.1 · C:\Program Files\Git\bin\bash.exe`, and the shell
+/// `[shell] windows` chose when it was not found.
+fn shell(cfg: &Config) -> String {
+    let spec = low_core::shell::ShellSpec::resolve(&cfg.shell);
+    shell_line(&spec, spec.version().as_deref())
+}
+
+fn shell_line(spec: &low_core::shell::ShellSpec, version: Option<&str>) -> String {
+    let info = spec.info();
+    let mut out = format!("shell: {}", spec.name());
+    if let Some(v) = version {
+        out.push_str(&format!(" {v}"));
+    }
+    out.push_str(&format!(" · {}\n", info.path));
+    if let Some(m) = spec.missing {
+        let chosen = serde_json::to_value(m)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  [shell] windows = \"{chosen}\" was not found; set [shell] path to where it is\n"
+        ));
+    }
+    out
 }
 
 /// `sandbox: seatbelt · verified (14 probes) · network off`, each failing probe, and what
@@ -289,5 +316,28 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shell_line_names_the_shell_its_version_and_a_choice_not_found() {
+        use low_core::config::ShellConfig;
+        use low_core::shell::{ShellSpec, detect::FakeEnv};
+        use low_types::ShellChoice;
+        let mac =
+            ShellSpec::resolve_in(&ShellConfig::default(), &FakeEnv::unix().file("/bin/bash"));
+        assert_eq!(
+            shell_line(&mac, Some("5.2.37")),
+            "shell: bash 5.2.37 · /bin/bash\n"
+        );
+        let cfg = ShellConfig {
+            windows: ShellChoice::Pwsh,
+            ..ShellConfig::default()
+        };
+        let win = FakeEnv::windows().file(r"C:\Windows\System32\cmd.exe");
+        let spec = ShellSpec::resolve_in(&cfg, &win);
+        assert_eq!(
+            shell_line(&spec, None),
+            "shell: cmd · C:\\Windows\\System32\\cmd.exe\n  [shell] windows = \"pwsh\" was not found; set [shell] path to where it is\n"
+        );
     }
 }

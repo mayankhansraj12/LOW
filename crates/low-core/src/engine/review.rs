@@ -1,11 +1,56 @@
 //! The engine's rewind and Review: putting files back to a checkpoint, reverting a file
-//! or some of its hunks, its diff, and what a rewind would change. Lane F5 extends them to
-//! what commands changed.
+//! or some of its hunks, its diff, and what a rewind would change. What `bash` commands
+//! changed (the command checkpoints, `crate::checkpoint`) is in the same change list, so
+//! all of it covers them; the commands' call ids tell their changes apart, for the counts,
+//! links and the rewind preview's notes.
 
 use super::*;
+use low_view::words;
 
 impl Engine {
+    /// Whether a change's call id is a `bash` command's (it changed files).
+    fn command_ids(&self) -> impl Fn(&str) -> bool + use<> {
+        let ids = self.checkpoint.commands();
+        move |id: &str| ids.contains(id)
+    }
+
+    /// The session's record of a file it changed and has not reverted, with its commands.
+    fn changed_now(&self, path: &std::path::Path) -> Option<crate::changes::Changed> {
+        let by = self.command_ids();
+        let st = self.tool_state.lock().unwrap();
+        crate::changes::changed_files_with(&st.changes, &by)
+            .into_iter()
+            .find(|f| f.path == path)
+    }
+
+    /// Folders commands made that a rewind just emptied, from `file`'s up.
+    fn remove_made_dirs(&self, file: &std::path::Path) {
+        let mut dir = file.parent();
+        while let Some(d) = dir {
+            if d == self.cfg.cwd
+                || !d.starts_with(&self.cfg.cwd)
+                || !self.checkpoint.made_dir(d)
+                || std::fs::remove_dir(d).is_err()
+            {
+                break;
+            }
+            dir = d.parent();
+        }
+    }
+
     pub(super) fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
+        // Background commands started after this point stop first: they would hold
+        // files open (Windows) or write them again (plan-windows-shell 2.4).
+        let stopped = self.procs.stop_after(to).len();
+        if stopped > 0 {
+            self.notice(
+                Level::Info,
+                match stopped {
+                    1 => words::STOPPED_BG_ONE.to_string(),
+                    n => words::fill(words::STOPPED_BG_MANY, &[("n", &n.to_string())]),
+                },
+            );
+        }
         let cp = self.checkpoints.iter().position(|c| c.0 == to);
         let mut restored = Vec::new();
         // The records of files that could not be put back: they stay changed on disk, so
@@ -14,9 +59,11 @@ impl Engine {
         let mut logged_to_keep = false;
         if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
             let store = self.snapshot_dir();
+            let by = self.command_ids();
             let (restores, mut failed, later) = {
                 let st = self.tool_state.lock().unwrap();
-                let (restores, failed) = crate::changes::rewind_plan(&st.changes, keep, &store);
+                let (restores, failed) =
+                    crate::changes::rewind_plan_with(&st.changes, keep, &store, &by);
                 (
                     restores,
                     failed,
@@ -29,10 +76,15 @@ impl Engine {
                 self.forget_reads(&r.path);
                 // What is there now is saved first, so a rewind never destroys content (a
                 // later edit by hand); a file it cannot save is not overwritten.
-                let done = crate::changes::save(&store, &r.path)
-                    .and_then(|_| crate::changes::put_back(&r.path, r.then.as_deref(), r.mode));
+                let done = crate::changes::save_now(&store, &r.path, r.now_link)
+                    .and_then(|_| crate::changes::restore(r));
                 match done {
-                    Ok(()) => restored.push(tools::display(&r.path, &self.cfg.cwd)),
+                    Ok(()) => {
+                        restored.push(tools::display(&r.path, &self.cfg.cwd));
+                        if r.then.is_none() && r.link.is_none() && r.commands > 0 {
+                            self.remove_made_dirs(&r.path);
+                        }
+                    }
                     Err(e) => failed.push((r.path.clone(), e)),
                 }
             }
@@ -57,12 +109,19 @@ impl Engine {
             if !failed.is_empty() {
                 let list: Vec<String> = failed
                     .iter()
-                    .map(|(p, e)| format!("{}: {e}", tools::display(p, &self.cfg.cwd)))
+                    .map(|(p, e)| {
+                        let file = tools::display(p, &self.cfg.cwd);
+                        if crate::changes::is_in_use(e) {
+                            words::fill(words::COULD_NOT_RESTORE_IN_USE, &[("file", &file)])
+                        } else {
+                            format!("could not restore {file}: {e}")
+                        }
+                    })
                     .collect();
                 self.notice(
                     Level::Warn,
                     format!(
-                        "restored {} of {} file(s); could not restore {}",
+                        "restored {} of {} file(s); {}",
                         restored.len(),
                         restored.len() + failed.len(),
                         list.join("; ")
@@ -120,22 +179,39 @@ impl Engine {
     pub(super) fn revert_file(&mut self, path: &str) {
         let full = tools::resolve(&self.cfg.cwd, path);
         let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
+        let Some(file) = self.changed_now(&full) else {
             self.notice(
                 Level::Warn,
                 format!("{shown} has no changes from this session to revert"),
             );
             return;
         };
+        if let Some(size) = file.unkept {
+            self.notice(
+                Level::Warn,
+                format!("cannot revert {shown}: {}", crate::changes::too_large(size)),
+            );
+            return;
+        }
         let store = self.snapshot_dir();
+        let no_follow = file.no_follow();
         // What is there now is saved first, so a rewind past this revert brings it back.
         let reverted = crate::changes::stored(&store, file.base.as_deref()).and_then(|before| {
             let mode = crate::changes::mode_of(&full);
-            let now = crate::changes::save(&store, &full)?;
-            crate::changes::put_back(&full, before.as_deref(), file.mode)?;
-            Ok((now, mode))
+            let (now, link) = crate::changes::save_now(&store, &full, no_follow)?;
+            crate::changes::restore(&crate::changes::Restore {
+                path: full.clone(),
+                then: before,
+                mode: file.mode,
+                link: file.link.clone(),
+                now: None,
+                now_link: link.is_some(),
+                edits: file.edits,
+                commands: file.commands,
+            })?;
+            Ok((now, mode, link))
         });
-        let (now, mode) = match reverted {
+        let (now, mode, link) = match reverted {
             Ok(now) => now,
             Err(e) => {
                 self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
@@ -152,7 +228,7 @@ impl Engine {
                 call_id: "revert".into(),
                 revert: true,
                 mode,
-                link: None,
+                link,
                 unkept: None,
             });
         self.forget_reads(&full);
@@ -180,13 +256,27 @@ impl Engine {
     pub(super) fn revert_hunks(&mut self, path: &str, rev: &str, hunks: &[u32]) {
         let full = tools::resolve(&self.cfg.cwd, path);
         let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
+        let Some(file) = self.changed_now(&full) else {
             self.notice(
                 Level::Warn,
                 format!("{shown} has no changes from this session to revert"),
             );
             return;
         };
+        let why = if let Some(size) = file.unkept {
+            Some(crate::changes::too_large(size).to_string())
+        } else if file.link.is_some() || (file.no_follow() && crate::changes::is_link(&full)) {
+            Some("it is a symbolic link".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.notice(
+                Level::Warn,
+                format!("cannot revert hunks of {shown}: {why}"),
+            );
+            return;
+        }
         let now = crate::changes::current(&full);
         if crate::changes::rev(now.as_deref()) != rev {
             self.notice(
@@ -271,16 +361,30 @@ impl Engine {
     pub(super) fn file_diff(&mut self, path: &str) {
         let full = tools::resolve(&self.cfg.cwd, path);
         let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
+        let Some(file) = self.changed_now(&full) else {
             self.notice(
                 Level::Warn,
                 format!("{shown} has no changes from this session"),
             );
             return;
         };
+        if let Some(size) = file.unkept {
+            // No diff from a content not kept: the sentence Review shows, as the binary
+            // file's line is.
+            let now = crate::changes::current(&full);
+            self.emit(Event::Diff {
+                path: shown,
+                unified: words::fill(
+                    words::TOO_LARGE_TO_KEEP,
+                    &[("size", &low_view::attach::size(size))],
+                ) + "\n",
+                rev: crate::changes::rev(now.as_deref()),
+            });
+            return;
+        }
         match crate::changes::stored(&self.snapshot_dir(), file.base.as_deref()) {
             Ok(before) => {
-                let now = crate::changes::current(&full);
+                let now = crate::changes::now_of(&full, file.no_follow());
                 let unified =
                     crate::changes::unified_diff(&shown, before.as_deref(), now.as_deref());
                 self.emit(Event::Diff {
@@ -298,17 +402,94 @@ impl Engine {
 
     /// `Op::RewindPreview`: the files `Op::Rewind { to, files: true, .. }` would change.
     pub(super) fn rewind_preview(&mut self, to: low_types::ItemId) {
-        let files = match self.checkpoints.iter().find(|c| c.0 == to) {
+        let (files, notes) = match self.checkpoints.iter().find(|c| c.0 == to) {
             Some(&(_, keep)) => {
                 let changes = self.tool_state.lock().unwrap().changes.clone();
-                crate::changes::rewind_preview(&changes, keep, &self.snapshot_dir(), &self.cfg.cwd)
+                let by = self.command_ids();
+                let (restores, failed) =
+                    crate::changes::rewind_plan_with(&changes, keep, &self.snapshot_dir(), &by);
+                let later = changes.get(keep..).unwrap_or_default();
+                let notes = self.rewind_notes(to, later, &restores, &failed, &by);
+                (
+                    crate::changes::preview_rows(&restores, &self.cfg.cwd),
+                    notes,
+                )
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
-        self.emit(Event::RewindPreview {
-            to,
-            files,
-            notes: Vec::new(),
-        });
+        self.emit(Event::RewindPreview { to, files, notes });
+    }
+
+    /// The rewind dialog's lines (plan-windows-shell 2.4): what commands it also undoes,
+    /// what it cannot put back, that ignored files stay, and that git's history stays.
+    fn rewind_notes(
+        &self,
+        to: low_types::ItemId,
+        later: &[crate::tools::FileChange],
+        restores: &[crate::changes::Restore],
+        failed: &[(std::path::PathBuf, std::io::Error)],
+        by_command: &dyn Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mut notes = Vec::new();
+        let mut calls = std::collections::BTreeSet::new();
+        let mut files = 0usize;
+        for path in restores
+            .iter()
+            .map(|r| &r.path)
+            .chain(failed.iter().map(|f| &f.0))
+        {
+            let ids: Vec<&str> = later
+                .iter()
+                .filter(|c| c.path == *path && !c.revert && by_command(&c.call_id))
+                .map(|c| c.call_id.as_str())
+                .collect();
+            if !ids.is_empty() {
+                files += 1;
+                calls.extend(ids);
+            }
+        }
+        if files > 0 {
+            let commands = match calls.len() {
+                1 => words::COMMANDS_ONE.to_string(),
+                n => words::fill(words::COMMANDS_N, &[("n", &n.to_string())]),
+            };
+            let files = match files {
+                1 => words::FILES_ONE.to_string(),
+                n => words::fill(words::FILES_N, &[("n", &n.to_string())]),
+            };
+            notes.push(words::fill(
+                words::REWIND_ALSO_UNDOES,
+                &[("commands", &commands), ("files", &files)],
+            ));
+        }
+        match self.procs.running_after(to) {
+            0 => {}
+            1 => notes.push(words::REWIND_STOPS_ONE.to_string()),
+            n => notes.push(words::fill(
+                words::REWIND_STOPS_MANY,
+                &[("n", &n.to_string())],
+            )),
+        }
+        for (path, e) in failed {
+            let file = tools::display(path, &self.cfg.cwd);
+            let unkept = later
+                .iter()
+                .find(|c| c.path == *path)
+                .and_then(|c| c.unkept);
+            notes.push(match unkept {
+                Some(size) => words::fill(
+                    words::REWIND_CANNOT_PUT_BACK,
+                    &[("file", &file), ("size", &low_view::attach::size(size))],
+                ),
+                None => format!("Cannot be put back: {file} ({e})."),
+            });
+        }
+        if files > 0 {
+            notes.push(words::REWIND_NOT_IGNORED.to_string());
+        }
+        if self.checkpoint.moved_since(to) {
+            notes.push(words::REWIND_GIT_MOVED.to_string());
+        }
+        notes
     }
 }

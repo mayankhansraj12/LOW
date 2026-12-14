@@ -5,6 +5,11 @@
 //! by the user is recorded the same way, with `revert` set and the content it replaced saved,
 //! so a rewind past it undoes it like any other change. Everything here is derived from that
 //! list: the files changed now, their line counts and diffs, and what a rewind would restore.
+//!
+//! A `bash` command's changes come from the command checkpoints (`crate::checkpoint`) as
+//! the same records, with the command's call id: the functions taking `by_command` count
+//! them apart, and treat what only commands record (a symbolic link, a content too large to
+//! keep) as such. A link a command made is removed by a rewind, never written through.
 
 use crate::tools::{FileChange, display, hex};
 use low_types::FileChangeSummary;
@@ -25,13 +30,47 @@ pub struct Changed {
     pub base: Option<String>,
     /// The mode it had then, when known ([`FileChange::mode`]).
     pub mode: Option<u32>,
+    /// It was a symbolic link then, to this target ([`FileChange::link`]).
+    pub link: Option<PathBuf>,
+    /// Its content then was not kept: its size ([`FileChange::unkept`]).
+    pub unkept: Option<u64>,
     /// Tool changes since then.
     pub edits: u32,
+    /// Of `edits`, the `bash` commands.
+    pub commands: u32,
+}
+
+impl Changed {
+    fn first(c: &FileChange, by_command: &dyn Fn(&str) -> bool) -> Changed {
+        Changed {
+            path: c.path.clone(),
+            base: c.pre.clone(),
+            mode: c.mode,
+            link: c.link.clone(),
+            unkept: c.unkept,
+            edits: u32::from(!c.revert),
+            commands: u32::from(!c.revert && by_command(&c.call_id)),
+        }
+    }
+
+    /// A command changed it, or it was a link: what is at its path now is read without
+    /// following a link there.
+    pub fn no_follow(&self) -> bool {
+        self.commands > 0 || self.link.is_some()
+    }
 }
 
 /// Files changed and not reverted, in the order the session first changed them. A file
 /// changed again after a revert counts from the content it had at that point.
 pub fn changed_files(changes: &[FileChange]) -> Vec<Changed> {
+    changed_files_with(changes, &|_| false)
+}
+
+/// [`changed_files`], counting the changes whose call id `by_command` names as commands'.
+pub fn changed_files_with(
+    changes: &[FileChange],
+    by_command: &dyn Fn(&str) -> bool,
+) -> Vec<Changed> {
     let mut out: Vec<Changed> = Vec::new();
     for c in changes {
         let i = out.iter().position(|f| f.path == c.path);
@@ -40,13 +79,11 @@ pub fn changed_files(changes: &[FileChange]) -> Vec<Changed> {
                 out.remove(i);
             }
             (None, true) => {}
-            (Some(i), false) => out[i].edits += 1,
-            (None, false) => out.push(Changed {
-                path: c.path.clone(),
-                base: c.pre.clone(),
-                mode: c.mode,
-                edits: 1,
-            }),
+            (Some(i), false) => {
+                out[i].edits += 1;
+                out[i].commands += u32::from(by_command(&c.call_id));
+            }
+            (None, false) => out.push(Changed::first(c, by_command)),
         }
     }
     out
@@ -55,7 +92,17 @@ pub fn changed_files(changes: &[FileChange]) -> Vec<Changed> {
 /// [`changed_files`] with line counts from each file's content before the session changed
 /// it to its content now. Paths are shown relative to `cwd` when inside it.
 pub fn summaries(changes: &[FileChange], store: &Path, cwd: &Path) -> Vec<FileChangeSummary> {
-    changed_files(changes)
+    summaries_with(changes, store, cwd, &|_| false)
+}
+
+/// [`summaries`], with `commands` counted by `by_command`.
+pub fn summaries_with(
+    changes: &[FileChange],
+    store: &Path,
+    cwd: &Path,
+    by_command: &dyn Fn(&str) -> bool,
+) -> Vec<FileChangeSummary> {
+    changed_files_with(changes, by_command)
         .iter()
         .map(|f| summarize(f, store, cwd))
         .collect()
@@ -75,13 +122,25 @@ pub fn summary(
 }
 
 fn summarize(f: &Changed, store: &Path, cwd: &Path) -> FileChangeSummary {
-    // A lost saved copy counts as empty, so the row still shows.
-    let before = stored(store, f.base.as_deref()).ok().flatten();
-    let now = current(&f.path);
-    let before = before.or_else(|| f.base.as_ref().map(|_| Vec::new()));
-    let mut s = measure(before.as_deref(), now.as_deref());
+    let mut s = match f.unkept {
+        // Nothing to measure from: changed, with no lines.
+        Some(size) => FileChangeSummary {
+            deleted: std::fs::symlink_metadata(&f.path).is_err(),
+            hunks: Some(0),
+            unkept: Some(size),
+            ..FileChangeSummary::default()
+        },
+        None => {
+            // A lost saved copy counts as empty, so the row still shows.
+            let before = stored(store, f.base.as_deref()).ok().flatten();
+            let now = now_of(&f.path, f.no_follow());
+            let before = before.or_else(|| f.base.as_ref().map(|_| Vec::new()));
+            measure(before.as_deref(), now.as_deref())
+        }
+    };
     s.path = display(&f.path, cwd);
     s.edits = f.edits;
+    s.commands = f.commands;
     s
 }
 
@@ -121,11 +180,19 @@ fn hunk_count(old: &[u8], new: &[u8]) -> u32 {
 pub struct Restore {
     pub path: PathBuf,
     pub then: Option<Vec<u8>>,
-    /// The mode it had then, when known: a file the rewind creates again gets it back.
+    /// The mode it had then, when known: a file the rewind creates again gets it back, and
+    /// one whose mode alone a command changed is given it again.
     pub mode: Option<u32>,
+    /// It was a symbolic link then, to this target: the rewind makes the link again.
+    pub link: Option<PathBuf>,
     pub now: Option<Vec<u8>>,
+    /// It is a symbolic link now, and a command changed it: the rewind removes the link
+    /// (never what it points at).
+    pub now_link: bool,
     /// Tool changes being undone.
     pub edits: u32,
+    /// Of `edits`, the `bash` commands.
+    pub commands: u32,
 }
 
 /// What rewinding every change after the first `keep` does: the files whose content it
@@ -138,32 +205,56 @@ pub fn rewind_plan(
     keep: usize,
     store: &Path,
 ) -> (Vec<Restore>, Vec<(PathBuf, io::Error)>) {
+    rewind_plan_with(changes, keep, store, &|_| false)
+}
+
+/// [`rewind_plan`], with the changes whose call id `by_command` names counted as commands'.
+/// A file whose content then was not kept cannot be put back: it is among the failed, as
+/// "too large to keep, 14 MB".
+pub fn rewind_plan_with(
+    changes: &[FileChange],
+    keep: usize,
+    store: &Path,
+    by_command: &dyn Fn(&str) -> bool,
+) -> (Vec<Restore>, Vec<(PathBuf, io::Error)>) {
     let mut since: Vec<Changed> = Vec::new();
     for c in changes.get(keep..).unwrap_or_default() {
-        let edits = u32::from(!c.revert);
         match since.iter_mut().find(|f| f.path == c.path) {
-            Some(f) => f.edits += edits,
-            None => since.push(Changed {
-                path: c.path.clone(),
-                base: c.pre.clone(),
-                mode: c.mode,
-                edits,
-            }),
+            Some(f) => {
+                f.edits += u32::from(!c.revert);
+                f.commands += u32::from(!c.revert && by_command(&c.call_id));
+            }
+            None => since.push(Changed::first(c, by_command)),
         }
     }
     let mut restores = Vec::new();
     let mut failed = Vec::new();
     for f in since {
+        if let Some(size) = f.unkept {
+            failed.push((f.path, too_large(size)));
+            continue;
+        }
         match stored(store, f.base.as_deref()) {
             Ok(then) => {
-                let now = current(&f.path);
-                if then != now {
+                let no_follow = f.no_follow();
+                let now_link = no_follow && is_link(&f.path);
+                let now = now_of(&f.path, no_follow);
+                let mode_moved = f.link.is_none()
+                    && !now_link
+                    && then.is_some()
+                    && now.is_some()
+                    && f.mode.is_some()
+                    && mode_of(&f.path) != f.mode;
+                if then != now || f.link.is_some() != now_link || mode_moved {
                     restores.push(Restore {
                         path: f.path,
                         then,
                         mode: f.mode,
+                        link: f.link,
                         now,
+                        now_link: now_link && f.commands > 0,
                         edits: f.edits,
+                        commands: f.commands,
                     });
                 }
             }
@@ -173,6 +264,14 @@ pub fn rewind_plan(
     (restores, failed)
 }
 
+/// Why a file whose content was not kept cannot be put back.
+pub fn too_large(size: u64) -> io::Error {
+    io::Error::other(format!(
+        "too large to keep, {}",
+        low_view::attach::size(size)
+    ))
+}
+
 /// The files [`rewind_plan`] would change, measured from their content at that point to now.
 pub fn rewind_preview(
     changes: &[FileChange],
@@ -180,13 +279,19 @@ pub fn rewind_preview(
     store: &Path,
     cwd: &Path,
 ) -> Vec<FileChangeSummary> {
-    rewind_plan(changes, keep, store)
-        .0
+    preview_rows(&rewind_plan(changes, keep, store).0, cwd)
+}
+
+/// The rows of a rewind preview: each file a plan restores, measured from its content then
+/// to now.
+pub fn preview_rows(restores: &[Restore], cwd: &Path) -> Vec<FileChangeSummary> {
+    restores
         .iter()
         .map(|r| {
             let mut s = measure(r.then.as_deref(), r.now.as_deref());
             s.path = display(&r.path, cwd);
             s.edits = r.edits;
+            s.commands = r.commands;
             s
         })
         .collect()
@@ -205,21 +310,41 @@ pub fn rev(content: Option<&[u8]>) -> String {
 /// Save a file's current content in the store and return its sha256 (`None`: the file does
 /// not exist).
 pub fn save(store: &Path, path: &Path) -> io::Result<Option<String>> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match in_use_retried(|| std::fs::read(path)) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let hash = hex(&Sha256::digest(&bytes));
+    save_bytes(store, &bytes).map(Some)
+}
+
+/// [`save`] what is at `path` now as the change list compares it ([`now_of`]): with
+/// `no_follow`, a symbolic link there is saved as its target, which is returned too.
+pub fn save_now(
+    store: &Path,
+    path: &Path,
+    no_follow: bool,
+) -> io::Result<(Option<String>, Option<PathBuf>)> {
+    if no_follow && is_link(path) {
+        let target = std::fs::read_link(path)?;
+        let hash = save_bytes(store, &link_bytes(&target))?;
+        return Ok((Some(hash), Some(target)));
+    }
+    Ok((save(store, path)?, None))
+}
+
+/// Keep `bytes` in the store under their sha256, which is returned.
+fn save_bytes(store: &Path, bytes: &[u8]) -> io::Result<String> {
+    let hash = hex(&Sha256::digest(bytes));
     let dest = store.join(&hash);
     if !dest.exists() {
         std::fs::create_dir_all(store)?;
         // Write then rename, so a crash never leaves a partial copy under the real name.
         let part = store.join(format!("{hash}.part"));
-        std::fs::write(&part, &bytes)?;
+        std::fs::write(&part, bytes)?;
         std::fs::rename(&part, &dest)?;
     }
-    Ok(Some(hash))
+    Ok(hash)
 }
 
 /// Content saved under `hash` (`None`: the file did not exist). The content is checked
@@ -241,6 +366,33 @@ pub fn stored(store: &Path, hash: Option<&str>) -> io::Result<Option<Vec<u8>>> {
 /// A file's content now (`None`: it does not exist or cannot be read).
 pub fn current(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
+}
+
+/// What is at `path` now, as the change list compares it: [`current`], or with `no_follow`
+/// a symbolic link's own target (as the bytes the checkpoints keep for it).
+pub fn now_of(path: &Path, no_follow: bool) -> Option<Vec<u8>> {
+    if no_follow && is_link(path) {
+        return std::fs::read_link(path).ok().map(|t| link_bytes(&t));
+    }
+    current(path)
+}
+
+/// A link's target as bytes.
+fn link_bytes(target: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        target.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        target.to_string_lossy().into_owned().into_bytes()
+    }
+}
+
+/// `path` is a symbolic link (not followed).
+pub fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// A file's permission bits (Unix), recorded with a change so a file a rewind or a revert
@@ -275,19 +427,103 @@ const IN_USE_WAIT: Duration = Duration::from_millis(100);
 /// - A file another program holds open (a sharing violation on Windows) is tried again for
 ///   about a second, then reported as in use.
 pub fn put_back(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::Result<()> {
+    in_use_retried(|| put_back_once(path, content, mode))
+}
+
+/// What a rewind does to one file of its plan: [`put_back`], and besides it
+///
+/// - a link it was then is made again (what is at the path now, a file or a link, goes);
+/// - a link a command made is removed first, never written through;
+/// - a file it writes in place gets its mode back when a command changed it.
+///
+/// A file another program holds open is tried again for about a second, then reported as
+/// "in use by another program".
+pub fn restore(r: &Restore) -> io::Result<()> {
+    in_use_retried(|| restore_once(r))
+}
+
+fn restore_once(r: &Restore) -> io::Result<()> {
+    if let Some(target) = &r.link {
+        return put_link(&r.path, target);
+    }
+    if r.now_link {
+        match std::fs::remove_file(&r.path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    put_back_once(&r.path, r.then.as_deref(), r.mode)?;
+    if r.then.is_some() && r.mode.is_some() && mode_of(&r.path) != r.mode {
+        set_mode(&r.path, r.mode)?;
+    }
+    Ok(())
+}
+
+/// Make `path` a symbolic link to `target`, replacing a file or a link there (a folder is
+/// an error).
+fn put_link(path: &Path, target: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => {
+            return Err(io::Error::other("a folder is where the link was"));
+        }
+        Ok(m) if m.file_type().is_symlink() && std::fs::read_link(path)? == target => {
+            return Ok(());
+        }
+        Ok(_) => std::fs::remove_file(path)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+        }
+        Err(e) => return Err(e),
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, path)
+    }
+    #[cfg(windows)]
+    {
+        let dir = path
+            .parent()
+            .map(|p| p.join(target))
+            .is_some_and(|t| t.is_dir());
+        if dir {
+            std::os::windows::fs::symlink_dir(target, path)
+        } else {
+            std::os::windows::fs::symlink_file(target, path)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = target;
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// `op`, tried again for about a second while another program has the file open without
+/// sharing it (Windows), then reported as in use.
+fn in_use_retried<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
-        match put_back_once(path, content, mode) {
+        match op() {
             Err(e) if in_use(&e) && tries < IN_USE_TRIES => {
                 tries += 1;
                 std::thread::sleep(IN_USE_WAIT);
             }
             Err(e) if in_use(&e) => {
-                return Err(io::Error::new(e.kind(), "in use by another program"));
+                return Err(io::Error::new(e.kind(), IN_USE));
             }
             done => return done,
         }
     }
+}
+
+/// What a file held open by another program is reported as.
+pub const IN_USE: &str = "in use by another program";
+
+/// `e` is [`IN_USE`].
+pub fn is_in_use(e: &io::Error) -> bool {
+    e.to_string() == IN_USE
 }
 
 fn put_back_once(path: &Path, content: Option<&[u8]>, mode: Option<u32>) -> io::Result<()> {

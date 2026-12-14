@@ -14,11 +14,10 @@ sessions start in (`ask` unless you change it).
 ## The order
 
 1. **Credential stores** are never read or written by LOW's own tools (`read`, `write`,
-   `edit`, `glob`, `grep`, and a command's `cwd`), in any mode: `~/.ssh`, `~/.aws`,
-   `~/.gnupg`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/Library/Keychains`,
-   `~/.netrc`. A shell command that names one of them is a command that points outside
-   the project, which is flagged (below); the OS sandbox, when it is on, also keeps
-   commands from reading them, except under Landlock ([sandbox.md](sandbox.md)).
+   `edit`, `glob`, `grep`, and a command's `cwd`), in any mode (the list is
+   [below](#credential-stores)). A shell command that names one is flagged "reads a
+   credential store (SSH keys)"; the OS sandbox, when it is on, also keeps commands from
+   reading them, except under Landlock ([sandbox.md](sandbox.md)).
 2. **Your `deny` rules** refuse the call.
 3. **Leaving the sandbox** (`bash` with `outside_sandbox`, when the OS sandbox is on) asks,
    every time.
@@ -83,6 +82,52 @@ and shell functions or aliases are not seen through; a deny list is a tripwire, 
 sandbox is what contains a command. `allow` rules match only the command as written, so
 `bash(cargo build*)` does not allow `nice cargo build`.
 
+### Credential stores
+
+Under the home folder, on every OS: `.ssh`, `.aws`, `.azure`, `.gnupg`, `.config/gcloud`,
+`.config/gh` (GitHub CLI's token), `.kube`, `.docker`, `Library/Keychains`, `.netrc`,
+`_netrc`, `.git-credentials`, and the browsers' profiles, which hold saved passwords and
+cookies: Chrome, Edge, Brave, Vivaldi, Chromium and Firefox, under `Library/Application
+Support/` on macOS and `.config/` (Firefox: `.mozilla/firefox`) on Linux. `.npmrc` is not
+on the list: npm reads its settings there.
+
+On Windows, also:
+
+- under `%APPDATA%`: `gcloud`, `gnupg`, `Microsoft\Credentials`, `Microsoft\Protect`
+  (DPAPI's master keys), `Microsoft\Vault`, `Microsoft\Crypto`, `GitHub CLI` and
+  `Mozilla\Firefox\Profiles`;
+- under `%LOCALAPPDATA%`: `Microsoft\Credentials`, `Microsoft\Vault`, and the `User Data`
+  folders of Chrome, Edge, Brave, Vivaldi and Chromium;
+- `%SystemRoot%\System32\config` (the registry's files).
+
+On Windows the comparison ignores case. Programs that read saved passwords are flagged
+"reads saved passwords" wherever they are named: `cmdkey`, `vaultcmd`,
+`rundll32 keymgr.dll`, `netsh wlan show profile … key=clear`,
+`reg save HKLM\SAM|SECURITY|SYSTEM`, `certutil -exportPFX`, `Export-PfxCertificate`,
+`ConvertFrom-SecureString`, macOS's `security` (all but `list-keychains`,
+`find-certificate` and its other harmless commands) and Linux's `secret-tool`.
+
+### Rules on Windows shells
+
+A session's shell decides how a command is read ([below](#how-a-command-is-read)). The
+tool is `bash` in rules whatever the shell. In a cmd or PowerShell session:
+
+- **Matching ignores case**, as Windows does: `bash(git push*)` matches `GIT PUSH`.
+- **Each part is also read as the shell reads it**: quotes, `^` escapes, the program's
+  folder and its `.exe`, `.cmd`, `.bat` or `.com` are taken off, PowerShell's aliases
+  become the cmdlets they name (`rm`, `del`, `ri` are `Remove-Item`; `iex` is
+  `Invoke-Expression`; `iwr`, `curl`, `wget` are `Invoke-WebRequest`), and `call`, `start`,
+  `sudo`, `gsudo`, `&` and `.` are looked through. `deny` and `ask` rules meet that reading,
+  so `bash(git push*)` catches `C:\Git\bin\git.EXE push`, `g^it push`,
+  `& 'git' push` and `cmd /c "git push"`, and `bash(Remove-Item*)` catches `rm -r x`.
+- **`allow` rules meet that reading too** (in POSIX they meet only the text as written):
+  `bash(npm test*)` allows `npm.cmd test` and `& "C:\Program Files\nodejs\npm.cmd" test`.
+- A program with a `\` in its path offers a rule: `.\gradlew.bat build` offers
+  `bash(.\gradlew.bat build*)`. A `/x` after the program is a switch, so `rd /s /q build`
+  offers `bash(rd*)`.
+
+In a bash session (Git Bash included) rules match as above, with case kept.
+
 ## What an approval grants
 
 An approval offers only what fits the request. Every request offers **once**. An ordinary
@@ -134,8 +179,10 @@ rule, or `read(**)`, is not enough. Allow everything reads it without asking.
 
 ## How a command is read
 
-LOW splits a command on `&&`, `||`, `;`, `|`, `&`, parentheses and new lines, and reads
-each part on its own.
+LOW reads a command as the session's shell does: bash and sh (Git Bash too), cmd, or
+PowerShell (7 and Windows PowerShell 5.1 alike). In bash, it splits a command on `&&`,
+`||`, `;`, `|`, `&`, parentheses and new lines, and reads each part on its own. cmd and
+PowerShell are [below](#cmd-and-powershell).
 
 - **Heredocs.** The body of `<<EOF` (also `<<-EOF`, `<<'EOF'`, `<<"EOF"`) is skipped to its
   terminator and kept with its command: it is data, not commands. A body fed to a shell
@@ -148,7 +195,7 @@ each part on its own.
   `cat`. Only a substitution LOW cannot read, nested deeper, or one that names the program
   to run, is flagged.
 - **A shell's `-c`.** The script of `bash -c '…'`, and what `eval` runs, are read as
-  commands.
+  commands; so are `cmd //c '…'` and `pwsh -c '…'`, in their own dialects.
 - **Neutral parts** need no rule: `cd`, `pushd` and `popd` inside the project, `export
   NAME=…`, `set -…`, `true` and `:`. `cd sub && npm test` asks only about `npm test`, and
   `bash(npm test*)` then allows it. A `cd` out of the project is not neutral, nor is setting
@@ -162,6 +209,45 @@ each part on its own.
   `command` and `builtin` are looked through, so what they run is read too.
 - **Comments** (`# …` at the start of a word) are skipped.
 
+### cmd and PowerShell
+
+**cmd.** A line splits on `&`, `&&`, `||`, `|`, parentheses and new lines; `^` escapes
+the next character and quotes hold `&` and `|`. `if … ( … ) else ( … )` and
+`for … do` are looked through, and `for /f … in ('command')` runs its command. `@`, `call`
+and `start` are looked through; `cmd /c "…"` and `powershell -Command "…"` are read as
+scripts. A program named by a variable (`%X%`, `!X!`) is flagged "cannot tell which
+program runs". `cd`, `cd /d`, `pushd` and `popd` are followed; `set NAME=…` is neutral
+unless it sets `PATH`, `PATHEXT` or `COMSPEC`.
+
+Read-only in cmd: `dir`, `type`, `where`, `findstr`, `find`, `more`, `tree`, `fc`, `ver`,
+`whoami`, `hostname`, `echo`, a bare `set` and `cd`, and git's read-only commands.
+
+**PowerShell.** Statements split on `;`, new lines, `|`, `&&` and `||`. Both kinds of
+string, here-strings, the backtick, `#` and `<# … #>` comments are read as PowerShell
+does. The commands inside `$( )`, `@( )`, `( )`, script blocks `{ }` and an expandable
+string's `$( )` are read as parts of their own (a `$( )` up to three deep, blocks and parentheses up to 16). Aliases
+become the cmdlets they name, and parameters match by any prefix, as PowerShell matches
+them (`-Rec`, `-Fo`). `& $x` or `. $x` is "cannot tell which program runs". A script
+given to `powershell -Command`, `pwsh -c`, `cmd /c`, `Invoke-Expression 'literal'`,
+`Invoke-Command { }`, `Start-Process … -ArgumentList` or `-EncodedCommand` (decoded) is
+read as commands; an encoded script that does not decode is flagged "runs an encoded
+script". `$env:PATH = …` (and `PATHEXT`, `COMSPEC`, `PSModulePath`) needs a rule.
+
+Read-only in PowerShell: `Get-ChildItem`, `Get-Content`, `Get-Item`, `Get-ItemProperty`,
+`Get-Location`, `Select-String`, `Test-Path`, `Resolve-Path`, `Split-Path`, `Join-Path`,
+`Get-Command`, `Get-Help`, `Get-Member`, `Get-Date`, `Get-FileHash`, `Get-Process`,
+`Get-Service`, `Measure-Object`, `Select-Object`, `Sort-Object`, `Where-Object`,
+`Group-Object`, `Compare-Object`, `ForEach-Object { … }` (its block is read; `% Delete`
+calls a method and is not), `Format-Table`, `-List`, `-Wide`, `-Custom` and `-Hex`,
+`Out-String`, `Out-Null`, `Write-Output`, `Write-Host` and the other `Write-` cmdlets,
+`ConvertTo-Json` and `ConvertFrom-Json`, and git's read-only commands. Never read-only: a
+redirection that writes a file, `Out-File`, `Set-Content`, `Tee-Object`, `Add-Type`, or a
+.NET call that is more than arithmetic and string work (`[IO.File]::Delete(…)`,
+`(Get-Item x).Delete()`).
+
+The temporary folder (`%TEMP%`, `$env:TEMP`) and `NUL` (`$null`) are fine to write in. A
+path is read with `%VAR%`, `$env:VAR`, `$HOME` and `~` expanded.
+
 ### Flagged commands
 
 These are flagged: running as administrator (`sudo`, `doas`, `su`, `pkexec`); piping a
@@ -169,7 +255,39 @@ download into a shell; deleting broadly (`*`, `.`, `..`); deleting recursively o
 project; writing or pointing outside the project (`/tmp`, macOS's `/var/folders` and
 `/dev/null` are fine); searching the whole disk (`find /`, `grep -r ~`, `du /Users`, ...);
 `chmod -R`, `chown -R`; `git push --force` (or `-f`); `dd`; a command whose program is a
-substitution; and a command LOW cannot parse.
+substitution; naming a credential store, or running a program that reads saved passwords
+([above](#credential-stores)); and a command LOW cannot parse.
+
+In cmd and PowerShell, also:
+
+- running as administrator: `runas`, `sudo`, `gsudo`, `Start-Process -Verb RunAs`;
+- a download piped into a shell: `iwr … | iex`, `irm … | iex`,
+  `(New-Object Net.WebClient).DownloadString(…) | iex`; downloading with a system tool:
+  `certutil -urlcache`, `bitsadmin /transfer`; `mshta http…`;
+- deleting broadly: `del *`, `del /s`, `rd /s`, `rmdir /s` or `Remove-Item -Recurse` on
+  `*`, `.` or `..`, or recursively outside the project; `robocopy /MIR` or `/PURGE`;
+- ownership, permissions and attributes: `takeown`, `icacls` with `/grant`, `/deny`,
+  `/reset`, `/setowner` or `/T`, `attrib /s`, `Set-Acl`;
+- the registry: `reg add|delete|import|restore|load|unload|copy`, and the item cmdlets
+  (`New-Item`, `Set-ItemProperty`, `Remove-Item`, …) on `HKLM:` or `HKCU:`;
+- Windows settings: `Set-ExecutionPolicy`, `setx`,
+  `[Environment]::SetEnvironmentVariable(…, 'User'|'Machine')`, `netsh advfirewall`,
+  `net user|localgroup` changes, `Set-MpPreference`, `Add-MpPreference`, `wevtutil cl`,
+  setting the date or time, `assoc`/`ftype` changes;
+- tasks and services: `schtasks /create|/change|/delete`, `Register-ScheduledTask`,
+  `sc create|config|delete`, `New-Service`, `Set-Service`;
+- starting things out of LOW's sight: `start`, `Start-Process`, `wmic … call create`,
+  `Invoke-WmiMethod`, `Invoke-CimMethod`, `Invoke-Item`;
+- `Invoke-Expression` on anything but a literal (a literal is read as commands);
+- links that point outside: `mklink`, `New-Item -ItemType SymbolicLink|Junction`;
+- writing or pointing outside the project, and searching a whole disk
+  (`dir /s C:\`, `Get-ChildItem -Recurse C:\`, `C:\Users`).
+
+Started from Git Bash, Windows' own programs among these and below (`reg`, `takeown`,
+`icacls`, `robocopy`, `setx`, `netsh`, `schtasks`, `certutil`, `bitsadmin`, `mshta`,
+`runas`, `gsudo`, `format`, `diskpart`, `cipher`, `vssadmin`, `wmic`, `wbadmin`,
+`bcdedit`, `bootrec`, `reagentc`, `logoff`, and the password readers) are read the same
+way, `/c/Users` is `C:\Users`, and Windows' temporary folder is fine to write in.
 
 A short set **cannot be undone**. It asks in every mode, Allow everything included, and
 Plan refuses it:
@@ -181,7 +299,26 @@ Plan refuses it:
   `parted`;
 - `shutdown`, `reboot`, `halt`, `poweroff`.
 
-They are caught inside substitutions, `bash -c` scripts and behind `sudo` as well.
+On Windows:
+
+- erasing a disk's root, the home folder or a folder above it, `C:\Windows`,
+  `System32`, `C:\Program Files` or `C:\Users` with `del`, `erase`, `rd`, `rmdir` or
+  `Remove-Item` (`rd /s /q C:\`, `Remove-Item -Recurse $HOME`); `cd /d C:\ && del /s /q *`
+  is caught the way `cd / && rm -rf *` is;
+- disks: `format`, `Format-Volume`, `Clear-Disk`, `Initialize-Disk`, `Remove-Partition`,
+  `diskpart`;
+- backups and recovery: `cipher /w`, `vssadmin delete shadows`,
+  `wmic shadowcopy delete`, `wbadmin delete`;
+- how Windows starts: `bcdedit` with anything but `/enum`, `bootrec`,
+  `reagentc /disable`;
+- power: `shutdown` (not `/a`), `Stop-Computer`, `Restart-Computer`, `logoff`;
+- `reg delete` (or `Remove-Item`) of a hive's root or of `HKLM\SYSTEM`,
+  `HKLM\SOFTWARE`, `HKLM\SAM` or `HKLM\SECURITY`;
+- `takeown /r` or `icacls /T` on a disk's root, `C:\Windows`, `C:\Program Files` or
+  `C:\Users`.
+
+They are caught inside substitutions, `bash -c`, `cmd /c` and `-Command` scripts,
+`-EncodedCommand`, script blocks and behind `sudo` as well.
 
 ## Allow everything
 

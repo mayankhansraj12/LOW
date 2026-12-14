@@ -1,7 +1,10 @@
 //! `bash`: run a shell command (non-interactive, own process group, scrubbed environment)
-//! in the session's shell ([`crate::shell::ShellSpec`]).
+//! in the session's shell ([`crate::shell::ShellSpec`]). With `background` the command
+//! goes on after the call, in the session's [`ProcTable`]; a foreground one the user moves
+//! there ("Keep running in the background") does too.
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input, resolve, str_field};
+use crate::procs::{AT_ONCE, Limits, Meta, Proc, ProcTable};
 use async_trait::async_trait;
 use low_types::{PreviewKind, ToolKind, ToolSpec};
 use serde::Deserialize;
@@ -11,9 +14,30 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
-const DEFAULT_TIMEOUT_MS: u64 = 120_000;
-const MAX_TIMEOUT_MS: u64 = 600_000;
 const MAX_CAPTURE: usize = 8 * 1024 * 1024;
+
+/// Whether the model is offered background commands: `bash`'s `background` property and
+/// [`FULL_DESCRIPTION_NEXT`]. Lane FLIP turns it on together with `bash_output` and
+/// `bash_kill` in `registry()`: one change of the prompt (plan-windows-shell 2.3). The
+/// engine runs `background` calls either way.
+pub const BACKGROUND_OFFERED: bool = false;
+
+/// `bash`'s full description while background commands are not offered.
+const FULL_DESCRIPTION: &str = "Run a shell command (bash on macOS/Linux, cmd on Windows) in the working directory and \
+                 return combined stdout/stderr and the exit code. Commands are non-interactive (no stdin), each \
+                 call is a fresh shell, the default timeout is 120 s (max 600 s). Prefer the read/grep/glob tools \
+                 for looking at files; never scan the whole filesystem.";
+
+/// `bash`'s full description once background commands are offered ([`BACKGROUND_OFFERED`]).
+pub const FULL_DESCRIPTION_NEXT: &str = "Run a command in the shell the environment note names, in the working directory, and return its output (stdout and stderr together) and exit code. Commands are non-interactive (no stdin) and each call is a fresh shell: a `cd` or a variable does not carry to the next call. A call has a time limit (`timeout_ms`, default 120000). For a server, a watcher or anything long, set `background`. Prefer the read/grep/glob tools for looking at files; never scan the whole filesystem.";
+
+const LEAN_DESCRIPTION: &str = "Run a shell command in the working directory and return its output. Non-interactive. Do not search the whole disk; use grep/glob.";
+
+/// The `background` property's description, on both profiles ([`BACKGROUND_OFFERED`]).
+pub const BACKGROUND_PROPERTY: &str = "Start the command and return at once with its id. Read what it prints with bash_output and stop it with bash_kill. It ends when the session closes.";
+
+/// A sub-agent's `bash` with `background`.
+pub const SUB_AGENT_REFUSAL: &str = "Sub-agents cannot start background commands; run it in the foreground or leave it to the main agent.";
 
 pub struct Bash;
 
@@ -27,6 +51,9 @@ struct BashIn {
     /// Run outside the OS sandbox; the permission check asks every time.
     #[serde(default)]
     outside_sandbox: bool,
+    /// Start it and return at once; it goes on in the session's table.
+    #[serde(default)]
+    background: bool,
 }
 
 #[async_trait]
@@ -39,15 +66,9 @@ impl Tool for Bash {
     }
     fn spec(&self, profile: Profile) -> ToolSpec {
         let description = match profile {
-            Profile::Lean => {
-                "Run a shell command in the working directory and return its output. Non-interactive. Do not search the whole disk; use grep/glob."
-            }
-            Profile::Full => {
-                "Run a shell command (bash on macOS/Linux, cmd on Windows) in the working directory and \
-                 return combined stdout/stderr and the exit code. Commands are non-interactive (no stdin), each \
-                 call is a fresh shell, the default timeout is 120 s (max 600 s). Prefer the read/grep/glob tools \
-                 for looking at files; never scan the whole filesystem."
-            }
+            Profile::Lean => LEAN_DESCRIPTION,
+            Profile::Full if BACKGROUND_OFFERED => FULL_DESCRIPTION_NEXT,
+            Profile::Full => FULL_DESCRIPTION,
         };
         let mut properties = json!({
             "command": {"type": "string", "description": "Command to run"},
@@ -62,6 +83,12 @@ impl Tool for Bash {
             properties["outside_sandbox"] = json!({
                 "type": "boolean",
                 "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user is asked every time; use it only when the sandbox stopped something the task needs."
+            });
+        }
+        if BACKGROUND_OFFERED {
+            properties["background"] = json!({
+                "type": "boolean",
+                "description": BACKGROUND_PROPERTY
             });
         }
         ToolSpec {
@@ -95,11 +122,17 @@ impl Tool for Bash {
         if a.command.trim().is_empty() {
             return Err(ToolError::Invalid("command is empty".into()));
         }
-        let timeout = Duration::from_millis(
-            a.timeout_ms
-                .unwrap_or(DEFAULT_TIMEOUT_MS)
-                .clamp(1000, MAX_TIMEOUT_MS),
-        );
+        let limits = crate::procs::limits();
+        let timeout = limits.timeout(a.timeout_ms);
+        // A sub-agent ends in minutes: it would leave a process with no owner.
+        let table = match (&cx.procs, a.background) {
+            (_, false) => None,
+            (None, true) => return Err(ToolError::Failed(SUB_AGENT_REFUSAL.into())),
+            (Some(t), true) => {
+                t.room().map_err(ToolError::Failed)?;
+                Some(t.clone())
+            }
+        };
         let dir = a
             .cwd
             .as_deref()
@@ -112,10 +145,11 @@ impl Tool for Bash {
             s.ready().await.map_err(ToolError::Failed)?;
             s.prepare().await.map_err(ToolError::Failed)?;
         }
-        // What the command changes in the project, so a rewind undoes it (lane F5).
+        // What the command changes in the project, so a rewind undoes it (lane F5). Not a
+        // background command's: edits made meanwhile could not be told from its own.
         let checkpoint = match &cx.checkpoint {
-            Some(c) => c.before(&cx.call_id).await,
-            None => None,
+            Some(c) if !a.background => c.before(&cx.call_id).await,
+            _ => None,
         };
         let setup = |cmd: &mut tokio::process::Command| {
             for (k, _) in std::env::vars_os() {
@@ -159,62 +193,71 @@ impl Tool for Bash {
                     .map_err(|e| ToolError::Failed(format!("cannot start shell: {e}")))?
             }
         };
-        let buf = Arc::new(Mutex::new(String::new()));
-        let mut readers = Vec::new();
-        for stream in [
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let buf = buf.clone();
-            let live = cx.live.clone();
-            readers.push(tokio::spawn(async move {
-                let mut stream = stream;
-                let mut chunk = vec![0u8; 8192];
-                let mut shown = Strip::default();
-                // A character cut between two reads waits for its rest.
-                let mut utf8 = crate::proc::Utf8Stream::default();
-                loop {
-                    let (s, end) = match stream.read(&mut chunk).await {
-                        Ok(0) | Err(_) => (utf8.finish(), true),
-                        Ok(n) => (utf8.push(&chunk[..n]), false),
-                    };
-                    if !s.is_empty() {
-                        if let Some(l) = &live {
-                            let clean = shown.push(&s);
-                            if !clean.is_empty() {
-                                let _ = l.send(clean);
-                            }
-                        }
-                        let mut b = buf.lock().unwrap();
-                        if b.len() < MAX_CAPTURE {
-                            b.push_str(&s);
-                        }
-                    }
-                    if end {
-                        break;
-                    }
-                }
-            }));
+        let meta = || Meta {
+            call: cx.call_id.clone(),
+            command: a.command.clone(),
+            label: self.label(&input),
+            sandboxed: sandbox.is_some(),
+            spill_dir: cx.spill_dir.clone(),
+        };
+        if let Some(table) = table {
+            return background(&table, child, tree, meta(), sandbox, &limits).await;
         }
+        let out = Arc::new(Out::fore(cx.live.clone()));
+        let readers = pump(&mut child, &out);
+        // The user may move it to the background while it runs (the main agent's only).
+        let mut movable = cx.procs.as_ref().map(|t| t.movable(&cx.call_id));
         enum End {
             Exited(std::process::ExitStatus),
             Timeout,
             Cancelled,
+            Moved(Arc<Proc>),
         }
-        let end = tokio::select! {
-            s = child.wait() => End::Exited(s?),
-            _ = tokio::time::sleep(timeout) => End::Timeout,
-            _ = cx.cancel.cancelled() => End::Cancelled,
+        let limit = tokio::time::sleep(timeout);
+        tokio::pin!(limit);
+        let end = loop {
+            let asked = async {
+                match movable.as_mut() {
+                    Some(m) => m.asked().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                s = child.wait() => break End::Exited(s?),
+                _ = &mut limit => break End::Timeout,
+                _ = cx.cancel.cancelled() => break End::Cancelled,
+                _ = asked => {
+                    if let Some(t) = &cx.procs {
+                        match t.reserve(meta()) {
+                            Ok(p) => break End::Moved(p),
+                            Err(e) => tracing::warn!("a command could not move to the background: {e}"),
+                        }
+                    }
+                }
+            }
         };
+        drop(movable);
+        if let (End::Moved(proc), Some(t)) = (&end, &cx.procs) {
+            let shown = out.to_back(proc);
+            t.run(proc, child, tree, readers);
+            t.keep(proc);
+            if let Some(c) = checkpoint {
+                let changes = c.after().await;
+                if !changes.is_empty() {
+                    cx.state.lock().unwrap().changes.extend(changes);
+                }
+            }
+            let mut text = if shown.trim().is_empty() {
+                "(no output)".to_string()
+            } else {
+                shown.trim_end_matches('\n').to_string()
+            };
+            text.push_str(&format!(
+                "\n[moved to the background as {} by the user]",
+                proc.id
+            ));
+            return Ok(ToolOutput::ok(text).with_detail(format!("background · {}", proc.id)));
+        }
         if matches!(end, End::Exited(_)) {
             tree.release();
         } else {
@@ -232,54 +275,240 @@ impl Tool for Bash {
         }
         // Colours, cursor moves and progress redraws are for a terminal: the model reads
         // the text, and the apps show it as text.
-        let mut text = plain(&std::mem::take(&mut *buf.lock().unwrap()));
-        if text.len() >= MAX_CAPTURE {
-            text.push_str("\n… output capture limit reached");
-        }
-        let code = match &end {
-            End::Exited(s) => s.code(),
-            _ => None,
+        let text = plain(&out.take());
+        let ended = match end {
+            End::Exited(s) => Ended::Code(s.code()),
+            End::Timeout => Ended::Timeout(timeout),
+            End::Cancelled | End::Moved(_) => return Err(ToolError::Cancelled),
         };
-        if let Some(s) = sandbox
-            && s.wrapper_failed(&text, code)
-        {
-            s.fail(text.trim());
-            return Err(ToolError::Failed(format!(
-                "the sandbox did not start ({}); commands are not run until its check passes again (`low doctor`)",
-                text.trim()
-            )));
-        }
-        let hint = sandbox.and_then(|s| s.hint(&text, code));
-        let lines = text.lines().count();
-        let (suffix, detail, ok) = match end {
-            End::Exited(s) => match s.code() {
-                Some(0) => (String::new(), format!("exit 0 · {lines} lines"), true),
-                Some(c) => (
-                    format!("\n[exit code {c}]"),
-                    format!("exit {c} · {lines} lines"),
-                    false,
-                ),
-                None => ("\n[terminated by a signal]".into(), "killed".into(), false),
-            },
-            End::Timeout => (
-                format!("\n[timed out after {}s; process killed]", timeout.as_secs()),
-                "timed out".into(),
-                false,
-            ),
-            End::Cancelled => return Err(ToolError::Cancelled),
-        };
-        if text.trim().is_empty() {
-            text = "(no output)".into();
-        }
-        text.push_str(&suffix);
-        if !ok && let Some(h) = hint {
-            text.push('\n');
-            text.push_str(h);
-        }
-        let mut out = ToolOutput::ok(text).with_detail(detail);
-        out.is_error = !ok && suffix.contains("timed out");
-        Ok(out)
+        result(text, ended, sandbox, &limits)
     }
+}
+
+/// How a command that is not in the background ended.
+enum Ended {
+    /// It exited: its code, `None` when a signal ended it.
+    Code(Option<i32>),
+    Timeout(Duration),
+}
+
+/// The call's result: the output, how it ended, a sandbox hint.
+fn result(
+    mut text: String,
+    ended: Ended,
+    sandbox: Option<&Arc<crate::sandbox::Sandbox>>,
+    limits: &Limits,
+) -> Result<ToolOutput, ToolError> {
+    if text.len() >= MAX_CAPTURE {
+        text.push_str("\n… output capture limit reached");
+    }
+    let code = match ended {
+        Ended::Code(c) => c,
+        Ended::Timeout(_) => None,
+    };
+    if let Some(s) = sandbox
+        && s.wrapper_failed(&text, code)
+    {
+        s.fail(text.trim());
+        return Err(ToolError::Failed(format!(
+            "the sandbox did not start ({}); commands are not run until its check passes again (`low doctor`)",
+            text.trim()
+        )));
+    }
+    let hint = sandbox.and_then(|s| s.hint(&text, code));
+    let lines = text.lines().count();
+    let (suffix, detail, ok) = match ended {
+        Ended::Code(Some(0)) => (String::new(), format!("exit 0 · {lines} lines"), true),
+        Ended::Code(Some(c)) => (
+            format!("\n[exit code {c}]"),
+            format!("exit {c} · {lines} lines"),
+            false,
+        ),
+        Ended::Code(None) => ("\n[terminated by a signal]".into(), "killed".into(), false),
+        Ended::Timeout(t) => (
+            format!(
+                "\n[timed out after {}s; process killed]{}",
+                t.as_secs(),
+                longest(t, limits)
+            ),
+            "timed out".into(),
+            false,
+        ),
+    };
+    if text.trim().is_empty() {
+        text = "(no output)".into();
+    }
+    text.push_str(&suffix);
+    if !ok && let Some(h) = hint {
+        text.push('\n');
+        text.push_str(h);
+    }
+    let mut out = ToolOutput::ok(text).with_detail(detail);
+    out.is_error = !ok && suffix.contains("timed out");
+    Ok(out)
+}
+
+/// The limit is taught where it bites: a call that ran out of the longest time it may ask.
+fn longest(t: Duration, limits: &Limits) -> String {
+    let max = limits.max();
+    if t < max {
+        return String::new();
+    }
+    if BACKGROUND_OFFERED {
+        format!(
+            " The longest a command may run here is {} s; start long commands with background.",
+            max.as_secs()
+        )
+    } else {
+        format!(
+            " The longest a command may run here is {} s.",
+            max.as_secs()
+        )
+    }
+}
+
+/// `background`: the command joins the table and the call returns at once; one that ends
+/// within [`AT_ONCE`] is a normal result instead.
+async fn background(
+    table: &Arc<ProcTable>,
+    mut child: tokio::process::Child,
+    mut tree: crate::proc::Tree,
+    meta: Meta,
+    sandbox: Option<&Arc<crate::sandbox::Sandbox>>,
+    limits: &Limits,
+) -> Result<ToolOutput, ToolError> {
+    let proc = match table.reserve(meta) {
+        Ok(p) => p,
+        Err(e) => {
+            tree.kill();
+            let _ = child.kill().await;
+            return Err(ToolError::Failed(e));
+        }
+    };
+    let out = Arc::new(Out(Mutex::new(Mode::Back(proc.clone()))));
+    let readers = pump(&mut child, &out);
+    table.run(&proc, child, tree, readers);
+    let at_once = tokio::time::timeout(AT_ONCE, proc.ended()).await.is_ok();
+    if at_once || !table.announce(&proc) {
+        let (text, code) = proc.output(MAX_CAPTURE as u64);
+        table.discard(&proc);
+        let mut out = result(
+            text.trim_end_matches('\n').to_string(),
+            Ended::Code(code),
+            sandbox,
+            limits,
+        )?;
+        out.text
+            .push_str("\n[ended at once; not kept in the background]");
+        return Ok(out);
+    }
+    let pid = table
+        .node(&proc.id)
+        .and_then(|n| n.pid)
+        .map_or_else(|| "?".to_string(), |p| p.to_string());
+    Ok(ToolOutput::ok(format!(
+        "Started in the background as {} (pid {pid}). Read its output with bash_output, stop it with bash_kill. It ends when this session closes.",
+        proc.id
+    ))
+    .with_detail(format!("started · {}", proc.id)))
+}
+
+/// Where a running command's output goes: the call's result and the live view, or, once
+/// it is in the background, its [`Proc`].
+struct Out(Mutex<Mode>);
+
+enum Mode {
+    Fore {
+        buf: String,
+        live: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    },
+    Back(Arc<Proc>),
+}
+
+impl Out {
+    fn fore(live: Option<tokio::sync::mpsc::UnboundedSender<String>>) -> Out {
+        Out(Mutex::new(Mode::Fore {
+            buf: String::new(),
+            live,
+        }))
+    }
+
+    /// Text stream `stream` printed, escape sequences taken out.
+    fn push(&self, stream: usize, clean: &str) {
+        match &mut *self.0.lock().unwrap() {
+            Mode::Fore { buf, live } => {
+                if let Some(l) = live {
+                    let _ = l.send(clean.to_string());
+                }
+                if buf.len() < MAX_CAPTURE {
+                    buf.push_str(clean);
+                }
+            }
+            Mode::Back(p) => p.push(stream, clean),
+        }
+    }
+
+    /// The foreground output so far.
+    fn take(&self) -> String {
+        match &mut *self.0.lock().unwrap() {
+            Mode::Fore { buf, .. } => std::mem::take(buf),
+            Mode::Back(_) => String::new(),
+        }
+    }
+
+    /// From now on the output goes to `proc`; what was printed before goes there too, as
+    /// read, and is returned for the call's result.
+    fn to_back(&self, proc: &Arc<Proc>) -> String {
+        let mut mode = self.0.lock().unwrap();
+        let text = match std::mem::replace(&mut *mode, Mode::Back(proc.clone())) {
+            Mode::Fore { buf, .. } => plain(&buf),
+            Mode::Back(_) => String::new(),
+        };
+        proc.seed(&text);
+        text
+    }
+}
+
+/// Read a command's stdout and stderr into `out`, each as it comes: a character cut
+/// between two reads waits for its rest, and escape sequences are taken out (one cut in
+/// two waits too). The pumps end when the pipes close.
+fn pump(child: &mut tokio::process::Child, out: &Arc<Out>) -> Vec<tokio::task::JoinHandle<()>> {
+    let streams = [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+    ];
+    let mut readers = Vec::new();
+    for (i, stream) in streams.into_iter().enumerate() {
+        let Some(mut stream) = stream else { continue };
+        let out = out.clone();
+        readers.push(tokio::spawn(async move {
+            let mut chunk = vec![0u8; 8192];
+            let mut strip = Strip::default();
+            let mut utf8 = crate::proc::Utf8Stream::default();
+            loop {
+                let (s, end) = match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => (utf8.finish(), true),
+                    Ok(n) => (utf8.push(&chunk[..n]), false),
+                };
+                if !s.is_empty() {
+                    let clean = strip.push(&s);
+                    if !clean.is_empty() {
+                        out.push(i, &clean);
+                    }
+                }
+                if end {
+                    break;
+                }
+            }
+        }));
+    }
+    readers
 }
 
 /// Terminal escape sequences taken out of a stream, which may cut one in two: what is left

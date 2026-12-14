@@ -1,10 +1,10 @@
 //! `bash_kill`: stop a background command and everything it started (plan-windows-shell
-//! 2.3). Not offered yet: lane B2 fills it and lane FLIP puts it in the registry with the
-//! new `bash` text.
+//! 2.3). Lane FLIP puts it in the registry with the new `bash` text; it works now for
+//! whoever builds it.
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input};
 use async_trait::async_trait;
-use low_types::{ProcessStop, ToolKind, ToolSpec};
+use low_types::{ProcessState, ProcessStop, ToolKind, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -45,14 +45,24 @@ impl Tool for BashKill {
                 "background commands cannot be stopped here".into(),
             ));
         };
-        match procs.stop(&a.id, ProcessStop::Model) {
-            Some(node) => {
-                Ok(ToolOutput::ok(format!("Stopped {}.", node.id)).with_detail("stopped"))
-            }
-            None => Err(ToolError::Invalid(format!(
-                "no background command {} is running",
-                a.id
-            ))),
+        let id = a.id.trim();
+        if let Some(node) = procs.stop(id, ProcessStop::Model) {
+            return Ok(
+                ToolOutput::ok(format!("Stopped {} and everything it started.", node.id))
+                    .with_detail("stopped"),
+            );
         }
+        Err(ToolError::Invalid(match procs.node(id) {
+            None => format!("there is no background command {id}"),
+            Some(n) => format!(
+                "{id} is not running ({})",
+                match (n.state, n.exit) {
+                    (ProcessState::Exited, _) => "it exited with code 0".to_string(),
+                    (ProcessState::Failed, Some(c)) => format!("it ended with exit code {c}"),
+                    (ProcessState::Failed, None) => "a signal ended it".to_string(),
+                    _ => "it was stopped".to_string(),
+                }
+            ),
+        }))
     }
 }

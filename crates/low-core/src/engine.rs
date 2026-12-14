@@ -546,6 +546,8 @@ struct Engine {
     proxy: Arc<crate::netproxy::Proxy>,
     /// The domains it asks about while a foreground command runs ([`Self::domain_ask`]).
     proxy_asks: Option<mpsc::UnboundedReceiver<crate::netproxy::DomainAsk>>,
+    /// The domains asked about on the approval card and not answered yet.
+    domain_cards: Vec<(RequestId, crate::netproxy::DomainAsk)>,
     tool_state: Arc<Mutex<ToolState>>,
     subscribers: Vec<mpsc::UnboundedSender<Event>>,
     ops: mpsc::UnboundedReceiver<Op>,
@@ -1000,7 +1002,11 @@ impl Engine {
             cfg.trusted,
             &cfg.profile.memory,
         );
-        let shell = Arc::new(crate::shell::ShellSpec::resolve(&cfg.config.shell));
+        // A sub-agent runs in its parent's shell.
+        let shell = match extras.child.as_ref().and_then(|c| c.shell.clone()) {
+            Some(parent) => parent,
+            None => Arc::new(crate::shell::ShellSpec::resolve(&cfg.config.shell)),
+        };
         let env = crate::prompt::PromptEnv::detect(&cfg.cwd)
             .with_shell(&shell)
             .with_identity(identity_of(&cfg));
@@ -1034,15 +1040,16 @@ impl Engine {
             &cfg.sandbox_roots,
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
-        let proxy = Arc::new(crate::netproxy::Proxy::new());
-        let procs = Arc::new(crate::procs::ProcTable::new(
-            cfg.config.shell.background_max,
-        ));
-        let checkpoint = Arc::new(crate::checkpoint::Checkpoints::new(
-            &cfg.cwd,
-            &session_dir,
-            &cfg.config.rewind,
-        ));
+        let proxy = sandbox.proxy();
+        // A sub-agent's commands are checkpointed with its parent's session.
+        let checkpoint = match extras.child.as_ref().and_then(|c| c.checkpoint.clone()) {
+            Some(parent) => parent,
+            None => Arc::new(crate::checkpoint::Checkpoints::new(
+                &cfg.cwd,
+                &session_dir,
+                &cfg.config.rewind,
+            )),
+        };
         let now = jiff::ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
@@ -1078,6 +1085,12 @@ impl Engine {
                 (None, None)
             }
         };
+        // Ids go on from the session's last open; what outlived a crash is stopped. Not
+        // when another LOW holds the session: its commands are its own.
+        let procs = Arc::new(match lock_notice {
+            None => crate::procs::ProcTable::open(cfg.config.shell.background_max, &session_dir),
+            Some(_) => crate::procs::ProcTable::new(cfg.config.shell.background_max),
+        });
         // A resumed session appends to its log. A new one is a draft: its records wait
         // here until the user's first message, turn or command, and a session left
         // before that leaves nothing on disk ([`Record::starts_conversation`]).
@@ -1090,7 +1103,7 @@ impl Engine {
                     l.write(&crate::session::Record::Resume {
                         at: now.clone(),
                         model,
-                        shell: None,
+                        shell: Some(shell.name().to_string()),
                     });
                     (Some(l), None)
                 }
@@ -1111,7 +1124,7 @@ impl Engine {
                 profile: (cfg.profile.id() != crate::profiles::DEFAULT)
                     .then(|| cfg.profile.id().to_string()),
                 forked_from: None,
-                shell: None,
+                shell: Some(shell.name().to_string()),
             };
             (None, Some((log_path.clone(), vec![header])))
         };
@@ -1165,6 +1178,7 @@ impl Engine {
             checkpoint,
             proxy: proxy.clone(),
             proxy_asks: proxy.take_asks(),
+            domain_cards: Vec::new(),
             tool_state: Arc::new(Mutex::new(ToolState::default())),
             subscribers: Vec::new(),
             ops,
@@ -1226,6 +1240,11 @@ impl Engine {
             bash_turn: Arc::new(tokio::sync::Mutex::new(())),
         };
         engine.sync_inputs();
+        // What commands change goes to this session's list (lane F5); a sub-agent's, with
+        // its parent's scanner, to its parent's.
+        if engine.extras.child.is_none() {
+            engine.checkpoint.attach(engine.tool_state.clone());
+        }
         // Before the saved conversation is restored: a resumed epoch offers what it did.
         let server_tools = engine.server_tools();
         engine.ctx.set_server_tools(server_tools);
@@ -1414,6 +1433,15 @@ impl Engine {
                 "This session was resumed after a restart; files may have changed since.",
             );
         }
+        // Its commands ran in another shell before: told once, with the next message.
+        if n > 0
+            && let Some(r) = saved
+                .shell
+                .as_deref()
+                .and_then(|before| self.shell.change_reminder(before))
+        {
+            self.ctx.queue_reminder(r);
+        }
     }
 
     fn log(&mut self, r: crate::session::Record) {
@@ -1444,6 +1472,10 @@ impl Engine {
 
     /// Record file changes made since the last call, and tell frontends about tool changes.
     fn log_changes(&mut self) {
+        // A bound of the command checkpoints turned tracking off (lane F5).
+        for text in self.checkpoint.take_notices() {
+            self.notice(Level::Warn, text);
+        }
         let (new, all) = {
             let st = self.tool_state.lock().unwrap();
             let new = &st.changes[self.logged_changes.min(st.changes.len())..];
@@ -1490,15 +1522,10 @@ impl Engine {
     /// Files the session changed and has not reverted, with line counts against disk now.
     fn change_summaries(&self) -> Vec<low_types::FileChangeSummary> {
         let changes = self.tool_state.lock().unwrap().changes.clone();
-        crate::changes::summaries(&changes, &self.snapshot_dir(), &self.cfg.cwd)
-    }
-
-    /// The session's record of a file it changed and has not reverted.
-    fn changed(&self, path: &std::path::Path) -> Option<crate::changes::Changed> {
-        let st = self.tool_state.lock().unwrap();
-        crate::changes::changed_files(&st.changes)
-            .into_iter()
-            .find(|f| f.path == path)
+        let commands = self.checkpoint.commands();
+        crate::changes::summaries_with(&changes, &self.snapshot_dir(), &self.cfg.cwd, &|id| {
+            commands.contains(id)
+        })
     }
 
     /// The file changed under the model, so it has to read it again before editing it (a
@@ -1779,6 +1806,8 @@ impl Engine {
             });
         }
         if tx.send((self.snapshot(), erx)).is_ok() {
+            // Background commands tell their changes from their own tasks.
+            self.procs.subscribe(etx.clone());
             self.subscribers.push(etx);
         }
     }
@@ -1829,9 +1858,14 @@ impl Engine {
             self.handle_op(op).await;
             self.steer_next();
         }
-        // Background commands end with their session (lane B2 tells them).
-        for node in self.procs.stop_all(low_types::ProcessStop::Closed) {
-            self.emit(Event::Process(node));
+        // Background commands end with their session (the table tells their nodes).
+        let stopped = self.procs.stop_all(low_types::ProcessStop::Closed).len();
+        if stopped > 0 {
+            let s = if stopped == 1 { "" } else { "s" };
+            self.notice(
+                Level::Info,
+                format!("Stopped {stopped} background command{s}."),
+            );
         }
         // The log and the lock go before the ops channel closes with `self`: whoever waits
         // on [`EngineHandle::closed`] (a parent ending its batch, a resume) never sees this
@@ -1940,12 +1974,13 @@ impl Engine {
             // The newest list wins; it goes in at the next step boundary.
             Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
-            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
+            Op::Approval { request, decision } => self.domain_answer(request, decision),
+            Op::Interrupt | Op::AskAnswer { .. } | Op::Prewarm => {}
             // A stop for a sub-agent that is not in a batch running now does nothing.
             Op::StopAgent { .. } => {}
             Op::StopProcess { id } => self.stop_process(&id),
-            // Lane B2 moves the running `bash` call to the background.
-            Op::BackgroundCall { .. } => {}
+            // The running `bash` call goes on in the background.
+            Op::BackgroundCall { call } => self.background_call(&call),
             Op::Steer { text, queued } => self.steer_later(text, queued),
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
@@ -2275,33 +2310,122 @@ impl Engine {
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::StopProcess { id } => self.stop_process(&id),
+            // A domain's card answered after its command ended.
+            Op::Approval { request, decision } => self.domain_answer(request, decision),
             // No sub-agent is live outside a turn, and no call runs.
             Op::Interrupt
-            | Op::Approval { .. }
             | Op::AskAnswer { .. }
             | Op::StopAgent { .. }
             | Op::BackgroundCall { .. } => {}
         }
     }
 
-    /// A sandboxed command's new domain (the allowlist, lane K2): the user is asked on the
-    /// approval card, "Let sandboxed commands reach registry.npmjs.org?", with Allow once,
-    /// For this session (logged as [`crate::session::Record::AllowDomain`]) and Deny. Until
-    /// then it is refused.
+    /// A sandboxed command's new domain (the allowlist): the user is asked on the approval
+    /// card, "Let sandboxed commands reach registry.npmjs.org?" under `bash npm install`,
+    /// with Allow once, For this session (logged as
+    /// [`crate::session::Record::AllowDomain`]) and Deny. Headless and in a sub-agent no
+    /// one is asked: refused. The proxy holds the connection for 30 s at most.
     fn domain_ask(&mut self, ask: crate::netproxy::DomainAsk) {
-        let _ = ask.reply.send(crate::netproxy::DomainAnswer::Deny);
+        self.domain_cards_done(false);
+        if self.cfg.headless || self.extras.child.is_some() {
+            let _ = ask.reply.send(crate::netproxy::DomainAnswer::Deny);
+            return;
+        }
+        let id = self.request_id();
+        let title = if ask.title.is_empty() {
+            "bash".to_string()
+        } else {
+            ask.title.clone()
+        };
+        let req = ApprovalRequest {
+            id,
+            call: ToolCall {
+                id: ask.call.clone(),
+                name: "bash".into(),
+                input: json!({}),
+            },
+            kind: low_types::ToolKind::Network,
+            title,
+            label: Some(format!("Let sandboxed commands reach {}", ask.domain)),
+            preview: None,
+            preview_kind: PreviewKind::Text,
+            risk: Vec::new(),
+            suggested_rule: None,
+            scopes: vec![
+                low_types::ApprovalScope::Once,
+                low_types::ApprovalScope::Rule,
+            ],
+            rules: Vec::new(),
+            why: None,
+            agent: None,
+        };
+        self.pending.push(Pending::Approval(req.clone()));
+        self.emit(Event::ApprovalRequested(req));
+        self.domain_cards.push((id, ask));
     }
 
-    /// `Op::StopProcess`: stop a background command and all it started; its node is told.
-    fn stop_process(&mut self, id: &str) {
-        if let Some(node) = self.procs.stop(id, low_types::ProcessStop::User) {
-            self.emit(Event::Process(node));
+    /// The user's answer to a domain's card; any other approval is not waited for here.
+    fn domain_answer(&mut self, request: RequestId, decision: Decision) {
+        let Some(i) = self.domain_cards.iter().position(|(id, _)| *id == request) else {
+            return;
+        };
+        let (id, ask) = self.domain_cards.remove(i);
+        self.pending
+            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+        let answer = match decision {
+            Decision::AllowOnce => crate::netproxy::DomainAnswer::Once,
+            Decision::Deny { .. } => crate::netproxy::DomainAnswer::Deny,
+            _ => crate::netproxy::DomainAnswer::Session,
+        };
+        self.decided(id, &ask.call, Some(&decision));
+        if answer == crate::netproxy::DomainAnswer::Session {
+            // Also when the connection stopped waiting: the user chose it.
+            self.proxy.allow_session(&ask.domain);
+            self.log(crate::session::Record::AllowDomain {
+                domain: ask.domain.clone(),
+            });
+            self.notice(
+                Level::Info,
+                format!(
+                    "Allowed {} for this session. To always allow it: Settings › Permissions › Sandbox.",
+                    ask.domain
+                ),
+            );
         }
+        let _ = ask.reply.send(answer);
+    }
+
+    /// Withdraw the domains' cards nobody waits for any more (the proxy stopped holding the
+    /// connection), or all of them (`all`: the command ended).
+    pub(super) fn domain_cards_done(&mut self, all: bool) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.domain_cards)
+            .into_iter()
+            .partition(|(_, ask)| all || ask.reply.is_closed());
+        self.domain_cards = kept;
+        for (id, ask) in gone {
+            self.pending
+                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+            self.emit(Event::ApprovalDecided {
+                request: id,
+                call: ask.call,
+                allowed: false,
+            });
+        }
+    }
+
+    /// `Op::StopProcess`: stop a background command and all it started; the table tells
+    /// its node.
+    fn stop_process(&mut self, id: &str) {
+        self.procs.stop(id, low_types::ProcessStop::User);
     }
 
     /// Resolve the session's shell again (as an epoch starts, with `[shell]` as it is
     /// now): the environment note and `bash` take a new one together. Whether it changed.
     fn resolve_shell(&mut self) -> bool {
+        // A sub-agent keeps its parent's.
+        if self.extras.child.is_some() {
+            return false;
+        }
         let shell = crate::shell::ShellSpec::resolve(&self.cfg.config.shell);
         if *self.shell == shell {
             return false;
@@ -3976,7 +4100,7 @@ impl Engine {
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
         self.log(crate::session::Record::Resume {
-            shell: None,
+            shell: Some(self.shell.name().to_string()),
             at,
             model: model.to_string(),
         });
@@ -4574,6 +4698,8 @@ impl Engine {
             media_type: i.media_type,
             data: i.data,
         }));
+        // What background commands did meanwhile rides with the message.
+        self.process_notes();
         let item = if with_files {
             self.ctx
                 .push_user_files(mentioned.text, blocks, files_tokens, shown)
@@ -4582,6 +4708,9 @@ impl Engine {
         };
         let n_changes = self.tool_state.lock().unwrap().changes.len();
         self.checkpoints.push((item.id, n_changes));
+        if self.extras.child.is_none() {
+            self.checkpoint.mark(item.id);
+        }
         self.log(crate::session::Record::Checkpoint {
             item: item.id,
             changes: n_changes,
@@ -5791,6 +5920,8 @@ impl Engine {
                 stop: s.stop.clone(),
                 throttle: b.throttle.clone(),
                 bash_turn: self.bash_turn.clone(),
+                shell: Some(self.shell.clone()),
+                checkpoint: Some(self.checkpoint.clone()),
             }),
             // Its records go where this session's go.
             usage: Some(self.usage.clone()),
@@ -6969,9 +7100,6 @@ impl ByMode {
         Some(text)
     }
 }
-
-/// The user's own `!` commands get the `bash` tool's longest timeout.
-const USER_SHELL_TIMEOUT_MS: u64 = 600_000;
 
 fn ok_result(id: &str, text: &str) -> ContentBlock {
     ContentBlock::ToolResult {
@@ -10920,6 +11048,8 @@ mod tests {
                     stop: CancellationToken::new(),
                     throttle: Arc::new(crate::subagent::Throttle::new(1)),
                     bash_turn: Arc::new(tokio::sync::Mutex::new(())),
+                    shell: None,
+                    checkpoint: None,
                 }),
                 ..Default::default()
             },
@@ -11553,6 +11683,8 @@ mod tests {
                     stop: CancellationToken::new(),
                     throttle: Arc::new(crate::subagent::Throttle::new(1)),
                     bash_turn: Arc::new(tokio::sync::Mutex::new(())),
+                    shell: None,
+                    checkpoint: None,
                 }),
                 ..Default::default()
             },
@@ -11660,6 +11792,8 @@ mod tests {
                     stop: CancellationToken::new(),
                     throttle: Arc::new(crate::subagent::Throttle::new(1)),
                     bash_turn: Arc::new(tokio::sync::Mutex::new(())),
+                    shell: None,
+                    checkpoint: None,
                 }),
                 ..Default::default()
             },

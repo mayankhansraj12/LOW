@@ -235,6 +235,8 @@ fn head_hash(cell: &Cell) -> u64 {
     cell.title.hash(&mut h);
     // A label (`bash`'s description) comes with the call; one that changes puts the cell.
     cell.label.hash(&mut h);
+    // So does the background command a `bash` call started.
+    cell.process.hash(&mut h);
     cell.item.hash(&mut h);
     // A search and an answer's sources come whole, with the answer.
     cell.search.hash(&mut h);
@@ -396,6 +398,7 @@ mod tests {
             attachments: Vec::new(),
             lines: None,
             label: None,
+            process: None,
         }
     }
 
@@ -444,6 +447,7 @@ mod tests {
             }
         ));
         let u = crate::wire::SessionUpdate {
+            processes: None,
             agent_steps: None,
             agents: None,
             id: low_types::SessionId("s".into()),

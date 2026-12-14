@@ -18,3 +18,8 @@ libc = "0.2.191"
 # Declarations only (plan-windows-shell 2.2): the Linux and macOS builds do not link it.
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# examples/win_spike.rs only (plan-windows-shell, lane SPIKE). Dev-dependency features are
+# not unified into the library's normal build, so `low-jail` itself is unchanged.
+[target."cfg(windows)".dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading"] }

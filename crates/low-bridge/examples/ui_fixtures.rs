@@ -196,6 +196,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         lines: None,
         label: c.label.clone(),
         files: c.files.clone().into_boxed_slice(),
+        process: c.process.clone(),
     }
 }
 
@@ -348,6 +349,7 @@ fn attached(s: &AppState) -> SessionState {
             pdf: s.inputs.as_ref().map(|i| i.pdf),
             inputs: s.inputs.clone().map(Box::new),
             agents_off: s.agents_off,
+            processes: s.running_processes() as u32,
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),
@@ -363,11 +365,14 @@ fn attached(s: &AppState) -> SessionState {
                 hunks: c.hunks,
                 deleted: c.deleted,
                 binary: c.binary,
+                commands: c.commands,
+                unkept: c.unkept,
             })
             .collect(),
         pins: s.pins.clone(),
         queued: s.queued.clone(),
         commands: Vec::new(),
+        processes: Vec::new(),
     }
 }
 
