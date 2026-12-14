@@ -45,6 +45,7 @@ struct App {
 
 fn snapshot(state: &AppState) -> Snapshot {
     Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: None,

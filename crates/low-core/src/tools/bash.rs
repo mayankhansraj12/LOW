@@ -1,11 +1,11 @@
-//! `bash`: run a shell command (non-interactive, own process group, scrubbed environment).
+//! `bash`: run a shell command (non-interactive, own process group, scrubbed environment)
+//! in the session's shell ([`crate::shell::ShellSpec`]).
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input, resolve, str_field};
 use async_trait::async_trait;
 use low_types::{PreviewKind, ToolKind, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,17 +27,6 @@ struct BashIn {
     /// Run outside the OS sandbox; the permission check asks every time.
     #[serde(default)]
     outside_sandbox: bool,
-}
-
-/// The shell and its flags before the command.
-fn shell() -> (String, &'static [&'static str]) {
-    if cfg!(windows) {
-        ("cmd".into(), crate::proc::CMD_FLAGS)
-    } else if Path::new("/bin/bash").exists() {
-        ("/bin/bash".into(), &["-c"])
-    } else {
-        ("/bin/sh".into(), &["-c"])
-    }
 }
 
 #[async_trait]
@@ -116,63 +105,60 @@ impl Tool for Bash {
             .as_deref()
             .map(|d| cx.resolve(d))
             .unwrap_or_else(|| cx.cwd.clone());
-        let (sh, flags) = shell();
+        let line = cx.shell.command_line(&a.command);
         // An approved `outside_sandbox` runs as v0.1 did (the permission check asked).
         let sandbox = cx.sandbox.as_ref().filter(|_| !a.outside_sandbox);
-        let mut cmd = match sandbox {
-            Some(s) => {
-                s.ready().await.map_err(ToolError::Failed)?;
-                let args: Vec<&OsStr> = flags
-                    .iter()
-                    .map(OsStr::new)
-                    .chain([OsStr::new(&a.command)])
-                    .collect();
-                s.command(OsStr::new(&sh), &args, &dir)
-                    .map_err(|e| ToolError::Failed(e.to_string()))?
-            }
-            None => {
-                let mut c = tokio::process::Command::new(&sh);
-                c.args(flags).current_dir(&dir);
-                crate::proc::shell_arg(&mut c, &a.command);
-                c
-            }
-        };
-        for (k, _) in std::env::vars_os() {
-            if let Some(k) = k.to_str()
-                && crate::secrets::is_secret_var(k)
-            {
-                cmd.env_remove(k);
-            }
+        if let Some(s) = sandbox {
+            s.ready().await.map_err(ToolError::Failed)?;
+            s.prepare().await.map_err(ToolError::Failed)?;
         }
-        cmd.env("TERM", "dumb")
-            .env("PAGER", "cat")
-            .env("GIT_PAGER", "cat")
-            // Sub-agents' `git status` and the like run side by side: no index refresh lock.
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("NO_COLOR", "1")
-            .env("LOW_AGENT", "1")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        // Its own process group (unix), or no console and a Job object (Windows).
-        crate::proc::prepare(&mut cmd);
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                if let Some(s) = sandbox {
+        // What the command changes in the project, so a rewind undoes it (lane F5).
+        let checkpoint = match &cx.checkpoint {
+            Some(c) => c.before(&cx.call_id).await,
+            None => None,
+        };
+        let setup = |cmd: &mut tokio::process::Command| {
+            for (k, _) in std::env::vars_os() {
+                if let Some(k) = k.to_str()
+                    && crate::secrets::is_secret_var(k)
+                {
+                    cmd.env_remove(k);
+                }
+            }
+            cmd.env("TERM", "dumb")
+                .env("PAGER", "cat")
+                .env("GIT_PAGER", "cat")
+                // Sub-agents' `git status` and the like run side by side: no index refresh lock.
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .env("NO_COLOR", "1")
+                .env("LOW_AGENT", "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+        };
+        // Its own process group (unix), or no console and a Job object (Windows). The tree
+        // is what a timeout or an interrupt stops; dropped with the call (the session
+        // closed), it stops it too.
+        let (mut child, mut tree) = match sandbox {
+            Some(s) => match s.spawn(&line, &dir, setup) {
+                Ok(started) => started,
+                Err(crate::sandbox::SpawnError::Refused(e)) => return Err(ToolError::Failed(e)),
+                Err(crate::sandbox::SpawnError::Start(e)) => {
                     // The wrapper itself did not start: never retry unsandboxed.
                     s.fail(&format!("the wrapper did not start ({e})"));
                     return Err(ToolError::Failed(format!(
                         "the sandbox did not start: {e}; commands are not run until its check passes again (`low doctor`)"
                     )));
                 }
-                return Err(ToolError::Failed(format!("cannot start shell: {e}")));
+            },
+            None => {
+                let mut cmd = line.command(&dir);
+                setup(&mut cmd);
+                crate::proc::spawn(&mut cmd)
+                    .map_err(|e| ToolError::Failed(format!("cannot start shell: {e}")))?
             }
         };
-        // What a timeout or an interrupt stops; dropped with the call (the session closed),
-        // it stops it too.
-        let mut tree = crate::proc::Tree::new(&child);
         let buf = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();
         for stream in [
@@ -237,6 +223,12 @@ impl Tool for Bash {
         }
         for r in readers {
             let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
+        }
+        if let Some(c) = checkpoint {
+            let changes = c.after().await;
+            if !changes.is_empty() {
+                cx.state.lock().unwrap().changes.extend(changes);
+            }
         }
         // Colours, cursor moves and progress redraws are for a terminal: the model reads
         // the text, and the apps show it as text.

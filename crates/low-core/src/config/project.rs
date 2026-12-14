@@ -57,6 +57,8 @@ const CONFIG_ONLY: &[&str] = &[
     "agents",
     "usage",
     "prices",
+    "shell",
+    "rewind",
 ];
 /// The tables of commands a project's settings may add, which need the user's approval.
 pub const COMMAND_TABLES: &[&str] = &["mcp", "hooks"];
@@ -499,6 +501,14 @@ mod tests {
             (
                 "[agents]\nenabled = true\n",
                 "[agents] belongs in config.toml",
+            ),
+            (
+                "[shell]\nwindows = \"cmd\"\n",
+                "[shell] belongs in config.toml",
+            ),
+            (
+                "[rewind]\ncommands = false\n",
+                "[rewind] belongs in config.toml",
             ),
             ("[[hooks.stop]]\nmatch = \"bash\"\n", "command"),
         ] {

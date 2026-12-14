@@ -23,7 +23,7 @@
 /// One classic BPF instruction (`struct sock_filter`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Insn {
+pub struct Insn {
     pub code: u16,
     pub jt: u8,
     pub jf: u8,
@@ -50,7 +50,7 @@ const OFF_ARG0: u32 = 16;
 
 /// The architectures the filter knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Arch {
+pub enum Arch {
     X86_64,
     Aarch64,
 }
@@ -127,7 +127,7 @@ fn ret(k: u32) -> Insn {
 }
 
 /// The filter for `arch`.
-pub(crate) fn program(arch: Arch) -> Vec<Insn> {
+pub fn program(arch: Arch) -> Vec<Insn> {
     let mut p = vec![
         ld(OFF_ARCH),
         jeq(arch.audit(), 1, 0),
@@ -155,7 +155,7 @@ pub(crate) fn program(arch: Arch) -> Vec<Insn> {
 /// Install `prog` for this thread and what it runs. no_new_privs must already be set.
 /// Async-signal-safe: one `prctl` on memory the parent made.
 #[cfg(target_os = "linux")]
-pub(crate) fn install(prog: &[Insn]) -> std::io::Result<()> {
+pub fn install(prog: &[Insn]) -> std::io::Result<()> {
     #[repr(C)]
     struct Fprog {
         len: u16,

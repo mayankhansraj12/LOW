@@ -1340,6 +1340,8 @@ impl AppState {
             Event::AgentStep { call, step } => self.agents.step(call, step.clone()),
             // The engine's own wait, read by a parent from its sub-agents: their nodes say it.
             Event::Held(_) => {}
+            // Background commands: lane 0b keeps them in the state.
+            Event::Process(_) => {}
             Event::ReasoningChanged { level } => self.reasoning = *level,
             Event::CompactionStarted(c) => {
                 self.compaction = Some(*c);
@@ -1414,6 +1416,8 @@ impl AppState {
                         c.edits += 1;
                     }
                     None => self.changes.push(FileChangeSummary {
+                        commands: 0,
+                        unkept: None,
                         path: path.clone(),
                         created: *created,
                         added: *added,
@@ -1442,7 +1446,7 @@ impl AppState {
                     rev: rev.clone(),
                 })
             }
-            Event::RewindPreview { to, files } => {
+            Event::RewindPreview { to, files, .. } => {
                 self.rewind_preview = Some((*to, files.clone()));
             }
             Event::TurnFinished { stats, .. } => {
@@ -1642,6 +1646,7 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,
@@ -2231,6 +2236,7 @@ mod tests {
             rev: "absent".into(),
         });
         s.apply(&Event::RewindPreview {
+            notes: Vec::new(),
             to: ItemId(1),
             files: vec![row("new.rs", true, 4, 0, 1)],
         });

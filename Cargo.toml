@@ -24,6 +24,7 @@ low-tui = { path = "crates/low-tui", version = "0.2.3" }
 low-bridge = { path = "crates/low-bridge", version = "0.2.3" }
 low-attach = { path = "crates/low-attach", version = "0.2.3" }
 low-fx = { path = "crates/low-fx", version = "0.2.3" }
+low-jail = { path = "crates/low-jail", version = "0.2.3" }
 
 # Async
 tokio = { version = "1.54", default-features = false }

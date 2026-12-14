@@ -80,6 +80,7 @@ pub fn fork_log(log: &Path, at: Option<ItemId>) -> io::Result<SessionMeta> {
     let dir = log.parent().unwrap_or(Path::new("."));
     let (new_id, path) = fresh_id(dir);
     let header = Record::Session {
+        shell: None,
         v: 1,
         id: new_id.clone(),
         cwd: info.cwd.clone(),
@@ -359,6 +360,7 @@ mod tests {
         w(
             &mut log,
             Record::Session {
+                shell: None,
                 v: 1,
                 id: SessionId("p1".into()),
                 cwd: "/p".into(),

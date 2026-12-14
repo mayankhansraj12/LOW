@@ -168,6 +168,97 @@ impl IntroSetting {
     pub const ALL: [IntroSetting; 3] = [Self::Always, Self::Once, Self::Never];
 }
 
+/// When the terminal rings (`[ui] bell`, plan-windows-shell 2.6): when a turn that took
+/// over 5 s ends, or an approval or a question waits. Never frame content: an effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BellSetting {
+    /// Only while the terminal reports it is not in front.
+    #[default]
+    Unfocused,
+    Always,
+    /// A desktop notification through the terminal (OSC 9) instead of BEL.
+    Notify,
+    Off,
+}
+
+impl BellSetting {
+    pub const ALL: [BellSetting; 4] = [Self::Unfocused, Self::Always, Self::Notify, Self::Off];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The shell commands run in on Windows (`[shell] windows`, plan-windows-shell 2.1).
+/// macOS and Linux always run `/bin/bash`, else `/bin/sh`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShellChoice {
+    /// The first found of Git Bash, PowerShell 7 and Windows PowerShell 5.1.
+    #[default]
+    Auto,
+    GitBash,
+    Pwsh,
+    Powershell,
+    /// Only when chosen.
+    Cmd,
+}
+
+impl ShellChoice {
+    pub const ALL: [ShellChoice; 5] = [
+        Self::Auto,
+        Self::GitBash,
+        Self::Pwsh,
+        Self::Powershell,
+        Self::Cmd,
+    ];
+}
+
+/// A shell as resolved for a session: the family its command lines are written in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShellKind {
+    /// `/bin/bash` (macOS, Linux).
+    #[default]
+    Bash,
+    /// `/bin/sh` where there is no bash.
+    Sh,
+    /// Git for Windows' `bin\bash.exe`.
+    GitBash,
+    /// PowerShell 7 (`pwsh.exe`).
+    Pwsh,
+    /// Windows PowerShell 5.1 (`powershell.exe`).
+    Powershell,
+    Cmd,
+}
+
+impl ShellKind {
+    /// The name the environment note gives (`shell bash`, `shell Git Bash`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bash => "bash",
+            Self::Sh => "sh",
+            Self::GitBash => "Git Bash",
+            Self::Pwsh => "PowerShell 7",
+            Self::Powershell => "Windows PowerShell 5.1",
+            Self::Cmd => "cmd",
+        }
+    }
+}
+
+/// The shell a session runs commands in, as `low doctor` and Settings show it: `shell: Git
+/// Bash 2.47 · C:\Program Files\Git\bin\bash.exe`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellInfo {
+    pub kind: ShellKind,
+    /// The program, as LOW starts it.
+    pub path: String,
+    /// Its version, when LOW asked (`2.47`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
 impl SessionStatus {
     pub fn needs_user(self) -> bool {
         matches!(self, Self::NeedsApproval | Self::Asked)
@@ -977,8 +1068,45 @@ pub enum SandboxKind {
     Bwrap,
     /// Linux Landlock.
     Landlock,
+    /// Windows: a write-restricted token, per-folder SIDs and a Job object
+    /// (plan-windows-shell 2.2; lane A3).
+    Restricted,
     #[default]
     None,
+}
+
+/// What sandboxed commands may do on the network (`[sandbox] network`, plan-windows-shell
+/// 2.5): `false` or `"off"`, `true` or `"on"`, or `"allowlist"` (through LOW's proxy, to
+/// the domains allowed).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetMode {
+    #[default]
+    Off,
+    On,
+    Allowlist,
+}
+
+impl NetMode {
+    pub const ALL: [NetMode; 3] = [Self::Off, Self::On, Self::Allowlist];
+
+    /// `network = true` or `false`, as config.toml wrote it before the allowlist.
+    pub fn from_bool(on: bool) -> NetMode {
+        if on { Self::On } else { Self::Off }
+    }
+
+    /// Commands reach the network directly.
+    pub fn direct(self) -> bool {
+        self == Self::On
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Allowlist => "allowlist",
+        }
+    }
 }
 
 /// Whether the OS sandbox can be relied on.
@@ -1015,8 +1143,13 @@ pub struct SandboxStatus {
     pub state: SandboxState,
     /// `[sandbox] enabled`.
     pub enabled: bool,
-    /// `[sandbox] network`.
+    /// `[sandbox] network`: true only when it is on (not off, not the allowlist), for
+    /// older clients; `net` says which.
     pub network: bool,
+    /// `[sandbox] network` as a mode. Left out by an engine that does not say (read
+    /// `network`). Set by lane K2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<NetMode>,
     /// Auto mode is offered on the sandbox's strength (it is verified).
     pub auto: bool,
     /// Why it is not verified, in a sentence.
@@ -1033,6 +1166,11 @@ pub struct SandboxStatus {
     pub checked: Option<String>,
     #[serde(default)]
     pub probes: Vec<ProbeResult>,
+    /// How the attached-file readers are held (`appcontainer + job`, `landlock ABI 5 +
+    /// seccomp`, `no sandbox (the process boundary only): <why>`). Left out when not
+    /// known. Set by lane A7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readers: Option<String>,
 }
 
 /// What the "Allow everything in <project>?" dialog says (`permissions.allow_all_info`,

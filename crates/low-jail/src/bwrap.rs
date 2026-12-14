@@ -13,12 +13,12 @@
 //! Whether user namespaces work is the probe battery's first probe, run with these very
 //! arguments; the sysctls below only shape the remedy.
 
-use super::{Mech, Policy};
+use crate::Policy;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Bumped when the arguments change, so cached checks are made again.
-pub(crate) const TEMPLATE: &str = "bwrap-1: ro-bind / · dev · proc · tmpfs shm · tmpfs secrets · \
+pub const TEMPLATE: &str = "bwrap-1: ro-bind / · dev · proc · tmpfs shm · tmpfs secrets · \
      bind roots · ro-bind protected · unshare-all · die-with-parent · new-session · disable-userns";
 
 /// The folders searched first, before `PATH`.
@@ -26,49 +26,23 @@ const SYSTEM: &[&str] = &["/usr/bin/bwrap", "/bin/bwrap", "/usr/local/bin/bwrap"
 
 /// `bwrap` on this system: a system folder first, then `PATH`'s absolute entries outside
 /// the temporary folders (a session also refuses one inside its own writable roots).
-pub(crate) fn find() -> Option<PathBuf> {
+pub fn find() -> Option<PathBuf> {
     if let Some(p) = SYSTEM.iter().map(Path::new).find(|p| p.is_file()) {
         return Some(p.to_path_buf());
     }
-    let temp = super::temp_roots();
+    let temp = crate::temp_roots();
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .filter(|d| d.is_absolute())
-        .map(|d| super::canonical(&d))
+        .map(|d| crate::canonical(&d))
         .filter(|d| !temp.iter().any(|t| d.starts_with(t)))
         .map(|d| d.join("bwrap"))
         .find(|p| p.is_file())
 }
 
-/// The mechanism with what this bwrap can do: its version and `--disable-userns`.
-pub(crate) fn describe(path: &Path) -> Mech {
-    let out = |arg: &str| {
-        super::probe::count_spawn();
-        std::process::Command::new(path)
-            .arg(arg)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map(|o| {
-                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
-                s.push_str(&String::from_utf8_lossy(&o.stderr));
-                s
-            })
-            .unwrap_or_default()
-    };
-    let version = out("--version")
-        .split_whitespace()
-        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .map(str::to_string);
-    Mech::Bwrap {
-        path: path.to_path_buf(),
-        version,
-        disable_userns: out("--help").contains("--disable-userns"),
-    }
-}
-
 /// The arguments before `--chdir <dir> -- <program>`. `is_dir` says whether a path exists
 /// and is a folder (`None`: it does not exist), so tests need no real files.
-pub(crate) fn args(
+pub fn args(
     policy: &Policy,
     disable_userns: bool,
     is_dir: &dyn Fn(&Path) -> Option<bool>,
@@ -113,8 +87,8 @@ pub(crate) fn args(
         v.push("--unshare-user".into());
         v.push("--disable-userns".into());
     }
-    // The test hole a policy cannot hold (`super::with_hole` makes the others).
-    if super::loosened() == Some("write_outside_refused") {
+    // The test hole a policy cannot hold (`low_core`'s `with_hole` makes the others).
+    if crate::loosened() == Some("write_outside_refused") {
         v.splice(0..3, ["--bind".into(), "/".into(), "/".into()]);
     }
     v
@@ -122,7 +96,7 @@ pub(crate) fn args(
 
 /// What to do when bubblewrap cannot make its namespaces: on Ubuntu 24.04 and later, load
 /// the AppArmor profile; elsewhere, allow unprivileged user namespaces.
-pub(crate) fn remedy() -> Option<String> {
+pub fn remedy() -> Option<String> {
     let read = |p: &str| {
         std::fs::read_to_string(p)
             .ok()
@@ -181,6 +155,7 @@ mod tests {
                 "/home/me/.aws".into(),
             ],
             network,
+            net: low_types::NetMode::from_bool(network),
         }
     }
 

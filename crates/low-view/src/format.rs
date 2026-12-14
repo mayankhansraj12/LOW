@@ -2095,6 +2095,7 @@ mod tests {
         use low_types::{ModelRef, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot};
         AppState::new(
             &Snapshot {
+                processes: Vec::new(),
                 agents_off: None,
                 agents: Vec::new(),
                 inputs: None,

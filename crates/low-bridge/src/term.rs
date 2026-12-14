@@ -1463,6 +1463,7 @@ mod tests {
         };
         let answer = "Use `digit1`:\n\n- **漢字** take two columns\n- so does 🦀, and e\u{301} one\n\n~~struck~~ and [a link](https://example.com)";
         Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,

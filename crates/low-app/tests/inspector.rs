@@ -58,6 +58,7 @@ fn peek() -> FileChangeSummary {
 
 fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
     Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: None,
@@ -1119,6 +1120,7 @@ fn esc_keeps_a_comment_s_text() {
 
 fn preview() -> Event {
     Event::RewindPreview {
+        notes: Vec::new(),
         to: ItemId(5),
         files: vec![lexer(), peek()],
     }
@@ -1192,6 +1194,7 @@ fn the_rewind_dialog_asks_again_when_files_change_and_says_when_none_do() {
     apply(
         &mut h,
         Event::RewindPreview {
+            notes: Vec::new(),
             to: ItemId(9),
             files: vec![lexer()],
         },
@@ -1201,6 +1204,7 @@ fn the_rewind_dialog_asks_again_when_files_change_and_says_when_none_do() {
     apply(
         &mut h,
         Event::RewindPreview {
+            notes: Vec::new(),
             to: ItemId(5),
             files: vec![],
         },

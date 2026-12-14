@@ -175,6 +175,7 @@ mod tests {
             ],
             deny_read: vec!["/Users/me/.ssh".into()],
             network: false,
+            net: low_types::NetMode::Off,
         }
     }
 

@@ -672,6 +672,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut log = crate::session::SessionLog::open(&dir.join("s1.jsonl")).unwrap();
         log.write(&crate::session::Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,

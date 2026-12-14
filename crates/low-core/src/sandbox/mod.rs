@@ -10,17 +10,19 @@
 //! - [`Sandbox::ready`] waits for a check that has not run yet (`bash` calls it first).
 //! - [`check`] runs the battery ([`probe`]) and caches the result ([`cache`]).
 //! - [`probe_child`] is the probe's own side, inside the sandbox: LOW started again.
+//! - [`shim_child`] is the allowlist's relay inside bubblewrap (lane K2).
+//!
+//! The mechanisms' own code (bubblewrap's arguments, Landlock, seccomp, Windows' Job
+//! objects) is in `low-jail`, which the readers' jail shares.
 
-mod bwrap;
 mod cache;
-mod landlock;
 mod probe;
 mod seatbelt;
-mod seccomp;
 
 use crate::config::{Config, Paths};
 use crate::permissions::AutoBasis;
-use low_types::{ProbeResult, SandboxKind, SandboxState, SandboxStatus};
+use low_jail::{bwrap, landlock, seccomp};
+use low_types::{NetMode, ProbeResult, SandboxKind, SandboxState, SandboxStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -29,82 +31,55 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// What sandboxed commands may do.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Policy {
-    /// Folders they may write in.
-    pub roots: Vec<PathBuf>,
-    /// Folders inside the roots they may not write in (`.low`, `.git/hooks`).
-    pub read_only: Vec<PathBuf>,
-    /// Folders they may not read (`~/.ssh`), where the mechanism can say so.
-    pub deny_read: Vec<PathBuf>,
-    pub network: bool,
-}
+pub use low_jail::Policy;
 
-impl Policy {
-    /// The policy of a session working in `cwd`, with its folder at `session_dir`;
-    /// `user_roots` are config.toml's `add_dirs` (plan 4.1). Every path is canonical.
-    pub fn session(
-        cwd: &Path,
-        session_dir: &Path,
-        user_roots: &[PathBuf],
-        network: bool,
-    ) -> Policy {
-        let project = canonical(cwd);
-        let session = canonical(session_dir);
-        let mut roots = vec![project.clone(), session.clone()];
-        roots.extend(temp_roots());
-        roots.extend(
-            user_roots
-                .iter()
-                .filter(|d| d.is_dir())
-                .map(|d| canonical(d)),
-        );
-        let mut read_only = vec![project.join(".low")];
-        if project.join(".git").is_dir() {
-            read_only.push(project.join(".git").join("hooks"));
-            read_only.push(project.join(".git").join("config"));
-        }
-        read_only.push(session.join("snapshots"));
-        read_only.push(session.join("agents"));
-        let deny_read = std::env::home_dir()
-            .map(|home| {
-                crate::permissions::SENSITIVE
-                    .iter()
-                    .map(|(rel, _)| canonical(&home.join(rel)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut p = Policy {
-            roots,
-            read_only,
-            deny_read,
-            network,
-        };
-        p.tidy();
-        p
+/// The policy of a session working in `cwd`, with its folder at `session_dir`;
+/// `user_roots` are config.toml's `add_dirs` (plan 4.1). Every path is canonical.
+pub fn session_policy(
+    cwd: &Path,
+    session_dir: &Path,
+    user_roots: &[PathBuf],
+    net: NetMode,
+) -> Policy {
+    let project = canonical(cwd);
+    let session = canonical(session_dir);
+    let mut roots = vec![project.clone(), session.clone()];
+    roots.extend(temp_roots());
+    roots.extend(
+        user_roots
+            .iter()
+            .filter(|d| d.is_dir())
+            .map(|d| canonical(d)),
+    );
+    let mut read_only = vec![project.join(".low")];
+    if project.join(".git").is_dir() {
+        read_only.push(project.join(".git").join("hooks"));
+        read_only.push(project.join(".git").join("config"));
     }
-
-    /// Drop repeated paths, keeping the first.
-    fn tidy(&mut self) {
-        for list in [&mut self.roots, &mut self.read_only, &mut self.deny_read] {
-            let mut seen = std::collections::HashSet::new();
-            list.retain(|p| seen.insert(p.clone()));
-        }
-    }
-
-    /// The temporary folder commands get as `TMPDIR`.
-    fn temp_dir(&self) -> Option<PathBuf> {
-        temp_roots().into_iter().next()
-    }
+    read_only.push(session.join("snapshots"));
+    read_only.push(session.join("agents"));
+    let deny_read = std::env::home_dir()
+        .map(|home| {
+            crate::permissions::sensitive_dirs(&home, &|k| std::env::var_os(k))
+                .into_iter()
+                .map(|(dir, _)| canonical(&dir))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut p = Policy {
+        roots,
+        read_only,
+        deny_read,
+        network: net.direct(),
+        net,
+    };
+    p.tidy();
+    p
 }
 
 /// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
 fn temp_roots() -> Vec<PathBuf> {
-    let mut v = vec![canonical(&std::env::temp_dir())];
-    #[cfg(unix)]
-    v.push(canonical(Path::new("/tmp")));
-    v.dedup();
-    v
+    low_jail::temp_roots()
 }
 
 /// Canonical as far as the path exists (resolves `/tmp` to `/private/tmp` on macOS), the
@@ -129,6 +104,10 @@ pub(crate) enum Mech {
     Landlock {
         abi: u32,
     },
+    /// Windows: a write-restricted token, per-folder SIDs and a Job object. Never a
+    /// candidate yet: lane A3 verifies it.
+    #[allow(dead_code)] // Lane A3 makes it a candidate on Windows.
+    Restricted,
 }
 
 impl Mech {
@@ -137,6 +116,7 @@ impl Mech {
             Mech::Seatbelt => SandboxKind::Seatbelt,
             Mech::Bwrap { .. } => SandboxKind::Bwrap,
             Mech::Landlock { .. } => SandboxKind::Landlock,
+            Mech::Restricted => SandboxKind::Restricted,
         }
     }
 
@@ -156,7 +136,34 @@ impl Mech {
                 Some(a) => format!("Landlock ABI {abi} · seccomp {}", a.name()),
                 None => format!("Landlock ABI {abi} · no seccomp filter on this architecture"),
             },
+            Mech::Restricted => "restricted token + job".into(),
         }
+    }
+}
+
+/// The mechanism with what this bwrap can do: its version and `--disable-userns`.
+fn describe_bwrap(path: &Path) -> Mech {
+    let out = |arg: &str| {
+        probe::count_spawn();
+        std::process::Command::new(path)
+            .arg(arg)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|o| {
+                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+                s.push_str(&String::from_utf8_lossy(&o.stderr));
+                s
+            })
+            .unwrap_or_default()
+    };
+    let version = out("--version")
+        .split_whitespace()
+        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(str::to_string);
+    Mech::Bwrap {
+        path: path.to_path_buf(),
+        version,
+        disable_userns: out("--help").contains("--disable-userns"),
     }
 }
 
@@ -167,8 +174,8 @@ struct Candidates {
     none: String,
 }
 
-/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`) picks one, for the
-/// tests and CI; otherwise every mechanism found is a candidate.
+/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock`, `restricted` or `none`) picks
+/// one, for the tests and CI; otherwise every mechanism found is a candidate.
 fn candidates() -> Candidates {
     let only = std::env::var("LOW_SANDBOX_MECHANISM").ok();
     let wants = |k: &str| only.as_deref().is_none_or(|o| o == k);
@@ -256,6 +263,9 @@ impl Prepared {
             )?))),
             #[cfg(not(target_os = "linux"))]
             Mech::Landlock { .. } => Err(std::io::Error::other("Landlock exists only on Linux")),
+            Mech::Restricted => Err(std::io::Error::other(
+                "the restricted sandbox is not available yet",
+            )),
         }
     }
 
@@ -423,13 +433,11 @@ fn helper() -> Option<Helper> {
 /// (`write_outside_refused`, `network_refused`, `read_denied`, `protected_refused`).
 #[doc(hidden)]
 pub fn loosen_for_tests(probe: Option<&'static str>) {
-    *LOOSEN.lock().unwrap() = probe;
+    low_jail::loosen_for_tests(probe);
 }
 
-static LOOSEN: Mutex<Option<&'static str>> = Mutex::new(None);
-
 fn loosened() -> Option<&'static str> {
-    *LOOSEN.lock().unwrap()
+    low_jail::loosened()
 }
 
 /// `policy` with the test's `hole` in it, for the holes a policy can hold, so every
@@ -440,7 +448,10 @@ fn with_hole(policy: &Policy, hole: Option<&str>) -> Policy {
     match hole {
         Some("read_denied") => p.deny_read.clear(),
         Some("protected_refused") => p.read_only.clear(),
-        Some("network_refused") => p.network = true,
+        Some("network_refused") => {
+            p.network = true;
+            p.net = NetMode::On;
+        }
         _ => {}
     }
     p
@@ -519,6 +530,35 @@ impl Sandbox {
             c.env("TMPDIR", t);
         }
         Ok(c.into())
+    }
+
+    /// Start `line` in `dir` inside the sandbox, as a process tree ([`crate::proc`]): the
+    /// wrapped command with the sandbox's own environment ([`env`]), then `setup` (the
+    /// caller's environment and pipes). Call [`Sandbox::ready`] and [`Sandbox::prepare`]
+    /// first. The `restricted` mechanism (lane A3) starts commands with its own spawner
+    /// here.
+    pub fn spawn(
+        &self,
+        line: &crate::shell::CommandLine,
+        dir: &Path,
+        setup: impl FnOnce(&mut tokio::process::Command),
+    ) -> Result<(tokio::process::Child, crate::proc::Tree), SpawnError> {
+        let mut cmd = self
+            .command(line.program(), &line.args(), dir)
+            .map_err(|e| SpawnError::Refused(e.to_string()))?;
+        for (k, v) in env(&self.policy) {
+            cmd.env(k, v);
+        }
+        setup(&mut cmd);
+        crate::proc::spawn(&mut cmd).map_err(SpawnError::Start)
+    }
+
+    /// Make this session's folders ready for the sandbox, once per session: on Windows
+    /// the `restricted` mechanism's ACL grants (lane A3). Nothing to do on macOS and
+    /// Linux. `Err` is the refusal the session's commands get ("This folder's disk does
+    /// not keep permissions (exFAT), so the sandbox cannot be used here.").
+    pub async fn prepare(&self) -> Result<(), String> {
+        Ok(())
     }
 
     /// Wait until the sandbox is checked: at once when the cache said so, else after the
@@ -608,6 +648,24 @@ impl Sandbox {
     }
 }
 
+/// Why [`Sandbox::spawn`] did not start a command.
+#[derive(Debug)]
+pub enum SpawnError {
+    /// The sandbox may not run commands now (not checked, failed, none here): the
+    /// refusal, as the command's error.
+    Refused(String),
+    /// The wrapper itself did not start: the check is forgotten ([`Sandbox::fail`]).
+    Start(std::io::Error),
+}
+
+/// The environment sandboxed commands get besides the caller's, under `policy`: on every
+/// OS, caches that tools write in the profile redirected under LOW's cache folder when
+/// the user has not set them (`GOCACHE`, `npm_config_cache`, …), git that never prompts,
+/// and the proxy's variables in allowlist mode. None yet: lanes A3 and K2 fill it.
+pub fn env(_policy: &Policy) -> Vec<(OsString, OsString)> {
+    Vec::new()
+}
+
 /// How a session runs shell commands.
 #[derive(Clone, Debug, Default)]
 pub enum Session {
@@ -625,7 +683,7 @@ fn keyed(cfg: &Config, paths: &Paths) -> Option<(Candidates, String, Arc<Gate>)>
     if c.mechs.is_empty() {
         return None;
     }
-    let key = cache::key(&c.mechs, cfg.sandbox.network, helper().as_ref(), loosened());
+    let key = cache::key(&c.mechs, cfg.sandbox.net(), helper().as_ref(), loosened());
     let g = gate(paths, &key);
     Some((c, key, g))
 }
@@ -672,7 +730,7 @@ pub fn for_session(
     }
     Session::Wrapped(Arc::new(Sandbox {
         kind: c.mechs[0].kind(),
-        policy: Policy::session(cwd, session_dir, user_roots, cfg.sandbox.network),
+        policy: session_policy(cwd, session_dir, user_roots, cfg.sandbox.net()),
         gate,
         input,
         prepared: Mutex::new(None),
@@ -718,7 +776,7 @@ fn run_check(input: &CheckInput, gate: &Gate) -> cache::Entry {
     let mut first_failure: Option<(Mech, Vec<ProbeResult>)> = None;
     for mech in &c.mechs {
         let mech = match mech {
-            Mech::Bwrap { path, .. } => bwrap::describe(path),
+            Mech::Bwrap { path, .. } => describe_bwrap(path),
             m => m.clone(),
         };
         let probes = probe::battery(&mech, input.network, &input.paths.cache, &helper);
@@ -879,6 +937,14 @@ pub fn probe_child() -> Option<std::process::ExitCode> {
     probe::child().map(|code| std::process::ExitCode::from(code as u8))
 }
 
+/// When this process was started as the allowlist's relay inside bubblewrap (lane K2: it
+/// listens on 127.0.0.1 in the sandbox's network namespace, forwards to the proxy's socket,
+/// then runs the shell), run it and give its exit code; `None` otherwise. Called first in
+/// `main`, beside [`probe_child`]. Never yet.
+pub fn shim_child() -> Option<std::process::ExitCode> {
+    None
+}
+
 /// Tests only: how many processes the battery has started in this process.
 #[doc(hidden)]
 pub fn probe_runs() -> usize {
@@ -891,6 +957,7 @@ pub fn summary(s: &SandboxStatus) -> String {
         SandboxKind::Seatbelt => "seatbelt",
         SandboxKind::Bwrap => "bwrap",
         SandboxKind::Landlock => "landlock",
+        SandboxKind::Restricted => "restricted",
         SandboxKind::None => "none",
     };
     let net = if s.network {
@@ -998,7 +1065,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.sandbox.enabled = true;
         let c = candidates();
-        let key = cache::key(&c.mechs, false, helper().as_ref(), None);
+        let key = cache::key(&c.mechs, NetMode::Off, helper().as_ref(), None);
         let mut e = cache::Entry::new(&key);
         e.fail(
             Some(c.mechs[0].clone()),
@@ -1034,7 +1101,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.sandbox.enabled = true;
         let c = candidates();
-        let key = cache::key(&c.mechs, false, helper().as_ref(), None);
+        let key = cache::key(&c.mechs, NetMode::Off, helper().as_ref(), None);
         let mut e = cache::Entry::new(&key);
         e.verify(c.mechs[0].clone(), vec![ProbeResult::default()]);
         cache::save(&paths, &e);
@@ -1061,11 +1128,11 @@ mod tests {
         let extra = d.join("extra");
         std::fs::create_dir_all(&extra).unwrap();
         let session = d.join("session");
-        let p = Policy::session(
+        let p = session_policy(
             &project,
             &session,
             &[extra.clone(), d.join("missing")],
-            false,
+            NetMode::Off,
         );
         let project = canonical(&project);
         assert_eq!(p.roots[0], project);
@@ -1169,6 +1236,7 @@ mod tests {
             read_only: vec!["/p/.low".into()],
             deny_read: vec!["/home/me/.ssh".into()],
             network: false,
+            net: NetMode::Off,
         };
         assert_eq!(with_hole(&policy, None), policy);
         assert_eq!(with_hole(&policy, Some("write_outside_refused")), policy);

@@ -107,6 +107,7 @@ pub fn long_session(turns: usize) -> Snapshot {
         );
     }
     Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: None,

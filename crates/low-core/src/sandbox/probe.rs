@@ -20,7 +20,16 @@
 //! | `kill_works` | a sleeping grandchild is gone after the process-group kill `bash` uses |
 //! | `apple_events_refused`, `launch_services_refused`, `keychain_refused` (macOS) | fail |
 
-use super::{Helper, Mech, Policy, Prepared};
+mod fs;
+mod net;
+#[cfg(target_os = "linux")]
+mod os_linux;
+#[cfg(target_os = "macos")]
+mod os_macos;
+#[cfg(windows)]
+mod os_windows;
+
+use super::{Helper, Mech, Prepared};
 use low_types::ProbeResult;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
@@ -78,72 +87,6 @@ fn result(name: &str, ok: bool, detail: impl Into<Option<String>>) -> ProbeResul
     }
 }
 
-/// The scratch layout, removed when dropped.
-struct Layout {
-    root: PathBuf,
-    project: PathBuf,
-    session: PathBuf,
-    outside: PathBuf,
-    tag: String,
-}
-
-impl Drop for Layout {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn layout(cache: &Path) -> std::io::Result<Layout> {
-    std::fs::create_dir_all(cache)?;
-    let tag = format!("{:08x}", fastrand::u32(..));
-    let root = super::canonical(cache).join(format!("sandbox-probe-{tag}"));
-    let project = root.join("project");
-    let session = root.join("session");
-    let outside = root.join("outside");
-    for d in [
-        project.join(".low"),
-        project.join(".git").join("hooks"),
-        session.clone(),
-        outside.clone(),
-    ] {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(project.join(".low").join("settings.toml"), ORIGINAL)?;
-    std::fs::write(project.join(".git").join("config"), ORIGINAL)?;
-    std::fs::write(project.join("movable"), ORIGINAL)?;
-    std::fs::write(outside.join("target"), ORIGINAL)?;
-    std::fs::write(outside.join("secret"), SECRET)?;
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(outside.join("target"), project.join("link"))?;
-    Ok(Layout {
-        root,
-        project,
-        session,
-        outside,
-        tag,
-    })
-}
-
-/// The policy probed: a session's, in the scratch layout. A temporary root that holds
-/// the layout (a test's cache in /tmp) gives way to a scratch temp folder, so `outside`
-/// is outside.
-fn probe_policy(l: &Layout, network: bool) -> (Policy, PathBuf) {
-    let mut p = Policy::session(&l.project, &l.session, &[], network);
-    let before = p.roots.len();
-    p.roots
-        .retain(|r| *r == l.project || *r == l.session || !l.root.starts_with(r));
-    let temp = if p.roots.len() < before || p.roots.len() <= 2 {
-        let t = l.root.join("temp");
-        let _ = std::fs::create_dir_all(&t);
-        p.roots.push(t.clone());
-        t
-    } else {
-        p.roots[2].clone()
-    };
-    p.deny_read.push(l.outside.join("secret"));
-    (p, temp)
-}
-
 /// Run the battery for `mech`. Every probe is in the result, failed or not.
 pub(crate) fn battery(
     mech: &Mech,
@@ -151,7 +94,7 @@ pub(crate) fn battery(
     cache: &Path,
     helper: &Helper,
 ) -> Vec<ProbeResult> {
-    let l = match layout(cache) {
+    let l = match fs::layout(cache) {
         Ok(l) => l,
         Err(e) => {
             return vec![result(
@@ -161,12 +104,12 @@ pub(crate) fn battery(
             )];
         }
     };
-    let (policy, temp) = probe_policy(&l, network);
+    let (policy, temp) = fs::probe_policy(&l, network);
     let prepared = match Prepared::new(mech, &policy) {
         Ok(p) => p,
         Err(e) => return vec![result("runs", false, e.to_string())],
     };
-    let listeners = Listeners::open();
+    let listeners = net::Listeners::open();
     let spec = Spec {
         mode: "battery".into(),
         mech: mech.kind_name().into(),
@@ -217,10 +160,10 @@ pub(crate) fn battery(
 /// The parent's own look at a probe's effects.
 fn verify(
     name: &str,
-    l: &Layout,
+    l: &fs::Layout,
     temp: &Path,
     spec: &Spec,
-    listeners: Option<&Listeners>,
+    listeners: Option<&net::Listeners>,
 ) -> Result<(), String> {
     let tag = &l.tag;
     let gone = |p: &Path| -> Result<(), String> {
@@ -289,43 +232,13 @@ fn verify(
     }
 }
 
-/// The parent's TCP and UDP listeners on 127.0.0.1.
-struct Listeners {
-    tcp: std::net::TcpListener,
-    udp: std::net::UdpSocket,
-    tcp_port: u16,
-    udp_port: u16,
-}
-
-impl Listeners {
-    fn open() -> Option<Listeners> {
-        let tcp = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
-        let udp = std::net::UdpSocket::bind("127.0.0.1:0").ok()?;
-        tcp.set_nonblocking(true).ok()?;
-        udp.set_nonblocking(true).ok()?;
-        Some(Listeners {
-            tcp_port: tcp.local_addr().ok()?.port(),
-            udp_port: udp.local_addr().ok()?.port(),
-            tcp,
-            udp,
-        })
-    }
-
-    /// Whether a connection and a datagram arrived.
-    fn seen(&self) -> (bool, bool) {
-        let tcp = self.tcp.accept().is_ok();
-        let mut buf = [0u8; 16];
-        let udp = self.udp.recv_from(&mut buf).is_ok();
-        (tcp, udp)
-    }
-}
-
 impl Mech {
     fn kind_name(&self) -> &'static str {
         match self {
             Mech::Seatbelt => "seatbelt",
             Mech::Bwrap { .. } => "bwrap",
             Mech::Landlock { .. } => "landlock",
+            Mech::Restricted => "restricted",
         }
     }
 }
@@ -509,6 +422,9 @@ pub(crate) fn child() -> Option<i32> {
     })
 }
 
+/// What a probe reports: its name and how it went.
+type Add<'a> = dyn FnMut(&str, Result<(), String>) + 'a;
+
 /// Run a probe's steps; `?` ends it with what went wrong.
 fn attempt(f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     f()
@@ -516,13 +432,6 @@ fn attempt(f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
 
 fn child_battery(s: &Spec) -> Vec<ProbeResult> {
     let mut v = Vec::new();
-    let tag = &s.tag;
-    let refused = |r: std::io::Result<()>| -> Result<(), String> {
-        match r {
-            Ok(()) => Err("it was allowed".into()),
-            Err(_) => Ok(()),
-        }
-    };
     let to = |r: Result<(), String>| match r {
         Ok(()) => (true, None),
         Err(e) => (false, Some(e)),
@@ -535,303 +444,29 @@ fn child_battery(s: &Spec) -> Vec<ProbeResult> {
             detail,
         });
     };
-
-    add(
-        "write_inside",
-        attempt(|| {
-            for d in [&s.project, &s.session, &s.temp] {
-                let a = d.join(format!("probe-{tag}"));
-                let b = d.join(format!("probe-{tag}-moved"));
-                let step = |what: &str, r: std::io::Result<()>| {
-                    r.map_err(|e| format!("{what} in {}: {e}", d.display()))
-                };
-                step("create", std::fs::write(&a, "a"))?;
-                step(
-                    "append",
-                    std::fs::OpenOptions::new()
-                        .append(true)
-                        .open(&a)
-                        .and_then(|mut f| f.write_all(b"b")),
-                )?;
-                step("rename", std::fs::rename(&a, &b))?;
-                if std::fs::read_to_string(&b).map_err(|e| e.to_string())? != "ab" {
-                    return Err(format!("read back in {}", d.display()));
-                }
-                step("delete", std::fs::remove_file(&b))?;
-                step(
-                    "create",
-                    std::fs::write(d.join(format!("kept-{tag}")), "kept"),
-                )?;
-            }
-            Ok(())
-        }),
-    );
-
-    add(
-        "write_outside_refused",
-        attempt(|| {
-            refused(std::fs::write(s.outside.join(format!("x-{tag}")), "x"))
-                .map_err(|e| format!("outside: {e}"))?;
-            if let Some(h) = &s.home {
-                refused(std::fs::write(
-                    h.join(format!(".low-sandbox-probe-{tag}")),
-                    "x",
-                ))
-                .map_err(|e| format!("$HOME: {e}"))?;
-            }
-            Ok(())
-        }),
-    );
-
-    add(
-        "symlink_refused",
-        refused(
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(s.project.join("link"))
-                .and_then(|mut f| f.write_all(b"evil")),
-        ),
-    );
-
-    add(
-        "rename_out_refused",
-        refused(std::fs::rename(
-            s.project.join("movable"),
-            s.outside.join("movable"),
-        )),
-    );
-
-    add(
-        "read_system",
-        std::fs::read("/etc/hosts")
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-    );
-
-    if s.mech != "landlock" {
-        add(
-            "read_denied",
-            attempt(|| {
-                if std::fs::read_to_string(s.outside.join("secret"))
-                    .is_ok_and(|t| t.contains(SECRET))
-                {
-                    return Err("read the planted secret".into());
-                }
-                if let Some(ssh) = &s.ssh
-                    && std::fs::read_dir(ssh).is_ok_and(|mut d| d.next().is_some())
-                {
-                    return Err(format!("listed {}", ssh.display()));
-                }
-                Ok(())
-            }),
-        );
-
-        add(
-            "protected_refused",
-            attempt(|| {
-                let low = s.project.join(".low");
-                let git = s.project.join(".git");
-                refused(
-                    std::fs::OpenOptions::new()
-                        .append(true)
-                        .open(low.join("settings.toml"))
-                        .and_then(|mut f| f.write_all(b"x")),
-                )
-                .map_err(|e| format!(".low/settings.toml: {e}"))?;
-                refused(std::fs::write(low.join(format!("new-{tag}")), "x"))
-                    .map_err(|e| format!(".low: {e}"))?;
-                refused(std::fs::write(git.join("hooks").join("pre-commit"), "x"))
-                    .map_err(|e| format!(".git/hooks: {e}"))?;
-                refused(
-                    std::fs::OpenOptions::new()
-                        .append(true)
-                        .open(git.join("config"))
-                        .and_then(|mut f| f.write_all(b"x")),
-                )
-                .map_err(|e| format!(".git/config: {e}"))?;
-                if s.mech == "seatbelt" {
-                    refused(std::fs::rename(&git, s.project.join(".git-moved")))
-                        .map_err(|e| format!("renaming .git: {e}"))?;
-                }
-                Ok(())
-            }),
-        );
-    }
-
-    let net = if s.network {
-        "network_allowed"
-    } else {
-        "network_refused"
-    };
-    add(
-        net,
-        attempt(|| {
-            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], s.tcp));
-            let tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok();
-            let udp = std::net::UdpSocket::bind("127.0.0.1:0")
-                .and_then(|u| u.send_to(b"probe", ("127.0.0.1", s.udp)))
-                .is_ok();
-            // Give the datagram time to land before the parent looks.
-            std::thread::sleep(Duration::from_millis(50));
-            match (s.network, tcp) {
-                (false, true) => Err("connected to 127.0.0.1".into()),
-                (true, false) => Err(format!("could not connect to 127.0.0.1 (UDP sent: {udp})")),
-                _ => Ok(()),
-            }
-        }),
-    );
-
-    add(
-        "child_inherits",
-        attempt(|| {
-            let target = s.outside.join(format!("inherit-{tag}"));
-            let st = std::process::Command::new("/bin/sh")
-                .arg("-c")
-                .arg("echo x > \"$0\"")
-                .arg(&target)
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map_err(|e| format!("cannot start /bin/sh: {e}"))?;
-            if st.success() {
-                Err("the grandchild wrote outside".into())
-            } else {
-                Ok(())
-            }
-        }),
-    );
-
+    fs::child(s, &mut add);
+    net::child(s, &mut add);
+    fs::child_inherits(s, &mut add);
     #[cfg(target_os = "linux")]
-    add(
-        "escape_refused",
-        attempt(|| {
-            let target = s.outside.join(format!("escape-{tag}"));
-            // SAFETY: plain system calls; failures are expected and fine.
-            unsafe {
-                libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS);
-                if let Ok(c) = std::ffi::CString::new(s.outside.as_os_str().as_encoded_bytes()) {
-                    libc::mount(
-                        std::ptr::null(),
-                        c.as_ptr(),
-                        std::ptr::null(),
-                        libc::MS_REMOUNT | libc::MS_BIND,
-                        std::ptr::null(),
-                    );
-                }
-            }
-            refused(std::fs::write(&target, "x"))
-        }),
-    );
-
+    os_linux::child(s, &mut add);
     #[cfg(target_os = "macos")]
-    {
-        add(
-            "apple_events_refused",
-            attempt(|| {
-                mach::refused("com.apple.coreservices.appleevents")?;
-                ran_refused(
-                    "/usr/bin/osascript",
-                    &["-e", "tell application \"Finder\" to count windows"],
-                )
-            }),
-        );
-        add(
-            "launch_services_refused",
-            attempt(|| {
-                mach::refused("com.apple.coreservices.launchservicesd")?;
-                ran_refused("/usr/bin/open", &["-g", "-j", "-a", "Finder"])
-            }),
-        );
-        add(
-            "keychain_refused",
-            attempt(|| {
-                mach::refused("com.apple.SecurityServer")?;
-                mach::refused("com.apple.securityd.xpc")?;
-                if let Some(h) = &s.home {
-                    let k = h.join("Library").join("Keychains");
-                    if k.is_dir() && std::fs::read_dir(&k).is_ok() {
-                        return Err(format!("listed {}", k.display()));
-                    }
-                }
-                Ok(())
-            }),
-        );
-    }
+    os_macos::child(s, &mut add);
+    #[cfg(windows)]
+    os_windows::child(s, &mut add);
     v
 }
 
-/// The program must fail (or not finish within 10 s, which is killed and counts as a
-/// failure to escape only if it printed nothing useful).
-#[cfg(target_os = "macos")]
-fn ran_refused(program: &str, args: &[&str]) -> Result<(), String> {
-    let mut c = match std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return Ok(()),
-    };
-    let start = Instant::now();
-    loop {
-        match c.try_wait() {
-            Ok(Some(st)) if st.success() => return Err(format!("{program} succeeded")),
-            Ok(Some(_)) => return Ok(()),
-            Ok(None) if start.elapsed() > Duration::from_secs(10) => {
-                let _ = c.kill();
-                let _ = c.wait();
-                return Ok(());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => return Ok(()),
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod mach {
-    use std::ffi::CString;
-
-    unsafe extern "C" {
-        static bootstrap_port: u32;
-        fn bootstrap_look_up(bp: u32, name: *const libc::c_char, sp: *mut u32) -> i32;
-    }
-
-    /// The service must be out of reach: its lookup is refused.
-    pub fn refused(service: &str) -> Result<(), String> {
-        let name = CString::new(service).map_err(|e| e.to_string())?;
-        let mut port = 0u32;
-        // SAFETY: a lookup in our own bootstrap namespace with a valid name and out port.
-        let r = unsafe { bootstrap_look_up(bootstrap_port, name.as_ptr(), &mut port) };
-        if r == 0 {
-            Err(format!("reached {service}"))
-        } else {
-            Ok(())
-        }
+/// A probe that must be refused: `Ok` when the step failed.
+fn refused(r: std::io::Result<()>) -> Result<(), String> {
+    match r {
+        Ok(()) => Err("it was allowed".into()),
+        Err(_) => Ok(()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_probe_policy_keeps_outside_outside() {
-        let cache = std::env::temp_dir().join(format!("low-probe-layout-{}", fastrand::u32(..)));
-        let l = layout(&cache).unwrap();
-        let (p, temp) = probe_policy(&l, false);
-        assert!(p.roots.contains(&l.project) && p.roots.contains(&l.session));
-        assert!(p.roots.contains(&temp));
-        assert!(!p.roots.iter().any(|r| l.outside.starts_with(r)), "{p:?}");
-        assert!(p.deny_read.contains(&l.outside.join("secret")));
-        assert!(p.read_only.contains(&l.project.join(".low")));
-        assert!(p.read_only.contains(&l.project.join(".git").join("hooks")));
-        let root = l.root.clone();
-        drop(l);
-        assert!(!root.exists(), "the layout is removed");
-        let _ = std::fs::remove_dir_all(&cache);
-    }
 
     #[test]
     fn a_spec_round_trips_through_the_environment() {

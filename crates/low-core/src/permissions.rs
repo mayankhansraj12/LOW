@@ -9,9 +9,16 @@ use crate::config::PermissionsConfig;
 use crate::tools::Tool;
 use low_types::{ApprovalScope, PermissionMode, ToolKind};
 use serde_json::Value;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+mod cmd;
+mod dialect;
 mod norm;
+mod pwsh;
+mod winpaths;
+
+pub use dialect::Dialect;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -318,28 +325,8 @@ fn is_root(p: &Path) -> bool {
     p.has_root() && p.parent().is_none()
 }
 
-/// Canonicalise as far as the path exists (resolves symlinks), keeping the rest lexically.
-pub(crate) fn canonical(p: &Path) -> PathBuf {
-    let mut existing = p.to_path_buf();
-    let mut tail = Vec::new();
-    while !existing.exists() {
-        match (
-            existing.file_name().map(|n| n.to_os_string()),
-            existing.parent(),
-        ) {
-            (Some(name), Some(parent)) => {
-                tail.push(name);
-                existing = parent.to_path_buf();
-            }
-            _ => return p.to_path_buf(),
-        }
-    }
-    let mut out = low_types::fs::canonicalize(&existing).unwrap_or(existing);
-    for t in tail.into_iter().rev() {
-        out.push(t);
-    }
-    out
-}
+// Canonicalise as far as the path exists (resolves symlinks), keeping the rest lexically.
+pub(crate) use low_jail::canonical;
 
 /// What LOW never touches, under the home folder, and what each holds. The OS sandbox
 /// hides them from commands where it can (`crate::sandbox`).
@@ -354,10 +341,24 @@ pub const SENSITIVE: &[(&str, &str)] = &[
     (".netrc", "network credentials"),
 ];
 
+/// The folders and files LOW never touches on this computer, and what each holds, for a
+/// user whose home folder is `home`; `env` reads the environment (`APPDATA` on Windows).
+/// Today [`SENSITIVE`] under `home` on every OS; lane A2b adds Windows' stores and the
+/// browsers' profiles.
+pub fn sensitive_dirs(
+    home: &Path,
+    _env: &dyn Fn(&str) -> Option<OsString>,
+) -> Vec<(PathBuf, &'static str)> {
+    SENSITIVE
+        .iter()
+        .map(|&(dir, what)| (home.join(dir), what))
+        .collect()
+}
+
 fn sensitive(p: &Path) -> Option<&'static str> {
     let home = std::env::home_dir()?;
-    for (dir, what) in SENSITIVE.iter().copied() {
-        if p.starts_with(home.join(dir)) {
+    for (dir, what) in sensitive_dirs(&home, &|k| std::env::var_os(k)) {
+        if p.starts_with(dir) {
             return Some(what);
         }
     }
@@ -378,6 +379,8 @@ pub struct Permissions {
     pub auto: AutoBasis,
     /// Shell commands run in the OS sandbox, so `bash`'s `outside_sandbox` means something.
     pub sandboxed: bool,
+    /// How the session's shell reads a command line ([`crate::shell::ShellSpec::dialect`]).
+    pub dialect: Dialect,
     allow: Vec<Rule>,
     ask: Vec<Rule>,
     deny: Vec<Rule>,
@@ -403,6 +406,7 @@ impl Permissions {
             mode,
             auto,
             sandboxed: false,
+            dialect: Dialect::default(),
             allow: parse(&cfg.allow),
             ask: parse(&cfg.ask),
             deny: parse(&cfg.deny),
@@ -496,7 +500,7 @@ impl Permissions {
                 .get("cwd")
                 .and_then(Value::as_str)
                 .map(|d| canonical(&crate::tools::resolve(&self.workspace, d)));
-            classify_at(cmd, &self.workspace, cwd.as_deref())
+            classify_in(self.dialect, cmd, &self.workspace, cwd.as_deref())
         });
         // Deny and ask rules also meet each part as the shell reads it (`'git' push`,
         // `nice /usr/bin/git push`); allow rules only ever see the text as written.
@@ -1461,6 +1465,21 @@ pub fn classify(cmd: &str, workspace: &Path) -> Classification {
     classify_at(cmd, workspace, None)
 }
 
+/// Classify a command line written for a shell of `dialect`, run in `cwd` (the `bash`
+/// call's own, when it has one) in `workspace`.
+pub fn classify_in(
+    dialect: Dialect,
+    cmd: &str,
+    workspace: &Path,
+    cwd: Option<&Path>,
+) -> Classification {
+    match dialect {
+        Dialect::Posix => classify_at(cmd, workspace, cwd),
+        Dialect::Cmd => cmd::classify(cmd, workspace, cwd),
+        Dialect::PowerShell => pwsh::classify(cmd, workspace, cwd),
+    }
+}
+
 /// As [`classify`], run in `cwd` (the `bash` call's own, when it has one).
 pub fn classify_at(cmd: &str, workspace: &Path, cwd: Option<&Path>) -> Classification {
     let mut out = Classification {
@@ -2390,5 +2409,27 @@ mod tests {
             ["ls", "wc -l", "x=$(ls | wc -l)", "echo $x"]
         );
         assert!(classify("while read l; do echo $l; done < list.txt", &w).read_only);
+    }
+
+    /// Until lane A2b, every dialect reads a line as the POSIX classifier does, and the
+    /// credential list is the one under the home folder.
+    #[test]
+    fn every_dialect_reads_as_before_and_the_stores_are_under_home() {
+        let ws = Path::new("/work/p");
+        for cmd in [
+            "git status",
+            "rm -rf /",
+            "del /s /q C:\\",
+            "cargo test && git push",
+        ] {
+            let posix = classify_at(cmd, ws, None);
+            for d in [Dialect::Posix, Dialect::Cmd, Dialect::PowerShell] {
+                assert_eq!(classify_in(d, cmd, ws, None), posix, "{d:?} {cmd}");
+            }
+        }
+        let home = Path::new("/home/me");
+        let dirs = sensitive_dirs(home, &|_| None);
+        assert_eq!(dirs.len(), SENSITIVE.len());
+        assert!(dirs.contains(&(home.join(".ssh"), "SSH keys")));
     }
 }

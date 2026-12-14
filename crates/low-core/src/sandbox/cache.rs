@@ -5,7 +5,7 @@
 
 use super::{GateState, Helper, Mech};
 use crate::config::Paths;
-use low_types::{ProbeResult, SandboxState, SandboxStatus};
+use low_types::{NetMode, ProbeResult, SandboxState, SandboxStatus};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -243,10 +243,11 @@ fn sysctl(name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(s).into_owned())
 }
 
-/// The check key (plan 4.4). `loosen` is a test's deliberate hole.
+/// The check key (plan 4.4). `loosen` is a test's deliberate hole. The network part reads
+/// `network false` and `network true` as before the allowlist, so a cached check holds.
 pub(crate) fn key(
     mechs: &[Mech],
-    network: bool,
+    net: NetMode,
     helper: Option<&Helper>,
     loosen: Option<&str>,
 ) -> String {
@@ -262,7 +263,10 @@ pub(crate) fn key(
                 super::probe::BATTERY
             ))
         ),
-        format!("network {network}"),
+        match net {
+            NetMode::Allowlist => "network allowlist".to_string(),
+            m => format!("network {}", m.direct()),
+        },
     ];
     for m in mechs {
         parts.push(match m {
@@ -272,6 +276,7 @@ pub(crate) fn key(
             ),
             Mech::Bwrap { path, .. } => format!("bwrap {}", stamp(path)),
             Mech::Landlock { abi } => format!("landlock {abi}"),
+            Mech::Restricted => "restricted".to_string(),
         });
     }
     if let Some(h) = helper {
@@ -351,22 +356,32 @@ mod tests {
             version: None,
             disable_userns: false,
         }];
-        let k = key(&m, false, None, None);
-        assert_eq!(k, key(&m, false, None, None));
-        assert_ne!(k, key(&m, true, None, None), "network");
+        let k = key(&m, NetMode::Off, None, None);
+        assert_eq!(k, key(&m, NetMode::Off, None, None));
+        assert!(k.contains("network false"), "as before the allowlist: {k}");
+        assert_ne!(k, key(&m, NetMode::On, None, None), "network");
+        assert_ne!(
+            key(&m, NetMode::On, None, None),
+            key(&m, NetMode::Allowlist, None, None),
+            "the allowlist"
+        );
         assert_ne!(
             k,
-            key(&m, false, None, Some("network_refused")),
+            key(&m, NetMode::Off, None, Some("network_refused")),
             "a loosened profile"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&bwrap, "v2 longer").unwrap();
-        assert_ne!(k, key(&m, false, None, None), "bwrap's mtime and size");
+        assert_ne!(
+            k,
+            key(&m, NetMode::Off, None, None),
+            "bwrap's mtime and size"
+        );
         let h = Helper {
             program: bwrap.clone(),
             args: Vec::new(),
         };
-        assert!(key(&m, false, Some(&h), None).contains("helper"));
+        assert!(key(&m, NetMode::Off, Some(&h), None).contains("helper"));
         assert!(k.contains(&format!("low {}", env!("CARGO_PKG_VERSION"))));
         let _ = std::fs::remove_dir_all(&dir);
     }

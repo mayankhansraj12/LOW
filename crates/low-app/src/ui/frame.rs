@@ -1079,6 +1079,7 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         .map(|d| d.model.clone())
         .unwrap_or_default();
     let snapshot = low_types::Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: None,

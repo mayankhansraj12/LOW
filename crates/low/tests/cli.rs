@@ -184,6 +184,7 @@ fn sessions_lists_the_saved_sessions_of_this_folder_only() {
         .join(format!("{id}.jsonl"));
     let mut log = SessionLog::open(&path).unwrap();
     log.append(&Record::Session {
+        shell: None,
         forked_from: None,
         profile: None,
         v: 1,
@@ -499,6 +500,7 @@ fn export_copies_the_attached_files_by_turn_and_number() {
     let mut log =
         SessionLog::open(&paths.sessions_dir().join(&key).join(format!("{id}.jsonl"))).unwrap();
     log.append(&Record::Session {
+        shell: None,
         forked_from: None,
         profile: None,
         v: 1,

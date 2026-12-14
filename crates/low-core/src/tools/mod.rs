@@ -5,6 +5,8 @@
 //! (MCP servers) come from a [`ToolSource`], read again when an epoch starts.
 
 mod bash;
+mod bash_kill;
+mod bash_output;
 mod edit;
 mod fetch;
 mod fs;
@@ -15,6 +17,8 @@ mod task;
 mod todo;
 
 pub use bash::Bash;
+pub use bash_kill::BashKill;
+pub use bash_output::BashOutput;
 pub use edit::Edit;
 pub use fetch::Fetch;
 pub use fs::{Glob, Read, Write};
@@ -72,6 +76,12 @@ pub struct FileChange {
     /// creates it again restores them. `None`: it did not exist, on Windows, or recorded by
     /// a version that did not keep them.
     pub mode: Option<u32>,
+    /// The path was a symbolic link before the change, to this target: a rewind makes the
+    /// link again (lane F5). `None`: it was not a link, or recorded before links were kept.
+    pub link: Option<PathBuf>,
+    /// The content before the change was not kept (larger than `[rewind] max_file_mb`, or
+    /// unreadable): its size in bytes. A rewind cannot put this file back (lane F5).
+    pub unkept: Option<u64>,
 }
 
 #[derive(Default)]
@@ -101,6 +111,14 @@ pub struct ToolCx {
     pub live: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     /// The OS sandbox shell commands run in; `None` runs them as v0.1 did.
     pub sandbox: Option<Arc<crate::sandbox::Sandbox>>,
+    /// The session's shell: what `bash` runs commands in.
+    pub shell: Arc<crate::shell::ShellSpec>,
+    /// The session's background commands (`bash_output`, `bash_kill`); `None` where they
+    /// cannot be started (a sub-agent).
+    pub procs: Option<Arc<crate::procs::ProcTable>>,
+    /// The session's command checkpoints, around each `bash` command; `None`: commands
+    /// are not tracked.
+    pub checkpoint: Option<Arc<crate::checkpoint::Checkpoints>>,
 }
 
 impl ToolCx {
@@ -117,6 +135,8 @@ impl ToolCx {
             call_id: self.call_id.clone(),
             revert: false,
             mode: crate::changes::mode_of(path),
+            link: None,
+            unkept: None,
         });
         Ok(())
     }
@@ -465,6 +485,9 @@ pub(crate) mod testutil {
             call_id: "t1".into(),
             live: None,
             sandbox: None,
+            shell: Default::default(),
+            procs: None,
+            checkpoint: None,
         }
     }
 
@@ -546,6 +569,31 @@ mod tests {
                 "ask", "fetch", "glob", "grep", "read", "recall", "todo", "write"
             ]
         );
+    }
+
+    #[test]
+    fn the_background_tools_are_outside_the_registry_until_the_prompt_changes() {
+        assert!(
+            registry()
+                .iter()
+                .all(|t| !matches!(t.name(), "bash_output" | "bash_kill"))
+        );
+        let output = BashOutput.spec(Profile::Full);
+        assert_eq!(output.name, "bash_output");
+        assert_eq!(BashOutput.kind(), ToolKind::ReadOnly);
+        assert_eq!(output.input_schema["required"], serde_json::json!(["id"]));
+        let kill = BashKill.spec(Profile::Full);
+        assert_eq!(kill.name, "bash_kill");
+        assert_eq!(
+            kill.description,
+            "Stop a background command and everything it started."
+        );
+        assert_eq!(BashKill.kind(), ToolKind::Meta);
+        for p in [Profile::Lean, Profile::Full] {
+            for spec in [BashOutput.spec(p), BashKill.spec(p)] {
+                assert_eq!(spec.description.lines().count(), 1, "{spec:?}");
+            }
+        }
     }
 
     #[test]

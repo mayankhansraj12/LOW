@@ -30,6 +30,10 @@ fn main() -> ExitCode {
     if let Some(code) = low_core::sandbox::probe_child() {
         return code;
     }
+    // Started as the sandbox's network relay (the allowlist inside bubblewrap): the same.
+    if let Some(code) = low_core::sandbox::shim_child() {
+        return code;
+    }
     // Started as a reader of an attached file: do the one job, and nothing else.
     if let Some(code) = low_attach::worker::child() {
         return code;

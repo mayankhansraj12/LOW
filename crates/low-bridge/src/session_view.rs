@@ -709,7 +709,7 @@ impl SessionView {
                 self.server = None;
                 self.loading = None;
             }
-            Event::RewindPreview { to, files } => {
+            Event::RewindPreview { to, files, .. } => {
                 self.rewind_preview = Some((*to, files.clone()));
             }
             Event::ItemCommitted(item) if item.origin == Origin::Assistant => {
@@ -1825,6 +1825,7 @@ mod tests {
 
     fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
         Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,

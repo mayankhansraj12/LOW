@@ -1,8 +1,8 @@
 //! `config.toml` schema. Every section has defaults so an empty file is valid.
 
 use low_types::{
-    CachePlan, IntroSetting, MotionSetting, PermissionMode, ReasoningLevel, Sampling,
-    ThinkingDisplay,
+    BellSetting, CachePlan, IntroSetting, MotionSetting, NetMode, PermissionMode, ReasoningLevel,
+    Sampling, ShellChoice, ThinkingDisplay,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -71,6 +71,96 @@ pub struct Config {
     /// out when default.
     #[serde(skip_serializing_if = "AttachConfig::is_default")]
     pub attachments: AttachConfig,
+    /// `[shell]`: the shell commands run in and their time limits (config.toml only).
+    /// Left out when default.
+    #[serde(skip_serializing_if = "ShellConfig::is_default")]
+    pub shell: ShellConfig,
+    /// `[rewind]`: whether rewind covers what commands change, and its bounds
+    /// (config.toml only). Left out when default.
+    #[serde(skip_serializing_if = "RewindConfig::is_default")]
+    pub rewind: RewindConfig,
+}
+
+/// `[shell]` (config.toml only, plan-windows-shell 2.1 and 2.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellConfig {
+    /// The shell on Windows: `auto` (Git Bash, then PowerShell 7, then Windows PowerShell
+    /// 5.1), `git-bash`, `pwsh`, `powershell` or `cmd`. macOS and Linux use bash. Fixed
+    /// for a context epoch: it is in the prompt.
+    pub windows: ShellChoice,
+    /// Where the chosen shell is, when LOW cannot find it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// A foreground command's limit when the call sets none.
+    pub timeout_secs: u64,
+    /// The most a call may ask for ([`ShellConfig::max_timeout`] holds it to 3600).
+    pub max_timeout_secs: u64,
+    /// Background commands at once in a session.
+    pub background_max: u32,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            windows: ShellChoice::Auto,
+            path: None,
+            timeout_secs: 120,
+            max_timeout_secs: 600,
+            background_max: 8,
+        }
+    }
+}
+
+impl ShellConfig {
+    /// The longest a command may ask for, ever.
+    pub const MAX_TIMEOUT_SECS: u64 = 3600;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// `max_timeout_secs` as it applies: 1 s to an hour.
+    pub fn max_timeout(&self) -> u64 {
+        self.max_timeout_secs.clamp(1, Self::MAX_TIMEOUT_SECS)
+    }
+
+    /// `timeout_secs` as it applies: 1 s to [`ShellConfig::max_timeout`].
+    pub fn timeout(&self) -> u64 {
+        self.timeout_secs.clamp(1, self.max_timeout())
+    }
+}
+
+/// `[rewind]` (config.toml only, plan-windows-shell 2.4): command checkpoints and their
+/// bounds. Past a bound, commands are not tracked in the project and a notice says so once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RewindConfig {
+    /// Rewind and Review cover what `bash` commands change, not only edits.
+    pub commands: bool,
+    /// More files than this (not ignored): commands are not tracked.
+    pub max_files: u64,
+    /// A larger file is noted as changed but not kept.
+    pub max_file_mb: u64,
+    /// A scan that takes longer: this command is not tracked.
+    pub max_scan_ms: u64,
+}
+
+impl Default for RewindConfig {
+    fn default() -> Self {
+        Self {
+            commands: true,
+            max_files: 20_000,
+            max_file_mb: 2,
+            max_scan_ms: 1500,
+        }
+    }
+}
+
+impl RewindConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// `[attachments]` (plan-attachments 6.5).
@@ -269,6 +359,10 @@ pub struct UiConfig {
     /// The terminal's launch animation (ui-spec.md 6.14): `always` (the default: every
     /// start), `once` (once per LOW minor version), `never`. `LOW_INTRO=0` turns it off.
     pub intro: IntroSetting,
+    /// When the terminal rings: `unfocused` (the default: only when it is not in front),
+    /// `always`, `notify` (a notification, OSC 9) or `off`. Left out when default.
+    #[serde(skip_serializing_if = "BellSetting::is_default")]
+    pub bell: BellSetting,
 }
 
 impl Default for UiConfig {
@@ -283,6 +377,7 @@ impl Default for UiConfig {
             mouse: true,
             reasoning: ThinkingDisplay::Notes,
             intro: IntroSetting::Always,
+            bell: BellSetting::Unfocused,
         }
     }
 }
@@ -960,12 +1055,113 @@ pub struct Hook {
 
 /// `[sandbox]` (config.toml only).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "SandboxToml", into = "SandboxToml")]
 pub struct SandboxConfig {
     /// Run `bash` and `!` commands in the OS sandbox.
     pub enabled: bool,
-    /// Let sandboxed commands use the network.
+    /// Let sandboxed commands use the network directly: `network = true` (or `"on"`).
     pub network: bool,
+    /// `network = "allowlist"`: sandboxed commands reach only the domains allowed, through
+    /// LOW's proxy (plan-windows-shell 2.5, lane K2). `network` is false then.
+    pub allowlist: bool,
+    /// LOW's named sets of domains the allowlist takes (`rust`, `npm`); none until chosen.
+    pub allow_sets: Vec<String>,
+    /// Domains the allowlist takes besides the sets (`internal.example.com`,
+    /// `10.1.2.3:8443`); each covers its subdomains.
+    pub allow_domains: Vec<String>,
+}
+
+impl SandboxConfig {
+    /// `network` as a mode.
+    pub fn net(&self) -> NetMode {
+        if self.network {
+            NetMode::On
+        } else if self.allowlist {
+            NetMode::Allowlist
+        } else {
+            NetMode::Off
+        }
+    }
+
+    /// Set `network` from a mode.
+    pub fn set_net(&mut self, net: NetMode) {
+        self.network = net == NetMode::On;
+        self.allowlist = net == NetMode::Allowlist;
+    }
+}
+
+/// `[sandbox]` as config.toml writes it: `network` is a bool, as before the allowlist, or
+/// one of `"off"`, `"on"` and `"allowlist"`. It is written back as a bool unless it is the
+/// allowlist, and the lists only when they hold something, so an older file reads and
+/// writes as it did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SandboxToml {
+    enabled: bool,
+    network: NetworkToml,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allow_sets: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allow_domains: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NetworkToml(NetMode);
+
+impl Serialize for NetworkToml {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            NetMode::Allowlist => s.serialize_str("allowlist"),
+            m => s.serialize_bool(m == NetMode::On),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkToml {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = NetworkToml;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(r#"true, false, "off", "on" or "allowlist""#)
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<NetworkToml, E> {
+                Ok(NetworkToml(NetMode::from_bool(v)))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<NetworkToml, E> {
+                NetMode::ALL
+                    .into_iter()
+                    .find(|m| m.word() == v)
+                    .map(NetworkToml)
+                    .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(v), &self))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl From<SandboxToml> for SandboxConfig {
+    fn from(t: SandboxToml) -> Self {
+        let mut c = SandboxConfig {
+            enabled: t.enabled,
+            allow_sets: t.allow_sets,
+            allow_domains: t.allow_domains,
+            ..Default::default()
+        };
+        c.set_net(t.network.0);
+        c
+    }
+}
+
+impl From<SandboxConfig> for SandboxToml {
+    fn from(c: SandboxConfig) -> Self {
+        SandboxToml {
+            enabled: c.enabled,
+            network: NetworkToml(c.net()),
+            allow_sets: c.allow_sets,
+            allow_domains: c.allow_domains,
+        }
+    }
 }
 
 /// `[agents]` (config.toml only): the `task` tool, which runs a read-only sub-agent.
@@ -1535,5 +1731,64 @@ max_steps = 5
             let c: Config = toml::from_str(&format!("[app]\ntext_scale = {step}")).unwrap();
             assert_eq!(c.app.text_scale.percent(), step);
         }
+    }
+
+    #[test]
+    fn sandbox_network_reads_a_bool_or_a_mode_and_writes_old_files_back_as_they_were() {
+        for (text, net) in [
+            ("", NetMode::Off),
+            ("network = false", NetMode::Off),
+            ("network = true", NetMode::On),
+            (r#"network = "off""#, NetMode::Off),
+            (r#"network = "on""#, NetMode::On),
+            (r#"network = "allowlist""#, NetMode::Allowlist),
+        ] {
+            let c: Config = toml::from_str(&format!("[sandbox]\nenabled = true\n{text}")).unwrap();
+            assert_eq!(c.sandbox.net(), net, "{text}");
+            assert_eq!(c.sandbox.network, net == NetMode::On, "{text}");
+        }
+        assert!(toml::from_str::<Config>("[sandbox]\nnetwork = \"sometimes\"").is_err());
+        let c: Config = toml::from_str(
+            "[sandbox]\nnetwork = \"allowlist\"\nallow_sets = [\"rust\"]\nallow_domains = [\"internal.example.com\"]",
+        )
+        .unwrap();
+        assert_eq!(c.sandbox.allow_sets, ["rust"]);
+        assert_eq!(c.sandbox.allow_domains, ["internal.example.com"]);
+        let json = serde_json::to_value(&c.sandbox).unwrap();
+        assert_eq!(json["network"], "allowlist");
+        // An older file's section is written back unchanged.
+        let old = serde_json::to_value(&Config::default().sandbox).unwrap();
+        assert_eq!(old, serde_json::json!({"enabled": false, "network": false}));
+        let back: SandboxConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, c.sandbox);
+    }
+
+    #[test]
+    fn shell_rewind_and_bell_have_the_plans_defaults_and_are_left_out_when_default() {
+        let c = Config::default();
+        assert_eq!(c.shell.windows, ShellChoice::Auto);
+        assert_eq!((c.shell.timeout(), c.shell.max_timeout()), (120, 600));
+        assert_eq!(c.shell.background_max, 8);
+        assert!(c.rewind.commands);
+        assert_eq!(
+            (
+                c.rewind.max_files,
+                c.rewind.max_file_mb,
+                c.rewind.max_scan_ms
+            ),
+            (20_000, 2, 1500)
+        );
+        assert_eq!(c.ui.bell, BellSetting::Unfocused);
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json.get("shell").is_none() && json.get("rewind").is_none());
+        assert!(json["ui"].get("bell").is_none());
+        let c: Config = toml::from_str(
+            "[shell]\nwindows = \"git-bash\"\nmax_timeout_secs = 9000\ntimeout_secs = 7200\n[rewind]\ncommands = false\n[ui]\nbell = \"notify\"",
+        )
+        .unwrap();
+        assert_eq!(c.shell.windows, ShellChoice::GitBash);
+        assert_eq!((c.shell.timeout(), c.shell.max_timeout()), (3600, 3600));
+        assert!(!c.rewind.commands);
+        assert_eq!(c.ui.bell, BellSetting::Notify);
     }
 }

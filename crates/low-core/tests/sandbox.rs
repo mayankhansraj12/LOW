@@ -197,6 +197,9 @@ async fn a_loosened_profile_fails_its_probe_and_commands_are_refused() {
 
 fn cx(dir: &Path, sb: Option<Arc<sandbox::Sandbox>>) -> ToolCx {
     ToolCx {
+        shell: Default::default(),
+        procs: None,
+        checkpoint: None,
         cwd: dir.to_path_buf(),
         roots: vec![dir.to_path_buf()],
         spill_dir: dir.join(".spill"),

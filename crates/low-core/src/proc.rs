@@ -55,6 +55,14 @@ pub fn prepare(cmd: &mut tokio::process::Command) {
     imp::prepare(cmd);
 }
 
+/// Start `cmd` as a tree that can be stopped as one: [`prepare`], spawn, [`Tree::new`].
+pub fn spawn(cmd: &mut tokio::process::Command) -> std::io::Result<(tokio::process::Child, Tree)> {
+    prepare(cmd);
+    let child = cmd.spawn()?;
+    let tree = Tree::new(&child);
+    Ok((child, tree))
+}
+
 /// A started command's tree. Dropped while armed (the call was dropped, the session
 /// closed) it is killed; [`release`](Tree::release) it when the command ended on its own.
 pub struct Tree {

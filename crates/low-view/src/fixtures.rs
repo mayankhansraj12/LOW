@@ -473,6 +473,7 @@ pub fn keys() -> Vec<KeyRow> {
 /// on the local model, asking before edits, medium effort.
 pub fn session_snapshot() -> Snapshot {
     Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: None,
