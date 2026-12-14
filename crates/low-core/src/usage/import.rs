@@ -285,7 +285,7 @@ fn read_log(path: &Path, agent: bool, cfg: &Config) -> io::Result<Found> {
                 cwd = c;
                 ctx = Some(Context { model, at: created });
             }
-            Record::Resume { at, model } => ctx = Some(Context { model, at }),
+            Record::Resume { at, model, .. } => ctx = Some(Context { model, at }),
             Record::Usage { r } => {
                 turn_usage |= r.turn.is_some();
                 found.usage.push(r);

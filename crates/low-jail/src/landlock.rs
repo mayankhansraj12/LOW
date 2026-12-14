@@ -12,7 +12,7 @@
 //! are not enforced (docs/sandbox.md says so), and `.git/hooks` stays writable.
 //!
 //! With the network off: ABI 4 handles TCP bind and connect with no port allowed, and the
-//! seccomp filter ([`super::seccomp`]) refuses every socket but `AF_UNIX`.
+//! seccomp filter ([`crate::seccomp`]) refuses every socket but `AF_UNIX`.
 
 // Only Linux applies it; elsewhere the tests still check it.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -52,7 +52,7 @@ const NET_BIND_TCP: u64 = 1 << 0;
 const NET_CONNECT_TCP: u64 = 1 << 1;
 
 /// The write class this ABI knows.
-pub(crate) fn handled_fs(abi: u32) -> u64 {
+pub fn handled_fs(abi: u32) -> u64 {
     let mut a = FS_WRITE_FILE
         | FS_REMOVE_DIR
         | FS_REMOVE_FILE
@@ -76,7 +76,7 @@ pub(crate) fn handled_fs(abi: u32) -> u64 {
 }
 
 /// TCP handled (so refused) when the network is off and the ABI knows it.
-pub(crate) fn handled_net(abi: u32, network: bool) -> u64 {
+pub fn handled_net(abi: u32, network: bool) -> u64 {
     if abi >= 4 && !network {
         NET_BIND_TCP | NET_CONNECT_TCP
     } else {
@@ -102,7 +102,7 @@ struct PathBeneath {
 }
 
 /// The Landlock ABI this kernel has; 0 when it has none.
-pub(crate) fn abi() -> u32 {
+pub fn abi() -> u32 {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: the version query takes no attribute.
@@ -125,26 +125,26 @@ pub(crate) fn abi() -> u32 {
 
 /// A ruleset made in the parent, applied in each child before `exec`.
 #[cfg(target_os = "linux")]
-pub(crate) struct Restriction {
+pub struct Restriction {
     ruleset: std::os::fd::OwnedFd,
-    filter: Option<Vec<super::seccomp::Insn>>,
+    filter: Option<Vec<crate::seccomp::Insn>>,
 }
 
 #[cfg(target_os = "linux")]
 impl Restriction {
-    pub fn new(policy: &super::Policy, abi: u32) -> std::io::Result<Restriction> {
+    pub fn new(policy: &crate::Policy, abi: u32) -> std::io::Result<Restriction> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         use std::os::unix::ffi::OsStrExt;
         let err = std::io::Error::last_os_error;
         let filter = if policy.network {
             None
         } else {
-            let Some(arch) = super::seccomp::Arch::current() else {
+            let Some(arch) = crate::seccomp::Arch::current() else {
                 return Err(std::io::Error::other(
                     "cannot turn the network off without bubblewrap",
                 ));
             };
-            Some(super::seccomp::program(arch))
+            Some(crate::seccomp::program(arch))
         };
         let fs = handled_fs(abi);
         let attr = RulesetAttr {
@@ -202,8 +202,8 @@ impl Restriction {
         // POSIX semaphores and shared memory (Python's multiprocessing) live here, shared
         // like /tmp; bubblewrap gives each command its own.
         beneath(std::path::Path::new("/dev/shm"), fs)?;
-        // The test hole a policy cannot hold (`super::with_hole` makes the others).
-        if super::loosened() == Some("write_outside_refused") {
+        // The test hole a policy cannot hold (`low_core`'s `with_hole` makes the others).
+        if crate::loosened() == Some("write_outside_refused") {
             beneath(std::path::Path::new("/"), fs)?;
         }
         Ok(Restriction { ruleset, filter })
@@ -223,7 +223,7 @@ impl Restriction {
             }
         }
         if let Some(f) = &self.filter {
-            super::seccomp::install(f)?;
+            crate::seccomp::install(f)?;
         }
         Ok(())
     }

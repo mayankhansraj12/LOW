@@ -355,6 +355,7 @@ fn save_long_session(home: &Home, folder: &Path, turns: usize) -> String {
         .join(format!("{id}.jsonl"));
     let mut w = SessionLog::open(&log).unwrap();
     w.append(&Record::Session {
+        shell: None,
         v: 1,
         id: id.clone(),
         cwd: folder.display().to_string(),

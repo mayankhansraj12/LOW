@@ -203,6 +203,7 @@ impl FileHost for Fake {
 
 fn snapshot(cwd: &Path) -> Snapshot {
     Snapshot {
+        processes: Vec::new(),
         agents_off: None,
         agents: Vec::new(),
         inputs: Some(InputLimits::default()),

@@ -1,0 +1,20 @@
+[package]
+name = "low-jail"
+description = "The OS mechanisms that hold LOW's commands and file readers: bubblewrap, Landlock and seccomp on Linux, Job objects and restricted tokens on Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+low-types.workspace = true
+
+# Landlock and seccomp's system calls.
+[target."cfg(target_os = \"linux\")".dependencies]
+libc = "0.2.191"
+
+# Declarations only (plan-windows-shell 2.2): the Linux and macOS builds do not link it.
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

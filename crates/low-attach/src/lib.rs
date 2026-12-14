@@ -31,6 +31,9 @@ mod pdf;
 mod plan;
 mod sniff;
 
+// The readers' jail on Linux and Windows (lane A7) holds them with these mechanisms.
+use low_jail as _;
+
 pub use forms::{FormKey, IndexPart, IndexUnit, TextIndex};
 pub use plan::{PDF_NATIVE_MAX_BYTES, RENDERER};
 pub use sniff::image_size;

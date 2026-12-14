@@ -87,6 +87,13 @@ impl PromptEnv {
         }
     }
 
+    /// With the session's shell ([`crate::shell::ShellSpec`]): the name the environment
+    /// line gives, the same one `bash` runs commands in.
+    pub fn with_shell(mut self, shell: &crate::shell::ShellSpec) -> Self {
+        self.shell = shell.name().to_string();
+        self
+    }
+
     /// With the session's [`identity`] sentence.
     pub fn with_identity(mut self, identity: String) -> Self {
         self.identity = identity;

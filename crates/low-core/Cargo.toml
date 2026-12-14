@@ -14,6 +14,8 @@ low-types.workspace = true
 low-providers.workspace = true
 low-local.workspace = true
 low-attach.workspace = true
+# The OS mechanisms of the sandbox (bubblewrap, Landlock, seccomp, Job objects).
+low-jail.workspace = true
 # The words for files: refusals, notices, export cards (low_view::attach).
 low-view.workspace = true
 serde.workspace = true
@@ -65,8 +67,8 @@ tracing-subscriber.workspace = true
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
 
-# Commands' process trees on Windows: a Job object per command (stopped as one, and ended
-# with LOW), started without a console (`proc::windows`).
+# Commands' process trees on Windows: started without a console, each in a Job object
+# (low-jail's; stopped as one, and ended with LOW) (`proc::windows`).
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 

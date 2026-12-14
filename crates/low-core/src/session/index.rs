@@ -220,6 +220,7 @@ mod tests {
         let path = dir.join(format!("{id}.jsonl"));
         let mut log = SessionLog::open(&path).unwrap();
         log.write(&Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,
@@ -285,6 +286,7 @@ mod tests {
         let path = dir.join(format!("{id}.jsonl"));
         let mut log = SessionLog::open(&path).unwrap();
         log.write(&Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,
@@ -308,6 +310,7 @@ mod tests {
         // Opened and left by an earlier version: a header and a model switch.
         let (bare, mut log) = header(&dir, "bare");
         log.write(&Record::Resume {
+            shell: None,
             at: "2026-11-27 10:01".into(),
             model: "mock/other".into(),
         });

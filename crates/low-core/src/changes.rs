@@ -509,6 +509,8 @@ mod tests {
 
     fn change(path: &str, pre: Option<&str>, revert: bool) -> FileChange {
         FileChange {
+            link: None,
+            unkept: None,
             path: PathBuf::from(path),
             pre: pre.map(str::to_string),
             call_id: "c".into(),

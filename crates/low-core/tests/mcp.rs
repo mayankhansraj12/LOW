@@ -146,6 +146,9 @@ impl Home {
 
 fn cx(dir: &Path) -> ToolCx {
     ToolCx {
+        shell: Default::default(),
+        procs: None,
+        checkpoint: None,
         cwd: dir.to_path_buf(),
         roots: vec![dir.to_path_buf()],
         spill_dir: dir.join(".spill"),

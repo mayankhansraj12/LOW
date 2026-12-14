@@ -28,6 +28,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 
+mod commands;
+mod review;
+
 pub struct EngineConfig {
     pub provider: Arc<dyn Provider>,
     /// Model id sent to the provider.
@@ -466,6 +469,21 @@ async fn next_local(
     }
 }
 
+/// The next domain the allowlist proxy asks about; pending while there is no proxy.
+async fn next_ask(
+    rx: &mut Option<mpsc::UnboundedReceiver<crate::netproxy::DomainAsk>>,
+) -> crate::netproxy::DomainAsk {
+    loop {
+        let Some(r) = rx.as_mut() else {
+            return std::future::pending().await;
+        };
+        match r.recv().await {
+            Some(ask) => return ask,
+            None => *rx = None,
+        }
+    }
+}
+
 const COMPACT_INSTRUCTION: &str = "The conversation history is about to be cleared to free context. \
 Write a summary that lets you continue the work without it. Use exactly these sections:\n\
 ## Goal\n## User instructions (verbatim)\n## State: done / in progress / next\n## Decisions and reasons\n\
@@ -517,6 +535,17 @@ struct Engine {
     perms: Permissions,
     /// How shell commands run: as v0.1, in the OS sandbox, or not at all.
     sandbox: crate::sandbox::Session,
+    /// The shell commands run in, resolved again as each epoch starts: the prompt's
+    /// environment note and `bash` read the same one.
+    shell: Arc<crate::shell::ShellSpec>,
+    /// The session's background commands (lane B2).
+    procs: Arc<crate::procs::ProcTable>,
+    /// The scans around commands that let a rewind undo what they changed (lane F5).
+    checkpoint: Arc<crate::checkpoint::Checkpoints>,
+    /// The sandbox's allowlist proxy (lane K2).
+    proxy: Arc<crate::netproxy::Proxy>,
+    /// The domains it asks about while a foreground command runs ([`Self::domain_ask`]).
+    proxy_asks: Option<mpsc::UnboundedReceiver<crate::netproxy::DomainAsk>>,
     tool_state: Arc<Mutex<ToolState>>,
     subscribers: Vec<mpsc::UnboundedSender<Event>>,
     ops: mpsc::UnboundedReceiver<Op>,
@@ -650,6 +679,8 @@ struct EpochFixed {
     skills_disabled: Vec<String>,
     /// `[agents] enabled` and `local`: whether the `task` tool is in the tool list.
     agents: (bool, bool),
+    /// `[shell] windows` and `path`: the shell the environment note names.
+    shell: (low_types::ShellChoice, Option<PathBuf>),
 }
 
 impl EpochFixed {
@@ -666,6 +697,7 @@ impl EpochFixed {
             memory: c.memory.clone(),
             skills_disabled: c.skills.disabled.clone(),
             agents: (c.agents.enabled, c.agents.local),
+            shell: (c.shell.windows, c.shell.path.clone()),
         }
     }
 }
@@ -847,7 +879,16 @@ fn money(usd: f64) -> String {
 
 /// The built-ins a sub-agent never gets, whatever `[agents] tools` says: it cannot edit,
 /// ask, plan or start sub-agents of its own.
-const CHILD_NEVER: [&str; 6] = ["ask", "edit", "exit_plan", "task", "todo", "write"];
+const CHILD_NEVER: [&str; 8] = [
+    "ask",
+    "bash_kill",
+    "bash_output",
+    "edit",
+    "exit_plan",
+    "task",
+    "todo",
+    "write",
+];
 
 /// How long an interrupted sub-agent has to end its turn before it is shut down.
 const CHILD_GRACE: Duration = Duration::from_secs(5);
@@ -959,7 +1000,10 @@ impl Engine {
             cfg.trusted,
             &cfg.profile.memory,
         );
-        let env = crate::prompt::PromptEnv::detect(&cfg.cwd).with_identity(identity_of(&cfg));
+        let shell = Arc::new(crate::shell::ShellSpec::resolve(&cfg.config.shell));
+        let env = crate::prompt::PromptEnv::detect(&cfg.cwd)
+            .with_shell(&shell)
+            .with_identity(identity_of(&cfg));
         let system = system_prompt(
             &cfg,
             profile,
@@ -975,6 +1019,7 @@ impl Engine {
         ctx.set_request_settings(cfg.config.ui.reasoning, cfg.config.cache);
         let mut perms =
             Permissions::new(&cfg.config.permissions, cfg.mode, &cfg.cwd, cfg.auto_basis);
+        perms.dialect = shell.dialect();
         perms.add_readable(&session_dir);
         if let Some(child) = &extras.child {
             for rule in &child.granted {
@@ -989,6 +1034,15 @@ impl Engine {
             &cfg.sandbox_roots,
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
+        let proxy = Arc::new(crate::netproxy::Proxy::new());
+        let procs = Arc::new(crate::procs::ProcTable::new(
+            cfg.config.shell.background_max,
+        ));
+        let checkpoint = Arc::new(crate::checkpoint::Checkpoints::new(
+            &cfg.cwd,
+            &session_dir,
+            &cfg.config.rewind,
+        ));
         let now = jiff::ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
@@ -1036,6 +1090,7 @@ impl Engine {
                     l.write(&crate::session::Record::Resume {
                         at: now.clone(),
                         model,
+                        shell: None,
                     });
                     (Some(l), None)
                 }
@@ -1056,6 +1111,7 @@ impl Engine {
                 profile: (cfg.profile.id() != crate::profiles::DEFAULT)
                     .then(|| cfg.profile.id().to_string()),
                 forked_from: None,
+                shell: None,
             };
             (None, Some((log_path.clone(), vec![header])))
         };
@@ -1104,6 +1160,11 @@ impl Engine {
             tools_noticed: BTreeMap::new(),
             perms,
             sandbox,
+            shell,
+            procs,
+            checkpoint,
+            proxy: proxy.clone(),
+            proxy_asks: proxy.take_asks(),
             tool_state: Arc::new(Mutex::new(ToolState::default())),
             subscribers: Vec::new(),
             ops,
@@ -1336,6 +1397,9 @@ impl Engine {
         for rule in saved.allowed.iter().filter_map(|r| Rule::parse(r)) {
             self.perms.grant_session(rule);
         }
+        for domain in &saved.allowed_domains {
+            self.proxy.allow_session(domain);
+        }
         {
             let mut st = self.tool_state.lock().unwrap();
             st.changes = saved.changes;
@@ -1397,6 +1461,8 @@ impl Engine {
                 call_id: c.call_id.clone(),
                 revert: c.revert,
                 mode: c.mode,
+                link: c.link.clone(),
+                unkept: c.unkept,
             });
             if c.revert {
                 continue;
@@ -1678,6 +1744,7 @@ impl Engine {
             billing: Some(self.billing),
             price: self.rate.clone(),
             agents_off: self.agents_off(),
+            processes: self.procs.nodes(),
         }
     }
 
@@ -1761,6 +1828,10 @@ impl Engine {
             }
             self.handle_op(op).await;
             self.steer_next();
+        }
+        // Background commands end with their session (lane B2 tells them).
+        for node in self.procs.stop_all(low_types::ProcessStop::Closed) {
+            self.emit(Event::Process(node));
         }
         // The log and the lock go before the ops channel closes with `self`: whoever waits
         // on [`EngineHandle::closed`] (a parent ending its batch, a resume) never sees this
@@ -1872,6 +1943,9 @@ impl Engine {
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
             // A stop for a sub-agent that is not in a batch running now does nothing.
             Op::StopAgent { .. } => {}
+            Op::StopProcess { id } => self.stop_process(&id),
+            // Lane B2 moves the running `bash` call to the background.
+            Op::BackgroundCall { .. } => {}
             Op::Steer { text, queued } => self.steer_later(text, queued),
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
@@ -1990,6 +2064,7 @@ impl Engine {
                 perms.grant_session(rule.clone());
             }
             perms.sandboxed = self.perms.sandboxed;
+            perms.dialect = self.perms.dialect;
             self.perms = perms;
             let c = &mut self.cfg.config.permissions;
             c.allow = p.allow.clone();
@@ -2015,6 +2090,11 @@ impl Engine {
             self.emit(Event::Context(meter));
         }
         self.cfg.config.agent = new.agent.clone();
+        // `[shell]`'s limits apply at once; the shell itself waits for the epoch.
+        let shell = &mut self.cfg.config.shell;
+        shell.timeout_secs = new.shell.timeout_secs;
+        shell.max_timeout_secs = new.shell.max_timeout_secs;
+        shell.background_max = new.shell.background_max;
         // `enabled` and `local` decide the tool list: they wait for the epoch.
         let (enabled, local) = (self.cfg.config.agents.enabled, self.cfg.config.agents.local);
         self.cfg.config.agents = crate::config::AgentsConfig {
@@ -2036,6 +2116,17 @@ impl Engine {
     /// server tools go in as the context's next settings; memory and skills rebuild the
     /// system prompt; skills and sub-agents the tool list.
     fn adopt_config(&mut self) {
+        if let Some(new) = &self.next_config {
+            let shell = &mut self.cfg.config.shell;
+            shell.windows = new.shell.windows;
+            shell.path = new.shell.path.clone();
+        }
+        if self.resolve_shell() {
+            let system = self.rebuild_system();
+            let tools = self.ctx.epoch().tools.to_vec();
+            let extra = self.ctx.epoch().extra.clone();
+            self.ctx.replace_system(system, tools, extra);
+        }
         let Some(new) = self.next_config.take() else {
             return;
         };
@@ -2183,9 +2274,41 @@ impl Engine {
             Op::Reconfigure => self.reconfigure(),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
-            // No sub-agent is live outside a turn.
-            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::StopAgent { .. } => {}
+            Op::StopProcess { id } => self.stop_process(&id),
+            // No sub-agent is live outside a turn, and no call runs.
+            Op::Interrupt
+            | Op::Approval { .. }
+            | Op::AskAnswer { .. }
+            | Op::StopAgent { .. }
+            | Op::BackgroundCall { .. } => {}
         }
+    }
+
+    /// A sandboxed command's new domain (the allowlist, lane K2): the user is asked on the
+    /// approval card, "Let sandboxed commands reach registry.npmjs.org?", with Allow once,
+    /// For this session (logged as [`crate::session::Record::AllowDomain`]) and Deny. Until
+    /// then it is refused.
+    fn domain_ask(&mut self, ask: crate::netproxy::DomainAsk) {
+        let _ = ask.reply.send(crate::netproxy::DomainAnswer::Deny);
+    }
+
+    /// `Op::StopProcess`: stop a background command and all it started; its node is told.
+    fn stop_process(&mut self, id: &str) {
+        if let Some(node) = self.procs.stop(id, low_types::ProcessStop::User) {
+            self.emit(Event::Process(node));
+        }
+    }
+
+    /// Resolve the session's shell again (as an epoch starts, with `[shell]` as it is
+    /// now): the environment note and `bash` take a new one together. Whether it changed.
+    fn resolve_shell(&mut self) -> bool {
+        let shell = crate::shell::ShellSpec::resolve(&self.cfg.config.shell);
+        if *self.shell == shell {
+            return false;
+        }
+        self.shell = Arc::new(shell);
+        self.perms.dialect = self.shell.dialect();
+        true
     }
 
     /// The pinned notes with their numbers.
@@ -2227,8 +2350,9 @@ impl Engine {
             self.cfg.trusted,
             &self.cfg.profile.memory,
         );
-        let env =
-            crate::prompt::PromptEnv::detect(&self.cfg.cwd).with_identity(identity_of(&self.cfg));
+        let env = crate::prompt::PromptEnv::detect(&self.cfg.cwd)
+            .with_shell(&self.shell)
+            .with_identity(identity_of(&self.cfg));
         system_prompt(
             &self.cfg,
             profile,
@@ -2337,6 +2461,9 @@ impl Engine {
                 call_id: format!("mention:{raw}"),
                 live: None,
                 sandbox: None,
+                shell: self.shell.clone(),
+                procs: None,
+                checkpoint: None,
             };
             match read.run(input, &cx).await {
                 Ok(out) => {
@@ -2646,262 +2773,6 @@ impl Engine {
         s
     }
 
-    fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
-        let cp = self.checkpoints.iter().position(|c| c.0 == to);
-        let mut restored = Vec::new();
-        // The records of files that could not be put back: they stay changed on disk, so
-        // they stay in the list, after the checkpoint, where the same rewind finds them again.
-        let mut kept: Vec<crate::tools::FileChange> = Vec::new();
-        let mut logged_to_keep = false;
-        if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
-            let store = self.snapshot_dir();
-            let (restores, mut failed, later) = {
-                let st = self.tool_state.lock().unwrap();
-                let (restores, failed) = crate::changes::rewind_plan(&st.changes, keep, &store);
-                (
-                    restores,
-                    failed,
-                    st.changes.get(keep..).unwrap_or_default().to_vec(),
-                )
-            };
-            let undone_n = later.len();
-            let undone = undone_n > 0;
-            for r in &restores {
-                self.forget_reads(&r.path);
-                // What is there now is saved first, so a rewind never destroys content (a
-                // later edit by hand); a file it cannot save is not overwritten.
-                let done = crate::changes::save(&store, &r.path)
-                    .and_then(|_| crate::changes::put_back(&r.path, r.then.as_deref(), r.mode));
-                match done {
-                    Ok(()) => restored.push(tools::display(&r.path, &self.cfg.cwd)),
-                    Err(e) => failed.push((r.path.clone(), e)),
-                }
-            }
-            kept = later
-                .into_iter()
-                .filter(|c| failed.iter().any(|(p, _)| *p == c.path))
-                .collect();
-            {
-                // Anything recorded meanwhile stays, after the kept records.
-                let mut st = self.tool_state.lock().unwrap();
-                let at = keep.min(st.changes.len());
-                let since = st.changes.split_off(at);
-                st.changes.extend(kept.iter().cloned());
-                st.changes.extend(since.into_iter().skip(undone_n));
-            }
-            logged_to_keep = self.logged_changes >= keep;
-            self.logged_changes = self.logged_changes.min(keep);
-            // Later checkpoints cannot get their files back; rewinding to one now ends here.
-            for c in &mut self.checkpoints {
-                c.1 = c.1.min(keep);
-            }
-            if !failed.is_empty() {
-                let list: Vec<String> = failed
-                    .iter()
-                    .map(|(p, e)| format!("{}: {e}", tools::display(p, &self.cfg.cwd)))
-                    .collect();
-                self.notice(
-                    Level::Warn,
-                    format!(
-                        "restored {} of {} file(s); could not restore {}",
-                        restored.len(),
-                        restored.len() + failed.len(),
-                        list.join("; ")
-                    ),
-                );
-            } else if !restored.is_empty() {
-                self.notice(Level::Info, format!("restored {} file(s)", restored.len()));
-            }
-            if undone {
-                let files = self.change_summaries();
-                self.emit(Event::Changes { files });
-            }
-        }
-        if conversation && self.ctx.rewind_to(to) {
-            self.rewound = true;
-            if let Some(i) = cp {
-                self.checkpoints.truncate(i);
-            }
-            self.tool_state.lock().unwrap().reads.clear();
-            self.log(crate::session::Record::Rewind { to, files });
-            self.emit(Event::Rewound { to });
-            let meter = self.ctx.meter();
-            self.emit(Event::Context(meter));
-        } else if files && cp.is_some() {
-            // Only the files went back, so the log must say so and the model's memory of its
-            // edits no longer matches the disk.
-            self.log(crate::session::Record::RewindFiles { to });
-            if !restored.is_empty() {
-                self.ctx.queue_reminder(format!(
-                    "The user rewound these files to an earlier state, undoing your later changes to them: {}. Read them again before you edit them.",
-                    restored.join(", ")
-                ));
-            }
-        }
-        // The kept records go in the log after the rewind that dropped the rest, so a
-        // resumed session has them too (older readers see ordinary changes). Records not yet
-        // logged before them wait for `log_changes`, which then writes these in order.
-        if logged_to_keep {
-            for c in &kept {
-                self.log(crate::session::Record::Change {
-                    path: c.path.clone(),
-                    pre: c.pre.clone(),
-                    call_id: c.call_id.clone(),
-                    revert: c.revert,
-                    mode: c.mode,
-                });
-            }
-            self.logged_changes += kept.len();
-        }
-    }
-
-    /// `Op::RevertFile`: put a file back as it was before the session first changed it.
-    fn revert_file(&mut self, path: &str) {
-        let full = tools::resolve(&self.cfg.cwd, path);
-        let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
-            self.notice(
-                Level::Warn,
-                format!("{shown} has no changes from this session to revert"),
-            );
-            return;
-        };
-        let store = self.snapshot_dir();
-        // What is there now is saved first, so a rewind past this revert brings it back.
-        let reverted = crate::changes::stored(&store, file.base.as_deref()).and_then(|before| {
-            let mode = crate::changes::mode_of(&full);
-            let now = crate::changes::save(&store, &full)?;
-            crate::changes::put_back(&full, before.as_deref(), file.mode)?;
-            Ok((now, mode))
-        });
-        let (now, mode) = match reverted {
-            Ok(now) => now,
-            Err(e) => {
-                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
-                return;
-            }
-        };
-        self.tool_state
-            .lock()
-            .unwrap()
-            .changes
-            .push(crate::tools::FileChange {
-                path: full.clone(),
-                pre: now,
-                call_id: "revert".into(),
-                revert: true,
-                mode,
-            });
-        self.forget_reads(&full);
-        self.log_changes();
-        self.ctx.queue_reminder(match file.base {
-            Some(_) => format!(
-                "The user reverted {shown} to its state before your changes. Read it again before you edit it."
-            ),
-            None => format!(
-                "The user reverted {shown} to its state before your changes: you had created it, so it no longer exists."
-            ),
-        });
-        self.emit(Event::FileReverted {
-            path: shown.clone(),
-        });
-        self.notice(
-            Level::Info,
-            format!("reverted {shown} to its state before this session"),
-        );
-    }
-
-    /// `Op::RevertHunks`: undo some hunks of a changed file's diff, the one made when the
-    /// file was at `rev`. A file that changed since is left alone: the user is told, and
-    /// gets the list and the diff again.
-    fn revert_hunks(&mut self, path: &str, rev: &str, hunks: &[u32]) {
-        let full = tools::resolve(&self.cfg.cwd, path);
-        let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
-            self.notice(
-                Level::Warn,
-                format!("{shown} has no changes from this session to revert"),
-            );
-            return;
-        };
-        let now = crate::changes::current(&full);
-        if crate::changes::rev(now.as_deref()) != rev {
-            self.notice(
-                Level::Warn,
-                format!("{shown} changed since its diff was made; nothing was reverted"),
-            );
-            let files = self.change_summaries();
-            self.emit(Event::Changes { files });
-            self.file_diff(&shown);
-            return;
-        }
-        let store = self.snapshot_dir();
-        let before = match crate::changes::stored(&store, file.base.as_deref()) {
-            Ok(b) => b,
-            Err(e) => {
-                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
-                return;
-            }
-        };
-        let undone = match crate::changes::revert_hunks(before.as_deref(), now.as_deref(), hunks) {
-            Ok(u) => u,
-            Err(e) => {
-                self.notice(Level::Warn, format!("cannot revert hunks of {shown}: {e}"));
-                return;
-            }
-        };
-        // Back to where the session found it: a revert of the whole file.
-        let whole = match &before {
-            Some(b) => undone.content == *b,
-            None => undone.content.is_empty(),
-        };
-        let lines = crate::changes::lines_words(&undone.lines);
-        // What is there now is saved first, so a rewind past this revert brings it back.
-        let mode = crate::changes::mode_of(&full);
-        let done = crate::changes::save(&store, &full).and_then(|pre| {
-            let content = if whole {
-                before.as_deref()
-            } else {
-                Some(undone.content.as_slice())
-            };
-            crate::changes::put_back(&full, content, file.mode)?;
-            Ok(pre)
-        });
-        let pre = match done {
-            Ok(pre) => pre,
-            Err(e) => {
-                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
-                return;
-            }
-        };
-        self.tool_state
-            .lock()
-            .unwrap()
-            .changes
-            .push(crate::tools::FileChange {
-                path: full.clone(),
-                pre,
-                call_id: "revert".into(),
-                revert: whole,
-                mode,
-            });
-        self.forget_reads(&full);
-        self.log_changes();
-        self.ctx.queue_reminder(format!(
-            "The user reverted {lines} of {shown}. Read it again before you edit it."
-        ));
-        if whole {
-            self.emit(Event::FileReverted {
-                path: shown.clone(),
-            });
-        } else {
-            let files = self.change_summaries();
-            self.emit(Event::Changes { files });
-            self.file_diff(&shown);
-        }
-        self.notice(Level::Info, format!("reverted {lines} of {shown}"));
-    }
-
     /// `Op::EditTodos`: the user's list replaces the model's; new items are numbered, and
     /// the model hears of it with its next request.
     fn edit_todos(&mut self, mut todos: Vec<Todo>) {
@@ -2918,47 +2789,6 @@ impl Engine {
             format!("The user edited the todo list:\n{list}")
         });
         self.emit(Event::Todos { todos });
-    }
-
-    /// `Op::FileDiff`: a changed file from before the session first changed it to now.
-    fn file_diff(&mut self, path: &str) {
-        let full = tools::resolve(&self.cfg.cwd, path);
-        let shown = tools::display(&full, &self.cfg.cwd);
-        let Some(file) = self.changed(&full) else {
-            self.notice(
-                Level::Warn,
-                format!("{shown} has no changes from this session"),
-            );
-            return;
-        };
-        match crate::changes::stored(&self.snapshot_dir(), file.base.as_deref()) {
-            Ok(before) => {
-                let now = crate::changes::current(&full);
-                let unified =
-                    crate::changes::unified_diff(&shown, before.as_deref(), now.as_deref());
-                self.emit(Event::Diff {
-                    path: shown,
-                    unified,
-                    rev: crate::changes::rev(now.as_deref()),
-                });
-            }
-            Err(e) => self.notice(
-                Level::Error,
-                format!("cannot show the changes to {shown}: {e}"),
-            ),
-        }
-    }
-
-    /// `Op::RewindPreview`: the files `Op::Rewind { to, files: true, .. }` would change.
-    fn rewind_preview(&mut self, to: low_types::ItemId) {
-        let files = match self.checkpoints.iter().find(|c| c.0 == to) {
-            Some(&(_, keep)) => {
-                let changes = self.tool_state.lock().unwrap().changes.clone();
-                crate::changes::rewind_preview(&changes, keep, &self.snapshot_dir(), &self.cfg.cwd)
-            }
-            None => Vec::new(),
-        };
-        self.emit(Event::RewindPreview { to, files });
     }
 
     /// Sum the conversation up and start a new epoch from the summary. Frontends hear of it
@@ -4146,6 +3976,7 @@ impl Engine {
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
         self.log(crate::session::Record::Resume {
+            shell: None,
             at,
             model: model.to_string(),
         });
@@ -5611,6 +5442,10 @@ impl Engine {
                 crate::sandbox::Session::Wrapped(s) => Some(s.clone()),
                 _ => None,
             },
+            shell: self.shell.clone(),
+            // A sub-agent ends in minutes: it would leave a process with no owner.
+            procs: self.extras.child.is_none().then(|| self.procs.clone()),
+            checkpoint: Some(self.checkpoint.clone()),
         }
     }
 
@@ -6870,207 +6705,6 @@ impl Engine {
                 ),
             ),
         }
-    }
-
-    /// Run a permitted call, forwarding its live output as [`Event::ToolOutput`]. An
-    /// interrupt or a shutdown cancels it, and `cancel` with it; other ops wait (see
-    /// [`Self::defer`]).
-    async fn execute(
-        &mut self,
-        tool: &Arc<dyn Tool>,
-        call: &ToolCall,
-        cx: ToolCx,
-        cancel: &CancellationToken,
-    ) -> Result<tools::ToolOutput, ToolError> {
-        let (live_tx, mut live_rx) = mpsc::unbounded_channel::<String>();
-        let cx = ToolCx {
-            live: Some(live_tx),
-            ..cx
-        };
-        // Among a session's sub-agents, one command that may write runs at a time (2.9).
-        let _turn = match self.command_turn(tool, call, &cx.cancel).await {
-            Ok(turn) => turn,
-            Err(e) => {
-                if cx.cancel.is_cancelled() {
-                    cancel.cancel();
-                }
-                return Err(e);
-            }
-        };
-        let fut = tool.run(call.input.clone(), &cx);
-        tokio::pin!(fut);
-        let result = loop {
-            tokio::select! {
-                r = &mut fut => break r,
-                Some(chunk) = live_rx.recv() => {
-                    self.emit(Event::ToolOutput { call: call.id.clone(), chunk });
-                }
-                op = self.ops.recv() => match op {
-                    Some(Op::Interrupt) => cx.cancel.cancel(),
-                    Some(Op::Shutdown) | None => { cx.cancel.cancel(); cancel.cancel(); self.shutdown = true; }
-                    Some(other) => self.defer(other),
-                },
-                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
-                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
-            }
-        };
-        // Output written just before the tool returned.
-        while let Ok(chunk) = live_rx.try_recv() {
-            self.emit(Event::ToolOutput {
-                call: call.id.clone(),
-                chunk,
-            });
-        }
-        if cx.cancel.is_cancelled() {
-            cancel.cancel();
-        }
-        result
-    }
-
-    /// The command turn a sub-agent's `bash` call takes when the command may write (the
-    /// classifier does not call it read-only): held while it runs. Waiting for it is told
-    /// ([`low_types::Hold::Command`]); an interrupt ends the wait. `None` for anything else.
-    async fn command_turn(
-        &mut self,
-        tool: &Arc<dyn Tool>,
-        call: &ToolCall,
-        cancel: &CancellationToken,
-    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, ToolError> {
-        let Some(turn) = self.extras.child.as_ref().map(|c| c.bash_turn.clone()) else {
-            return Ok(None);
-        };
-        if tool.name() != "bash" {
-            return Ok(None);
-        }
-        let command = call
-            .input
-            .get("command")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if crate::permissions::classify(command, &self.cfg.cwd).read_only {
-            return Ok(None);
-        }
-        if let Ok(guard) = turn.clone().try_lock_owned() {
-            return Ok(Some(guard));
-        }
-        self.emit(Event::Held(low_types::Hold::Command {
-            call: call.id.clone(),
-        }));
-        let lock = turn.lock_owned();
-        tokio::pin!(lock);
-        loop {
-            tokio::select! {
-                guard = &mut lock => return Ok(Some(guard)),
-                _ = cancel.cancelled() => return Err(ToolError::Cancelled),
-                op = self.ops.recv() => match op {
-                    Some(Op::Interrupt) => cancel.cancel(),
-                    Some(Op::Shutdown) | None => {
-                        cancel.cancel();
-                        self.shutdown = true;
-                    }
-                    Some(other) => self.defer(other),
-                },
-                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
-            }
-        }
-    }
-
-    /// [`Command::RunShell`]: the user's `!command`, run as a `bash` call of their own.
-    async fn run_shell(&mut self, command: String, add_to_context: bool) {
-        let command = command.trim().to_string();
-        if command.is_empty() {
-            self.notice(Level::Warn, "type a command after `!`");
-            return;
-        }
-        self.shell_runs += 1;
-        self.log(crate::session::Record::Shell {
-            command: command.clone(),
-        });
-        let tool: Arc<dyn Tool> = Arc::new(tools::Bash);
-        let call = ToolCall {
-            id: format!("user-shell-{}", self.shell_runs),
-            name: tool.name().to_string(),
-            input: json!({ "command": command, "timeout_ms": USER_SHELL_TIMEOUT_MS }),
-        };
-        let title = tool.title(&call.input);
-        self.emit(Event::ToolStarted {
-            call: call.id.clone(),
-            name: call.name.clone(),
-            title: title.clone(),
-            label: None,
-        });
-        let started = Instant::now();
-        let cancel = CancellationToken::new();
-        let cx = self.tool_cx(&call.id, cancel.child_token());
-        let not_run = |detail: &str| (false, Some(detail.to_string()), 0, None);
-        let (ok, detail, tokens, spilled) = match self
-            .permit(tool.as_ref(), &call, &title, &cx, &cancel)
-            .await
-        {
-            Permit::Allow { .. } => match match self.refused_command(tool.as_ref()) {
-                Some(reason) => Err(ToolError::Failed(reason)),
-                None => self.execute(&tool, &call, cx, &cancel).await,
-            } {
-                Ok(out) => {
-                    let (tokens, spilled) = if add_to_context {
-                        self.share_output(&call.id, &command, &out)
-                    } else {
-                        (0, None)
-                    };
-                    (!out.is_error, out.detail, tokens, spilled)
-                }
-                Err(ToolError::Cancelled) => not_run("interrupted"),
-                Err(e) => {
-                    self.notice(Level::Error, format!("`{command}` failed: {e}"));
-                    not_run("error")
-                }
-            },
-            Permit::Refused(reason) => {
-                self.notice(Level::Warn, format!("`{command}` was not run: {reason}"));
-                not_run("denied")
-            }
-            Permit::NoUser { .. } => {
-                let why = "it needs an approval, and no one is here to give it";
-                self.notice(Level::Warn, format!("`{command}` was not run: {why}"));
-                not_run("needs permission")
-            }
-            Permit::Denied(_) => not_run("denied"),
-            Permit::Interrupted => not_run("interrupted"),
-        };
-        self.emit(Event::ToolFinished {
-            call: call.id,
-            summary: ToolSummary {
-                ok,
-                title,
-                detail,
-                tokens,
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                spilled,
-                allowed_by_mode: false,
-                by_user: true,
-            },
-        });
-    }
-
-    /// Show the model a command the user ran, with its output capped like a tool result's,
-    /// on the next message (append-only: nothing already sent changes). Returns the tokens
-    /// that adds and where the full output was saved when it was cut.
-    fn share_output(
-        &mut self,
-        call_id: &str,
-        command: &str,
-        out: &tools::ToolOutput,
-    ) -> (u32, Option<String>) {
-        let admitted = self.ctx.admit("bash", call_id, out);
-        let text = match &admitted.block {
-            ContentBlock::ToolResult { content, .. } => low_types::result_text(content),
-            _ => String::new(),
-        };
-        self.ctx.queue_reminder(format!(
-            "The user ran a shell command in the project folder:\n$ {command}\n{text}"
-        ));
-        let spilled = admitted.spilled.map(|p| p.display().to_string());
-        (admitted.tokens, spilled)
     }
 }
 
@@ -9587,7 +9221,7 @@ mod tests {
         // revert came later, so `a` gets the model's edit back and `b` loses its edit.
         h2.send(Op::RewindPreview { to: second });
         let events = until(&mut rx2, |e| matches!(e, Event::RewindPreview { .. })).await;
-        let Some(Event::RewindPreview { to, files }) = events.last() else {
+        let Some(Event::RewindPreview { to, files, .. }) = events.last() else {
             unreachable!()
         };
         assert_eq!(*to, second);
@@ -9675,7 +9309,7 @@ mod tests {
         let previews: Vec<(low_types::ItemId, Vec<low_types::FileChangeSummary>)> = events
             .iter()
             .filter_map(|e| match e {
-                Event::RewindPreview { to, files } => Some((*to, files.clone())),
+                Event::RewindPreview { to, files, .. } => Some((*to, files.clone())),
                 _ => None,
             })
             .collect();
@@ -9860,6 +9494,7 @@ mod tests {
         let expected = Event::RewindPreview {
             to: third,
             files: vec![row("d.txt", false, 1, 1, 1)],
+            notes: Vec::new(),
         };
         assert_eq!(events.last(), Some(&expected));
         handle.send(Op::Shutdown);

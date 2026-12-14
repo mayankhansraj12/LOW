@@ -32,10 +32,18 @@ pub enum Record {
         /// The session this one was forked from (`sessions.fork`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forked_from: Option<SessionId>,
+        /// The shell its commands run in ([`low_types::ShellKind::name`]: `bash`, `Git
+        /// Bash`); left out by older versions. Lane A2a writes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shell: Option<String>,
     },
     Resume {
         at: String,
         model: String,
+        /// The shell its commands run in from now on, as on [`Record::Session`]: a resumed
+        /// session that resolves another is told once. Left out by older versions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shell: Option<String>,
     },
     Item {
         item: TranscriptItem,
@@ -66,6 +74,14 @@ pub enum Record {
         /// left out when unknown. Older readers skip it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<u32>,
+        /// The link's target, when the path was a symbolic link before the change
+        /// ([`crate::tools::FileChange::link`]); left out otherwise. Older readers skip it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<PathBuf>,
+        /// The content before was not kept: its size ([`crate::tools::FileChange::unkept`]);
+        /// left out when it was. Older readers skip it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unkept: Option<u64>,
     },
     Checkpoint {
         item: ItemId,
@@ -122,6 +138,12 @@ pub enum Record {
     /// Older readers skip this record.
     Shell {
         command: String,
+    },
+    /// "For this session" on a sandboxed command's new domain (the allowlist,
+    /// plan-windows-shell 2.5), so a resumed session allows it again. Older readers skip
+    /// this record. Lane K2 writes it.
+    AllowDomain {
+        domain: String,
     },
 }
 
@@ -206,6 +228,12 @@ pub struct LoadedSession {
     pub cache_seed: Option<String>,
     /// Commands the user ran ([`Record::Shell`]).
     pub shell_runs: u32,
+    /// The shell its commands last ran in ([`Record::Session`] or [`Record::Resume`]);
+    /// `None` when no record says.
+    pub shell: Option<String>,
+    /// The domains the allowlist allowed for the rest of the session
+    /// ([`Record::AllowDomain`]), in order.
+    pub allowed_domains: Vec<String>,
     /// It has a record beyond its header, a model switch and an epoch's start.
     pub content: bool,
 }
@@ -279,10 +307,12 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 model,
                 profile,
                 forked_from,
+                shell,
                 ..
             } => {
                 s.profile = profile;
                 s.forked_from = forked_from;
+                s.shell = shell;
                 s.info = Some(SessionInfo {
                     id,
                     cwd,
@@ -291,7 +321,12 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 });
                 s.model = model;
             }
-            Record::Resume { model, .. } => s.model = model,
+            Record::Resume { model, shell, .. } => {
+                s.model = model;
+                if shell.is_some() {
+                    s.shell = shell;
+                }
+            }
             Record::Item { item } => s.items.push(item),
             Record::Epoch { id, first, .. } => {
                 s.epoch_id = id;
@@ -310,12 +345,16 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 call_id,
                 revert,
                 mode,
+                link,
+                unkept,
             } => s.changes.push(crate::tools::FileChange {
                 path,
                 pre,
                 call_id,
                 revert,
                 mode,
+                link,
+                unkept,
             }),
             Record::Checkpoint { item, changes } => s.checkpoints.push((item, changes)),
             Record::Rewind { to, files } => {
@@ -367,6 +406,11 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
             }
             Record::CacheKey { seed } => s.cache_seed = Some(seed),
             Record::Shell { .. } => s.shell_runs += 1,
+            Record::AllowDomain { domain } => {
+                if !s.allowed_domains.contains(&domain) {
+                    s.allowed_domains.push(domain);
+                }
+            }
             Record::Usage { r } => {
                 s.usage_seq = s.usage_seq.max(r.seq);
                 // A `/compact` outside a turn is in no `Record::Turn`.
@@ -622,6 +666,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut log = SessionLog::open(&path).unwrap();
         log.write(&Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,
@@ -649,6 +694,8 @@ mod tests {
             changes: 0,
         });
         log.write(&Record::Change {
+            link: None,
+            unkept: None,
             path: "/p/a.rs".into(),
             pre: Some("abc".into()),
             call_id: "c1".into(),
@@ -697,6 +744,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let mut log = SessionLog::open(&path).unwrap();
         let change = |p: &str| Record::Change {
+            link: None,
+            unkept: None,
             path: p.into(),
             pre: None,
             call_id: "c".into(),
@@ -743,6 +792,8 @@ mod tests {
         assert_eq!(
             rec,
             Record::Change {
+                link: None,
+                unkept: None,
                 path: "/p/a.rs".into(),
                 pre: Some("abc".into()),
                 call_id: "c1".into(),
@@ -752,6 +803,8 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&rec).unwrap(), old);
         let revert = Record::Change {
+            link: None,
+            unkept: None,
             path: "/p/a.rs".into(),
             pre: Some("def".into()),
             call_id: "revert".into(),
@@ -763,6 +816,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), revert);
         // A known mode is written; an old record has none.
         let moded = Record::Change {
+            link: None,
+            unkept: None,
             path: "/p/run.sh".into(),
             pre: Some("abc".into()),
             call_id: "c2".into(),
@@ -904,5 +959,58 @@ mod tests {
             "{s}"
         );
         assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), rec);
+    }
+
+    /// The fields and the record plan-windows-shell adds are left out when unset, so a log
+    /// reads and writes as before; a log that has them loads them.
+    #[test]
+    fn the_shell_the_links_and_the_allowed_domains_are_kept_and_left_out_when_unset() {
+        let old = r#"{"t":"change","path":"/p/a.rs","pre":null,"call_id":"c1"}"#;
+        let rec: Record = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&rec).unwrap(), old);
+        let old = r#"{"t":"resume","at":"now","model":"m"}"#;
+        let rec: Record = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&rec).unwrap(), old);
+
+        let dir = std::env::temp_dir().join(format!("low-sess-shell-{}", fastrand::u32(..)));
+        let path = dir.join("s.jsonl");
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::Session {
+            v: 1,
+            id: SessionId("s".into()),
+            cwd: "/p".into(),
+            created: "now".into(),
+            model: "m".into(),
+            low: "0".into(),
+            profile: None,
+            forked_from: None,
+            shell: Some("bash".into()),
+        });
+        log.write(&Record::Change {
+            path: "/p/link".into(),
+            pre: None,
+            call_id: "c1".into(),
+            revert: false,
+            mode: None,
+            link: Some("/p/target".into()),
+            unkept: Some(14_000_000),
+        });
+        log.write(&Record::AllowDomain {
+            domain: "registry.npmjs.org".into(),
+        });
+        log.write(&Record::AllowDomain {
+            domain: "registry.npmjs.org".into(),
+        });
+        log.write(&Record::Resume {
+            at: "later".into(),
+            model: "m".into(),
+            shell: Some("Git Bash".into()),
+        });
+        let s = load(&path).unwrap();
+        assert_eq!(s.shell.as_deref(), Some("Git Bash"));
+        assert_eq!(s.allowed_domains, ["registry.npmjs.org"]);
+        assert_eq!(s.changes[0].link.as_deref(), Some(Path::new("/p/target")));
+        assert_eq!(s.changes[0].unkept, Some(14_000_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

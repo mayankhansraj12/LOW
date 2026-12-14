@@ -748,7 +748,16 @@ impl Front {
         let Some((snapshot, _rx)) = real.attach().await else {
             return false;
         };
-        if snapshot.busy || !snapshot.pending.is_empty() || !snapshot.queued.is_empty() {
+        // A background command would die with the engine: a session with one running
+        // stays awake until it ends.
+        if snapshot.busy
+            || !snapshot.pending.is_empty()
+            || !snapshot.queued.is_empty()
+            || snapshot
+                .processes
+                .iter()
+                .any(low_types::ProcessNode::running)
+        {
             return false;
         }
         self.kept = Some((snapshot.mode, snapshot.reasoning));
@@ -4527,6 +4536,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut log = crate::session::SessionLog::open(&dir.join("s1.jsonl")).unwrap();
         log.write(&crate::session::Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,
@@ -5223,6 +5233,7 @@ mod tests {
         let log = host.log_path(&p, &id);
         let mut w = crate::session::SessionLog::open(&log).unwrap();
         w.write(&crate::session::Record::Session {
+            shell: None,
             forked_from: None,
             profile: None,
             v: 1,

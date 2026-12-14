@@ -220,6 +220,7 @@ pub fn agent_log(paths: &low_core::config::Paths) -> std::io::Result<std::path::
     };
     let records = [
         Record::Session {
+            shell: None,
             v: 1,
             id: SessionId(AGENTS_SELECTED.into()),
             cwd: dir.display().to_string(),

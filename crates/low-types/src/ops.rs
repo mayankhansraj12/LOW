@@ -346,6 +346,18 @@ pub enum Op {
     StopAgent {
         call: ToolCallId,
     },
+    /// Stop a background command and everything it started ([`ProcessNode::id`], `b1`).
+    /// Answered by [`Event::Process`] with `stopped`, also while a turn runs; nothing
+    /// happens when it is not running. Lane B2.
+    StopProcess {
+        id: String,
+    },
+    /// The running `bash` call `call` goes on in the background ("Keep running in the
+    /// background"): the call returns at once and the process joins the table. Nothing
+    /// happens when that call is not running. Lane B2.
+    BackgroundCall {
+        call: ToolCallId,
+    },
 }
 
 impl Op {
@@ -726,6 +738,89 @@ pub struct FileChangeSummary {
     /// The file is binary at the baseline or now: its diff has no lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// How many `bash` commands changed the file since the baseline (of `edits`), as the
+    /// command checkpoints found (plan-windows-shell 2.4). Left out when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub commands: u32,
+    /// A command changed it, and its content then was too large to keep: its size in
+    /// bytes. It cannot be put back. Left out when everything was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unkept: Option<u64>,
+}
+
+/// Where a background command is ([`ProcessNode::state`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessState {
+    #[default]
+    Running,
+    /// It ended with exit code 0.
+    Exited,
+    /// It ended with another exit code, or by a signal.
+    Failed,
+    /// LOW stopped it; [`ProcessNode::why`] says who.
+    Stopped,
+}
+
+/// Why a background command was stopped ([`ProcessNode::why`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessStop {
+    /// The user's Stop ([`Op::StopProcess`]).
+    User,
+    /// The model's `bash_kill`.
+    Model,
+    /// The session closed, or LOW quit or handed over.
+    Closed,
+    /// A rewind to a message before it started.
+    Rewind,
+    /// It outlived a crash of LOW and was stopped when the session opened again.
+    Crashed,
+}
+
+/// A background command (`bash` with `background`, plan-windows-shell 2.3): the whole
+/// node, sent as [`Event::Process`] whenever it changes and listed in
+/// [`Snapshot::processes`]. A quiet process sends nothing; a busy one its counters at
+/// most once a second.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessNode {
+    /// `b1`, `b2`, … in the session; never reused.
+    pub id: String,
+    /// The `bash` call that started it.
+    pub call: ToolCallId,
+    pub command: String,
+    /// The call's label ("Start the dev server"); left out when it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub state: ProcessState,
+    /// Who stopped it, when `stopped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<ProcessStop>,
+    /// Its exit code, once it ended with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+    /// When it started and ended, milliseconds since 1970.
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_ms: Option<u64>,
+    /// What it printed so far: lines and bytes.
+    pub lines: u64,
+    pub bytes: u64,
+    /// The file that holds all it printed (`<session>/spill/b1.txt`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+    /// The shell's process id, while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// It runs in the OS sandbox. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
+}
+
+impl ProcessNode {
+    pub fn running(&self) -> bool {
+        self.state == ProcessState::Running
+    }
 }
 
 // A session has a few of these at most, so the size spread does not matter.
@@ -831,6 +926,10 @@ pub struct Snapshot {
     /// engine that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents_off: Option<crate::AgentsOff>,
+    /// The session's background commands, running or ended, by id. Left out when there
+    /// are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessNode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1035,6 +1134,11 @@ pub enum Event {
     RewindPreview {
         to: ItemId,
         files: Vec<FileChangeSummary>,
+        /// What else the rewind does or cannot do, in sentences ("Also undoes what 2
+        /// commands changed (5 files).", "Stops 1 background command started after this
+        /// message."). Left out when there is nothing to say.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<String>,
     },
     TurnFinished {
         reason: StopReason,
@@ -1054,6 +1158,8 @@ pub enum Event {
     /// This engine waits for something that is not the user (every engine says it; a
     /// parent reads it from its sub-agents).
     Held(Hold),
+    /// A background command started or changed: its whole node, put by `id`.
+    Process(ProcessNode),
 }
 
 /// What an engine waits for that is not the user ([`Event::Held`]).
@@ -1159,6 +1265,7 @@ mod tests {
                 rev: "0123456789abcdef".into(),
             },
             Event::RewindPreview {
+                notes: Vec::new(),
                 to: ItemId(3),
                 files: vec![row.clone()],
             },
@@ -1205,6 +1312,7 @@ mod tests {
         }
 
         let mut snap = Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,
@@ -1254,6 +1362,7 @@ mod tests {
 
     fn snapshot() -> Snapshot {
         Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,
@@ -1435,5 +1544,42 @@ mod tests {
             "accept_edits".parse::<PermissionMode>().unwrap(),
             PermissionMode::AcceptEdits
         );
+    }
+
+    /// Background commands, as plan-windows-shell 2.3 writes them; the fields added for it
+    /// are left out when unset, so older data reads and writes as before.
+    #[test]
+    fn processes_round_trip_and_new_fields_are_left_out_when_unset() {
+        let lines = [
+            r#"{"type":"process","data":{"id":"b1","call":"toolu_07","command":"npm run dev","label":"Start the dev server","state":"running","started_ms":1797250000000,"lines":42,"bytes":3120,"log":"/s/spill/b1.txt","pid":48213,"sandboxed":true}}"#,
+            r#"{"type":"process","data":{"id":"b1","call":"toolu_07","command":"npm run dev","state":"failed","exit":1,"started_ms":1797250000000,"ended_ms":1797250072000,"lines":310,"bytes":20480,"log":"/s/spill/b1.txt"}}"#,
+            r#"{"type":"process","data":{"id":"b2","call":"toolu_09","command":"cargo watch","state":"stopped","why":"rewind","started_ms":1,"lines":0,"bytes":0}}"#,
+        ];
+        for line in lines {
+            let e: Event = serde_json::from_str(line).unwrap();
+            assert_eq!(serde_json::to_string(&e).unwrap(), line);
+        }
+        for (op, line) in [
+            (
+                Op::StopProcess { id: "b1".into() },
+                r#"{"type":"stop_process","data":{"id":"b1"}}"#,
+            ),
+            (
+                Op::BackgroundCall {
+                    call: "toolu_09".into(),
+                },
+                r#"{"type":"background_call","data":{"call":"toolu_09"}}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&op).unwrap(), line);
+            assert_eq!(serde_json::from_str::<Op>(line).unwrap(), op);
+        }
+        let old = r#"{"type":"rewind_preview","data":{"to":3,"files":[{"path":"a.rs","created":false,"added":1,"removed":0,"edits":1}]}}"#;
+        let e: Event = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&e).unwrap(), old);
+        let Event::RewindPreview { notes, files, .. } = e else {
+            panic!("a preview");
+        };
+        assert!(notes.is_empty() && files[0].commands == 0 && files[0].unkept.is_none());
     }
 }

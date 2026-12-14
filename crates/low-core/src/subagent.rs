@@ -560,6 +560,7 @@ pub fn saved(log: &Path) -> std::io::Result<Snapshot> {
         .parse()
         .unwrap_or_else(|_| ModelRef::new("", loaded.model.as_str()));
     Ok(Snapshot {
+        processes: Vec::new(),
         session,
         items: loaded.items,
         live: None,

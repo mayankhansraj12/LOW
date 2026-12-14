@@ -2841,6 +2841,7 @@ mod tests {
     fn the_usage_report_is_cut_at_the_width_not_wrapped() {
         let body = "Usage, 23 to 29 Nov 2026 · all projects        prices as of 2026-11-29\nModel                     Requests   Read   Written   Cost\nclaude-opus-5-5                289   3.3M       52K   $2.45\nTotal                          412   5.9M      185K   $2.45 · 12 requests have no price";
         let snap = low_types::Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,
@@ -2944,6 +2945,7 @@ mod tests {
         };
         use ratatui::{Terminal, backend::TestBackend};
         let snap = Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,

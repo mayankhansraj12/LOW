@@ -125,6 +125,11 @@ pub fn tool_title(name: &str, input: &Value) -> String {
             let description: String = text("description").chars().take(60).collect();
             format!("task {description}")
         }
+        // A background command's id (plan-windows-shell 2.3).
+        "bash_output" | "bash_kill" => {
+            let id: String = text("id").chars().take(20).collect();
+            format!("{name} {id}")
+        }
         _ => match name
             .strip_prefix("mcp__")
             .and_then(|rest| rest.split_once("__"))
@@ -188,6 +193,12 @@ mod tests {
                 "mcp tracker:create_issue",
             ),
             ("mcp__broken", json!({}), "mcp__broken"),
+            (
+                "bash_output",
+                json!({"id": "b1", "wait_ms": 500}),
+                "bash_output b1",
+            ),
+            ("bash_kill", json!({"id": "b2"}), "bash_kill b2"),
         ] {
             assert_eq!(tool_title(name, &input), title, "{name} {input}");
         }

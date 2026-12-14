@@ -648,6 +648,7 @@ mod property {
             ));
         }
         Snapshot {
+            processes: Vec::new(),
             agents_off: None,
             agents: Vec::new(),
             inputs: None,

@@ -3072,6 +3072,7 @@ dependencies = [
  "calamine",
  "hayro",
  "image",
+ "low-jail",
  "low-types",
  "low-view",
  "pdf-extract",
@@ -3122,6 +3123,7 @@ dependencies = [
  "keyring",
  "libc",
  "low-attach",
+ "low-jail",
  "low-local",
  "low-providers",
  "low-types",
@@ -3156,6 +3158,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "low-jail"
+version = "0.2.3"
+dependencies = [
+ "libc",
+ "low-types",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

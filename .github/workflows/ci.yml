@@ -163,7 +163,7 @@ jobs:
           cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
           bwrap --version
       - run: cargo build -p low
-      - run: cargo test -p low-core --test sandbox -- --nocapture
+      - run: cargo test -p low-core --test 'sandbox*' -- --nocapture
       - run: cargo test -p low --test sandbox -- --nocapture
       - run: cargo test -p low-core --lib sandbox
 
@@ -178,9 +178,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: uname -r
       - run: cargo build -p low
-      - run: cargo test -p low-core --test sandbox -- --nocapture
+      - run: cargo test -p low-core --test 'sandbox*' -- --nocapture
       - run: cargo test -p low --test sandbox -- --nocapture
       - run: cargo test -p low-core --lib sandbox
+
+  # Windows' command sandbox (plan-windows-shell 2.2, lane A3). Until the `restricted`
+  # mechanism lands there is none, so LOW_SANDBOX_REQUIRE stays unset: the tests run and
+  # report that no sandbox is available. Lane A3 sets it to "1".
+  sandbox-windows:
+    name: sandbox (Windows, restricted token)
+    runs-on: windows-latest
+    env:
+      LOW_SANDBOX_MECHANISM: restricted
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p low
+      - run: cargo test -p low-core --test 'sandbox*' -- --nocapture
+      - run: cargo test -p low --test sandbox -- --nocapture
+      - run: cargo test -p low-core --lib sandbox
+      - run: cargo test -p low-attach --test jail
 
   install-scripts:
     name: install.sh (${{ matrix.os }})
