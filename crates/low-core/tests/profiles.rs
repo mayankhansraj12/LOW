@@ -65,6 +65,7 @@ When you finish, reply concisely: what you changed or found, in the file's own t
             date: "2026-11-30".into(),
             git_repo: true,
             shell: "bash".into(),
+            shell_note: String::new(),
             identity: String::new(),
         }
     }

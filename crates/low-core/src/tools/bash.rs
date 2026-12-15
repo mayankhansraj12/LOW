@@ -20,25 +20,19 @@ const MAX_CAPTURE: usize = 8 * 1024 * 1024;
 /// rewind…".
 const PREPARING_AFTER: Duration = Duration::from_millis(300);
 
-/// Whether the model is offered background commands: `bash`'s `background` property and
-/// [`FULL_DESCRIPTION_NEXT`]. Lane FLIP turns it on together with `bash_output` and
-/// `bash_kill` in `registry()`: one change of the prompt (plan-windows-shell 2.3). The
-/// engine runs `background` calls either way.
-pub const BACKGROUND_OFFERED: bool = false;
-
-/// `bash`'s full description while background commands are not offered.
-const FULL_DESCRIPTION: &str = "Run a shell command (bash on macOS/Linux, cmd on Windows) in the working directory and \
-                 return combined stdout/stderr and the exit code. Commands are non-interactive (no stdin), each \
-                 call is a fresh shell, the default timeout is 120 s (max 600 s). Prefer the read/grep/glob tools \
-                 for looking at files; never scan the whole filesystem.";
-
-/// `bash`'s full description once background commands are offered ([`BACKGROUND_OFFERED`]).
-pub const FULL_DESCRIPTION_NEXT: &str = "Run a command in the shell the environment note names, in the working directory, and return its output (stdout and stderr together) and exit code. Commands are non-interactive (no stdin) and each call is a fresh shell: a `cd` or a variable does not carry to the next call. A call has a time limit (`timeout_ms`, default 120000). For a server, a watcher or anything long, set `background`. Prefer the read/grep/glob tools for looking at files; never scan the whole filesystem.";
+/// `bash`'s full description, the same on every OS: the environment note names the shell
+/// (plan-windows-shell 2.3).
+pub const FULL_DESCRIPTION: &str = "Run a command in the shell the environment note names, in the working directory, and return its output (stdout and stderr together) and exit code. Commands are non-interactive (no stdin) and each call is a fresh shell: a `cd` or a variable does not carry to the next call. A call has a time limit (`timeout_ms`, default 120000). For a server, a watcher or anything long, set `background`. Prefer the read/grep/glob tools for looking at files; never scan the whole filesystem.";
 
 const LEAN_DESCRIPTION: &str = "Run a shell command in the working directory and return its output. Non-interactive. Do not search the whole disk; use grep/glob.";
 
-/// The `background` property's description, on both profiles ([`BACKGROUND_OFFERED`]).
+/// The `background` property's description on the full profile.
 pub const BACKGROUND_PROPERTY: &str = "Start the command and return at once with its id. Read what it prints with bash_output and stop it with bash_kill. It ends when the session closes.";
+
+/// The `background` property's description on the lean profile: shorter, since a local
+/// model re-reads every token at the start of each epoch.
+pub const BACKGROUND_PROPERTY_LEAN: &str =
+    "Start it and return its id at once; read it with bash_output, stop it with bash_kill.";
 
 /// A sub-agent's `bash` with `background`.
 pub const SUB_AGENT_REFUSAL: &str = "Sub-agents cannot start background commands; run it in the foreground or leave it to the main agent.";
@@ -71,7 +65,6 @@ impl Tool for Bash {
     fn spec(&self, profile: Profile) -> ToolSpec {
         let description = match profile {
             Profile::Lean => LEAN_DESCRIPTION,
-            Profile::Full if BACKGROUND_OFFERED => FULL_DESCRIPTION_NEXT,
             Profile::Full => FULL_DESCRIPTION,
         };
         let mut properties = json!({
@@ -89,12 +82,13 @@ impl Tool for Bash {
                 "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user is asked every time; use it only when the sandbox stopped something the task needs."
             });
         }
-        if BACKGROUND_OFFERED {
-            properties["background"] = json!({
-                "type": "boolean",
-                "description": BACKGROUND_PROPERTY
-            });
-        }
+        properties["background"] = json!({
+            "type": "boolean",
+            "description": match profile {
+                Profile::Lean => BACKGROUND_PROPERTY_LEAN,
+                Profile::Full => BACKGROUND_PROPERTY,
+            }
+        });
         ToolSpec {
             name: "bash".into(),
             description: description.into(),
@@ -394,17 +388,10 @@ fn longest(t: Duration, limits: &Limits) -> String {
     if t < max {
         return String::new();
     }
-    if BACKGROUND_OFFERED {
-        format!(
-            " The longest a command may run here is {} s; start long commands with background.",
-            max.as_secs()
-        )
-    } else {
-        format!(
-            " The longest a command may run here is {} s.",
-            max.as_secs()
-        )
-    }
+    format!(
+        " The longest a command may run here is {} s; start long commands with background.",
+        max.as_secs()
+    )
 }
 
 /// `background`: the command joins the table and the call returns at once; one that ends

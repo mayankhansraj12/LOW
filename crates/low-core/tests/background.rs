@@ -5,8 +5,7 @@
 //! outlived a crash is stopped when the session opens again (unix), and the user can move
 //! a running call to the background.
 //!
-//! The two tools are not in `registry()` yet (lane FLIP): the tools are built directly,
-//! and the engine runs `bash` with `background` whether or not the model was told of it.
+//! The tools are built directly here; `registry()` offers both wherever it offers `bash`.
 //! Every command is written for bash (macOS, Linux) and for cmd (Windows). No network, a
 //! temporary `LOW_HOME`.
 
@@ -673,7 +672,7 @@ async fn the_foreground_limit_comes_from_shell_config() {
     .unwrap();
     assert!(
         out.text.ends_with(
-            "[timed out after 2s; process killed] The longest a command may run here is 2 s."
+            "[timed out after 2s; process killed] The longest a command may run here is 2 s; start long commands with background."
         ),
         "{}",
         out.text

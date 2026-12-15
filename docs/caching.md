@@ -32,6 +32,15 @@ files on every request, and someone who reads an answer for ten minutes then pay
 read for the PDF, not a second write. It moves to a later message that brings another file
 ([attachments.md](attachments.md)).
 
+A release that changes the tools or the prompt changes them once, for everyone. The release
+with background commands is one: `bash` has a new description and a `background`
+property, `bash_output` and `bash_kill` join the list wherever `bash` is (on local models
+too; sub-agents never get them), and on Windows the environment line in part B ends with
+one sentence on how the session's shell takes commands (none for bash on macOS and Linux).
+A conversation started before the update reads its whole prompt again on its first
+request after it. That request is the first since LOW started, so it is not counted as a
+miss; every request after it reads back as before.
+
 ```toml
 [cache]
 stable_ttl = "1h"   # the tools and system prompt; "5m" for one-shot use

@@ -18,11 +18,6 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Whether the environment note carries the sentence that says how the shell's commands
-/// are written ([`ShellSpec::note`]). Off until lane FLIP changes the prompt once for
-/// everything in plan-windows-shell, so a request's prefix stays as it is.
-pub const SHELL_NOTE_LIVE: bool = false;
-
 /// A resolved shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellSpec {
@@ -88,19 +83,9 @@ impl ShellSpec {
         self.kind.name()
     }
 
-    /// The fixed sentence that follows the name on Windows ([`ShellSpec::note_text`]);
-    /// empty while [`SHELL_NOTE_LIVE`] is off.
+    /// The fixed sentence that follows the environment line on Windows and tells the model
+    /// how this shell's commands are written; empty for bash and sh on macOS and Linux.
     pub fn note(&self) -> &'static str {
-        if SHELL_NOTE_LIVE {
-            self.note_text()
-        } else {
-            ""
-        }
-    }
-
-    /// The sentence that tells the model how this shell's commands are written; empty for
-    /// bash and sh on macOS and Linux.
-    pub fn note_text(&self) -> &'static str {
         match self.kind {
             ShellKind::Bash | ShellKind::Sh => "",
             ShellKind::GitBash => {

@@ -4,9 +4,9 @@
 //! runs it. Windows' own runs are in `shell_windows.rs`.
 
 use low_core::config::ShellConfig;
+use low_core::shell::ShellSpec;
 use low_core::shell::detect::FakeEnv;
 use low_core::shell::invoke::{self, POWERSHELL_FLAGS, msvc_quote, msys_quote};
-use low_core::shell::{SHELL_NOTE_LIVE, ShellSpec};
 use low_types::{ShellChoice, ShellKind};
 use std::path::PathBuf;
 
@@ -397,8 +397,8 @@ fn cmd_runs_multi_line_and_long_commands_from_a_batch_file() {
 }
 
 #[test]
-fn the_note_is_fixed_per_shell_and_held_back_until_the_prompt_changes() {
-    let note = |k| ShellSpec::new(k, "x").note_text();
+fn the_note_is_fixed_per_shell() {
+    let note = |k| ShellSpec::new(k, "x").note();
     assert_eq!(note(ShellKind::Bash), "");
     assert_eq!(note(ShellKind::Sh), "");
     assert_eq!(
@@ -417,16 +417,6 @@ fn the_note_is_fixed_per_shell_and_held_back_until_the_prompt_changes() {
         note(ShellKind::Cmd),
         "Commands run in cmd.exe: use cmd syntax (dir, type, findstr); & and && join commands."
     );
-    // Not in the prompt until lane FLIP: the request's prefix is unchanged.
-    for k in [
-        ShellKind::GitBash,
-        ShellKind::Pwsh,
-        ShellKind::Powershell,
-        ShellKind::Cmd,
-    ] {
-        let s = ShellSpec::new(k, "x");
-        assert_eq!(s.note(), if SHELL_NOTE_LIVE { s.note_text() } else { "" });
-    }
     let names: Vec<_> = [
         ShellKind::Bash,
         ShellKind::GitBash,

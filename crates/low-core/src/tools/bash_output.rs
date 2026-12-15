@@ -1,6 +1,5 @@
 //! `bash_output`: read what a background command printed since the last read, and whether
-//! it still runs (plan-windows-shell 2.3). Lane FLIP puts it in the registry with the new
-//! `bash` text; it works now for whoever builds it.
+//! it still runs (plan-windows-shell 2.3). Offered wherever `bash` is, never to sub-agents.
 
 use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input};
 use crate::procs::ReadError;
