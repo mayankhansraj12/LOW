@@ -467,3 +467,62 @@ fn a_session_with_only_ended_commands_schedules_nothing() {
     );
     assert!(!t.tick(), "nothing runs: no frame");
 }
+
+#[test]
+fn s_stops_the_selected_command_and_the_clock_ticks_only_while_one_shows() {
+    let mut t = session_with(processes());
+    let sent = Sent::default();
+    // Closed, nothing ticks for the commands.
+    text(&mut t, 120, 30);
+    assert!(!t.procs_ticking());
+    t.on_key(ctrl('g'), &sent);
+    text(&mut t, 120, 30);
+    assert!(t.procs_ticking(), "a command runs on the open screen");
+    assert!(!t.tick(), "its time has not turned yet");
+    t.set_clock(Some(NOW + 1_500));
+    assert!(t.tick(), "a second later it draws again");
+    t.set_clock(Some(NOW));
+    // `s` stops the selected one: the chat sends the op.
+    t.on_key(key(KeyCode::Char('s')), &sent);
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        &[Op::StopProcess { id: "b1".into() }]
+    );
+    // Closed again: no clock.
+    t.on_key(key(KeyCode::Esc), &sent);
+    assert!(!t.agents_open());
+    assert!(!t.procs_ticking());
+}
+
+#[test]
+fn quitting_while_commands_run_asks_first() {
+    let mut t = session_with(processes());
+    let sent = Sent::default();
+    t.on_key(ctrl('c'), &sent);
+    assert_eq!(t.exit(), None, "asked first");
+    let s = text(&mut t, 100, 30);
+    assert!(
+        s.contains("This session has 2 background commands running. Closing it stops them."),
+        "{s}"
+    );
+    assert!(
+        s.contains("[y] Close and stop") && s.contains("[Esc] Cancel"),
+        "{s}"
+    );
+    // Esc cancels.
+    t.on_key(key(KeyCode::Esc), &sent);
+    assert_eq!(t.exit(), None);
+    assert!(!text(&mut t, 100, 30).contains("Closing it stops them"));
+    // `y` closes.
+    t.on_key(ctrl('d'), &sent);
+    t.on_key(key(KeyCode::Char('y')), &sent);
+    assert_eq!(t.exit(), Some(low_tui::TuiExit::Quit));
+    // None runs: it quits at once.
+    let mut ended = processes();
+    for p in &mut ended {
+        p.state = ProcessState::Stopped;
+    }
+    let mut t = session_with(ended);
+    t.on_key(ctrl('c'), &sent);
+    assert_eq!(t.exit(), Some(low_tui::TuiExit::Quit));
+}

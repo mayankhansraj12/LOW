@@ -78,6 +78,9 @@ pub enum Modal {
     /// The Agents screen (the plan for parallel sub-agents, 4.8): full screen, its state
     /// in [`App::agents`]; the approval box is drawn over it and takes its keys first.
     Agents,
+    /// Quitting while background commands run (plan-windows-shell 2.3): how many ran when
+    /// it was asked. `y` or Enter closes and stops them; any other key cancels.
+    Quit(usize),
 }
 
 /// The transcript's window: at the end and moving with it, or held at a line of a cell,
@@ -472,6 +475,15 @@ impl App {
         })
     }
 
+    /// Quit (Ctrl+C or Ctrl+D on an empty box, `/quit`), asking first while background
+    /// commands run: closing stops them.
+    pub fn quit(&mut self) {
+        match self.state.running_processes() {
+            0 => self.exit = Some(TuiExit::Quit),
+            n => self.modal = Some(Modal::Quit(n)),
+        }
+    }
+
     /// Open the Agents screen (Ctrl+G, `/agents`).
     pub fn open_agents(&mut self) {
         self.modal = Some(Modal::Agents);
@@ -503,9 +515,13 @@ impl App {
                     h.send(Op::Interrupt);
                 } else {
                     self.close_agents();
-                    self.exit = Some(TuiExit::Quit);
+                    self.quit();
                 }
             }
+        }
+        // Stop / Stop all on a background command.
+        for op in self.agents.take_ops() {
+            h.send(op);
         }
         self.read_opened();
     }
@@ -1358,6 +1374,18 @@ impl App {
     pub fn on_key(&mut self, key: KeyEvent, h: &dyn OpSender) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
 
+        if let Some(Modal::Quit(_)) = &self.modal {
+            // `y` or Enter: Close and stop; anything else cancels.
+            self.modal = None;
+            if matches!(
+                key.code,
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter
+            ) && !ctrl
+            {
+                self.exit = Some(TuiExit::Quit);
+            }
+            return;
+        }
         if let Some(Modal::AllowAll(_)) = &self.modal {
             // `y` confirms; anything else, Enter too, cancels (Cancel is the default).
             self.modal = None;
@@ -1508,12 +1536,12 @@ impl App {
                 } else if !self.composer.is_empty() {
                     self.composer.clear();
                 } else {
-                    self.exit = Some(TuiExit::Quit);
+                    self.quit();
                 }
             }
             KeyCode::Char('d') if ctrl => {
                 if self.composer.is_empty() {
-                    self.exit = Some(TuiExit::Quit);
+                    self.quit();
                 } else {
                     self.composer.delete();
                 }
@@ -1685,7 +1713,7 @@ impl App {
                 command: low_types::Command::Usage { range },
             }),
             Some(UiCommand::Help) => self.modal = Some(Modal::Help),
-            Some(UiCommand::Quit) => self.exit = Some(TuiExit::Quit),
+            Some(UiCommand::Quit) => self.quit(),
             Some(UiCommand::ToggleThinking) => {
                 self.state.toggle_thinking();
                 self.prefs.show_thinking = self.state.show_thinking;

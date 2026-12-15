@@ -569,6 +569,12 @@ impl TuiSession {
         self.app.modal == Some(app::Modal::Agents)
     }
 
+    /// Whether a background command's clock shows on the open Agents screen: the chat
+    /// ticks once a second while it does, so the time turns.
+    pub fn procs_ticking(&self) -> bool {
+        self.agents_open() && self.app.agent_page.is_none() && self.app.agents.ticking()
+    }
+
     /// Draw the whole interface into the frame.
     pub fn draw(&mut self, frame: &mut Frame) {
         render::draw(frame, &mut self.app);
@@ -606,7 +612,9 @@ impl TuiSession {
         }
         // A sub-agent's page moves while its sub-agent works; a finished one never asks.
         let page = self.app.agent_page.as_ref().is_some_and(|p| p.busy());
-        self.app.state.busy || screen || shining || page
+        // A background command's time on the Agents screen turned.
+        let procs = self.procs_ticking() && self.app.agents.due(self.app.now_ms());
+        self.app.state.busy || screen || shining || page || procs
     }
 
     /// The transcript and session state the interface shows.
@@ -1117,7 +1125,7 @@ pub async fn run_with(
                 // Its engine stopped: what it showed last stays.
                 None => watched = None,
             },
-            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() => {
+            _ = tick.tick(), if session.state().busy || dirty || session.settings_busy() || session.animating() || session.procs_ticking() => {
                 if session.tick() {
                     dirty = true;
                 }

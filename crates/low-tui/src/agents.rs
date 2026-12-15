@@ -131,23 +131,17 @@ impl Agents {
 
     /// The ops the keys asked for since the last call (`Op::StopProcess`), for the chat to
     /// send.
-    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
-    #[allow(dead_code)]
     pub fn take_ops(&mut self) -> Vec<low_types::Op> {
         std::mem::take(&mut self.ops)
     }
 
     /// A background command's time on the screen turned since it was drawn: draw again.
     /// Only while the screen is open (the caller knows) and one runs on it.
-    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
-    #[allow(dead_code)]
     pub fn due(&self, now_ms: u64) -> bool {
         self.next_due.is_some_and(|at| now_ms >= at)
     }
 
     /// A background command's time shows on the screen: the chat ticks while it is open.
-    // Called from app.rs and lib.rs once the lead wires them (lane B2-UI).
-    #[allow(dead_code)]
     pub fn ticking(&self) -> bool {
         self.next_due.is_some()
     }

@@ -1283,6 +1283,8 @@ fn draw_ui(f: &mut Frame, app: &mut App) {
         draw_allow_all(f, app, body, info.as_ref());
     } else if let Some(Modal::Help) = app.modal {
         draw_help(f, app, body);
+    } else if let Some(Modal::Quit(n)) = app.modal {
+        draw_quit(f, app, body, n);
     } else if let Some(p) = app.state.current_pending().cloned() {
         draw_pending(f, app, body, &p);
     }
@@ -2663,6 +2665,34 @@ fn draw_allow_all(f: &mut Frame, app: &App, body: Rect, info: Option<&low_types:
     let inner = block.inner(area);
     f.render_widget(block, area);
     // Keep the keys in view on a short screen.
+    let skip = lines.len().saturating_sub(inner.height as usize);
+    f.render_widget(Paragraph::new(lines.split_off(skip)), inner);
+}
+
+/// Quitting while background commands run: "This session has 2 background commands
+/// running. Closing it stops them." with Close and stop and Cancel.
+fn draw_quit(f: &mut Frame, app: &App, body: Rect, running: usize) {
+    use low_view::words;
+    let pal = &app.pal;
+    let width = body.width.saturating_sub(8).min(72) as usize;
+    let text = low_view::procs::close_words(running).unwrap_or_default();
+    let mut lines = wrap(vec![s(text, pal.text())], width, vec![], vec![]);
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        s(
+            format!("[y] {}", words::CLOSE_AND_STOP),
+            pal.warning().add_modifier(Modifier::BOLD),
+        ),
+        s(format!("   [Esc] {}", words::CANCEL), pal.muted()),
+    ]));
+    let area = modal_area(body, lines.len());
+    f.render_widget(Clear, area);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.warning())
+        .style(pal.base());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
     let skip = lines.len().saturating_sub(inner.height as usize);
     f.render_widget(Paragraph::new(lines.split_off(skip)), inner);
 }
