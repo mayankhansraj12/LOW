@@ -15,13 +15,14 @@ use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 /// Files from this size are cloned where the disk can; smaller ones are only read.
 const CLONE_FROM: u64 = 64 * 1024;
 
-/// A pool file younger than this is never swept: another session may be linking it.
-const SWEEP_AFTER: Duration = Duration::from_secs(3600);
+/// A pool file younger than this is never swept: another session may be linking it. Unix
+/// only: Windows gives no link count to sweep by.
+#[cfg(unix)]
+const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// What [`Pool::keep`] did with a file.
 #[derive(Clone, Debug, PartialEq, Eq)]

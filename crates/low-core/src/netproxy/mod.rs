@@ -221,6 +221,8 @@ impl Proxy {
         let port = std_l.local_addr()?.port();
         let tcp = tokio::net::TcpListener::from_std(std_l)?;
         let shared = self.shared.clone();
+        // The unix socket's accept task joins them on unix only.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut tasks = vec![
             handle
                 .spawn(async move {
@@ -235,6 +237,7 @@ impl Proxy {
                 })
                 .abort_handle(),
         ];
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut socket = None;
         #[cfg(unix)]
         if let Some(dir) = &self.socket_dir {
