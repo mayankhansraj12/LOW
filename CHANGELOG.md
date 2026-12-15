@@ -6,6 +6,8 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 Background commands, Git Bash and PowerShell on Windows, rewind that covers what commands
 change, and a network allowlist for the sandbox.
 
@@ -1006,7 +1008,8 @@ was built; read them as a detailed description of how 0.1.0 behaves.
 - gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
   are sized correctly (half of gpt-oss's layers use full attention, not none).
 
-[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/mayankhansraj12/LOW/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mayankhansraj12/LOW/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/mayankhansraj12/LOW/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/mayankhansraj12/LOW/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/mayankhansraj12/LOW/compare/v0.2.0...v0.2.1
