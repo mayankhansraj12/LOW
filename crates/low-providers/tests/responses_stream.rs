@@ -723,3 +723,31 @@ fn the_plan_route_s_usage_says_whether_cache_writes_were_reported() {
         (20, Some(true))
     );
 }
+
+#[test]
+fn parse_models_reads_each_models_efforts() {
+    use low_types::{ReasoningKind, ReasoningLevel::*};
+    let v = json!({"models": [
+        {"slug": "a", "visibility": "list", "supported_reasoning_levels": [
+            {"effort": "none", "description": "…"}, {"effort": "low", "description": "…"},
+            {"effort": "minimal", "description": "…"}, {"effort": "xhigh", "description": "…"},
+        ]},
+        {"slug": "b", "visibility": "list", "supported_reasoning_levels": ["medium", "max"]},
+        {"slug": "c", "visibility": "list"},
+    ]});
+    let levels: Vec<_> = parse_models(&v)
+        .into_iter()
+        .map(|m| match m.caps.reasoning {
+            ReasoningKind::Effort { levels } => levels,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            vec![Off, Low, XHigh],
+            vec![Medium, Max],
+            vec![Low, Medium, High]
+        ]
+    );
+}

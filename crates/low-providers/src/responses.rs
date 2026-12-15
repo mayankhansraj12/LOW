@@ -245,6 +245,9 @@ pub struct OpenAiResponses {
     /// The route refused compressed bodies (this run, or remembered); `None` until the
     /// store was read.
     encoding_refused: Mutex<Option<bool>>,
+    /// The efforts each model takes, as the plan's model list names them; `None` for a
+    /// model it does not name ([`OpenAiResponses::with_efforts`]).
+    efforts: Arc<dyn Fn(&str) -> Option<Efforts> + Send + Sync>,
 }
 
 impl OpenAiResponses {
@@ -261,6 +264,7 @@ impl OpenAiResponses {
             compress_over: None,
             limit: None,
             encoding_refused: Mutex::new(None),
+            efforts: Arc::new(|_| None),
         }
     }
 
@@ -271,6 +275,17 @@ impl OpenAiResponses {
             BodyEncoding::Auto if self.limit.is_some() => Some(COMPRESS_OVER),
             _ => None,
         };
+        self
+    }
+
+    /// Where the efforts a model takes come from: the plan's model list, read when a
+    /// request is built (it can arrive after the session opened). A model it does not name
+    /// gets low, medium and high.
+    pub fn with_efforts(
+        mut self,
+        efforts: impl Fn(&str) -> Option<Efforts> + Send + Sync + 'static,
+    ) -> Self {
+        self.efforts = Arc::new(efforts);
         self
     }
 
@@ -346,6 +361,7 @@ impl OpenAiResponses {
             configuration_update: !dropped.contains(OPT_CONFIG_UPDATE),
             web_search: !dropped.contains(FIELD_WEB_SEARCH),
             file_detail: !dropped.contains(FIELD_FILE_DETAIL),
+            efforts: (self.efforts)(model),
         }
     }
 
@@ -517,6 +533,9 @@ pub struct BodyOptions {
     /// `detail` on an `input_file` part, where the engine set one; off once the model
     /// refused it ([`FIELD_FILE_DETAIL`]).
     pub file_detail: bool,
+    /// The efforts the model takes, from the plan's model list; `None` when it does not
+    /// say, and the model gets low, medium and high ([`effort_word`]).
+    pub efforts: Option<Efforts>,
 }
 
 impl Default for BodyOptions {
@@ -530,6 +549,7 @@ impl Default for BodyOptions {
             configuration_update: true,
             web_search: true,
             file_detail: true,
+            efforts: None,
         }
     }
 }
@@ -551,14 +571,93 @@ impl BodyOptions {
     }
 }
 
-/// The route's effort word: low, medium and high as they are, anything above clamped to
-/// `high`, and `off` sends no reasoning settings at all.
-fn effort_word(l: ReasoningLevel) -> Option<&'static str> {
+/// The route's effort word for `l`. With the model's own `efforts`, a level it takes is
+/// sent as it is (`off` as `none`), another as the nearest lower one it takes (else its
+/// lowest), and `off` it does not take sends no reasoning settings at all. Without them:
+/// low, medium and high as they are, anything above clamped to `high`, and no `off`.
+fn effort_word(l: ReasoningLevel, efforts: Option<Efforts>) -> Option<&'static str> {
+    let Some(efforts) = efforts else {
+        return match l {
+            ReasoningLevel::Off => None,
+            ReasoningLevel::Low => Some("low"),
+            ReasoningLevel::Medium => Some("medium"),
+            ReasoningLevel::High | ReasoningLevel::XHigh | ReasoningLevel::Max => Some("high"),
+        };
+    };
+    efforts.fit(l).map(wire_effort)
+}
+
+/// The word the route uses for a level.
+fn wire_effort(l: ReasoningLevel) -> &'static str {
     match l {
-        ReasoningLevel::Off => None,
-        ReasoningLevel::Low => Some("low"),
-        ReasoningLevel::Medium => Some("medium"),
-        ReasoningLevel::High | ReasoningLevel::XHigh | ReasoningLevel::Max => Some("high"),
+        ReasoningLevel::Off => "none",
+        l => l.as_str(),
+    }
+}
+
+/// The levels a model takes, as its entry in the plan's model list names them
+/// (`supported_reasoning_levels`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Efforts(u8);
+
+impl Efforts {
+    /// What one entry of a `/models` answer lists in `supported_reasoning_levels`
+    /// (`{"effort": "xhigh", …}` or a bare word): `none` as `off`; words LOW has no level
+    /// for (`minimal`, …) left out. `None` when the entry has no such list.
+    pub fn listed(model: &Value) -> Option<Self> {
+        let levels = model.get("supported_reasoning_levels")?.as_array()?;
+        Some(Self::of(levels.iter().filter_map(
+            |l| match l.get("effort").unwrap_or(l).as_str()? {
+                "none" => Some(ReasoningLevel::Off),
+                "low" => Some(ReasoningLevel::Low),
+                "medium" => Some(ReasoningLevel::Medium),
+                "high" => Some(ReasoningLevel::High),
+                "xhigh" => Some(ReasoningLevel::XHigh),
+                "max" => Some(ReasoningLevel::Max),
+                _ => None,
+            },
+        )))
+    }
+
+    /// A set of these levels.
+    pub fn of(levels: impl IntoIterator<Item = ReasoningLevel>) -> Self {
+        Self(levels.into_iter().fold(0, |m, l| m | Self::bit(l)))
+    }
+
+    fn bit(l: ReasoningLevel) -> u8 {
+        1 << ReasoningLevel::ALL
+            .iter()
+            .position(|x| *x == l)
+            .unwrap_or(0)
+    }
+
+    pub fn contains(self, l: ReasoningLevel) -> bool {
+        self.0 & Self::bit(l) != 0
+    }
+
+    /// The levels, lowest first.
+    pub fn levels(self) -> Vec<ReasoningLevel> {
+        ReasoningLevel::ALL
+            .into_iter()
+            .filter(|l| self.contains(*l))
+            .collect()
+    }
+
+    /// The level sent for `l`: `l` when taken; `off` not taken sends none; another level
+    /// the nearest lower one taken, else the lowest.
+    pub fn fit(self, l: ReasoningLevel) -> Option<ReasoningLevel> {
+        if self.contains(l) {
+            return Some(l);
+        }
+        if l == ReasoningLevel::Off {
+            return None;
+        }
+        let on = || {
+            self.levels()
+                .into_iter()
+                .filter(|x| *x != ReasoningLevel::Off)
+        };
+        on().filter(|x| *x <= l).max().or_else(|| on().min())
     }
 }
 
@@ -626,12 +725,13 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
     } else {
         crate::openai_chat::latest_effort(&req.messages).or(req.reasoning.level)
     };
-    if level != Some(ReasoningLevel::Off) {
+    let word = level.and_then(|l| effort_word(l, opts.efforts));
+    if level != Some(ReasoningLevel::Off) || word.is_some() {
         let mut reasoning = Map::new();
-        if let Some(word) = level.and_then(effort_word) {
+        if let Some(word) = word {
             reasoning.insert("effort".into(), json!(word));
         }
-        if opts.reasoning_summary {
+        if opts.reasoning_summary && word != Some("none") {
             reasoning.insert("summary".into(), json!("auto"));
         }
         if !reasoning.is_empty() {
@@ -846,7 +946,7 @@ fn message_items(m: &Message, items: &mut Items) {
     if let Some(Control::Effort { level }) = m.control {
         // Rendered where the model takes it; elsewhere folded into the top level.
         if items.updates
-            && let Some(word) = effort_word(level)
+            && let Some(word) = effort_word(level, opts.efforts)
         {
             items.push(
                 json!({"type": OPT_CONFIG_UPDATE, "reasoning": {"effort": word}}),
@@ -1974,7 +2074,8 @@ pub fn classify(
 /// The models a `GET {base}/models` answer lists for the picker, in the server's order.
 ///
 /// Only entries with `visibility: "list"` are kept. The id is the `slug` (what requests
-/// send) and the name its `display_name`.
+/// send) and the name its `display_name`; the efforts are its `supported_reasoning_levels`
+/// ([`Efforts::listed`]), else low, medium and high.
 pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
     let Some(models) = v.get("models").and_then(Value::as_array) else {
         return Vec::new();
@@ -2012,7 +2113,7 @@ pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
                 parallel_tools: true,
                 vision,
                 reasoning: ReasoningKind::Effort {
-                    levels: vec![Low, Medium, High],
+                    levels: Efforts::listed(m).map_or(vec![Low, Medium, High], Efforts::levels),
                 },
                 sampling: false,
                 mid_system_messages: true,
