@@ -380,8 +380,14 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
         // Chat Completions takes no effort together with tools, and LOW always sends tools;
         // Ollama has no portable control.
         ProviderKind::OpenAi | ProviderKind::Ollama => Some(ReasoningControl::fixed()),
-        // The ChatGPT plan route takes low, medium and high; higher levels send high.
-        ProviderKind::OpenAiResponses => Some(ReasoningControl::levels([Low, Medium, High])),
+        // A ChatGPT plan model takes the efforts its entry in the plan's model list names;
+        // one the list does not name takes low, medium and high (higher levels send high).
+        ProviderKind::OpenAiResponses => Some(
+            match crate::auth::chatgpt::efforts(&cfg.paths, &cfg.model_ref.provider, &cfg.model) {
+                Some(efforts) => ReasoningControl::levels(efforts.levels()),
+                None => ReasoningControl::levels([Low, Medium, High]),
+            },
+        ),
         ProviderKind::Mock => None,
     }
 }
@@ -8447,6 +8453,42 @@ mod tests {
                 levels: vec![Low, Medium, High, XHigh, Max],
             })
         );
+    }
+
+    #[test]
+    fn a_chatgpt_plan_model_offers_the_efforts_its_plan_lists() {
+        use ReasoningLevel::*;
+        let dir = std::env::temp_dir().join(format!("low-plan-efforts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = config(
+            Arc::new(MockProvider::new([])),
+            PathBuf::from("/nowhere"),
+            true,
+            PermissionMode::Ask,
+        );
+        c.paths.cache = dir.clone();
+        c.kind = ProviderKind::OpenAiResponses;
+        let on = |c: &mut EngineConfig, model: &str| {
+            c.model = model.into();
+            c.model_ref = ModelRef::new("chatgpt", model);
+            reasoning_control(c).unwrap().levels
+        };
+        // No list kept yet: low, medium and high.
+        assert_eq!(on(&mut c, "gpt-6.2-sol"), [Low, Medium, High]);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = json!({"chatgpt": {"models": [
+            {"slug": "gpt-6.2-sol", "supported_reasoning_levels": [
+                {"effort": "none"}, {"effort": "low"}, {"effort": "xhigh"}, {"effort": "max"}]},
+            {"slug": "gpt-6.1-sol"},
+        ]}});
+        std::fs::write(dir.join("chatgpt-models.json"), list.to_string()).unwrap();
+        assert_eq!(on(&mut c, "gpt-6.2-sol"), [Off, Low, XHigh, Max]);
+        assert_eq!(on(&mut c, "gpt-6.1-sol"), [Low, Medium, High]);
+        // Another slot's list is not this one's.
+        c.model_ref = ModelRef::new("work", "gpt-6.2-sol");
+        c.model = "gpt-6.2-sol".into();
+        assert_eq!(reasoning_control(&c).unwrap().levels, [Low, Medium, High]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

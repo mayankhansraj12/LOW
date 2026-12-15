@@ -706,7 +706,7 @@ fn read_catalogs(paths: &Paths) -> serde_json::Map<String, Value> {
 }
 
 /// Keep what a `/models` answer says of each model that LOW reads (its slug, name,
-/// visibility and window), for [`cached_catalog`].
+/// visibility, window and efforts), for [`cached_catalog`].
 fn save_catalog(paths: &Paths, slot: &str, v: &Value) {
     let models: Vec<Value> = v["models"]
         .as_array()
@@ -714,7 +714,13 @@ fn save_catalog(paths: &Paths, slot: &str, v: &Value) {
         .unwrap_or_default()
         .iter()
         .map(|m| {
-            let keys = ["slug", "display_name", "visibility", "context_window"];
+            let keys = [
+                "slug",
+                "display_name",
+                "visibility",
+                "context_window",
+                "supported_reasoning_levels",
+            ];
             Value::Object(
                 keys.iter()
                     .filter(|k| !m[**k].is_null())
@@ -742,6 +748,46 @@ fn save_catalog(paths: &Paths, slot: &str, v: &Value) {
 /// model's window at once.
 pub(crate) fn cached_catalog(paths: &Paths, slot: &str) -> Option<Value> {
     read_catalogs(paths).remove(slot)
+}
+
+/// The efforts ChatGPT plan model `model` takes under slot `slot`, as the plan's model
+/// list as last read names them; `None` when the list is not kept or does not say. Read
+/// again only when the list's file changed, so a request may ask each time.
+pub(crate) fn efforts(
+    paths: &Paths,
+    slot: &str,
+    model: &str,
+) -> Option<low_providers::responses::Efforts> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Kept = (
+        Option<std::time::SystemTime>,
+        serde_json::Map<String, Value>,
+    );
+    static KEPT: OnceLock<Mutex<HashMap<std::path::PathBuf, Kept>>> = OnceLock::new();
+    let file = catalog_file(paths);
+    let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut kept = KEPT
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (at, all) = kept
+        .entry(file)
+        .or_insert_with(|| (None, serde_json::Map::new()));
+    if changed.is_none() || *at != changed {
+        *at = changed;
+        *all = read_catalogs(paths);
+    }
+    efforts_in(all.get(slot)?, model)
+}
+
+/// The efforts a `/models` answer gives `model`.
+pub(crate) fn efforts_in(v: &Value, model: &str) -> Option<low_providers::responses::Efforts> {
+    v["models"]
+        .as_array()?
+        .iter()
+        .find(|m| m["slug"].as_str() == Some(model))
+        .and_then(low_providers::responses::Efforts::listed)
 }
 
 /// The context window a `/models` answer gives `model`.

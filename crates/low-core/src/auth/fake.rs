@@ -37,7 +37,10 @@ pub const FAKE_EMAIL: &str = "ada@example.com";
 pub const FAKE_SUBJECT: &str = "user-ada";
 /// What the fake's `/v1/models` lists by default (and one hidden model).
 pub const FAKE_MODELS: &str = r#"{"models":[
- {"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","context_window":400000},
+ {"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","context_window":400000,
+  "supported_reasoning_levels":[{"effort":"none","description":"No reasoning"},
+   {"effort":"low","description":"Fast"},{"effort":"medium","description":"Balanced"},
+   {"effort":"high","description":"Deep"},{"effort":"xhigh","description":"Deepest"}]},
  {"slug":"gpt-6.1-sol","display_name":"GPT-6.1 Sol","visibility":"list","context_window":200000},
  {"slug":"gpt-internal","display_name":"Internal","visibility":"hide"}]}"#;
 

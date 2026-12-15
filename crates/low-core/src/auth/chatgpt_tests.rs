@@ -467,6 +467,15 @@ async fn the_model_list_is_the_plans_in_its_order() {
             ("gpt-6.1-sol", Some("GPT-6.1 Sol"))
         ]
     );
+    // Each model's efforts are kept with the list: what it names, or nothing.
+    use low_types::ReasoningLevel::*;
+    let efforts = |m| efforts(&e.paths, "chatgpt", m).map(|x| x.levels());
+    assert_eq!(
+        efforts("gpt-6.2-sol"),
+        Some(vec![Off, Low, Medium, High, XHigh])
+    );
+    assert_eq!(efforts("gpt-6.1-sol"), None);
+    assert_eq!(efforts_in(&serde_json::json!({}), "gpt-6.2-sol"), None);
     // A 401 renews the token once and asks again.
     e.fake.expire_access_tokens();
     assert_eq!(models(&auth, &e.ep).await.unwrap().len(), 2);
