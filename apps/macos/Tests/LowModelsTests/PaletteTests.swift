@@ -472,3 +472,18 @@ struct SwitcherTests {
         #expect(SessionHistory.load(defaults).prefix(2) == ["s10", "s58"])
     }
 }
+
+@Suite("The palette's efforts")
+struct PaletteEffortTests {
+    @Test("Set effort offers Default and the levels the session's model takes")
+    func efforts() {
+        let titles = { (control: ReasoningControl?) in
+            PaletteOption.efforts(for: control).map(\.title)
+        }
+        #expect(titles(nil).count == 7)
+        #expect(
+            titles(ReasoningControl(adjustable: true, levels: [.off, .medium, .xhigh]))
+                == ["Default", "Off", "Medium", "Extra high"])
+        #expect(titles(ReasoningControl(adjustable: false)) == ["Default"])
+    }
+}

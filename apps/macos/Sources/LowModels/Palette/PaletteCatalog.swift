@@ -236,6 +236,15 @@ extension PaletteOption {
         ("high", "High"), ("xhigh", "Extra high"), ("max", "Max"),
     ].map { PaletteOption($0.0, $0.1) }
 
+    /// The efforts for a session whose model's `reasoning_control` is `control`: Default and
+    /// the levels it takes, Default alone when it has no control, all of them when the
+    /// host does not say, as the composer's picker (`ComposerEfforts.choices(for:)`).
+    public static func efforts(for control: ReasoningControl?) -> [PaletteOption] {
+        let taken = ComposerEfforts.choices(for: control) ?? [nil]
+        let values = Set(taken.map { $0?.rawValue ?? "default" })
+        return efforts.filter { values.contains($0.value) }
+    }
+
     /// The built-in themes, before those of the themes folder (6.4).
     public static let builtinThemes = ["low-dark", "low-light", "high-contrast", "mono"]
 
