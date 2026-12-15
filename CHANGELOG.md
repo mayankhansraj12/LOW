@@ -6,6 +6,97 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+Background commands, Git Bash and PowerShell on Windows, rewind that covers what commands
+change, and a network allowlist for the sandbox.
+
+### Added
+- **Background commands.** A server, a watcher or a long build can keep running after its
+  call: `bash` with `background` starts it and returns at once with its id (`b1`, `b2`, …),
+  and the model reads its output with `bash_output` (with `wait_ms` and an `until`
+  pattern) and stops it with `bash_kill`. At most `[shell] background_max` (8) run at
+  once in a session. Each command's output goes to `<session>/spill/b1.txt` (up to 32 MB).
+  A command and everything it started stop when you stop it, when a rewind goes back past
+  it, and when the session closes; on Windows a Job object ends them even if LOW crashes,
+  and on macOS and Linux `procs.json` lets the next open of the session stop what outlived
+  a crash. Sub-agents cannot start one. A session with a background command running does
+  not hibernate ([docs/agents.md](docs/agents.md#background-commands)).
+- **Background commands in all three apps.** The Agents tab (the Mac app, the LOW app,
+  and the terminal's Agents screen, Ctrl+G) opens with a "Background commands" section:
+  each command's state, time and lines, with Stop, Show output, Show in chat, Copy command
+  and Open log, and Stop all when two or more run. The status line, and in the apps the
+  session's line in the sidebar, says "1 background command running". In the apps a
+  running `bash` call offers **Keep running in the background**, which moves it there.
+  Quitting while one runs asks first ("Close and stop"), as does archiving the session on
+  the Mac.
+- **Shells on Windows.** Commands run in Git Bash when it is installed, else PowerShell 7,
+  else Windows PowerShell 5.1; cmd runs only when you choose it (`[shell] windows`, and
+  `[shell] path` for a shell LOW cannot find). Each shell is started with its own quoting
+  and UTF-8 output, PowerShell's exit code is the command's own, and a command too long for
+  a Windows command line runs from a file. The model is told which shell it writes for,
+  and a resumed session that now runs in another shell is told once. When PowerShell's
+  execution policy stops a script such as `npm.ps1`, the result names the `.cmd` that runs
+  the same thing; LOW leaves the policy as you set it
+  ([docs/permissions.md](docs/permissions.md#how-a-command-runs)).
+- **Rules and risks for cmd and PowerShell.** In a cmd or PowerShell session LOW reads
+  commands as that shell does: scripts inside `cmd /c`, `powershell -Command` and
+  `-EncodedCommand` are read too, aliases become the cmdlets they name, and matching
+  ignores case. Each shell has its own read-only commands (`dir`, `type`, `Get-ChildItem`,
+  `Select-String`, …), flagged ones (the registry, scheduled tasks, `Set-ExecutionPolicy`,
+  `Start-Process -Verb RunAs`, a download piped into `iex`, …) and ones that cannot be
+  undone (`format`, `diskpart`, `vssadmin delete shadows`, `bcdedit`, `Stop-Computer`,
+  erasing `C:\`) ([docs/permissions.md](docs/permissions.md#cmd-and-powershell)).
+- **Rewind and Review cover what commands change.** LOW looks through the project before
+  and after each command the agent runs, so a file a command created, changed, deleted,
+  made executable or turned into a link is put back by a rewind and listed in Review,
+  tagged "by a command" or "2 edits · 1 command". What `.gitignore`,
+  `.git/info/exclude` and a new `.lowignore` leave out is not tracked, nor are your own
+  `!` commands or background commands. `[rewind]` sets the bounds: past `max_files`
+  (20,000) or `max_scan_ms` (1.5 s) commands are not tracked in that project and LOW says
+  so once; a file over `max_file_mb` (2 MB) is listed but cannot be put back. Content is
+  kept once per project, in `sessions/<project>/pool/` ([docs/files.md](docs/files.md#what-commands-change)).
+- **The rewind dialog says more.** "Also undoes what 2 commands changed (5 files).",
+  "Stops 1 background command started after this message.", "Cannot be put back: data.bin
+  (too large to keep, 14 MB).", and a warning when a command in the range made a commit or
+  changed the branch (a rewind never changes git history).
+- **A network allowlist for the sandbox.** `[sandbox] network = "allowlist"` lets
+  sandboxed commands reach only the domains you allow, through a proxy inside LOW on
+  `127.0.0.1`: LOW's sets for package registries (`allow_sets`: `rust`, `npm`, `python`,
+  `go`, `maven`, `rubygems`, `nuget`, `github`, all off until you choose) and your own
+  `allow_domains`. A new domain asks while you watch the command (Allow once, For this
+  session, Deny). Seatbelt and bubblewrap hold commands to the proxy; Landlock and Windows
+  do not, so the allowlist is not offered there
+  ([docs/sandbox.md](docs/sandbox.md#the-network-allowlist)).
+- **The terminal rings** when a turn that took over 5 seconds ends, or when an approval or
+  a question waits: `[ui] bell` is `unfocused` (the default: only while the terminal is not
+  in front), `always`, `notify` (a desktop notification through the terminal) or `off`
+  ([docs/tui.md](docs/tui.md#the-bell)).
+- **New settings in all three apps and in `low settings`.** Settings › Permissions ›
+  Sandbox: Network for sandboxed commands (Off, On, Allowlist), Sites commands may reach
+  and Other domains. Settings › Advanced › Commands: A command's time limit
+  (`[shell] timeout_secs`, 120 s), The longest a command may ask for (`max_timeout_secs`,
+  600 s, up to an hour), Background commands at once, and on Windows Shell on Windows and
+  Where the shell is. Settings › Advanced › Rewind: Rewind covers commands. Settings ›
+  General in the terminal: Ring when a turn ends or waits.
+- `low doctor` prints the shell (`shell: Git Bash 2.47.1 · C:\Program Files\Git\bin\bash.exe`)
+  and how attached-file readers are held (`readers: …`); Settings › Permissions › Sandbox
+  shows the readers too.
+- The host protocol carries background commands (the `process` event, `stop_process` and
+  `background_call`, `session.process_output`, `processes` in a session's state and
+  updates, `Cell.process`, `Status.processes`), rewind notes, command counts on changed
+  files (`commands`, `unkept`), and the sandbox's network mode and readers (`net`,
+  `readers`) ([docs/bridge-protocol.md](docs/bridge-protocol.md)).
+
+### Changed
+- **The tools and the prompt change once.** `bash` gets the same description on every OS
+  and a `background` property, `bash_output` and `bash_kill` join the tool list wherever
+  `bash` is, and the environment note names the shell (on Windows with a sentence on how
+  its commands are written). The first request of each conversation after the update
+  reads its instructions again; after that the prompt cache works as before.
+- A command's time limit comes from `[shell] timeout_secs` (120 s) when the call sets
+  none, and a call may ask for at most `max_timeout_secs` (600 s, up to 3600). Your own
+  `!` commands get the most. A command that runs out of the longest time says so and
+  suggests a background command.
+
 ### Fixed
 - **A rewind never loses a file it could not put back.** A file the rewind could not
   restore (a folder in its place, no permission) stayed changed on disk but dropped out of
@@ -47,7 +138,27 @@ All notable changes to LOW are documented here. The format follows
   (`/usr/bin/git push`); on macOS and Windows also when its name is in capitals
   (`GIT push`). Before, `'git' push` got past `bash(git push*)`. Allow rules are
   unchanged: they still match only the command as written
-  ([docs/permissions.md](docs/permissions.md#rules)).
+  ([docs/permissions.md](docs/permissions.md#rules)). In cmd and PowerShell sessions all
+  rules also match the command as the shell reads it (`g^it push`, `& 'git' push`,
+  `C:\Git\bin\git.EXE push`, `cmd /c "git push"`).
+- **The list of credential stores is longer, on every OS**: `.azure`, `.git-credentials`,
+  `_netrc`, GitHub CLI's folder, and the profiles of Chrome, Edge, Brave, Vivaldi,
+  Chromium and Firefox, which hold saved passwords and cookies; on Windows also Credential
+  Manager's and DPAPI's folders and the registry's files. LOW's own tools never read or
+  write them, and a command that names one is flagged "reads a credential store (…)".
+  Programs that read saved passwords (`cmdkey`, `vaultcmd`, `certutil -exportPFX`,
+  macOS's `security`, Linux's `secret-tool`, …) are flagged "reads saved passwords"
+  ([docs/permissions.md](docs/permissions.md#credential-stores)).
+- **The attached-file readers are sandboxed on Linux and Windows too.** On Linux the reader
+  runs under bubblewrap where it works, and locks itself with Landlock and a seccomp
+  filter (no network, no other programs, reading only its one file). On Windows it runs in
+  an AppContainer with no capabilities, in a Job object that admits one process. When the
+  sandbox cannot start, the reader runs without it and `low doctor` says why
+  ([docs/sandbox.md](docs/sandbox.md#the-reader-child)).
+- **Windows has no OS sandbox for commands yet.** The planned one, a restricted token,
+  did not hold: a restricted command could start an unrestricted program through
+  Explorer. Commands on Windows run with your own rights, in a Job object; for a full
+  sandbox, run LOW inside WSL 2 ([docs/sandbox.md](docs/sandbox.md#windows)).
 
 ## [0.2.3] - 2026-12-11
 
