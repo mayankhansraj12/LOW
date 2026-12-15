@@ -185,7 +185,7 @@ public enum DiffLoad: Equatable, Sendable {
     /// A rewind took the conversation back before a message: its text, for the composer
     /// (6.10, "Afterwards").
     @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
-    /// Set by the app: a toast after a revert or a rewind ("Rewound · 2 files restored").
+    /// Set by the app: a toast after a revert or a rewind ("Rewound · restored 2 files. …").
     @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
     /// Set by the app: a saved comment was deleted, so a toast offers to undo it.
     @ObservationIgnored public var onCommentDropped: (@MainActor (ReviewComment) -> Void)?
@@ -563,13 +563,14 @@ public enum DiffLoad: Equatable, Sendable {
         }
     }
 
-    /// The toast after a rewind (6.10): "Rewound · 2 files restored", or "Rewound" when no
-    /// file was put back.
+    /// The toast after a rewind (6.10), in the engine's notice's words
+    /// (`low_view::words::REWOUND_RESTORED_*`): "Rewound · restored 2 files. What they held
+    /// is kept with this session.", or "Rewound" when no file was put back.
     public nonisolated static func rewoundToast(files: Int) -> String {
         switch files {
         case 0: "Rewound"
-        case 1: "Rewound · 1 file restored"
-        default: "Rewound · \(files) files restored"
+        case 1: "Rewound · restored 1 file. What it held is kept with this session."
+        default: "Rewound · restored \(files) files. What they held is kept with this session."
         }
     }
 

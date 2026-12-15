@@ -24,7 +24,7 @@
 //! composer and the palette, so the shell draws it with [`show`] every frame, whether the
 //! inspector is open or not. The words are the macOS app's (`InspectorPrompts.swift`).
 
-use super::{InspectorAction, files_word, revert, text, weighted};
+use super::{InspectorAction, revert, text, weighted};
 use crate::ui::a11y::names;
 use crate::ui::theme::{Fit, Type, look, look_of};
 use crate::ui::widgets::{Button, Dialog, DialogAction, DialogOutcome, RadioGroup, Skeleton};
@@ -113,13 +113,18 @@ pub fn first_line(message: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The toast after a rewind: "Rewound · 2 files restored", or "Rewound" when no file goes
-/// back (6.7, 6.10).
+/// The toast after a rewind: "Rewound · restored 2 files. What they held is kept with this
+/// session.", in the engine's notice's words (`REWOUND_RESTORED_*`), or "Rewound" when no
+/// file goes back (6.7, 6.10).
 pub fn toast(files: usize) -> String {
-    if files == 0 {
-        "Rewound".to_string()
-    } else {
-        format!("Rewound · {} restored", files_word(files))
+    use low_view::words;
+    match files {
+        0 => "Rewound".to_string(),
+        1 => format!("Rewound · {}", words::REWOUND_RESTORED_ONE),
+        n => format!(
+            "Rewound · {}",
+            words::fill(words::REWOUND_RESTORED_MANY, &[("n", &n.to_string())])
+        ),
     }
 }
 
@@ -405,7 +410,13 @@ mod tests {
         assert!(!ConversationOnly.changes_files(Some(&[file(true)])));
         assert_eq!(first_line("\n  Fix it.  \nmore"), "Fix it.");
         assert_eq!(toast(0), "Rewound");
-        assert_eq!(toast(2), "Rewound · 2 files restored");
-        assert_eq!(toast(1), "Rewound · 1 file restored");
+        assert_eq!(
+            toast(2),
+            "Rewound · restored 2 files. What they held is kept with this session."
+        );
+        assert_eq!(
+            toast(1),
+            "Rewound · restored 1 file. What it held is kept with this session."
+        );
     }
 }
