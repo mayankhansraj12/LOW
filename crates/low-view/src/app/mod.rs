@@ -39,8 +39,8 @@ pub use layout::{
     clamp_width,
 };
 pub use model::{
-    AppModel, Clock, EngineState, ModelsView, OpenRow, ProjectEntry, Route, SessionEntry,
-    SessionFacts, SettingsSection, SidebarFilter, Starting, Toast, ToastAction,
+    AppModel, Clock, EffortSet, EngineState, ModelsView, OpenRow, ProjectEntry, Route,
+    SessionEntry, SessionFacts, SettingsSection, SidebarFilter, Starting, Toast, ToastAction,
 };
 pub use models::{
     ActivityItem, BenchState, CloudLine, FINDING, FileList, FootLine, FootModel, LOOK_UP_HF,

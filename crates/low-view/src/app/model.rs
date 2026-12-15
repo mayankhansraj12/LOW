@@ -189,6 +189,30 @@ pub struct SessionFacts {
     /// Its background commands that run now (plan-windows-shell 2.3): an idle row's second
     /// line says "1 background command running".
     pub processes: usize,
+    /// The efforts its model takes, for the palette's "Set effort"; `None` while that is
+    /// not known, and every level is offered.
+    pub efforts: Option<EffortSet>,
+}
+
+/// The levels a model's effort picker offers ([`low_types::ReasoningControl`]), kept as a
+/// set so [`SessionFacts`] stays `Copy`. Empty for a model whose effort cannot be set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffortSet(u8);
+
+impl EffortSet {
+    pub fn of(control: &low_types::ReasoningControl) -> Self {
+        let levels = control.levels.iter().filter(|_| control.adjustable);
+        Self(levels.fold(0, |m, l| m | Self::bit(*l)))
+    }
+
+    fn bit(l: low_types::ReasoningLevel) -> u8 {
+        let at = low_types::ReasoningLevel::ALL.iter().position(|x| *x == l);
+        1 << at.unwrap_or(0)
+    }
+
+    pub fn contains(self, l: low_types::ReasoningLevel) -> bool {
+        self.0 & Self::bit(l) != 0
+    }
 }
 
 impl SessionFacts {
@@ -229,6 +253,7 @@ impl SessionFacts {
                 })
                 .flatten(),
             processes: state.running_processes(),
+            efforts: state.reasoning_control.as_ref().map(EffortSet::of),
         }
     }
 
