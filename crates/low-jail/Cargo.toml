@@ -1,6 +1,6 @@
 [package]
 name = "low-jail"
-description = "The OS mechanisms that hold LOW's commands and file readers: bubblewrap, Landlock and seccomp on Linux, Job objects and restricted tokens on Windows."
+description = "The OS mechanisms that hold LOW's commands and file readers: bubblewrap, Landlock and seccomp on Linux, Job objects for commands and an AppContainer for the file readers on Windows."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

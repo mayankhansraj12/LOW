@@ -1892,8 +1892,10 @@ theme): use the system's own text and background colours. The fields are those o
 {"kind":"seatbelt","state":"verified","enabled":true,"network":false,"auto":true,"detail":"macOS 26.1 · /usr/bin/sandbox-exec","checked":"2026-11-28 22:10","probes":[{"name":"write_outside_refused","ok":true},{"name":"network_refused","ok":true}]}
 ```
 
-`kind`: `seatbelt`, `bwrap`, `landlock`, `restricted` (Windows: a write-restricted
-token, per-folder SIDs and a Job object) or `none`. `state`: `off` (`[sandbox] enabled =
+`kind`: `seatbelt`, `bwrap`, `landlock` or `none` (Windows: LOW has no OS sandbox for
+commands there, which run in a Job object only). `restricted` is reserved: it named a
+write-restricted-token sandbox for Windows that was dropped after the check on real
+Windows, and no host reports it; a client reads it as `none`. `state`: `off` (`[sandbox] enabled =
 false`: commands run as before), `checking`, `verified` (commands run wrapped), `failed`
 (commands are refused; `reason` names the probe) or `unavailable` (no mechanism here:
 commands run unsandboxed and the status says so). `auto`: auto mode is offered on the
@@ -2040,7 +2042,7 @@ Later additions (all optional, so older peers read them unchanged):
 | `Usage` | `cache_write_reported?`: `false` when the route does not report cache writes, so a `cache_write` of 0 is unknown ("—") |
 | `UsageTotals` | `turns?`, `cache_write_unreported?` |
 | `Op` | `stop_process {id}`, `background_call {call}` (section 9.11) |
-| `SandboxStatus` | `kind` gains `restricted`; `net?` (`off`, `on`, `allowlist`), `readers?` (section 12) |
+| `SandboxStatus` | `kind` reserves `restricted` (never reported); `net?` (`off`, `on`, `allowlist`), `readers?` (section 12) |
 | `ChangedFile` | `commands?` (left out when 0), `unkept?` (section 9.7) |
 | `RewindPreview` | `notes?` (section 9.7) |
 | `Cell`, `Status`, `SessionState`, `SessionUpdate` | `process?`, `processes?` (section 9.11) |
@@ -2114,7 +2116,7 @@ may come out of order (`errors.jsonl` shows it).
 | `agents.jsonl` | Sub-agents (section 9.10), written by hand: an attach reply during a batch of four, node puts through every status, `agent_steps`, approvals from two sub-agents with `agent` and `call` and the queue emptied by one "for this session", `session.op` `stop_agent` on a queued one, `session.agent` for a live, a finished and a missing log and a call that is none, `/agents` answering `agents`, `status` events with `agents`; `session.agent_attach` for a running sub-agent (`live`), a finished one from its log with `session.cells` and `session.detach` by its id, a missing log, one never started and a call that is none. Not replayed through the host: two sub-agents' events interleave by the clock (`crates/low-bridge/tests/agents.rs` checks what must hold) |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
-| `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event (replayed against the host by the golden test); then, written by hand, `net` and `readers`: macOS with the allowlist, Windows' `restricted` with the network on, and Linux's bubblewrap with the network off |
+| `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event (replayed against the host by the golden test); then, written by hand, `net` and `readers`: macOS with the allowlist, Windows with no command sandbox yet (`none`, unavailable) and its readers in an AppContainer, and Linux's bubblewrap with the network off |
 | `review.jsonl` | The Review and Plan tabs: a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step; a diff with syntax classes (`c`); then, written by hand and not replayed, files a command changed (`commands`, and `unkept` for one too large to keep), and a `rewind_preview` with its `notes`. Written by hand; not replayed by the golden test until the engine reverts hunks |
 | `processes.jsonl` | Background commands (section 9.11), written by hand: an attach reply with a running one (`processes`, the `bash` cell's `process`, `status.processes`), its counters in an update, `session.process_output` for the end, for an earlier page with `before` and `limit`, and for an id that is none; a running call moved to the background by `background_call`, `stop_process` with the node `stopped` by the user, and one that ended with exit code 1 |
 | `harness.jsonl` | The general harness: `profiles.list`, `skills.list`, `projects.scratch`, a `session.open` with a profile, a `session.send` with images, `steer` with text and with a queued message, an update with handles, an image count, a steered user cell and a reference span, `complete.refs`, `sessions.fork`, and a `host.external` with `at`. Written by hand; `crates/low-bridge/tests/harness.rs` replays it |

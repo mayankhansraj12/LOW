@@ -1,7 +1,8 @@
 //! Windows: a Job object per process tree ([`job`]), LOW's own spawner ([`spawn`]), owned
 //! SIDs ([`sid`]) and ACL grants ([`acl`]), and the readers' AppContainer
-//! ([`appcontainer`], plan-windows-shell 2.2). The `restricted` command sandbox's token
-//! ([`token`]) and per-folder SIDs are lane A3's.
+//! ([`appcontainer`], plan-windows-shell 2.2). The restricted token ([`token`]) is not a
+//! command sandbox: that was dropped after the check on real Windows, and commands run in
+//! a Job object only.
 
 pub mod acl;
 pub mod appcontainer;
