@@ -6,6 +6,16 @@ All notable changes to LOW are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **ChatGPT plan models offer the efforts they take.** Every plan model offered low,
+  medium and high, and a higher level sent high. Each model now offers the levels OpenAI's
+  list of your models names for it (Off, Extra high and Max where it takes them), and
+  sends them as they are. A model the list does not name keeps low, medium and high. The
+  list is read again when the model picker asks for it.
+- **The command palette's Set effort offers only the levels the model takes**, in the Mac
+  app and the LOW app, as the composer's effort picker does. Before, it listed all six,
+  and a level the model lacked became the nearest one below without a word.
+
 ## [0.3.0] - 2026-12-15
 
 Background commands, Git Bash and PowerShell on Windows, rewind that covers what commands

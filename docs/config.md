@@ -561,9 +561,10 @@ search off. [web-search.md](web-search.md) has the rest.
 **Limits of the plan route.** No output cap, sampling settings or exact token counting
 (context use is an estimate); no server-side conversation state or background mode; no
 hosted tools but web search, which is opt-in (file search, code interpreter and the like);
-no audio, video or file uploads; no cost display; effort levels low, medium and high only
-(higher levels send high, and `off` sends no reasoning settings); and no sign-in on a
-computer without a browser.
+no audio, video or file uploads; no cost display; effort levels only as each model takes
+them (OpenAI's model list names them; a level a model lacks sends the nearest one below,
+`off` it lacks sends no reasoning settings, and a model the list does not name takes low,
+medium and high); and no sign-in on a computer without a browser.
 
 **Usage and sign-out.** Review usage, and LOW's limit, at
 [ChatGPT settings, Usage](https://chatgpt.com/settings/usage). When a limit is reached

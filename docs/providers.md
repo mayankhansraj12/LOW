@@ -137,7 +137,9 @@ the port of that page, for a firewall that needs one.
 **What the plan can use.**
 
 - The models are your account's own: LOW asks OpenAI for the list, so none is built in.
-- Effort levels low, medium and high (a higher level sends high).
+- The effort levels each model takes, as OpenAI's list of your models names them (`Off`,
+  `Extra high` and `Max` among them); the picker offers those. A model the list does not
+  name takes low, medium and high, and a higher level sends high.
 - LOW's tools; pictures, at most 1,568 pixels on the long side and 250 KB each; and PDFs
   when they fit the route's request size, which is about 1 MB in all
   ([attachments.md](attachments.md)).
@@ -346,7 +348,7 @@ Every command and flag is in [cli.md](cli.md).
 | PDFs | the PDF, or its text when large | the PDF on models that read images | the PDF when it fits | its text | its text | its text | its text, or the PDF with `pdf = true` | its text |
 | Web search | yes, on by default | no | when you turn it on | no | no | no | no | no |
 | Prompt caching | LOW's markers, `[cache]` lifetimes | automatic, with a cache key | automatic | Claude models: LOW's markers | automatic, with a cache key | none from LOW | none from LOW | the server's KV cache |
-| Reasoning effort | low to max | only without tools | low, medium, high | yes | the model's default | no control | no control | through the chat template |
+| Reasoning effort | low to max | only without tools | the levels each model takes | yes | the model's default | no control | no control | through the chat template |
 | Cost shown | LOW's prices | LOW's prices for listed models | "Included in your plan" | your `[[prices]]` | your `[[prices]]` | "Local" | your `[[prices]]`; "Local" on `127.0.0.1` | "Local" |
 
 - **Tools.** Every route gets LOW's tools. llama-server and Ollama models get shorter
