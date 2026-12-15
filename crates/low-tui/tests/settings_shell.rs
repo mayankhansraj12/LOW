@@ -49,8 +49,6 @@ fn the_bell_is_on_general_and_applies_now() {
 fn a_set_is_a_switch_and_the_network_has_three_states() {
     let host = FakeHost::new();
     let mut s = screen(&host, Page::Section(Section::Permissions));
-    // On a Mac, where the allowlist can be chosen (Windows offers it greyed out).
-    s.set_os(Os::Mac);
     let f = frame(&mut s, 120, 60);
     assert!(f.contains("Network for sandboxed commands"), "{f}");
     assert!(f.contains("Sites commands may reach"), "{f}");
@@ -77,10 +75,15 @@ fn a_set_is_a_switch_and_the_network_has_three_states() {
     s.on_key(key("down"), &host);
     s.on_key(key("down"), &host);
     s.on_key(key("enter"), &host);
-    assert!(
-        host.effect_lines()
-            .iter()
-            .any(|l| l.contains("sandbox.network") && l.contains("allowlist")),
+    // Windows offers the allowlist greyed out: no sandbox there holds commands to the
+    // proxy, so choosing it changes nothing. Elsewhere it is set.
+    let set = host
+        .effect_lines()
+        .iter()
+        .any(|l| l.contains("sandbox.network") && l.contains("allowlist"));
+    assert_eq!(
+        set,
+        Os::current() != Os::Windows,
         "{:#?}",
         host.effect_lines()
     );
