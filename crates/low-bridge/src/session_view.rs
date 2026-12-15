@@ -444,29 +444,6 @@ fn restore_reasoning(state: &AppState, overlay: &mut [Overlay], snap: &Snapshot)
     }
 }
 
-/// Give user cells replayed from the transcript their item ids (`low_view` keeps them only
-/// for messages sent while it watches), so the app can rewind to them.
-fn restore_items(state: &mut AppState, snap: &Snapshot) {
-    let items: Vec<_> = snap
-        .items
-        .iter()
-        .filter(|i| matches!(i.origin, Origin::User | Origin::Mention))
-        .filter(|i| !vs::typed_text(i).trim().is_empty())
-        .map(|i| i.id)
-        .collect();
-    let users: Vec<usize> = (0..state.cells.len())
-        .filter(|&i| state.cells[i].kind == vs::CellKind::User)
-        .collect();
-    if items.len() != users.len() {
-        return;
-    }
-    for (i, item) in users.into_iter().zip(items) {
-        if state.cells[i].item.is_none() {
-            state.cells[i].item = Some(item);
-        }
-    }
-}
-
 /// One attached session: `low_view` state in, protocol updates out.
 pub(crate) struct SessionView {
     id: SessionId,
@@ -562,7 +539,6 @@ impl SessionView {
         if guest {
             state.pending.clear();
         }
-        restore_items(&mut state, snap);
         let n = state.cells.len();
         let live = (0..n)
             .filter(|&i| reasoning(state.cells[i].kind) && state.cells[i].streaming)

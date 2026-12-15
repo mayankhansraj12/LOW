@@ -434,6 +434,9 @@ fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
         return None;
     }
     let mut c = Cell::new(CellKind::User, text);
+    // Its item, to rewind to: a message replayed from the log too (`/rewind` after a
+    // resume).
+    c.item = Some(item.id);
     c.attachments = item.shown.attachments.clone();
     c.images = item.shown.images;
     c.files = files;
@@ -1130,8 +1133,7 @@ impl AppState {
             Event::HostedTool(call) => self.hosted_tool(call),
             Event::ItemCommitted(item) => match item.origin {
                 Origin::User | Origin::Mention => {
-                    if let Some(mut c) = user_cell(item) {
-                        c.item = Some(item.id);
+                    if let Some(c) = user_cell(item) {
                         self.push(c);
                     }
                 }
@@ -1749,6 +1751,21 @@ mod tests {
             billing: None,
             price: None,
         }
+    }
+
+    /// A resumed session's messages can be rewound to: their cells carry their items
+    /// (`/rewind` in the terminal after a resume).
+    #[test]
+    fn replayed_messages_keep_their_items() {
+        let mut first = item(Origin::User, Message::user_text("Fix the lexer"));
+        first.id = ItemId(4);
+        let mut snapshot = snap();
+        snapshot.items = vec![first];
+        let s = AppState::new(&snapshot, false);
+        assert_eq!(
+            s.user_turn_back(1),
+            Some((ItemId(4), "Fix the lexer".to_string()))
+        );
     }
 
     fn item(origin: Origin, m: Message) -> TranscriptItem {
