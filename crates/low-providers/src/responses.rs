@@ -247,8 +247,11 @@ pub struct OpenAiResponses {
     encoding_refused: Mutex<Option<bool>>,
     /// The efforts each model takes, as the plan's model list names them; `None` for a
     /// model it does not name ([`OpenAiResponses::with_efforts`]).
-    efforts: Arc<dyn Fn(&str) -> Option<Efforts> + Send + Sync>,
+    efforts: Arc<EffortsOf>,
 }
+
+/// Where a provider learns the efforts a model takes ([`OpenAiResponses::with_efforts`]).
+type EffortsOf = dyn Fn(&str) -> Option<Efforts> + Send + Sync;
 
 impl OpenAiResponses {
     /// `base_url` is the API base ending in `/v1`.
