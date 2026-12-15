@@ -650,8 +650,18 @@ fn every_row_writes_its_key_and_value() {
         (
             Section::Permissions,
             "sandbox.network",
-            vec![Pick("Network for sandboxed commands", "Allowlist")],
-            c("sandbox.network", json!("allowlist")),
+            // Windows offers the allowlist greyed out (no sandbox there holds commands to
+            // the proxy): it picks On.
+            if cfg!(windows) {
+                vec![Pick("Network for sandboxed commands", "On")]
+            } else {
+                vec![Pick("Network for sandboxed commands", "Allowlist")]
+            },
+            if cfg!(windows) {
+                c("sandbox.network", json!(true))
+            } else {
+                c("sandbox.network", json!("allowlist"))
+            },
         ),
         // The allowlist's lists (plan-windows-shell 2.5): a switch a set, a list of domains.
         (
