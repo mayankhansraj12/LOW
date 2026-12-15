@@ -396,9 +396,11 @@ change of `[shell] windows` or `path` applies from a session's next context (a c
 
 **On each Windows shell:**
 
-- **Output is UTF-8.** cmd switches its code page to 65001 first. Both PowerShells run
-  the command inside a fixed wrapper that sets their output to UTF-8 (no byte-order mark)
-  and turns off progress bars.
+- **Output is UTF-8** in Git Bash and both PowerShells, which run the command inside a
+  fixed wrapper that sets their output to UTF-8 (no byte-order mark) and turns off progress
+  bars. cmd is the exception: it runs without a console, so it cannot switch its code page,
+  and letters outside the system's code page (✓, 日本) may come out wrong. Choose Git Bash
+  or PowerShell when that matters.
 - **The exit code is the command's.** PowerShell ends with 0 when the last statement
   succeeded and no statement wrote an error; otherwise with the exit code of the last
   program that set one; otherwise with 1.

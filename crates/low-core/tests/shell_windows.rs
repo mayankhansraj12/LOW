@@ -156,8 +156,14 @@ async fn every_case(kind: ShellKind) {
     let s = script(kind);
     let name = spec.name();
 
-    // Non-ASCII output round-trips.
-    let text = "héllo wörld ✓ 日本";
+    // Non-ASCII output round-trips. Not in cmd: it runs without a console (no shared
+    // console, plan-windows-shell 1.1), so `chcp 65001` cannot switch its code page and
+    // its output follows the system's (docs/permissions.md says so).
+    let text = if kind == ShellKind::Cmd {
+        "hello world"
+    } else {
+        "héllo wörld ✓ 日本"
+    };
     let r = run(&spec, &dir, &(s.echo)(text)).await;
     assert_eq!(r.out.trim_end(), text, "{name}: {}", r.err);
     assert_eq!(r.code, Some(0), "{name}: {}", r.err);
