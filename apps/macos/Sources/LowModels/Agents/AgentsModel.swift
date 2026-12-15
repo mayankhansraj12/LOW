@@ -97,8 +97,8 @@ public struct AgentNodes: Hashable, Sendable {
     /// that sub-agent in the sub-agent sheet (ui-spec 6.18).
     @ObservationIgnored public var onOpenTranscript: (@MainActor (String) -> Void)?
     /// The call id of a running `bash` cell, by the cell's index, for "Keep running in the
-    /// background" (`Op.backgroundCall`). The bridge's `Cell` carries no call id yet, so
-    /// the button shows only where the app can say it; `nil`: it is not offered.
+    /// background" (`Op.backgroundCall`), from the cell's `call` (set by the app); `nil`:
+    /// it is not offered.
     @ObservationIgnored public var callOfCell: (@MainActor (Int) -> String?)?
     /// The sub-agent sheet open on one of this session's sub-agents: told when the nodes
     /// change, after the other parts have the update.

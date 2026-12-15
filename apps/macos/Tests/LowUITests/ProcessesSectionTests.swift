@@ -16,12 +16,15 @@ import Testing
 struct ProcessesSectionTests {
     static let now = Date(timeIntervalSince1970: 1_797_250_012)
 
-    static func parts() throws -> (FakeHost, AgentsModel, TranscriptModel) {
+    static func parts(clipboard: MemoryClipboard = MemoryClipboard()) throws -> (
+        FakeHost, AgentsModel, TranscriptModel
+    ) {
         let script = try ProcessWordsTestsScript.load()
         let host = FakeHost()
         host.reply(RPC.SessionOp.self, with: Empty())
         host.reply(RPC.SessionProcessOutput.self, with: script.output)
-        let env = AppEnvironment.testing(now: now)
+        var env = AppEnvironment.testing(now: now)
+        env.clipboard = clipboard
         let id: SessionID = "20261214-1002-p3c8mk"
         let agents = AgentsModel(session: id, client: host, env: env)
         let transcript = TranscriptModel(session: id, client: host, env: env)
@@ -45,7 +48,8 @@ struct ProcessesSectionTests {
 
     @Test("S stops the selected command, O shows its output, S on the section stops all")
     func keys() async throws {
-        let (host, agents, _) = try Self.parts()
+        let clipboard = MemoryClipboard()
+        let (host, agents, _) = try Self.parts(clipboard: clipboard)
         #expect(AgentTreeView.key(.home, model: agents))
         #expect(agents.selected == "procs")
         #expect(!AgentTreeView.letter("s", model: agents), "one runs: no Stop all")
@@ -53,6 +57,9 @@ struct ProcessesSectionTests {
         #expect(agents.selected == "proc/b1")
         #expect(AgentTreeView.letter("o", model: agents))
         #expect(agents.shownOutput == "b1")
+        // Y copies its command.
+        #expect(AgentTreeView.letter("y", model: agents))
+        #expect(clipboard.contents == "npm run dev")
         #expect(AgentTreeView.letter("s", model: agents))
         await agents.settle()
         let ops = host.params(of: "session.op").compactMap { $0["op"] }

@@ -22,8 +22,8 @@ enum ProcessesSection {
         return ProcessWords.row(p, nowMs: 0).command
     }
 
-    /// S, O, C and L on a selected command: stop it, show its output, show it in chat,
-    /// open its log; S on the section: stop all when two or more run.
+    /// S, O, Y, C and L on a selected command: stop it, show its output, copy its command,
+    /// show it in chat, open its log; S on the section: stop all when two or more run.
     @MainActor static func letter(_ characters: String, key: String, model: AgentsModel)
         -> Bool
     {
@@ -38,6 +38,7 @@ enum ProcessesSection {
             guard p.running else { return false }
             model.stopProcess(id)
         case "o": model.showOutput(id)
+        case "y": model.copyCommand(id)
         case "c":
             guard p.cell != nil else { return false }
             model.showProcessInChat(id)
@@ -90,9 +91,9 @@ struct ProcessDetailView: View {
     let detail: ProcessDetailWords
     @Environment(\.look) private var look
 
-    /// The line over an output whose start is not shown.
+    /// The line over an output whose start is not shown (`EARLIER_OUTPUT_IN_LOG`).
     static let earlier = "Earlier output is in the log."
-    /// The command's accessible name.
+    /// The command's accessible name (`PROC_COMMAND`).
     static let commandName = "Command"
 
     var body: some View {
