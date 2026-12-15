@@ -245,15 +245,8 @@ pub(super) fn show(
 ) {
     let state = input.state;
     let now = input.now_ms;
-    // A start card's "Show output" for one of this session's commands.
-    let mine = |call: &str| state.processes.iter().any(|p| p.call == call);
-    let asked =
-        crate::ui::session::tool::take_asks(ui.ctx(), crate::ui::session::tool::OUTPUT_ASKS, mine);
-    for call in asked {
-        if let Some(p) = state.processes.iter().rfind(|p| p.call == call) {
-            st.show_process(&p.id);
-        }
-    }
+    // A start card's "Show output" is taken where the session is drawn (frame.rs), which
+    // opens this tab at once.
     if !model::has_rows(state) {
         st.selected = None;
         empty(ui, st.off, out);
