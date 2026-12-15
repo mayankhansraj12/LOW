@@ -197,6 +197,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         label: c.label.clone(),
         files: c.files.clone().into_boxed_slice(),
         process: c.process.clone(),
+        call: (kind == CellKind::Tool).then(|| c.call.clone()).flatten(),
     }
 }
 

@@ -399,6 +399,7 @@ mod tests {
             lines: None,
             label: None,
             process: None,
+            call: None,
         }
     }
 

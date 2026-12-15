@@ -194,6 +194,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay, files: Option<&Store>) ->
             cards
         },
         process: c.process.clone(),
+        call: (kind == CellKind::Tool).then(|| c.call.clone()).flatten(),
     }
 }
 

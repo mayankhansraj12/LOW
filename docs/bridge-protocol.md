@@ -1240,6 +1240,7 @@ Rules:
 | `files` | `[FileCard]`? | User cells: the files attached to the message, in order: the group above its bubble (`images` counts only old inline images). Each `{n, handle, blob, name, kind, facts, thumb?, width?, height?, state?}`: `handle` is `#6.f1`, `facts` the words with the form it was sent in ("PDF · 120 pages · as text"; the form of the request that sent it, which a later model change does not rewrite), `thumb` a 512 px JPEG for an image (and a PDF's first page with the renderer), `width` and `height` the stored picture's, `state` `missing` or `removed` once the store no longer has it; the cell is sent again when that changes. A message of files alone has a cell with `text` `""`. Left out when there are none. |
 | `sources` | `[WebSource]`? | Assistant cells: the pages the answer cited (Anthropic's `citations`, OpenAI's `url_citation` annotations), once per URL in the order first cited, each `{"url", "title"?}`: the "Sources" row under the answer. Left out when there are none. |
 | `process` | string? | Tool cells: the background command this `bash` call started (`b1`, section 9.11): its row says "Started in the background · b1" with Show output. Left out for other cells; a `put` brings it when the call moves to the background. |
+| `call` | string? | Tool cells: the tool call's id (`toolu_07`): what `session.op`'s `background_call` names, so a running `bash` cell can offer Keep running in the background. Left out for other cells. |
 
 What `text` holds:
 

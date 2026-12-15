@@ -236,6 +236,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// Tool cells: the background command this `bash` call started (`b1`), for "Started in
     /// the background · b1" and Show output; `nil` for other cells.
     public var process: String?
+    /// Tool cells: the tool call's id (`toolu_07`), what `Op.backgroundCall` names for
+    /// "Keep running in the background"; `nil` for other cells.
+    public var call: String?
 
     public var id: Int { index }
 
@@ -246,7 +249,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil,
         handle: String? = nil, images: Int? = nil, steered: Bool = false,
         search: WebSearch? = nil, sources: [WebSource]? = nil, files: [FileCard]? = nil,
-        process: String? = nil
+        process: String? = nil, call: String? = nil
     ) {
         self.index = index
         self.version = version
@@ -270,6 +273,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.sources = sources
         self.files = files
         self.process = process
+        self.call = call
     }
 
     enum CodingKeys: String, CodingKey {
@@ -295,6 +299,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case sources
         case files
         case process
+        case call
     }
 
     public init(from decoder: any Decoder) throws {
@@ -325,6 +330,8 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         files = try c.decodeIfPresent([FileCard].self, forKey: .files)
         // A host from before background commands leaves it out.
         process = try c.decodeIfPresent(String.self, forKey: .process)
+        // A host from before the call id leaves it out.
+        call = try c.decodeIfPresent(String.self, forKey: .call)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -351,6 +358,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         try c.encodeIfPresent(sources, forKey: .sources)
         try c.encodeIfPresent(files, forKey: .files)
         try c.encodeIfPresent(process, forKey: .process)
+        try c.encodeIfPresent(call, forKey: .call)
     }
 }
 

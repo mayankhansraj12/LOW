@@ -1281,6 +1281,10 @@ pub struct Cell {
     /// the background · b1" and Show output. Left out for other cells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<String>,
+    /// Tool cells: the tool call's id (`toolu_07`), for the ops that name a call (Keep
+    /// running in the background's `background_call`). Left out for other cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
 }
 
 fn is_zero_u32(n: &u32) -> bool {
