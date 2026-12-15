@@ -22,15 +22,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-/// What the last line says after `y`. Not in `words.rs` yet.
-pub const COPIED_COMMAND: &str = "Copied the command.";
-/// The detail's heading over the whole command. Not in `words.rs` yet.
-pub const COMMAND: &str = "Command";
-/// The output page of a command that printed nothing (yet). Not in `words.rs` yet.
-pub const NO_OUTPUT: &str = "No output yet.";
-/// The output page when its log could not be read. Not in `words.rs` yet.
-pub const OUTPUT_UNREADABLE: &str = "Could not read the output: {reason}";
-
 /// A command row's words: what goes after its title (the command under a label), and the
 /// numbers at the right, never cut ("running · 3:12 · 42 lines · b1").
 pub fn row_parts(row: &TreeRow, state: &AppState) -> (String, String) {
@@ -155,7 +146,7 @@ pub fn detail_lines(
             sp(h.to_string(), bold, ascii),
         ]));
     };
-    heading(&mut out, COMMAND);
+    heading(&mut out, words::PROC_COMMAND);
     command(&mut out, 8);
     if !facts.is_empty() {
         out.push(Line::from(""));
@@ -248,7 +239,10 @@ pub fn key(key: &KeyEvent, row: &TreeRow, state: &AppState) -> Option<Key> {
             Some(Key::Stop(vec![node.id.clone()], said))
         }
         'o' => Some(Key::Output(node.id.clone())),
-        'y' => Some(Key::Copy(node.command.trim().to_string(), COPIED_COMMAND)),
+        'y' => Some(Key::Copy(
+            node.command.trim().to_string(),
+            words::COPIED_COMMAND,
+        )),
         'l' => node
             .log
             .clone()
@@ -401,8 +395,8 @@ pub fn draw_output(
     let rows = h.saturating_sub(4) as usize;
     let quiet = page.error.is_some() || page.text.trim().is_empty();
     let body: Vec<String> = match &page.error {
-        Some(e) => vec![words::fill(OUTPUT_UNREADABLE, &[("reason", e)])],
-        None if quiet => vec![NO_OUTPUT.to_string()],
+        Some(e) => vec![words::fill(words::OUTPUT_UNREADABLE, &[("reason", e)])],
+        None if quiet => vec![words::NO_OUTPUT_YET.to_string()],
         None => page
             .text
             .trim_end_matches('\n')

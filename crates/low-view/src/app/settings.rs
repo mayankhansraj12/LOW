@@ -496,13 +496,6 @@ passes; otherwise only when LOW is started with --dangerously-auto.";
 pub const SANDBOX_HELP: &str = "Commands can write only to the project, LOW's session and \
      temporary folders and the folders below.";
 
-/// The label of `[sandbox] network` (plan-windows-shell 2.5): off, on or the allowlist.
-pub const NETWORK_LABEL: &str = "Network for sandboxed commands";
-
-/// The detail of `[sandbox] network`.
-pub const NETWORK_HELP: &str = "Off: none. On: any address. Allowlist: only the domains \
-     chosen below, through LOW's proxy; a program that does not use the proxy cannot connect.";
-
 /// `[sandbox] network`'s three states: `false`, `true` and `"allowlist"`, as config.toml
 /// writes them (an older file's bool reads the same).
 pub const NET_MODES: &[Choice] = &[
@@ -510,9 +503,6 @@ pub const NET_MODES: &[Choice] = &[
     c(V::Bool(true), "On"),
     c(V::Str("allowlist"), "Allowlist"),
 ];
-
-/// The tag of a choice that cannot be made here, in the terminal's list of choices.
-pub const NOT_HERE: &str = "not available here";
 
 /// The value of the allowlist among [`NET_MODES`].
 pub const ALLOWLIST: &str = "allowlist";
@@ -709,15 +699,6 @@ pub fn sandbox_lines(
     }
     out
 }
-
-/// The groups of Settings › Advanced for `[shell]` and `[rewind]`.
-pub const COMMANDS_GROUP: &str = "Commands";
-pub const REWIND_GROUP: &str = "Rewind";
-
-/// `[rewind]`'s bounds, filled by [`Settings::rewind_bounds`].
-pub const REWIND_BOUNDS: &str = "Not tracked in a project with more than {files} files that \
-     are not ignored, or for a command whose scan takes over {secs} s. A file over {mb} MB is \
-     noted as changed but not kept. Set in config.toml's [rewind].";
 
 /// What a change of `[sandbox]` does to sessions already open.
 pub const SANDBOX_APPLIES: &str = "A change applies to sessions opened afterwards.";
@@ -1242,11 +1223,11 @@ pub static ROWS: &[Row] = &[
                 row(
                     "sandbox.network",
                     S::Permissions,
-                    NETWORK_LABEL,
+                    words::NETWORK_LABEL,
                     Control::Picker(NET_MODES),
                     Store::Config("sandbox.network"),
                 ),
-                NETWORK_HELP,
+                words::NETWORK_HELP,
             ),
             V::Bool(false),
         ),
@@ -2907,7 +2888,7 @@ impl Settings {
             format!("{:.1}", ms as f64 / 1000.0)
         };
         words::fill(
-            REWIND_BOUNDS,
+            words::REWIND_BOUNDS,
             &[
                 (
                     "files",

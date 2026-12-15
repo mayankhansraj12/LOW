@@ -370,7 +370,7 @@ extension ReviewWords {
 // (`commands`, `rewind_notes`) pins them; the words are `low_view::words`'.
 extension ReviewWords {
     public static let byACommand = "by a command"
-    /// Not in `low_view::words` yet: `low_view::app::review::BY_N_COMMANDS`.
+    /// `low_view::words::BY_N_COMMANDS`.
     static let byNCommands = "by {n} commands"
     static let editsOne = "1 edit"
     static let editsN = "{n} edits"

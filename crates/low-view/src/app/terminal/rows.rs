@@ -506,7 +506,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             row(
                 "sandbox.allow_sets",
                 S::Permissions,
-                "Sites commands may reach",
+                words::ALLOW_SETS_ROW,
                 Control::Names,
                 Store::Config("sandbox.allow_sets"),
             ),
@@ -520,7 +520,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             row(
                 "sandbox.allow_domains",
                 S::Permissions,
-                "Other domains",
+                words::OTHER_DOMAINS_ROW,
                 Control::Names,
                 Store::Config("sandbox.allow_domains"),
             ),
@@ -547,7 +547,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 ),
                 V::Int(120),
             ),
-            settings::COMMANDS_GROUP,
+            words::COMMANDS_GROUP,
         ),
         Applies::Now,
     ),
@@ -566,7 +566,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 ),
                 V::Int(600),
             ),
-            settings::COMMANDS_GROUP,
+            words::COMMANDS_GROUP,
         ),
         Applies::Now,
     ),
@@ -577,7 +577,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                     row(
                         "shell.background_max",
                         S::Advanced,
-                        "Background commands at once",
+                        words::BACKGROUND_MAX_ROW,
                         number("", 1, 64),
                         Store::Config("shell.background_max"),
                     ),
@@ -586,7 +586,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 ),
                 V::Int(8),
             ),
-            settings::COMMANDS_GROUP,
+            words::COMMANDS_GROUP,
         ),
         Applies::Now,
     ),
@@ -597,7 +597,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                     row(
                         "shell.windows",
                         S::Advanced,
-                        "Shell on Windows",
+                        words::SHELL_WINDOWS_ROW,
                         Control::Picker(&[
                             c(V::Str("auto"), words::AUTOMATIC),
                             c(V::Str("git-bash"), "Git Bash"),
@@ -613,7 +613,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 ),
                 V::Str("auto"),
             ),
-            settings::COMMANDS_GROUP,
+            words::COMMANDS_GROUP,
         ),
         Applies::NextContext,
     ),
@@ -623,7 +623,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 row(
                     "shell.path",
                     S::Advanced,
-                    "Where the shell is",
+                    words::SHELL_PATH_ROW,
                     Control::Text {
                         placeholder: "Found by LOW",
                     },
@@ -632,7 +632,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 "Only when LOW cannot find the chosen shell: its program, such as \
                  C:\\Program Files\\Git\\bin\\bash.exe.",
             ),
-            settings::COMMANDS_GROUP,
+            words::COMMANDS_GROUP,
         ),
         Applies::NextContext,
     ),
@@ -643,7 +643,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
                 row(
                     "rewind.commands",
                     S::Advanced,
-                    "Rewind covers commands",
+                    words::REWIND_COMMANDS_ROW,
                     BOOL,
                     Store::Config("rewind.commands"),
                 ),
@@ -653,7 +653,7 @@ pub static ROWS_TERMINAL: &[Row] = &[
             ),
             V::Bool(true),
         ),
-        settings::REWIND_GROUP,
+        words::REWIND_GROUP,
     ),
     // Desktop app › Review
     apps_only(in_group(
@@ -1284,7 +1284,7 @@ pub(crate) fn row_input(m: &AppModel, row: &Row, item: &Item, input: super::Inpu
                     .map(|c| {
                         let is_default = c.value.json() == default.clone().unwrap_or(Value::Null);
                         let tag = match s.choice_reason(row, c) {
-                            Some(_) => Some(settings::NOT_HERE.to_string()),
+                            Some(_) => Some(words::NOT_HERE.to_string()),
                             None => is_default.then(|| words::DEFAULT.to_lowercase()),
                         };
                         (c.label.to_string(), tag)

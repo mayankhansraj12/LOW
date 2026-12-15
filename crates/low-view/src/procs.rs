@@ -22,10 +22,6 @@ use std::path::Path;
 /// The section's row key.
 pub const SECTION_KEY: &str = "procs";
 
-/// What the bash row of a call the user moved to the background says: "background · b2"
-/// (`Op::BackgroundCall`). Not in `words.rs` yet.
-pub const PROC_MOVED: &str = "background · {id}";
-
 /// What the result of a call the user moved to the background starts with (the engine's
 /// "[moved to the background as b2 by the user]").
 const MOVED_MARK: &str = "[moved to the background as ";
@@ -252,7 +248,7 @@ pub fn moved(cell: &Cell) -> bool {
 /// "background · b2" for a call the user moved there.
 pub fn tag(id: &str, moved: bool) -> String {
     let template = if moved {
-        PROC_MOVED
+        words::PROC_MOVED
     } else {
         words::PROC_STARTED
     };
@@ -372,7 +368,7 @@ pub fn detail(state: &AppState, id: &str, now_ms: u64) -> Option<ProcDetail> {
     let cell = cell_of(state, node);
     let mut facts = vec![(words::FACT_STATUS.to_string(), w.state)];
     if node.running() || node.lines > 0 {
-        facts.push((FACT_OUTPUT.to_string(), output_fact(node)));
+        facts.push((words::PROC_FACT_OUTPUT.to_string(), output_fact(node)));
     }
     Some(ProcDetail {
         id: node.id.clone(),
@@ -385,9 +381,6 @@ pub fn detail(state: &AppState, id: &str, now_ms: u64) -> Option<ProcDetail> {
         actions: actions(node, cell.is_some()),
     })
 }
-
-/// The detail's "Output" fact. Not in `words.rs` yet.
-pub const FACT_OUTPUT: &str = "Output";
 
 /// "42 lines · 3.1 KB".
 fn output_fact(node: &ProcessNode) -> String {

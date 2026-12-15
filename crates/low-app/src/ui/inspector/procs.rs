@@ -32,17 +32,6 @@ use low_view::procs::{self as model, ProcAction, ProcDetail};
 use low_view::words;
 use std::path::Path;
 
-/// The detail's "Command" head. Not in `words.rs` yet.
-pub const COMMAND: &str = "Command";
-/// Show output's button once the output shows. Not in `words.rs` yet.
-pub const HIDE_OUTPUT: &str = "Hide output";
-/// In place of the output while the command printed nothing. Not in `words.rs` yet.
-pub const NO_OUTPUT: &str = "No output yet.";
-/// Its log could not be read. Not in `words.rs` yet.
-pub const OUTPUT_UNREADABLE: &str = "Could not read the output: {reason}";
-/// What is said once a command is stopped (as "Stopped" of a sub-agent).
-const STOPPED_SAID: &str = "Stopped";
-
 /// The most lines of output the detail shows; the rest is in its log.
 const OUTPUT_LINES: usize = 200;
 
@@ -116,7 +105,7 @@ impl ProcsUi {
 /// "Stop": the op, and "Stopped" said. No confirmation, as "Stop this sub-agent".
 pub fn stop(ui: &Ui, id: &str, out: &mut Vec<InspectorAction>) {
     out.push(InspectorAction::Op(Op::StopProcess { id: id.to_string() }));
-    a11y::announce(ui.ctx(), STOPPED_SAID, a11y::Urgency::AtOnce);
+    a11y::announce(ui.ctx(), words::PROC_STOPPED_SAID, a11y::Urgency::AtOnce);
 }
 
 /// "Stop all": every command that runs; "Stopped 2 background commands." said.
@@ -252,7 +241,7 @@ fn detail_body(ui: &mut Ui, st: &ProcsUi, d: &ProcDetail) {
     }
     let title = d.title.clone();
     resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &title));
-    section(ui, COMMAND);
+    section(ui, words::PROC_COMMAND);
     let code = text(ui, &d.command, Type::CodeSmall, c.text, Fit::Wrap(w));
     let command = d.command.clone();
     code.widget_info(|| WidgetInfo::labeled(Role::Label, true, &command));
@@ -263,10 +252,16 @@ fn detail_body(ui: &mut Ui, st: &ProcsUi, d: &ProcDetail) {
     let Some(o) = st.output.as_ref().filter(|o| o.id == d.id) else {
         return;
     };
-    section(ui, model::FACT_OUTPUT);
+    section(ui, words::PROC_FACT_OUTPUT);
     match &o.text {
         Ok(out) if out.is_empty() => {
-            text(ui, NO_OUTPUT, Type::Small, c.text_muted, Fit::Wrap(w));
+            text(
+                ui,
+                words::NO_OUTPUT_YET,
+                Type::Small,
+                c.text_muted,
+                Fit::Wrap(w),
+            );
         }
         Ok(out) => {
             let max = t.limits.tool_output_lines as f32 * look.line(Type::CodeSmall);
@@ -281,7 +276,7 @@ fn detail_body(ui: &mut Ui, st: &ProcsUi, d: &ProcDetail) {
                 });
         }
         Err(why) => {
-            let said = words::fill(OUTPUT_UNREADABLE, &[("reason", why)]);
+            let said = words::fill(words::OUTPUT_UNREADABLE, &[("reason", why)]);
             text(ui, &said, Type::Small, c.text_muted, Fit::Wrap(w));
         }
     }
@@ -310,7 +305,7 @@ fn foot_buttons(
         for &a in &d.actions {
             let (label, key) = match a {
                 ProcAction::Stop | ProcAction::StopAll => continue,
-                ProcAction::ShowOutput if shown => (HIDE_OUTPUT, "O"),
+                ProcAction::ShowOutput if shown => (words::HIDE_OUTPUT, "O"),
                 ProcAction::ShowOutput => (a.label(), "O"),
                 ProcAction::ShowInChat => (a.label(), "C"),
                 ProcAction::CopyCommand => (a.label(), "Y"),

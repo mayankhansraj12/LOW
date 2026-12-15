@@ -10,9 +10,7 @@ use super::{
 use crate::ui::theme::look;
 use crate::ui::widgets::{Button, Card, SettingsRow};
 use egui::Ui;
-use low_view::app::settings::{
-    COMMANDS_GROUP, Os, REWIND_GROUP, Section, SettingsAction, row_by_id, shown_on,
-};
+use low_view::app::settings::{Os, Section, SettingsAction, row_by_id, shown_on};
 use low_view::words;
 use std::path::PathBuf;
 
@@ -89,7 +87,7 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     });
     gap(ui);
     // `[shell]` (plan-windows-shell 2.1, 2.3): the limits everywhere, the shell on Windows.
-    subheading(ui, COMMANDS_GROUP);
+    subheading(ui, words::COMMANDS_GROUP);
     let commands: Vec<_> = rows_of(
         Section::Advanced,
         &[
@@ -107,7 +105,7 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     applies_note(ui, &commands);
     gap(ui);
     // `[rewind]` (plan-windows-shell 2.4): the switch, and its bounds as config.toml has them.
-    subheading(ui, REWIND_GROUP);
+    subheading(ui, words::REWIND_GROUP);
     let rewind = rows_of(Section::Advanced, &["rewind.commands"]);
     table_card(ui, p, rewind.iter().copied());
     let t = look(ui).tokens();

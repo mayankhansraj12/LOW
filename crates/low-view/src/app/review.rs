@@ -528,9 +528,6 @@ pub fn revert_label(f: &low_types::FileChangeSummary) -> &'static str {
 // too large to keep, and the rewind dialog's lines. `review-labels.json` (`commands`,
 // `rewind_notes`) pins them for the Mac's port in `ReviewWords.swift`.
 
-/// A tag for files only commands changed, more than one: not in `words.rs` yet.
-pub const BY_N_COMMANDS: &str = "by {n} commands";
-
 /// A changed file's quiet tag for what commands did to it, from its summary's `edits`
 /// (every tool call, commands among them) and `commands`: "by a command" when only one
 /// command changed it, "by 3 commands" when only commands did, "2 edits · 1 command" when
@@ -545,7 +542,7 @@ pub fn command_tag(edits: u32, commands: u32) -> Option<String> {
     match (commands, others) {
         (0, _) => None,
         (1, 0) => Some(words::BY_A_COMMAND.to_string()),
-        (n, 0) => Some(fill(BY_N_COMMANDS, &[("n", &n.to_string())])),
+        (n, 0) => Some(fill(words::BY_N_COMMANDS, &[("n", &n.to_string())])),
         (n, e) => Some(format!(
             "{} \u{b7} {}",
             count(e, words::EDITS_ONE, words::EDITS_N),

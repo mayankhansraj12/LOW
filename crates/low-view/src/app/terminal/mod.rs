@@ -356,7 +356,7 @@ const ADVANCED: &[Group] = &[
         ],
     ),
     g(
-        settings::COMMANDS_GROUP,
+        words::COMMANDS_GROUP,
         &[
             "shell.timeout_secs",
             "shell.max_timeout_secs",
@@ -365,7 +365,7 @@ const ADVANCED: &[Group] = &[
             "shell.path",
         ],
     ),
-    g(settings::REWIND_GROUP, &["rewind.commands"]),
+    g(words::REWIND_GROUP, &["rewind.commands"]),
     g("Diagnostics", &["advanced.diagnostics"]),
     g("Setup", &["advanced.setup"]),
 ];

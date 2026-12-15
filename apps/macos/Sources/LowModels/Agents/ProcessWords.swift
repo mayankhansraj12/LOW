@@ -25,11 +25,11 @@ public enum ProcessWordsText {
     public static let keepRunning = "Keep running in the background"
     /// `CLOSE_AND_STOP`: the close dialog's button.
     public static let closeAndStop = "Close and stop"
-    /// The detail's "Output" fact (`low_view::procs::FACT_OUTPUT`; not in `words.rs` yet).
+    /// The detail's "Output" fact (`PROC_FACT_OUTPUT`).
     public static let factOutput = "Output"
-    /// The output's empty state.
+    /// The output's empty state (`NO_OUTPUT_YET`).
     public static let noOutput = "No output yet."
-    /// What is said after Stop and Stop all.
+    /// What is said after Stop and Stop all (`PROC_STOPPED_SAID`).
     public static let stoppedSaid = "Stopped"
 
     /// "Background commands · 2 running" (`BG_SECTION_RUNNING`).
@@ -54,7 +54,7 @@ public enum ProcessWordsText {
     /// "failed · 0:07": ended by a signal, with no code (`AGENT_FAILED`'s head).
     public static func failedNoCode(time: String) -> String { "failed · \(time)" }
     /// "started · b1" (`PROC_STARTED`); "background · b2" for a call the user moved there
-    /// (`low_view::procs::PROC_MOVED`; not in `words.rs` yet).
+    /// (`PROC_MOVED`).
     public static func started(_ id: String) -> String { "started · \(id)" }
     public static func moved(_ id: String) -> String { "background · \(id)" }
     /// "Started in the background · b1" (`STARTED_IN_BACKGROUND`).
