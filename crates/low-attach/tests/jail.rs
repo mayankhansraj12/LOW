@@ -201,6 +201,13 @@ async fn a_job_works_in_the_sandbox_the_child_cannot_get_out_and_a_failure_falls
     )
     .await
     .unwrap_or_else(|e| panic!("the job failed in the sandbox ({words}): {e:?}"));
+    // It ran in the sandbox: a child that could not start in it falls back to running
+    // unjailed, and then the checks below would fail without saying why.
+    assert!(
+        jail::available(),
+        "the job fell back to running without the sandbox: {}",
+        jail::describe()
+    );
     // The job itself worked.
     assert_eq!((done.facts.width, done.facts.height), (Some(40), Some(30)));
     assert!(out.join(&done.files["thumb"]).is_file());
