@@ -266,7 +266,8 @@ A stop also ends a sub-agent's wait to retry at once.
 
 **Show agents** (`view.agents`, ⇧⌘G on a Mac, Ctrl+Shift+G on Windows and Linux, "Show
 agents" in the palette, `/agents`) opens the Agents tab; again, it closes the inspector.
-The tab is there in a session that has had a sub-agent. [app.md](app.md#sub-agents) and
+The tab is there in a session that has had a sub-agent or a background command.
+[app.md](app.md#sub-agents) and
 [tui.md](tui.md#sub-agents) describe each interface.
 
 A sub-agent's status is one of queued, running (also "waiting to retry" and "waiting for a
@@ -335,9 +336,8 @@ A server, a watcher or anything else that should keep running after its call is 
 **background command**: `bash` with `background: true` starts it and returns at once with
 its id, `b1`, `b2`, … (never reused in a session, also after it hibernated or LOW
 restarted). The model reads what it printed with `bash_output` and stops it with
-`bash_kill`. Not offered to the model yet: `bash_output`, `bash_kill` and the `background`
-property join the tool list together with the shell's new prompt text, in one change of
-the prompt.
+`bash_kill`. Both are offered wherever `bash` is, on cloud and local models alike; a
+profile's `tools` list need not name them ([profiles.md](profiles.md)).
 
 - **Start.** "Started in the background as b1 (pid 48213). …" A command that ends within
   300 ms is a normal result that ends "[ended at once; not kept in the background]".
@@ -348,7 +348,12 @@ the prompt.
   among a sub-agent's tools. A sub-agent ends in minutes and would leave a process with no
   owner; the main agent can start the server and put its address in the task's prompt.
 - **Sandbox and approvals** are a foreground command's: the same permission check, and the
-  same sandbox.
+  same sandbox. Its approval card adds "Runs in the background until you stop it or the
+  session closes." In allowlist mode a background command cannot be asked about a new
+  domain: the domain is refused ([sandbox.md](sandbox.md#the-network-allowlist)).
+- **Not in rewind's scan.** What a background command changes is not tracked by rewind or
+  Review: your edits made meanwhile could not be told from its own
+  ([files.md](files.md#what-commands-change)).
 - **Output.** Cleaned text (no colours; a progress bar as its last state) goes to
   `<session>/spill/b1.txt`, which `read` and `grep` can open. At most 32 MB a command is
   kept, then "[output past 32 MB was not kept]"; the last 256 KB also stay in memory.
@@ -383,7 +388,23 @@ the prompt.
 A command's time limit in the foreground is `[shell] timeout_secs` (120) when the call
 sets none, and at most `[shell] max_timeout_secs` (600, up to 3600); your own `!`
 commands get the most. Both apply to an open session from its next call. A call that runs
-out of the longest time reads "The longest a command may run here is 600 s."
+out of the longest time reads "The longest a command may run here is 600 s; start long
+commands with background."
+
+**Headless.** `low -p` may start background commands in its one turn; they are stopped
+when it exits, with one line on stderr ("Stopped 1 background command.").
+
+**Where you see them.** The Agents tab in the apps, and the terminal's Agents screen
+(Ctrl+G or `/agents`), open with a section "Background commands · 2 running": a row per
+command, its label (or the command), "running · 3:12 · 42 lines", "exited 0 · 1:12", "exit
+code 1 · 0:07", "stopped" or "stopped when the session closed", and its id. Selected, a
+command shows its whole command, its output and its log, with **Stop** (no confirmation),
+**Show output**, **Show in chat**, **Copy command** and **Open log**; **Stop all** when two or
+more run. The apps' tab is there in a session that has had a sub-agent or a background
+command. The `bash` call that started one says "started · b1". The status line says "1
+background command running" in the LOW app and the terminal. [app.md](app.md#background-commands),
+[mac-app.md](mac-app.md#sub-agents-and-background-commands) and
+[tui.md](tui.md#background-commands) have each interface's keys.
 
 Background commands reach a frontend as the event `process` (the whole node: on start, on
 each change of state, and a busy command's line and byte counts at most once a second; a

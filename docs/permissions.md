@@ -42,8 +42,8 @@ Plan.
 
 Every session follows the same table, whatever it works on: there is no folder of its
 own that a session writes in without asking. `read`, `glob`, `grep`, `recall` and `skill`
-only read. `ask`, `exit_plan`, `todo` and `task` never ask; a sub-agent's own calls are
-checked like any other. The provider's web search, which LOW does not run itself, is
+only read. `ask`, `exit_plan`, `todo`, `task`, `bash_output` and `bash_kill` never ask; a
+sub-agent's own calls are checked like any other. The provider's web search, which LOW does not run itself, is
 offered or not for the whole conversation ([web-search.md](web-search.md)): a
 `deny = ["web_search"]` rule turns it off.
 
@@ -359,16 +359,93 @@ its row. The turn ends with one notice: "Allow everything: 14 actions ran withou
 
 ## How a command runs
 
-Each `bash` call is a new shell: `/bin/bash -c` (`/bin/sh -c` where there is no bash,
-`cmd /C` on Windows), in the project folder or the call's `cwd`, in a process group of its
-own. It has no stdin. Its time limit is 2 minutes unless the call sets another, at most
-10 minutes; when the limit passes or you interrupt the turn, the whole process group is
-killed. Your own `!` commands get the 10 minutes.
+Each `bash` call is a new shell, in the project folder or the call's `cwd`. It has no
+stdin, and nothing carries from one call to the next: a `cd` or a variable is gone with its
+shell.
+
+| Where | Shell | Started as |
+|---|---|---|
+| macOS, Linux | `/bin/bash`, else `/bin/sh` | `bash -c <command>` |
+| Windows, Git Bash | Git for Windows' `bin\bash.exe` | `bash.exe --noprofile --norc -c <command>` |
+| Windows, PowerShell 7 | `pwsh.exe` | `pwsh -NoLogo -NoProfile -NonInteractive -OutputFormat Text -Command <script>` |
+| Windows, Windows PowerShell 5.1 | `powershell.exe` | the same, with `powershell.exe` |
+| Windows, cmd | `cmd.exe` | `cmd /D /S /C "chcp 65001 >NUL & <command>"` |
+
+**Which shell on Windows.** `[shell] windows = "auto"` (the default) takes the first it
+finds ([config.md](config.md#shell)):
+
+1. **Git Bash**: the Git for Windows that `git.exe` on `PATH` belongs to, then
+   `%ProgramFiles%\Git`, `%ProgramFiles(x86)%\Git`, `%LocalAppData%\Programs\Git` and
+   Scoop's `%USERPROFILE%\scoop\apps\git\current`. Never the `bash.exe` under the
+   Windows folder or `WindowsApps`: those start WSL.
+2. **PowerShell 7**: `pwsh.exe` on `PATH`, then `%ProgramFiles%\PowerShell\7\pwsh.exe`.
+3. **Windows PowerShell 5.1**, which every Windows has.
+
+cmd runs only when you choose it (`windows = "cmd"`), or when none of the others is there. `"git-bash"`, `"pwsh"` and
+`"powershell"` choose the others; `[shell] path` says where a chosen shell is when LOW
+cannot find it. A chosen shell that is not found falls back to `auto`, and `low doctor`
+says so. Git Bash comes first because models write POSIX commands, and a rule such as
+`bash(cargo test*)` then means the same on every OS.
+
+The model is told which shell it writes for: the prompt's environment line names it
+(`shell Git Bash`, `shell PowerShell 7`, `shell Windows PowerShell 5.1`, `shell cmd`), on
+Windows with one sentence on how its commands are written. The shell is fixed for a context, so a
+change of `[shell] windows` or `path` applies from a session's next context (a compaction,
+`/clear` or a change of model). A resumed session whose shell changed is told once:
+"Commands now run in PowerShell 7; earlier in this conversation they ran in cmd."
+
+**On each Windows shell:**
+
+- **Output is UTF-8.** cmd switches its code page to 65001 first. Both PowerShells run
+  the command inside a fixed wrapper that sets their output to UTF-8 (no byte-order mark)
+  and turns off progress bars.
+- **The exit code is the command's.** PowerShell ends with 0 when the last statement
+  succeeded and no statement wrote an error; otherwise with the exit code of the last
+  program that set one; otherwise with 1.
+- **Long commands run from a file.** A command too long for a Windows command line (over
+  30,000 characters, or 8,000 for cmd) and a cmd command of several lines go to a file in
+  `scripts/` in LOW's cache folder, which the shell runs. Git Bash and PowerShell delete it
+  once they have read it; cmd's are removed after a day. LOW never uses
+  `-EncodedCommand`.
+- **PowerShell's execution policy** is left as you set it. When it stops a script (npm's
+  `npm.ps1`, say), the result ends with the `.cmd` that does the same:
+  `[shell] PowerShell's execution policy stopped a script. "npm.cmd test" runs the same
+  thing.`
+- PowerShell keeps its module cache in `powershell/` in LOW's cache folder.
+
+**Stopping a command stops what it started.** On macOS and Linux a command leads a
+process group of its own, and the group is killed. On Windows a command starts with no
+console window, so it cannot reach the terminal LOW runs in, and in a Job object: stopping
+it ends the whole tree, and so does LOW's own end, even a crash. A command that ends by
+itself leaves running what it put in the background, on every OS.
+
+**Time limits.** A call that sets no `timeout_ms` may run for `[shell] timeout_secs` (120
+seconds); a call may ask for at most `[shell] max_timeout_secs` (600 seconds, up to 3600).
+Your own `!` commands get the most. When the limit passes or you interrupt the turn, the
+whole tree is stopped. A call that ran out of the longest time it may ask for reads:
+
+> [timed out after 600s; process killed] The longest a command may run here is 600 s;
+> start long commands with background.
+
+Settings › Advanced › Commands has both limits; a change applies at once, also in an open
+session.
+
+**Background commands.** `bash` with `background` starts the command and returns at once
+with its id (`b1`); `bash_output` reads what it printed and `bash_kill` stops it
+([agents.md](agents.md#background-commands)). Starting one goes through the same checks as
+any command: the same rules, risks, mode and sandbox. Its approval card adds "Runs in the
+background until you stop it or the session closes." `bash_output` and `bash_kill` never
+ask. Sub-agents cannot start one. At most `[shell] background_max` (8) run at once in a
+session.
 
 The environment is LOW's own without the variables that look like secrets (`*_API_KEY`,
 `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN`, `AWS_SECRET*`), with `TERM=dumb`,
 `PAGER=cat`, `GIT_PAGER=cat`, `NO_COLOR=1`, `GIT_OPTIONAL_LOCKS=0` and `LOW_AGENT=1`. With
-the OS sandbox on, it runs inside it ([sandbox.md](sandbox.md)).
+the OS sandbox on, it runs inside it ([sandbox.md](sandbox.md)); on Windows there is no OS
+sandbox for commands yet ([sandbox.md](sandbox.md#windows)).
+
+Hooks keep their own shell: `sh -c`, or `cmd /D /S /C` on Windows
+([hooks.md](hooks.md)).
 
 ## Output
 

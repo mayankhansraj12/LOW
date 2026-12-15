@@ -835,7 +835,7 @@ timeout_secs = 30
 | `[[hooks.post_tool_use]]` | Runs after a tool call. Exit 2 adds its stderr to the result |
 | `[[hooks.stop]]` | Runs when a turn ends |
 | `match` | A permission rule that picks the calls (`bash`, `edit(src/**)`, `mcp(tracker:*)`); left out, every tool |
-| `command` | The command, run with `sh -c` (`cmd /C` on Windows) in the project folder |
+| `command` | The command, run with `sh -c` (`cmd /D /S /C` on Windows) in the project folder |
 | `timeout_secs` | Seconds it may take: 30 by default, at most 600 |
 
 ## `[secrets]`

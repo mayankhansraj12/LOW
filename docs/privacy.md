@@ -222,7 +222,10 @@ With `[sandbox] network = "allowlist"`, sandboxed commands reach only the domain
 allow, through a proxy inside LOW on `127.0.0.1`
 ([sandbox.md](sandbox.md#the-network-allowlist)). The proxy connects only to the domains on
 the list, or to one you allow when asked, and to no other place of its own: it looks the
-name up and connects, nothing more. It does not decrypt or record what passes through.
+name up and connects, nothing more. It does not decrypt or record what passes through. It
+connects directly, not through your own proxy settings. A domain you allow "for this
+session" is kept in the session's log, so a resumed session allows it again. On Windows
+there is no OS sandbox for commands yet, so the allowlist is not offered there.
 
 ## Install scripts
 

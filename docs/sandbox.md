@@ -20,8 +20,9 @@ never widen the sandbox.
 
 LOW itself is not sandboxed, and neither are `fetch`, MCP servers or hooks, so they still
 go through permission rules and trust ([permissions.md](permissions.md),
-[trust.md](trust.md)). The readers of attached files are sandboxed on macOS and Linux
-whatever `[sandbox]` says ([below](#the-reader-child)).
+[trust.md](trust.md)). The readers of attached files are sandboxed on macOS, Linux and
+Windows whatever `[sandbox]` says ([below](#the-reader-child)). Windows has no sandbox for
+commands yet ([below](#windows)).
 
 ```toml
 [sandbox]            # config.toml only
@@ -31,8 +32,10 @@ allow_sets = []      # with "allowlist": LOW's named sets ("rust", "npm", …)
 allow_domains = []   # with "allowlist": "internal.example.com", "10.1.2.3:8443"
 ```
 
-Settings › Permissions › Sandbox has the same two switches, the status, "Check again", and
-the probes under "Details" (`/settings permissions` or `low settings permissions` in the
+Settings › Permissions › Sandbox has the same rows: "Run commands in the OS sandbox",
+"Network for sandboxed commands" (Off, On, Allowlist), "Sites commands may reach" (a switch
+per set) and "Other domains", then the status, "Check again", and the probes under
+"Details" (`/settings permissions` or `low settings permissions` in the
 terminal, where `d` opens the details). `low doctor` checks the sandbox every time it runs,
 as if it were on, so it tells you whether turning it on would work:
 
@@ -166,6 +169,8 @@ proxy, refuses it, and the result ends:
   refused.
 - **Windows**: "The allowlist is not available on Windows yet: this sandbox cannot hold
   commands to the proxy."
+
+`low doctor` and the status in Settings then say `network allowlist (2 sets, 3 domains)`.
 
 **What it costs.** The proxy starts with the session's first sandboxed command, not
 before, as a listener on `127.0.0.1` in LOW's own runtime: no thread of its own, and
@@ -301,8 +306,29 @@ CI runs the battery on both Linux paths.
 
 ## Windows
 
-LOW has no OS sandbox on Windows yet. With `enabled = true`, the status says
-**unavailable**, commands run unsandboxed, and auto mode needs `--dangerously-auto`.
+LOW has no OS sandbox for commands on Windows yet. The one planned, a write-restricted
+token, did not hold in testing: a command under it could still start an unrestricted
+program through Explorer's shell objects. So with `enabled = true` the status says
+**unavailable** ("LOW has no OS sandbox on Windows yet"), commands run with your own rights,
+and auto mode needs `--dangerously-auto`. `low doctor` prints `sandbox: none (LOW has no OS
+sandbox on Windows yet)`, and the status adds: "Commands run unsandboxed; auto mode needs
+--dangerously-auto. For full isolation, run LOW inside WSL 2."
+
+What still holds a command on Windows:
+
+- **A Job object.** Each command, with everything it starts, runs in a Job object that
+  ends with LOW (even when LOW crashes), so a timeout, Stop or closing the session stops the
+  whole tree. It is not a sandbox: it limits nothing the command may read or write.
+- **No console.** Commands start without a console window and do not share the console
+  LOW runs in, so they cannot type into its terminal.
+- **Permissions.** The rules, the classifier's risks and its credential-store list apply
+  as on every OS ([permissions.md](permissions.md)).
+
+The network allowlist is not offered on Windows: "The allowlist is not available on
+Windows yet: this sandbox cannot hold commands to the proxy."
+
+**For full isolation, run LOW inside WSL 2.** There LOW is a Linux program and uses
+bubblewrap (or Landlock) as on any Linux, the allowlist included.
 
 ## The reader child
 

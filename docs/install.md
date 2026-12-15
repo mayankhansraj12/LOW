@@ -89,6 +89,14 @@ installer (`setup.exe`) manages is left to it: the script stops and tells you to
 new installer instead, or click Update in the app (or, to uninstall, to use Settings ›
 Apps).
 
+**Git for Windows is recommended.** LOW runs the agent's commands in Git Bash when it
+finds Git for Windows (<https://git-scm.com/download/win>, or `winget install --id
+Git.Git`), so the POSIX commands models write work as they do on macOS and Linux. Without
+it, commands run in PowerShell 7 when installed, else in Windows PowerShell 5.1.
+`[shell] windows` chooses another, cmd included ([permissions.md](permissions.md#how-a-command-runs)),
+and `low doctor` names the one in use. Windows has no OS sandbox for commands yet; for one,
+run the Linux build of LOW inside WSL 2 ([sandbox.md](sandbox.md#windows)).
+
 ## How a download is checked
 
 Every release has `SHA256SUMS`, one `sha256sum` line per file. The scripts, `low update`

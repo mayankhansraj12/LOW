@@ -350,6 +350,9 @@ output 412 · 97 % cached` (rounded down; a local model's reused KV cache counts
 the first turn has finished it shows what the server holds instead, `cached 18K`.
 [caching.md](caching.md) explains what keeps that number high.
 
+While background commands run, the activity line starts with "1 background command
+running" when no turn runs, and the status bar ends with it while a turn runs.
+
 ## Scrolling
 
 The transcript either follows its end or holds still:
@@ -620,6 +623,38 @@ selects a row. The screen redraws only when a sub-agent changes, and on the 100 
 while the turn runs; with nothing live it draws nothing. The apps' terminal view shows the
 same screen, and passes Ctrl+G on to it.
 
+### Background commands
+
+A command the model starts in the background keeps running after its call
+([agents.md](agents.md#background-commands)). The Agents screen (Ctrl+G or `/agents`)
+opens with them, above the turns, in a section of their own:
+
+```
+ ▾ Background commands · 2 running
+▌├─● Start the dev server · npm run dev          running · 3:12 · 42 lines · b1
+ ├─● cargo watch -x check                          running · 0:07 · 1 line · b2
+ └─✓ npm test                                              exited 0 · 1:12 · b3
+```
+
+A row says "running · 3:12 · 42 lines", "exited 0 · 1:12", "exit code 1 · 0:07", "stopped"
+or "stopped when the session closed". The details of the selected command are its whole
+command, its output's size and its log. The `bash` step that started one says "started ·
+b1".
+
+| Key | Does |
+|---|---|
+| `s` | stop the selected command; on the section's row, stop them all (when two or more run) |
+| `o` | its output as a page, following the end; Esc, `q` or ← go back |
+| `c` | show in chat: back to the transcript at the `bash` call that started it |
+| `y` | copy the command |
+| `l` | copy the log's path |
+
+The clock on a running command turns once a second while the screen shows it; a quiet
+command draws nothing. Quitting (Ctrl+C or Ctrl+D on an empty box, `/quit`) while one runs
+asks first: "This session
+has 2 background commands running. Closing it stops them." `y` or Enter closes and stops
+them; any other key cancels.
+
 ## Allow everything
 
 `/mode allow-all` (or `bypass`, `yolo`) first shows a confirmation the first time in each
@@ -743,11 +778,11 @@ Rows without a key are actions or facts.
 
 | Section | Groups and rows |
 |---|---|
-| General | **This terminal**: Plain low opens [`ui.frontend`], The wheel scrolls the chat [`ui.mouse`], Launch animation [`ui.intro`]. **Tools**: Let cloud models search the web [`tools.web_search`]. **Attached files**: Image detail [`attachments.image_detail`], PDFs [`attachments.pdf`], Remove location and camera details from images [`attachments.strip_metadata`], Largest file [`attachments.max_file_mb`], Remove unused files after [`attachments.keep_days`], Storage (with Clean up…). **Usage history**: Keep the usage history [`usage.record`], Open Usage. **The low command**: where `low` is installed (`c` copies the path). **Updates**: Check now, then Update, then Restart now, each with Enter (`x` cancels the download, `o` opens What's new, `c` copies the command to run when LOW cannot update itself; [updates.md](updates.md#in-the-terminal)) |
+| General | **This terminal**: Plain low opens [`ui.frontend`], The wheel scrolls the chat [`ui.mouse`], Launch animation [`ui.intro`], Ring when a turn ends or waits [`ui.bell`]. **Tools**: Let cloud models search the web [`tools.web_search`]. **Attached files**: Image detail [`attachments.image_detail`], PDFs [`attachments.pdf`], Remove location and camera details from images [`attachments.strip_metadata`], Largest file [`attachments.max_file_mb`], Remove unused files after [`attachments.keep_days`], Storage (with Clean up…). **Usage history**: Keep the usage history [`usage.record`], Open Usage. **The low command**: where `low` is installed (`c` copies the path). **Updates**: Check now, then Update, then Restart now, each with Enter (`x` cancels the download, `o` opens What's new, `c` copies the command to run when LOW cannot update itself; [updates.md](updates.md#in-the-terminal)) |
 | Appearance | **Theme**: the themes, one to choose; Open the themes folder. **Reasoning**: Show reasoning (kept in `ui.toml`), What reasoning shows [`ui.reasoning`]. **Motion**: Reduce motion [`app.reduce_motion`] |
 | Providers | A block for each provider: the ChatGPT plan, Anthropic, OpenAI, OpenRouter, Venice and your own, with their letters (Enter Add key; `t` Test, `k` Replace key, `m` Models, `u` Usage this month, `x` Remove…; on Anthropic, `w` lets its models search the web; for the ChatGPT plan, sign in or out, "Let ChatGPT search the web", and its usage page). Add a provider… (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, Venice, A server I run). **Defaults**: Default model [`default_model`], Default effort [`default_effort`]. **Where keys are kept**: Keep keys and sign-ins in [`secrets.store`]. A key is typed into a field that never shows it, and is saved to the keychain or `credentials.toml`, never to `config.toml` |
 | Local models | llama-server program [`local.server_binary`], Keep models loaded [`local.keep_alive`], Stop an idle model after [`local.idle_minutes`], Port [`local.port`], Memory kept free for the system [`local.gpu_headroom_mib`], Models folder (Open, Copy), Hugging Face token (whether `HF_TOKEN` or a saved token is set), Open the model manager |
-| Permissions | **This session**: its mode. **Default mode** [`permissions.default_mode`]: Plan, Ask, Accept edits. **Sandbox**: Run commands in the OS sandbox [`sandbox.enabled`], Let sandboxed commands use the network [`sandbox.network`], Sandbox status (`d` details of each check, Check again). **Rules**: Allow [`permissions.allow`], Ask first [`permissions.ask`], Deny [`permissions.deny`], each a list with Add a rule… and `x` to remove one. **Folders LOW may also write to** [`permissions.add_dirs`]. **Allow everything**: in how many projects it is confirmed, and Forget confirmations. **Always protected**: what no rule can open |
+| Permissions | **This session**: its mode. **Default mode** [`permissions.default_mode`]: Plan, Ask, Accept edits. **Sandbox**: Run commands in the OS sandbox [`sandbox.enabled`], Network for sandboxed commands [`sandbox.network`] (Off, On, Allowlist; Allowlist is "not available here" where the sandbox cannot hold commands to LOW's proxy), Sites commands may reach [`sandbox.allow_sets`] (a switch per set), Other domains [`sandbox.allow_domains`] (Add a domain…), Sandbox status with the allowlist and the attached-file readers (`d` details of each check, Check again). **Rules**: Allow [`permissions.allow`], Ask first [`permissions.ask`], Deny [`permissions.deny`], each a list with Add a rule… and `x` to remove one. **Folders LOW may also write to** [`permissions.add_dirs`]. **Allow everything**: in how many projects it is confirmed, and Forget confirmations. **Always protected**: what no rule can open |
 | MCP servers | Whose servers are listed (the project of the session on screen, or yours only), then a block for each server: Space switches it on or off [`mcp.servers.<name>.enabled`], `f` Refresh tools, `t` its tools, `k` Set key…, `l` Show log. **Limits**: Most tools offered to cloud models [`mcp.max_tools_full`], Most tokens for their descriptions, cloud models [`mcp.max_tokens_full`], Most tools offered to local models [`mcp.max_tools_lean`], Most tokens for their descriptions, local models [`mcp.max_tokens_lean`], Stop an idle server after [`mcp.idle_minutes`]. Servers are added in `config.toml` ([mcp.md](mcp.md)) |
 | Hooks | Every hook, read-only, from `config.toml` and the project's files; with none, an example to copy (`c`). Open config.toml (`e`) ([hooks.md](hooks.md)) |
 | Skills | Every skill, each switched on or off with Space or Enter [`skills.disabled`]; `o` shows its folder. Open the skills folder ([skills.md](skills.md)) |
@@ -755,7 +790,7 @@ Rows without a key are actions or facts.
 | Context | Compact automatically [`context.auto_compact`], Warn at [`context.warn_pct`], Compact at, local models [`context.compact_pct_local`], Compact at, cloud models [`context.compact_pct_cloud`], Longest tool result, local models [`context.max_read_secs_per_result`], Longest tool result, cloud models [`context.cloud_result_cap`], Largest window for cloud models [`context.cloud_max_tokens`]. **Memory files**: the file names [`memory.files`] with Add a file name…, Memory budget, local [`memory.budget_local`], Memory budget, cloud [`memory.budget_cloud`]. **Memory files in this folder**: the files LOW would read here. **Prompt cache**: Keep the instructions cached for [`cache.stable_ttl`], Keep the conversation cached for [`cache.tail_ttl`]. Remind the model to say what it is doing [`agent.narrate`] |
 | Projects | A block for each project LOW knows: `t` Trusted, `p` Pinned, `n` Rename, `o` Show in the file manager, `c` Copy the path, `l` Locate a moved folder, `x` Remove from LOW…. Add a project… ([trust.md](trust.md)) |
 | Desktop app | The LOW app's own settings, kept in the same `config.toml`. **Start**: Default view [`app.default_view`], When LOW starts [`app.on_start`], Send with [`app.send_key`]. **Notifications**: [`app.notify.finished`], [`needs_user`], [`failed`], [`downloads`], [`background_only`], [`sound`]. **Look**: Follow the system's light or dark setting [`ui.follow_system`], Light theme [`ui.theme_light`], Dark theme [`ui.theme_dark`], Density [`app.density`], Text size [`app.text_scale`], Wide transcript [`app.wide_transcript`], Tool steps [`app.tool_steps`], Wrap code [`app.wrap_code`], Motion [`app.motion`], Launch animation [`app.intro`], Low-memory mode [`app.low_memory`]. **Review**: Open files with [`app.editor`]. **Drawing**: Renderer [`app.renderer`] |
-| Advanced | **Files**: config.toml (`e` edit), the themes folder, Sessions, Logs (`o` show in the file manager, `c` copy), and where `credentials.toml` is. **Engine**: whether a session's engine runs here; Fall back to another Claude model after a refusal [`anthropic.fallbacks`]. **Sub-agents**: Let the model start sub-agents [`agents.enabled`], Also for local models [`agents.local`], Run at once [`agents.parallel`], Most steps [`agents.max_steps`], Time limit [`agents.timeout_secs`], Most input tokens [`agents.max_tokens`], Most input tokens per turn [`agents.turn_max_tokens`], Time limit per turn [`agents.turn_timeout_secs`], Most cost per turn [`agents.turn_max_cost_usd`], Tools [`agents.tools`]. **Diagnostics**: View (what `low doctor` prints), Copy diagnostics. **Setup**: Run setup again (`low setup`'s questions) |
+| Advanced | **Files**: config.toml (`e` edit), the themes folder, Sessions, Logs (`o` show in the file manager, `c` copy), and where `credentials.toml` is. **Engine**: whether a session's engine runs here; Fall back to another Claude model after a refusal [`anthropic.fallbacks`]. **Sub-agents**: Let the model start sub-agents [`agents.enabled`], Also for local models [`agents.local`], Run at once [`agents.parallel`], Most steps [`agents.max_steps`], Time limit [`agents.timeout_secs`], Most input tokens [`agents.max_tokens`], Most input tokens per turn [`agents.turn_max_tokens`], Time limit per turn [`agents.turn_timeout_secs`], Most cost per turn [`agents.turn_max_cost_usd`], Tools [`agents.tools`]. **Commands**: A command's time limit [`shell.timeout_secs`], The longest a command may ask for [`shell.max_timeout_secs`], Background commands at once [`shell.background_max`], and on Windows Shell on Windows [`shell.windows`] and Where the shell is [`shell.path`]. **Rewind**: Rewind covers commands [`rewind.commands`], with the bounds in effect. **Diagnostics**: View (what `low doctor` prints), Copy diagnostics. **Setup**: Run setup again (`low setup`'s questions) |
 | About | The version (`c` copies it), Check for updates (Enter checks, then updates, then restarts; `o` opens What's new), the licence (MIT or Apache-2.0), Documentation, Source, Report a problem, what LOW sends where ([privacy.md](privacy.md)), and the licences of bundled components |
 
 **Settings › Keybindings.** Enter on a shortcut waits for you to press the new chord, and

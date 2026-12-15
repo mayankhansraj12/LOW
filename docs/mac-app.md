@@ -231,6 +231,8 @@ Mac app:
   helper.
 - General › The low command says where `low` is installed; the app cannot install it yet
   ([install.md](install.md)).
+- Advanced › Commands has the command limits; the shell on Windows is not shown, since the
+  app runs on macOS only.
 
 ## Models, usage and sessions
 
@@ -277,7 +279,7 @@ The app hands the helper paths, never bytes ([bridge-protocol.md](bridge-protoco
 and the helper copies, reads and plans the files, so the readers run in a child of `low`,
 in the OS sandbox ([sandbox.md](sandbox.md#the-reader-child)), never in the app.
 
-## Sub-agents
+## Sub-agents and background commands
 
 The app shows sub-agents as [app.md](app.md#sub-agents) describes: the toolbar's chip,
 the status line, the transcript's sub-agent steps, the sidebar's marker, and the
@@ -287,6 +289,15 @@ and open its log; **Open log**'s menu has Open log, Reveal in Finder and Copy pa
 A click on a sub-agent's line in the chat, **Open transcript** in the tab, `T` or a
 double-click on its row opens the sub-agent's whole conversation in a sheet over the window,
 live while it runs ([app.md](app.md#a-sub-agents-conversation)).
+
+Background commands are the Agents tab's first section, "Background commands · 2 running",
+as in [app.md](app.md#background-commands), with **Stop**, **Show output**, **Show in
+chat**, **Copy command** and **Open log** (with Reveal in Finder and Copy path), and **Stop
+all** when two or more run; `S`, `O`, `C`, `Y` (copy the command) and `L` act on the
+selected command, and `S` on the section's row stops them all. A running `bash` call's row
+offers **Keep running in the background**. The status line and the session's second line in
+the sidebar say "1 background command running" while one runs, and quitting, or archiving a
+session, while commands run asks first: "Close and stop" stops them.
 
 ## Checking for updates and updating
 

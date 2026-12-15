@@ -465,7 +465,11 @@ apps:
   lacks; the GPUs; each configured local model and whether its file is there;
 - the default model, each provider with whether its key is set and whether its server
   answers, and each ChatGPT sign-in;
-- the OS sandbox, checked again every time, with each failing probe and what to do;
+- the shell commands run in, with its version and path (`shell: Git Bash 2.47.1 ·
+  C:\Program Files\Git\bin\bash.exe`), and a line when the shell `[shell] windows`
+  chose was not found;
+- the OS sandbox, checked again every time, with each failing probe and what to do, and
+  how the attached-file readers are held (`readers: …`);
 - the usage history: its folder, size and requests, and problems in your `[[prices]]`;
 - the last requests that read less from the provider's cache than expected, for no
   reason LOW knows of;

@@ -60,8 +60,8 @@ sub-agent's own calls do run them.
 
 ## How a hook runs
 
-- With `/bin/sh -c` (`cmd /C` on Windows), in the project folder, in a process group of
-  its own.
+- With `/bin/sh -c` (`cmd /D /S /C` on Windows), in the project folder, in a process group
+  of its own (a Job object on Windows).
 - The environment is LOW's own without the variables that look like secrets, as for
   `bash`: `*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `HF_TOKEN` and `AWS_SECRET*`
   are removed. LOW adds `LOW_HOOK_EVENT` (`pre_tool_use`, `post_tool_use` or `stop`),
@@ -164,5 +164,8 @@ In the terminal, `/settings hooks` (or `low settings hooks`) lists every hook fr
 
 ## Windows
 
-Hooks run with `cmd /C`. Windows has no process groups here: a timeout kills the hook,
-but programs it started may keep running.
+Hooks run with `cmd /D /S /C`, whatever `[shell] windows` says: they are your own
+commands, written for cmd. `/D` skips the AutoRun commands in the registry, and `/S` runs a
+command that starts and ends with quotes as written. A hook has no console window and runs
+in a Job object, so a timeout or an interrupt stops the programs it started too, and they
+end with LOW.

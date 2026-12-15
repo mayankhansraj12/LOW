@@ -12,7 +12,7 @@ LOW's one built-in profile, `low`, is that way of working:
 | | |
 |---|---|
 | Who the prompt says LOW is | "an AI agent that works in the user's folder through tools: on code, documents, data and research, and that finds, reads and cites sources when a question needs them" |
-| Tools | all of them: files, commands, `fetch`, the provider's web search where the model, `[tools] web_search` and `[providers.<id>] web_search` allow it ([web-search.md](web-search.md)), sub-agents (`task`, [agents.md](agents.md)), `todo`, `ask`, `recall`, and `skill` when there are skills ([skills.md](skills.md)) |
+| Tools | all of them: files, commands (with background commands), `fetch`, the provider's web search where the model, `[tools] web_search` and `[providers.<id>] web_search` allow it ([web-search.md](web-search.md)), sub-agents (`task`, [agents.md](agents.md)), `todo`, `ask`, `recall`, and `skill` when there are skills ([skills.md](skills.md)) |
 | Starts in | your default mode (`[permissions] default_mode`) |
 
 The rules in its prompt are the same for every task: look before answering, edit in
@@ -63,8 +63,11 @@ skills = ["release-notes"]
 - `tools` names the built-in tools it offers; leave it out for all of them. The names are
   `ask`, `bash`, `edit`, `exit_plan`, `fetch`, `glob`, `grep`, `read`, `todo` and
   `write`; add `"web_search"` to keep the provider's web search and `"task"` to keep
-  sub-agents. `recall` always comes, and so does `skill` when there are skills. MCP
-  servers' tools are not affected by this list ([mcp.md](mcp.md)).
+  sub-agents. `recall` always comes, and so does `skill` when there are skills.
+  `bash_output` and `bash_kill` (background commands) come by themselves wherever `bash`
+  does, so the list need not name them; named without `bash`, they are not offered.
+  Sub-agents never get them ([agents.md](agents.md#background-commands)). MCP servers'
+  tools are not affected by this list ([mcp.md](mcp.md)).
 - `memory` names extra memory files, relative to the session's folder and inside it, read
   after `LOW.md` and the others ([context.md](context.md#keeping-things-in-view)).
 - `skills` names the skills it offers; leave it out for all of them.

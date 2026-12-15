@@ -430,6 +430,10 @@ count in its tab. Until then: "No changes yet. Files this session edits appear h
   Mention in the message, Keep file, and All lines, Only added lines or Only removed
   lines. A hunk's: Copy, Comment on this hunk, Mention in the message.
 - **Review mode** (E) gives the review the whole chat area; **Chat** goes back.
+- **What commands changed** is listed too ([files.md](files.md#what-commands-change)): a
+  file's row adds "by a command", "by 3 commands" or "2 edits · 1 command". A file a
+  command changed while it was too large to keep says "Changed by a command; too large to
+  keep (14 MB), so it cannot be reverted."
 
 Keys, with focus in the tab:
 
@@ -533,8 +537,8 @@ sub-agent's report in place, and its menu has "Show report" and "Open transcript
 
 ### The Agents tab
 
-The inspector's fifth tab, after Model, in a session that has had a sub-agent. A dot
-follows its label while one is live. **Show agents** opens it: Ctrl+Shift+G (⇧⌘G on a
+The inspector's fifth tab, after Model, in a session that has had a sub-agent or a
+background command. A dot follows its label while one is live. **Show agents** opens it: Ctrl+Shift+G (⇧⌘G on a
 Mac; `view.agents` in `[keys]`), "Show agents" in the palette, or `/agents`; again, it
 closes the inspector.
 
@@ -569,6 +573,35 @@ opens in the inspector's drawer, and Show in chat closes the drawer first.
 
 Every mark is a still picture: nothing here moves or draws while no sub-agent is live.
 
+## Background commands
+
+A command the model starts in the background, or one you move there, keeps running after
+its call ([agents.md](agents.md#background-commands)). Both apps show them in the same
+words:
+
+- **The Agents tab** opens with a section, "Background commands · 2 running", above the
+  turns. Each row is the command's label, or the command, with "running · 3:12 · 42 lines",
+  "exited 0 · 1:12", "exit code 1 · 0:07", "stopped" or "stopped when the session closed",
+  and its id. The selected command's detail shows the whole command, its status and, after
+  **Show output**, its last lines. Its foot: **Stop** while it runs (no confirmation),
+  **Show output**, **Show in chat** (the `bash` call that started it), **Copy command** and
+  **Open log**, whose menu has "Reveal in Finder" ("Show in File Explorer" on Windows,
+  "Show in file manager" on Linux) and "Copy path". **Stop all** is on the section when two
+  or more run. With a command selected, `S` stops it, `O` shows its output, `C` shows it in
+  the chat and `L` opens its log; in the LOW app `Y` copies the command. `S` on the
+  section's row stops them all.
+- **The transcript.** The `bash` call that started one says "started · b1", and its card
+  "Started in the background · b1" with **Show output**, which opens the Agents tab on it.
+- **Keep running in the background.** A `bash` call that runs in the foreground offers
+  this button: the call returns with what it printed so far, and the command goes on in the
+  section. Nothing moves there by itself.
+- **The status line** and the session's second line in the sidebar say "1 background
+  command running" while one runs (in the LOW app and the Mac app). Closing the window
+  while commands run asks first: **Close and stop** stops them.
+
+A rewind to a message stops the commands started after it, and closing the session or
+quitting stops them all, with one notice: "Stopped 2 background commands."
+
 ## Sessions
 
 - **New session** (Ctrl+N) starts a draft in the project of the session on screen, else
@@ -584,7 +617,12 @@ Every mark is a still picture: nothing here moves or draws while no sub-agent is
   lists archived sessions again, each with **Unarchive**. LOW does not delete sessions;
   [files.md](files.md#what-is-safe-to-delete) says how to remove one by hand.
 - **Rewind** (`/rewind`, or Rewind to here… on your message) goes back to a message:
-  "Conversation and files", "Conversation only" or "Files only".
+  "Conversation and files", "Conversation only" or "Files only". It also undoes what the
+  agent's commands changed, and the dialog says what else it does or cannot do: "Also
+  undoes what 2 commands changed (5 files).", "Stops 1 background command started after
+  this message.", "Cannot be put back: data.bin (too large to keep, 14 MB).", "Not undone:
+  build output and other ignored files.", and when a command made a commit or changed the
+  branch, that a rewind does not change git history ([files.md](files.md#what-commands-change)).
 - **Copy resume command** copies `low --resume <id>`, which continues the session in a
   terminal.
 - A session open in another program says "This session is open elsewhere. It is in use by
@@ -650,12 +688,12 @@ says why and the control goes back.
 | **Appearance** | Theme (a card per theme, and **Open the themes folder**; [themes.md](themes.md)), Follow the system's light or dark setting, Light theme, Dark theme, Density (Comfortable, Compact), Text size (85 % to 150 %), Wide transcript, Show reasoning, What reasoning shows (Progress notes, Summaries, Nothing), Tool steps (Steps, Each on its own row, Open), Wrap code, Reduce motion, Motion (Automatic, Full, Balanced, Reduced), Launch animation (Every launch, Once, Never), Low-memory mode (Automatic, On, Off) |
 | **Providers** | "Use your ChatGPT plan" with **Continue with ChatGPT** and the signed-in accounts; a card per provider with its state ("Connected · tested today, 420 ms") and Test, Replace key, Models, Usage this month and Remove…; **Add a provider** (ChatGPT plan, Anthropic key, OpenAI key, OpenRouter, Venice, A server I run); **Defaults**: Default model, Default effort; **Where keys are kept**: Keep keys and sign-ins in (the keychain or a file; [providers.md](providers.md#how-keys-are-stored)); **Open config.toml** |
 | **Local models** | llama-server program (**Locate…**), Keep models loaded (Until LOW quits, Always), Port (Automatic, Fixed), Memory kept free for the system, Models folder, Hugging Face token, Stop an idle model after |
-| **Permissions** | Default mode (Plan, Ask, Accept edits; Auto when the sandbox allows it); **Sandbox**: Run commands in the OS sandbox, Let sandboxed commands use the network, Sandbox status (**Check again**, **Details**; [sandbox.md](sandbox.md)); **Rules**: Allow, Ask first, Deny ([permissions.md](permissions.md#rules)); Folders LOW may also write to (**Add a folder…**); Always protected; **Allow everything**: where you confirmed it, with **Forget confirmations** |
+| **Permissions** | Default mode (Plan, Ask, Accept edits; Auto when the sandbox allows it); **Sandbox**: Run commands in the OS sandbox, Network for sandboxed commands (Off, On, Allowlist; Allowlist only where the sandbox can hold commands to LOW's proxy), Sites commands may reach (a switch per set: Rust, npm, Python, Go, Maven, RubyGems, NuGet, GitHub), Other domains, Sandbox status with the allowlist and the Attached-file readers (**Check again**, **Details**; [sandbox.md](sandbox.md)); **Rules**: Allow, Ask first, Deny ([permissions.md](permissions.md#rules)); Folders LOW may also write to (**Add a folder…**); Always protected; **Allow everything**: where you confirmed it, with **Forget confirmations** |
 | **MCP servers** | A card per server: where it comes from, how it runs, its state, Enabled, its tools, **Refresh tools**, **Set key…** or **Remove key**, **Show log**; **Limits**: Most tools offered to cloud models, Most tokens for their descriptions (cloud), Most tools offered to local models, Most tokens for their descriptions (local), Stop an idle server after ([mcp.md](mcp.md)) |
 | **Keybindings** | Every shortcut by group (General, Session, Composer, Approvals), with **Search shortcuts**. Click a shortcut and press the new keys; a key another action has says "Used by …" with **Replace**; each changed row can be reset, and **Reset all…** resets them all ([keys.md](keys.md)) |
 | **Context** | Compact automatically, Warn at, Compact at (local, cloud), Longest tool result (local, cloud), Largest window for cloud models, Memory files, Memory budget (local, cloud); **Prompt cache**: Keep the instructions cached for, Keep the conversation cached for ([caching.md](caching.md)); Remind the model to say what it is doing |
 | **Projects** | Each project with its folder, **Trusted** and **Pinned** ([trust.md](trust.md)), and a menu with Show in the file manager and Remove from LOW; **Locate…** for a folder that moved; **Add a project…** |
-| **Advanced** | Renderer (Automatic, OpenGL, wgpu; after a restart); Files (config.toml, the themes folder, sessions and logs, each with **Open**; `credentials.toml` is named, never opened); Engine; Fall back to another Claude model after a refusal; Diagnostics (**Copy diagnostics**, what `low doctor` prints, without keys); Setup (**Run setup again**); **Sub-agents**: Let the model start sub-agents, Also for local models, Run at once, Most steps, Time limit, Most input tokens, Most input tokens per turn, Time limit per turn, Most cost per turn, Tools ([agents.md](agents.md#config)); **Review**: Open files with (the command that opens a file at a line, such as `code -g {path}:{line}`) |
+| **Advanced** | Renderer (Automatic, OpenGL, wgpu; after a restart); Files (config.toml, the themes folder, sessions and logs, each with **Open**; `credentials.toml` is named, never opened); Engine; Fall back to another Claude model after a refusal; Diagnostics (**Copy diagnostics**, what `low doctor` prints, without keys); Setup (**Run setup again**); **Sub-agents**: Let the model start sub-agents, Also for local models, Run at once, Most steps, Time limit, Most input tokens, Most input tokens per turn, Time limit per turn, Most cost per turn, Tools ([agents.md](agents.md#config)); **Commands**: A command's time limit, The longest a command may ask for, Background commands at once, and on Windows Shell on Windows (Automatic, Git Bash, PowerShell 7, Windows PowerShell 5.1, cmd) and Where the shell is ([config.md](config.md#shell)); **Rewind**: Rewind covers commands, with the bounds in effect ([config.md](config.md#rewind)); **Review**: Open files with (the command that opens a file at a line, such as `code -g {path}:{line}`) |
 | **About** | The version, **Check for updates** (then **Update** and **What's new**), the licence (MIT or Apache-2.0), links to the documentation, the source and the issue tracker (not active yet), the privacy line ("No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model."), and the licences of bundled components |
 
 In `low-app` the engine runs inside the app, so Advanced › Engine's **Restart the engine**

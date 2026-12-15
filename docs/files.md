@@ -69,7 +69,7 @@ Everything here is yours: LOW reads it, and writes only `config.toml` and
 | Path | What it holds |
 |---|---|
 | `sessions/<project>/<id>.jsonl` | Each session's log: every message, answer, tool call and tool output, appended as it happens and never rewritten. `<project>` is the project folder's full path, each character other than a letter, a digit, `.` or `_` turned into `-` (`-Users-you-code-app`); `<id>` is the minute it started and six random letters and digits (`20261130-1015-k3x9qa`) |
-| `sessions/<project>/<id>/` | Beside each log: `spill/` (long tool output the model pages through, and pictures or files an MCP tool returned), `snapshots/` (files as they were before an edit or a command changed them, for rewind and Review), `manifest.json` (what the last scan for commands found in the project: each file's size, times, mode, link target and the SHA-256 of its kept content) and `agents/` (the logs of its sub-agents) |
+| `sessions/<project>/<id>/` | Beside each log: `spill/` (long tool output the model pages through, pictures or files an MCP tool returned, and each background command's output, `b1.txt`, up to 32 MB), `procs.json` (the next background command's id and the ones running, so the next open of the session can stop one that outlived a crash; [agents.md](agents.md#background-commands)), `snapshots/` (files as they were before an edit or a command changed them, for rewind and Review), `manifest.json` (what the last scan for commands found in the project: each file's size, times, mode, link target and the SHA-256 of its kept content) and `agents/` (the logs of its sub-agents) |
 | `sessions/<project>/pool/` | The content the scans for commands keep, one copy of each per project, named by its SHA-256. A session's `snapshots/` holds hard links to it (copies where the disk has no links), so a pool file with one link is in no session and is deleted after an hour (on macOS and Linux) ([below](#what-commands-change)) |
 | `sessions/<project>/<id>.lock` | Which program has the session open, so two never write it at once. A lock left by a program that has ended does not count |
 | `sessions/index.json` | A summary of each log for the sidebar, so it does not read every log. Rebuilt from the logs when it is missing |
@@ -111,6 +111,9 @@ Everything here can be deleted at any time; LOW makes it again when it needs it.
 | `preview/` | Links to attached files under their own names, for previewing or opening them |
 | `paste/` | Pictures pasted into the terminal, before they are attached |
 | `update/` | A new LOW being downloaded and checked after you click Update ([updates.md](updates.md)); emptied once it is installed |
+| `scripts/` | On Windows, a command too long for a command line, written for its shell to run ([permissions.md](permissions.md#how-a-command-runs)). Git Bash and PowerShell delete theirs once read; the rest go after a day |
+| `powershell/` | PowerShell's module cache for the commands LOW runs (Windows) |
+| `netproxy/` | The Unix socket of a session's allowlist proxy, which bubblewrap's relay reaches (Linux; [sandbox.md](sandbox.md#the-network-allowlist)) |
 
 ## In the system keychain
 
@@ -150,10 +153,11 @@ writes in a project is what the agent edits there, with your permission.
 
 So that rewind and Review cover what a `bash` command changed, not only edits, LOW looks
 through the project before and after each command it runs for the agent (not your own `!`
-commands, and not background commands). A file that changed since the last look is
-kept first, so nothing you or an edit changed is blamed on the command. The first command
-of a session keeps a copy of each file, once per content, in the project's `pool/` in the
-state folder.
+commands, not background commands, and not commands the permission classifier calls
+read-only). A file that changed since the last look is kept first, so nothing you or an
+edit changed is blamed on the command. The first command of a session keeps a copy of each
+file, once per content, in the project's `pool/` in the state folder. When the look
+before a command takes longer than 300 ms, the command's row says "preparing rewind…".
 
 - **Left out:** what `.gitignore`, `.git/info/exclude` and `.lowignore` leave out, and
   `.git`. In a project with neither a `.gitignore` nor a `.lowignore` at its root, also
